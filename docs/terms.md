@@ -58,7 +58,8 @@ Antigravity.
 its session's files are deleted. `work` checks that an agent fixes a bug, gets its port, uses meh's tools and remembers
 it all after a restart. `idle` checks that it goes on after its agent exits between two turns, that Antigravity moves to a new version there, that meh knows
 what Claude planned to carry on with by itself, and that an idle agent stops, comes back in the same session and leaves
-a dev server running.
+a dev server running. `hearing` ends the agent, and meh with it, at each point of a message's way, and checks that it
+hears it exactly once.
 
 `real` has the same work done by a real model, with the same checks, once for each agent. That shows whether the pretend
 one still behaves like it, and prints what the real one did. It uses your accounts, so run it now and then, such as when an agent's new version changes a lot:
@@ -154,6 +155,22 @@ The agent does, if it names its threads itself. Otherwise meh asks it once, when
 | **Claude Code** | Names each session by itself. meh reads that with the Agent SDK's [`getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessioninfo) and asks for nothing. What's too short to name, such as "Fix it", it leaves until you say more. Until then, or if you turned names off in Claude Code, the thread keeps the start of what you asked |
 | **Codex** | `app-server` doesn't name threads. meh asks in an ordinary message, to the program as it is, without meh's tools |
 | **Antigravity** | The same. Nobody has looked whether `agy acp` can name them |
+
+### What says that an agent heard something
+
+Each message to an agent has an ID that meh makes, and the agent's own session says which ones it has. meh asks before
+it says anything again after a crash, and only once the old process is gone. It reads no session file itself, and nothing
+it asks shows up in a conversation or costs anything.
+
+| | The ID | How it says so while it runs | How its session is asked |
+| --- | --- | --- | --- |
+| **Claude Code** | The message's `uuid` | `user_message_uuids` in what it answers. For one sent mid-turn that comes only at the end, so its session is asked after each tool too | The Agent SDK's [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) and `getSessionInfo()`, in a thread of its own with at most 512 MB, for at most 30 seconds |
+| **Codex** | `clientUserMessageId` | The user message it starts on has that ID. "OK" to `turn/steer` doesn't say it read it | `thread/turns/list`, in a new `app-server` that doesn't open the thread |
+| **Antigravity** | None | Its first output after it | It can't be. So it hears the message again, with a warning |
+
+Both agents name a message a moment before they save it: up to 60 ms for Claude Code, and 5 ms for Codex. So the last one
+an agent named is asked about too, until its turn ends, it compacts, or it names the next one. After Claude Code compacts,
+its session no longer lists what came before. If neither the message nor the last one before it is there, it can't say.
 
 ## What the terms say
 

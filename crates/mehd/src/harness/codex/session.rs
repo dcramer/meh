@@ -3,7 +3,7 @@ use super::{
     translator::{CAPABILITIES, Translator},
 };
 use crate::adapter::{
-    self, Agent, Capabilities, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
+    self, Agent, Asks, Capabilities, ItsSkills, Known, NotSent, NotStarted, Output, Reply, SignIn,
     skills::as_it_reads_them, terms::unlisted_setting,
 };
 use crate::{
@@ -97,10 +97,17 @@ struct Asking {
     answers: Map<String, Value>,
 }
 
+struct Unread {
+    handover: String,
+    turn: Option<String>,
+}
+
 #[derive(Default)]
 struct State {
     turn: Option<String>,
     last_finished: Option<String>,
+    unread: Option<Unread>,
+    answered: Option<String>,
     asking: Option<Asking>,
     commands: HashSet<String>,
     helpers: HashSet<String>,
@@ -134,6 +141,39 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    fn heard_or_dropped(&mut self, main: &str, method: &str, params: &Value) -> Vec<Output> {
+        if params["threadId"] != main {
+            return vec![];
+        }
+        let mut said = vec![];
+        if method.starts_with("item/") || method == "turn/completed" {
+            said.extend(self.answered.take().map(|handover| Output::Heard {
+                handover,
+                is_saved: true,
+            }));
+        }
+        let names = params["item"]["clientId"].as_str();
+        let names = names.filter(|_| method == "item/started");
+        let is_named = |unread: &mut Unread| names == Some(&unread.handover);
+        if let Some(unread) = self.unread.take_if(is_named) {
+            said.push(Output::Heard {
+                handover: unread.handover,
+                is_saved: false,
+            });
+        }
+        if method == "turn/completed" {
+            said.extend(self.dropped());
+        }
+        said
+    }
+
+    fn dropped(&mut self) -> Option<Output> {
+        let over = &self.last_finished;
+        let is_over = |unread: &mut Unread| unread.turn.is_some() && unread.turn == *over;
+        let unread = self.unread.take_if(is_over)?;
+        Some(Output::Dropped(unread.handover))
     }
 
     fn saw_helper(&mut self, helper: &str, method: &str, params: &Value) {
@@ -388,6 +428,56 @@ pub async fn skills_in(peer: &Peer, folder: &Path, packs: &[PathBuf]) -> Result<
     skills(peer, folder).await
 }
 
+const TURNS_AT_ONCE: u32 = 10;
+const NEVER_BEGAN: &str = "thread not loaded: ";
+
+fn may_have_read_what_it_doesnt_list(newest: Option<&Value>) -> bool {
+    let is_cut_off = |turn: &&Value| turn["status"] != "completed" && turn["status"] != "failed";
+    newest.filter(is_cut_off).is_some_and(|turn| {
+        let last = turn["items"].as_array().and_then(|items| items.last());
+        last.is_none_or(|item| item["type"] != "userMessage")
+    })
+}
+
+pub async fn what_it_heard(peer: &Peer, asks: &Asks) -> Result<Known> {
+    let mut handovers = vec![];
+    let mut would_show_the_rest = None;
+    let mut cursor = Value::Null;
+    let session = &asks.session;
+    loop {
+        let page = json!({"threadId": session, "limit": TURNS_AT_ONCE, "cursor": cursor,
+            "itemsView": "full"});
+        let reply = match peer.request("thread/turns/list", page).await {
+            Err(RpcError::Refused(INVALID, why, _)) if why == format!("{NEVER_BEGAN}{session}") => {
+                return Ok(Known::NoSession);
+            }
+            reply => reply?,
+        };
+        let newest_first = reply["data"]
+            .as_array()
+            .ok_or(SessionError::Unexpected("thread/turns/list"))?;
+        let would_show = *would_show_the_rest
+            .get_or_insert_with(|| !may_have_read_what_it_doesnt_list(newest_first.first()));
+        let items = newest_first
+            .iter()
+            .filter_map(|turn| turn["items"].as_array());
+        let names = items.flatten().filter_map(|item| item["clientId"].as_str());
+        let names: Vec<_> = names.map(str::to_owned).collect();
+        let is_among_older = names
+            .iter()
+            .any(|name| Some(name) == asks.last_known.as_ref());
+        let is_wanted = |name: &String| asks.handovers.contains(name);
+        handovers.extend(names.into_iter().filter(is_wanted));
+        cursor = reply["nextCursor"].clone();
+        if cursor.is_null() || is_among_older || handovers.len() >= asks.handovers.len() {
+            return Ok(Known::Has {
+                handovers,
+                would_show_the_rest: would_show,
+            });
+        }
+    }
+}
+
 fn read_model(model: &Value) -> Option<Model> {
     let text = |key: &str| model[key].as_str().map(str::to_owned);
     let efforts = model["supportedReasoningEfforts"]
@@ -542,31 +632,62 @@ impl Session {
         input(&content.await)
     }
 
-    pub async fn send(&self, content: &[Block]) -> Result<()> {
+    pub async fn send(&self, handover: &str, content: &[Block]) -> Result<()> {
         let params = json!({
             "threadId": self.thread,
             "input": self.input(content).await,
             "model": self.choice.model,
             "effort": self.choice.effort,
+            "clientUserMessageId": handover,
         });
-        let reply = self.peer.request("turn/start", params).await?;
+        let reply = self.hands(handover, None, "turn/start", params).await?;
         let Some(turn) = reply["turn"]["id"].as_str() else {
             tracing::warn!("Codex took a message without naming its turn");
             return Ok(());
         };
         let mut state = self.state.lock().unwrap();
+        if let Some(unread) = &mut state.unread {
+            unread.turn = Some(turn.to_owned());
+        }
         if state.last_finished.as_deref() != Some(turn) {
             state.turn = Some(turn.to_owned());
+        }
+        if let (Some(dropped), Some(outputs)) = (state.dropped(), self.outputs.upgrade()) {
+            let _ = outputs.send(dropped);
         }
         Ok(())
     }
 
-    pub async fn steer(&self, content: &[Block]) -> Result<()> {
+    pub async fn steer(&self, handover: &str, content: &[Block]) -> Result<()> {
         let input = self.input(content).await;
         let turn = self.running()?;
-        let params = json!({"threadId": self.thread, "expectedTurnId": turn, "input": input});
-        self.peer.request("turn/steer", params).await?;
+        let params = json!({
+            "threadId": self.thread,
+            "expectedTurnId": turn,
+            "input": input,
+            "clientUserMessageId": handover,
+        });
+        self.hands(handover, Some(turn), "turn/steer", params)
+            .await?;
         Ok(())
+    }
+
+    async fn hands(
+        &self,
+        handover: &str,
+        turn: Option<String>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        self.state.lock().unwrap().unread = Some(Unread {
+            handover: handover.to_owned(),
+            turn,
+        });
+        let reply = self.peer.request(method, params).await;
+        if reply.is_err() {
+            self.state.lock().unwrap().unread = None;
+        }
+        Ok(reply?)
     }
 
     pub async fn interrupt(&self) -> Result<()> {
@@ -590,9 +711,11 @@ impl Session {
                 asking.current = ask(&next, &outputs);
                 state.asking = Some(asking);
             }
-            None => self
-                .peer
-                .respond(asking.request, json!({"answers": asking.answers}))?,
+            None => {
+                self.peer
+                    .respond(asking.request, json!({"answers": asking.answers}))?;
+                state.answered = Some(question.to_string());
+            }
         }
         Ok(())
     }
@@ -631,15 +754,16 @@ impl Agent for Codex {
 
     fn send<'a>(
         &'a mut self,
+        handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
         self.session.choose(choice.clone());
-        Box::pin(async { Ok(self.session.send(content).await?) })
+        Box::pin(async { Ok(self.session.send(handover, content).await?) })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(self.session.steer(content).await?) })
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Ok(self.session.steer(handover, content).await?) })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -742,6 +866,9 @@ impl Pump {
         if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
             state.saw(&self.thread, thread, method, params);
+            for said in state.heard_or_dropped(&self.thread, method, params) {
+                let _ = self.outputs.send(said);
+            }
         }
         for output in self.translator.notification(method, params, now_ms()) {
             let _ = self.outputs.send(output);
@@ -941,7 +1068,7 @@ mod tests {
 
         let hello = [Block::text("hello")];
         let (sent, params) = tokio::join!(
-            session.send(&hello),
+            session.send("h-1", &hello),
             fake.serve("turn/start", json!({"turn": {"id": "t1"}}))
         );
         sent.unwrap();
@@ -951,16 +1078,23 @@ mod tests {
         );
 
         let (steered, params) = tokio::join!(
-            session.steer(&hello),
+            session.steer("h-2", &hello),
             fake.serve("turn/steer", json!({"turnId": "t1"}))
         );
         steered.unwrap();
         assert_eq!(params["expectedTurnId"], "t1");
+        assert_eq!(params["clientUserMessageId"], "h-2");
+        assert!(
+            outputs.try_recv().is_err(),
+            "its OK doesn't mean it read that"
+        );
 
         let (stopped, _) =
             tokio::join!(session.interrupt(), fake.serve("turn/interrupt", json!({})));
         stopped.unwrap();
         fake.say(turn("turn/completed", "interrupted")).await;
+        let dropped = Some(Output::Dropped("h-2".into()));
+        assert_eq!(outputs.recv().await, dropped);
         assert!(matches!(
             outputs.recv().await,
             Some(Output::Event(EventKind::TurnFinished {
@@ -969,9 +1103,122 @@ mod tests {
             }))
         ));
         assert!(matches!(
-            session.steer(&hello).await,
+            session.steer("h-1", &hello).await,
             Err(SessionError::NotRunning)
         ));
+    }
+
+    #[tokio::test]
+    async fn codex_names_what_it_read_and_hands_back_what_it_didnt() {
+        let (session, mut outputs, mut fake, _) = start(None).await;
+        let hello = [Block::text("hello")];
+        let begins = json!({"turn": {"id": "t1"}});
+        let (sent, params) = tokio::join!(
+            session.send("h-1", &hello),
+            fake.serve("turn/start", begins)
+        );
+        sent.unwrap();
+        assert_eq!(params["clientUserMessageId"], "h-1");
+        let reads = |thread: &str, handover: &str| {
+            let item = json!({"type": "userMessage", "id": "u", "clientId": handover,
+                "content": []});
+            json!({"method": "item/started",
+                "params": {"threadId": thread, "turnId": "t1", "item": item}})
+        };
+        fake.say(turn("turn/started", "inProgress")).await;
+        fake.say(reads("helper", "h-1")).await;
+        fake.say(reads("main", "h-1")).await;
+        let started = Some(Output::Event(EventKind::TurnStarted));
+        assert_eq!(outputs.recv().await, started);
+        let heard = Output::Heard {
+            handover: "h-1".into(),
+            is_saved: false,
+        };
+        assert_eq!(outputs.recv().await, Some(heard));
+        let (steered, _) = tokio::join!(
+            session.steer("h-2", &hello),
+            fake.serve("turn/steer", json!({"turnId": "t1"}))
+        );
+        steered.unwrap();
+        fake.say(turn("turn/completed", "completed")).await;
+        assert_eq!(outputs.recv().await, Some(Output::Dropped("h-2".into())));
+        let last = outputs.recv().await;
+        assert!(matches!(
+            last,
+            Some(Output::Event(EventKind::TurnFinished { .. }))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_session_says_what_it_heard_and_whether_its_there_at_all() {
+        let (session, _outputs, mut fake, _) = start(None).await;
+        let peer = session.peer.clone();
+        let asks = |last_known: Option<&str>| Asks {
+            thread: meh_proto::id::ThreadId::made_at(1),
+            profile: meh_proto::id::ProfileId::made_at(1),
+            session: "main".into(),
+            handovers: vec!["h-2".into(), "h-9".into()],
+            last_known: last_known.map(str::to_owned),
+        };
+        let turn = |names: &[&str]| {
+            let items = names
+                .iter()
+                .map(|name| json!({"type": "userMessage", "clientId": name}));
+            json!({"status": "completed", "items": items.collect::<Vec<_>>()})
+        };
+        let newest = json!({"data": [turn(&["h-3"]), turn(&["h-1", "h-2"])], "nextCursor": "c"});
+        let oldest = json!({"data": [turn(&["h-0"])], "nextCursor": null});
+        let has_one = Known::Has {
+            handovers: vec!["h-2".into()],
+            would_show_the_rest: true,
+        };
+        let all = async |fake: &mut Fake| {
+            let first = fake.serve("thread/turns/list", newest.clone()).await;
+            assert_eq!(
+                first["itemsView"], "full",
+                "a summary leaves out what came mid-turn"
+            );
+            let second = fake.serve("thread/turns/list", oldest.clone()).await;
+            assert_eq!(second["cursor"], "c");
+        };
+        let everything = asks(None);
+        let (known, ()) = tokio::join!(what_it_heard(&peer, &everything), all(&mut fake));
+        assert_eq!(known.unwrap(), has_one);
+        let since = asks(Some("h-1"));
+        let (known, _) = tokio::join!(
+            what_it_heard(&peer, &since),
+            fake.serve("thread/turns/list", newest.clone())
+        );
+        assert_eq!(known.unwrap(), has_one, "what's older can't have it");
+        let failed = async |fake: &mut Fake, why: &str| {
+            let request = fake.next().await;
+            let error = json!({"code": INVALID, "message": why});
+            fake.say(json!({"id": request["id"], "error": error})).await;
+        };
+        let gone = failed(&mut fake, "thread not loaded: main");
+        let (known, ()) = tokio::join!(what_it_heard(&peer, &since), gone);
+        assert_eq!(known.unwrap(), Known::NoSession);
+        let unclear = failed(&mut fake, "the disk is on fire");
+        let (known, ()) = tokio::join!(what_it_heard(&peer, &since), unclear);
+        assert!(known.is_err());
+    }
+
+    #[test]
+    fn a_cut_off_turn_may_have_read_a_message_a_moment_before_its_listed() {
+        let asked = json!({"type": "userMessage", "clientId": "h-1"});
+        let ran = json!({"type": "commandExecution", "status": "completed"});
+        for (status, items, may_have) in [
+            ("completed", vec![&asked, &ran], false),
+            ("interrupted", vec![], true),
+            ("interrupted", vec![&asked], false),
+            ("interrupted", vec![&asked, &ran], true),
+            ("inProgress", vec![&asked, &ran], true),
+        ] {
+            let turn = json!({"status": status, "items": items});
+            let may = may_have_read_what_it_doesnt_list(Some(&turn));
+            assert_eq!(may, may_have, "{turn}");
+        }
+        assert!(!may_have_read_what_it_doesnt_list(None));
     }
 
     #[tokio::test]
@@ -987,7 +1234,7 @@ mod tests {
             fake.say(json!({"id": request["id"], "result": {"turn": {"id": "t1"}}}))
                 .await;
         };
-        let (sent, ()) = tokio::join!(session.send(&hello), serve);
+        let (sent, ()) = tokio::join!(session.send("h-1", &hello), serve);
         sent.unwrap();
         assert!(matches!(
             session.interrupt().await,
@@ -1061,7 +1308,7 @@ mod tests {
                 drop(fake);
                 None
             };
-            let (sent, _still_there) = tokio::join!(session.send(&hello), serve);
+            let (sent, _still_there) = tokio::join!(session.send("h-1", &hello), serve);
             NotSent::from(sent.unwrap_err())
         };
         let refused = failed(Some((INVALID, "no such model"))).await;
@@ -1073,7 +1320,7 @@ mod tests {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
         assert_eq!(outputs.recv().await, None);
-        let sent = session.send(&[Block::text("hello")]).await;
+        let sent = session.send("h-1", &[Block::text("hello")]).await;
         assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
     }
 
@@ -1125,7 +1372,7 @@ mod tests {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
         assert_eq!(meh_testing::soon(outputs.recv()).await, None);
-        assert!(session.send(&[Block::text("hello")]).await.is_err());
+        assert!(session.send("h-1", &[Block::text("hello")]).await.is_err());
     }
 
     #[test]

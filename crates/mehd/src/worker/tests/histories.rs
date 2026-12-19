@@ -5,17 +5,10 @@ use tokio::{sync::Notify, time::timeout};
 const AT_COMMIT: u64 = 30;
 const LENGTH: usize = 12;
 const STEPS: &str = "send, send, send, send, finish, finish, step, stop, refuse, recover, die, \
-                     crash, finish vanish send, finish doubt send, quit, queue";
+                     crash, late send stop, finish vanish send, finish doubt send, quit, queue";
 const ENDING: [&str; 4] = ["recover", "finish", "send", "finish"];
-const STILL_OPEN: [(&str, &str, &str, &str); 2] = [
-    ("#121", "hang", "hang send stop", "stop got no answer"),
-    (
-        "#143",
-        "forget",
-        "send send forget",
-        r#"["m0", "m2"] is out of order"#,
-    ),
-];
+const STILL_OPEN: [(&str, &str, &str, &str); 1] =
+    [("#121", "hang", "hang send stop", "stop got no answer")];
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_history_)'";
 const ONCE_NOTHING_ELSE_HAPPENS: Duration = Duration::from_secs(1);
 
@@ -101,16 +94,6 @@ impl History {
         script.wont_listen.take_if(|why| *why != refused());
     }
 
-    fn turn_began_at(&self) -> usize {
-        let heard = self.fake.heard();
-        let began = heard.iter().rposition(|told| told.starts_with("send"));
-        began.filter(|_| self.runs()).unwrap_or(heard.len())
-    }
-
-    fn agent_forgets(&self, from: usize) {
-        self.fake.0.lock().unwrap().heard.truncate(from);
-    }
-
     pub(super) async fn take(&mut self, step: &str) {
         let script = || self.fake.0.lock().unwrap();
         match step {
@@ -127,10 +110,6 @@ impl History {
                 }
             }
             "stop" => drop(self.worker.interrupt(self.thread).await),
-            "forget" => {
-                self.agent_forgets(self.turn_began_at() + 1);
-                let _ = self.worker.interrupt(self.thread).await;
-            }
             "step" => self.worker.tool_done(self.thread).await.unwrap(),
             "refuse" => {
                 let mut script = script();
@@ -140,6 +119,8 @@ impl History {
             "recover" => {
                 let mut script = script();
                 (script.wont_listen, script.wont_steer) = (None, None);
+                (script.reads_late, script.begins_by_itself) = (false, false);
+                script.cant_say = false;
                 script
                     .starts_after
                     .take()
@@ -148,10 +129,21 @@ impl History {
             }
             "die" => self.agent_is_gone(),
             "crash" => {
-                if self.has_agent() {
-                    self.agent_forgets(self.turn_began_at());
-                }
+                self.fake.never_saved_what_it_just_read();
                 self.agent_is_gone();
+            }
+            "late" => script().reads_late = true,
+            "eager" => {
+                let mut script = script();
+                (script.reads_late, script.begins_by_itself) = (true, true);
+            }
+            "mute" => script().cant_say = true,
+            "gasp" => self.fake.dies_reading(true),
+            "swallow" => self.fake.dies_reading(false),
+            "compact" => {
+                if self.has_agent() && self.runs() {
+                    self.fake.compacts();
+                }
             }
             "vanish" => self.agent_wont_take_the_next(NotSent::Stopped),
             "doubt" => self.agent_wont_take_the_next(NotSent::Unsure),
@@ -166,22 +158,18 @@ impl History {
     }
 
     fn check(&self, has_to_have_all: bool) -> std::result::Result<(), String> {
-        let since = self.fake.0.lock().unwrap().session_began_at;
-        let (said, heard) = (&self.said, &self.fake.heard()[since..]);
-        let (mut read, mut turn) = (vec![], vec![]);
+        let (said, heard) = (&self.said, &self.fake.its_session_has());
+        let mut read = vec![];
         for told in heard {
-            let warns = told.contains("You may already have had");
-            let is_new_turn = told.starts_with("send");
-            let turn_before = is_new_turn.then(|| std::mem::take(&mut turn));
-            let turn_before = turn_before.filter(|_| warns).unwrap_or_default();
+            if told.contains("You may already have had") {
+                return Err(format!("its session could say: {heard:#?}"));
+            }
             let words = told.split([' ', '+']);
             for word in words.filter(|word| said.iter().any(|it| it == word)) {
-                if !read.contains(&word) {
-                    read.push(word);
-                } else if !turn_before.contains(&word) {
-                    return Err(format!("{word} came again without a word: {heard:#?}"));
+                if read.contains(&word) {
+                    return Err(format!("{word} came again: {heard:#?}"));
                 }
-                turn.push(word);
+                read.push(word);
             }
         }
         if !said.iter().zip(&read).all(|(said, read)| said == read) {
@@ -207,9 +195,10 @@ impl History {
             let script = history.fake.0.lock().unwrap();
             let hangs = script.starts_after.is_some();
             let listens = !hangs && !matches!(script.wont_listen, Some(NotSent::Refused(_)));
+            let reads_at_once = !script.reads_late && script.unread.is_empty();
             let hears = match *step {
-                "send" => !ran || script.steers_at_once,
-                "finish" | "step" => ran,
+                "send" => !ran || (script.steers_at_once && reads_at_once),
+                "finish" | "step" => ran && reads_at_once,
                 _ => false,
             };
             drop(script);

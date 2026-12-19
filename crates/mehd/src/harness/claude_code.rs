@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     adapter::{
-        Inspected, Looks, NotStarted, Reply, Running, SignIn,
+        self, Asks, Inspected, Looks, NotStarted, Reply, Running, SignIn,
         sessions::{Search, starts_with},
     },
     install::npm::{Package, Setup},
@@ -225,6 +225,19 @@ impl Runs for Runner {
 
     fn answer_once<'a>(&'a self, _: &'a Shop, _: &'a SignIn, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("Claude Code names its own threads".to_owned()) })
+    }
+
+    fn what_it_heard<'a>(
+        &'a self,
+        shop: &'a Shop,
+        sign_in: &'a SignIn,
+        asks: &'a Asks,
+    ) -> Reply<'a, adapter::Known> {
+        Box::pin(async move {
+            let sidecar = self.sidecar(shop).await?;
+            let asked = sidecar.what_it_heard(sign_in, asks).await;
+            asked.map_err(|error| error.to_string())
+        })
     }
 
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck {

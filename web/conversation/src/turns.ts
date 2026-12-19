@@ -464,6 +464,7 @@ export class Turns {
     if (!messages.length) return;
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
+    const beginsIt = turn.begun && turn.items.length === turn.leadCount;
     for (const { id, from, sender, content, seq, answers } of messages) {
       const isTask = this.#awaitsTask && from === "thread";
       this.#awaitsTask = false;
@@ -476,6 +477,7 @@ export class Turns {
       this.#say({ ...message, answers: { ...answers, workedMs: turn.workedMs, steps: turn.steps } }, at, turn);
       this.#startClock(turn, at);
     }
+    if (beginsIt) turn.leadCount = turn.items.length;
   }
 
   #taking(seq: number): Turn {

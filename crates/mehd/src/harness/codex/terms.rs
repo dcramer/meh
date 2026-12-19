@@ -32,8 +32,24 @@ pub const RULES: Rules = &[
             "config.mcp_servers",
         ],
     ),
-    ("turn/start", &["threadId", "input", "model", "effort"]),
-    ("turn/steer", &["threadId", "expectedTurnId", "input"]),
+    (
+        "thread/turns/list",
+        &["threadId", "limit", "cursor", "itemsView"],
+    ),
+    (
+        "turn/start",
+        &[
+            "threadId",
+            "input",
+            "model",
+            "effort",
+            "clientUserMessageId",
+        ],
+    ),
+    (
+        "turn/steer",
+        &["threadId", "expectedTurnId", "input", "clientUserMessageId"],
+    ),
     ("turn/interrupt", &["threadId", "turnId"]),
 ];
 

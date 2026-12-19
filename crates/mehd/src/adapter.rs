@@ -40,6 +40,39 @@ pub enum Output {
     Title(String),
     SignedOut,
     CutOff(String),
+    Heard { handover: String, is_saved: bool },
+    Dropped(String),
+}
+
+pub struct Asks {
+    pub thread: ThreadId,
+    pub profile: ProfileId,
+    pub session: String,
+    pub handovers: Vec<String>,
+    pub last_known: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Known {
+    NoSession,
+    Has {
+        handovers: Vec<String>,
+        would_show_the_rest: bool,
+    },
+}
+
+pub fn new_uuid() -> String {
+    let bits =
+        rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
+    let hex = format!("{bits:032x}");
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 pub fn retrying(company: &str, status: Option<u64>) -> String {
@@ -67,10 +100,11 @@ pub trait Agent: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     fn send<'a>(
         &'a mut self,
+        handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent>;
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
@@ -80,6 +114,9 @@ pub trait Agent: Send + Sync {
     }
     fn is_signed_in(&self) -> bool {
         true
+    }
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        false
     }
     fn can_rest(&self) -> bool {
         false
@@ -143,10 +180,15 @@ impl Agent for NotSignedIn {
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
     }
-    fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+    fn send<'a>(
+        &'a mut self,
+        _: &'a str,
+        _: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
         Self::takes_nothing()
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Self::takes_nothing()
     }
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -270,6 +312,9 @@ pub struct Looks {
 
 pub trait Launcher: Send + Sync {
     fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted>;
+    fn ask<'a>(&'a self, _: &'a Asks) -> Reply<'a, Known> {
+        Box::pin(async { Err("this agent can't say what it heard".to_owned()) })
+    }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         None
     }

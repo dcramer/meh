@@ -110,7 +110,16 @@ impl Agent for Echo {
             names_threads: false,
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+    fn send<'a>(
+        &'a mut self,
+        handover: &'a str,
+        content: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        let heard = Output::Heard {
+            handover: handover.to_owned(),
+            is_saved: true,
+        };
         let content = content.to_vec();
         let runs = content.iter().find_map(|block| match block {
             Block::Text { text } => text.strip_prefix("run "),
@@ -140,13 +149,15 @@ impl Agent for Echo {
                 .into(),
             }
         };
-        let all = [Some(EventKind::TurnStarted), ran, Some(said), Some(end)];
+        let _ = self.0.send(Output::Event(EventKind::TurnStarted));
+        let _ = self.0.send(heard);
+        let all = [ran, Some(said), Some(end)];
         for kind in all.into_iter().flatten() {
             let _ = self.0.send(Output::Event(kind));
         }
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {

@@ -15,5 +15,5 @@ filter = "all()"
 setup = "room"
 
 [[profile.default.overrides]]
-filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_/)'
+filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_|^harness::hearing::/)'
 threads-required = 4

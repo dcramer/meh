@@ -5,7 +5,7 @@ mod translator;
 use super::{AlsoTakes, KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting};
 use crate::{
     adapter::{
-        Inspected, Looks, NotSignedIn, NotStarted, Reply, Running, SignIn,
+        Asks, Inspected, Known, Looks, NotSignedIn, NotStarted, Reply, Running, SignIn,
         sessions::{self, Search, starts_with},
         skills::in_packs,
     },
@@ -212,6 +212,10 @@ impl Runs for Runner {
             spare.leaves_nothing().await;
             said
         })
+    }
+
+    fn what_it_heard<'a>(&'a self, _: &'a Shop, _: &'a SignIn, _: &'a Asks) -> Reply<'a, Known> {
+        Box::pin(async { Err("Antigravity can't say what it heard".to_owned()) })
     }
 
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck {

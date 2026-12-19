@@ -297,6 +297,15 @@ impl Installer {
         })
     }
 
+    pub fn is_copy_of(&self, of: Harness, program: &str) -> bool {
+        if self.given {
+            let own = self.own(of).map(|own| own.path);
+            return own.is_some_and(|own| own == Path::new(program));
+        }
+        let copies = self.all.join(format!("{}-", of.slug()));
+        program.starts_with(&*copies.to_string_lossy())
+    }
+
     fn own(&self, of: Harness) -> Option<Program> {
         if self.given {
             given(&self.all, of)

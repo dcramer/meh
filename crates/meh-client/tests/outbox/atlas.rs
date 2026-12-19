@@ -59,9 +59,19 @@ impl Agent for Echo {
             names_threads: false,
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+    fn send<'a>(
+        &'a mut self,
+        handover: &'a str,
+        content: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        let heard = Output::Heard {
+            handover: handover.to_owned(),
+            is_saved: true,
+        };
         if content.contains(&Block::text(TAKES_LONG)) {
             let _ = self.0.send(Output::Event(EventKind::TurnStarted));
+            let _ = self.0.send(heard);
             return Box::pin(async { Ok(()) });
         }
         let finished = EventKind::TurnFinished {
@@ -77,16 +87,14 @@ impl Agent for Echo {
             offer: None,
         };
         let asked = content.contains(&Block::text(ASKS)).then_some(asked);
-        for kind in [EventKind::TurnStarted]
-            .into_iter()
-            .chain(asked)
-            .chain([finished])
-        {
+        let _ = self.0.send(Output::Event(EventKind::TurnStarted));
+        let _ = self.0.send(heard);
+        for kind in asked.into_iter().chain([finished]) {
             let _ = self.0.send(Output::Event(kind));
         }
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {

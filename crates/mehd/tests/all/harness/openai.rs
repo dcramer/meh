@@ -1,6 +1,6 @@
 use super::{
     mind::{Does, Mind},
-    network::{Asked, listen},
+    network::{Asked, listen, thinks_if_told_to},
 };
 use axum::{
     Json, Router,
@@ -54,6 +54,14 @@ impl PretendOpenai {
     pub fn heard(&self) -> Vec<Asked> {
         std::mem::take(&mut self.account.lock().unwrap().heard)
     }
+
+    pub fn conversations(&self) -> Vec<String> {
+        let account = self.account.lock().unwrap();
+        let heard = account.heard.iter();
+        heard
+            .map(|asked| asked.request["input"].to_string())
+            .collect()
+    }
 }
 
 async fn list(State((account, _)): State<Its>) -> Json<Value> {
@@ -86,6 +94,7 @@ async fn respond(
             request: request.clone(),
         });
     }
+    thinks_if_told_to(&request["input"]).await;
     let said = match mind.does(&request) {
         Does::Uses(name, input) => {
             let (server, name) = match name.rsplit_once("__") {

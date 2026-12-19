@@ -26,8 +26,14 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 
 const LATE_MS: u64 = 60 * 1000;
 
+struct Unread {
+    handover: String,
+    is_begun: bool,
+}
+
 pub struct Translator {
     folder: PathBuf,
+    unread: Option<Unread>,
     in_turn: bool,
     turns: u64,
     interrupting: bool,
@@ -59,6 +65,7 @@ impl Translator {
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
+            unread: None,
             in_turn: false,
             turns: 0,
             interrupting: false,
@@ -98,6 +105,61 @@ impl Translator {
 
     pub fn in_turn(&self) -> bool {
         self.in_turn
+    }
+
+    pub fn is_handed(&mut self, handover: &str) {
+        self.unread = Some(Unread {
+            handover: handover.to_owned(),
+            is_begun: false,
+        });
+    }
+
+    pub fn didnt_get(&mut self, handover: &str) {
+        self.unread.take_if(|unread| unread.handover == handover);
+    }
+
+    pub fn may_begin_what_it_hasnt_read(&self) -> bool {
+        self.unread.as_ref().is_some_and(|unread| !unread.is_begun)
+    }
+
+    pub fn what_its_session_may_have(&self, message: &Value) -> Option<String> {
+        let is_new_request = message["event"]["type"] == "message_start";
+        let is_said = message["type"] == "assistant";
+        let is_its_own = message["parent_tool_use_id"].is_null();
+        let unread = self.unread.as_ref()?;
+        let may_have_it = is_its_own && (is_new_request || is_said);
+        may_have_it.then(|| unread.handover.clone())
+    }
+
+    pub fn has_in_its_session(&mut self, handover: &str) -> Option<Output> {
+        let unread = self.unread.take_if(|unread| unread.handover == handover)?;
+        Some(Output::Heard {
+            handover: unread.handover,
+            is_saved: true,
+        })
+    }
+
+    fn hears(&mut self, message: &Value) -> Option<Output> {
+        let begins = message["type"] == "system" && message["subtype"] == "init";
+        if let Some(unread) = self.unread.as_mut().filter(|_| begins) {
+            unread.is_begun = true;
+        }
+        let names_it = matches!(
+            message["type"].as_str(),
+            Some("assistant" | "stream_event" | "result")
+        );
+        let names = message["user_message_uuids"].as_array();
+        let mut names = names
+            .into_iter()
+            .flatten()
+            .chain([&message["user_message_uuid"]]);
+        let unread = self
+            .unread
+            .take_if(|unread| names_it && names.any(|name| *name == unread.handover))?;
+        Some(Output::Heard {
+            handover: unread.handover,
+            is_saved: message["type"] == "result",
+        })
     }
 
     pub fn interrupting(&mut self) {
@@ -144,7 +206,8 @@ impl Translator {
     }
 
     pub fn message(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
-        let mut out = self.read(message, now_ms);
+        let mut out: Vec<_> = self.hears(message).into_iter().collect();
+        out.extend(self.read(message, now_ms));
         if self.in_turn {
             out.extend(self.did_not_go_on());
         }

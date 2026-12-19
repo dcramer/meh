@@ -2,6 +2,7 @@ use super::offers::MayOffer;
 use super::{
     actor::{
         WRITE_AGAIN,
+        asking::SHOULD_HAVE_READ_IT_WITHIN,
         cut_off::MOST_CUT_OFFS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
         handing::{MOST_NOTED, NOBODY_ASKED},
@@ -11,8 +12,8 @@ use super::{
     *,
 };
 use crate::adapter::{
-    Agent, Capabilities, Inspected, Launch, NotSent, NotSignedIn, NotStarted, Output, Reply,
-    Running, SignIn,
+    Agent, Asks, Capabilities, Inspected, Known, Launch, NotSent, NotSignedIn, NotStarted, Output,
+    Reply, Running, SignIn,
 };
 use crate::aside::tests::goes_on_while_locked;
 use crate::spare::Spare;
@@ -30,7 +31,7 @@ use meh_proto::{
     thread::Mark,
 };
 use meh_testing::passes;
-use std::{path::Path, process::Command as Process, time::Duration};
+use std::{collections::BTreeMap, path::Path, process::Command as Process, time::Duration};
 
 mod cleaning;
 mod histories;
@@ -49,7 +50,6 @@ const TURNS_ALONE: usize = MOST_WAKES as usize;
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
-    session_began_at: usize,
     launches: Vec<Option<String>>,
     counted: Vec<u64>,
     say: Option<mpsc::UnboundedSender<Output>>,
@@ -73,21 +73,181 @@ struct Script {
     longest: Option<usize>,
     wont_steer: Option<NotSent>,
     while_steered: Option<Box<dyn FnOnce() + Send>>,
+    sessions_made: usize,
+    session: String,
+    sessions: BTreeMap<String, Session>,
+    just_read: Option<Read>,
+    unread: Vec<Read>,
+    unnamed: Vec<String>,
+    asked: Vec<Vec<String>>,
+    answers_after: Option<Arc<tokio::sync::Notify>>,
+    cant_say: bool,
+    reads_late: bool,
+    begins_by_itself: bool,
+    saves_nothing: bool,
+    couldnt_say: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    ItHasIt,
+    ItHasnt,
+    Nothing,
+}
+
+impl Says {
+    const ALL: [Self; 3] = [Self::ItHasIt, Self::ItHasnt, Self::Nothing];
+}
+
+#[derive(Clone, Default)]
+struct Session {
+    saved: Vec<Read>,
+    shown_from: usize,
+}
+
+impl Session {
+    fn keeps_all_but(&mut self, read: &Read) {
+        self.saved.retain(|it| it.handover != read.handover);
+    }
+}
+
+#[derive(Clone)]
+struct Read {
+    session: String,
+    handover: String,
+    text: String,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<Script>>);
 
+struct FakeAgent {
+    fake: Fake,
+    session: String,
+}
+
+impl std::ops::Deref for FakeAgent {
+    type Target = Fake;
+    fn deref(&self) -> &Fake {
+        &self.fake
+    }
+}
+
+fn text_of(verb: &str, content: &[Block]) -> String {
+    let text = content.iter().map(|b| match b {
+        Block::Text { text } => text.as_str(),
+        Block::Image {
+            data: Data::Blob { .. },
+            ..
+        } => "missing",
+        _ => "?",
+    });
+    format!("{verb} {}", text.collect::<Vec<_>>().join("+"))
+}
+
 impl Fake {
+    fn outputs(&self, output: Output) {
+        let script = self.0.lock().unwrap();
+        script.say.as_ref().unwrap().send(output).unwrap();
+    }
+
     fn say(&self, kind: EventKind) {
-        self.0
-            .lock()
-            .unwrap()
-            .say
-            .as_ref()
-            .unwrap()
-            .send(Output::Event(kind))
-            .unwrap();
+        let begins = kind == EventKind::TurnStarted;
+        let ends = matches!(kind, EventKind::TurnFinished { .. });
+        let begins_by_itself = self.0.lock().unwrap().begins_by_itself;
+        if ends && !begins_by_itself {
+            let unread = std::mem::take(&mut self.0.lock().unwrap().unread);
+            for read in unread {
+                self.outputs(Output::Dropped(read.handover));
+            }
+        }
+        self.outputs(Output::Event(kind));
+        if ends {
+            self.0.lock().unwrap().just_read = None;
+        }
+        if begins {
+            let unnamed = std::mem::take(&mut self.0.lock().unwrap().unnamed);
+            for handover in unnamed {
+                self.names(handover);
+            }
+        }
+        if ends && !self.0.lock().unwrap().unread.is_empty() {
+            self.outputs(Output::Event(EventKind::TurnStarted));
+            self.reads_whats_unread();
+        }
+    }
+
+    fn names(&self, handover: String) {
+        let is_saved = false;
+        self.outputs(Output::Heard { handover, is_saved });
+    }
+
+    fn reads(&self, read: Read) {
+        let mut script = self.0.lock().unwrap();
+        script.heard.push(read.text.clone());
+        let is_saved = !script.saves_nothing;
+        let session = script.sessions.entry(read.session.clone()).or_default();
+        session.saved.extend(is_saved.then(|| read.clone()));
+        script.just_read = Some(read);
+    }
+
+    fn reads_whats_unread(&self) {
+        let unread = std::mem::take(&mut self.0.lock().unwrap().unread);
+        for read in unread {
+            let handover = read.handover.clone();
+            self.reads(read);
+            self.names(handover);
+        }
+    }
+
+    fn never_saved_what_it_just_read(&self) {
+        let mut script = self.0.lock().unwrap();
+        let Some(read) = script.just_read.take() else {
+            return;
+        };
+        let session = script.sessions.get_mut(&read.session).unwrap();
+        session.keeps_all_but(&read);
+    }
+
+    fn its_session_says(&self, says: Says) {
+        if says == Says::ItHasnt {
+            self.never_saved_what_it_just_read();
+        }
+        self.0.lock().unwrap().cant_say = says == Says::Nothing;
+    }
+
+    fn its_session_has(&self) -> Vec<String> {
+        let script = self.0.lock().unwrap();
+        let session = script.sessions.get(&script.session);
+        let saved = session.into_iter().flat_map(|session| &session.saved);
+        saved.map(|read| read.text.clone()).collect()
+    }
+
+    fn couldnt_say(&self) -> bool {
+        self.0.lock().unwrap().couldnt_say
+    }
+
+    fn dies_reading(&self, names_it: bool) {
+        let unread = std::mem::take(&mut self.0.lock().unwrap().unread);
+        for read in unread {
+            let handover = read.handover.clone();
+            self.reads(read);
+            if names_it {
+                self.names(handover);
+            }
+        }
+        self.0.lock().unwrap().say = None;
+    }
+
+    fn compacts(&self) {
+        {
+            let mut script = self.0.lock().unwrap();
+            let session = script.session.clone();
+            let session = script.sessions.entry(session).or_default();
+            session.shown_from = session.saved.len();
+        }
+        self.say(EventKind::Compacted);
+        self.0.lock().unwrap().just_read = None;
     }
 
     fn heard(&self) -> Vec<String> {
@@ -95,16 +255,7 @@ impl Fake {
     }
 
     fn hear(&self, verb: &str, content: &[Block]) {
-        let text = content.iter().map(|b| match b {
-            Block::Text { text } => text.as_str(),
-            Block::Image {
-                data: Data::Blob { .. },
-                ..
-            } => "missing",
-            _ => "?",
-        });
-        let text = format!("{verb} {}", text.collect::<Vec<_>>().join("+"));
-        self.0.lock().unwrap().heard.push(text);
+        self.0.lock().unwrap().heard.push(text_of(verb, content));
     }
 
     fn panic_if_told_to(&self) {
@@ -116,9 +267,9 @@ impl Fake {
     }
 }
 
-impl Agent for Fake {
+impl Agent for FakeAgent {
     fn session(&self) -> String {
-        format!("session-{}", self.0.lock().unwrap().gone.len() + 1)
+        self.session.clone()
     }
     fn capabilities(&self) -> Capabilities {
         let script = self.0.lock().unwrap();
@@ -128,7 +279,12 @@ impl Agent for Fake {
             names_threads: script.names_threads,
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+    fn send<'a>(
+        &'a mut self,
+        handover: &'a str,
+        content: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
         let longest = self.0.lock().unwrap().longest;
         let length = content.iter().map(|block| match block {
             Block::Text { text }
@@ -144,7 +300,11 @@ impl Agent for Fake {
         }
         let wont_listen = self.0.lock().unwrap().wont_listen.clone();
         if !matches!(wont_listen, Some(NotSent::Refused(_) | NotSent::Stopped)) {
-            self.hear("send", content);
+            self.reads(Read {
+                session: self.session.clone(),
+                handover: handover.to_owned(),
+                text: text_of("send", content),
+            });
         }
         self.panic_if_told_to();
         if let Some(why) = wont_listen {
@@ -154,19 +314,31 @@ impl Agent for Fake {
             }
             return Box::pin(async { Err(why) });
         }
+        self.0.lock().unwrap().unnamed.push(handover.to_owned());
         if !self.0.lock().unwrap().is_slow {
             self.say(EventKind::TurnStarted);
         }
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         let while_steered = self.0.lock().unwrap().while_steered.take();
         while_steered.into_iter().for_each(|happens| happens());
         let wont_steer = self.0.lock().unwrap().wont_steer.clone();
         if !matches!(wont_steer, Some(NotSent::Refused(_))) {
-            self.hear("steer", content);
+            self.0.lock().unwrap().unread.push(Read {
+                session: self.session.clone(),
+                handover: handover.to_owned(),
+                text: text_of("steer", content),
+            });
+            if !self.0.lock().unwrap().reads_late {
+                self.reads_whats_unread();
+            }
         }
         Box::pin(async { wont_steer.map_or(Ok(()), Err) })
+    }
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        let script = self.0.lock().unwrap();
+        script.begins_by_itself && !script.unread.is_empty()
     }
     fn interrupt(&self) -> Reply<'_, ()> {
         self.panic_if_told_to();
@@ -205,8 +377,17 @@ impl Agent for Fake {
         self.hear("stop_task", &[Block::text(task)]);
         Box::pin(async { Ok(()) })
     }
-    fn answer(&self, _: QuestionId, answer: &str) -> std::result::Result<(), String> {
-        self.hear("answer", &[Block::text(answer)]);
+    fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {
+        let content = [Block::text(answer)];
+        self.hear("answer", &content);
+        let read = Read {
+            session: self.session.clone(),
+            handover: question.to_string(),
+            text: text_of("answer", &content),
+        };
+        let mut script = self.0.lock().unwrap();
+        let session = script.sessions.entry(read.session.clone()).or_default();
+        session.saved.push(read);
         Ok(())
     }
 }
@@ -216,15 +397,13 @@ impl Launcher for Fake {
         let mut script = self.0.lock().unwrap();
         script.launches.push(launch.resume.clone());
         script.is_outdated = false;
-        if launch.resume.is_none() {
-            script.session_began_at = script.heard.len();
-        }
         script.titles.push(launch.title);
         script.counted.push(launch.counted.all.output);
         script.has_no_plans.push(launch.has_no_plans);
         if launch
             .resume
-            .is_some_and(|session| script.gone.contains(&session))
+            .as_ref()
+            .is_some_and(|session| script.gone.contains(session))
         {
             return Box::pin(async { Err(NotStarted::SessionGone) });
         }
@@ -240,9 +419,57 @@ impl Launcher for Fake {
                 starts_after.notified().await;
             }
             let (say, outputs) = mpsc::unbounded_channel();
-            self.0.lock().unwrap().say = Some(say);
-            let agent: Box<dyn Agent> = Box::new(self.clone());
+            let session = {
+                let mut script = self.0.lock().unwrap();
+                script.sessions_made += usize::from(launch.resume.is_none());
+                let new = format!("session-{}", script.sessions_made);
+                script.session = launch.resume.unwrap_or(new);
+                script.say = Some(say);
+                (script.just_read, script.unread) = (None, vec![]);
+                script.session.clone()
+            };
+            let fake = self.clone();
+            let agent: Box<dyn Agent> = Box::new(FakeAgent { fake, session });
             Ok((agent, outputs))
+        })
+    }
+    fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
+        let answers_after = {
+            let mut script = self.0.lock().unwrap();
+            script.asked.push(asks.handovers.clone());
+            script.answers_after.clone()
+        };
+        Box::pin(async move {
+            if let Some(answers_after) = answers_after {
+                answers_after.notified().await;
+            }
+            let mut script = self.0.lock().unwrap();
+            let script = &mut *script;
+            if script.cant_say {
+                script.couldnt_say = true;
+                return Err("it can't say".into());
+            }
+            let session = script.sessions.get(&asks.session);
+            let Some(session) = session.filter(|_| !script.gone.contains(&asks.session)) else {
+                script.couldnt_say = true;
+                return Ok(Known::NoSession);
+            };
+            let shown = &session.saved[session.shown_from..];
+            let shown = shown.iter().map(|read| read.handover.clone());
+            let (wanted, others): (Vec<_>, Vec<_>) =
+                shown.partition(|it| asks.handovers.contains(it));
+            let shows_the_last = asks
+                .last_known
+                .as_ref()
+                .is_some_and(|it| others.contains(it));
+            let has_just_read = |read: &mut Read| wanted.contains(&read.handover);
+            script.just_read.take_if(has_just_read);
+            let would_show_the_rest = session.shown_from == 0 || shows_the_last;
+            script.couldnt_say |= !would_show_the_rest && wanted.len() < asks.handovers.len();
+            Ok(Known::Has {
+                handovers: wanted,
+                would_show_the_rest,
+            })
         })
     }
     fn is_ready(&self, _: ProfileId) -> bool {
@@ -954,8 +1181,7 @@ async fn a_thread_goes_on_after_a_panic() {
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
-    assert!(heard.starts_with("send one+two"), "{heard}");
-    assert!(heard.contains("may already have had this"), "{heard}");
+    assert_eq!(heard, "send two", "its session has the first");
     let stopped = finished(TurnEnd::Interrupted);
     assert_eq!(bench.times(thread, |kind| *kind == stopped), 1);
     let launches = bench.fake.0.lock().unwrap().launches.clone();
@@ -1966,50 +2192,67 @@ async fn only_an_agent_thats_running_says_which_skills_it_has() {
 }
 
 #[tokio::test]
-async fn what_an_agent_may_not_have_heard_is_said_again() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.restart();
-    bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one", "send one"]);
-    assert_eq!(bench.launches(), [None, None], "that session may not exist");
-    bench.runs("ls").await;
-    bench.finish().await;
+async fn what_an_agent_never_heard_is_said_again() {
+    for says in Says::ALL {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.is_settled().await;
+        bench.fake.its_session_says(says);
+        bench.restart();
+        bench.started().await;
+        let again = bench.fake.heard().pop().unwrap();
+        let has_it = says == Says::ItHasIt;
+        assert_eq!(again.starts_with("send one"), !has_it, "{says:?}: {again}");
+        let warns = again.contains("You may already have had");
+        assert_eq!(warns, says == Says::Nothing, "{says:?}: {again}");
+        let session = has_it.then(|| "session-1".to_owned());
+        assert_eq!(bench.launches(), [None, session], "{says:?}");
+        bench.finish().await;
+        bench.fake.its_session_says(Says::ItHasIt);
 
-    bench
-        .worker
-        .note(thread, "checks passed".into())
-        .await
-        .unwrap();
-    bench.tell(thread, "two").await;
-    bench.started().await;
-    bench.restart();
-    bench.started().await;
-    let again = bench.fake.heard().pop().unwrap();
-    let expected = "send two+<meh-note>\nchecks passed\n\nmeh restarted while";
-    assert!(again.starts_with(expected), "{again}");
-    assert!(again.contains("You may already have had"), "{again}");
-    assert_eq!(
-        bench.launches().last().unwrap().as_deref(),
-        Some("session-1")
-    );
+        let passed = bench.worker.note(thread, "checks passed".into());
+        passed.await.unwrap();
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        bench.is_settled().await;
+        bench.fake.its_session_says(says);
+        let session = bench.fake.0.lock().unwrap().session.clone();
+        bench.restart();
+        bench.started().await;
+        let again = bench.fake.heard().pop().unwrap();
+        let expected = match says {
+            Says::ItHasIt => "send meh restarted while",
+            Says::ItHasnt => "send two+<meh-note>\nchecks passed\n</meh-note>",
+            Says::Nothing => "send two+<meh-note>\nchecks passed\n\nmeh restarted while",
+        };
+        assert!(again.starts_with(expected), "{says:?}: {again}");
+        let warns = again.contains("You may already have had");
+        assert_eq!(warns, says == Says::Nothing, "{says:?}: {again}");
+        assert_eq!(bench.launches().pop().unwrap(), Some(session));
+    }
 }
 
 #[tokio::test]
-async fn news_an_agent_may_not_have_heard_is_said_again() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    bench.runs("ls").await;
-    bench.finish().await;
-    bench.worker.wake(thread, "news".into()).await.unwrap();
-    bench.started().await;
-    bench.restart();
-    bench.started().await;
-    let again = bench.fake.heard().pop().unwrap();
-    assert!(again.starts_with("send news\n\nmeh restarted"), "{again}");
-    assert!(again.contains("You may already have had"), "{again}");
+async fn news_an_agent_never_heard_is_said_again() {
+    for (says, expected) in [
+        (Says::ItHasIt, "send meh restarted"),
+        (Says::ItHasnt, "send news\n\nThe person didn't ask"),
+        (Says::Nothing, "send news\n\nmeh restarted"),
+    ] {
+        let mut bench = Bench::new();
+        let thread = bench.idle_thread().await;
+        bench.worker.wake(thread, "news".into()).await.unwrap();
+        bench.started().await;
+        bench.is_settled().await;
+        bench.fake.its_session_says(says);
+        bench.restart();
+        bench.started().await;
+        let again = bench.fake.heard().pop().unwrap();
+        assert!(again.starts_with(expected), "{says:?}: {again}");
+        let warns = again.contains("You may already have had");
+        assert_eq!(warns, says == Says::Nothing, "{says:?}: {again}");
+    }
 }
 
 #[tokio::test]
@@ -2409,16 +2652,17 @@ async fn a_message_an_agent_doesnt_take_between_two_steps_goes_with_the_next_tur
         let thread = bench.thread("one").await;
         bench.started().await;
         let why = if unsure { NotSent::Unsure } else { refused() };
-        bench.fake.0.lock().unwrap().wont_steer = Some(why);
+        {
+            let mut script = bench.fake.0.lock().unwrap();
+            (script.wont_steer, script.reads_late) = (Some(why), true);
+        }
         bench.say_as_a_person(thread, "two").await;
         bench.worker.tool_done(thread).await.unwrap();
         assert_eq!(bench.times(thread, is_delivered), 0);
         bench.finish().await;
         bench.started().await;
-        let again = "+<meh-note>\nYou may already have had this message. Look before you do it \
-                     again.\n</meh-note>";
-        let expected = format!("send two{}", if unsure { again } else { "" });
-        assert_eq!(bench.fake.heard().pop().unwrap(), expected);
+        bench.is_settled().await;
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
         assert_eq!(bench.times(thread, is_delivered), 1);
     }
 }
@@ -2427,11 +2671,16 @@ async fn a_message_an_agent_doesnt_take_between_two_steps_goes_with_the_next_tur
 async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let say = bench.fake.0.lock().unwrap().say.take().unwrap();
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
     say.send(Output::Session("session-7".into())).unwrap();
-    bench.is_settled().await;
     drop(say);
+    bench.is_settled().await;
     bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    assert_eq!(bench.launches(), [None], "it still runs");
+    bench.restart();
+    bench.say_as_a_person(thread, "three").await;
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-7".into())]);
 }
@@ -2536,27 +2785,36 @@ async fn an_agent_that_stops_as_soon_as_it_starts_isnt_started_forever() {
 }
 
 #[tokio::test]
-async fn a_message_an_agent_may_have_taken_as_it_stopped_is_said_again_and_it_hears_why() {
-    for in_a_new_session in [true, false] {
+async fn a_message_an_agent_may_have_taken_as_it_stopped_is_said_again_unless_its_session_has_it() {
+    let cases = Says::ALL.map(|says| [true, false].map(|is_new| (is_new, says)));
+    for (in_a_new_session, says) in cases.into_iter().flatten() {
+        let case = format!("{in_a_new_session} {says:?}");
         let mut bench = Bench::new();
+        let will_stop = |bench: &Bench| {
+            let mut script = bench.fake.0.lock().unwrap();
+            script.wont_listen = Some(NotSent::Unsure);
+            script.saves_nothing = says == Says::ItHasnt;
+            script.cant_say = says == Says::Nothing;
+        };
         let thread = if in_a_new_session {
-            bench.wont_listen(Some(NotSent::Unsure));
+            will_stop(&bench);
             bench.thread("two").await
         } else {
             let thread = bench.idle_thread().await;
-            bench.wont_listen(Some(NotSent::Unsure));
+            will_stop(&bench);
             bench.say_as_a_person(thread, "two").await;
             thread
         };
         bench.started().await;
         let heard = bench.fake.heard().pop().unwrap();
-        assert!(heard.starts_with("send two"), "{heard}");
-        let knows = heard.contains("You may already have had what comes with this.");
-        assert_eq!(knows, !in_a_new_session, "{heard}");
-        assert_eq!(bench.times(thread, is_cut_off), 1);
+        let has_it = says == Says::ItHasIt;
+        assert_eq!(heard.starts_with("send two"), !has_it, "{case}: {heard}");
+        let warns = heard.contains("You may already have had");
+        assert_eq!(warns, says == Says::Nothing, "{case}: {heard}");
+        assert_eq!(bench.times(thread, is_cut_off), 1, "{case}");
         assert_eq!(bench.times(thread, is_delivered), 0, "nothing was queued");
         bench.says("Done.").await;
-        assert_eq!(bench.finish().await.mark(), Mark::Idle);
+        assert_eq!(bench.finish().await.mark(), Mark::Idle, "{case}");
     }
 }
 
@@ -2718,6 +2976,8 @@ async fn starting_over_is_cut_off_and_nothing_is_lost_or_said_twice() {
         bench.started().await;
         bench.started_over().await;
         let first = bench.fake.heard().pop().unwrap();
+        bench.is_settled().await;
+        bench.fake.its_session_says(Says::ItHasnt);
         bench.restart();
         bench.started().await;
         assert_eq!(bench.fake.heard().pop().unwrap(), first);
@@ -2732,15 +2992,20 @@ async fn starting_over_is_cut_off_and_nothing_is_lost_or_said_twice() {
 #[tokio::test]
 async fn a_turn_that_was_cut_off_goes_on_without_its_session() {
     let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
+    let thread = bench.idle_thread().await;
+    bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     bench.runs("make").await;
     bench.lose_the_session();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
-    assert!(so_far(&heard).ends_with("The person: one"), "{heard}");
+    assert!(
+        so_far(&heard).ends_with("The person: one\n\nYou: Done."),
+        "{heard}"
+    );
+    assert!(heard.contains("</meh-note>+two"), "{heard}");
     assert!(heard.contains("in the middle of: make."), "{heard}");
-    assert_eq!(bench.times(thread, is_over), 0);
+    assert_eq!(bench.times(thread, is_over), 1);
 }
 
 #[tokio::test]
@@ -3427,9 +3692,8 @@ fn long_words() -> EventKind {
 }
 
 #[tokio::test]
-async fn what_was_on_its_way_when_the_disk_filled_comes_again_with_a_warning() {
+async fn what_was_on_its_way_when_the_disk_filled_isnt_said_twice() {
     let bench = Bench::new();
-    bench.fake.0.lock().unwrap().is_slow = true;
     let fake = bench.fake.clone();
     bench.write_finds(StoreError::Full, move || !fake.heard().is_empty());
     let thread = bench.thread("one").await;
@@ -3440,8 +3704,7 @@ async fn what_was_on_its_way_when_the_disk_filled_comes_again_with_a_warning() {
     bench.say_as_a_person(thread, "two").await;
     bench.is_settled().await;
     let heard = bench.fake.heard().pop().unwrap();
-    assert!(heard.contains("one") && heard.contains("two"), "{heard}");
-    assert!(heard.contains("You may already have had this"), "{heard}");
+    assert_eq!(heard, "send two");
 }
 
 #[tokio::test]
@@ -3496,7 +3759,12 @@ async fn mehd_starts_with_a_full_disk() {
     bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
     bench.updates = bench.worker.updates();
     make_room(&bench).await;
-    assert_eq!(bench.fake.heard(), ["send one", "send one"], "it goes on");
+    let heard = bench.fake.heard();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(
+        heard[1].contains("Carry on where you left off"),
+        "{heard:?}"
+    );
     bench.worker.delete(thread).await.unwrap();
 }
 

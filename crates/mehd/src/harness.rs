@@ -6,8 +6,8 @@ pub mod servers;
 
 use crate::{
     adapter::{
-        Host, Inspected, Launch, Looks, NotStarted, Reply, Running, SignIn, agents::Programs,
-        sessions::Search,
+        Asks, Host, Inspected, Known, Launch, Looks, NotStarted, Reply, Running, SignIn,
+        agents::Programs, sessions::Search,
     },
     door::Door,
     install::{Program, npm::Package},
@@ -117,6 +117,12 @@ pub trait Runs: Send + Sync {
         sign_in: &'a SignIn,
         asked: &'a str,
     ) -> Reply<'a, String>;
+    fn what_it_heard<'a>(
+        &'a self,
+        shop: &'a Shop,
+        sign_in: &'a SignIn,
+        asks: &'a Asks,
+    ) -> Reply<'a, Known>;
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck;
 }
 

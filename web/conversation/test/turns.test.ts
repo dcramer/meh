@@ -373,6 +373,14 @@ test("messages taken between turns start the next one together", () => {
   assert.deepEqual(shown(all[1]!).map((item) => item.key), ["b", "c", "m"]);
 });
 
+test("messages an agent hears once its turn has begun still start that turn", () => {
+  const going = [you("a"), started, said("l"), finished, queued("b"), { ...asked, id: "p" }, { ...answer, id: "p", queued: true }] as EventKind[];
+  const { all } = turnsOf(...going, started, { kind: "delivered", messages: ["b"], answers: ["p"] }, said("m"), finished);
+  assert.deepEqual(lead(all.at(-1)!).map((item) => item.key), ["b", "answer p"]);
+  const later = turnsOf(you("a"), started, step("1", "read", "a"), queued("b"), delivered("b"), said("m"), finished).last!;
+  assert.deepEqual(lead(later).map((item) => item.key), ["a"]);
+});
+
 test("a queued message can be changed and removed, and then it was never there", () => {
   const edit: EventKind = { kind: "message_edited", id: "b", content: [{ type: "text", text: "Better" }] };
   const turns = turnsOf(you("a"), started, queued("b"), queued("c"), edit, { kind: "message_removed", id: "c" });

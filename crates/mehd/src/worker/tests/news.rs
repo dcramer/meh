@@ -32,16 +32,20 @@ impl Bench {
 }
 
 #[tokio::test]
-async fn news_an_agent_may_not_have_taken_between_two_steps_is_told_again() {
+async fn news_an_agent_may_have_taken_between_two_steps_is_told_again_with_a_warning() {
     let mut bench = Bench::new();
     bench.fake.0.lock().unwrap().steerable = true;
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
-    bench.fake.0.lock().unwrap().wont_steer = Some(NotSent::Unsure);
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.wont_steer = Some(NotSent::Unsure);
+        (script.reads_late, script.cant_say) = (true, true);
+    }
     bench.worker.tool_done(thread).await.unwrap();
-    bench.finish().await;
+    bench.fake.0.lock().unwrap().say = None;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -50,26 +54,34 @@ async fn news_an_agent_may_not_have_taken_between_two_steps_is_told_again() {
 
 #[tokio::test]
 async fn news_for_an_agent_that_was_cut_off_outlasts_archiving() {
-    let mut bench = Bench::new();
-    let thread = bench.idle_thread().await;
-    bench.worker.put_news(far_news(thread), None).unwrap();
-    bench.until(is_news).await;
-    bench.say_as_a_person(thread, "two").await;
-    bench.started().await;
-    {
-        let mut script = bench.fake.0.lock().unwrap();
-        (script.has_no_accounts, script.say) = (true, None);
+    for says in Says::ALL {
+        let mut bench = Bench::new();
+        let thread = bench.idle_thread().await;
+        bench.worker.put_news(far_news(thread), None).unwrap();
+        bench.until(is_news).await;
+        bench.say_as_a_person(thread, "two").await;
+        bench.started().await;
+        bench.is_settled().await;
+        bench.fake.its_session_says(says);
+        {
+            let mut script = bench.fake.0.lock().unwrap();
+            (script.has_no_accounts, script.say) = (true, None);
+        }
+        bench
+            .until(|kind| matches!(kind, EventKind::Paused { .. }))
+            .await;
+        let archived = bench.worker.archive(thread, Archived::ByHand);
+        archived.await.unwrap();
+        bench.fake.0.lock().unwrap().has_no_accounts = false;
+        bench.say_as_a_person(thread, "come back").await;
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert!(heard.contains("come back"), "{says:?}: {heard}");
+        let is_told_again = heard.contains("two") && heard.contains("Far");
+        assert_eq!(is_told_again, says != Says::ItHasIt, "{says:?}: {heard}");
+        let warns = heard.contains(WARNING);
+        assert_eq!(warns, says == Says::Nothing, "{says:?}: {heard}");
     }
-    bench
-        .until(|kind| matches!(kind, EventKind::Paused { .. }))
-        .await;
-    let archived = bench.worker.archive(thread, Archived::ByHand);
-    archived.await.unwrap();
-    bench.fake.0.lock().unwrap().has_no_accounts = false;
-    bench.say_as_a_person(thread, "come back").await;
-    bench.started().await;
-    let heard = bench.fake.heard().pop().unwrap();
-    assert!(heard.contains("Far") && heard.contains(WARNING), "{heard}");
 }
 
 #[tokio::test]
@@ -202,8 +214,9 @@ fn tells_far_once(heard: &str, is_doubtful: bool) {
 }
 
 #[tokio::test]
-async fn news_given_to_an_agent_before_a_panic_is_told_again_with_a_warning() {
+async fn news_given_to_an_agent_before_a_panic_is_told_again_if_its_session_cant_say() {
     let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().cant_say = true;
     let thread = bench.idle_thread().await;
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
@@ -395,8 +408,9 @@ async fn what_an_agent_heard_while_the_database_was_locked_is_noted_later() {
     bench.updates = bench.worker.updates();
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
+    bench.fake.0.lock().unwrap().is_slow = true;
     bench.say_as_a_person(thread, "two").await;
-    bench.started().await;
+    bench.is_settled().await;
     let db = Connection::open(&path).unwrap();
     let state = || -> String {
         let state = "SELECT state FROM inbox WHERE id LIKE 'over:%'";
@@ -404,7 +418,7 @@ async fn what_an_agent_heard_while_the_database_was_locked_is_noted_later() {
     };
     assert_eq!(state(), "handed");
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    bench.fake.say(long_words());
+    bench.fake.say(EventKind::TurnStarted);
     bench.worker.settled().await;
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(state(), "handed");

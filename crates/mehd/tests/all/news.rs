@@ -27,7 +27,7 @@ struct Office {
     is_free: Notify,
 }
 
-struct Quiet;
+struct Quiet(mpsc::UnboundedSender<Output>);
 
 impl Agent for Quiet {
     fn session(&self) -> String {
@@ -40,10 +40,19 @@ impl Agent for Quiet {
             names_threads: false,
         }
     }
-    fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+    fn send<'a>(
+        &'a mut self,
+        handover: &'a str,
+        _: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        let _ = self.0.send(Output::Heard {
+            handover: handover.to_owned(),
+            is_saved: true,
+        });
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -64,13 +73,13 @@ impl Launcher for Office {
     fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
         let (say, outputs) = mpsc::unbounded_channel();
         let _ = say.send(Output::Event(EventKind::TurnStarted));
-        self.says.lock().unwrap().insert(launch.thread, say);
+        self.says.lock().unwrap().insert(launch.thread, say.clone());
         let is_slow = *self.slow.lock().unwrap() == Some(launch.thread);
         Box::pin(async move {
             if is_slow {
                 self.is_free.notified().await;
             }
-            Ok((Box::new(Quiet) as Box<dyn Agent>, outputs))
+            Ok((Box::new(Quiet(say)) as Box<dyn Agent>, outputs))
         })
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}

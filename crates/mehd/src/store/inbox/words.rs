@@ -21,7 +21,7 @@ impl Item {
             Body::WaitCancelled { text } => {
                 format!("The person doesn't want you to wait for {text} anymore.")
             }
-            Body::Message { .. } => String::new(),
+            Body::Message { .. } | Body::Past { .. } => String::new(),
             Body::Answer {
                 asked,
                 offer,

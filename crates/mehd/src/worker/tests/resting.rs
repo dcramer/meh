@@ -186,13 +186,31 @@ async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() 
 }
 
 #[tokio::test]
-async fn an_agent_that_has_a_message_but_no_turn_yet_stays() {
+async fn an_agent_that_has_a_message_but_no_turn_yet_isnt_waited_for_forever() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
     bench.fake.0.lock().unwrap().is_slow = true;
     bench.say_as_a_person(thread, "two").await;
-    bench.stays("it has just got a message").await;
-    bench.fake.say(EventKind::TurnStarted);
+    bench.is_settled().await;
+    passes(SHOULD_HAVE_READ_IT_WITHIN / 2).await;
+    bench.is_settled().await;
+    assert_eq!(bench.launches().len(), 1, "it has just got a message");
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.is_slow = false;
+        script.sessions.values_mut().for_each(|session| {
+            session.saved.clear();
+        });
+    }
+    passes(SHOULD_HAVE_READ_IT_WITHIN).await;
+    bench.started().await;
+    let heard = bench.fake.heard();
+    assert_eq!(
+        heard,
+        ["send one", "send two", "send two"],
+        "it never read it"
+    );
+    assert_eq!(bench.launches().len(), 2);
     bench.finish().await;
     bench.closes(1).await;
 }

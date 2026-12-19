@@ -34,7 +34,7 @@ export const linksForAMac = (changes) => !changes || changes.some((file) => DECI
 const TOUCHES_A_HARNESS = [
   /^agents\//,
   /^scripts\/agents-for-tests\.sh$/,
-  /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(resting|starting_over))(\.rs$|\/)/,
+  /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/harness(\.rs$|\/)/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));

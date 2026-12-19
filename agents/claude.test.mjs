@@ -19,9 +19,20 @@ const library = (name, files) => {
 };
 library('@anthropic-ai/claude-agent-sdk', './sdk.js');
 put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
-  export const getSessionInfo = async (session, { dir }) => ({
+  export const getSessionInfo = async (session, { dir } = {}) => session === 'none' ? undefined : ({
     customTitle: [session, dir, process.env.CLAUDE_CONFIG_DIR].join(' '),
   });
+  const said = {
+    whole: ['h-1', 'h-2'],
+    compacted: ['h-2'],
+    empty: [],
+  };
+  export const getSessionMessages = async (session, { includeSystemMessages }) => {
+    if (session === 'broken') throw new Error('it is not JSON');
+    if (session === 'home') return [{ type: 'user', uuid: process.env.CLAUDE_CONFIG_DIR }];
+    const all = (said[session] ?? []).map((uuid) => ({ type: 'user', uuid }));
+    return session === 'compacted' && includeSystemMessages ? [{ type: 'system', uuid: 's' }, ...all] : all;
+  };
   export const query = ({ options }) => ({
     accountInfo: async () => {
       if (options.resume === 'broken') throw new Error('it crashed');
@@ -82,6 +93,16 @@ async function asked(env, method, params, cwd = undefined) {
 }
 
 const withoutWhatMacOSAdds = ({ __CF_USER_TEXT_ENCODING: added, ...env }) => env;
+test('a session says what it heard, and whether it would show the rest', async () => {
+  const ask = (session, handovers, more) => asked({}, 'what_it_heard', { session, handovers, ...more });
+  assert.deepEqual(await ask('whole', ['h-2', 'h-9']), { has: ['h-2'], would_show_the_rest: true });
+  assert.deepEqual(await ask('compacted', ['h-1']), { has: [], would_show_the_rest: false });
+  assert.deepEqual(await ask('compacted', ['h-9'], { last_known: 'h-2' }), { has: [], would_show_the_rest: true });
+  assert.deepEqual(await ask('empty', ['h-1']), { has: [], would_show_the_rest: true });
+  assert.deepEqual(await ask('none', ['h-1']), { has: null });
+  assert.deepEqual((await ask('home', ['/account'], { config_dir: '/account' })).has, ['/account']);
+  await assert.rejects(ask('broken', ['h-1']), /it is not JSON/);
+});
 
 const everyWay = {
   ANTHROPIC_API_KEY: 'key',

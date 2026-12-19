@@ -91,7 +91,8 @@ Closing the app stops nothing. Turns run in [mehd](/docs/mehd/), and the app cat
 If mehd itself stops during a turn, because of an update, a crash or a power cut, the thread carries on by itself once
 mehd is back and has reached its gateway. The same goes for an agent that stops unexpectedly.
 
-- **Nothing you sent is lost.** What the agent may not have heard yet, it gets again.
+- **Nothing you sent is lost, or said twice.** meh asks the agent's own session what it heard, and sends only the rest.
+  If the session can't say, the agent gets it again, and hears that it may already know it. Antigravity's never can.
 - **What it was running has stopped.** The agent hears what that was, and that it should look how far it got
   before it does it again. It can still repeat its last step.
 - **What you stopped stays stopped,** until you write to it or choose **Resume**. A failed check, a wait that ends or

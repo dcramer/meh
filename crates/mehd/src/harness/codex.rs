@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     adapter::{
-        Inspected, Looks, NotStarted, Reply, Running, SignIn,
+        self, Asks, Inspected, Looks, NotStarted, Reply, Running, SignIn,
         sessions::{Search, name},
     },
     install::{
@@ -298,6 +298,24 @@ impl Runs for Runner {
                 session::ask_once(&peer, incoming, asked).await
             };
             asking.await.map_err(|error| error.to_string())
+        })
+    }
+
+    fn what_it_heard<'a>(
+        &'a self,
+        shop: &'a Shop,
+        sign_in: &'a SignIn,
+        asks: &'a Asks,
+    ) -> Reply<'a, adapter::Known> {
+        Box::pin(async move {
+            let (process, peer, _incoming) = spare(shop, sign_in, true).await?;
+            let asked = async {
+                session::initialize(&peer, None).await?;
+                session::what_it_heard(&peer, asks).await
+            };
+            let known = asked.await.map_err(|error| error.to_string());
+            process.end().await;
+            known
         })
     }
 

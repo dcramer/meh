@@ -376,7 +376,7 @@ async fn what_an_agent_answered_to_isnt_told_again_after_a_restart() {
 }
 
 #[tokio::test]
-async fn what_an_agent_may_have_heard_is_told_again_with_a_warning() {
+async fn what_an_agent_heard_isnt_told_again_after_a_restart_though_it_said_nothing() {
     let mut its = Family::new().await;
     its.ends().await;
     its.hears(1).await;
@@ -386,7 +386,7 @@ async fn what_an_agent_may_have_heard_is_told_again_with_a_warning() {
     its.world.until_heard(its.parent, 3).await;
     let heard = its.world.crowd.heard_by(its.parent);
     let news = "Your subthread \"Child\" finished";
-    assert!(heard[2].contains(news) && heard[2].contains(MAY_REPEAT));
+    assert!(!heard[2].contains(news) && !heard[2].contains(MAY_REPEAT));
 }
 
 fn from_elsewhere(thread: ThreadId, parent: ThreadId, line: Option<u64>) -> Finished {

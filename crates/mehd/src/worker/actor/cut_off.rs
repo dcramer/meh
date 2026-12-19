@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use meh_proto::{
-    event::{CutOff, EventKind, StepStatus},
+    event::{CutOff, EventKind},
     thread::WaitsForYou,
     words,
 };
@@ -31,15 +31,6 @@ const WAITS: [Duration; MOST_CUT_OFFS] = if cfg!(test) {
 const LONGEST_STEP: usize = 200;
 const MOST_STEPS: usize = 5;
 
-pub(super) fn shows_it_heard(kind: &EventKind) -> bool {
-    match kind {
-        EventKind::AgentMessage { .. } | EventKind::Plan { .. } | EventKind::Asked { .. } => true,
-        EventKind::Paused { .. } => true,
-        EventKind::Step(step) => step.status == StepStatus::Running,
-        _ => false,
-    }
-}
-
 impl Actor {
     pub(super) fn account_is_ready(&self) -> bool {
         let shared = &self.shared;
@@ -53,7 +44,8 @@ impl Actor {
     }
 
     fn was_working(&self) -> bool {
-        let is_on_its_way = self.has_handed && !self.is_put_off();
+        let is_held = self.local.waits_for_you.is_some();
+        let is_on_its_way = !self.handed.is_empty() && !self.is_put_off() && !is_held;
         let is_open = self.summary.archived.is_none() && !self.has_ended();
         is_open && (self.summary.as_stored().running || is_on_its_way)
     }
@@ -136,12 +128,12 @@ impl Actor {
         self.happened(change);
     }
 
-    fn pause_or_stop(&self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
+    fn pause_or_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
         if local.is_stopping {
             self.has_stopped(local);
+            self.stops_what_is_in_doubt();
             return Change {
                 events: vec![stopped()],
-                items: vec![ItemChange::ComeBack { is_doubtful: true }],
                 ..Change::default()
             };
         }
@@ -154,17 +146,12 @@ impl Actor {
         }
     }
 
-    fn what_to_say_again(&self, local: &mut Local, by: CutOff) -> Vec<ItemChange> {
-        let mut items = vec![ItemChange::ComeBack { is_doubtful: true }];
-        if local.is_new_session {
-            local.leave_session();
-        } else if local.session.is_some() {
-            items.push(self.go_on(match by {
-                CutOff::Agent => GoesOn::AgentStopped,
-                CutOff::Meh | CutOff::Unknown => GoesOn::MehRestarted,
-            }));
-        }
-        items
+    fn what_to_say_again(&self, local: &Local, by: CutOff) -> Vec<ItemChange> {
+        let why = match by {
+            CutOff::Agent => GoesOn::AgentStopped,
+            CutOff::Meh | CutOff::Unknown => GoesOn::MehRestarted,
+        };
+        local.session.iter().map(|_| self.go_on(why)).collect()
     }
 
     pub(super) fn go_on(&self, why: GoesOn) -> ItemChange {
@@ -197,7 +184,7 @@ impl Actor {
         } else if was_working {
             let error = error.trim_end_matches('.');
             let error = format!("{error}. It keeps being cut off, so now it waits for you.");
-            change.items.extend(self.what_to_say_again(&mut local, by));
+            change.items.extend(self.what_to_say_again(&local, by));
             change.events.push(failed(&error));
             local.hold(WaitsForYou::CutOff);
         }

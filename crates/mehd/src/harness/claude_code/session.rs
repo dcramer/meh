@@ -3,8 +3,8 @@ use super::{
     translator::{CAPABILITIES, Translator},
 };
 use crate::adapter::{
-    self, Agent, Capabilities, Host, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
-    skills::as_it_reads_them, title,
+    self, Agent, Asks, Capabilities, Host, ItsSkills, Known, NotSent, NotStarted, Output, Reply,
+    SignIn, new_uuid, skills::as_it_reads_them, title,
 };
 use crate::notes::noted;
 use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
@@ -23,7 +23,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -63,20 +63,6 @@ pub struct Sidecar {
     host: Arc<dyn Host>,
     routing: JoinHandle<()>,
     _process: Option<Child>,
-}
-
-fn new_session_id() -> String {
-    let bits =
-        rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
-    let hex = format!("{bits:032x}");
-    [
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..],
-    ]
-    .join("-")
 }
 
 impl Sidecar {
@@ -144,6 +130,18 @@ impl Sidecar {
         Ok((account, models.collect()))
     }
 
+    pub async fn what_it_heard(&self, sign_in: &SignIn, asks: &Asks) -> Result<Known, RpcError> {
+        let (session, last_known) = (&asks.session, asks.last_known.as_ref());
+        looks_into(
+            &self.peer,
+            &sign_in.home,
+            session,
+            &asks.handovers,
+            last_known,
+        )
+        .await
+    }
+
     pub async fn skills(
         &self,
         claude: &Program,
@@ -174,7 +172,7 @@ impl Sidecar {
         let thread = launch.thread;
         let route = Route { thread, notes };
         self.routes.lock().unwrap().insert(run, route);
-        let session = launch.resume.clone().unwrap_or_else(new_session_id);
+        let session = launch.resume.clone().unwrap_or_else(new_uuid);
         let fresh = launch.resume.is_none().then_some(&session);
         let params = json!({
             "claude_code": claude.path,
@@ -214,19 +212,85 @@ impl Sidecar {
         };
         translator.session.clone_from(&session);
         let translator = Arc::new(Mutex::new(translator));
+        let looks = Looks {
+            peer: self.peer.clone(),
+            config_dir: sign_in.home.clone(),
+            translator: translator.clone(),
+            outputs: outputs.downgrade(),
+            is_looking: Arc::default(),
+        };
         let claude = Claude {
             peer: self.peer.clone(),
             run,
             session,
-            translator: translator.clone(),
+            translator,
             outputs: outputs.downgrade(),
+            #[cfg(test)]
+            looks: looks.clone(),
         };
-        tokio::spawn(pump(inbox, translator, outputs));
+        tokio::spawn(pump(inbox, looks, outputs));
         match pays_instead(&started["account"], sign_in) {
             Some(way) => Err(paid_by_another(&way).into()),
             None => Ok((claude, receiver)),
         }
     }
+}
+
+#[derive(Clone)]
+struct Looks {
+    peer: Peer,
+    config_dir: Option<PathBuf>,
+    translator: Arc<Mutex<Translator>>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
+    is_looking: Arc<AtomicBool>,
+}
+
+impl Looks {
+    fn look_for(&self, handover: String) {
+        if self.is_looking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let looks = self.clone();
+        let session = looks.translator.lock().unwrap().session.clone();
+        tokio::spawn(async move {
+            let wanted = std::slice::from_ref(&handover);
+            let known = looks_into(&looks.peer, &looks.config_dir, &session, wanted, None).await;
+            looks.is_looking.store(false, Ordering::SeqCst);
+            let has_it =
+                matches!(&known, Ok(Known::Has { handovers, .. }) if handovers.contains(&handover));
+            if !has_it {
+                return;
+            }
+            let heard = looks
+                .translator
+                .lock()
+                .unwrap()
+                .has_in_its_session(&handover);
+            if let (Some(heard), Some(outputs)) = (heard, looks.outputs.upgrade()) {
+                let _ = outputs.send(heard);
+            }
+        });
+    }
+}
+
+async fn looks_into(
+    peer: &Peer,
+    config_dir: &Option<PathBuf>,
+    session: &str,
+    handovers: &[String],
+    last_known: Option<&String>,
+) -> Result<Known, RpcError> {
+    let params = json!({"session": session, "config_dir": config_dir, "handovers": handovers,
+        "last_known": last_known});
+    let reply = peer.request("what_it_heard", params).await?;
+    let Some(has) = reply["has"].as_array() else {
+        return Ok(Known::NoSession);
+    };
+    let has = has.iter().filter_map(|name| name.as_str());
+    Ok(Known::Has {
+        handovers: has.map(str::to_owned).collect(),
+        would_show_the_rest: reply["would_show_the_rest"] == true,
+    })
 }
 
 struct EndsWithRouting(Routes);
@@ -315,9 +379,10 @@ async fn route(
 
 async fn pump(
     mut inbox: mpsc::UnboundedReceiver<Note>,
-    translator: Arc<Mutex<Translator>>,
+    looks_for_it: Looks,
     outputs: mpsc::UnboundedSender<Output>,
 ) {
+    let translator = looks_for_it.translator.clone();
     let mut error = None;
     let mut watching = Watching::default();
     let mut looks = tokio::time::interval(LOOKS_EVERY);
@@ -354,9 +419,15 @@ async fn pump(
         let Some(note) = note else { break };
         match note {
             Note::Message(message) => {
-                for output in translator.lock().unwrap().message(&message, now_ms()) {
+                let mut translator = translator.lock().unwrap();
+                for output in translator.message(&message, now_ms()) {
                     let _ = outputs.send(output);
                 }
+                let may_have = translator.what_its_session_may_have(&message);
+                drop(translator);
+                may_have
+                    .into_iter()
+                    .for_each(|it| looks_for_it.look_for(it));
             }
             Note::WakeUps(planned) => {
                 for output in translator.lock().unwrap().plans(&planned) {
@@ -463,6 +534,8 @@ pub struct Claude {
     session: String,
     translator: Arc<Mutex<Translator>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
+    #[cfg(test)]
+    looks: Looks,
 }
 
 impl Drop for Claude {
@@ -510,6 +583,16 @@ impl Claude {
             let reply = reply.map_err(|error| error.to_string())?;
             Ok(read_skills(&reply))
         })
+    }
+
+    async fn hand(&self, method: &str, handover: &str, params: Value) -> Result<(), NotSent> {
+        let translator = || self.translator.lock().unwrap();
+        translator().is_handed(handover);
+        let handed = self.peer.request(method, params).await;
+        if handed.is_err() {
+            translator().didnt_get(handover);
+        }
+        handed.map(drop).map_err(not_sent)
     }
 
     async fn input(&self, content: &[Block]) -> Vec<Value> {
@@ -573,6 +656,7 @@ impl Agent for Claude {
 
     fn send<'a>(
         &'a mut self,
+        handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
@@ -581,11 +665,12 @@ impl Agent for Claude {
             let before = self.translator.lock().unwrap().turns();
             let params = json!({
                 "run": self.run,
+                "handover": handover,
                 "content": content,
                 "model": choice.model,
                 "effort": choice.effort,
             });
-            self.peer.request("send", params).await.map_err(not_sent)?;
+            self.hand("send", handover, params).await?;
             if let Some(outputs) = self.outputs.upgrade() {
                 for output in self.translator.lock().unwrap().begin_after(before) {
                     let _ = outputs.send(output);
@@ -595,12 +680,17 @@ impl Agent for Claude {
         })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
-            let params = json!({"run": self.run, "content": self.input(content).await});
-            let steered = self.peer.request("steer", params).await;
-            steered.map(drop).map_err(not_sent)
+            let content = self.input(content).await;
+            let params = json!({"run": self.run, "handover": handover, "content": content});
+            self.hand("steer", handover, params).await
         })
+    }
+
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        let translator = self.translator.lock().unwrap();
+        translator.may_begin_what_it_hasnt_read()
     }
 
     fn skills(&self) -> Option<ItsSkills> {
@@ -756,7 +846,7 @@ mod tests {
     #[test]
     fn session_ids_are_valid_uuids() {
         for _ in 0..100 {
-            let id = new_session_id();
+            let id = new_uuid();
             let parts: Vec<_> = id.split('-').map(str::len).collect();
             assert_eq!(parts, [8, 4, 4, 4, 12]);
             assert_eq!(&id[14..15], "4");
@@ -915,12 +1005,95 @@ mod tests {
         assert_eq!(first, Some(Output::Title("Paint the shed".into())));
     }
 
+    fn looks_nowhere(say: &mpsc::UnboundedSender<Output>) -> Looks {
+        let (ours, _) = tokio::io::duplex(4096);
+        let (reader, writer) = tokio::io::split(ours);
+        Looks {
+            peer: rpc::connect(reader, writer, None).0,
+            config_dir: None,
+            translator: Arc::new(Mutex::new(Translator::new("/work"))),
+            outputs: say.downgrade(),
+            is_looking: Arc::default(),
+        }
+    }
+
+    async fn takes(node: &mut Node, method: &str) -> Value {
+        let mut asked = node.hears(method).await;
+        node.says(json!({"id": asked["id"], "result": {}})).await;
+        asked["params"].take()
+    }
+
+    fn heard(handover: &str, is_saved: bool) -> Option<Output> {
+        let handover = handover.to_owned();
+        Some(Output::Heard { handover, is_saved })
+    }
+
+    #[tokio::test]
+    async fn claude_names_what_it_read_and_its_session_is_asked_about_what_it_doesnt_name() {
+        let (mut claude, mut outputs, mut node, _sidecar) = started().await;
+        let run = claude.run;
+        let (sent, params) = tokio::join!(sends(&mut claude), takes(&mut node, "send"));
+        sent.unwrap();
+        assert_eq!(params["handover"], "h-1");
+        assert!(claude.may_begin_what_it_hasnt_read());
+        let says = async |node: &mut Node, message: Value| {
+            let params = json!({"run": run, "message": message});
+            node.says(json!({"method": "message", "params": params}))
+                .await;
+        };
+        let begins = |id: &str, names: Value| {
+            json!({"type": "stream_event", "user_message_uuid": names,
+                "event": {"type": "message_start", "message": {"id": id}}})
+        };
+        let started = Some(Output::Event(EventKind::TurnStarted));
+        assert_eq!(outputs.recv().await, started);
+        says(&mut node, begins("m1", json!("h-1"))).await;
+        let mut is_named = async |handover: &str, is_saved: bool| {
+            loop {
+                match outputs.recv().await {
+                    said @ Some(Output::Heard { .. }) => {
+                        break assert_eq!(said, heard(handover, is_saved));
+                    }
+                    said => assert!(said.is_some()),
+                }
+            }
+        };
+        is_named("h-1", false).await;
+
+        let later = [Block::text("And test it.")];
+        let (steered, params) =
+            tokio::join!(claude.steer("h-2", &later), takes(&mut node, "steer"));
+        steered.unwrap();
+        assert_eq!(params["handover"], "h-2");
+        for (at, has) in [json!([]), json!(["h-2"])].into_iter().enumerate() {
+            says(&mut node, begins(&format!("m{at}"), Value::Null)).await;
+            let asked = node.hears("what_it_heard").await;
+            assert_eq!(asked["params"]["session"], claude.session());
+            assert_eq!(asked["params"]["handovers"], json!(["h-2"]));
+            assert!(claude.may_begin_what_it_hasnt_read(), "it doesn't have it");
+            let said = json!({"has": has, "would_show_the_rest": true});
+            node.says(json!({"id": asked["id"], "result": said})).await;
+            while claude.looks.is_looking.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        }
+        is_named("h-2", true).await;
+        assert!(!claude.may_begin_what_it_hasnt_read());
+
+        let (steered, _) = tokio::join!(claude.steer("h-3", &later), takes(&mut node, "steer"));
+        steered.unwrap();
+        let over = json!({"type": "result", "subtype": "success",
+            "user_message_uuid": "h-3", "user_message_uuids": ["h-1", "h-3"]});
+        says(&mut node, over).await;
+        is_named("h-3", true).await;
+    }
+
     async fn sends(claude: &mut Claude) -> Result<(), NotSent> {
         let choice = ModelChoice {
             model: "sonnet".into(),
             effort: None,
         };
-        claude.send(&[Block::text("hello")], &choice).await
+        claude.send("h-1", &[Block::text("hello")], &choice).await
     }
 
     #[tokio::test]
@@ -975,8 +1148,7 @@ mod tests {
     async fn a_wake_up_that_never_came_is_forgotten() {
         let (notes, inbox) = mpsc::unbounded_channel();
         let (say, mut outputs) = mpsc::unbounded_channel();
-        let translator = Arc::new(Mutex::new(Translator::new("/work")));
-        tokio::spawn(pump(inbox, translator, say));
+        tokio::spawn(pump(inbox, looks_nowhere(&say), say));
         let missed = json!([{"id": "c1", "recurring": false, "prompt": "Look",
             "next_fire_at": now_ms() - 60 * 60 * 1000}]);
         let _ = notes.send(Note::WakeUps(missed));
@@ -1022,8 +1194,7 @@ mod tests {
         };
         let (notes, inbox) = mpsc::unbounded_channel();
         let (say, mut outputs) = mpsc::unbounded_channel();
-        let translator = Arc::new(Mutex::new(Translator::new("/work")));
-        tokio::spawn(pump(inbox, translator, say));
+        tokio::spawn(pump(inbox, looks_nowhere(&say), say));
         let tests = json!([{"task_id": "b1", "description": "Run the tests"}]);
         let _ = notes.send(changed(tests));
         let _ = notes.send(changed(json!([])));
@@ -1068,8 +1239,7 @@ mod tests {
         assert!(called.try_recv().is_err(), "nothing it said is through yet");
 
         let (say, mut outputs) = mpsc::unbounded_channel();
-        let translator = Arc::new(Mutex::new(Translator::new("/work")));
-        tokio::spawn(pump(inbox, translator, say));
+        tokio::spawn(pump(inbox, looks_nowhere(&say), say));
         assert_eq!(called.recv().await.as_deref(), Some("ask_user"));
         let mut before = std::iter::from_fn(|| outputs.try_recv().ok());
         assert!(

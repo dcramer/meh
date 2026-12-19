@@ -5,8 +5,8 @@ mod updates;
 
 use crate::{
     adapter::{
-        Agent, Capabilities, Command, Inspected, Launch, Launcher, NotSent, NotStarted, Output,
-        Reply, Running, SignIn,
+        Agent, Asks, Capabilities, Command, Inspected, Known, Launch, Launcher, NotSent,
+        NotStarted, Output, Reply, Running, SignIn,
     },
     desk::Desk,
     home::Home,
@@ -37,9 +37,16 @@ const MAY_REPEAT: &str = "(You may already have heard this.";
 const HERE: usize = 0;
 const THERE: usize = 1;
 
+#[derive(Clone, Debug)]
+struct Heard {
+    who: ThreadId,
+    handover: String,
+    text: String,
+}
+
 #[derive(Default)]
 struct Room {
-    heard: Vec<(ThreadId, String)>,
+    heard: Vec<Heard>,
     outputs: HashMap<ThreadId, mpsc::UnboundedSender<Output>>,
     is_led: bool,
     cant_start: bool,
@@ -73,6 +80,14 @@ impl Crowd {
         let _ = room.outputs[&thread].send(Output::Event(kind));
     }
 
+    fn names(&self, thread: ThreadId, handover: &str) {
+        let room = self.0.lock().unwrap();
+        let _ = room.outputs[&thread].send(Output::Heard {
+            handover: handover.to_owned(),
+            is_saved: true,
+        });
+    }
+
     fn finish(&self, thread: ThreadId, title: &str) {
         let said = EventKind::AgentMessage {
             id: MessageId::made_at(now_ms()),
@@ -82,13 +97,17 @@ impl Crowd {
         self.say(thread, turn_ends(TurnEnd::Finished));
     }
 
-    fn hears(&self, thread: ThreadId, content: &[Block]) {
+    fn hears(&self, who: ThreadId, handover: &str, content: &[Block]) {
         let texts = content.iter().filter_map(|block| match block {
             Block::Text { text } => Some(text.as_str()),
             _ => None,
         });
         let text = texts.collect::<Vec<_>>().join("\n");
-        self.0.lock().unwrap().heard.push((thread, text));
+        self.0.lock().unwrap().heard.push(Heard {
+            who,
+            handover: handover.to_owned(),
+            text,
+        });
     }
 
     fn times_heard(&self) -> usize {
@@ -105,8 +124,8 @@ impl Crowd {
 
     fn heard_by(&self, thread: ThreadId) -> Vec<String> {
         let room = self.0.lock().unwrap();
-        let its = room.heard.iter().filter(|(who, _)| *who == thread);
-        its.map(|(_, text)| text.clone()).collect()
+        let its = room.heard.iter().filter(|heard| heard.who == thread);
+        its.map(|heard| heard.text.clone()).collect()
     }
 }
 
@@ -121,16 +140,23 @@ impl Agent for Member {
             names_threads: false,
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
-        self.crowd.hears(self.thread, content);
+    fn send<'a>(
+        &'a mut self,
+        handover: &'a str,
+        content: &'a [Block],
+        _: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        self.crowd.hears(self.thread, handover, content);
         self.crowd.say(self.thread, EventKind::TurnStarted);
+        self.crowd.names(self.thread, handover);
         if !self.crowd.0.lock().unwrap().is_led {
             self.crowd.finish(self.thread, &self.title);
         }
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        self.crowd.hears(self.thread, content);
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        self.crowd.hears(self.thread, handover, content);
+        self.crowd.names(self.thread, handover);
         Box::pin(async { Ok(()) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -166,6 +192,18 @@ impl Launcher for Crowd {
             crowd,
         };
         Box::pin(async { Ok((Box::new(member) as Box<dyn Agent>, outputs)) })
+    }
+    fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
+        let heard = self.0.lock().unwrap().heard.clone();
+        let mut handovers = asks.handovers.clone();
+        handovers.retain(|handover| heard.iter().any(|it| it.handover == *handover));
+        let would_show_the_rest = true;
+        Box::pin(async move {
+            Ok(Known::Has {
+                handovers,
+                would_show_the_rest,
+            })
+        })
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
@@ -442,8 +480,11 @@ impl World {
             let ends = heard
                 .iter()
                 .filter(|text| text.contains("You were waiting for"));
-            let sure = ends.filter(|text| !text.contains(MAY_REPEAT)).count();
-            assert!(sure <= 1, "{}: {row:?}\n{heard:#?}", self.dir.display());
+            assert!(
+                ends.count() <= 1,
+                "{}: {row:?}\n{heard:#?}",
+                self.dir.display()
+            );
         }
     }
 
@@ -480,20 +521,21 @@ impl World {
         assert_eq!(shown.count(), told.len(), "{place}: \"{title}\"");
         let heard = self.crowd.heard_by(parent);
         let name = format!("\"{title}\"");
-        let mentions = heard.iter().filter(|text| text.contains(&name));
-        let (again, first): (Vec<_>, Vec<_>) = mentions.partition(|text| text.contains(MAY_REPEAT));
-        let all = first.len() + again.len();
+        let mentions = heard.iter().filter(|text| text.contains(&name)).count();
         let news = format!("subthread \"{title}\"");
-        let times: usize = first.iter().map(|text| text.matches(&news).count()).sum();
+        let times: usize = heard.iter().map(|text| text.matches(&news).count()).sum();
         assert!(
             times <= told.len(),
             "{place}: \"{title}\" is in it twice\n{heard:#?}"
         );
-        assert!(
-            first.len() <= told.len() && all >= told.len(),
+        assert_eq!(
+            mentions,
+            told.len(),
             "{place}: \"{title}\" ended {} times\n{heard:#?}",
             told.len()
         );
+        let is_doubtful = heard.iter().any(|text| text.contains(MAY_REPEAT));
+        assert!(!is_doubtful, "{place}: its session could say\n{heard:#?}");
     }
 
     async fn survives_every_stop(mut self, parent: ThreadId) {

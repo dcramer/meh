@@ -4,12 +4,11 @@ use super::{
     writing::{didnt_get, failed, stopped},
 };
 use crate::{
-    adapter::{Capabilities, NotSent},
+    adapter::{Capabilities, NotSent, new_uuid},
     notes::note,
-    now_ms,
     store::{
-        Change, StoreError,
-        inbox::{Body, Item, ItemChange, MAY_BE_KNOWN},
+        Change, Local, StoreError,
+        inbox::{Body, Id, Item, ItemChange, MAY_BE_KNOWN, NewItem, PAST, past},
     },
     worker::{Result, Update, WorkerError},
 };
@@ -17,7 +16,6 @@ use meh_proto::{
     content::{Block, Data},
     event::EventKind,
     gist,
-    id::MessageId,
     thread::WaitsForYou,
 };
 use tracing::Instrument;
@@ -86,38 +84,48 @@ impl Going {
         true
     }
 
-    fn delivered(&self) -> Option<EventKind> {
-        let (mut messages, mut answers) = (vec![], vec![]);
-        for item in self.items() {
-            match &item.body {
-                Body::Message {
-                    message,
-                    queued: true,
-                    ..
-                } => messages.push(*message),
-                Body::Answer {
-                    question,
-                    queued: true,
-                    ..
-                } => answers.push(*question),
-                Body::Note { answers: old, .. } => answers.extend(old.iter().copied()),
-                _ => {}
-            }
-        }
-        let has_any = !messages.is_empty() || !answers.is_empty();
-        has_any.then_some(EventKind::Delivered { messages, answers })
-    }
-
-    fn back(self) -> ItemChange {
-        ItemChange::TheseComeBack {
-            ids: self.back,
-            is_doubtful: false,
-        }
+    fn back(&mut self) -> Option<ItemChange> {
+        let ids = std::mem::take(&mut self.back);
+        let is_doubtful = false;
+        (!ids.is_empty()).then_some(ItemChange::TheseComeBack { ids, is_doubtful })
     }
 
     pub(super) fn carries_on(&self) -> bool {
         self.items().any(Item::goes_on)
     }
+}
+
+fn wasnt_taken(handover: &str) -> Change {
+    let comes_back = ItemChange::ComeBack {
+        handover: handover.to_owned(),
+        is_doubtful: false,
+    };
+    Change {
+        items: vec![comes_back, ItemChange::WithdrawAll(PAST)],
+        ..Change::default()
+    }
+}
+
+pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
+    let (mut messages, mut answers) = (vec![], vec![]);
+    for item in items {
+        match &item.body {
+            Body::Message {
+                message,
+                queued: true,
+                ..
+            } => messages.push(*message),
+            Body::Answer {
+                question,
+                queued: true,
+                ..
+            } => answers.push(*question),
+            Body::Note { answers: old, .. } => answers.extend(old.iter().copied()),
+            _ => {}
+        }
+    }
+    let has_any = !messages.is_empty() || !answers.is_empty();
+    has_any.then_some(EventKind::Delivered { messages, answers })
 }
 
 impl Actor {
@@ -137,7 +145,7 @@ impl Actor {
             }
             self.leave_agent(Change::default());
         }
-        if self.agent.is_some() && self.has_yet_to_begin {
+        if self.is_in_doubt() || self.unread().is_some() {
             return;
         }
         let can = self.agent.as_ref().map(|(agent, _)| agent.capabilities());
@@ -149,7 +157,9 @@ impl Actor {
             return;
         }
         let mut items = self.waiting_items();
-        items.retain(|item| item.is_shown() && !item.is_awaited(&self.summary));
+        items.retain(|item| {
+            item.is_shown() && !item.is_awaited(&self.summary) && !item.is_the_past()
+        });
         if self.local.waits_for_you.is_some() {
             let goes_on = items.iter().any(Item::goes_on) && self.local.next_turn_is_free;
             if is_mid_turn || !goes_on {
@@ -197,9 +207,6 @@ impl Actor {
             self.leave_agent(Change::default());
         }
         let going = Going::new(items, is_mid_turn);
-        if !self.hand(going.ids()) {
-            return;
-        }
         if is_mid_turn {
             return self.steer(going).await;
         }
@@ -234,13 +241,12 @@ impl Actor {
         });
     }
 
-    fn hand(&mut self, ids: Vec<String>) -> bool {
-        let handover = MessageId::made_at(now_ms()).to_string();
-        let handed = self.commit(Change {
-            items: vec![ItemChange::Hand { ids, handover }],
-            ..Change::default()
+    fn hand(&mut self, mut change: Change, ids: Vec<String>, handover: &str) -> bool {
+        change.items.push(ItemChange::Hand {
+            ids,
+            handover: handover.to_owned(),
         });
-        let Err(error) = handed else {
+        let Err(error) = self.commit(change) else {
             return true;
         };
         meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't note what an agent is told");
@@ -250,28 +256,37 @@ impl Actor {
     }
 
     async fn steer(&mut self, going: Going) {
+        let handover = new_uuid();
+        if !self.hand(Change::default(), going.ids(), &handover) {
+            return;
+        }
         let content = self.content_of(&going, 0);
         let Some((agent, _)) = &self.agent else {
             return;
         };
         let sent = match &content {
-            Ok(content) => agent.steer(content).await,
+            Ok(content) => agent.steer(&handover, content).await,
             Err(error) => Err(NotSent::Refused(error.to_string())),
         };
-        let mut change = Change::default();
-        match sent {
+        let change = match sent {
             Ok(()) => {
                 self.traced.told(&content.unwrap_or_default());
                 let mut local = self.next_local();
                 local.next_turn_is_free = false;
-                change.local = Some(local);
-                change.events.extend(going.delivered());
+                Change {
+                    local: Some(local),
+                    ..Change::default()
+                }
             }
-            Err(error) => change.items.push(ItemChange::TheseComeBack {
-                ids: going.ids(),
-                is_doubtful: error == NotSent::Unsure,
-            }),
-        }
+            Err(NotSent::Unsure) => return,
+            Err(_) => Change {
+                items: vec![ItemChange::ComeBack {
+                    handover,
+                    is_doubtful: false,
+                }],
+                ..Change::default()
+            },
+        };
         self.happened(change);
     }
 
@@ -285,19 +300,18 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, mut going: Going, is_counted: bool) {
-        let mut local = self.next_local();
+        let before = self.next_local();
+        let mut local = before.clone();
         let was_running = self.agent.is_some();
-        let (mut is_new, mut so_far) = (false, None);
+        if local.is_new_session && !was_running {
+            local.leave_session();
+        }
         if !was_running {
-            match self.start_agent(&mut local, &going).await {
-                Ok(((agent, _), _)) if !agent.is_signed_in() => return self.start_unheard(),
-                Ok((running, before)) => {
-                    (is_new, so_far) = (local.session.is_none(), before);
-                    local.session = Some(running.0.session());
-                    local.is_new_session |= is_new;
-                    local.has_no_plans |= is_new;
-                    self.counted_at_its_start = Some(local.counted.clone());
+            match self.start_agent(&mut local).await {
+                Ok((agent, _)) if !agent.is_signed_in() => return self.start_unheard(),
+                Ok(running) => {
                     self.agent = Some(running);
+                    self.counted_at_its_start = Some(local.counted.clone());
                     self.has_new_tools = false;
                 }
                 Err(error) => {
@@ -310,8 +324,23 @@ impl Actor {
                 }
             }
         }
+        let is_new = local.session.is_none();
+        let so_far = is_new.then(|| self.so_far(&going)).transpose();
+        let so_far = match so_far {
+            Ok(so_far) => so_far.flatten(),
+            Err(error) => {
+                self.leave_the_new_one();
+                return self.couldnt_start(&error.to_string());
+            }
+        };
+        let handover = new_uuid();
         local.wakes += u32::from(is_counted);
-        local.next_turn_is_free = false;
+        if !self.hand_the_first(&mut local, &going, so_far.is_some(), &handover) {
+            if is_new {
+                self.leave_the_new_one();
+            }
+            return;
+        }
         let choice = self.summary.choice.clone();
         let sent = loop {
             let mut content = match self.content_of(&going, local.wakes) {
@@ -322,64 +351,99 @@ impl Actor {
             let Some((agent, _)) = &mut self.agent else {
                 return;
             };
-            match agent.send(&content, &choice).await {
-                Err(NotSent::Never(why)) if going.make_smaller(&why) => {}
+            match agent.send(&handover, &content, &choice).await {
+                Err(NotSent::Never(why)) if going.make_smaller(&why) => {
+                    self.happened(Change {
+                        items: going.back().into_iter().collect(),
+                        ..Change::default()
+                    });
+                }
                 sent => break sent,
             }
         };
-        if let Err(error) = &sent {
-            tracing::warn!(
-                "gen_ai.conversation.id" = %self.thread,
-                "exception.message" = %error,
-                "an agent didn't take a message"
-            );
-        }
-        self.has_yet_to_begin = sent.is_ok();
-        let error = match sent {
-            Ok(()) => {
-                let names = self.agent.as_ref().map(|(agent, _)| agent.capabilities());
-                if !local.titled && !names.is_some_and(|can| can.names_threads) {
-                    let thread = self.thread;
-                    let _ = self.shared.updates.send(Update::NeedsTitle { thread });
-                }
-                let left_out = std::mem::take(&mut going.left_out);
-                return self.happened(Change {
-                    events: going.delivered().into_iter().chain(left_out).collect(),
-                    items: vec![going.back()],
-                    local: Some(local),
-                });
+        let Err(error) = sent else {
+            let names = self.agent.as_ref().map(|(agent, _)| agent.capabilities());
+            if !local.titled && !names.is_some_and(|can| can.names_threads) {
+                let thread = self.thread;
+                let _ = self.shared.updates.send(Update::NeedsTitle { thread });
             }
-            Err(NotSent::Unsure) => {
-                self.look_soon(false);
-                return self.agent_was_cut_off(None);
-            }
-            Err(NotSent::Stopped) if was_running => {
-                self.look_soon(false);
-                return self.leave_agent(Change {
-                    items: vec![ItemChange::ComeBack { is_doubtful: false }],
-                    ..Change::default()
-                });
-            }
-            Err(error) => error,
+            return self.happened(Change {
+                events: going.left_out,
+                ..Change::default()
+            });
         };
+        tracing::warn!(
+            "gen_ai.conversation.id" = %self.thread,
+            "exception.message" = %error,
+            "an agent didn't take a message"
+        );
+        if error == NotSent::Unsure {
+            self.look_soon(false);
+            return self.agent_was_cut_off(None);
+        }
+        if error == NotSent::Stopped && was_running {
+            let mut change = wasnt_taken(&handover);
+            change.local = Some(before);
+            self.happened(change);
+            self.look_soon(false);
+            return self.leave_agent(Change::default());
+        }
         if is_new {
-            self.agent = None;
-            self.counted_at_its_start = None;
+            self.leave_the_new_one();
         }
-        let (NotSent::Never(_), Some(refused)) = (&error, going.said.first()) else {
-            return self.couldnt_start(&error.to_string());
-        };
-        let refused = ItemChange::Refuse(refused.id.clone());
-        self.look_soon(false);
-        self.happened(Change {
-            events: going
-                .delivered()
-                .into_iter()
-                .chain([failed(&error.to_string())])
-                .collect(),
-            items: vec![refused, ItemChange::ComeBack { is_doubtful: false }],
+        let mut change = Change {
+            local: Some(before),
             ..Change::default()
-        });
+        };
+        let refused = going.said.first();
+        let refused = refused.filter(|_| matches!(error, NotSent::Never(_)));
+        if let Some(refused) = refused {
+            change.events.extend(delivered(&going.said));
+            change.items.push(ItemChange::Refuse(refused.id.clone()));
+            self.look_soon(false);
+        } else if let Some(local) = &mut change.local {
+            local.hold(WaitsForYou::Failed);
+        }
+        change.and(wasnt_taken(&handover));
+        change.events.push(failed(&error.to_string()));
+        self.happened(change);
+    }
+
+    fn hand_the_first(
+        &mut self,
+        local: &mut Local,
+        going: &Going,
+        has_a_past: bool,
+        handover: &str,
+    ) -> bool {
+        let session = self.agent.as_ref().map(|(agent, _)| agent.session());
+        let mut change = Change::default();
+        let mut ids = going.ids();
+        if local.session.is_none() {
+            (local.is_new_session, local.has_no_plans) = (true, true);
+            change.items.push(ItemChange::WithdrawAll(PAST));
+        }
+        if let Some(id) = session.as_deref().filter(|_| has_a_past).map(past) {
+            ids.insert(0, id.clone());
+            let (id, starts) = (Id::Is(id), false);
+            let upto = self.summary.seq;
+            let body = Body::Past { upto };
+            change.items.push(ItemChange::Put {
+                item: NewItem { id, body, starts },
+                shown_by: None,
+            });
+        }
+        local.session = local.session.take().or(session);
+        local.next_turn_is_free = false;
+        local.began_with = Some(handover.to_owned());
+        change.local = Some(local.clone());
+        self.began_for = vec![];
+        self.hand(change, ids, handover)
+    }
+
+    fn leave_the_new_one(&mut self) {
+        self.agent = None;
+        self.counted_at_its_start = None;
     }
 
     fn couldnt_start(&mut self, error: &str) {
@@ -387,17 +451,16 @@ impl Actor {
         local.hold(WaitsForYou::Failed);
         self.happened(Change {
             events: vec![failed(error)],
-            items: vec![ItemChange::ComeBack { is_doubtful: false }],
             local: Some(local),
+            ..Change::default()
         });
     }
 
-    fn start_unheard(&mut self) {
+    pub(super) fn start_unheard(&mut self) {
         self.tries_again = false;
         let signed_out = self.signed_out();
         self.happened(Change {
             events: vec![EventKind::TurnStarted, signed_out, stopped()],
-            items: vec![ItemChange::ComeBack { is_doubtful: false }],
             ..Change::default()
         });
     }
@@ -427,7 +490,7 @@ impl Actor {
 
     fn may_be_known(&self, item: &Item, going: &Going) -> bool {
         let is_news = matches!(item.body, Body::Over { .. } | Body::WaitOver { .. });
-        let says_nothing_else = self.local.session.is_some() && !going.carries_on();
+        let says_nothing_else = !going.carries_on();
         item.is_doubtful && (is_news || says_nothing_else)
     }
 

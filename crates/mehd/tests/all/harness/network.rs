@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
@@ -29,6 +30,8 @@ use tokio_rustls::{
 };
 
 const ANTHROPIC: &str = "api.anthropic.com";
+pub const SLOWLY: &str = "Take your time";
+const THINKS_FOR: Duration = Duration::from_secs(3);
 
 pub struct Asked {
     pub path: String,
@@ -96,6 +99,15 @@ impl PretendAnthropic {
         }
     }
 
+    pub fn conversations(&self) -> Vec<String> {
+        let heard = self.heard.lock().unwrap();
+        let work = heard
+            .iter()
+            .filter(|asked| asked.path == "/v1/messages" && !is_for_a_name(&asked.request));
+        work.map(|asked| asked.request["messages"].to_string())
+            .collect()
+    }
+
     pub fn heard(&self) -> Vec<Asked> {
         std::mem::take(&mut *self.heard.lock().unwrap())
     }
@@ -157,6 +169,13 @@ async fn pass_on(mut client: TcpStream, tls: TlsAcceptor, api: SocketAddr) -> st
     Ok(())
 }
 
+pub async fn thinks_if_told_to(conversation: &Value) {
+    let last = conversation.as_array().and_then(|messages| messages.last());
+    if last.is_some_and(|last| last.to_string().contains(SLOWLY)) {
+        meh_testing::pretend_it_takes(THINKS_FOR).await;
+    }
+}
+
 pub fn is_for_a_name(request: &Value) -> bool {
     request["output_config"]["format"]["type"] == "json_schema"
 }
@@ -178,6 +197,7 @@ async fn respond(
         mind.does(&request)
     };
     let number = rand::random::<u32>();
+    let conversation = request["messages"].clone();
     heard.lock().unwrap().push(Asked {
         path: uri.path().to_owned(),
         paid_with: with.join(" and "),
@@ -187,6 +207,7 @@ async fn respond(
     if !is_work {
         return StatusCode::NOT_FOUND.into_response();
     }
+    thinks_if_told_to(&conversation).await;
     let usage = json!({"input_tokens": 3, "output_tokens": 1});
     let (block, delta, stops) = match does {
         Does::Uses(name, input) => (

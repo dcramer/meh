@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomFillSync } from 'node:crypto';
 import { png } from './png.mjs';
@@ -76,3 +77,7 @@ export function picture(of) {
   for (let y = 0; y < 55; y++) randomFillSync(rows, (y + 20) * (1 + width * 3) + 1, width * 3);
   return png(width, height, rows).toString('base64');
 }
+
+const record = (session) => join(homedir(), `${session}.pretend-session`);
+export const heardIn = (session) => (fs.existsSync(record(session)) ? fs.readFileSync(record(session), 'utf8').split('\n').filter(Boolean) : null);
+export const saveHeard = (session, handover) => fs.appendFileSync(record(session), `${handover}\n`);

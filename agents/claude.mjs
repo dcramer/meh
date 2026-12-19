@@ -1,10 +1,12 @@
-import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const NOT_FOUND = -32002;
 const NOT_RUNNING = -32001;
@@ -302,6 +304,43 @@ function fromFolder(folder, read) {
   }
 }
 
+const READS_WITHIN_MS = 30_000;
+const MOST_MEMORY = { maxOldGenerationSizeMb: 512 };
+
+async function readWhatItHeard({ session, handovers, last_known }) {
+  const said = await getSessionMessages(session, { includeSystemMessages: true });
+  if (!said.length && !(await getSessionInfo(session))) return { has: null };
+  const known = new Set(said.map(({ uuid }) => uuid));
+  const wasCompacted = said[0]?.type === 'system';
+  return {
+    has: handovers.filter((handover) => known.has(handover)),
+    would_show_the_rest: !wasCompacted || known.has(last_known),
+  };
+}
+
+function apartFromTheRest({ config_dir, ...asked }) {
+  const env = { ...process.env, ...(config_dir && { CLAUDE_CONFIG_DIR: config_dir }) };
+  const reader = new Worker(fileURLToPath(import.meta.url), { workerData: asked, env, resourceLimits: MOST_MEMORY });
+  const timer = setTimeout(() => reader.terminate(), READS_WITHIN_MS);
+  const read = new Promise((resolve, reject) => {
+    reader.once('message', ({ found, error }) => (error ? reject(new Error(error)) : resolve(found)));
+    reader.once('error', reject);
+    reader.once('exit', () => reject(new Error("Claude Code's session couldn't be read in time")));
+  });
+  return read.finally(() => {
+    clearTimeout(timer);
+    return reader.terminate();
+  });
+}
+
+let reading = Promise.resolve();
+
+function oneAtATime(read) {
+  const next = reading.then(read);
+  reading = next.catch(() => null);
+  return next;
+}
+
 const LOOKS_AGAIN_MS = [1000, 3000, 10_000];
 
 function looksForItsTitle(params) {
@@ -423,7 +462,9 @@ const methods = {
     }
   },
 
-  async send({ run, content, model, effort }) {
+  what_it_heard: (params) => oneAtATime(() => apartFromTheRest(params)),
+
+  async send({ run, handover, content, model, effort }) {
     const session = find(run);
     try {
       await choose(session, { model, effort });
@@ -437,15 +478,17 @@ const methods = {
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
+      uuid: handover,
     });
     return {};
   },
 
-  async steer({ run, content }) {
+  async steer({ run, handover, content }) {
     find(run).inbox.push({
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
+      uuid: handover,
       priority: 'next',
     });
     return {};
@@ -482,24 +525,32 @@ const methods = {
   },
 };
 
-createInterface({ input: process.stdin })
-  .on('line', async (line) => {
-    const { id, method, params, result, error } = JSON.parse(line);
-    if (!method) {
-      const call = waiting.get(id);
-      waiting.delete(id);
-      if (error) call?.reject(new Error(error.message));
-      else call?.resolve(result);
-      return;
-    }
-    try {
-      if (!Object.hasOwn(methods, method)) throw new Error(`no such method: ${method}`);
-      send({ id, result: await methods[method](params) });
-    } catch (cause) {
-      send({ id, error: { code: cause.code, message: cause.message } });
-    }
-  })
-  .on('close', () => {
-    for (const { claude } of runs.values()) claude.close();
-    process.exit(0);
-  });
+function listen() {
+  createInterface({ input: process.stdin })
+    .on('line', async (line) => {
+      const { id, method, params, result, error } = JSON.parse(line);
+      if (!method) {
+        const call = waiting.get(id);
+        waiting.delete(id);
+        if (error) call?.reject(new Error(error.message));
+        else call?.resolve(result);
+        return;
+      }
+      try {
+        if (!Object.hasOwn(methods, method)) throw new Error(`no such method: ${method}`);
+        send({ id, result: await methods[method](params) });
+      } catch (cause) {
+        send({ id, error: { code: cause.code, message: cause.message } });
+      }
+    })
+    .on('close', () => {
+      for (const { claude } of runs.values()) claude.close();
+      process.exit(0);
+    });
+}
+
+if (isMainThread) listen();
+else {
+  const read = readWhatItHeard(workerData);
+  parentPort.postMessage(await read.then((found) => ({ found }), ({ message }) => ({ error: message })));
+}

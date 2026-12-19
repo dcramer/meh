@@ -1,12 +1,12 @@
 use super::{
-    Agent, Capabilities, Command, Host, Inspected, ItsSkills, Launch, Launcher, Looks, NotSent,
-    NotSignedIn, NotStarted, Plan, Reply, Running, SignIn, sessions, title,
+    Agent, Asks, Capabilities, Command, Host, Inspected, ItsSkills, Known, Launch, Launcher, Looks,
+    NotSent, NotSignedIn, NotStarted, Plan, Reply, Running, SignIn, sessions, title,
 };
 use crate::{
     door::Door,
     harness::{KeyCheck, Runners, Runs, Shop, Starting, on_device},
     install::{self, Installer, Program},
-    processes::Environment,
+    processes::{self, Environment},
     search_path,
 };
 use meh_proto::{
@@ -63,14 +63,19 @@ impl Agent for Started {
 
     fn send<'a>(
         &'a mut self,
+        handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        self.agent.send(content, choice)
+        self.agent.send(handover, content, choice)
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        self.agent.steer(content)
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        self.agent.steer(handover, content)
+    }
+
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        self.agent.may_begin_what_it_hasnt_read()
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -110,6 +115,8 @@ impl Agent for Started {
         now.is_some_and(|now| now.version > self.program.version)
     }
 }
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 pub struct Agents {
     shop: Shop,
@@ -153,12 +160,47 @@ impl Agents {
         title::read(&said).ok_or_else(|| format!("the model answered {said:?}"))
     }
 
-    async fn ask(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
+    async fn look_at(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
         self.shop.programs.need(harness).await?;
         let runner = self.runners.of(harness);
         let (account, mut models) = runner.inspect(&self.shop, sign_in).await?;
         runner.mark_older(&mut models);
         Ok((account, models))
+    }
+
+    async fn end_its_agent(&self, thread: ThreadId, harness: Harness) -> Result<(), String> {
+        let installer = self.shop.programs.installer.clone();
+        let end = move || {
+            processes::stop_program(thread, |program| installer.is_copy_of(harness, program));
+        };
+        let ended = meh_telemetry::blocking(end).await;
+        ended.map_err(|error| error.to_string())
+    }
+
+    async fn ask_its_session(&self, asks: &Asks) -> Result<Known, String> {
+        let (harness, sign_in) = self.profile(asks.profile)?;
+        self.end_its_agent(asks.thread, harness).await?;
+        self.shop.programs.need(harness).await?;
+        let runner = self.runners.of(harness);
+        let known = runner.what_it_heard(&self.shop, &sign_in, asks).await?;
+        let has_all = matches!(&known, Known::Has { handovers, .. }
+            if handovers.len() == asks.handovers.len());
+        if !has_all && let Some(why) = self.why_unreadable(asks.profile, &asks.session).await? {
+            return Err(why);
+        }
+        Ok(known)
+    }
+
+    async fn why_unreadable(
+        &self,
+        profile: ProfileId,
+        session: &str,
+    ) -> Result<Option<String>, String> {
+        let (harness, sign_in) = self.profile(profile)?;
+        let (folder, session) = (sign_in.settings_folder(harness), session.to_owned());
+        let looked =
+            meh_telemetry::blocking(move || sessions::why_unreadable(harness, &folder, &session));
+        looked.await.map_err(|error| error.to_string())
     }
 
     async fn list_skills(&self, looks: &Looks) -> Result<Vec<Skill>, String> {
@@ -178,6 +220,7 @@ impl Agents {
             search_path::to_start(launch.thread)
         );
         let program = program?;
+        self.end_its_agent(launch.thread, harness).await?;
         let mut environment = self.shop.door.environment(launch.thread, launch.port);
         environment.extend(path);
         let starting = Starting {
@@ -202,12 +245,8 @@ impl Agents {
         profile: ProfileId,
         session: String,
     ) -> Result<NotStarted, String> {
-        let (harness, sign_in) = self.profile(profile)?;
-        let folder = sign_in.settings_folder(harness);
-        let looked =
-            meh_telemetry::blocking(move || sessions::why_unreadable(harness, &folder, &session));
-        let why = looked.await.map_err(|error| error.to_string())?;
-        let agent = harness.name();
+        let why = self.why_unreadable(profile, &session).await?;
+        let agent = self.profile(profile)?.0.name();
         Ok(why.map_or(NotStarted::SessionGone, |why| {
             format!("{agent} can't find this thread's session, but it may still be there. {why}")
                 .into()
@@ -249,6 +288,13 @@ impl Launcher for Agents {
                 }
                 (started, _) => started,
             }
+        })
+    }
+
+    fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
+        Box::pin(async {
+            let known = tokio::time::timeout(ANSWERS_WITHIN, self.ask_its_session(asks)).await;
+            known.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
         })
     }
 
@@ -363,7 +409,7 @@ impl Launcher for Agents {
     }
 
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
-        Box::pin(self.ask(harness, sign_in))
+        Box::pin(self.look_at(harness, sign_in))
     }
 
     fn check_key<'a>(&'a self, harness: Harness, key: &'a str) -> Reply<'a, ()> {

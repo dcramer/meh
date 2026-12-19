@@ -1,3 +1,4 @@
+pub(super) mod asking;
 pub(super) mod cut_off;
 pub(super) mod folder;
 pub(super) mod handing;
@@ -19,7 +20,7 @@ use crate::{
     traced::Traced,
     worktree,
 };
-use cut_off::shows_it_heard;
+use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, finished};
 use inbox::{MOST_WAKES, lets_in, wrote};
 use meh_proto::{
@@ -55,8 +56,8 @@ impl Shared {
     }
 
     pub(super) fn actor(self: &Arc<Self>, thread: ThreadId) -> Result<Actor> {
-        let (summary, local, has_handed) = self.store.with(|store| {
-            let handed = store.has_handed(thread)?;
+        let (summary, local, handed) = self.store.with(|store| {
+            let handed = store.handed(thread)?;
             Ok::<_, StoreError>((store.summary(thread)?, store.local(thread)?, handed))
         })?;
         let summary = summary.ok_or(StoreError::NoThread)?;
@@ -77,8 +78,11 @@ impl Shared {
             tries_again: false,
             unsaved: None,
             looks: None,
-            has_handed,
-            has_yet_to_begin: false,
+            handed,
+            asking: None,
+            should_have_read_it_at: None,
+            is_stopped: false,
+            began_for: vec![],
             has_missed_news: false,
             out_of_room: false,
             is_quitting: false,
@@ -158,8 +162,11 @@ pub(super) struct Actor {
     tries_again: bool,
     unsaved: Option<Unsaved>,
     looks: Option<bool>,
-    has_handed: bool,
-    has_yet_to_begin: bool,
+    handed: Vec<String>,
+    asking: Option<Asking>,
+    should_have_read_it_at: Option<Instant>,
+    is_stopped: bool,
+    began_for: Vec<String>,
     has_missed_news: bool,
     out_of_room: bool,
     is_quitting: bool,
@@ -178,6 +185,7 @@ impl Actor {
         loop {
             let rests_at = self.when_to_rest();
             let writes_at = self.when_to_write_again();
+            let should_have_read_it_at = self.when_it_should_have_read_it();
             if commands.is_empty() && !self.has_more_to_do() {
                 for reply in self.settling.drain(..) {
                     let _ = reply.send(Ok(()));
@@ -216,6 +224,8 @@ impl Actor {
                     self.output(output);
                 }
                 () = comes(rests_at) => self.rest().await,
+                () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
+                answer = its_answer(&mut self.asking) => self.answered(&answer),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
                 () = comes(writes_at) => {
                     self.writes_at = None;
@@ -247,11 +257,19 @@ impl Actor {
     }
 
     async fn end_step(&mut self) {
-        while let Some(between) = self.looks.take() {
-            self.take_in();
-            self.hand_over(between).await;
+        loop {
+            while let Some(between) = self.looks.take() {
+                self.take_in();
+                self.hand_over(between).await;
+            }
+            self.ask_if_in_doubt();
+            if self.looks.is_none() {
+                self.stop_if_full().await;
+            }
+            if self.looks.is_none() {
+                break;
+            }
         }
-        self.stop_if_full().await;
         self.shared.steps_done.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -263,9 +281,11 @@ impl Actor {
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
         let resumes_now = self.resume_in().is_some_and(|left| left.is_zero());
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
-        let has_time_come = resumes_now || is_due(self.rests_at) || is_due(self.writes_at);
+        let times = [self.rests_at, self.writes_at, self.should_have_read_it_at];
+        let has_time_come = resumes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
-        may_read || may_start || has_time_come || self.setup.is_some() || self.cleaning.is_some()
+        let runs_beside = self.setup.is_some() || self.cleaning.is_some() || self.asking.is_some();
+        may_read || may_start || has_time_come || runs_beside
     }
 
     async fn command(&mut self, command: Command) -> Result<()> {
@@ -479,7 +499,8 @@ impl Actor {
         if has_no_turns_left && self.would_start_without_a_person(&local) {
             local.hold(WaitsForYou::OutOfTurns);
         }
-        let is_busy = self.summary.as_stored().running || self.waiting.is_some() || self.has_handed;
+        let is_busy =
+            self.summary.as_stored().running || self.waiting.is_some() || !self.handed.is_empty();
         let is_behind_others = || self.waiting_items().iter().any(Item::is_message);
         let waits =
             is_busy || has_no_turns_left || local.waits_for_you.is_some() || is_behind_others();
@@ -585,14 +606,15 @@ impl Actor {
 
     pub(super) fn has_stopped(&self, local: &mut Local) {
         let is_stopped = local.waits_for_you != Some(WaitsForYou::Archived);
-        let is_new = |item: &Item| item.is_from_a_person() && !item.is_doubtful;
+        let is_new = |item: &Item| item.is_from_a_person() && !self.began_for.contains(&item.id);
         if is_stopped && self.waiting_items().iter().any(is_new) {
             local.waits_for_you = None;
         }
     }
 
     fn would_start_without_a_person(&self, local: &Local) -> bool {
-        let is_busy = self.summary.as_stored().running || self.has_handed || self.is_put_off();
+        let is_busy =
+            self.summary.as_stored().running || !self.handed.is_empty() || self.is_put_off();
         let is_asked =
             local.next_turn_is_free || self.waiting_items().iter().any(Item::is_from_a_person);
         !is_busy && !is_asked
@@ -609,6 +631,14 @@ impl Actor {
     async fn interrupt(&mut self, why: WaitsForYou) -> Result<()> {
         let is_running = self.is_running();
         let mut local = self.next_local();
+        if is_running && self.would_begin_what_it_hasnt_read() {
+            self.catch_up().await;
+            if self.is_running() && self.would_begin_what_it_hasnt_read() {
+                self.stop_before_it_reads_it(why).await;
+                return Ok(());
+            }
+            return Box::pin(self.interrupt(why)).await;
+        }
         if is_running && self.agent.is_some() {
             let before = local.clone();
             local.is_stopping = true;
@@ -637,15 +667,33 @@ impl Actor {
         let mut change = self.what_it_leaves(Some("Stopped this in the background"));
         if is_about_to {
             change.events.push(stopped());
-            change
-                .items
-                .push(ItemChange::ComeBack { is_doubtful: true });
             change.items.push(ItemChange::WithdrawAll(GO_ON));
+            self.stops_what_is_in_doubt();
         }
         local.hold(why);
         change.local = Some(local);
         self.happened(change);
         Ok(())
+    }
+
+    fn would_begin_what_it_hasnt_read(&self) -> bool {
+        let agent = self.agent.as_ref();
+        self.unread().is_some()
+            && agent.is_some_and(|(agent, _)| agent.may_begin_what_it_hasnt_read())
+    }
+
+    async fn stop_before_it_reads_it(&mut self, why: WaitsForYou) {
+        self.halt().await;
+        let mut change = self.what_it_leaves(Some("Stopped this in the background"));
+        change.events.push(stopped());
+        change.items.push(ItemChange::WithdrawAll(GO_ON));
+        let mut local = self.next_local();
+        local.hold(why);
+        self.has_stopped(&mut local);
+        change.local = Some(local);
+        self.stops_what_is_in_doubt();
+        self.happened(change);
+        self.look_soon(false);
     }
 
     async fn archive(&mut self, why: Archived) -> Result<()> {
@@ -661,13 +709,7 @@ impl Actor {
         }
         self.halt().await;
         let mut change = self.what_it_leaves(None);
-        if is_running {
-            change.events.push(stopped());
-        } else {
-            change
-                .items
-                .push(ItemChange::ComeBack { is_doubtful: true });
-        }
+        change.events.extend(is_running.then(stopped));
         let ends = change.clone();
         let mut local = self.next_local();
         local.hold(WaitsForYou::Archived);
@@ -678,11 +720,13 @@ impl Actor {
     }
 
     async fn halt(&mut self) {
+        let would_begin = self.would_begin_what_it_hasnt_read();
         if self.agent.is_some() {
             processes::remember_whose_is_what().await;
         }
         if let Some((agent, _)) = self.agent.take()
             && self.summary.as_stored().running
+            && !would_begin
         {
             let _ = tokio::time::timeout(INTERRUPTS_WITHIN, agent.interrupt()).await;
         }
@@ -783,6 +827,8 @@ impl Actor {
                 let signed_out = self.signed_out();
                 self.record(signed_out);
             }
+            Some(Output::Heard { handover, is_saved }) => self.heard(handover, is_saved),
+            Some(Output::Dropped(handover)) => self.dropped(handover),
             Some(Output::CutOff(error)) => self.agent_died(Some(error)),
             None => self.agent_died(None),
         }
@@ -796,10 +842,6 @@ impl Actor {
     fn agent_did(&mut self, kind: EventKind) {
         let mut local = self.next_local();
         let mut change = Change::default();
-        if shows_it_heard(&kind) && self.has_handed {
-            change.items.push(ItemChange::Heard);
-            local.is_new_session = false;
-        }
         let begins_or_ends = matches!(
             kind,
             EventKind::TurnStarted
@@ -808,7 +850,6 @@ impl Actor {
                 | EventKind::SignInNeeded { .. }
         );
         if begins_or_ends {
-            self.has_yet_to_begin = false;
             self.look_soon(false);
         }
         if matches!(
@@ -825,10 +866,16 @@ impl Actor {
                 local.starts_over = false;
                 change.events = vec![kind, self.why_it_started_over()];
             }
+            EventKind::Compacted => {
+                change.and(self.is_sure(&mut local));
+                change.events.push(kind);
+            }
             EventKind::TurnFinished { end, usage } => {
                 if local.is_stopping {
                     self.has_stopped(&mut local);
                 }
+                change.and(self.is_sure(&mut local));
+                change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
                 let had_nothing = went_well

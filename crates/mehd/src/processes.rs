@@ -10,7 +10,7 @@ use std::{
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, memory_of, under};
+use mac::{all, first_words, memory_of, under};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -44,6 +44,17 @@ pub fn stop(thread: ThreadId) {
 
 pub fn stop_all(threads: &[ThreadId]) {
     stop_within(GRACE, || find(of(threads)));
+}
+
+pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
+    stop_within(GRACE, || {
+        let its = all(|variable| marked(variable).filter(|marked| *marked == thread));
+        let its = its.into_iter().filter(|(pid, _)| {
+            let begins_with = first_words(pid);
+            begins_with.iter().any(|word| is_it(word))
+        });
+        its.map(|(pid, _)| pid.to_string()).collect()
+    });
 }
 
 pub fn stop_with(variable: &str, grace: Duration) {
@@ -150,6 +161,17 @@ pub async fn stop_soon(thread: ThreadId) {
 #[cfg(target_os = "linux")]
 type Pid = String;
 
+const PROGRAM_AND_SCRIPT: usize = 2;
+
+#[cfg(target_os = "linux")]
+fn first_words(pid: &Pid) -> Vec<String> {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let words = line.split(|&b| b == 0).take(PROGRAM_AND_SCRIPT);
+    words
+        .map(|word| String::from_utf8_lossy(word).into_owned())
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 fn memory_of(pid: &Pid) -> u64 {
     let read = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"));
@@ -190,7 +212,7 @@ fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
 mod tests {
     use super::*;
     use meh_testing::until;
-    use std::{os::unix::process::CommandExt, process::Child};
+    use std::{os::unix::process::CommandExt, path::Path, process::Child};
 
     fn start(thread: ThreadId, script: &str) -> Child {
         let environment = environment(thread, Some(1));
@@ -257,6 +279,26 @@ mod tests {
         stop_as_time_passes(never_long_enough_to_kill, GRACE, || find(of(&[thread])));
         reaper.join().unwrap().unwrap();
         assert_eq!(find(of(&[thread])), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn stops_a_threads_agent_and_not_what_that_started() {
+        let folder = std::env::temp_dir().join(format!("meh-agent-{}", crate::new_thread()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let agent = folder.join("agent");
+        std::fs::copy("/bin/sleep", &agent).unwrap();
+        let script = format!("{} 60 & exec sleep 60", agent.display());
+        let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
+        let (mut server, mut untouched) = (start(ours, &script), start(other, &script));
+        has_two(ours).await;
+        has_two(other).await;
+        stop_program(ours, |program| Path::new(program) == agent);
+        assert_eq!(find(of(&[ours])), [server.id().to_string()]);
+        assert_eq!(find(of(&[other])).len(), 2);
+        stop_within(Duration::from_millis(500), || find(of(&[ours, other])));
+        server.wait().unwrap();
+        untouched.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

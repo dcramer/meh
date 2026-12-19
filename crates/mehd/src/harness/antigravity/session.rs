@@ -353,15 +353,42 @@ pub struct Options {
 
 struct Asked {
     id: u64,
-    prompt: Value,
+    handover: String,
     is_first: bool,
+    is_heard: bool,
 }
 
 #[derive(Default)]
 struct State {
     asked: Vec<Asked>,
-    refused: Vec<Value>,
+    takes_no_more: bool,
     was_stopped: bool,
+}
+
+impl State {
+    fn hears_the_next(&mut self) -> Option<Output> {
+        let oldest = self.asked.first_mut().filter(|asked| !asked.is_heard)?;
+        oldest.is_heard = true;
+        Some(heard(oldest.handover.clone()))
+    }
+}
+
+fn works(update: &Value) -> bool {
+    let kind = update["sessionUpdate"].as_str();
+    let does = [
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "tool_call",
+        "plan",
+    ];
+    kind.is_some_and(|kind| does.contains(&kind))
+}
+
+fn heard(handover: String) -> Output {
+    Output::Heard {
+        handover,
+        is_saved: true,
+    }
 }
 
 pub struct Session {
@@ -432,34 +459,41 @@ impl Session {
         input(&spelled_in(content, &self.skills, spell)).into()
     }
 
-    async fn send(&self, content: &[Block], choice: &ModelChoice) -> Result<()> {
+    async fn send(&self, handover: &str, content: &[Block], choice: &ModelChoice) -> Result<()> {
         let mut options = self.options.lock().await;
         let chosen = choose(&self.peer, &self.id, &mut options, choice).await;
         chosen.map_err(before_it_got_this)?;
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
-        self.ask(&mut state, self.input(content), true)?;
+        self.ask(&mut state, handover, content, true)?;
         if let Some(outputs) = self.outputs.upgrade() {
             let _ = outputs.send(Output::Event(EventKind::TurnStarted));
         }
         Ok(())
     }
 
-    fn steer(&self, content: &[Block]) -> Result<()> {
+    fn steer(&self, handover: &str, content: &[Block]) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         if state.asked.is_empty() || state.was_stopped {
             return Err(SessionError::NotRunning);
         }
-        self.ask(&mut state, self.input(content), false)
+        self.ask(&mut state, handover, content, false)
     }
 
-    fn ask(&self, state: &mut State, prompt: Value, is_first: bool) -> Result<()> {
-        let asked = json!({"sessionId": self.id, "prompt": prompt});
+    fn ask(
+        &self,
+        state: &mut State,
+        handover: &str,
+        content: &[Block],
+        is_first: bool,
+    ) -> Result<()> {
+        let asked = json!({"sessionId": self.id, "prompt": self.input(content)});
         let id = self.peer.request_in_order("session/prompt", asked)?;
         state.asked.push(Asked {
             id,
-            prompt,
+            handover: handover.to_owned(),
             is_first,
+            is_heard: false,
         });
         Ok(())
     }
@@ -470,7 +504,6 @@ impl Session {
             return Err(SessionError::NotRunning);
         }
         state.was_stopped = true;
-        state.refused.clear();
         let cancel = json!({"sessionId": self.id});
         Ok(self.peer.notify("session/cancel", cancel)?)
     }
@@ -490,8 +523,13 @@ impl Pump {
             match message {
                 Incoming::Notification { method, params } => {
                     if method == "session/update" && params["sessionId"] == self.session.as_str() {
-                        let in_a_turn = !self.state.lock().unwrap().asked.is_empty();
                         let update = &params["update"];
+                        let (in_a_turn, heard) = {
+                            let mut state = self.state.lock().unwrap();
+                            let heard = works(update).then(|| state.hears_the_next());
+                            (!state.asked.is_empty(), heard.flatten())
+                        };
+                        self.tell(heard.into_iter().collect());
                         let outputs = self.translator.update(update, in_a_turn, now_ms());
                         self.tell(outputs);
                     }
@@ -535,29 +573,17 @@ impl Pump {
             self.translator.count(reply);
         }
         let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
-        if is_busy && !asked.is_first && !state.asked.is_empty() && !state.was_stopped {
-            state.refused.push(asked.prompt);
-            return;
+        let is_dropped = is_busy && !asked.is_first && !asked.is_heard;
+        state.takes_no_more |= is_dropped;
+        if is_dropped {
+            self.tell(vec![Output::Dropped(asked.handover)]);
+        } else if !asked.is_heard {
+            self.tell(vec![heard(asked.handover)]);
         }
         if !state.asked.is_empty() {
             return;
         }
-        if result.is_ok() && !state.refused.is_empty() {
-            let prompt: Vec<_> = std::mem::take(&mut state.refused)
-                .into_iter()
-                .flat_map(|prompt| prompt.as_array().cloned().unwrap_or_default())
-                .collect();
-            let prompt = Value::from(prompt);
-            let again = json!({"sessionId": self.session, "prompt": prompt});
-            if let Ok(id) = self.peer.request_in_order("session/prompt", again) {
-                state.asked.push(Asked {
-                    id,
-                    prompt,
-                    is_first: true,
-                });
-                return;
-            }
-        }
+        state.takes_no_more = false;
         let outputs = self.translator.finish(result, state.was_stopped, now_ms());
         self.tell(outputs);
     }
@@ -595,19 +621,29 @@ impl Agent for Antigravity {
     }
 
     fn capabilities(&self) -> Capabilities {
-        CAPABILITIES
+        let state = self.session.state.lock().unwrap();
+        Capabilities {
+            steer: CAPABILITIES.steer && !state.takes_no_more,
+            ..CAPABILITIES
+        }
+    }
+
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        let state = self.session.state.lock().unwrap();
+        state.asked.iter().any(|asked| !asked.is_heard)
     }
 
     fn send<'a>(
         &'a mut self,
+        handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(self.session.send(content, choice).await?) })
+        Box::pin(async { Ok(self.session.send(handover, content, choice).await?) })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async { Ok(self.session.steer(content)?) })
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Ok(self.session.steer(handover, content)?) })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -698,7 +734,7 @@ pub fn remove_hooks(settings: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::event::TurnEnd;
+    use meh_proto::event::{Live, TurnEnd};
     use tokio::io::{
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
         duplex, split,
@@ -751,6 +787,8 @@ mod tests {
         }
     }
 
+    const HANDOVER: &str = "first";
+    const LATER: &str = "second";
     const SESSION: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";
 
     fn config(model: &str, effort: &str) -> Value {
@@ -811,6 +849,22 @@ mod tests {
                 Output::SignedOut => panic!("signed out"),
                 _ => {}
             }
+        }
+    }
+
+    async fn hears_next(outputs: &mut mpsc::UnboundedReceiver<Output>) -> Output {
+        loop {
+            let said = meh_testing::soon(outputs.recv()).await.unwrap();
+            if matches!(said, Output::Heard { .. } | Output::Dropped(_)) {
+                return said;
+            }
+        }
+    }
+
+    fn text_of_live(output: Option<Output>) -> String {
+        match output.unwrap() {
+            Output::Live(Live::Text { append, .. }) => append,
+            _ => String::new(),
         }
     }
 
@@ -928,15 +982,15 @@ mod tests {
     #[tokio::test]
     async fn a_message_during_a_turn_goes_in_at_once_and_its_still_one_turn() {
         let (session, mut outputs, mut agy) = started().await;
-        assert!(session.steer(&says("too early")).is_err());
+        assert!(session.steer(HANDOVER, &says("too early")).is_err());
         session
-            .send(&says("Fix it."), &choice("", None))
+            .send(HANDOVER, &says("Fix it."), &choice("", None))
             .await
             .unwrap();
         let first = agy.hears("session/prompt").await;
         assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         agy.writes("Fixing.").await;
-        session.steer(&says("And test it.")).unwrap();
+        session.steer(LATER, &says("And test it.")).unwrap();
         let second = agy.hears("session/prompt").await;
         assert_eq!(second["params"]["prompt"][0]["text"], "And test it.");
         let usage = |input: u64| json!({"stopReason": "end_turn", "usage": {"inputTokens": input}});
@@ -950,46 +1004,86 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(session.steer(&says("too late")).is_err());
+        assert!(session.steer(HANDOVER, &says("too late")).is_err());
     }
 
     #[tokio::test]
-    async fn a_message_it_couldnt_take_yet_is_sent_again_after() {
+    async fn words_from_before_a_message_dont_mean_it_was_heard() {
         let (session, mut outputs, mut agy) = started().await;
-        session
-            .send(&says("Fix it."), &choice("", None))
-            .await
-            .unwrap();
+        let (fix, any) = (says("Fix it."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
         let first = agy.hears("session/prompt").await;
-        session.steer(&says("And test it.")).unwrap();
+        agy.writes("Fixing.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session.steer(LATER, &says("And test it.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        agy.writes("Still the first.").await;
+        while text_of_live(outputs.recv().await) != "Still the first." {}
+        assert!(
+            session
+                .state
+                .lock()
+                .unwrap()
+                .asked
+                .iter()
+                .any(|asked| !asked.is_heard)
+        );
+        agy.answer(&first, json!({"stopReason": "cancelled"})).await;
+        agy.writes("Testing.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
+        agy.answer(&second, json!({"stopReason": "end_turn"})).await;
+    }
+
+    #[tokio::test]
+    async fn a_list_of_commands_doesnt_mean_that_a_message_was_heard() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (fix, any) = (says("Fix it."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        agy.hears("session/prompt").await;
+        let update = json!({"sessionUpdate": "available_commands_update", "availableCommands": []});
+        let params = json!({"sessionId": SESSION, "update": update});
+        agy.say(json!({"jsonrpc": "2.0", "method": "session/update", "params": params}))
+            .await;
+        drop(agy);
+        while let Some(said) = meh_testing::soon(outputs.recv()).await {
+            assert!(!matches!(said, Output::Heard { .. }), "{said:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_it_couldnt_take_yet_is_handed_back() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (fix, any) = (says("Fix it."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes("Fixing.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        session.steer(LATER, &says("And test it.")).unwrap();
         let second = agy.hears("session/prompt").await;
         agy.refuse(&second, INTERNAL, "waiting for an answer").await;
+        assert_eq!(
+            hears_next(&mut outputs).await,
+            Output::Dropped(LATER.to_owned())
+        );
+        assert!(session.state.lock().unwrap().takes_no_more);
         agy.answer(&first, json!({"stopReason": "end_turn"})).await;
-        let again = agy.hears("session/prompt").await;
-        assert_eq!(again["params"]["prompt"], second["params"]["prompt"]);
-        agy.answer(&again, json!({"stopReason": "end_turn"})).await;
-        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
-        assert!(matches!(
-            next(&mut outputs).await,
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                ..
-            }
-        ));
+        let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+        while !is_over(&next(&mut outputs).await) {}
+        assert!(!session.state.lock().unwrap().takes_no_more);
     }
 
     #[tokio::test]
     async fn stopping_ends_the_turn_and_drops_what_was_going_in() {
         let (session, mut outputs, mut agy) = started().await;
         session
-            .send(&says("Fix it."), &choice("", None))
+            .send(HANDOVER, &says("Fix it."), &choice("", None))
             .await
             .unwrap();
         let first = agy.hears("session/prompt").await;
         session.interrupt().unwrap();
         let cancel = agy.hears("session/cancel").await;
         assert_eq!(cancel["params"]["sessionId"], SESSION);
-        assert!(session.steer(&says("wait")).is_err());
+        assert!(session.steer(HANDOVER, &says("wait")).is_err());
         agy.answer(&first, json!({"stopReason": "cancelled"})).await;
         assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         assert!(matches!(
@@ -1005,7 +1099,7 @@ mod tests {
     async fn an_agent_that_dies_says_its_turn_was_cut_off() {
         let (session, mut outputs, mut agy) = started().await;
         session
-            .send(&says("Fix it."), &choice("", None))
+            .send(HANDOVER, &says("Fix it."), &choice("", None))
             .await
             .unwrap();
         agy.hears("session/prompt").await;
@@ -1023,7 +1117,7 @@ mod tests {
             agy.hears("session/set_config_option").await;
             drop(agy);
         };
-        let (sent, ()) = tokio::join!(session.send(&hello, &pro), stops);
+        let (sent, ()) = tokio::join!(session.send(HANDOVER, &hello, &pro), stops);
         assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
 
         let (session, _outputs, mut agy) = started().await;
@@ -1032,7 +1126,7 @@ mod tests {
             agy.refuse(&set, INTERNAL, "no such model").await;
             agy
         };
-        let (sent, _still_there) = tokio::join!(session.send(&hello, &pro), refuses);
+        let (sent, _still_there) = tokio::join!(session.send(HANDOVER, &hello, &pro), refuses);
         let refused = NotSent::Refused("no such model".into());
         assert_eq!(NotSent::from(sent.unwrap_err()), refused);
     }
@@ -1043,7 +1137,7 @@ mod tests {
         drop(agy);
         assert_eq!(meh_testing::soon(outputs.recv()).await, None);
         let (hello, choice) = (says("hello"), choice("", None));
-        assert!(session.send(&hello, &choice).await.is_err());
+        assert!(session.send(HANDOVER, &hello, &choice).await.is_err());
     }
 
     #[tokio::test]
@@ -1058,7 +1152,7 @@ mod tests {
         };
         assert!(antigravity.can_make_way());
         let (hello, choice) = (says("hello"), choice("", None));
-        antigravity.send(&hello, &choice).await.unwrap();
+        antigravity.send(HANDOVER, &hello, &choice).await.unwrap();
         assert!(!antigravity.can_make_way(), "a turn");
         let asked = agy.hears("session/prompt").await;
         agy.answer(&asked, json!({"stopReason": "end_turn"})).await;

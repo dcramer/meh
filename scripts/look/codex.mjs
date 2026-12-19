@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fix, kind, long, skills, sleep, title } from './pretend.mjs';
+import { fix, heardIn, kind, long, saveHeard, skills, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('codex-cli 0.177.0');
@@ -13,8 +13,9 @@ const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const folders = new Map();
 let made = 0;
 let packs = [];
+let steered = [];
 
-async function turn(threadId, id, input) {
+async function turn(threadId, id, input, handover) {
   const notify = (method, params) => send({ method, params: { threadId, ...params } });
   const item = (item) => notify('item/completed', { item: { id: `item_${++made}`, ...item } });
   const say = async (text) => {
@@ -25,11 +26,19 @@ async function turn(threadId, id, input) {
     }
     notify('item/completed', { item: { type: 'agentMessage', id: itemId, text } });
   };
+  const read = (clientId) => {
+    saveHeard(threadId, clientId);
+    notify('item/started', { item: { type: 'userMessage', id: `item_${++made}`, clientId, content: [] } });
+  };
   const run = async (command, aggregatedOutput, exitCode, ms) => {
     const step = { type: 'commandExecution', id: `item_${++made}`, command, commandActions: [] };
     notify('item/started', { item: { ...step, status: 'inProgress' } });
     await sleep(ms);
     notify('item/completed', { item: { ...step, status: exitCode ? 'failed' : 'completed', aggregatedOutput, exitCode } });
+    for (const late of steered.splice(0)) {
+      read(late);
+      await say('Noted.');
+    }
   };
   const end = (more) => notify('turn/completed', { turn: { id, status: 'completed', ...more } });
 
@@ -41,6 +50,7 @@ async function turn(threadId, id, input) {
     item({ type: 'agentMessage', text: title(words) });
     return end();
   }
+  read(handover);
   const what = kind(words);
   const opened = skills(packs).filter(({ name }) => words.match(/\$[\w:-]+/g)?.includes(`$${name}`));
   if (opened.length) await say(`Using ${opened.map(({ name }) => `\`${name}\``).join(' and ')}.`);
@@ -58,7 +68,7 @@ async function turn(threadId, id, input) {
 
 const isSignedIn = () => existsSync(join(homedir(), '.codex/auth.json'));
 const open = ({ cwd, ephemeral, threadId }) => {
-  const id = threadId ?? `thread_${++made}`;
+  const id = threadId ?? crypto.randomUUID();
   folders.set(id, { folder: cwd, titles: ephemeral });
   return { thread: { id } };
 };
@@ -81,9 +91,18 @@ const methods = {
   }),
   'thread/start': open,
   'thread/resume': open,
-  'turn/start'({ threadId, input }) {
+  'thread/turns/list'({ threadId }) {
+    const heard = heardIn(threadId);
+    if (!heard) throw Object.assign(new Error(`thread not loaded: ${threadId}`), { code: -32600 });
+    return { data: [{ items: heard.map((clientId) => ({ type: 'userMessage', clientId })) }], nextCursor: null };
+  },
+  'turn/steer'({ expectedTurnId, clientUserMessageId }) {
+    steered.push(clientUserMessageId);
+    return { turnId: expectedTurnId };
+  },
+  'turn/start'({ threadId, input, clientUserMessageId }) {
     const id = `turn_${++made}`;
-    turn(threadId, id, input);
+    turn(threadId, id, input, clientUserMessageId);
     return { turn: { id } };
   },
 };
@@ -92,6 +111,10 @@ createInterface({ input: process.stdin })
   .on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     if (id === undefined || !method) return;
-    send({ id, result: methods[method]?.(params ?? {}) ?? {} });
+    try {
+      send({ id, result: methods[method]?.(params ?? {}) ?? {} });
+    } catch ({ code, message }) {
+      send({ id, error: { code, message } });
+    }
   })
   .on('close', () => process.exit(0));

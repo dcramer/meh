@@ -480,5 +480,48 @@ async fn a_message_past_the_limit_doesnt_keep_the_last_turn_from_going_on() {
     bench.is_settled().await;
     bench.fake.0.lock().unwrap().say = None;
     bench.is_settled().await;
-    assert_eq!(bench.how_often_it_heard("the last"), 2);
+    assert_eq!(bench.how_often_it_heard("the last"), 1);
+    assert_eq!(bench.how_often_it_heard("Carry on where you left off"), 1);
+}
+
+#[tokio::test]
+async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
+    let mut bench = Bench::new();
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    bench.updates = bench.worker.updates();
+    bench.thread("one").await;
+    bench.started().await;
+    let two = bench.thread("two").await;
+    bench.line(|room| room.put_off().contains(&two)).await;
+    bench.worker.interrupt(two).await.unwrap();
+    bench.finish().await;
+    bench.say_as_a_person(two, "go on then").await;
+    bench.started().await;
+    bench.says("Working").await;
+    bench.is_settled().await;
+    bench.fake.0.lock().unwrap().say = None;
+    bench.started().await;
+    assert_eq!(bench.how_often_it_heard("Carry on where you left off"), 1);
+}
+
+#[tokio::test]
+async fn what_you_wrote_goes_next_after_a_stop_with_a_full_disk() {
+    let mut bench = Bench::new();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.steerable, script.steers_at_once) = (true, true);
+        (script.reads_late, script.begins_by_itself) = (true, true);
+    }
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    let mut is_full = Some(StoreError::Full);
+    let store = &bench.worker.shared.store;
+    store.with(|store| store.breaks_when(Box::new(move || is_full.take())));
+    bench.worker.interrupt(thread).await.unwrap();
+    bench.started().await;
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("two"), 1);
 }

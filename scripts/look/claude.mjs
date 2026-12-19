@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { escape, wide } from './escape.mjs';
-import { fix, kind, links, long, picture, skills, sleep, title } from './pretend.mjs';
+import { fix, heardIn, kind, links, long, picture, saveHeard, skills, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
@@ -63,6 +63,7 @@ const folders = new Map();
 const doors = new Map();
 const packs = new Map();
 const given = new Map();
+const sessions = new Map();
 const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
@@ -80,8 +81,10 @@ const connector = (run, name, tool, args) =>
     door.once('data', (data) => resolve(String(data))).once('error', reject);
   });
 
-async function turn(run, words) {
-  const message = (message) => send({ method: 'message', params: { run, message: { parent_tool_use_id: null, ...message } } });
+async function turn(run, words, handover) {
+  const read = [handover];
+  saveHeard(sessions.get(run), handover);
+  const message = (message) => send({ method: 'message', params: { run, message: { parent_tool_use_id: null, user_message_uuid: handover, ...message } } });
   const say = async (text) => {
     const id = `msg_${++made}`;
     message({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
@@ -111,14 +114,17 @@ async function turn(run, words) {
     const result = { type: 'tool_result', tool_use_id: id, content };
     message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: detail });
     await request('tool_done', { run }).catch(console.error);
-    for (const _ of heard.get(run) ?? []) await say('Noted. I\'ll keep that in mind.');
-    heard.delete(run);
+    for (const late of heard.get(run)?.splice(0) ?? []) {
+      read.push(late);
+      saveHeard(sessions.get(run), late);
+      await say('Noted. I\'ll keep that in mind.');
+    }
   };
   const end = (more) => {
     turns += 1;
     const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns, costUSD: 0.04 * turns } };
     const usage = { input_tokens: 1200, output_tokens: 340 };
-    message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage, modelUsage, total_cost_usd: 0.04 * turns, ...more });
+    message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage, modelUsage, total_cost_usd: 0.04 * turns, user_message_uuids: read, ...more });
   };
 
   const what = kind(words);
@@ -409,7 +415,8 @@ const models = [
 ];
 
 const methods = {
-  start({ run, folder, title, env, skills, servers }) {
+  start({ run, folder, title, env, skills, servers, session, resume }) {
+    sessions.set(run, session ?? resume);
     folders.set(run, folder);
     packs.set(run, skills);
     given.set(run, servers);
@@ -417,17 +424,21 @@ const methods = {
     if (!title) unnamed.add(run);
     return {};
   },
-  send({ run, content }) {
+  what_it_heard({ session, handovers }) {
+    const has = heardIn(session)?.filter((handover) => handovers.includes(handover));
+    return { has: has ?? null, would_show_the_rest: true };
+  },
+  send({ run, handover, content }) {
     stopped.delete(run);
     if (unnamed.delete(run)) {
       const asked = content.map((part) => part.text ?? '').join('\n');
       send({ method: 'title', params: { run, title: title(`<asked>\n${asked}\n</asked>`) } });
     }
-    turn(run, JSON.stringify(content));
+    turn(run, JSON.stringify(content), handover);
     return {};
   },
-  steer({ run, content }) {
-    heard.set(run, [...(heard.get(run) ?? []), content]);
+  steer({ run, handover }) {
+    heard.set(run, [...(heard.get(run) ?? []), handover]);
     return {};
   },
   interrupt({ run }) {
@@ -435,6 +446,8 @@ const methods = {
     return {};
   },
   stop({ run }) {
+    stopped.add(run);
+    heard.delete(run);
     left.get(run)?.forget();
     return {};
   },

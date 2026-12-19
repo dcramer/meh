@@ -1,4 +1,4 @@
-use super::Environment;
+use super::{Environment, PROGRAM_AND_SCRIPT};
 use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
@@ -28,6 +28,7 @@ struct Seen {
     group: u32,
     tells: Tells,
     memory: u64,
+    first_words: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +40,7 @@ struct Own {
 pub struct Pid {
     number: u32,
     memory: u64,
+    first_words: Vec<String>,
 }
 
 impl fmt::Display for Pid {
@@ -49,6 +51,10 @@ impl fmt::Display for Pid {
 
 pub fn memory_of(pid: &Pid) -> u64 {
     pid.memory
+}
+
+pub fn first_words(pid: &Pid) -> Vec<String> {
+    pid.first_words.clone()
 }
 
 pub fn started(leads_a_group: Option<u32>, environment: &Environment) {
@@ -85,8 +91,13 @@ fn marks_of_each() -> Vec<(Pid, Marks)> {
     let found = whose_is_what(&everything, &mut groups, own).into_iter();
     found
         .map(|(number, marks)| {
-            let memory = everything[&number].memory;
-            (Pid { number, memory }, marks)
+            let its = &everything[&number];
+            let pid = Pid {
+                number,
+                memory: its.memory,
+                first_words: its.first_words.clone(),
+            };
+            (pid, marks)
         })
         .collect()
 }
@@ -146,6 +157,7 @@ fn everything() -> Everything {
     };
     let what = ProcessRefreshKind::nothing()
         .with_memory()
+        .with_cmd(UpdateKind::Always)
         .with_environ(UpdateKind::Always);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
     let own = getuid().as_raw();
@@ -162,6 +174,7 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
     let variables = environment
         .iter()
         .map(|its| its.to_string_lossy().into_owned());
+    let first_words = process.cmd().iter().take(PROGRAM_AND_SCRIPT);
     Some(Seen {
         parent: process.parent()?.as_u32(),
         group: group.as_raw_pid().cast_unsigned(),
@@ -170,6 +183,9 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
             _ => Tells::Marks(marks(variables)),
         },
         memory: process.memory(),
+        first_words: first_words
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect(),
     })
 }
 
@@ -183,12 +199,12 @@ mod tests {
         let tells = tells.map_or(Tells::Nothing, |mark| {
             Tells::Marks(marks([mark.to_owned()].into_iter()))
         });
-        let memory = 0;
         let its = Seen {
             parent,
             group,
             tells,
-            memory,
+            memory: 0,
+            first_words: vec![],
         };
         (id, its)
     }

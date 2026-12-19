@@ -95,6 +95,9 @@ pub enum Body {
         #[serde(default)]
         answers: Vec<QuestionId>,
     },
+    Past {
+        upto: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,8 +150,10 @@ pub enum ItemChange {
         ids: Vec<String>,
         handover: String,
     },
-    Heard,
+    Heard(String),
+    Sure(String),
     ComeBack {
+        handover: String,
         is_doubtful: bool,
     },
     TheseComeBack {
@@ -159,6 +164,7 @@ pub enum ItemChange {
 }
 
 pub const GO_ON: &str = "go-on";
+pub const PAST: &str = "past";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
@@ -182,6 +188,14 @@ pub enum Told {
 
 pub fn over(thread: ThreadId, line: u64) -> String {
     format!("over:{thread}:{line}")
+}
+
+pub fn past(session: &str) -> String {
+    format!("{PAST}:{session}")
+}
+
+pub fn may_be_in_a_session(handover: &str) -> bool {
+    handover.contains('-')
 }
 
 pub fn answer(question: QuestionId) -> String {
@@ -213,14 +227,13 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
     Ok(())
 }
 
-pub fn has_handed(db: &Connection, thread: ThreadId) -> Result<bool> {
+pub fn handed(db: &Connection, thread: ThreadId) -> Result<Vec<String>> {
     let mut query = db.prepare_cached(
-        "SELECT EXISTS (
-             SELECT 1 FROM inbox
-             WHERE thread = ?1 AND state IN ('waiting', 'handed') AND state = 'handed'
-         )",
+        "SELECT DISTINCT coalesce(handover, '') FROM inbox
+         WHERE thread = ?1 AND state IN ('waiting', 'handed') AND state = 'handed'",
     )?;
-    Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
+    let rows = query.query_map([thread.to_string()], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn tell_the_parent(
@@ -377,12 +390,27 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                 )?;
             }
         }
-        ItemChange::Heard => hear(db, &own)?,
-        ItemChange::ComeBack { is_doubtful } => {
+        ItemChange::Heard(handover) => hear(db, &own, handover)?,
+        ItemChange::Sure(handover) => {
             db.execute(
-                "UPDATE inbox SET state = 'waiting', handover = NULL, doubtful = doubtful OR ?2
-                 WHERE thread = ?1 AND state = 'handed'",
-                params![own, is_doubtful],
+                "UPDATE inbox SET body = NULL
+                 WHERE thread = ?1 AND handover = ?2 AND state = 'heard'
+                 AND body ->> '$.is' != 'wait_over'",
+                [&own, handover],
+            )?;
+        }
+        ItemChange::ComeBack {
+            handover,
+            is_doubtful,
+        } => {
+            db.execute(
+                "UPDATE inbox SET state = 'waiting', handover = NULL, heard_as = NULL,
+                     doubtful = doubtful OR ?3
+                 WHERE thread = ?1 AND body IS NOT NULL AND (
+                     state = 'handed' AND coalesce(handover, '') = ?2
+                     OR state = 'heard' AND handover = ?2
+                 )",
+                params![own, handover, is_doubtful],
             )?;
         }
         ItemChange::TheseComeBack { ids, is_doubtful } => {
@@ -405,19 +433,19 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
     Ok(())
 }
 
-pub fn hear(db: &Connection, thread: &str) -> Result<()> {
+fn hear(db: &Connection, thread: &str, handover: &str) -> Result<()> {
     let handed = {
         let mut query = db.prepare_cached(
-            "SELECT id FROM inbox WHERE thread = ?1 AND state = 'handed' ORDER BY place",
+            "SELECT id FROM inbox
+             WHERE thread = ?1 AND handover = ?2 AND state = 'handed' ORDER BY place",
         )?;
-        let rows = query.query_map([thread], |row| row.get(0))?;
+        let rows = query.query_map([thread, handover], |row| row.get(0))?;
         rows.collect::<rusqlite::Result<Vec<String>>>()?
     };
     for id in handed {
         db.execute(
             "UPDATE inbox SET state = 'heard',
-                 heard_as = (SELECT coalesce(max(heard_as), 0) + 1 FROM inbox WHERE thread = ?1),
-                 body = CASE WHEN body ->> '$.is' = 'wait_over' THEN body END
+                 heard_as = (SELECT coalesce(max(heard_as), 0) + 1 FROM inbox WHERE thread = ?1)
              WHERE thread = ?1 AND id = ?2",
             [thread, &id],
         )?;
@@ -445,8 +473,39 @@ impl Store {
              WHERE thread = ?1 AND state = 'waiting' ORDER BY place",
         )?;
         let rows = query.query_map([thread.to_string()], raw)?;
+        self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn told_in(&self, thread: ThreadId, handover: &str) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id, place, body, starts, doubtful, event FROM inbox
+             WHERE thread = ?1 AND body IS NOT NULL AND (
+                 state = 'handed' AND coalesce(handover, '') = ?2
+                 OR state = 'heard' AND handover = ?2
+             ) ORDER BY place",
+        )?;
+        let rows = query.query_map([&thread.to_string(), handover], raw)?;
+        self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn last_heard(&self, thread: ThreadId, but: &[String]) -> Result<Option<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT handover FROM inbox WHERE thread = ?1 AND state = 'heard'
+             AND handover GLOB '*-*' GROUP BY handover ORDER BY max(heard_as) DESC",
+        )?;
+        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
+        for handover in rows {
+            let handover = handover?;
+            if !but.contains(&handover) {
+                return Ok(Some(handover));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_items(&self, thread: ThreadId, rows: Vec<Raw>) -> Result<Vec<Item>> {
         let mut items = vec![];
-        for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+        for row in rows {
             let (id, place, body, starts, is_doubtful, event) = row;
             match serde_json::from_str(&body) {
                 Ok(body) => items.push(Item {
@@ -507,8 +566,8 @@ impl Store {
         Ok(self.db.query_row(owes, [thread.to_string()], row)?)
     }
 
-    pub fn has_handed(&self, thread: ThreadId) -> Result<bool> {
-        has_handed(&self.db, thread)
+    pub fn handed(&self, thread: ThreadId) -> Result<Vec<String>> {
+        handed(&self.db, thread)
     }
 
     pub fn is_covered(&self, thread: ThreadId, item: &Item) -> Result<bool> {
@@ -648,6 +707,10 @@ impl Item {
 
     pub fn is_message(&self) -> bool {
         matches!(self.body, Body::Message { .. })
+    }
+
+    pub fn is_the_past(&self) -> bool {
+        matches!(self.body, Body::Past { .. })
     }
 
     pub fn goes_on(&self) -> bool {

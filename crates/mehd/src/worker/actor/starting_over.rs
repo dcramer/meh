@@ -158,8 +158,7 @@ impl Actor {
     pub(super) async fn start_agent(
         &mut self,
         local: &mut Local,
-        going: &Going,
-    ) -> std::result::Result<(Running, Option<String>), String> {
+    ) -> std::result::Result<Running, String> {
         let launcher = self.shared.launcher.clone();
         let mut started = launcher.launch(self.how_to_launch(local)).await;
         if matches!(started, Err(NotStarted::SessionGone)) && local.session.is_some() {
@@ -167,12 +166,7 @@ impl Actor {
             (local.starts_over, local.titled) = (true, true);
             started = launcher.launch(self.how_to_launch(local)).await;
         }
-        let running = started.map_err(|error| error.to_string())?;
-        let so_far = match local.session {
-            Some(_) => None,
-            None => self.so_far(going).map_err(|error| error.to_string())?,
-        };
-        Ok((running, so_far))
+        started.map_err(|error| error.to_string())
     }
 
     fn how_to_launch(&self, local: &Local) -> Launch {
@@ -198,7 +192,7 @@ impl Actor {
         ))
     }
 
-    fn so_far(&self, going: &Going) -> Result<Option<String>> {
+    pub(super) fn so_far(&self, going: &Going) -> Result<Option<String>> {
         let store = &self.shared.store;
         let mut record = Record {
             not_heard: store.with(|store| store.lines_not_heard(self.thread))?,

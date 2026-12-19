@@ -2,6 +2,7 @@ mod bench;
 mod claude;
 mod codex;
 mod gone;
+mod hearing;
 mod host;
 mod idle;
 mod mind;

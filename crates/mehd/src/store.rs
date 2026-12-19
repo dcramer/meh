@@ -132,6 +132,10 @@ pub struct Local {
     #[serde(default)]
     pub is_new_session: bool,
     #[serde(default)]
+    pub just_heard: Option<String>,
+    #[serde(default)]
+    pub began_with: Option<String>,
+    #[serde(default)]
     pub setup: Option<Setup>,
     #[serde(default)]
     pub made_with: Option<Setup>,
@@ -178,6 +182,7 @@ impl Local {
 
     pub fn leave_session(&mut self) {
         (self.session, self.is_new_session) = (None, false);
+        self.just_heard = None;
         self.counted = Tally::default();
     }
 
@@ -223,7 +228,7 @@ pub struct Written {
     pub summary: Summary,
     pub local: Option<Local>,
     pub told: Option<Told>,
-    pub has_handed: bool,
+    pub handed: Vec<String>,
 }
 
 pub fn ends_a_turn(kind: &EventKind) -> bool {
@@ -627,9 +632,6 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
     for item in &change.items {
         inbox::change(db, thread, item, &lines)?;
     }
-    if change.events.iter().any(ends_a_turn) {
-        inbox::hear(db, &thread.to_string())?;
-    }
     inbox::note_whats_coming(db, thread, &mut summary)?;
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
@@ -647,7 +649,7 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
         summary,
         local,
         told,
-        has_handed: inbox::has_handed(db, thread)?,
+        handed: inbox::handed(db, thread)?,
     })
 }
 

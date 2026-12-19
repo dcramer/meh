@@ -1,7 +1,7 @@
 use super::Actor;
 use crate::{
     now_ms,
-    store::{Change, Local, Store, StoreError, Written, ends_a_turn, inbox::ItemChange},
+    store::{Change, Local, Store, StoreError, Written, ends_a_turn},
     worker::{Result, Update},
 };
 use meh_proto::{
@@ -39,7 +39,7 @@ impl Actor {
     fn ready(&self, mut change: Change) -> Change {
         if change.events.iter().any(ends_a_turn) {
             let local = change.local.get_or_insert_with(|| self.next_local());
-            (local.is_stopping, local.is_new_session) = (false, false);
+            local.is_stopping = false;
         }
         if self.unsaved.is_none() && change.local.as_ref() == Some(&self.local) {
             change.local = None;
@@ -145,14 +145,17 @@ impl Actor {
         if !std::mem::take(&mut self.out_of_room) || self.has_ended() {
             return;
         }
-        if !self.summary.as_stored().running && self.has_handed {
+        if !self.summary.as_stored().running && !self.handed.is_empty() {
             self.close_agent().await;
             self.catch_up().await;
         }
         let is_running = self.summary.as_stored().running;
-        let is_on_its_way = !is_running && self.has_handed;
+        let is_on_its_way = !is_running && self.agent.is_some() && !self.handed.is_empty();
         let would_start = self.waiting_items().iter().any(|item| item.starts);
         if !is_running && !is_on_its_way && !would_start {
+            if self.is_in_doubt() {
+                self.look_soon(false);
+            }
             return;
         }
         if is_running || is_on_its_way {
@@ -165,10 +168,6 @@ impl Actor {
         let mut local = self.next_local();
         local.hold(WaitsForYou::NoRoom);
         let mut change = self.what_it_leaves(None);
-        if is_on_its_way {
-            let comes_back = ItemChange::ComeBack { is_doubtful: true };
-            change.items.push(comes_back);
-        }
         change.events.push(failed(&error));
         change.local = Some(local);
         self.happened(change);
@@ -179,7 +178,7 @@ impl Actor {
         if let Some(local) = written.local {
             self.local = local;
         }
-        self.has_handed = written.has_handed;
+        self.handed = written.handed;
         let is_all = written.events.is_empty() && self.summary != written.summary;
         self.summary.clone_from(&written.summary);
         if is_all {

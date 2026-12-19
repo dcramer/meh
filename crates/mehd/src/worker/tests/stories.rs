@@ -10,11 +10,11 @@ const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, mov
                      ask natively, answer, answer, check, note, wait, wait, end, end, app, app, \
                      finish, finish, finish, step, step, stop, stop, refuse, recover, die, crash, \
                      quit, archive, queue, lose, leave, begin, begin, limit, linger stop, linger stop, \
-                     finish vanish send, \
-                     finish doubt send";
+                     finish vanish send, finish doubt send, late, late, eager, eager, mute, \
+                     compact, compact, gasp, swallow";
 const ENDING: [&str; 6] = ["recover", "answer", "end", "send", "finish", "finish"];
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_story_)'";
-const ONCE_WENT_WRONG: [&str; 14] = [
+const ONCE_WENT_WRONG: [&str; 15] = [
     "send, hear, hear, crash, die, hear, finish, lose with locked 14 0",
     "send, ask natively, quit, refuse, answer, ask",
     "send, stop, quit with locked 2 5",
@@ -29,6 +29,7 @@ const ONCE_WENT_WRONG: [&str; 14] = [
     "send, hear, limit, stop with locked 7 1",
     "send, edit, send, edit, app, limit, stop with locked 11 5",
     "send, send, linger, stop, check, ask natively, quit with full 9 5",
+    "hear, app, wait, edit, lose, edit with full 10 1",
 ];
 const MOST_TURNS_IT_TAKES: usize = 10;
 
@@ -73,9 +74,73 @@ struct Taken {
 
 struct Stop {
     folder: PathBuf,
+    agent: Agents,
+}
+
+#[derive(Clone, Default)]
+struct Agents {
     heard: Vec<String>,
-    session_began_at: usize,
+    sessions: BTreeMap<String, Session>,
+    session: String,
+    sessions_made: usize,
+    just_read: Option<Read>,
     gone: Vec<String>,
+    couldnt_say: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItsSession {
+    HasIt,
+    NeverSavedIt,
+    WasNeverMade,
+    CantSay,
+}
+
+impl Agents {
+    fn of(script: &Script) -> Self {
+        Self {
+            heard: script.heard.clone(),
+            sessions: script.sessions.clone(),
+            session: script.session.clone(),
+            sessions_made: script.sessions_made,
+            just_read: script.just_read.clone(),
+            gone: script.gone.clone(),
+            couldnt_say: script.couldnt_say,
+        }
+    }
+
+    fn may_have(&self) -> Vec<ItsSession> {
+        let mut may = vec![ItsSession::HasIt, ItsSession::CantSay];
+        if let Some(read) = &self.just_read {
+            may.push(ItsSession::NeverSavedIt);
+            let is_its_first = self.sessions[&read.session].saved.len() == 1;
+            may.extend(is_its_first.then_some(ItsSession::WasNeverMade));
+        }
+        may
+    }
+
+    fn come_back(&self, its_session: ItsSession) -> Fake {
+        let fake = Fake::default();
+        let mut script = fake.0.lock().unwrap();
+        let its = self.clone();
+        (script.heard, script.gone, script.just_read) = (its.heard, its.gone, its.just_read);
+        (script.sessions, script.session) = (its.sessions, its.session);
+        script.sessions_made = its.sessions_made;
+        script.couldnt_say = its.couldnt_say;
+        (script.steerable, script.steers_at_once) = (true, true);
+        script.cant_say = its_session == ItsSession::CantSay;
+        drop(script);
+        if matches!(
+            its_session,
+            ItsSession::NeverSavedIt | ItsSession::WasNeverMade
+        ) {
+            fake.never_saved_what_it_just_read();
+        }
+        if its_session == ItsSession::WasNeverMade {
+            fake.0.lock().unwrap().sessions.remove(&self.session);
+        }
+        fake
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +181,6 @@ struct Story {
     dice: StdRng,
     words: usize,
     heard_when_held: usize,
-    showed_it_heard: bool,
 }
 
 type Checked = std::result::Result<(), String>;
@@ -129,11 +193,6 @@ fn is_a_word(token: &str) -> bool {
 fn words(told: &str) -> impl Iterator<Item = &str> {
     told.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|token| is_a_word(token))
-}
-
-fn heard_in_its_session(fake: &Fake) -> Vec<String> {
-    let script = fake.0.lock().unwrap();
-    script.heard[script.session_began_at..].to_vec()
 }
 
 fn carries_on(told: &str) -> bool {
@@ -159,6 +218,7 @@ impl Told {
             || self.answers.iter().any(|it| it == word)
             || self.app.as_deref() == Some(word)
             || self.apps_before.contains(word)
+            || self.only_an_old_session_heard.contains(word)
     }
 
     fn forget_what_isnt_in_the_past(&mut self, heard: &[String]) {
@@ -168,11 +228,20 @@ impl Told {
         self.only_an_old_session_heard.extend(told);
     }
 
-    fn check(&self, heard: &[String], is_over: bool) -> Checked {
+    fn check(&self, fake: &Fake, is_over: bool) -> Checked {
+        let heard = fake.its_session_has();
+        let its = self.check_what_it_has(&heard, fake.couldnt_say(), is_over);
+        its.map_err(|why| format!("{why}: {heard:#?}"))
+    }
+
+    fn check_what_it_has(&self, heard: &[String], may_warn: bool, is_over: bool) -> Checked {
         let mut read: Vec<&str> = vec![];
         let at_once = heard.iter().filter(|told| told.starts_with("answer "));
         let at_once: Vec<_> = at_once.flat_map(|told| words(told)).collect();
         for told in heard {
+            if may_repeat(told) && !may_warn {
+                return Err("its session could say, but it heard a warning".into());
+            }
             let mut its: Vec<_> = words(told).collect();
             its.dedup();
             its.sort_by_key(|word| self.others.iter().position(|it| it == word));
@@ -247,21 +316,15 @@ impl Story {
                 store.after_each_commit(move || {
                     let fake = fake.lock().unwrap();
                     let script = fake.as_ref().map(|fake| fake.0.lock().unwrap());
-                    let heard = script
-                        .map(|its| (its.heard.clone(), its.session_began_at, its.gone.clone()));
+                    let agent = script.map(|script| Agents::of(&script));
                     let mut stops = stops.lock().unwrap();
                     let folder = dir.join(stops.len().to_string());
                     std::fs::create_dir_all(&folder).unwrap();
                     for file in ["threads.db", "threads.db-wal"] {
                         let _ = std::fs::copy(dir.join(file), folder.join(file));
                     }
-                    let (heard, session_began_at, gone) = heard.unwrap_or_default();
-                    stops.push(Stop {
-                        folder,
-                        heard,
-                        session_began_at,
-                        gone,
-                    });
+                    let agent = agent.unwrap_or_default();
+                    stops.push(Stop { folder, agent });
                 });
                 let faults = faults.clone();
                 store.breaks_when(Box::new(move || faults.lock().unwrap().next()));
@@ -279,7 +342,6 @@ impl Story {
             dice: StdRng::seed_from_u64(seed),
             words: 0,
             heard_when_held: 0,
-            showed_it_heard: false,
         }
     }
 
@@ -297,8 +359,18 @@ impl Story {
     }
 
     fn has_heard(&self, word: &str) -> bool {
-        let heard = self.history.fake.heard();
+        let heard = self.history.fake.its_session_has();
         heard.iter().any(|told| words(told).any(|it| it == word))
+    }
+
+    fn may_be_in_a_lost_session(&mut self, word: &str) {
+        let is_lost = {
+            let script = self.history.fake.0.lock().unwrap();
+            script.gone.contains(&script.session)
+        };
+        if is_lost && self.has_heard(word) {
+            self.told.only_an_old_session_heard.insert(word.to_owned());
+        }
     }
 
     async fn say(&mut self, is_from_a_person: bool) {
@@ -322,7 +394,6 @@ impl Story {
     async fn ask(&mut self, blocks: bool) {
         let summary = self.history.worker.summary(self.history.thread).unwrap();
         if summary.question.is_none() && self.history.runs() && self.history.has_agent() {
-            self.showed_it_heard = true;
             self.history.fake.say(EventKind::Asked {
                 id: QuestionId::made_at(now_ms()),
                 question: "Which?".into(),
@@ -351,6 +422,7 @@ impl Story {
                 };
                 let content = vec![Block::text(&word)];
                 if worker.edit(thread, old.id, content).await.is_ok() {
+                    self.may_be_in_a_lost_session(&old.word);
                     let mut its = self.told.messages.iter_mut();
                     its.find(|it| it.id == old.id).unwrap().word = word;
                 }
@@ -360,6 +432,7 @@ impl Story {
                     return;
                 };
                 if worker.remove(thread, old.id).await.is_ok() {
+                    self.may_be_in_a_lost_session(&old.word);
                     self.told.messages.retain(|it| it.id != old.id);
                 }
             }
@@ -384,6 +457,7 @@ impl Story {
                 let question = worker.summary(thread).unwrap().question;
                 let Some(question) = question else { return };
                 let device = DeviceId::made_at(1);
+                self.history.fake.0.lock().unwrap().couldnt_say |= self.history.has_agent();
                 let answered = worker.answer(thread, question, word.clone(), device);
                 if answered.await.is_ok() {
                     self.told.answers.push(word);
@@ -457,8 +531,11 @@ impl Story {
             "lose" => {
                 self.told
                     .forget_what_isnt_in_the_past(&self.history.fake.heard());
-                let session = self.history.fake.session();
-                self.history.fake.0.lock().unwrap().gone.push(session);
+                {
+                    let mut script = self.history.fake.0.lock().unwrap();
+                    let session = script.session.clone();
+                    script.gone.push(session);
+                }
                 self.history.take("die").await;
             }
             "linger" => self.history.fake.0.lock().unwrap().wont_stop = true,
@@ -484,7 +561,6 @@ impl Story {
                     });
                     self.history.worker.settled().await;
                     self.told.began_by_itself = true;
-                    self.showed_it_heard = true;
                 }
             }
             "limit" => {
@@ -497,20 +573,16 @@ impl Story {
                         cut_off: None,
                     });
                     self.history.fake.say(finished(TurnEnd::Finished));
-                    self.showed_it_heard = true;
                 }
             }
             "quit" => {
                 self.history.take("quit").await;
                 self.told.holds = self.told.holds.filter(|holds| holds.outlasts_mehd());
             }
-            "crash" if self.showed_it_heard => self.history.take("die").await,
             _ => self.history.take(step).await,
         }
         self.history.worker.settled().await;
         self.told.began_by_itself &= !ends_it || self.history.runs();
-        self.showed_it_heard |= matches!(step, "finish" | "stop");
-        self.showed_it_heard &= self.may_run();
     }
 
     async fn takes(&mut self, step: &str) -> Checked {
@@ -523,7 +595,7 @@ impl Story {
             after: self.told.clone(),
             what: step.to_owned(),
         });
-        let heard = heard_in_its_session(&self.history.fake);
+        let heard = self.history.fake.its_session_has();
         let starts = |told: &&String| told.starts_with("send");
         let turns = heard.iter().filter(starts).count();
         let is_still_held = self.told.holds.is_some() && held_before == self.told.holds;
@@ -532,9 +604,7 @@ impl Story {
             return Err(format!("it started by itself: {heard:#?}"));
         }
         self.heard_when_held = turns;
-        self.told
-            .check(&heard, false)
-            .map_err(|why| format!("{why}: {heard:#?}"))
+        self.told.check(&self.history.fake, false)
     }
 
     async fn play(&mut self, steps: &[&str]) -> Checked {
@@ -555,9 +625,7 @@ impl Story {
             self.history.thread,
         )
         .await?;
-        let heard = heard_in_its_session(&self.history.fake);
-        let all = self.told.check(&heard, true);
-        all.map_err(|why| format!("{why}: {heard:#?}"))
+        self.told.check(&self.history.fake, true)
     }
 
     async fn survives_every_stop(&self) -> Checked {
@@ -570,12 +638,20 @@ impl Story {
             let during = self.taken.get(next).filter(|taken| taken.began < commits);
             let before = before.map_or_else(Told::default, |taken| taken.after.clone());
             let during = during.map(|taken| (&taken.after, &taken.what));
-            let went = after_a_stop(self.history.thread, stop, &before, during).await;
-            let what = during.map(|(_, what)| what);
-            went.map_err(|why| {
-                let kept = stop.folder.display();
-                format!("stopped at commit {commits}, during {what:?}, in {kept}: {why}")
-            })?;
+            for its_session in stop.agent.may_have() {
+                let folder = stop.folder.join(format!("{its_session:?}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                for file in ["threads.db", "threads.db-wal"] {
+                    let _ = std::fs::copy(stop.folder.join(file), folder.join(file));
+                }
+                let fake = stop.agent.come_back(its_session);
+                let (thread, kept) = (self.history.thread, folder.display());
+                let went = after_a_stop(thread, &folder, fake, &before, during).await;
+                let what = during.map(|(_, what)| what);
+                went.map_err(|why| {
+                    format!("stopped at commit {commits}, during {what:?}, in {kept}: {why}")
+                })?;
+            }
         }
         Ok(())
     }
@@ -613,31 +689,24 @@ async fn ends_well(fake: &Fake, worker: &Worker, thread: ThreadId) -> Checked {
 
 async fn after_a_stop(
     thread: ThreadId,
-    stop: &Stop,
+    folder: &Path,
+    fake: Fake,
     before: &Told,
     during: Option<(&Told, &String)>,
 ) -> Checked {
-    let fake = Fake::default();
-    {
-        let mut script = fake.0.lock().unwrap();
-        script.heard = stop.heard.clone();
-        script.session_began_at = stop.session_began_at;
-        script.gone.clone_from(&stop.gone);
-        (script.steerable, script.steers_at_once) = (true, true);
-    }
-    let store = Store::open(&stop.folder.join("threads.db")).unwrap();
+    let before_it = fake.heard().len();
+    let store = Store::open(&folder.join("threads.db")).unwrap();
     let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
     worker.settled().await;
     let holds = during.is_none() && before.holds.is_some_and(Holds::outlasts_mehd);
     let heard = fake.heard();
-    if holds && !before.lets_start(heard.iter().skip(stop.heard.len())) {
+    if holds && !before.lets_start(heard.iter().skip(before_it)) {
         return Err(format!("it started by itself: {heard:#?}"));
     }
     let (last, person) = ("m0z", Some(DeviceId::made_at(1)));
     let sent = worker.send(thread, vec![Block::text(last)], person);
     sent.await.map_err(|error| error.to_string())?;
     ends_well(&fake, &worker, thread).await?;
-    let heard = heard_in_its_session(&fake);
     let check = |told: &Told| {
         let mut told = told.clone();
         told.messages.push(Message {
@@ -645,14 +714,13 @@ async fn after_a_stop(
             id: MessageId::made_at(1),
             is_from_a_person: true,
         });
-        told.check(&heard, true)
+        told.check(&fake, true)
     };
     let first = check(before);
-    let went = match during {
+    match during {
         Some((after, _)) if first.is_err() => check(after),
         _ => first,
-    };
-    went.map_err(|why| format!("{why}: {heard:#?}"))
+    }
 }
 
 async fn plays(steps: &[&str], seed: u64, fault: Option<(Fault, usize, usize)>) -> Checked {
