@@ -322,9 +322,6 @@ impl Shell {
                     then(move |shell, window, cx| {
                         shell.change(Op::ProfileGone { id }, cx);
                         shell.leave_removed(Page::Profiles, window, cx);
-                        if is_last {
-                            shell.remove_agent(harness, cx);
-                        }
                     }),
                     window,
                     cx,

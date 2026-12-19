@@ -1210,7 +1210,9 @@ impl Desk {
                 .await
             }
             WorkerCommand::UseAgent(agent) => answer_now(agent, |its| {
-                self.use_agent(its.harness, its.on);
+                if its.on || !self.is_signing_in(its.harness) {
+                    self.use_agent(its.harness, its.on);
+                }
                 if its.on {
                     let desk = self.clone();
                     tokio::spawn(async move { desk.0.launcher.install(its.harness).await });

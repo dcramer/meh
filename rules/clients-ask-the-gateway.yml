@@ -14,13 +14,13 @@ files:
 ignores: ['crates/meh-phone/src/bin/**']
 utils:
   sets-up-one-device:
-    regex: '::(KnownRepositories|KnownCloneFolders|CloneTo|LookForNew|FindAccounts|SignIn|SetKey|UseAgentPlatform|CouldHost)$'
+    regex: '::(KnownRepositories|KnownCloneFolders|CloneTo|LookForNew|FindAccounts|SignIn|SetKey|UseAgent|UseAgentPlatform|CouldHost)$'
   updates-or-repairs-one-device:
     regex: '::(LookForUpdate|Update|TakeBuild|TakePart|Diagnose)$'
   is-live-while-someone-looks:
     regex: '::Terminal$'
   is-still-to-move-to-the-gateway:
-    regex: '::(Models|FindServers|DebugReport|UseAgent)$'
+    regex: '::(Models|FindServers|DebugReport)$'
 rule:
   any:
     - kind: scoped_type_identifier

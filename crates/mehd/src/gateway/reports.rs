@@ -75,8 +75,12 @@ impl Gateway {
                 self.archive_along(core, |_, child| child.worker == worker);
                 self.catch_up_on_prs(core, worker);
                 self.wake(core, worker, &Wake::Back);
+                self.said_what_it_has(core, worker);
             }
-            Report::Info { info } => self.set_info(core, worker, info)?,
+            Report::Info { info } => {
+                self.set_info(core, worker, info)?;
+                self.said_what_it_has(core, worker);
+            }
             Report::Load { load } => {
                 core.index.loads.insert(worker, load.clone());
                 self.tell(News::Load { worker, load });
@@ -139,6 +143,7 @@ impl Gateway {
     fn set_info(&self, core: &mut Core, worker: DeviceId, mut info: WorkerInfo) -> Result<()> {
         (info.online, info.gone_ms) = (true, None);
         core.store.put_worker(worker, &info)?;
+        core.follow_its_sign_ins(worker, &info);
         core.index.workers.insert(worker, info.clone());
         self.show_whats_held(core, worker)?;
         self.0.restarted.send_replace(());

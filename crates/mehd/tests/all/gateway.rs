@@ -1,8 +1,9 @@
 use meh_link::{
     answer::FailureKind,
     api::{
-        ErrorCode, FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway, StartThread,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand, for_worker,
+        AgentVersion, ErrorCode, FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway,
+        StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand,
+        for_worker,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -186,6 +187,7 @@ struct Echoes {
     name: Mutex<Option<&'static str>>,
     asked_for_names: Mutex<Vec<String>>,
     agents: Mutex<Option<install::Agents>>,
+    sign_in: Mutex<Option<&'static str>>,
 }
 
 impl Launcher for Echoes {
@@ -257,7 +259,8 @@ impl Launcher for Echoes {
         _: Harness,
         _: Option<&std::path::Path>,
     ) -> Result<mehd::adapter::Command, String> {
-        Ok((vec!["true".to_owned()], Default::default()))
+        let program = self.sign_in.lock().unwrap().unwrap_or("true");
+        Ok((vec![program.to_owned()], Default::default()))
     }
 }
 
@@ -3633,4 +3636,77 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     let log = remote.desk.worker().after(thread, 0, 100).unwrap();
     let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed: test.");
     assert_eq!(log.iter().filter(|event| is_news(&event.kind)).count(), 2);
+}
+
+fn has_codex(remote: &Remote) {
+    let version = AgentVersion {
+        version: "0.200.0".into(),
+        ..AgentVersion::default()
+    };
+    *remote.net.echoes.agents.lock().unwrap() = Some(install::Agents {
+        installed: [Harness::Codex].into(),
+        versions: [(Harness::Codex, version)].into(),
+        ..install::Agents::default()
+    });
+    remote.desk.show_agents();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_thats_back_removes_an_agent_whose_last_profile_went() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    has_codex(&remote);
+    let (worker, profile) = (remote.worker, remote.profile);
+    let has_it = |index: &Index| {
+        let info = &index.workers[&worker];
+        info.versions.contains_key("Codex") && info.profiles.contains(&profile)
+    };
+    until(&mut news, &mut index, has_it).await;
+    remote.link.abort();
+    until(&mut news, &mut index, |index| {
+        !index.workers[&worker].online
+    })
+    .await;
+    change(&remote.app, [Op::ProfileGone { id: profile }]).await;
+    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+
+    remote.link = tokio::spawn(link::stay_linked(
+        remote.client.clone(),
+        remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    let used = async || remote.desk.used_agents();
+    meh_testing::until(used, |used| !used.contains(&Harness::Codex)).await;
+    remote.link.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_where_someone_signs_in_keeps_its_agent() {
+    let remote = remote().await;
+    remote.ready().await;
+    has_codex(&remote);
+    let path = format!("/v1/workers/{}", remote.worker);
+    let ask = async |command: Value| remote.app.post::<Value>(&path, &command).await.unwrap();
+    let off = json!({"do": "use_agent", "harness": "codex", "on": false});
+    ask(json!({"do": "sign_in", "harness": "codex"})).await;
+    ask(off.clone()).await;
+    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    let is_over = async || {
+        ask(json!({"do": "find_accounts"})).await;
+        ask(off.clone()).await;
+        remote.desk.used_agents()
+    };
+    meh_testing::until(is_over, |used| !used.contains(&Harness::Codex)).await;
+
+    *remote.net.echoes.sign_in.lock().unwrap() = Some("cat");
+    let terminal = ask(json!({"do": "sign_in", "harness": "codex"})).await;
+    ask(off.clone()).await;
+    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    ask(json!({"do": "terminal", "terminal": terminal, "action": {"action": "close"}})).await;
+    let given_up = async || {
+        ask(off.clone()).await;
+        remote.desk.used_agents()
+    };
+    meh_testing::until(given_up, |used| !used.contains(&Harness::Codex)).await;
 }

@@ -145,6 +145,10 @@ impl Terminals {
         Ok(())
     }
 
+    pub fn has_succeeded(&self, id: &str) -> bool {
+        self.succeeded.lock().unwrap().contains(id)
+    }
+
     pub fn take_success(&self, id: &str) -> bool {
         self.succeeded.lock().unwrap().remove(id)
     }

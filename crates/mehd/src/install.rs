@@ -1219,6 +1219,17 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_agent_nobody_uses_stays_while_a_thread_runs_it() {
+        let bench = Bench::new().await;
+        let runs = bench.need().await;
+        bench.installer.keep_only(&BTreeSet::new(), false).await;
+        assert_eq!(bench.folders(), ["codex-0.200.0"]);
+        drop(runs);
+        bench.installer.keep_only(&BTreeSet::new(), false).await;
+        assert!(bench.folders().is_empty());
+    }
+
+    #[tokio::test]
     async fn only_agents_in_use_stay() {
         let bench = Bench::new().await;
         let [sidecar, node] = [sidecar::name(), node_name()];

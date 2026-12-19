@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError, Result};
+use super::{Gateway, GatewayError, Result, agents::leftover::sets_up};
 use crate::{now_ms, secrets::key_name};
 use meh_link::{
     answer::{Failure, Request, read},
@@ -186,6 +186,9 @@ impl Gateway {
         worker: DeviceId,
         command: WorkerCommand,
     ) -> Result<Value> {
+        if let Some(of) = sets_up(&command) {
+            self.core().is_set_up_again(worker, of);
+        }
         if let Some(did) = command.describe() {
             let core = &mut self.core();
             let what = format!("{did} on {}", core.device_name(worker));

@@ -224,6 +224,7 @@ struct Core {
     builds: Builds,
     notice: Option<String>,
     most_agents: BTreeMap<Harness, Version>,
+    leftover: agents::leftover::Leftover,
     next: u64,
 }
 
@@ -364,6 +365,7 @@ impl Gateway {
         let skills = skills::InUse::open(&store)?;
         let packs =
             skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
+        let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
@@ -405,6 +407,7 @@ impl Gateway {
             builds,
             notice: None,
             most_agents: BTreeMap::new(),
+            leftover,
             next: 0,
         };
         let (news, _) = broadcast::channel(1024);

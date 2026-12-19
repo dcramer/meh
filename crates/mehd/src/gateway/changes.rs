@@ -135,8 +135,10 @@ impl Gateway {
         core.secrets.keep(next.state(), &core.new_secrets)?;
         core.store.put_changes(&newer, &gone)?;
         let were_suspended = suspended(core.shared.state());
+        let had_agents = core.agents_of(&gone.profiles);
         core.shared = next;
         core.index.state = core.shared.state().clone();
+        core.note_leftover(had_agents);
         for profile in &gone.profiles {
             core.index.quotas.remove(profile);
         }
@@ -157,6 +159,9 @@ impl Gateway {
                     state: state.clone(),
                 },
             );
+        }
+        for worker in core.leftover.keys().copied().collect::<Vec<_>>() {
+            self.remove_leftover(core, worker);
         }
         self.tell(News::State { state, newest });
         self.0.builds_changed.notify_one();
@@ -185,6 +190,7 @@ impl Gateway {
         }
         core.index.apps.remove(&device);
         core.forget_handed(device);
+        core.forget_leftover(device);
         self.0.builds_changed.notify_one();
     }
 }

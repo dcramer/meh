@@ -34,11 +34,10 @@ use meh_link::{
     concern::{Concern, Suspended},
     load::Short,
     pairing::DeviceKind,
-    place::{self, Presence},
-    release,
+    place, release,
     shared::{Device, Op},
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
 
 pub use day::Measure;
@@ -987,20 +986,6 @@ impl Shell {
             window,
             cx,
         );
-    }
-
-    pub fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        self.hub.update(cx, |hub, cx| {
-            for (worker, info) in &hub.index.workers {
-                let can = info.online && info.installing.is_some();
-                if can && place::presence(info, harness) != Presence::Absent {
-                    let off = for_worker::UseAgent { harness, on: false };
-                    let what = format!("Couldn't stop using {}", harness.name());
-                    hub.report(link.ask_worker(*worker, off), what, cx);
-                }
-            }
-        });
     }
 }
 

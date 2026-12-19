@@ -5,10 +5,10 @@ use meh_link::{
     api::{Lent, News, Order, Report, ThreadNews, What, order},
     release::Version,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, profile::Harness};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -24,6 +24,7 @@ pub(super) struct Link {
     heard: Instant,
     pub(super) lent: Option<Lent>,
     pub(super) packs: Option<BTreeMap<String, String>>,
+    pub(super) removes: Option<BTreeSet<Harness>>,
 }
 
 #[derive(Default)]
@@ -97,6 +98,7 @@ impl Gateway {
             heard: Instant::now(),
             lent: None,
             packs: None,
+            removes: None,
         };
         core.links.0.insert(worker, link);
         let state = Box::new(core.index.state.clone());

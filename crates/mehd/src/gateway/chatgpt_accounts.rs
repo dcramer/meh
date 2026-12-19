@@ -2,7 +2,10 @@ use super::{
     Gateway, Result,
     chatgpt::{self, Session},
 };
-use crate::secrets::{chatgpt_name, is_chatgpt, key_of};
+use crate::{
+    harness::{AlsoTakes, one_that_takes},
+    secrets::{chatgpt_name, is_chatgpt, key_of},
+};
 use meh_link::api::{ChatGptStarted, FinishChatGpt, Lent, StartChatGpt, order};
 use meh_proto::{id::DeviceId, profile::Account};
 use serde_json::Value;
@@ -50,6 +53,7 @@ impl Gateway {
             let mut core = self.changing()?;
             core.new_secrets.insert(name, session.kept());
             self.settle(&mut core)?;
+            core.is_set_up_again(finish.worker, one_that_takes(AlsoTakes::ChatGptPlan));
         }
         self.relay(finish.worker, device, what).await
     }
