@@ -45,8 +45,7 @@ struct Bell: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        IconButton(icon: "bell", name: name, action: action)
-            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
+        IconButton(icon: "bell", name: name, isOn: isOn, action: action)
             .overlay {
                 if let news = gateway.news {
                     StateMark(state: news)
@@ -162,9 +161,11 @@ struct NotificationsScreen: View {
 }
 
 private struct InList: ViewModifier {
+    @Environment(\.column) private var column
+
     func body(content: Content) -> some View {
         content
-            .listRowInsets(EdgeInsets(top: 0, leading: Layout.margin, bottom: 0, trailing: Layout.margin))
+            .listRowInsets(EdgeInsets(top: 0, leading: column.margin, bottom: 0, trailing: column.margin))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }

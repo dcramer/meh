@@ -27,6 +27,14 @@ final class SkillsTests: XCTestCase {
         sleep(1)
     }
 
+    private func needsKeys() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "XCUITest's plain key presses reach no field on the Duo")
+    }
+
+    private func topBar(_ phone: Phone) -> CGRect {
+        phone.named(phone.hasColumns ? "Hide the sidebar" : "Show the sidebar").frame
+    }
+
     private func press(_ key: XCUIKeyboardKey, in message: XCUIElement) {
         message.typeKey(key, modifierFlags: [])
     }
@@ -51,7 +59,7 @@ final class SkillsTests: XCTestCase {
         let keyboard = phone.app.keyboards.firstMatch.frame
         XCTAssertLessThanOrEqual(list.maxY, composer.minY, "the list covers the composer", line: line)
         XCTAssertLessThanOrEqual(composer.maxY, keyboard.minY, "the keyboard covers the composer", line: line)
-        XCTAssertGreaterThanOrEqual(list.minY, phone.named(phone.hasColumns ? "Hide the sidebar" : "Show the sidebar").frame.maxY, "it covers the top bar", line: line)
+        XCTAssertGreaterThanOrEqual(list.minY, topBar(phone).maxY, "it covers the top bar", line: line)
     }
 
     func testASkillIsPickedInBothComposersAndBothLooks() {
@@ -88,7 +96,8 @@ final class SkillsTests: XCTestCase {
         }
     }
 
-    func testTheListGoesWhenNothingMatchesOrTheCursorLeaves() {
+    func testTheListGoesWhenNothingMatchesOrTheCursorLeaves() throws {
+        try needsKeys()
         let phone = Phone(paired: true)
         phone.openThread(Self.thread)
         let message = typing("/shi", in: phone)
@@ -125,14 +134,15 @@ final class SkillsTests: XCTestCase {
         clear(message)
         message.typeText(String(repeating: "A line.\n", count: 14) + "$shi")
         phone.shown(phone.named("ship-it"), "the skill, below a long message")
-        XCTAssertGreaterThanOrEqual(list.frame.minY, phone.window.minY + 100, "the list is above the screen")
+        XCTAssertGreaterThanOrEqual(list.frame.minY, topBar(phone).maxY, "the list covers the top bar")
         phone.shoot("skills-long-message")
         phone.tap("ship-it")
         phone.gone(list, "the list, once one is picked")
         clear(message)
     }
 
-    func testAKeyboardPicksASkillToo() {
+    func testAKeyboardPicksASkillToo() throws {
+        try needsKeys()
         let phone = Phone(paired: true)
         phone.openThread(Self.thread)
         let message = typing("$", in: phone)
@@ -154,9 +164,8 @@ final class SkillsTests: XCTestCase {
         XCTAssertFalse(phone.named("ship-it").isSelected, "Enter would pick what wasn't meant")
         phone.shoot("skills-not-likely")
         pressEnter(in: message)
-        says(message, "Add a route for /it")
-        phone.gone(phone.named("Skills"), "the list, once nobody types")
-        focus(message)
+        says(message, "Add a route for /it\n")
+        phone.gone(phone.named("Skills"), "the list, on a new line")
         clear(message)
     }
 

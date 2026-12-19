@@ -18,6 +18,13 @@ enum Motion {
     }
 }
 
+@MainActor
+enum Keyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
 extension View {
     func named(_ name: String) -> some View {
         accessibilityIdentifier(name)
@@ -37,7 +44,7 @@ struct Press: ButtonStyle {
 
 struct Icon: View {
     let name: String
-    var size: CGFloat = 16
+    var size: CGFloat = Size.icon
 
     var body: some View {
         Image(name)
@@ -50,20 +57,31 @@ struct Icon: View {
 }
 
 struct IconButton: View {
+    static let around = (Size.row - Size.icon) / 2
+    private static let ground: CGFloat = 30
+
     let icon: String
     let name: String
+    var isOn = false
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
             Icon(name: icon)
-                .foregroundStyle(look.quiet)
+                .foregroundStyle(isOn ? look.text : look.quiet)
                 .frame(width: Size.row, height: Size.row)
+                .background {
+                    if isOn {
+                        RoundedRectangle(cornerRadius: Rounded.control).fill(look.pick)
+                            .frame(width: Self.ground, height: Self.ground)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
         .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .named(name)
     }
 }
@@ -78,9 +96,15 @@ struct WorkingWords: View {
     private static let lasts = 2.4
     private static let wide = 0.35
 
+    private var isMoving: Bool { isWorking && !isOutOfSight && !Motion.still }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isWorking || isOutOfSight || Motion.still)) { now in
-            Text(words).foregroundStyle(isWorking ? AnyShapeStyle(light(at: now.date)) : AnyShapeStyle(colour))
+        if isMoving {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { Text(words).foregroundStyle(light(at: $0.date)) }
+        } else if isWorking {
+            Text(words).foregroundStyle(light(at: .now))
+        } else {
+            Text(words).foregroundStyle(colour)
         }
     }
 

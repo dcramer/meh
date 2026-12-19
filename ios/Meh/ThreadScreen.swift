@@ -6,13 +6,11 @@ struct ThreadScreen: View {
     let showSidebar: () -> Void
     let go: (String) -> Void
     @State private var sending = false
-    @State private var width: CGFloat = 0
     @State private var skills = SkillPicker()
-    @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
+    @Environment(\.column) private var column
     @Environment(\.look) private var look
 
-    private var column: Column { .within(width) }
     private var info: ThreadInfo? { gateway.threads[thread] }
 
     var body: some View {
@@ -38,16 +36,14 @@ struct ThreadScreen: View {
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
             }
-            .offersSkills(skills, in: thread, of: info?.project, while: typing)
+            .offersSkills(skills, in: thread, of: info?.project)
         }
         .background(look.ink)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .environment(\.column, column)
         .onAppear { host.setGround(look) }
         .task(id: thread) { await sayForShot() }
         .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
         .onChange(of: look.isDark) { host.setGround(look) }
-        .onChange(of: gateway.dragged) { typing = false }
+        .onChange(of: gateway.dragged) { Keyboard.dismiss() }
     }
 
     private var next: (thread: String, title: String)? {
@@ -125,10 +121,6 @@ struct ThreadScreen: View {
         return "Reply to \(agent)"
     }
 
-    private var draft: Binding<String> {
-        Binding(get: { gateway.drafts[thread, default: ""] }, set: { gateway.type($0, in: thread) })
-    }
-
     private var composer: some View {
         VStack(alignment: .leading, spacing: 0) {
             AttachedRow(draft: thread)
@@ -146,21 +138,12 @@ struct ThreadScreen: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                "Message", text: draft, selection: $skills.selection,
-                prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical
-            )
-                .font(.reading)
-                .foregroundStyle(look.text)
-                .lineLimit(1...6)
-                .focused($typing)
-                .picksSkills(skills, of: gateway, typing: $typing)
+            MessageField(draft: thread, prompt: placeholder, lines: 1...6, skills: skills)
                 .padding(.vertical, 11)
                 .padding(.leading, column.bleed)
-                .named("Message")
             HStack(spacing: 0) {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
-                TalkButton(draft: thread, selection: $skills.selection) { typing = true }
+                TalkButton(draft: thread, skills: skills)
                 SendButton(isOff: !gateway.canSend(thread) || sending) {
                     gateway.speech.send(thread, send)
                 }
@@ -182,7 +165,7 @@ struct ThreadScreen: View {
     }
 
     private func send() {
-        let text = draft.wrappedValue
+        let text = gateway.drafts[thread, default: ""]
         let here = thread
         let files = gateway.attached[here, default: []]
         gateway.keepDrafts()

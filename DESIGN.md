@@ -116,6 +116,7 @@ doesn't change.** Someone who knows one app should read the other without learni
 - **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
   [`meh-client`](crates/meh-client), and each app only draws them.
 - **A finger needs 44 points.** Give it that with space around the drawing, not with bigger type or a bigger icon.
+  Threads in the sidebar are the exception, at 36, and 34 for a subthread: they're as wide as the list, and a wrong tap costs nothing.
 - **Compare before calling it done.** Put the same screen of both apps side by side, light and dark.
 
 | | Desktop | iPhone |

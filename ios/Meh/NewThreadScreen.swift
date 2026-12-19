@@ -10,44 +10,50 @@ struct NewThreadScreen: View {
     @State private var trouble: String?
     @State private var skills = SkillPicker()
     @Environment(\.column) private var column
-    @FocusState private var typing: Bool
+    @Environment(\.isSheet) private var isSheet
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "New thread", showSidebar: showSidebar) { EmptyView() }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if gateway.projects.isEmpty {
-                        Text("There are no projects yet. Add one on your computer, under Settings, then Projects.")
-                            .font(.reading)
-                            .foregroundStyle(look.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(gateway.greeting)
-                            .font(.greeting)
-                            .foregroundStyle(look.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 24)
-                            .accessibilityAddTraits(.isHeader)
-                        composer
-                        if let notice = choices?.notice {
-                            Text(notice)
-                                .font(.control)
+            GeometryReader { room in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if gateway.projects.isEmpty {
+                            Text("There are no projects yet. Add one on your computer, under Settings, then Projects.")
+                                .font(.reading)
                                 .foregroundStyle(look.quiet)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .named("Notice")
+                        } else {
+                            Text(gateway.greeting)
+                                .font(.greeting)
+                                .foregroundStyle(look.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityAddTraits(.isHeader)
+                            if let notice = choices?.notice {
+                                Text(notice)
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .named("Notice")
+                            }
+                            if let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble { FailedLine(words: trouble) }
+                            composer
                         }
-                        if let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble { FailedLine(words: trouble) }
                     }
+                    .padding(.horizontal, column.margin)
+                    .padding(.top, isSheet ? column.besideGround : Layout.margin)
+                    .padding(.bottom, column.besideGround)
+                    .frame(maxWidth: Column.reading + column.margin * 2)
+                    .frame(
+                        maxWidth: .infinity, minHeight: room.size.height,
+                        alignment: gateway.projects.isEmpty ? .top : isSheet ? .center : .bottom)
                 }
-                .padding(Layout.margin)
-                .frame(maxWidth: Layout.form)
-                .frame(maxWidth: .infinity)
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .offersSkills(skills, in: Gateway.newThread, of: chosen?.id, while: typing)
+            .offersSkills(skills, in: Gateway.newThread, of: chosen?.id)
         }
         .background(look.ink)
         .onChange(of: chosen?.id, initial: true) {
@@ -61,19 +67,9 @@ struct NewThreadScreen: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
             AttachedRow(draft: Gateway.newThread)
-            TextField(
-                "Message", text: typed, selection: $skills.selection,
-                prompt: Text("What should we work on?").foregroundStyle(look.quiet),
-                axis: .vertical
-            )
-            .font(.reading)
-            .foregroundStyle(look.text)
-            .lineLimit(3...12)
-            .focused($typing)
-            .picksSkills(skills, of: gateway, typing: $typing)
-            .padding(.horizontal, column.bleed)
-            .padding(.top, 12)
-            .named("Message")
+            MessageField(draft: Gateway.newThread, prompt: "What should we work on?", lines: 3...12, skills: skills)
+                .padding(.horizontal, column.bleed)
+                .padding(.top, 12)
             HStack(alignment: .bottom, spacing: 0) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
@@ -91,10 +87,10 @@ struct NewThreadScreen: View {
                 }
                 Spacer(minLength: 8)
                 if !gateway.speech.talks(in: Gateway.newThread) { AttachButton(draft: Gateway.newThread) }
-                TalkButton(draft: Gateway.newThread, selection: $skills.selection) { typing = true }
+                TalkButton(draft: Gateway.newThread, skills: skills)
                 send
             }
-            .padding(.leading, 2)
+            .padding(.leading, column.bleed - Choice.around)
         }
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
         .belowSkills(skills)
@@ -175,10 +171,6 @@ struct NewThreadScreen: View {
 
     private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
 
-    private var typed: Binding<String> {
-        Binding(get: { text }, set: { gateway.type($0, in: Gateway.newThread) })
-    }
-
     private var chosen: ProjectInfo? {
         gateway.projects.first { $0.id == project }
             ?? gateway.projects.first { $0.id == lastProject }
@@ -209,6 +201,8 @@ struct NewThreadScreen: View {
 }
 
 private struct Choice: View {
+    static let around: CGFloat = 8
+
     let icon: String?
     let words: String
     @Environment(\.look) private var look
@@ -222,7 +216,7 @@ private struct Choice: View {
                 .lineLimit(1)
             Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Self.around)
         .frame(height: Size.row)
         .contentShape(Rectangle())
     }

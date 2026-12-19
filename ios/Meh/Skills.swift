@@ -20,14 +20,29 @@ struct SkillMenu: Codable, Sendable {
     let likely: Int?
 }
 
+enum SkillKey: CaseIterable {
+    case up, down, enter, tab, leave
+
+    var input: String {
+        switch self {
+        case .up: UIKeyCommand.inputUpArrow
+        case .down: UIKeyCommand.inputDownArrow
+        case .enter: "\r"
+        case .tab: "\t"
+        case .leave: UIKeyCommand.inputEscape
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class SkillPicker {
-    var selection: TextSelection?
+    var cursor: Int?
+    var isTyping = false
     var composer: CGRect = .zero
     private(set) var menu: SkillMenu?
     private(set) var chosen: Int?
-    @ObservationIgnored private(set) var tookEnter = false
+    @ObservationIgnored weak var field: UITextView?
     @ObservationIgnored private var typing: Typing?
     @ObservationIgnored private var left: Name?
 
@@ -44,11 +59,10 @@ final class SkillPicker {
         let isOnline: Bool
     }
 
-    func cursor(in text: String) -> Int? {
-        guard case .selection(let range) = selection?.indices, range.isEmpty,
-            let at = String.Index(range.lowerBound, within: text)
-        else { return nil }
-        return text.utf8.distance(from: text.startIndex, to: at)
+    var keys: [SkillKey] {
+        guard let menu else { return [] }
+        guard let chosen else { return [.up, .down, .leave] }
+        return SkillKey.allCases.filter { $0 != .enter || !menu.choices[chosen].isTyped }
     }
 
     func read(_ typing: Typing?, from gateway: Gateway) async {
@@ -67,32 +81,33 @@ final class SkillPicker {
         menu = left == nil && read?.choices.isEmpty == false ? read : nil
     }
 
-    func pick(_ choice: SkillChoice, of gateway: Gateway) {
-        guard let menu, let typing, gateway.drafts[typing.draft] == typing.text else { return }
-        var text = typing.text
-        let at = { (bytes: Int) in text.utf8.index(text.startIndex, offsetBy: bytes) }
-        text.replaceSubrange(at(menu.start)..<at(menu.end), with: choice.written)
+    func pick(_ choice: SkillChoice) {
+        guard let menu, let typing, let field, field.text == typing.text else { return }
+        let at = { (bytes: Int) in typing.text.utf8.index(typing.text.startIndex, offsetBy: bytes) }
         leave()
-        gateway.type(text, in: typing.draft)
-        selection = TextSelection(insertionPoint: at(menu.start + choice.written.utf8.count))
+        field.selectedRange = NSRange(at(menu.start)..<at(menu.end), in: typing.text)
+        field.insertText(choice.written)
     }
 
-    func takes(_ press: KeyPress, of gateway: Gateway) -> KeyPress.Result {
-        tookEnter = false
-        guard let menu, press.modifiers.isDisjoint(with: [.shift, .control, .option, .command]) else { return .ignored }
+    func focus() { field?.becomeFirstResponder() }
+
+    func putCursor(at bytes: Int, in text: String) {
+        guard let field, let at = text.utf8.index(text.startIndex, offsetBy: bytes, limitedBy: text.endIndex)
+        else { return }
+        if field.text != text { field.text = text }
+        field.selectedRange = NSRange(at..<at, in: text)
+        field.scrollRangeToVisible(field.selectedRange)
+    }
+
+    func press(_ key: SkillKey) {
+        guard let menu else { return }
         let count = menu.choices.count
-        switch press.key {
-        case .upArrow: chosen = ((chosen ?? count) + count - 1) % count
-        case .downArrow: chosen = ((chosen ?? -1) + 1) % count
-        case .escape: leave()
-        default:
-            guard let chosen else { return .ignored }
-            let choice = menu.choices[chosen]
-            if press.key == .return, choice.isTyped { return .ignored }
-            pick(choice, of: gateway)
-            tookEnter = press.key == .return
+        switch key {
+        case .up: chosen = ((chosen ?? count) + count - 1) % count
+        case .down: chosen = ((chosen ?? -1) + 1) % count
+        case .leave: leave()
+        case .enter, .tab: if let chosen { pick(menu.choices[chosen]) }
         }
-        return .handled
     }
 
     private func leave() {
@@ -184,24 +199,23 @@ private struct OffersSkills: ViewModifier {
     let picker: SkillPicker
     let draft: String
     let project: String?
-    let isTyping: Bool
     @Environment(Gateway.self) private var gateway
 
     nonisolated static let space = "skills"
 
     private var typing: SkillPicker.Typing? {
         let text = gateway.drafts[draft, default: ""]
-        guard isTyping, let project, let cursor = picker.cursor(in: text) else { return nil }
+        guard picker.isTyping, let project, let cursor = picker.cursor, cursor <= text.utf8.count else { return nil }
         return .init(draft: draft, text: text, cursor: cursor, project: project, isOnline: gateway.standing == .online)
     }
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topLeading) {
-                if isTyping, let menu = picker.menu {
+                if picker.isTyping, let menu = picker.menu {
                     let room = max(picker.composer.minY - SkillList.gap, SkillList.oneRow)
                     SkillList(menu: menu, chosen: GCKeyboard.coalesced == nil ? nil : picker.chosen, room: room) {
-                        picker.pick($0, of: gateway)
+                        picker.pick($0)
                     }
                     .frame(width: min(SkillList.widest, picker.composer.width))
                     .frame(height: room, alignment: .bottom)
@@ -214,16 +228,11 @@ private struct OffersSkills: ViewModifier {
 }
 
 extension View {
-    func offersSkills(_ picker: SkillPicker, in draft: String, of project: String?, while isTyping: Bool) -> some View {
-        modifier(OffersSkills(picker: picker, draft: draft, project: project, isTyping: isTyping))
+    func offersSkills(_ picker: SkillPicker, in draft: String, of project: String?) -> some View {
+        modifier(OffersSkills(picker: picker, draft: draft, project: project))
     }
 
     func belowSkills(_ picker: SkillPicker) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named(OffersSkills.space)) } action: { picker.composer = $0 }
-    }
-
-    func picksSkills(_ picker: SkillPicker, of gateway: Gateway, typing: FocusState<Bool>.Binding) -> some View {
-        onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { picker.takes($0, of: gateway) }
-            .onSubmit { if picker.tookEnter { typing.wrappedValue = true } }
     }
 }

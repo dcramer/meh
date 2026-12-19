@@ -11,80 +11,98 @@ struct Found: Identifiable, Sendable {
 }
 
 struct Sidebar: View {
+    private static let toWords: CGFloat = 9
+    private static let toIcon: CGFloat = 7
+
     let place: Place
+    let hide: (() -> Void)?
     let choose: (Place) -> Void
     @State private var looking = ""
+    @State private var isLooking = false
     @FocusState private var searching: Bool
     @State private var found: [Found] = []
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
+    private var gutter: CGFloat { hide == nil ? 12 : 0 }
+    private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var body: some View {
         VStack(spacing: 0) {
-            head
-            jump
+            if isLooking { jump } else { head }
+            if !hasTyped {
+                Line(icon: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if looking.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Line(icon: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
-                        ForEach(gateway.sections) { section in
-                            let isPinned = section.project == nil
-                            if !isPinned {
-                                Text(section.name)
-                                    .font(.sans(Size.note, .semibold))
-                                    .foregroundStyle(look.quiet)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 9)
-                                    .padding(.top, 16)
-                                    .padding(.bottom, 4)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
-                            ForEach(section.rows) { row in
-                                RowView(
-                                    row: row, isPin: isPinned && row.depth == 0,
-                                    isOpen: place == .thread(row.thread)
-                                ) {
-                                    go(.thread(row.thread))
-                                }
-                            }
-                        }
+                    if !hasTyped {
+                        ForEach(gateway.sections) { rows(of: $0) }
                         if gateway.hasView && gateway.sections.isEmpty {
                             Text("No threads yet. Start one, and it shows up here.")
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
-                                .padding(12)
+                                .padding(Self.toWords)
                         }
                     } else {
-                        ForEach(found) { found in
-                            FoundRow(found: found) {
-                                if let place = found.place { go(place) }
+                        VStack(spacing: Size.betweenThreads) {
+                            ForEach(found) { found in
+                                FoundRow(found: found) {
+                                    if let place = found.place { go(place) }
+                                }
                             }
                         }
                         if found.isEmpty {
                             Text("No matches.")
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
-                                .padding(12)
+                                .padding(Self.toWords)
                         }
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 12)
+                .padding(.bottom, Self.toWords)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
-            Line(icon: "gauge", words: "Usage", isOn: place == .usage) { go(.usage) }
-                .padding(.horizontal, 8)
-            HStack(spacing: 2) {
-                Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
-                Bell(isOn: place == .notifications) { go(.notifications) }
+            if !isLooking {
+                VStack(spacing: Size.betweenThreads) {
+                    Line(icon: "gauge", words: "Usage", isOn: place == .usage) { go(.usage) }
+                    HStack(spacing: 2) {
+                        Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
+                        Bell(isOn: place == .notifications) { go(.notifications) }
+                            .padding(.trailing, Self.markColumn)
+                    }
+                }
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
         }
-        .background(look.rail)
+        .padding(.horizontal, gutter)
+        .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
         .task(id: looking) { await search() }
+        .onAppear {
+            if let typed = Shot.asked?.typed { (looking, isLooking) = (typed, true) }
+        }
+    }
+
+    private func rows(of section: SidebarSection) -> some View {
+        let isPinned = section.project == nil
+        return VStack(alignment: .leading, spacing: Size.betweenThreads) {
+            if !isPinned {
+                Text(section.name)
+                    .font(.sans(Size.note, .semibold))
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
+                    .padding(.horizontal, Self.toWords)
+                    .frame(height: Size.project)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            ForEach(section.rows) { row in
+                RowView(row: row, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
+                    go(.thread(row.thread))
+                }
+            }
+        }
+        .padding(.top, isPinned ? Size.abovePins : Size.aboveProject)
     }
 
     @ViewBuilder
@@ -103,9 +121,14 @@ struct Sidebar: View {
     }
 
     private func go(_ chosen: Place) {
-        searching = false
-        looking = ""
+        stopLooking()
         choose(chosen)
+    }
+
+    private func stopLooking() {
+        searching = false
+        isLooking = false
+        looking = ""
     }
 
     private func search() async {
@@ -148,11 +171,18 @@ struct Sidebar: View {
                 .kerning(-0.03 * Size.name)
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
-            Spacer()
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                IconButton(icon: "search", name: "Jump to anything") { isLooking = true }
+                if let hide { IconButton(icon: "panel-left", name: "Hide the sidebar", action: hide) }
+            }
+            .padding(.trailing, Self.markColumn)
         }
-        .padding(.leading, 17)
-        .frame(height: Size.row)
+        .padding(.leading, Self.toWords)
+        .frame(height: Size.bar)
     }
+
+    private static let markColumn = 15 - Size.row / 2
 
     private var jump: some View {
         HStack(spacing: 8) {
@@ -168,28 +198,16 @@ struct Sidebar: View {
                 }
                 .focused($searching)
                 .named("Jump to anything")
-            if !looking.isEmpty {
-                Button {
-                    looking = ""
-                } label: {
-                    Icon(name: "x")
-                        .foregroundStyle(look.quiet)
-                        .frame(width: 32, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear")
-                .named("Clear")
-            }
+            IconButton(icon: "x", name: "Stop looking", action: stopLooking)
+                .padding(.trailing, Self.markColumn)
         }
-        .padding(.leading, 7)
-        .padding(.trailing, 4)
-        .frame(height: 40)
+        .padding(.leading, Self.toIcon)
+        .frame(height: Size.row)
         .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.control))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 6)
-        .onAppear {
-            if let typed = Shot.asked?.typed { looking = typed }
+        .frame(height: Size.bar)
+        .onAppear { searching = Shot.asked == nil }
+        .onChange(of: searching) {
+            if !searching && looking.isEmpty { isLooking = false }
         }
     }
 }
@@ -217,7 +235,7 @@ private struct TroubleLine: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 15)
+        .padding(.horizontal, 7)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .named("Trouble")
@@ -238,14 +256,15 @@ private struct Line: View {
                 Text(words)
                     .font(.control)
                     .foregroundStyle(isOn ? look.text : look.quiet)
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 7)
-            .frame(height: Size.row)
+            .frame(height: Size.line)
             .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .named(words)
     }
 }
@@ -283,7 +302,7 @@ private struct RowView: View {
             }
             .padding(.leading, 9 + Branches.indent * CGFloat(row.depth))
             .padding(.trailing, 7)
-            .frame(minHeight: Size.row)
+            .frame(height: row.depth == 0 ? Size.thread : Size.subthread)
             .background { Branches(goOn: row.branchesGoOn).stroke(look.branch, lineWidth: 1) }
             .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
@@ -318,14 +337,15 @@ private struct Branches: Shape {
 
     func path(in row: CGRect) -> Path {
         var path = Path()
+        let top = row.minY - Size.betweenThreads
         for (level, goesOn) in goOn.enumerated() {
             let x = row.minX + Self.start + Self.indent * CGFloat(level) + 0.5
             if goesOn {
-                path.move(to: CGPoint(x: x, y: row.minY))
+                path.move(to: CGPoint(x: x, y: top))
                 path.addLine(to: CGPoint(x: x, y: row.maxY))
             }
             if level == goOn.count - 1 {
-                path.move(to: CGPoint(x: x, y: row.minY))
+                path.move(to: CGPoint(x: x, y: top))
                 path.addLine(to: CGPoint(x: x, y: row.midY - Self.corner))
                 path.addQuadCurve(
                     to: CGPoint(x: x + Self.corner, y: row.midY), control: CGPoint(x: x, y: row.midY))
@@ -360,7 +380,7 @@ private struct FoundRow: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 7)
-            .frame(minHeight: Size.row)
+            .frame(height: Size.thread)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

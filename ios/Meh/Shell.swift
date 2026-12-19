@@ -10,23 +10,46 @@ enum Place: Hashable {
 }
 
 struct Layout {
-    static let sidebar: CGFloat = 280
+    static let sidebar: ClosedRange<CGFloat> = 280...320
     static let readable: CGFloat = 320
+    static let gap: CGFloat = 16
     static let roomBeside: CGFloat = 56
     static let margin: CGFloat = 16
     static let form: CGFloat = 640
     static let narrow: CGFloat = 440
 
     let size: CGSize
+    let reserved: EdgeInsets
+    let isTyping: Bool
     let seam: Seam?
 
-    var hasColumns: Bool { size.width >= Self.sidebar + Self.readable }
-    var sidebarWidth: CGFloat { seam?.from ?? Self.sidebar }
-    var gap: CGFloat { max((seam?.to ?? 0) - (seam?.from ?? 0), 1) }
+    var hasColumns: Bool { size.width >= Self.sidebar.lowerBound + Self.readable }
+
+    var room: EdgeInsets {
+        let beside = hasColumns ? Self.gap : 0
+        return EdgeInsets(
+            top: max(Self.gap - reserved.top, 0), leading: max(beside - reserved.leading, 0),
+            bottom: max(Self.gap - reserved.bottom, 0), trailing: max(beside - reserved.trailing, 0))
+    }
+    var bottom: CGFloat {
+        guard isTyping else { return room.bottom }
+        return hasColumns ? Self.gap : 0
+    }
+
+    var sidebarWidth: CGFloat {
+        let end = seam.map { $0.from - Self.gap }
+        return (end ?? min(max(size.width * 0.37, Self.sidebar.lowerBound), Self.sidebar.upperBound)) - room.leading
+    }
+    var between: CGFloat { Self.gap + (seam.map { $0.to - $0.from + Self.gap } ?? 0) }
+
+    func sheetWidth(sidebarOut: Bool) -> CGFloat {
+        size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + between : 0)
+    }
 }
 
 extension EnvironmentValues {
     @Entry var sidebarIsBeside = false
+    @Entry var isSheet = false
     @Entry var column = Column.narrow
     @Entry var sidebarIsOver = false
 }
@@ -37,19 +60,27 @@ struct Shell: View {
     @State var sidebarOut: Bool
     @Binding var place: Place
     @GestureState private var pulled: CGFloat = 0
+    @State private var reserved: EdgeInsets?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private let edge = Layout.margin
-
     var body: some View {
         GeometryReader { space in
-            let layout = Layout(size: space.size, seam: Platform.seam(in: space))
+            let all = space.safeAreaInsets
+            let reserved = reserved ?? all
+            let layout = Layout(
+                size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
+                seam: Platform.seam(in: space))
             Group {
                 if layout.hasColumns {
                     columns(layout)
+                        .background(look.rail.ignoresSafeArea())
                 } else {
                     drawer(width: max(space.size.width - Layout.roomBeside, 0))
+                        .environment(\.column, .within(space.size.width))
+                        .safeAreaPadding(.top, layout.room.top)
+                        .safeAreaPadding(.bottom, layout.bottom)
+                        .background(look.ink.ignoresSafeArea())
                 }
             }
             .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
@@ -59,7 +90,11 @@ struct Shell: View {
                 if !layout.hasColumns { slide(out: false) }
             }
         }
-        .background(look.ink.ignoresSafeArea())
+        .background {
+            Color.clear
+                .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { reserved = $0 }
+                .ignoresSafeArea(.keyboard)
+        }
         .modifier(Asking(acts: acts))
         .environment(acts)
         .onChange(of: acts.left) { place = .newThread }
@@ -93,7 +128,7 @@ struct Shell: View {
                 .allowsHitTesting(sidebarOut)
                 .onTapGesture { slide(out: false) }
                 .accessibilityHidden(true)
-            Sidebar(place: place) { chosen in
+            Sidebar(place: place, hide: nil) { chosen in
                 place = chosen
                 slide(out: false)
             }
@@ -109,29 +144,33 @@ struct Shell: View {
     }
 
     private func columns(_ layout: Layout) -> some View {
-        HStack(spacing: 0) {
+        let room = layout.room
+        return HStack(spacing: 0) {
             if sidebarOut {
-                Sidebar(place: place) { chosen in place = chosen }
+                Sidebar(place: place, hide: { slide(out: false) }) { chosen in place = chosen }
                     .frame(width: layout.sidebarWidth)
-                    .background(look.rail.ignoresSafeArea())
-                    .simultaneousGesture(drag(width: layout.sidebarWidth))
+                    .padding(.leading, room.leading)
+                    .padding(.top, room.top)
+                    .padding(.bottom, room.bottom)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
                     .transition(.move(edge: .leading))
-                look.ink
-                    .frame(width: layout.gap)
-                    .ignoresSafeArea()
             }
-            ZStack(alignment: .leading) {
-                main { slide(out: !sidebarOut) }
-                    .environment(\.sidebarIsBeside, sidebarOut)
-                pullStrip(width: layout.sidebarWidth)
-            }
+            main { slide(out: true) }
+                .environment(\.isSheet, true)
+                .environment(\.sidebarIsBeside, sidebarOut)
+                .environment(\.column, .within(layout.sheetWidth(sidebarOut: sidebarOut)))
+                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                .padding(.leading, sidebarOut ? layout.between : room.leading)
+                .padding(.top, room.top)
+                .padding(.trailing, room.trailing)
+                .padding(.bottom, layout.bottom)
         }
         .onAppear { gateway.tell(["ask": "covered", "on": false]) }
     }
 
     private func pullStrip(width: CGFloat) -> some View {
         Color.clear
-            .frame(width: edge)
+            .frame(width: Layout.margin)
             .contentShape(Rectangle())
             .gesture(drag(width: width))
             .allowsHitTesting(!sidebarOut)
@@ -161,7 +200,7 @@ struct Shell: View {
     }
 
     private func slide(out: Bool) {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        Keyboard.dismiss()
         sidebarOut = out
     }
 
@@ -190,15 +229,14 @@ struct TopBar<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
     @Environment(\.sidebarIsBeside) private var sidebarIsBeside
+    @Environment(\.column) private var column
 
     var body: some View {
         HStack(spacing: 0) {
             if let back {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
-            } else {
-                IconButton(
-                    icon: "panel-left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
-                    action: showSidebar)
+            } else if !sidebarIsBeside {
+                IconButton(icon: "panel-left", name: "Show the sidebar", action: showSidebar)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -224,8 +262,9 @@ struct TopBar<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.horizontal, 4)
-        .frame(height: 52)
+        .padding(.leading, sidebarIsBeside ? column.margin : column.margin - IconButton.around)
+        .padding(.trailing, column.margin - IconButton.around)
+        .frame(height: Size.bar)
     }
 }
 

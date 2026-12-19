@@ -8,6 +8,15 @@ enum Size {
     static let name: CGFloat = 18
     static let greeting: CGFloat = 32
     static let row: CGFloat = 44
+    static let thread: CGFloat = 36
+    static let subthread: CGFloat = 34
+    static let line: CGFloat = 38
+    static let project: CGFloat = 26
+    static let betweenThreads: CGFloat = 1
+    static let aboveProject: CGFloat = 14
+    static let abovePins: CGFloat = 16
+    static let bar: CGFloat = 52
+    static let icon: CGFloat = 16
 }
 
 enum Rounded {

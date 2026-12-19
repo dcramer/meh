@@ -31,10 +31,14 @@ mustn't come back with a restored phone.
 The first design was made as screenshots in December 2026. These are its decisions:
 
 - **Threads are in a sidebar on the left,** as on the desktop: pinned ones first, without a heading, then each project. The app opens
-  with it out. The button at the top left of every screen, or a swipe from the left, brings it back.
+  with it out. On a phone, the button at the top left of every screen, or a swipe from the left, brings it back.
   It slides over the thread and leaves 56 points of it showing, so it works the same on the Mac.
-- **Jump to anything** is the field at the top of the sidebar. It narrows the list in place, and finds
-  archived threads too.
+- **The sidebar is the desktop's:** the name with **Jump to anything** as an icon on the right, New thread as a row, the
+  list, and Usage and Settings as rows at the bottom.
+- **Jump to anything** turns the top of the sidebar into a field. It narrows the list in place, and finds archived
+  threads too. Leaving it empty brings the name back.
+- **Its list has the desktop's rhythm,** with just enough added for a finger: rows are 36 points, subthreads 34, New thread,
+  Usage and Settings 38, with the desktop's own gaps between them. `Size` has them all.
 - **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N
   does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
 - **No panel.** The desktop's right-hand panel isn't on the phone or iPad. Its tools come from plugins,
@@ -47,22 +51,33 @@ The first design was made as screenshots in December 2026. These are its decisio
   `meh_client::changes`, and is taken back with a word of why if the gateway refuses it. The phone never asks about
   unsaved work, because it can't ask a worker: those worktrees stay, and the thread's menu on the desktop can delete them.
 - **A new thread says where it runs.** Beside the project are the device and the profile, each only when there are two
-  or more to choose from. What's picked at first, what's refused and the note below the composer come from
+  or more to choose from. What's picked at first, what's refused and the note above the composer come from
   `meh_client::compose`, as on the desktop. There are no tags yet, and no model or effort: a device has to be asked for
   its models, and a phone may not ask one.
 - **A thread whose device is off says so.** One you've had open stays readable, with a line above the composer. Without
   a copy, the desktop's words stand where the conversation goes.
 - **Wider windows get columns,** by the window's width, not the device: from 600 points, as on iPad,
-  in Split View or Stage Manager, or a Mac window, the sidebar is a 280-point column beside the thread.
-  The button at the top left hides it and brings it back, and so do swipes, so an iPad in portrait can
-  give the thread the whole screen. Below 600 it slides over, as on an iPhone.
+  in Split View or Stage Manager, or a Mac window, the sidebar is a column beside the thread, 280 to 320 points
+  wide.
+  Only its button hides it and brings it back, so an iPad in portrait can give the thread the whole screen: there's no
+  swipe for a column. Below 600 it slides over, as on an iPhone, and there you can swipe.
+- **With columns, the thread is a sheet,** as on the desktop: the ground is the sidebar's, to every edge of the screen, and
+  the thread, New thread or Settings lies on it with round corners and no line between them. `Layout.gap` keeps it 16
+  points from the edges and from the sidebar, twice the desktop's 8, since the screen's corners are round and you hold it.
+  Where iOS keeps more for the clock or the home indicator, that counts instead. The hide button is at the top of the
+  sidebar. Once it's hidden, its button is at the top left of the sheet. On a narrow phone the thread fills the screen.
 - **On iPhone Duo,** open, the window is 951 by 669 points, so it has columns. Half folded like a book,
   the columns split at the crease, so nothing crosses the fold: threads on the left half, the thread on
   the right. iOS 27.1 reports the crease as a `division` reserved region only while it's folded, and the
-  app follows that: flat, it's the usual 280-point sidebar. Closed, it's an iPhone. Folding keeps the
+  app follows that, with 16 points free on both sides: flat, it's the usual column. Closed, it's an iPhone. Folding keeps the
   thread and the draft. Apple says to lay out by reserved regions, not by the hinge's angle.
 - **The conversation stays readable:** at most 700 points wide, centred, and the composer lines up
-  with it. Settings and New thread are at most 640, and pairing 440.
+  with it. Settings is at most 640, and pairing 440.
+- **New thread's composer is as wide as a thread's,** with the greeting right above it. In a sheet they're in the
+  middle, as on the desktop. On a narrow phone they're at the bottom, near your thumb, where the thread has its composer.
+- **The message field is our own `UITextView`,** in `MessageField.swift`. The one behind SwiftUI's `TextField` answers
+  `canPerformAction` and `paste` itself, for words only, so with a picture copied iOS never offered Paste. A
+  `pasteConfiguration` doesn't change that, not even in a `UITextView` of our own. Overriding those two does.
 - **Pairing is by camera.** Add device on the desktop has iPhone or iPad, which shows the invitation as a
   QR code of a `meh://pair/` link. The Camera app offers to open it in meh, which pairs at once, and meh's
   own pair screen is a viewfinder that does the same. Pasting the link is the fallback, and the only way
@@ -80,7 +95,7 @@ The first design was made as screenshots in December 2026. These are its decisio
   device is gone from Notification Center once the app hears of it.
 - **It looks like the desktop.** Only the layout is its own: [DESIGN.md](../DESIGN.md#the-same-in-every-app) says
   what's shared. Geist at 22, 15, 13 and 12, the same marks on the right of a row, the same icons, never SF Symbols,
-  and the same grouped rows in settings. Rows grow to 44 points so they're easy to tap, but the type stays the same
+  and the same grouped rows in settings. Rows and buttons grow so they're easy to tap, but the type stays the same
   size. `Kit.swift` has the pieces. An icon the Rust side can name needs its drawing in `Assets.xcassets/Icons`, and a
   test in `meh-phone` checks that.
 - **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
@@ -89,8 +104,8 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **`$` or `/` lists skills above the composer,** in the desktop's popup, with rows of 44 points. `Menu` and `given` in
   [`skills/menu.rs`](../crates/meh-client/src/skills/menu.rs) find, order and write them. `skills.rs` in `meh-phone` hands
   that to `Skills.swift`, which draws it. A phone may not ask a worker, so it lists only what you picked in meh. The list
-  goes no higher than the top bar, so on a new thread about two rows show and the rest scroll. With a keyboard attached,
-  the arrows, Enter and Tab work as on the desktop, except that Enter never sends. Esc should close it, but no test can press it.
+  goes no higher than the top bar, and the rest scrolls. With a keyboard attached, the arrows, Enter and Tab work as on
+  the desktop, except that Enter never sends: it starts a new line. Esc should close it, but no test can press it.
 - **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page can't see a touch
   inside a frame, so the app listens for the drag beside WebKit's own gestures. The keyboard can't follow the
   finger, as it does in Messages.
@@ -242,6 +257,8 @@ Not built yet: the desktop and the phone sharing one `./dev look`.
   kernel there. On the Mac build, XCUITest's taps report success and reach nothing.
 - **XCUITest's keys aren't all real.** `typeText` types an arrow as a letter, so press keys with `typeKey`. Enter is
   `typeKey("\n")`: `.return` and `.escape` never reach the app. Tap a field by coordinate, or its cursor is at the start.
+  On the Duo no plain key arrives, in any field, so tests that need one are skipped there. Cmd+V does, but the first press
+  is often lost. After any of these the simulator thinks it has a keyboard, and stops showing the one on its screen.
 - **XCUITest's coordinates turn with the screen,** and the Duo's inner screen is natively portrait. So
   `app.frame` is portrait while elements are landscape, and its screenshots come out on their side.
   Measure from elements and `app.windows.firstMatch`, and swipe from an element's coordinate.

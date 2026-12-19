@@ -35,6 +35,7 @@ struct Usage: Codable, Sendable {
 
 struct UsageScreen: View {
     let showSidebar: () -> Void
+    @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -59,7 +60,8 @@ struct UsageScreen: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, column.margin)
+                .padding(.vertical, Layout.margin)
                 .frame(maxWidth: Layout.form, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }

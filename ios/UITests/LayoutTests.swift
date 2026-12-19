@@ -7,18 +7,23 @@ final class LayoutTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testTheSidebarComesAndGoesBySwiping() {
+    func testTheSidebarComesAndGoes() {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         let sidebar = phone.named("Jump to anything")
         if phone.hasColumns {
             phone.shown(sidebar, "the sidebar column")
             phone.swipeSidebarAway()
-            phone.gone(sidebar, "the sidebar, swiped away")
-            phone.shoot("swiped-away")
+            sleep(1)
+            XCTAssertTrue(sidebar.isHittable, "a swipe leaves the column where it is")
+            phone.tap("Hide the sidebar")
+            phone.gone(sidebar, "the sidebar, once hidden")
+            phone.shoot("sidebar-hidden")
             phone.swipeFromLeftEdge()
-            phone.shown(sidebar, "the sidebar, swiped back")
-            phone.shoot("swiped-back")
+            sleep(1)
+            XCTAssertFalse(sidebar.isHittable, "a swipe from the edge doesn't bring the column back")
+            phone.tap("Show the sidebar")
+            phone.shown(sidebar, "the sidebar, brought back")
         } else {
             phone.gone(sidebar, "the sidebar, once a thread is open")
             phone.swipeFromLeftEdge()
@@ -27,6 +32,31 @@ final class LayoutTests: XCTestCase {
             phone.swipeSidebarAway()
             phone.gone(sidebar, "the sidebar, swiped away")
         }
+    }
+
+    func testTheSidebarStaysPutWhileYouTypeInTheComposer() throws {
+        let phone = Phone(paired: true)
+        phone.openThread("Explain what calc does")
+        try XCTSkipUnless(phone.hasColumns, "a drawer covers the composer")
+        let settings = phone.named("Settings")
+        let before = settings.frame
+        phone.named("Message").tap()
+        phone.shown(phone.app.keyboards.firstMatch, "the keyboard, while typing")
+        phone.shoot("sidebar-behind-keyboard")
+        XCTAssertEqual(settings.frame, before, "the keyboard doesn't push the sidebar up")
+    }
+
+    func testLookingFromTheTopOfTheSidebar() {
+        let phone = Phone(paired: true)
+        phone.tap("Jump to anything")
+        let field = phone.app.textFields["Jump to anything"]
+        phone.shown(field, "the field, where the name was")
+        field.typeText("Explain")
+        phone.shown(phone.row("Explain what calc does"), "what it found")
+        phone.shoot("looking")
+        phone.tap("Stop looking")
+        phone.gone(field, "the field, once you stop")
+        phone.shown(phone.named("Settings"), "the whole sidebar, once you stop")
     }
 
     func testAnIPadKeepsColumnsAndTheChoiceWhenItTurns() throws {
@@ -57,10 +87,12 @@ final class LayoutTests: XCTestCase {
         hinge.angle = .pi / 2
         phone.see(phone.named("Hide the sidebar"), "columns, half folded")
         let crease = phone.window.midX
-        let sidebar = phone.named("Jump to anything").frame
+        let sidebar = phone.named("Usage").frame
+        let composer = phone.see(phone.named("Message"), "the composer, half folded").frame
         phone.shoot("duo-half")
         XCTAssertLessThanOrEqual(sidebar.maxX, crease, "nothing of the sidebar crosses the crease")
-        XCTAssertGreaterThan(sidebar.maxX, crease - 64, "the sidebar reaches the crease, less its margins")
+        XCTAssertGreaterThan(sidebar.maxX, crease - 48, "the sidebar reaches the crease, less its gap")
+        XCTAssertGreaterThan(composer.minX, crease + 16, "nothing of the thread crosses the crease")
 
         hinge.angle = .pi
         let message = phone.see(phone.named("Message"), "the composer")

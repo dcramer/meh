@@ -91,9 +91,10 @@ final class Phone {
     }
 
     func swipeSidebarAway() {
-        let field = named("Jump to anything")
-        let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 160))
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -field.frame.width, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        let settings = named("Settings")
+        let from = settings.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: -100))
+        let far = settings.frame.width * 0.8
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -far, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     func shoot(_ name: String, of other: XCUIApplication? = nil) {

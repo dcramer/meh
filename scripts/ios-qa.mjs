@@ -203,6 +203,7 @@ async function flow() {
   });
   await step('jump', async () => {
     await showSidebar();
+    await tap('Jump to anything');
     await type('Jump to anything', 'deploy');
     await see('Deploy the docs');
   });

@@ -31,6 +31,7 @@ struct SettingsScreen: View {
     @State private var making = false
     @State private var removing: DeviceInfo?
     @State private var unpairing = false
+    @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -95,7 +96,8 @@ struct SettingsScreen: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, column.margin)
+                .padding(.vertical, Layout.margin)
                 .frame(maxWidth: Layout.form, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }

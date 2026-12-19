@@ -24,6 +24,10 @@ extension Attached {
         return Attached(name: name, data: data, picture: small(source, preview).map { UIImage(cgImage: $0) })
     }
 
+    static func picture(_ copied: UIImage) -> Attached? {
+        copied.jpegData(compressionQuality: 1).flatMap { picture($0) }
+    }
+
     static func file(_ data: Data, name: String) -> Attached {
         let source = CGImageSourceCreateWithData(data as CFData, nil)
         return Attached(
@@ -98,12 +102,12 @@ struct AttachButton: View {
     }
 
     private func paste() {
-        let pictures = (UIPasteboard.general.images ?? []).compactMap { $0.pngData() }
-        add { pictures.map { Attached.picture($0) } }
+        let pictures = UIPasteboard.general.images ?? []
+        gateway.attach(to: draft) { pictures.map { Attached.picture($0) } }
     }
 
     private func take(_ picked: [PhotosPickerItem]) {
-        add {
+        gateway.attach(to: draft) {
             var all: [Attached?] = []
             for photo in picked {
                 let data = try await photo.loadTransferable(type: Data.self)
@@ -114,18 +118,19 @@ struct AttachButton: View {
     }
 
     private func take(_ urls: [URL]) {
-        add { try urls.map { try Attached.file(at: $0) } }
+        gateway.attach(to: draft) { try urls.map { try Attached.file(at: $0) } }
     }
+}
 
-    private func add(_ read: @escaping @Sendable () async throws -> [Attached?]) {
-        let (draft, gateway) = (draft, gateway)
+extension Gateway {
+    func attach(to draft: String, _ read: @escaping @Sendable () async throws -> [Attached?]) {
         Task {
             do {
                 let all = try await Task.detached(operation: read).value
-                gateway.attached[draft, default: []] += all.compactMap(\.self)
-                if all.contains(where: { $0 == nil }) { gateway.trouble = "Couldn't read that picture." }
+                attached[draft, default: []] += all.compactMap(\.self)
+                if all.contains(where: { $0 == nil }) { trouble = "Couldn't read that picture." }
             } catch {
-                gateway.trouble = error.localizedDescription
+                trouble = error.localizedDescription
             }
         }
     }

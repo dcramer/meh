@@ -2,8 +2,7 @@ import SwiftUI
 
 struct TalkButton: View {
     let draft: String
-    @Binding var selection: TextSelection?
-    let focus: () -> Void
+    let skills: SkillPicker
     @GestureState private var isTouched = false
     @State private var pressed: Date?
     @Environment(Gateway.self) private var gateway
@@ -54,24 +53,21 @@ struct TalkButton: View {
         .accessibilityAction {
             speech.press(in: draft)
             speech.letGo(after: 0)
-            focus()
+            skills.focus()
         }
         .named(name)
     }
 
     private func putCursor() {
-        let text = gateway.drafts[draft, default: ""]
-        guard let cursor = speech.cursor, cursor.draft == draft,
-            let at = text.utf8.index(text.startIndex, offsetBy: cursor.at, limitedBy: text.endIndex)
-        else { return }
-        selection = TextSelection(insertionPoint: at)
+        guard let cursor = speech.cursor, cursor.draft == draft else { return }
+        skills.putCursor(at: cursor.at, in: gateway.drafts[draft, default: ""])
     }
 
     private func press(at time: Date) {
         guard pressed == nil else { return }
         pressed = time
         speech.press(in: draft)
-        focus()
+        skills.focus()
     }
 
     private func letGo(at time: Date) {
