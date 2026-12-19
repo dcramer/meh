@@ -787,17 +787,6 @@ pub struct AskOutside {
     pub by: Option<By>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CallService {
-    pub service: String,
-    pub tool: String,
-    #[serde(default)]
-    pub input: serde_json::Map<String, serde_json::Value>,
-    #[serde(default)]
-    pub at_most_s: u64,
-    pub by: By,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

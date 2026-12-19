@@ -17,7 +17,7 @@ use meh_client::{
 use meh_extensions::Extension;
 use meh_link::{api::ThreadCommand, client::ClientError, shared::Op};
 use meh_proto::{
-    extension::{InFolder, Package, Tried},
+    extension::{GITHUB, InFolder, Package, Tried},
     folder::Watched,
     id::ThreadId,
     thread::Trying,
@@ -65,7 +65,7 @@ async fn go(
     thread: Known,
     before: Before,
     may_ask: BTreeSet<String>,
-    ready: BTreeSet<String>,
+    has_github: bool,
 ) -> Result<Went, ClientError> {
     let mut found = InFolder::look(&folder, |look| link.look(thread.id, look)).await?;
     let (files, package) = (std::mem::take(&mut found.read), found.package());
@@ -76,7 +76,7 @@ async fn go(
     });
     let package = package.ok();
     Ok(match loaded {
-        Ok(it) if it.waits() || !it.is.may.ask.iter().all(|to| ready.contains(to)) => Went {
+        Ok(it) if it.waits() || !has_github && it.is.may.asks(GITHUB) => Went {
             files,
             package,
             it: Some(it),
@@ -154,16 +154,14 @@ impl Shell {
         let before = before.filter(|_| trial.trouble.is_none());
         let may_ask = self.agreed.get(&(thread, of.since)).cloned();
         let may_ask = may_ask.unwrap_or_default();
-        let index = &self.hub.read(cx).index;
-        let project = index.threads.get(&thread).map(|it| it.project);
-        let ready = project.map(|project| connectors::ready(index, project));
+        let has_github = connectors::no_github(&self.hub.read(cx).index).is_none();
         let going = go(
             link.clone(),
             of.folder.clone(),
             known,
             before,
             may_ask,
-            ready.unwrap_or_default(),
+            has_github,
         );
         let asked = link.run(going);
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
@@ -317,7 +315,7 @@ impl Shell {
             ui::button("let-it", "Let it", Weight::Main, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.let_it(window, cx)))
         });
-        let can_keep = is_fine && waits.is_none() && self.side.missing.is_none();
+        let can_keep = is_fine && waits.is_none() && self.side.no_github.is_none();
         let words = match asks_to_run && waits.is_none() {
             true => "Let it run its program?",
             false => "Only in this thread",

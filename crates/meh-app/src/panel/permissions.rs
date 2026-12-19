@@ -2,8 +2,7 @@ use super::extensions::{in_words, services};
 use crate::{look::look, ui};
 use gpui_kit::*;
 use meh_extensions::Extension;
-use meh_link::popular::service_name;
-use meh_proto::extension::{May, Program, Reads};
+use meh_proto::extension::{May, Program, Reads, service_name};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
@@ -65,14 +64,10 @@ impl Permission {
                 Some(places.join(", ")),
             ),
             Self::Changes => only("See what a thread changed"),
-            Self::Service(host) => match service_name(host) {
-                "GitHub" => only("Read what you can see on GitHub"),
-                name if name == host => (
-                    "Read what you can see in another service".to_owned(),
-                    Some(host.clone()),
-                ),
-                name => (format!("Read what you can see in {name}"), None),
-            },
+            Self::Service(host) => {
+                let service = service_name(host);
+                (format!("Read what you can see on {service}"), None)
+            }
             Self::PassOn(to) => (format!("Send what it reads here to {to}"), None),
             Self::Say => only("Send messages and start threads"),
         }
@@ -176,7 +171,7 @@ mod tests {
             read: Reads::All(true),
             changes: true,
             say: true,
-            ask: vec![GITHUB.to_owned(), "mcp.sentry.dev".to_owned()],
+            ask: vec![GITHUB.to_owned()],
         };
         assert_eq!(
             said(&all, true),
@@ -185,8 +180,7 @@ mod tests {
                 "Read any file in a thread's worktree",
                 "See what a thread changed",
                 "Read what you can see on GitHub",
-                "Read what you can see in Sentry",
-                "Send what it reads here to GitHub and Sentry",
+                "Send what it reads here to GitHub",
                 "Send messages and start threads",
             ]
         );
@@ -234,11 +228,5 @@ mod tests {
         };
         let read = "Read some files in a thread's worktree: coverage/, lcov.info";
         assert_eq!(said(&may, false), [read]);
-        let may = May {
-            ask: vec!["mcp.acme.dev".to_owned()],
-            ..May::default()
-        };
-        let asks = "Read what you can see in another service: mcp.acme.dev";
-        assert_eq!(said(&may, false), [asks]);
     }
 }

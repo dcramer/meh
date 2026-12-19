@@ -20,11 +20,11 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
-        ForThread, GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News,
-        OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret,
-        Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
-        TurnPage, UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
+        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
+        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
+        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -218,7 +218,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads", post(start))
         .route("/v1/threads/{thread}", post(command))
         .route("/v1/threads/{thread}/ask", post(ask_outside))
-        .route("/v1/threads/{thread}/call", post(call_service))
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
         .route("/v1/threads/{thread}/turns", get(turns))
@@ -771,15 +770,6 @@ async fn ask_outside(
     Json(ask): Json<AskOutside>,
 ) -> Result<Json<Known<Value>>> {
     gateway.ask_outside(device, thread, &ask).await.map(Json)
-}
-
-async fn call_service(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(thread): Path<ThreadId>,
-    Json(call): Json<CallService>,
-) -> Result<Json<Known<Value>>> {
-    gateway.call_service(device, thread, call).await.map(Json)
 }
 
 async fn pull_request(

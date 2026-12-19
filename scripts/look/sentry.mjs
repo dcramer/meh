@@ -1,5 +1,3 @@
-import { createServer } from 'node:http';
-
 const reads = { readOnlyHint: true };
 const tools = ['find_organizations', 'find_projects', 'search_issues', 'get_issue_details'];
 
@@ -38,34 +36,3 @@ export const does = {
   'tools/list': () => ({ tools: tools.map((name) => ({ name, inputSchema: { type: 'object' }, annotations: reads })) }),
   'tools/call': ({ name, arguments: input }) => ({ content: [], structuredContent: answers[name](input) }),
 };
-
-export async function serve() {
-  const server = createServer(async (request, response) => {
-    const at = `http://127.0.0.1:${server.address().port}`;
-    const { pathname, searchParams } = new URL(request.url, at);
-    const say = (what, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(what));
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    if (pathname === '/.well-known/oauth-protected-resource/mcp') return say({ resource: `${at}/mcp`, authorization_servers: [at] });
-    if (pathname === '/.well-known/oauth-authorization-server') {
-      return say({
-        issuer: at, authorization_endpoint: `${at}/login/oauth/authorize`, token_endpoint: `${at}/token`,
-        registration_endpoint: `${at}/register`, code_challenge_methods_supported: ['S256'],
-      });
-    }
-    if (pathname === '/register') return say({ client_id: 'meh' }, 201);
-    if (pathname === '/token') return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in: 3600, token_type: 'Bearer' });
-    if (pathname === '/login/oauth/authorize') {
-      const back = new URL(searchParams.get('redirect_uri'));
-      back.searchParams.set('code', 'pretend');
-      back.searchParams.set('state', searchParams.get('state'));
-      return response.writeHead(302, { location: back.href }).end();
-    }
-    if (pathname !== '/mcp') return response.writeHead(404).end();
-    if (request.headers.authorization !== 'Bearer pretend') return response.writeHead(401).end();
-    const { id, method, params } = JSON.parse(body || '{}');
-    return does[method] ? say({ jsonrpc: '2.0', id, result: does[method](params ?? {}) }) : response.writeHead(202).end();
-  });
-  await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
-  return `127.0.0.1:${server.address().port}`;
-}

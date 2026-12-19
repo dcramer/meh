@@ -21,7 +21,6 @@ declare module "meh" {
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
     ask<T = Json>(url: string): Promise<T>;
-    call<T = Json>(service: string, tool: string, input?: { [key: string]: Json }): Promise<T>;
     send(text: string): Promise<void>;
     start(it: { title: string; text: string; keep?: Json }): Promise<void>;
     keep(what: Json | undefined): Promise<void>;

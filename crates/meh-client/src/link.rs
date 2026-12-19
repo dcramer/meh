@@ -3,10 +3,10 @@ use meh_link::{
     answer::Request,
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
-        ForThread, FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount,
-        NewCode, NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret,
-        Sight, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
+        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
+        NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
+        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
         WhichAgent, WorkerCommand, for_thread, for_worker, order,
     },
@@ -672,10 +672,6 @@ impl Link {
 
     pub fn ask_outside(&self, thread: ThreadId, ask: AskOutside) -> Asked<Known<Value>> {
         self.post_or_name_it(format!("/v1/threads/{thread}/ask"), ask)
-    }
-
-    pub fn call_service(&self, thread: ThreadId, call: CallService) -> Asked<Known<Value>> {
-        self.post_or_name_it(format!("/v1/threads/{thread}/call"), call)
     }
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {

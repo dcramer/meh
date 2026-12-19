@@ -47,9 +47,11 @@ pub fn name_of(id: &str) -> &str {
 
 pub const GITHUB: &str = "api.github.com";
 
-pub fn is_host(text: &str) -> bool {
-    let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-:".contains(c);
-    !text.is_empty() && text.len() <= 253 && text.chars().all(is_plain)
+pub fn service_name(host: &str) -> &str {
+    match host {
+        GITHUB => "GitHub",
+        host => host,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

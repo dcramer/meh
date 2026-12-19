@@ -276,7 +276,7 @@ async function turn(run, words) {
     }
     if (what === 'panel') {
       const here = folders.get(run);
-      const which = ['leftovers', 'issues', 'errors'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
+      const which = ['leftovers', 'issues'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
       const told = async () => {
         const { content, isError } = await tool('extension_try', { folder: `panels/${which}` });
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\``;
@@ -292,13 +292,6 @@ async function turn(run, words) {
         cpSync(new URL('covered.mjs', import.meta.url), join(here, 'panels', which, 'covered.mjs'));
         const covered = { command: 'node', args: ['${PLUGIN_ROOT}/covered.mjs'] };
         writeFileSync(join(here, 'panels', which, 'mcp.json'), JSON.stringify({ mcpServers: { covered } }));
-      }
-      const asks = words.match(/\bmcp\.[\w.-]+\b|\bapi\.[\w.-]+\b/)?.[0] ?? process.env.MEH_PRETEND_SENTRY;
-      if (which === 'errors' && !words.includes('real')) {
-        for (const file of ['plugin.json', 'tools.meh/main.ts']) {
-          const path = join(here, 'panels/errors', file);
-          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('mcp.sentry.dev', asks));
-        }
       }
       await say(await told());
       return end();

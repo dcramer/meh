@@ -34,14 +34,12 @@ const HOW: &str = "\
 - `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
 - `tools.meh/main.ts` is the panel. `plugin.json` has its name, a Lucide icon, and in `may` what it \
 needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, `\"ask\": \
-[\"api.github.com\"]` to read GitHub as them, `\"ask\": [\"mcp.sentry.dev\"]` or the host of another \
-connector for its tools, and `\"say\": true` to message this thread or start \
+[\"api.github.com\"]` to read GitHub as them, and `\"say\": true` to message this thread or start \
 another. They see all of it before they agree, so ask for no more than it needs.
 - It knows the thread's project, repository, pull request and branch without asking for anything.
 - It's drawn again when you save, and when something it read is different.
 - It can send, start or keep something only from an action, which somebody has to click. thread.ask \
-and thread.call only read. If they aren't signed in, meh asks them to. If you have that connector's tools \
-too, they're the same ones, so look there at what each takes and returns. There's no other network, and no programs, timers, Node \
+only reads. If they aren't signed in, meh asks them to. There's no other network, and no programs, timers, Node \
 or npm.
 - `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{\"mcpServers\": \
 {\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \

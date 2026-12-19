@@ -42,24 +42,22 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    connectors::{self, Missing},
+    connectors::{self, NoGitHub},
     conversation::Waiting,
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens},
-    sidebar::Page as Settings,
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
 use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::{
     api::{OnScreen, ThreadCommand},
-    popular::{Needs, service_name},
     shared::Op,
 };
 use meh_proto::{
     content::Block,
-    extension::is_own,
+    extension::{GITHUB, is_own},
     folder::Watched,
     id::ThreadId,
     thread::Work,
@@ -83,7 +81,7 @@ pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 struct DrawnFor {
     thread: extensions::Known,
     on: Vec<String>,
-    missing: Vec<(String, Missing)>,
+    no_github: Option<NoGitHub>,
 }
 
 #[derive(Default)]
@@ -100,7 +98,7 @@ pub struct Side {
     shown_at: Value,
     line: Line,
     up: Value,
-    missing: Option<(String, Missing)>,
+    no_github: Option<NoGitHub>,
     watched: Vec<Watched>,
     glanced: Vec<Watched>,
     watching: Option<(Vec<Watched>, Task<()>)>,
@@ -184,7 +182,7 @@ impl Side {
         self.clicked = None;
         self.line = Line::default();
         self.up = Value::Null;
-        self.missing = None;
+        self.no_github = None;
         self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
             && !matches!(view, View::Terminal { .. })
@@ -373,44 +371,20 @@ impl Shell {
         Some(DrawnFor {
             thread: self.known(thread, cx)?,
             on: all.iter().map(|it| it.id.clone()).collect(),
-            missing: all
-                .iter()
-                .filter_map(|it| self.missing_for(it, thread, cx))
-                .collect(),
+            no_github: all.iter().find_map(|it| self.no_github_for(it, cx)),
         })
     }
 
-    fn missing_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Option<(String, Missing)> {
-        let index = &self.hub.read(cx).index;
-        let project = index.threads.get(&thread)?.project;
-        let mut asks = it.is.may.ask.iter();
-        asks.find_map(|to| Some((to.clone(), connectors::missing(index, project, to)?)))
+    fn no_github_for(&self, it: &Extension, cx: &App) -> Option<NoGitHub> {
+        let asks = it.is.may.asks(GITHUB);
+        asks.then(|| connectors::no_github(&self.hub.read(cx).index))?
     }
 
-    fn render_missing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let opens = |name: &'static str, words: &'static str, at: At, cx: &mut Context<Self>| {
-            ui::button(name, words, Weight::Plain, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| shell.go(at, window, cx)))
-                .into_any_element()
-        };
-        let button = match self.side.missing.as_ref()?.1 {
-            Missing::GitHub => ui::button("sign-in-to-github", "Sign in", Weight::Plain, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx)))
-                .into_any_element(),
-            Missing::SignIn(id) => self.connector_sign_in(id, cx).into_any_element(),
-            Missing::New(it) => {
-                let index = &self.hub.read(cx).index;
-                let listed = self.side.thread.and_then(|it| index.threads.get(&it));
-                let project = listed.and_then(|it| index.state.projects.get(&it.project));
-                let group = project.and_then(|it| it.group.clone());
-                self.render_connect_to(it, group, cx)
-            }
-            Missing::Token => opens("open-github", "GitHub", At::GitHub, cx),
-            Missing::GitHubInThisBuild => return None,
-            Missing::OtherGroup | Missing::Unknown => {
-                let at = At::Settings(Settings::Connectors);
-                opens("open-connectors", "Connectors", at, cx)
-            }
+    fn render_sign_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = match self.side.no_github? {
+            NoGitHub::SignedOut => ui::button("sign-in-to-github", "Sign in", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx))),
+            NoGitHub::NotInThisBuild => return None,
         };
         let row = div().flex().justify_center().pt(px(14.)).child(button);
         Some(row.into_any_element())
@@ -519,7 +493,7 @@ impl Shell {
         if let Some(was) = &self.side.drawn_for
             && Some(was) != now.as_ref()
         {
-            let is_connected = now.is_some_and(|now| now.missing != was.missing);
+            let is_connected = now.is_some_and(|now| now.no_github != was.no_github);
             if is_connected && self.side.trial.is_on() {
                 self.load_trial(window, cx);
             }
@@ -958,7 +932,7 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        if self.side.missing.take().is_some() {
+        if self.side.no_github.take().is_some() {
             self.side.view = None;
         }
         if it.waits() {
@@ -971,10 +945,10 @@ impl Shell {
             self.set_view(view, window, cx);
             return shown_once_drawn(opening, window);
         }
-        if let Some((host, missing)) = self.missing_for(&it, thread, cx) {
+        if let Some(why) = self.no_github_for(&it, cx) {
             self.side.waiting = false;
-            let view = what_it_misses(service_name(&host), missing);
-            self.side.missing = Some((host, missing));
+            let view = without_github(why);
+            self.side.no_github = Some(why);
             self.set_view(view, window, cx);
             return shown_once_drawn(opening, window);
         }
@@ -1229,7 +1203,7 @@ impl Shell {
                 .px(px(16.))
                 .pb(px(20.))
                 .child(self.render_view(&view, key, window, cx))
-                .children(self.render_missing(cx))
+                .children(self.render_sign_in(cx))
                 .when_some(profile, |body, (profile, words)| {
                     body.child(
                         div().flex().pt(px(18.)).ml(px(-4.)).child(
@@ -1672,38 +1646,18 @@ impl Shell {
     }
 }
 
-fn what_it_misses(service: &str, missing: Missing) -> View {
-    let (title, text) = match missing {
-        Missing::GitHub | Missing::SignIn(_) => (
-            format!("Sign in to {service}"),
-            "This panel never gets your sign-in.".to_owned(),
-        ),
-        Missing::GitHubInThisBuild => (
-            "This build of meh can't sign in to GitHub".to_owned(),
-            "This panel needs that.".to_owned(),
-        ),
-        Missing::New(it) if it.is.needs == Needs::SignIn => (
-            format!("Sign in to {service}"),
-            "Your agents can then use it too. This panel never gets your sign-in.".to_owned(),
-        ),
-        Missing::New(_) => (
-            format!("Add {service}"),
-            "Your agents can then use it too.".to_owned(),
-        ),
-        Missing::Token => (
-            format!("{service} needs a token"),
-            "This panel never gets it.".to_owned(),
-        ),
-        Missing::OtherGroup => (
-            format!("{service} is in another group"),
-            "Only projects in that group can use it.".to_owned(),
-        ),
-        Missing::Unknown => (
-            format!("Add {service} first"),
-            "This panel needs that connector.".to_owned(),
+fn without_github(why: NoGitHub) -> View {
+    let (title, text) = match why {
+        NoGitHub::SignedOut => ("Sign in to GitHub", "This panel never gets your sign-in."),
+        NoGitHub::NotInThisBuild => (
+            "This build of meh can't sign in to GitHub",
+            "This panel needs that.",
         ),
     };
-    View::Nothing { title, text }
+    View::Nothing {
+        title: title.to_owned(),
+        text: text.to_owned(),
+    }
 }
 
 fn ask_again(window: &mut Window, cx: &mut Context<Shell>) -> Task<()> {

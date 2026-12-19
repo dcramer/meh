@@ -44,7 +44,6 @@ export const ui = {
   diff: (path, text) => view("diff")({ path, text }),
   code: (path, text, { line } = {}) => view("code")({ path, text, line }),
   meter: (label, percent) => view("meter")({ label, percent }),
-  screen: () => view("screen")(),
   nothing: (title, text) => view("nothing")({ title, text }),
   buttons: (...buttons) => view("buttons")({ buttons: buttons.flat().filter(Boolean) }),
   button: (label, does, { about, ...more } = {}) => ({ label, action: { does, about }, ...more }),

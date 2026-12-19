@@ -69,7 +69,6 @@ mod notifications;
 mod receipts;
 mod restarting;
 mod search;
-mod services;
 mod settling;
 mod skills;
 mod work;
@@ -2480,8 +2479,6 @@ mod tracker {
         pub calls: Vec<String>,
         pub revoked: Vec<String>,
         pub refuses: bool,
-        pub only_reads: bool,
-        pub inputs: Vec<Value>,
         issued: usize,
     }
 
@@ -2530,15 +2527,10 @@ mod tracker {
                     "serverInfo": {"name": "tracker", "version": "1"}})
             }
             "tools/list" => {
-                let mut find = json!({"name": "find", "inputSchema": {"type": "object"}});
-                if seen.only_reads {
-                    find["annotations"] = json!({"readOnlyHint": true});
-                }
-                json!({"tools": [find]})
+                json!({"tools": [{"name": "find", "inputSchema": {"type": "object"}}]})
             }
             "tools/call" => {
                 seen.calls.push(token.to_str().unwrap().to_owned());
-                seen.inputs.push(asked["params"]["arguments"].clone());
                 json!({"content": [{"type": "text", "text": "found"}]})
             }
             _ => return StatusCode::ACCEPTED.into_response(),

@@ -4,9 +4,9 @@ use super::{
     github::GitHub,
     kept::{self, Source, Trouble},
 };
-use meh_link::{api::AskOutside, popular::service_name, shared::State};
+use meh_link::{api::AskOutside, shared::State};
 use meh_proto::{
-    extension::{By, GITHUB, may_in},
+    extension::{By, GITHUB, may_in, service_name},
     id::{DeviceId, ThreadId},
     known::Known,
 };

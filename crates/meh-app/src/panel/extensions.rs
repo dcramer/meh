@@ -3,12 +3,9 @@ use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
-use meh_link::{
-    api::{AskOutside, CallService},
-    popular::service_name,
-};
+use meh_link::api::AskOutside;
 use meh_proto::{
-    extension::{By, May, Package, is_own, name_of},
+    extension::{By, May, Package, is_own, name_of, service_name},
     folder::{Found, Look, Place, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -27,7 +24,6 @@ const UNSAID: &str = "something with what others wrote elsewhere, which isn't re
                       them how it looks.";
 
 const ASKED_WITHIN_S: u64 = 60;
-const CALLED_WITHIN_S: u64 = 300;
 
 #[derive(Default)]
 struct Trail {
@@ -87,30 +83,13 @@ impl Host {
                 Ask::Outside(outside) => {
                     let by = host.by.clone();
                     host.trail.lock().unwrap().asked = true;
-                    let known = match outside {
-                        Outside::Ask { url } => {
-                            let ask = AskOutside {
-                                url,
-                                at_most_s: ASKED_WITHIN_S,
-                                by: Some(by),
-                            };
-                            host.link.ask_outside(host.thread, ask).await
-                        }
-                        Outside::Call {
-                            service,
-                            tool,
-                            input,
-                        } => {
-                            let call = CallService {
-                                service,
-                                tool,
-                                input,
-                                at_most_s: CALLED_WITHIN_S,
-                                by,
-                            };
-                            host.link.call_service(host.thread, call).await
-                        }
+                    let Outside::Ask { url } = outside;
+                    let ask = AskOutside {
+                        url,
+                        at_most_s: ASKED_WITHIN_S,
+                        by: Some(by),
                     };
+                    let known = host.link.ask_outside(host.thread, ask).await;
                     let known = known.map_err(|error| error.to_string())?;
                     if known.trouble.is_some() {
                         host.trail.lock().unwrap().trouble = known.trouble;

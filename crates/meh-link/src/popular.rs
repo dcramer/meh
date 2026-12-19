@@ -1,5 +1,4 @@
-use crate::shared::{McpServer, host_of};
-use meh_proto::extension;
+use crate::shared::McpServer;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,11 +172,6 @@ impl Popular {
         }
     }
 
-    pub fn hosts(&self) -> Vec<&'static str> {
-        let addresses = self.addresses().into_iter();
-        addresses.filter_map(host_of).collect()
-    }
-
     pub fn server_at(&self, url: &str) -> McpServer {
         McpServer::Http {
             url: url.into(),
@@ -201,35 +195,13 @@ impl Popular {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub is: &'static Popular,
-    url: &'static str,
-}
-
-impl Place {
-    pub fn server(&self) -> McpServer {
-        self.is.server_at(self.url)
-    }
-}
-
-pub fn at(host: &str) -> Option<Place> {
-    ALL.iter().find_map(|is| {
-        let mut addresses = is.addresses().into_iter();
-        let url = addresses.find(|url| host_of(url) == Some(host))?;
-        Some(Place { is, url })
-    })
-}
-
 pub fn github() -> McpServer {
     GITHUB.server_at(GITHUB_ADDRESS)
 }
 
-pub fn service_name(host: &str) -> &str {
-    match host {
-        extension::GITHUB => GITHUB.name,
-        host => at(host).map_or(host, |it| it.is.name),
-    }
+pub fn named(name: &str) -> &'static Popular {
+    let mut all = ALL.iter();
+    all.find(|it| it.name == name).expect("it's in the list")
 }
 
 #[cfg(test)]
@@ -241,13 +213,12 @@ mod tests {
     fn each_is_there_once_and_encrypted() {
         let once = |all: Vec<String>| all.iter().collect::<BTreeSet<_>>().len() == all.len();
         assert!(once(ALL.iter().map(|it| it.name.to_lowercase()).collect()));
-        let hosts = ALL.iter().flat_map(Popular::hosts);
-        assert!(once(hosts.map(str::to_owned).collect()));
+        let addresses = ALL.iter().flat_map(Popular::addresses);
+        assert!(once(addresses.map(str::to_owned).collect()));
         for it in &ALL {
             for url in it.addresses() {
                 assert!(url.starts_with("https://"), "{url}");
             }
-            assert_eq!(it.addresses().len(), it.hosts().len());
             assert!(!it.servers().is_empty());
             for server in it.servers() {
                 let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
@@ -268,51 +239,13 @@ mod tests {
     }
 
     #[test]
-    fn a_host_leads_to_the_one_there_and_a_command_has_none() {
-        for it in &ALL {
-            assert_eq!(
-                it.hosts().is_empty(),
-                it.needs == Needs::Node,
-                "{}",
-                it.name
-            );
-            for (host, server) in it.hosts().into_iter().zip(it.servers()) {
-                let place = at(host).unwrap();
-                assert_eq!((place.is, place.server()), (it, server));
-            }
-        }
-        assert_eq!(at("mcp.notion.com").unwrap().is.name, "Notion");
-        for host in [
-            "",
-            "npx",
-            "Playwright",
-            "notion.com",
-            "mcp.notion.com.evil.example",
-        ] {
-            assert_eq!(at(host), None, "{host}");
-        }
-    }
-
-    #[test]
     fn each_site_of_datadog_is_datadog() {
-        let sites = at("mcp.datadoghq.com").unwrap().is.sites();
+        let sites = named("Datadog").sites();
         let names: Vec<_> = sites.iter().map(|site| site.name).collect();
         assert_eq!(names, ["US1", "US3", "US5", "EU1", "AP1", "AP2", "UK1"]);
         for site in sites {
             assert_eq!(site.url, format!("https://mcp.{}/v1/mcp", site.of));
-            let place = at(&format!("mcp.{}", site.of)).unwrap();
-            assert_eq!(place.is.name, "Datadog");
-            assert_eq!(place.server(), place.is.server_at(site.url));
         }
-        assert_eq!(at("mcp.us2.ddog-gov.com"), None);
-        assert!(at("mcp.sentry.dev").unwrap().is.sites().is_empty());
-    }
-
-    #[test]
-    fn what_extensions_ask_github_is_not_the_server_for_agents() {
-        assert_eq!(at(extension::GITHUB), None);
-        assert_eq!(service_name(extension::GITHUB), "GitHub");
-        assert_eq!(service_name("mcp.sentry.dev"), "Sentry");
-        assert_eq!(service_name("mcp.acme.dev"), "mcp.acme.dev");
+        assert!(named("Sentry").sites().is_empty());
     }
 }

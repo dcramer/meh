@@ -93,7 +93,7 @@ export default extension<At>({
 | `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
 
 - **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
-  to. One that asked a service is also drawn again each minute.
+  to. One that asked GitHub is also drawn again each minute.
 - **It may be started anew at any time,** so a variable can be gone by the next call. Use `thread.keep` for what should
   last.
 
@@ -120,12 +120,11 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
-| `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#services-and-sign-ins) |
-| `thread.call(service, tool, input)` | `ask` | Calls a tool of [another service](#other-services) that only reads |
+| `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#github-and-your-sign-in) |
 | `thread.send(text)` | `say`, and a click | Sends a message to this thread |
 | `thread.start({ title, text, keep })` | `say`, and a click | Starts a thread in the same project. `keep` is what the new one has in `kept` |
 | `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
-| `thread.choose(what)` | A click | The same for the project, such as which of a service's projects goes with it |
+| `thread.choose(what)` | A click | The same for the project, such as which label to show |
 
 Removing the extension removes what it kept and chose, everywhere. Replacing it or turning it off doesn't.
 
@@ -144,22 +143,19 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"changes": true` | See what a thread changed | |
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
-| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, there's a row more: Send what it reads here to GitHub |
-| `"ask": ["mcp.sentry.dev"]` | Read what you can see in Sentry | The same, for [other services](#other-services). Name the host, without `https://`. One that meh doesn't know is "another service", with its host below |
+| `"ask": ["api.github.com"]` | Read what you can see on GitHub | The only address so far. [How that works](#github-and-your-sign-in). With `read` or `changes`, there's a row more: Send what it reads here to GitHub |
 | `"say": true` | Send messages and start threads | |
 
-There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
+There's no scope for sending without a click, changing anything on GitHub, reading a conversation, starting a program
 or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `may`, and gets a row by itself: Run a program that gives your agents tools. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
 
-## Services and sign-ins
+## GitHub and your sign-in
 
 **An extension never has a key, and never asks you for one.** You sign in once, and [your gateway](/docs/gateway/) keeps it.
 The extension names an address. The gateway adds your sign-in, makes the request and returns only the answer.
 
-If you aren't signed in to a service in `ask`, the panel offers that itself, and the extension runs once you are.
-
-### GitHub
+If you aren't signed in, the panel offers that itself, and the extension runs once you are.
 
 ```ts
 const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.repository}/issues`);
@@ -171,28 +167,9 @@ const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.r
 | **What** | `GET`, and only JSON. 2 MB at most for each answer |
 | **How fresh** | An answer can be up to a minute old. Everyone who asks the same shares it |
 
-### Other services
-
-Each [connector](/docs/mcp/) with an address can be in `ask`, by its host. Its tools are what an extension can use:
-
-```ts
-const found = await thread.call("mcp.sentry.dev", "find_organizations");
-```
-
-| | |
-| --- | --- |
-| **Where** | A connector you added, or one of [the popular ones](/docs/mcp/#adding-one) that has an address. For those, **Sign in** or **Add** in the panel adds it, and then your agents have it too. GitHub's needs a token first. An extension can't bring another along |
-| **What** | Only tools that the service marks as only reading. The gateway looks that up itself |
-| **What comes back** | The data the tool returns, or its text if there's none. 2 MB at most, within 45 seconds |
-| **How fresh** | An answer can be up to 5 minutes old |
-| **Groups** | A connector in a [group](/docs/profiles/#keeping-work-and-personal-apart) is only for projects in that group, here too |
-
-**Tools change.** When one is gone, `thread.call` fails and says so. To see what a tool takes and returns, ask an agent that
-has the same connector.
-
 ### What's checked
 
-**The gateway checks each request:** is this the code you agreed to, is it still on, and may it use that service? One that
+**The gateway checks each request:** is this the code you agreed to, is it still on, and may it ask GitHub? One that
 you turned off, removed or replaced gets nothing from then on.
 
 **One you're trying asks first.** The panel says "Let it use GitHub?", once in each thread.
@@ -320,7 +297,7 @@ Anybody can write an issue, and an agent may do what it says. So show it before 
 - Draw it with `ui.markdown`.
 - Put that text in the button's `about`, and send that. Getting it again after the click could send something else.
 
-From an extension that may ask a service, meh takes hidden comments and characters out of all it sends. `visible(text)`
+From an extension that may ask GitHub, meh takes hidden comments and characters out of all it sends. `visible(text)`
 does the same, for text you show without `ui.markdown`.
 
 ## Limits

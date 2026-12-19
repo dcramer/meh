@@ -37,7 +37,6 @@ mod reports;
 mod repositories;
 mod restarting;
 mod search;
-mod services;
 mod sign_in;
 mod skills;
 mod store;
@@ -171,7 +170,6 @@ struct Inner {
     github: github::GitHub,
     prs: prs::Prs,
     asked: asked::Asked<outside::Outside>,
-    services: services::Services,
     repositories: repositories::Repositories,
     skills: skills::Skills,
     newest_agents: agents::Newest,
@@ -393,7 +391,6 @@ impl Gateway {
                 }
             }),
             asked: asked::Asked::of(outside::Outside::new(github.clone())),
-            services: Default::default(),
             repositories: repositories::OfAccount::on(github.clone()),
             skills: Kept::new(packs.clone(), newest_skills, {
                 let gateway = gateway.clone();
@@ -424,7 +421,6 @@ impl Gateway {
             || self.0.prs.is_broken()
             || self.0.github.is_broken()
             || self.0.asked.is_broken()
-            || self.0.services.is_broken()
             || self.0.repositories.is_broken()
             || self.0.skills.is_broken()
             || self.0.newest_agents.is_broken()

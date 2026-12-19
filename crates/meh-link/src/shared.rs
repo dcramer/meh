@@ -154,30 +154,7 @@ pub enum Op {
     },
 }
 
-impl McpServer {
-    pub fn host(&self) -> Option<&str> {
-        match self {
-            Self::Http { url, .. } => host_of(url),
-            Self::Command { .. } => None,
-        }
-    }
-}
-
-pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://");
-    let rest = rest.or_else(|| url.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    (!host.is_empty() && !host.contains('@')).then_some(host)
-}
-
 impl State {
-    pub fn service(&self, project: ProjectId, host: &str) -> Option<(ConnectorId, &Connector)> {
-        let its = self.projects.get(&project)?.connectors.iter();
-        let its = its.filter_map(|id| Some((*id, self.connectors.get(id)?)));
-        its.filter(|(_, it)| it.server.host() == Some(host))
-            .min_by_key(|(_, it)| it.group.is_none())
-    }
-
     pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = (&str, &Picked)> {
         let project = self.projects.get(&project);
         let all = project.into_iter().flat_map(|project| {
@@ -1285,51 +1262,6 @@ mod tests {
         state.apply(skills("acme/skills", None));
         assert_eq!(has(&state), ["acme/more"]);
         assert!(skills("acme/skills", None).is_for_apps() && group("a/b").is_for_apps());
-    }
-
-    #[test]
-    fn a_service_is_found_by_its_host_and_a_group_comes_first() {
-        let mut state = State::default();
-        let project = ProjectId::made_at(1);
-        let name = "calc".to_owned();
-        state.apply(Op::Project { id: project, name });
-        let ids = [1, 2, 3, 4, 5].map(ConnectorId::made_at);
-        let connector = |at: usize, url: &str| Op::Connector {
-            id: ids[at],
-            name: format!("{at}"),
-            server: McpServer::Http {
-                url: url.to_owned(),
-                secrets: BTreeMap::new(),
-                sign_in: true,
-            },
-        };
-        let host = "mcp.sentry.dev";
-        for (at, url) in [
-            (0, "https://mcp.sentry.dev/mcp"),
-            (1, "https://mcp.sentry.dev/mcp"),
-            (2, "https://mcp.sentry.dev.evil.example/mcp"),
-            (3, "https://mcp.sentry.dev@evil.example/mcp"),
-            (4, "https://evil.example/?https://mcp.sentry.dev/"),
-        ] {
-            state.apply(connector(at, url));
-        }
-        let found = |state: &State| state.service(project, host).map(|(id, _)| id);
-        assert_eq!(found(&state), Some(ids[0]));
-        let group = Some("work".to_owned());
-        let of = |id: usize, group: &Option<String>| Op::ConnectorGroup {
-            id: ids[id],
-            group: group.clone(),
-        };
-        state.apply(of(1, &group));
-        assert_eq!(found(&state), Some(ids[0]));
-        state.apply(Op::ProjectGroup {
-            id: project,
-            group: group.clone(),
-        });
-        assert_eq!(found(&state), Some(ids[1]));
-        state.apply(of(0, &Some("home".into())));
-        state.apply(of(1, &Some("home".into())));
-        assert_eq!(found(&state), None);
     }
 
     #[test]

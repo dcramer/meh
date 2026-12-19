@@ -27,7 +27,7 @@ use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,
-    popular::{self, Needs, Place},
+    popular,
     shared::{Connector as Added, McpServer, Op},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -112,14 +112,6 @@ impl State {
 
     fn is_signing_in(&self, id: ConnectorId) -> bool {
         self.signing_in.contains_key(&id)
-    }
-
-    fn on_its_way(&self, it: Place, group: Option<&String>) -> Option<ConnectorId> {
-        let server = it.server();
-        let is_it = |added: &Added| added.server == server && added.group.as_ref() == group;
-        let mut added = self.just_added.iter();
-        let found = added.find(|(id, added)| self.is_busy_with(*id) && is_it(added));
-        found.map(|(id, _)| *id)
     }
 
     fn is_busy_with(&self, id: ConnectorId) -> bool {
@@ -337,47 +329,6 @@ impl Shell {
         let group = setup.group.take();
         self.close_setup(window, cx);
         self.set_up_connector(name, server, group, Key::None, window, cx);
-    }
-
-    pub fn connect_to(
-        &mut self,
-        it: Place,
-        group: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .fields
-            .connectors
-            .on_its_way(it, group.as_ref())
-            .is_none()
-        {
-            self.set_up_connector(it.is.name.into(), it.server(), group, Key::None, window, cx);
-        }
-    }
-
-    pub fn render_connect_to(
-        &self,
-        it: Place,
-        group: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let its = &self.fields.connectors;
-        match its.on_its_way(it, group.as_ref()) {
-            Some(id) if its.is_signing_in(id) => self.connector_sign_in(id, cx).into_any_element(),
-            Some(_) => ui::busy("Adding", cx).into_any_element(),
-            None => {
-                let words = match it.is.needs {
-                    Needs::SignIn => "Sign in",
-                    _ => "Add",
-                };
-                ui::button("connect", words, Weight::Plain, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.connect_to(it, group.clone(), window, cx);
-                    }))
-                    .into_any_element()
-            }
-        }
     }
 
     fn set_up_connector(
@@ -793,7 +744,7 @@ mod tests {
     fn cloudflare() -> Added {
         Added {
             name: "Cloudflare".into(),
-            server: popular::at("mcp.cloudflare.com").unwrap().server(),
+            server: popular::named("Cloudflare").servers().swap_remove(0),
             group: None,
         }
     }
@@ -808,7 +759,7 @@ mod tests {
         state.signing_in.insert(id, started());
         assert_eq!(state.take_up(&it.server, &nowhere), None);
         state.signing_in.remove(&id);
-        let linear = popular::at("mcp.linear.app").unwrap().server();
+        let linear = popular::named("Linear").servers().swap_remove(0);
         assert_eq!(state.take_up(&linear, &nowhere), None);
         assert_eq!(state.take_up(&it.server, &nowhere), Some(id));
     }
@@ -849,30 +800,6 @@ mod tests {
         assert_eq!(state.how_far_it_is(id), Some(OPENING));
         state.signing_in.get_mut(&id).unwrap().is_in_browser = true;
         assert_eq!(state.how_far_it_is(id), Some(WAITING));
-    }
-
-    #[test]
-    fn a_second_click_finds_the_one_on_its_way_until_it_is_given_up() {
-        let (notion, id) = (
-            popular::at("mcp.notion.com").unwrap(),
-            ConnectorId::made_at(1),
-        );
-        let work = Some("work".to_owned());
-        let added = Added {
-            name: "Notion".into(),
-            server: notion.server(),
-            group: work.clone(),
-        };
-        let mut state = State::default();
-        state.just_added.push((id, added));
-        assert_eq!(state.on_its_way(notion, work.as_ref()), None);
-        state.signing_in.insert(id, started());
-        assert_eq!(state.on_its_way(notion, work.as_ref()), Some(id));
-        assert_eq!(state.on_its_way(notion, None), None);
-        let linear = popular::at("mcp.linear.app").unwrap();
-        assert_eq!(state.on_its_way(linear, work.as_ref()), None);
-        state.signing_in.clear();
-        assert_eq!(state.on_its_way(notion, work.as_ref()), None);
     }
 
     #[test]

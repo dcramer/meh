@@ -70,15 +70,7 @@ pub enum Ask {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "look", rename_all = "snake_case")]
 pub enum Outside {
-    Ask {
-        url: String,
-    },
-    Call {
-        service: String,
-        tool: String,
-        #[serde(default)]
-        input: serde_json::Map<String, Value>,
-    },
+    Ask { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -113,7 +105,6 @@ impl Ask {
             Self::Look(look) => may.looks(look),
             Self::Outside(Outside::Ask { url }) => host(url).is_some_and(|host| may.asks(host)),
             Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
-            Self::Outside(Outside::Call { service, .. }) => may.asks(service),
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
         }
     }
@@ -248,9 +239,9 @@ impl Extension {
         if it.is.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
         }
-        if let Some(host) = it.is.may.ask.iter().find(|host| !extension::is_host(host)) {
+        if let Some(host) = it.is.may.ask.iter().find(|host| *host != GITHUB) {
             return Err(format!(
-                "plugin.json: ask takes hosts, such as {GITHUB}, not {host}"
+                "plugin.json: ask only takes {GITHUB} so far, not {host}"
             ));
         }
         Ok(Self {
@@ -432,8 +423,7 @@ pub fn offered() -> &'static [Offer] {
         };
         let all = packages![
             "examples/browser" ["mcp.json", "server.mjs"],
-            "examples/issues" ["tools.meh/main.ts"],
-            "examples/errors" ["tools.meh/main.ts"]
+            "examples/issues" ["tools.meh/main.ts"]
         ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, String>>()

@@ -328,9 +328,6 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 the extension's files, and has to be that of the one somebody kept. With `tried`, the thread has to be trying
 one. The answer is like that of [a pull request](#pull-requests). Only the desktop app can ask.
 
-`POST /v1/threads/{thread}/call` does the same with a connector: `{"service", "tool", "input", "at_most_s", "by"}`, where
-`service` is the host of one the project has. The tool has to be marked as only reading.
-
 ## Notifications
 
 The gateway keeps one unread notification for each thread, and newer news takes its place:

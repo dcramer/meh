@@ -1,12 +1,11 @@
 use crate::{limits::capital, servers, words};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
-    popular::{self, GITHUB, Needs, Place, Popular, Site},
+    popular::{self, GITHUB, Needs, Popular, Site},
     shared::{Connector, McpServer},
 };
 use meh_proto::{
-    extension,
-    id::{ConnectorId, DeviceId, ProjectId},
+    id::{ConnectorId, DeviceId},
     pr::github_repository,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,50 +87,17 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Missing {
-    GitHub,
-    GitHubInThisBuild,
-    SignIn(ConnectorId),
-    Token,
-    New(Place),
-    OtherGroup,
-    Unknown,
+pub enum NoGitHub {
+    SignedOut,
+    NotInThisBuild,
 }
 
-pub fn missing(index: &Index, project: ProjectId, host: &str) -> Option<Missing> {
-    if host == extension::GITHUB {
-        let missing = match index.github.cannot_sign_in {
-            true => Missing::GitHubInThisBuild,
-            false => Missing::GitHub,
-        };
-        return (!index.github.is_signed_in()).then_some(missing);
-    }
-    if let Some((id, _)) = index.state.service(project, host) {
-        let its = row(index, id, index.state.connectors.get(&id)?);
-        return its.wants_sign_in.map(|_| match its.takes_a_token {
-            true => Missing::Token,
-            false => Missing::SignIn(id),
-        });
-    }
-    let mut all = index.state.connectors.values();
-    if all.any(|it| it.server.host() == Some(host)) {
-        return Some(Missing::OtherGroup);
-    }
-    Some(match popular::at(host) {
-        Some(it) if it.is.needs == Needs::Token => Missing::Token,
-        Some(it) => Missing::New(it),
-        None => Missing::Unknown,
-    })
-}
-
-pub fn ready(index: &Index, project: ProjectId) -> BTreeSet<String> {
-    let connectors = index.state.connectors.values();
-    let hosts = connectors.filter_map(|it| it.server.host());
-    hosts
-        .chain([extension::GITHUB])
-        .filter(|host| missing(index, project, host).is_none())
-        .map(str::to_owned)
-        .collect()
+pub fn no_github(index: &Index) -> Option<NoGitHub> {
+    let why = match index.github.cannot_sign_in {
+        true => NoGitHub::NotInThisBuild,
+        false => NoGitHub::SignedOut,
+    };
+    (!index.github.is_signed_in()).then_some(why)
 }
 
 fn is_signed_in_to(server: &McpServer) -> bool {
@@ -453,8 +419,9 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{ConnectorSignIn, WorkerInfo},
-        shared::{Op, Project},
+        shared::Project,
     };
+    use meh_proto::id::ProjectId;
 
     fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
@@ -519,132 +486,14 @@ mod tests {
     }
 
     #[test]
-    fn what_a_service_misses_is_one_step_away() {
-        let project = ProjectId::made_at(1);
-        let missing = |index: &Index, host: &str| missing(index, project, host);
-        let linear = "mcp.linear.app";
+    fn a_panel_can_ask_github_once_you_are_signed_in() {
         let mut index = Index::default();
-        index.state.projects.insert(project, Project::default());
-        assert_eq!(missing(&index, extension::GITHUB), Some(Missing::GitHub));
+        assert_eq!(no_github(&index), Some(NoGitHub::SignedOut));
         index.github.cannot_sign_in = true;
-        let never = missing(&index, extension::GITHUB);
-        assert_eq!(never, Some(Missing::GitHubInThisBuild));
+        assert_eq!(no_github(&index), Some(NoGitHub::NotInThisBuild));
         index.github.cannot_sign_in = false;
         index.github.who = Some("dana".into());
-        assert_eq!(missing(&index, extension::GITHUB), None);
-        let new = missing(&index, linear).unwrap();
-        assert!(matches!(new, Missing::New(it) if it.is.name == "Linear"));
-        assert_eq!(missing(&index, "mcp.acme.dev"), Some(Missing::Unknown));
-
-        let id = ConnectorId::made_at(1);
-        let connector = |group: Option<&str>| Op::Connector {
-            id,
-            name: group.unwrap_or("Linear").to_owned(),
-            server: remote(true),
-        };
-        index.state.apply(connector(None));
-        assert_eq!(missing(&index, linear), Some(Missing::SignIn(id)));
-        let sign_in = ConnectorSignIn {
-            who: None,
-            is_over: false,
-        };
-        index.sign_ins.insert(id, sign_in);
-        assert_eq!(missing(&index, linear), None);
-        let all = [linear, extension::GITHUB].map(str::to_owned);
-        assert_eq!(ready(&index, project), all.into());
-        let group = Some("work".to_owned());
-        index.state.apply(Op::ConnectorGroup { id, group });
-        let group = Some("home".to_owned());
-        index.state.apply(Op::ProjectGroup { id: project, group });
-        assert_eq!(missing(&index, linear), Some(Missing::OtherGroup));
-    }
-
-    #[test]
-    fn a_panel_offers_what_is_popular_and_says_what_it_takes() {
-        let project = ProjectId::made_at(1);
-        let mut index = Index::default();
-        index.state.projects.insert(project, Project::default());
-        for it in &popular::ALL {
-            assert_eq!(it.hosts().is_empty(), it.name == "Playwright");
-            for (host, server) in it.hosts().into_iter().zip(it.servers()) {
-                match missing(&index, project, host) {
-                    Some(Missing::Token) => assert_eq!(it.needs, Needs::Token),
-                    Some(Missing::New(new)) => assert_eq!((new.is, new.server()), (it, server)),
-                    other => panic!("{host}: {other:?}"),
-                }
-            }
-        }
-        let mut all = popular::ALL.iter();
-        let playwright = all.find(|it| it.hosts().is_empty()).unwrap();
-        index.state.apply(Op::Connector {
-            id: ConnectorId::made_at(1),
-            name: playwright.name.into(),
-            server: playwright.servers().swap_remove(0),
-        });
-        for asked in ["Playwright", "npx", "playwright.dev"] {
-            assert_eq!(missing(&index, project, asked), Some(Missing::Unknown));
-        }
-        assert_eq!(ready(&index, project), BTreeSet::new());
-    }
-
-    #[test]
-    fn what_a_panel_adds_is_yours_on_the_page_and_no_longer_offered() {
-        let (project, id) = (ProjectId::made_at(1), ConnectorId::made_at(1));
-        let work = Some("work".to_owned());
-        for (host, still_misses) in [
-            ("mcp.context7.com", None),
-            ("mcp.notion.com", Some(Missing::SignIn(id))),
-            ("mcp.datadoghq.eu", Some(Missing::SignIn(id))),
-        ] {
-            let mut index = Index::default();
-            index.state.projects.insert(project, Project::default());
-            let group = work.clone();
-            index.state.apply(Op::ProjectGroup { id: project, group });
-            let Some(Missing::New(it)) = missing(&index, project, host) else {
-                panic!("{host} isn't offered");
-            };
-            let is_offered =
-                |shown: &Shown| shown.offers.iter().any(|offer| offer.name == it.is.name);
-            assert!(is_offered(&shown(&index, &BTreeMap::new(), &[])));
-
-            let name = it.is.name.to_owned();
-            let server = it.server();
-            index.state.apply(Op::Connector { id, name, server });
-            let group = work.clone();
-            index.state.apply(Op::ConnectorGroup { id, group });
-            assert_eq!(missing(&index, project, host), still_misses);
-            let shown = shown(&index, &BTreeMap::new(), &[]);
-            assert!(!is_offered(&shown), "{host}");
-            let yours: Vec<_> = shown.yours.iter().map(|it| (it.id, &it.group)).collect();
-            assert_eq!(yours, [(id, &work)]);
-
-            let group = Some("home".to_owned());
-            index.state.apply(Op::ProjectGroup { id: project, group });
-            assert_eq!(missing(&index, project, host), Some(Missing::OtherGroup));
-        }
-    }
-
-    #[test]
-    fn a_panel_never_offers_a_sign_in_where_only_a_token_works() {
-        let project = ProjectId::made_at(1);
-        let mut index = Index::default();
-        index.state.projects.insert(project, Project::default());
-        let id = ConnectorId::made_at(1);
-        index.state.apply(Op::Connector {
-            id,
-            name: GITHUB.name.into(),
-            server: popular::github(),
-        });
-        let host = GITHUB.hosts()[0];
-        assert_eq!(missing(&index, project, host), None);
-        let refused = ConnectorUse {
-            was_refused: true,
-            ..ConnectorUse::default()
-        };
-        let mut worker = WorkerInfo::default();
-        worker.connectors.insert(id, refused);
-        index.workers.insert(DeviceId::made_at(1), worker);
-        assert_eq!(missing(&index, project, host), Some(Missing::Token));
+        assert_eq!(no_github(&index), None);
     }
 
     #[test]
