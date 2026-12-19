@@ -2,7 +2,7 @@ use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
     TerminalAction, TerminalChunk, Unstarted,
 };
-use crate::{answer::requests, build::Build, load::LoadReport, pairing::Bytes, release::name};
+use crate::{answer::requests, build::Build, pairing::Bytes, release::name};
 use meh_proto::{
     id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
@@ -37,7 +37,6 @@ requests! {
             profile: Option<ProfileId>,
         } => String;
         UseAgentPlatform { project: String, location: String } => FoundAccount;
-        Load {} => LoadReport;
         DebugReport {} => String;
         Diagnose {} => Diagnosis;
         LookForUpdate {} => Option<String>;
@@ -112,8 +111,7 @@ impl WorkerCommand {
             | Self::LookForUpdate(_)
             | Self::TakePart(_)
             | Self::CouldHost(_)
-            | Self::CanReach(_)
-            | Self::Load(_) => return None,
+            | Self::CanReach(_) => return None,
         })
     }
 

@@ -1,5 +1,6 @@
-use meh_proto::id::ThreadId;
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 const GB: u64 = 1_000_000_000;
 const GIB: u64 = 1 << 30;
@@ -8,6 +9,7 @@ const BUSY_CPU: u8 = 90;
 const WAITING_PER_CORE: f64 = 1.5;
 pub const MOMENT_MS: u64 = 15 * 60 * 1000;
 pub const MOMENTS: usize = 24 * 4;
+pub const DAY_MS: u64 = MOMENTS as u64 * MOMENT_MS;
 
 pub const MOST_TURNS: u32 = 100;
 
@@ -39,9 +41,10 @@ pub struct Room {
     pub all_bytes: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadReport {
+    pub load: Load,
     pub moments: Vec<Moment>,
     pub threads: Vec<ThreadLoad>,
 }
@@ -62,6 +65,19 @@ pub struct ThreadLoad {
     pub memory_bytes: u64,
     #[serde(default)]
     pub disk_bytes: u64,
+}
+
+pub fn moment_of(at_ms: u64) -> u64 {
+    at_ms / MOMENT_MS * MOMENT_MS
+}
+
+pub fn day_until(now_ms: u64) -> RangeInclusive<u64> {
+    let last = moment_of(now_ms);
+    (last + MOMENT_MS).saturating_sub(DAY_MS)..=last
+}
+
+pub fn path(worker: DeviceId) -> String {
+    format!("/v1/workers/{worker}/load")
 }
 
 impl Room {

@@ -81,7 +81,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 12] = [
+const STEPS: [Step; 13] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -117,6 +117,7 @@ const STEPS: [Step; 12] = [
     Step::Code(ledger::begin),
     Step::Sql(ledger::PARENTS),
     Step::Sql(inbox::everything::STEP),
+    Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -911,7 +912,7 @@ pub mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4"
+                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1170,6 +1171,22 @@ pub mod tests {
         for ending in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{ending}", path.display()));
         }
+    }
+
+    #[test]
+    fn the_day_it_kept_itself_goes_and_its_settings_stay() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..12]).unwrap();
+        let store = Store {
+            db,
+            spare: None,
+            breaks: None,
+        };
+        store.set_setting("load-of-day", &[1]).unwrap();
+        store.set_setting("clones-to", &"/a").unwrap();
+        let store = Store::prepare(store.db, None).unwrap();
+        assert!(store.setting::<Vec<u8>>("load-of-day").unwrap().is_empty());
+        assert_eq!(store.setting::<String>("clones-to").unwrap(), "/a");
     }
 
     #[test]

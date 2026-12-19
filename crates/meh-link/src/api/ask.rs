@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     answer::{Request, requests},
+    load::{Load, Moment},
     place::Computer,
     search,
 };
@@ -55,6 +56,13 @@ requests! {
             turns: Vec<TurnUsed>,
         } => u64;
         ThreadUsed { thread: ThreadId } => usage::ThreadUsed;
+        Measured {
+            load: Load,
+            moments: Vec<Moment>,
+            memory: BTreeMap<ThreadId, u64>,
+            #[serde(default)]
+            disk: Option<BTreeMap<ThreadId, u64>>,
+        } => ();
         Describe;
         Commits;
         Finished;

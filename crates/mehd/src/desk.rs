@@ -57,7 +57,7 @@ use meh_link::{
         order,
     },
     build::unpack,
-    load::{Load, Moment},
+    load::Load,
     pairing::Bytes,
     place,
     shared::{self, Profile, Project, State, shares},
@@ -79,13 +79,15 @@ use std::{
     pin::{Pin, pin},
     sync::{Arc, Mutex, Weak},
     task::Poll,
+    time::Duration,
 };
-use tokio::sync::{Notify, broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
+const TRY_AGAIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -102,6 +104,7 @@ struct Inner {
     updates: Updates,
     lent: Mutex<Lent>,
     held: Mutex<Held>,
+    measured: watch::Sender<load::Measured>,
     reports: broadcast::Sender<Report>,
     terminals: Terminals,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
@@ -141,9 +144,6 @@ struct Held {
     state: State,
     info: WorkerInfo,
     load: Option<Load>,
-    moments: Vec<Moment>,
-    memory: BTreeMap<ThreadId, u64>,
-    folders: BTreeMap<ThreadId, u64>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
     known_profiles: BTreeMap<ProfileId, Profile>,
@@ -239,9 +239,6 @@ impl Desk {
             state,
             info,
             load: None,
-            moments: vec![],
-            memory: BTreeMap::new(),
-            folders: BTreeMap::new(),
             checkouts,
             known: worker.setting("projects")?,
             known_profiles: worker.setting(KNOWN_PROFILES)?,
@@ -279,6 +276,7 @@ impl Desk {
             updates,
             lent: Mutex::default(),
             held,
+            measured: watch::Sender::default(),
             reports,
             terminals,
             watched,
@@ -491,7 +489,12 @@ impl Desk {
             self.0.reports.subscribe(),
         );
         let (handing_over, gateway) = (self.clone(), out.clone());
-        tokio::spawn(async move { handing_over.hand_over_usage(gateway).await });
+        tokio::spawn(async move {
+            tokio::join!(
+                handing_over.hand_over_usage(gateway.clone()),
+                handing_over.hand_over_load(gateway),
+            )
+        });
         tokio::spawn(async move {
             if let Err(error) = desk.forward(&out, &watched, updates, extra).await {
                 meh_telemetry::report!(error, "stopped reporting to a gateway");
@@ -1228,7 +1231,6 @@ impl Desk {
             WorkerCommand::SignIn(sign_in) => {
                 answer(sign_in, |its| self.begin_sign_in(its.harness, its.profile)).await
             }
-            WorkerCommand::Load(load) => answer_now(load, |_| fine(self.load_report())),
             WorkerCommand::CouldHost(could) => {
                 answer_now(could, |_| moving::could_host(self.home(), self.0.own))
             }

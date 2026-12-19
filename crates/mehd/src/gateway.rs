@@ -27,6 +27,7 @@ mod its_projects;
 pub mod kept;
 mod lending;
 mod links;
+mod load;
 mod moving;
 mod new_projects;
 mod notifications;

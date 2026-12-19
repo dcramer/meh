@@ -27,8 +27,8 @@ use gpui_kit::{
     *,
 };
 use meh_client::sidebar::Page;
-use meh_link::{load::LoadReport, shared::Op};
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_link::shared::Op;
+use meh_proto::profile::Harness;
 use page::page;
 use std::{
     cell::{Cell, RefCell},
@@ -44,7 +44,6 @@ pub struct Fields {
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
     pub report: Option<(Vec<String>, usize)>,
-    pub load_reports: BTreeMap<DeviceId, LoadReport>,
     pub asks_load: Option<Task<()>>,
     pub measure: Measure,
     pub check: Option<devices::Check>,
@@ -65,7 +64,6 @@ impl Fields {
     pub fn start_over(self) -> Self {
         Self {
             connectors: self.connectors.start_over(),
-            load_reports: self.load_reports,
             measure: self.measure,
             searches: self.searches,
             ..Self::default()
@@ -94,7 +92,7 @@ impl Shell {
                 self.look_for_connectors_early(window, cx);
             }
             At::Profile(_) => self.hub.update(cx, Hub::ask_usage),
-            At::Device(id) => self.ask_load(id, window, cx),
+            At::Device(id) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::GitHub => {
                 self.hub.update(cx, Hub::look_for_icons);
                 self.arrive_at_connectors(window, cx);

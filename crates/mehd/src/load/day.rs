@@ -1,10 +1,4 @@
-use crate::{
-    log_error,
-    worker::{Worker, WorkerError},
-};
-use meh_link::load::{Load, MOMENT_MS, MOMENTS, Moment};
-
-const KEPT: &str = "load-of-day";
+use meh_link::load::{Load, Moment, day_until, moment_of};
 
 #[derive(Default)]
 pub struct Day {
@@ -13,29 +7,17 @@ pub struct Day {
 }
 
 impl Day {
-    pub fn kept(worker: &Worker) -> Self {
-        let kept = log_error("couldn't read how busy it was", worker.setting(KEPT));
-        Self {
-            moments: kept.unwrap_or_default(),
-            cpu: vec![],
-        }
-    }
-
-    pub fn keep(&self, worker: &Worker) -> Result<(), WorkerError> {
-        worker.set_setting(KEPT, &self.moments)
-    }
-
     pub fn moments(&self) -> &[Moment] {
         &self.moments
     }
 
-    pub fn add(&mut self, now_ms: u64, load: &Load, threads_bytes: u64) -> bool {
-        let at_ms = now_ms / MOMENT_MS * MOMENT_MS;
+    pub fn add(&mut self, now_ms: u64, load: &Load, threads_bytes: u64) {
+        let at_ms = moment_of(now_ms);
         let is_new = self.moments.last().is_none_or(|last| last.at_ms != at_ms);
         if is_new {
-            let oldest = at_ms.saturating_sub((MOMENTS as u64 - 1) * MOMENT_MS);
+            let day = day_until(now_ms);
             self.moments
-                .retain(|it| (oldest..at_ms).contains(&it.at_ms));
+                .retain(|it| it.at_ms != at_ms && day.contains(&it.at_ms));
             self.moments.push(Moment {
                 at_ms,
                 ..Moment::default()
@@ -51,14 +33,17 @@ impl Day {
             now.memory_bytes = memory_bytes;
             now.threads_bytes = threads_bytes.min(memory_bytes);
         }
-        is_new
+    }
+
+    pub fn is_handed_over_until(&mut self, at_ms: u64) {
+        self.moments.retain(|it| it.at_ms >= at_ms);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Room;
+    use meh_link::load::{MOMENT_MS, MOMENTS, Room};
 
     const NOON: u64 = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
     const MINUTE: u64 = 60_000;
@@ -77,9 +62,9 @@ mod tests {
     #[test]
     fn a_moment_has_the_average_cpu_and_the_most_memory() {
         let mut day = Day::default();
-        assert!(day.add(NOON, &load(10, 40), 5));
-        assert!(!day.add(NOON + MINUTE, &load(90, 80), 60));
-        assert!(!day.add(NOON + 14 * MINUTE, &load(20, 50), 50));
+        day.add(NOON, &load(10, 40), 5);
+        day.add(NOON + MINUTE, &load(90, 80), 60);
+        day.add(NOON + 14 * MINUTE, &load(20, 50), 50);
         let only = Moment {
             at_ms: NOON,
             cpu_percent: 40,
@@ -87,7 +72,7 @@ mod tests {
             threads_bytes: 60,
         };
         assert_eq!(day.moments(), [only]);
-        assert!(day.add(NOON + 15 * MINUTE, &load(7, 30), 90));
+        day.add(NOON + 15 * MINUTE, &load(7, 30), 90);
         let next = day.moments()[1];
         assert_eq!((next.cpu_percent, next.memory_bytes), (7, 30));
         assert_eq!(next.threads_bytes, 30, "threads can't use more than all");
@@ -104,5 +89,23 @@ mod tests {
         assert_eq!(last.at_ms - first.at_ms, 24 * 60 * MINUTE - MOMENT_MS);
         day.add(NOON, &load(1, 1), 0);
         assert_eq!(day.moments().len(), 1, "the clock went back");
+    }
+
+    #[test]
+    fn whats_handed_over_goes_but_the_last_one_goes_on() {
+        let mut day = Day::default();
+        for at in 0..3 {
+            day.add(NOON + at * MOMENT_MS, &load(10, 40), 0);
+        }
+        let last = NOON + 2 * MOMENT_MS;
+        day.is_handed_over_until(last);
+        day.add(last + MINUTE, &load(30, 20), 0);
+        let [only] = day.moments() else {
+            panic!("{:?}", day.moments())
+        };
+        assert_eq!(
+            (only.at_ms, only.cpu_percent, only.memory_bytes),
+            (last, 20, 40)
+        );
     }
 }

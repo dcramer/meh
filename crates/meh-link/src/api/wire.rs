@@ -120,7 +120,6 @@ fn worker_commands() -> Vec<Value> {
         json!({"do": "set_key", "harness": "codex", "key": "k"}),
         json!({"do": "sign_in", "harness": "codex", "profile": null}),
         json!({"do": "use_agent_platform", "project": "p", "location": "l"}),
-        json!({"do": "load"}),
         json!({"do": "debug_report"}),
         json!({"do": "look_for_update"}),
         json!({"do": "update"}),
@@ -151,6 +150,16 @@ fn asks() -> Vec<Value> {
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
         json!({"ask": "thread_used", "thread": T}),
+        json!({
+            "ask": "measured",
+            "load": {
+                "cores": 8, "cpu_percent": 5, "average": 1.5, "most_turns": 8,
+                "memory": {"left_bytes": 1, "all_bytes": 2},
+                "disk": {"left_bytes": 3, "all_bytes": 4}
+            },
+            "moments": [{"at_ms": 900_000, "cpu_percent": 5, "memory_bytes": 1, "threads_bytes": 1}],
+            "memory": {T: 1}, "disk": {T: 2}
+        }),
     ]
 }
 

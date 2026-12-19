@@ -53,8 +53,12 @@ Agents see it too, when they pick a device for a [subthread](/docs/agent-tools/#
 | **Disk** | What's left. In WSL that can be the Windows drive, if it's the fuller one | Under 20 GB is left, or under 10% of a small disk |
 
 The device's page also shows the last 24 hours, with memory split into threads and everything else, and the threads
-that use the most memory and disk. Each bar is 15 minutes: the average for CPU, the most there was for memory. The
-worker keeps these numbers itself, and a gap means it was off. Folders are measured once an hour.
+that use the most memory and disk. Each bar is 15 minutes: the average for CPU, the most there was for memory. Folders
+are measured once an hour.
+
+The gateway keeps these numbers, so you see them while the device is off too. What a worker measures while it can't
+reach the gateway arrives once it's back. A gap means that the device was off, or that mehd started again before it
+could hand them over.
 
 A device that's short of something gets a warning sign in the list. Hover over it to see why. It still gets
 threads: [where one runs](/docs/placement/) doesn't depend on this.

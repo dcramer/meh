@@ -37,7 +37,7 @@ impl Core {
             .collect()
     }
 
-    fn runs_on(&self, worker: DeviceId, thread: ThreadId) -> bool {
+    pub(super) fn runs_on(&self, worker: DeviceId, thread: ThreadId) -> bool {
         let listed = self.index.threads.get(&thread);
         listed.is_some_and(|listed| listed.worker == worker)
     }
@@ -103,7 +103,8 @@ impl Gateway {
             | Ask::OpenPr(_)
             | Ask::ChangePr(_)
             | Ask::GitHubToken(_)
-            | Ask::TurnsUsed(_) => Ok(()),
+            | Ask::TurnsUsed(_)
+            | Ask::Measured(_) => Ok(()),
         }
     }
     fn is_among(&self, its: &[String], names: &[&str]) -> bool {

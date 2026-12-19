@@ -28,6 +28,7 @@ use meh_link::{
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
+    load::LoadReport,
     notification::ForNotifications,
     pairing::PairError,
     release::Version as Release,
@@ -226,6 +227,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/search", get(search))
         .route("/v1/usage", get(usage))
         .route("/v1/workers/{worker}", post(worker))
+        .route("/v1/workers/{worker}/load", get(load))
         .route("/v1/builds", post(offer_builds))
         .route("/v1/builds/{sum}", post(take_build_part))
         .route("/v1/updates", post(update_devices))
@@ -480,6 +482,14 @@ async fn worker(
         .command_worker(device, worker, command)
         .await
         .map(Json)
+}
+
+async fn load(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Path(worker): Path<DeviceId>,
+) -> Result<Json<LoadReport>> {
+    gateway.load_of(worker).map(Json)
 }
 
 async fn offer_builds(

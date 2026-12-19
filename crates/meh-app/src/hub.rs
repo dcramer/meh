@@ -14,6 +14,7 @@ use meh_client::{
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
+    load::Reports,
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
@@ -84,6 +85,7 @@ pub struct Hub {
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
     pub usage: Statistics,
+    pub loads: Reports,
     pub(crate) icons: Icons,
     crowd: Option<Crowd>,
     pub status: Status,
@@ -166,6 +168,7 @@ impl Hub {
             hearing: None,
             copies: Copies::on_disk(COPIES, &cache),
             usage: Statistics::on_disk(&cache),
+            loads: Reports::on_disk(&cache),
             icons: Icons::default(),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
@@ -517,6 +520,7 @@ impl Hub {
         self.keeping_index = None;
         self.copies.forget();
         self.usage.forget();
+        self.loads.forget();
         self.forget_icons();
         self.cache.clear();
     }
@@ -533,6 +537,23 @@ impl Hub {
             let _ = hub.update(cx, |hub, cx| {
                 let answer = answer.map_err(|error| hub.why(&error));
                 hub.usage.answered(asked, answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn ask_load(&mut self, id: DeviceId, cx: &mut Context<Self>) {
+        let asked = self.loads.ask(id);
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        cx.spawn(async move |hub, cx| {
+            let Ok(report) = link.load_of(id).await else {
+                return;
+            };
+            let _ = hub.update(cx, |hub, cx| {
+                hub.loads.answered(asked, id, report);
                 cx.notify();
             });
         })

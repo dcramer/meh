@@ -13,6 +13,7 @@ use meh_link::{
     client::{Client, ClientError, Paired},
     icons::sum_of,
     keys::DeviceKey,
+    load::{self, LoadReport},
     notification::{ForNotifications, Notification},
     pairing::{Bytes, DeviceKind},
     search::{Results, Search},
@@ -877,6 +878,11 @@ impl Link {
             let kept = client.get(&path).await;
             kept.map_err(|error| didnt_count(error, client.paired()))
         })
+    }
+
+    pub fn load_of(&self, worker: DeviceId) -> Asked<LoadReport> {
+        let client = self.client.clone();
+        self.ask(async move { client.get(&load::path(worker)).await })
     }
 
     pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {

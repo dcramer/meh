@@ -385,6 +385,19 @@ no end. So for days or months in your own time zone, send when they start there.
 `usage` has `input`, `output`, `cache_read` and `cache_write` in tokens, which don't overlap, and `cost_micros` in
 millionths of a dollar if the agent said what it costs.
 
+## How busy a device was
+
+`GET /v1/workers/{worker}/load` is [a device's last 24 hours](/docs/worker/#how-busy-it-is), and what its threads use.
+The gateway answers it, so the device can be off. For clients that manage things: a phone is refused.
+
+| Field | |
+| --- | --- |
+| `load` | The last one it measured, with the same fields as `load` in the news |
+| `moments` | One for each 15 minutes it was on, oldest first: `at_ms` when it began, `cpu_percent` on average, and `memory_bytes` when the most was in use, of which threads used `threads_bytes` |
+| `threads` | `thread`, `memory_bytes` and `disk_bytes` for each that uses any, as last measured |
+
+A device with an older `mehd` has no moments and no threads. Its worker sends new numbers once a minute.
+
 ## Settings
 
 `POST /v1/changes` takes a list of signed changes to the shared settings: projects, profiles

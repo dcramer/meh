@@ -20,7 +20,7 @@ utils:
   is-live-while-someone-looks:
     regex: '::Terminal$'
   is-still-to-move-to-the-gateway:
-    regex: '::(Models|Skills|Load|FindServers|DebugReport|UseAgent)$'
+    regex: '::(Models|Skills|FindServers|DebugReport|UseAgent)$'
 rule:
   any:
     - kind: scoped_type_identifier

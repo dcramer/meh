@@ -1,3 +1,5 @@
+mod measured;
+
 use super::{notifications::Row, usage};
 use crate::{
     aside::aside,
@@ -30,7 +32,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 9] = [
+const STEPS: [Step; 10] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -84,6 +86,7 @@ const STEPS: [Step; 9] = [
     ),
     Step::Sql(usage::TABLES),
     Step::Sql(usage::EACH_TURN_ONCE),
+    Step::Sql(measured::TABLES),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -225,6 +228,7 @@ impl Store {
                 db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
                 db.execute("DELETE FROM deletions WHERE worker = ?1", [&id])?;
                 db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
+                measured::forget(db, &id)?;
             }
             for thread in &gone.threads {
                 let id = thread.to_string();
@@ -518,7 +522,7 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6"
+                "5d7af68a", "dd5f20e6", "004d88f1"
             ],
             "add a step instead of changing one, and its shape here"
         );

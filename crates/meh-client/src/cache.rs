@@ -1,5 +1,5 @@
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use meh_proto::id::{BlobId, ThreadId};
+use meh_proto::id::{BlobId, DeviceId, ThreadId};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -36,6 +36,12 @@ impl From<&'static str> for Key {
 impl From<ThreadId> for Key {
     fn from(thread: ThreadId) -> Self {
         Self(thread.to_string().into())
+    }
+}
+
+impl From<DeviceId> for Key {
+    fn from(device: DeviceId) -> Self {
+        Self(device.to_string().into())
     }
 }
 
@@ -302,7 +308,6 @@ fn make_private(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use meh_proto::id::DeviceId;
 
     pub struct Folder(PathBuf);
 

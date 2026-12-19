@@ -1,18 +1,16 @@
-use super::Desk;
+use super::{Desk, TRY_AGAIN};
 use crate::{store::ends_a_turn, words::say, worker::Update};
 use meh_link::{
     answer::Failure,
     api::{Report, ask, usage::ThreadUsed},
 };
 use meh_proto::id::ThreadId;
-use std::time::Duration;
 use tokio::sync::{
     broadcast::{Receiver, error::RecvError},
     mpsc,
 };
 
 const AT_ONCE: usize = 200;
-const TRY_AGAIN: Duration = Duration::from_secs(60);
 
 impl Desk {
     pub(super) async fn hand_over_usage(&self, gateway: mpsc::Sender<Report>) {

@@ -420,7 +420,7 @@ impl Shell {
         if self.suspended(id, cx).is_none() && info.is_away() {
             about.push(offline(&info, now));
         }
-        if let Some(load) = hub.index.loads.get(&id) {
+        if let Some(load) = hub.loads.last_load(&hub.index, id) {
             let cores = words::count(load.cores.into(), "core");
             about.push(format!("{cores} and {} of memory", load.memory_in_all()));
         }

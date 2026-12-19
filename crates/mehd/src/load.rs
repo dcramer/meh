@@ -1,7 +1,8 @@
 mod day;
 
+pub use day::Day;
+
 use crate::{desk::Desk, log_error, now_ms, pc::is_wsl, processes};
-use day::Day;
 use meh_link::{
     load::{Load, Room},
     pretend,
@@ -22,7 +23,6 @@ pub async fn measure(desk: Desk) {
     let Some(mut meter) = log_error("couldn't measure how busy it is", Meter::new(folder)) else {
         return;
     };
-    let mut day = Day::kept(desk.worker());
     let mut readings = (0..A_MINUTE).cycle();
     loop {
         tokio::time::sleep(meter.wait()).await;
@@ -34,17 +34,15 @@ pub async fn measure(desk: Desk) {
         });
         let (back, load, memory) = measured.await.expect("measuring doesn't panic");
         meter = back;
-        let load = pretend::load().unwrap_or(load);
+        let load = Load {
+            most_turns: desk.worker().most_turns(),
+            ..pretend::load().unwrap_or(load)
+        };
+        desk.set_load(load.clone());
         if let Some(mut memory) = memory {
             memory.retain(|thread, _| desk.worker().summary(*thread).is_ok());
-            if day.add(now_ms(), &load, memory.values().sum()) {
-                let kept = day.keep(desk.worker());
-                log_error("couldn't keep how busy it was", kept);
-            }
-            desk.set_day(day.moments().to_vec(), memory);
+            desk.has_measured(now_ms(), &load, memory);
         }
-        let most_turns = desk.worker().most_turns();
-        desk.set_load(Load { most_turns, ..load });
     }
 }
 

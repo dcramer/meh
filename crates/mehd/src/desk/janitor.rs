@@ -2,7 +2,7 @@ use crate::{
     desk::Desk,
     log_error, now_ms,
     words::say,
-    worker::{OnUnsaved, WorkerError},
+    worker::{Cleanup, OnUnsaved, WorkerError},
     worktree,
 };
 use meh_link::{
@@ -134,7 +134,7 @@ impl Desk {
         let folders = vec![self.home().worktrees(), self.home().chats()];
         let sizes = meh_telemetry::blocking(move || sizes(folders, &owners)).await;
         let (all, each) = sizes.unwrap_or_default();
-        self.set_folders(each);
+        self.has_measured_folders(each);
         self.set_info(|info| info.disk_bytes = all);
         Ok(())
     }
@@ -255,8 +255,12 @@ impl Desk {
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
             let on_unsaved = on_unsaved(at_ms, now_ms());
             let cleaned = self.worker().clean(thread, cleanup, merged_at, on_unsaved);
-            if let Err(error) = cleaned.await {
-                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
+            match cleaned.await {
+                Ok(Cleanup::Removed) => self.has_removed_the_folder_of(thread),
+                Ok(_) => {}
+                Err(error) => {
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
+                }
             }
         }
         let threads = archived.into_iter().map(|(_, thread, _)| thread);

@@ -163,6 +163,22 @@ To count something new, add it to the ledger's row. To ask something new, ask th
 summary. Whether money shows is up to `Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps
 ask that.
 
+## How busy each device was
+
+| | Where | Does |
+| --- | --- | --- |
+| **Measuring** | `load.rs` | CPU, memory and disk every 15 seconds, and each thread's memory once a minute. `desk/janitor.rs` measures folders once an hour |
+| **Handing over** | `desk/load.rs` | Sends each moment of 15 minutes, and what each thread uses, once a minute. Folders only when they changed. A moment waits in memory until the gateway has it, for a day at most |
+| **`Store`** | `gateway/store/measured.rs` | The last 24 hours of each device, and the last numbers for each thread. They go with the device |
+| **`Reports`** | `meh-client/src/load.rs` | What the gateway last said, on a `Shelf` |
+
+How busy a device is right now is a `Report::Load`, which everyone hears as `News` and forgets once the device is off. An
+app that shows a device's page asks `GET /v1/workers/{worker}/load` for the rest. The worker still has what it measured
+last, for a thread's **Info** panel.
+
+The moment under way is sent again each minute. The gateway has each moment once, takes its latest CPU and keeps the most
+memory, so sending one twice changes nothing.
+
 ## When a turn has to wait
 
 A worker puts off its new turns for an update or its limit of agents, and says so in its `WorkerInfo`. The gateway writes

@@ -9,10 +9,7 @@ use meh_client::{
     load::{self, Step},
     words::clock,
 };
-use meh_link::{
-    api::for_worker,
-    load::{Load, Moment, memory_size},
-};
+use meh_link::load::{Load, Moment, memory_size};
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
@@ -81,19 +78,13 @@ impl Measure {
 }
 
 impl Shell {
-    pub fn ask_load(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
-        self.fields.asks_load = Some(cx.spawn_in(window, async move |shell, cx| {
+    pub fn follow_load(&mut self, id: DeviceId, cx: &mut Context<Self>) {
+        self.fields.asks_load = Some(cx.spawn(async move |shell, cx| {
             loop {
-                let asked = shell.update_in(cx, |shell, window, cx| {
+                let asked = shell.update(cx, |shell, cx| {
                     let is_there = shell.at == At::Device(id);
-                    let link = shell.link(cx).filter(|_| is_there);
-                    if let Some(link) = link {
-                        let asked = link.ask_worker(id, for_worker::Load {});
-                        shell.ask_either(asked, window, cx, move |shell, report, _, _| {
-                            if let Ok(report) = report {
-                                shell.fields.load_reports.insert(id, report);
-                            }
-                        });
+                    if is_there {
+                        shell.hub.update(cx, |hub, cx| hub.ask_load(id, cx));
                     }
                     is_there
                 });
@@ -111,7 +102,7 @@ impl Shell {
         load: &Load,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let report = self.fields.load_reports.get(&id)?;
+        let report = self.hub.read(cx).loads.of(id)?;
         let day = load::day(report, meh_client::now_ms());
         day.iter().find(|step| step.moment.is_some())?;
         let shown = self.fields.measure;
@@ -244,10 +235,10 @@ impl Shell {
         id: DeviceId,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let load = index.loads.get(&id)?;
-        let report = self.fields.load_reports.get(&id)?;
-        let threads = load::heaviest(index, load, report);
+        let hub = self.hub.read(cx);
+        let load = hub.loads.last_load(&hub.index, id)?;
+        let report = hub.loads.of(id)?;
+        let threads = load::heaviest(&hub.index, load, report);
         let rows = threads.into_iter().enumerate().map(|(at, heavy)| {
             let to = At::Thread(heavy.thread);
             Row::new(heavy.title)

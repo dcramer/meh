@@ -84,6 +84,9 @@ impl Gateway {
             Ask::ThreadUsed(its) => {
                 answer_now(its, |its| self.used_by(its.thread).map_err(Failure::from))
             }
+            Ask::Measured(measured) => answer_now(measured, |its| {
+                self.take_measured(worker, &its).map_err(Failure::from)
+            }),
         }
     }
 

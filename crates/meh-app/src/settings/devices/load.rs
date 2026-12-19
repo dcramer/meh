@@ -1,6 +1,6 @@
 use crate::{
     look::look,
-    rows::{needs_you, panel, section_with},
+    rows::{needs_you, panel, section, section_with},
     settings::meters::bar,
     shell::Shell,
     ui,
@@ -57,76 +57,84 @@ impl Shell {
         info: &WorkerInfo,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let load = &index.loads.get(&id)?.clone();
-        let threads = index.threads.values();
+        let hub = self.hub.read(cx);
+        let load = hub.loads.last_load(&hub.index, id)?.clone();
+        let is_now = hub.index.loads.contains_key(&id);
+        let day = self.render_day(id, &load, cx);
+        if !is_now {
+            return Some(section("Load", [day?]));
+        }
+        let threads = self.hub.read(cx).index.threads.values();
         let turns = threads.filter(|it| it.worker == id && it.summary.now().is_in_a_turn());
         let turns = format!("{} of {} agents running", turns.count(), load.most_turns);
-        let folders = match info.disk_bytes {
-            0 => format!("Of {}", load.disk_in_all()),
-            taken => format!("Worktrees take up {}", disk_size(taken)),
-        };
-        let meters = [
-            (Short::Cpu, "CPU", "", wanted(load)),
-            (
-                Short::Memory,
-                "Memory",
-                " left",
-                format!("Of {}", load.memory_in_all()),
-            ),
-            (Short::Disk, "Disk", " left", folders),
-        ];
-        let meters = meters.map(|(what, name, left, note)| {
-            let look = look(cx);
-            let says = says(load, what);
-            let level = match load.is_short_of(what) {
-                true => look.text,
-                false => look.quiet,
-            };
-            let has_low_disk = what == Short::Disk && load.is_short_of(what);
-            let dot = has_low_disk.then(|| needs_you(cx));
-            let number = div()
-                .flex_none()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{}{left}", says.number));
-            div()
-                .id(name)
-                .role(Role::Meter)
-                .aria_label(says.whole)
-                .flex_1()
-                .min_w(px(170.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(ui::quiet(name, cx))
-                                .children(dot),
-                        )
-                        .child(number),
-                )
-                .child(bar(f32::from(says.percent_used) / 100., level, cx))
-                .child(ui::quiet(note, cx))
-        });
-        let meters = panel(cx)
-            .id("load")
-            .py(px(14.))
-            .gap_x(px(24.))
-            .gap_y(px(16.))
-            .children(meters);
-        let day = self.render_day(id, load, cx);
+        let meters = meters(&load, info, cx);
         let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
         Some(section_with("Load", ui::quiet(turns, cx), rows))
     }
+}
+
+fn meters(load: &Load, info: &WorkerInfo, cx: &App) -> Stateful<Div> {
+    let folders = match info.disk_bytes {
+        0 => format!("Of {}", load.disk_in_all()),
+        taken => format!("Worktrees take up {}", disk_size(taken)),
+    };
+    let meters = [
+        (Short::Cpu, "CPU", "", wanted(load)),
+        (
+            Short::Memory,
+            "Memory",
+            " left",
+            format!("Of {}", load.memory_in_all()),
+        ),
+        (Short::Disk, "Disk", " left", folders),
+    ];
+    let meters = meters.map(|(what, name, left, note)| {
+        let look = look(cx);
+        let says = says(load, what);
+        let level = match load.is_short_of(what) {
+            true => look.text,
+            false => look.quiet,
+        };
+        let has_low_disk = what == Short::Disk && load.is_short_of(what);
+        let dot = has_low_disk.then(|| needs_you(cx));
+        let number = div()
+            .flex_none()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(format!("{}{left}", says.number));
+        div()
+            .id(name)
+            .role(Role::Meter)
+            .aria_label(says.whole)
+            .flex_1()
+            .min_w(px(170.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(ui::quiet(name, cx))
+                            .children(dot),
+                    )
+                    .child(number),
+            )
+            .child(bar(f32::from(says.percent_used) / 100., level, cx))
+            .child(ui::quiet(note, cx))
+    });
+    panel(cx)
+        .id("load")
+        .py(px(14.))
+        .gap_x(px(24.))
+        .gap_y(px(16.))
+        .children(meters)
 }
 
 #[cfg(test)]

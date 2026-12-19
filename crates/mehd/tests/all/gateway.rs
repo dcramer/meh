@@ -6,7 +6,7 @@ use meh_link::{
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
-    load::{Load, LoadReport, Moment, Room, ThreadLoad},
+    load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     shared::{Archiving, Change, McpServer, Op, Signed, State, Where},
 };
@@ -66,6 +66,7 @@ mod extensions;
 mod github;
 mod guarded;
 mod icons;
+mod load;
 mod new_projects;
 mod news;
 mod notifications;
@@ -1523,39 +1524,13 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_can_ask_a_device_for_its_day_and_what_its_threads_use() {
-    let remote = remote().await;
-    remote.ready().await;
-    let moment = Moment {
-        at_ms: 900_000,
-        cpu_percent: 40,
-        memory_bytes: 61 << 30,
-        threads_bytes: 44 << 30,
-    };
-    let (thread, memory_bytes) = (ThreadId::made_at(1), 9 << 30);
-    let memory = [(thread, memory_bytes)].into();
-    remote.desk.set_day(vec![moment], memory);
-    let path = format!("/v1/workers/{}", remote.worker);
-    let report: LoadReport = remote
-        .app
-        .post(&path, &WorkerCommand::from(for_worker::Load {}))
-        .await
-        .unwrap();
-    let its = ThreadLoad {
-        thread,
-        memory_bytes,
-        disk_bytes: 0,
-    };
-    assert_eq!((report.moments, report.threads), (vec![moment], vec![its]));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stopped() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;
     let memory = [(thread, 640_000_000), (ThreadId::made_at(2), 1 << 30)];
-    remote.desk.set_day(vec![], memory.into());
+    let load = nearly_out_of_memory();
+    remote.desk.has_measured(1, &load, memory.into());
     let opens = async |action: Value| {
         let ask = json!({"do": "panel", "panel": "info", "action": action});
         let path = format!("/v1/threads/{thread}");
