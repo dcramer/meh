@@ -32,6 +32,6 @@ pub fn commit_all(tree: &Worktree, why: &str) -> Result<()> {
     if files == git(&tree.path, ["rev-parse", "HEAD^{tree}"])? {
         return Ok(());
     }
-    let commit = commit_of(tree, &files, why)?;
+    let commit = commit_of(tree, &files, &["HEAD"], why)?;
     git(&tree.path, ["update-ref", "HEAD", &commit]).map(drop)
 }

@@ -1,5 +1,6 @@
 mod chat;
 mod first_commit;
+mod off_branch;
 mod submodules;
 
 use crate::{git, passage::Passage, search_path};
@@ -9,6 +10,7 @@ use std::{
     collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
 };
 
@@ -98,14 +100,22 @@ fn git_with<S: AsRef<OsStr>>(
     args: impl IntoIterator<Item = S>,
     passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
-    let args: Vec<S> = args.into_iter().collect();
-    let verb = verb(&args);
-    let span = meh_telemetry::process("git", &verb);
     let mut git = git::command();
     if let Some(passage) = passage {
         let (name, key) = passage.key();
         git.args(passage.settings()).env(name, key);
     }
+    run(git, dir, args)
+}
+
+fn run<S: AsRef<OsStr>>(
+    mut git: Command,
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Result<Vec<u8>> {
+    let args: Vec<S> = args.into_iter().collect();
+    let verb = verb(&args);
+    let span = meh_telemetry::process("git", &verb);
     let out = git
         .envs(search_path::latest())
         .arg("-C")
@@ -363,7 +373,15 @@ fn is_dirty(folder: &Path) -> Result<bool> {
 }
 
 fn loses_files(tree: &Worktree) -> Result<bool> {
-    Ok(submodules::have_work(tree)? || is_dirty(&tree.path)?)
+    Ok(has_hidden_work(tree)? || is_dirty(&tree.path)?)
+}
+
+fn has_hidden_work(tree: &Worktree) -> Result<bool> {
+    Ok(
+        submodules::holds_changes(&submodules::folder_of(&tree.path)?)?
+            || off_branch::has_commits(tree)?
+            || submodules::have_work(tree)?,
+    )
 }
 
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
@@ -395,7 +413,7 @@ pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
 pub fn remove(repo: &Path, tree: &Worktree) -> Result<()> {
     one_at_a_time(repo, || {
         if loses_files(tree)? {
-            let why = "it has work that isn't committed, or that only a submodule has";
+            let why = "it has work that isn't committed, or that only this worktree has";
             return Err(GitError::Git(why.to_owned()));
         }
         let flags: &[&str] = match submodules::are_in(tree)? {
@@ -425,25 +443,19 @@ pub fn can_be_saved(tree: &Worktree) -> Result<bool> {
 }
 
 fn saves_everything(tree: &Worktree) -> Result<bool> {
-    if submodules::have_work(tree)? {
+    if has_hidden_work(tree)? {
         return Ok(false);
     }
     let misses = |entry: &String| match entry.split_once(' ') {
         Some(("?", path)) => path.ends_with('/'),
+        Some(("u", _)) => true,
         Some((_, change)) => change
             .split(' ')
             .nth(1)
             .is_some_and(|it| it.starts_with('S')),
         None => true,
     };
-    let changes = status(&tree.path)?;
-    if changes.iter().any(misses) {
-        return Ok(false);
-    }
-    let but = format!("--exclude={DEVICES}/*");
-    let on_no_branch = ["rev-list", "--count", "HEAD", "--not", "--branches", &but];
-    let on_no_branch = on_no_branch.into_iter().chain(["--remotes"]);
-    Ok(git(&tree.path, on_no_branch)? == "0")
+    Ok(!status(&tree.path)?.iter().any(misses))
 }
 
 pub fn remove_and_save(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -458,29 +470,43 @@ pub fn remove_and_save(repo: &Path, tree: &Worktree) -> Result<()> {
 }
 
 fn save(repo: &Path, tree: &Worktree) -> Result<()> {
-    git(&tree.path, ["add", "--all"])?;
-    let files = git(&tree.path, ["write-tree"])?;
-    if files == git(&tree.path, ["rev-parse", "HEAD^{tree}"])? {
+    let why = "Not committed when its folder was deleted";
+    let committed = git(&tree.path, ["rev-parse", "HEAD^{tree}"])?;
+    let staged = git(&tree.path, ["write-tree"])?;
+    let files = all_files(tree)?;
+    let commit = if staged != committed {
+        let staged = commit_of(tree, &staged, &["HEAD"], why)?;
+        commit_of(tree, &files, &["HEAD", &staged], why)?
+    } else if files != committed {
+        commit_of(tree, &files, &["HEAD"], why)?
+    } else {
         return Ok(());
-    }
-    let commit = commit_of(tree, &files, "Not committed when its folder was deleted")?;
+    };
     git(repo, ["update-ref", &uncommitted(tree), &commit]).map(drop)
 }
 
-fn commit_of(tree: &Worktree, files: &str, why: &str) -> Result<String> {
-    let commit = [
-        "-c",
-        "user.name=meh",
-        "-c",
-        "user.email=meh@localhost",
-        "commit-tree",
-        files,
-        "-p",
-        "HEAD",
-        "-m",
-        why,
-    ];
-    git(&tree.path, commit)
+fn all_files(tree: &Worktree) -> Result<String> {
+    let own = submodules::folder_of(&tree.path)?;
+    let (index, copy) = (own.join("index"), own.join("meh-index"));
+    std::fs::copy(&index, &copy)?;
+    let written = std::fs::metadata(&index)?.modified()?;
+    let opened = std::fs::File::options().write(true).open(&copy)?;
+    opened.set_modified(written)?;
+    let with_the_copy = |args: &[&str]| {
+        let mut git = git::command();
+        git.env("GIT_INDEX_FILE", &copy);
+        run(git, &tree.path, args)
+    };
+    with_the_copy(&["add", "--all"])?;
+    let files = with_the_copy(&["write-tree"])?;
+    Ok(String::from_utf8_lossy(&files).trim_end().to_owned())
+}
+
+fn commit_of(tree: &Worktree, files: &str, parents: &[&str], why: &str) -> Result<String> {
+    let user = ["-c", "user.name=meh", "-c", "user.email=meh@localhost"];
+    let parents = parents.iter().flat_map(|parent| ["-p", parent]);
+    let commit = user.into_iter().chain(["commit-tree", files, "-m", why]);
+    git(&tree.path, commit.chain(parents))
 }
 
 fn bring_back_uncommitted(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -489,7 +515,15 @@ fn bring_back_uncommitted(repo: &Path, tree: &Worktree) -> Result<()> {
         return Ok(());
     }
     let source = format!("--source={saved}");
-    git(&tree.path, ["restore", &source, "--worktree", "--", "."])?;
+    let files_of = |commit: &str| git(&tree.path, ["rev-parse", &format!("{commit}^{{tree}}")]);
+    if files_of(&saved)? != files_of("HEAD")? {
+        git(&tree.path, ["restore", &source, "--worktree", "--", "."])?;
+    }
+    let staged = format!("{saved}^2");
+    if git(repo, ["rev-parse", "--verify", "--quiet", &staged]).is_ok() {
+        let source = format!("--source={staged}");
+        git(&tree.path, ["restore", &source, "--staged", "--", "."])?;
+    }
     git(repo, ["update-ref", "-d", &saved]).map(drop)
 }
 
@@ -1225,6 +1259,106 @@ mod tests {
         forget(&repo.repo(), &tree).unwrap();
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(read("new"), None, "it was too long ago");
+    }
+
+    #[test]
+    fn what_was_staged_comes_back_as_it_was() {
+        let repo = Repo::new();
+        let status = |tree: &Worktree| git(&tree.path, ["status", "--porcelain"]).unwrap();
+        let staged = |tree: &Worktree, name: &str| git(&tree.path, ["show", &format!(":{name}")]);
+        let tree = repo.thread("Staged");
+        for name in ["both", "gone", "same", "unstaged"] {
+            fs::write(tree.path.join(name), "committed").unwrap();
+        }
+        commit_all(&tree, "all").unwrap();
+        for name in ["both", "gone", "same", "new"] {
+            fs::write(tree.path.join(name), "staged").unwrap();
+        }
+        git(&tree.path, ["add", "--all"]).unwrap();
+        fs::write(tree.path.join("both"), "later").unwrap();
+        fs::write(tree.path.join("unstaged"), "later").unwrap();
+        fs::write(tree.path.join("untracked"), "later").unwrap();
+        fs::remove_file(tree.path.join("gone")).unwrap();
+        fs::remove_file(tree.path.join("new")).unwrap();
+        let before = status(&tree);
+        assert_eq!(before.lines().count(), 6, "{before}");
+
+        assert!(can_be_saved(&tree).unwrap());
+        remove_and_save(&repo.repo(), &tree).unwrap();
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(status(&tree), before);
+        for name in ["both", "gone", "same", "new"] {
+            assert_eq!(staged(&tree, name).unwrap(), "staged", "{name}");
+        }
+        for (name, text) in [
+            ("both", "later"),
+            ("same", "staged"),
+            ("untracked", "later"),
+        ] {
+            let holds = fs::read_to_string(tree.path.join(name)).unwrap();
+            assert_eq!(holds, text, "{name}");
+        }
+        assert!(!tree.path.join("gone").exists() && !tree.path.join("new").exists());
+    }
+
+    #[test]
+    fn whats_staged_comes_back_when_no_file_is_left() {
+        let repo = Repo::new();
+        let status = |tree: &Worktree| git(&tree.path, ["status", "--porcelain"]).unwrap();
+        let empty = ["hash-object", "-t", "tree", "-w", "/dev/null"];
+        let empty = git(&repo.repo(), empty).unwrap();
+        let start = ["commit-tree", &empty, "-m", "empty"];
+        let start = git(&repo.repo(), start).unwrap();
+        let trees = repo.dir.join("trees");
+        let from_nothing = create(&repo.repo(), &trees, "Empty", &start).unwrap();
+        let from_files = repo.thread("Files");
+        for tree in [&from_nothing, &from_files] {
+            fs::write(tree.path.join("new"), "staged").unwrap();
+            git(&tree.path, ["add", "new"]).unwrap();
+            fs::remove_file(tree.path.join("new")).unwrap();
+            remove_and_save(&repo.repo(), tree).unwrap();
+            restore(&repo.repo(), tree).unwrap();
+            assert_eq!(status(tree), "AD new");
+            assert_eq!(git(&tree.path, ["show", ":new"]).unwrap(), "staged");
+        }
+        git(&from_files.path, ["rm", "-r", "--quiet", "--force", "."]).unwrap();
+        let before = status(&from_files);
+        remove_and_save(&repo.repo(), &from_files).unwrap();
+        restore(&repo.repo(), &from_files).unwrap();
+        assert_eq!(status(&from_files), before);
+    }
+
+    #[test]
+    fn a_snapshot_leaves_whats_staged_as_it_is_until_the_worktree_is_gone() {
+        let repo = Repo::new();
+        let tree = repo.thread("Twice");
+        let status = || git(&tree.path, ["status", "--porcelain=v2"]).unwrap();
+        fs::write(tree.path.join(".gitignore"), "ignored").unwrap();
+        fs::write(tree.path.join("new"), "staged").unwrap();
+        fs::write(tree.path.join("ignored"), "promised").unwrap();
+        git(&tree.path, ["add", "new", ".gitignore"]).unwrap();
+        git(&tree.path, ["add", "-N", "-f", "ignored"]).unwrap();
+        fs::write(tree.path.join("new"), "later!").unwrap();
+        let before = status();
+        for _ in 0..2 {
+            save(&repo.repo(), &tree).unwrap();
+            assert_eq!(status(), before);
+            for (which, holds) in [
+                ("^2:new", "staged"),
+                (":new", "later!"),
+                (":ignored", "promised"),
+            ] {
+                let saved = uncommitted(&tree) + which;
+                assert_eq!(git(&repo.repo(), ["show", &saved]).unwrap(), holds);
+            }
+        }
+
+        let only = ["sparse-checkout", "set", "--no-cone", "/new"];
+        git(&tree.path, only).unwrap();
+        fs::write(tree.path.join("outside"), "x").unwrap();
+        let before = status();
+        assert!(remove_and_save(&repo.repo(), &tree).is_err());
+        assert_eq!(status(), before);
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub fn have_work(tree: &Worktree) -> Result<bool> {
     Ok(any(&all, has_history)? || has_files(&tree.path, &index, &modules, &came)?)
 }
 
-fn folder_of(top: &Path) -> Result<PathBuf> {
+pub fn folder_of(top: &Path) -> Result<PathBuf> {
     let said = git_bytes(top, ["rev-parse", "--show-cdup", "--absolute-git-dir"])?;
     let Some(path) = said.strip_prefix(b"\n") else {
         let why = format!("{} isn't a repository of its own", top.display());
@@ -92,9 +92,12 @@ fn hides_a_change(folder: &Path, index: &[Entry]) -> Result<bool> {
     })
 }
 
+pub fn holds_changes(repository: &Path) -> Result<bool> {
+    any(&HOLDS_CHANGES, |name| Ok(exists(&repository.join(name))?))
+}
+
 fn has_own_history(repository: &Path, came: &[String]) -> Result<bool> {
-    let holds_changes = |name: &&str| Ok(exists(&repository.join(name))?);
-    if !is_empty(&repository.join("worktrees"))? || any(&HOLDS_CHANGES, holds_changes)? {
+    if !is_empty(&repository.join("worktrees"))? || holds_changes(repository)? {
         return Ok(true);
     }
     let ask = [
