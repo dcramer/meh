@@ -183,8 +183,7 @@ impl Gateway {
         });
         let icons = without_copies(shown.collect());
         if icons != core.index.icons {
-            core.index.icons.clone_from(&icons);
-            self.tell(News::Icons { icons });
+            core.index.show(News::Icons { icons });
         }
     }
 

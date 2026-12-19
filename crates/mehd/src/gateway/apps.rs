@@ -68,8 +68,7 @@ impl Gateway {
         if let Err(error) = core.store.put_app(app, &info) {
             meh_telemetry::report!(error, "couldn't save when an app was seen");
         }
-        core.index.apps.insert(app, info.clone());
-        self.tell(News::App { app, info });
+        core.index.show(News::App { app, info });
     }
 }
 

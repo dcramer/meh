@@ -137,10 +137,10 @@ impl Gateway {
         let were_suspended = suspended(core.shared.state());
         let had_agents = core.agents_of(&gone.profiles);
         core.shared = next;
-        core.index.state = core.shared.state().clone();
+        core.index.index_mut().state = core.shared.state().clone();
         core.note_leftover(had_agents);
         for profile in &gone.profiles {
-            core.index.quotas.remove(profile);
+            core.index.index_mut().quotas.remove(profile);
         }
         for device in gone.devices {
             self.cut_off(core, device);
@@ -149,7 +149,7 @@ impl Gateway {
             self.unlist(core, thread);
         }
         self.follow_suspensions(core, &were_suspended);
-        core.index.newest = core.shared.newest();
+        core.index.index_mut().newest = core.shared.newest();
         let (state, newest) = (Box::new(core.index.state.clone()), core.index.newest);
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             let _ = core.send(
@@ -163,7 +163,7 @@ impl Gateway {
         for worker in core.leftover.keys().copied().collect::<Vec<_>>() {
             self.remove_leftover(core, worker);
         }
-        self.tell(News::State { state, newest });
+        core.index.show(News::State { state, newest });
         self.0.builds_changed.notify_one();
         self.settle_skills(core);
         self.0.skills_wanted.notify_one();
@@ -174,10 +174,10 @@ impl Gateway {
     }
 
     fn cut_off(&self, core: &mut Core, device: DeviceId) {
-        let gone = core.index.workers.remove(&device);
+        let gone = core.index.index_mut().workers.remove(&device);
         self.shut_out(core, device);
         self.forget_receipt(core, device);
-        core.index.loads.remove(&device);
+        core.index.index_mut().loads.remove(&device);
         if let Some(machine) = gone.and_then(|gone| gone.machine) {
             let took_its_place = core.index.workers.iter();
             let took_its_place = took_its_place
@@ -188,7 +188,7 @@ impl Gateway {
                 self.end_link(core, id);
             }
         }
-        core.index.apps.remove(&device);
+        core.index.index_mut().apps.remove(&device);
         core.forget_handed(device);
         core.forget_leftover(device);
         self.0.builds_changed.notify_one();

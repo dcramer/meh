@@ -2,7 +2,7 @@ use super::{Core, Gateway, GatewayError, Result, following::Wake};
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
-    api::{Lent, News, Order, Report, ThreadNews, What, order},
+    api::{Lent, News, Order, Report, ThreadNews, What, WorkerInfo, order},
     release::Version,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -129,14 +129,17 @@ impl Gateway {
         if core.links.0.remove(&worker).is_none() {
             return;
         }
-        core.index.loads.remove(&worker);
-        if let Some(info) = core.index.workers.get_mut(&worker) {
-            (info.online, info.gone_ms) = (false, Some(now_ms()));
-            let info = info.clone();
+        core.index.index_mut().loads.remove(&worker);
+        if let Some(info) = core.index.workers.get(&worker) {
+            let info = WorkerInfo {
+                online: false,
+                gone_ms: Some(now_ms()),
+                ..info.clone()
+            };
             if let Err(error) = core.store.put_worker(worker, &info) {
                 meh_telemetry::report!(error, "couldn't save when a device left");
             }
-            self.tell(News::Worker {
+            core.index.show(News::Worker {
                 worker,
                 info: Box::new(info),
             });

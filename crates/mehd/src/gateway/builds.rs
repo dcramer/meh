@@ -655,8 +655,7 @@ impl Gateway {
     fn show_handouts(&self, core: &mut Core) {
         let handouts = core.fleet(self.0.own, self.updates()).handouts();
         if core.index.handouts.as_ref() != Some(&handouts) {
-            core.index.handouts = Some(handouts.clone());
-            self.tell(News::Handouts { handouts });
+            core.index.show(News::Handouts { handouts });
         }
     }
 }

@@ -127,14 +127,15 @@ impl Gateway {
     }
 
     fn show_newest_agents(&self, core: &mut Core, newest_agents: NewestAgents) {
-        let before = std::mem::replace(&mut core.index.newest_agents, newest_agents.clone());
+        let before = core.index.newest_agents.clone();
+        if before != newest_agents {
+            let newest_agents = newest_agents.clone();
+            core.index.show(News::NewestAgents { newest_agents });
+        }
         if versions(&before) != versions(&newest_agents) {
             for worker in core.links.keys().copied().collect::<Vec<_>>() {
                 core.tell_newest_agents(worker);
             }
-        }
-        if before != newest_agents {
-            self.tell(News::NewestAgents { newest_agents });
         }
     }
 
@@ -266,7 +267,12 @@ mod tests {
                 ..WorkerInfo::default()
             };
             let id = DeviceId::made_at(id);
-            self.gateway.core().index.workers.insert(id, info);
+            self.gateway
+                .core()
+                .index
+                .index_mut()
+                .workers
+                .insert(id, info);
             self.gateway.link(id).1
         }
     }

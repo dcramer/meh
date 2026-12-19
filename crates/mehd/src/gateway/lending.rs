@@ -158,7 +158,7 @@ mod tests {
             group: None,
         };
         let connectors = |gateway: &Gateway, change: &dyn Fn(&mut Connectors)| {
-            change(&mut gateway.core().index.state.connectors);
+            change(&mut gateway.core().index.index_mut().state.connectors);
             gateway.settle(&mut gateway.core()).unwrap();
         };
         connectors(gateway, &|all| drop(all.insert(id, connector.clone())));
@@ -200,7 +200,8 @@ mod tests {
                 args,
                 secrets,
             };
-            let project = &mut gateway.core().index.state.projects;
+            let mut core = gateway.core();
+            let project = &mut core.index.index_mut().state.projects;
             let servers = &mut project.get_mut(&id).unwrap().servers;
             servers.insert(name.to_owned(), server);
         };

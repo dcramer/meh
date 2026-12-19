@@ -82,8 +82,7 @@ impl Gateway {
                 self.said_what_it_has(core, worker);
             }
             Report::Load { load } => {
-                core.index.loads.insert(worker, load.clone());
-                self.tell(News::Load { worker, load });
+                core.index.show(News::Load { worker, load });
             }
             Report::Answer { order, result } => {
                 let link = core.links.get_mut(worker);
@@ -144,7 +143,7 @@ impl Gateway {
         (info.online, info.gone_ms) = (true, None);
         core.store.put_worker(worker, &info)?;
         core.follow_its_sign_ins(worker, &info);
-        core.index.workers.insert(worker, info.clone());
+        core.index.index_mut().workers.insert(worker, info.clone());
         self.show_whats_held(core, worker)?;
         self.0.restarted.send_replace(());
         core.heard_of_builds(worker, &info);
@@ -165,7 +164,7 @@ impl Gateway {
             .filter(|(id, _)| unknown(id) && core.may_say_the_remote_of(worker, *id))
             .filter(|(_, remote)| !self.is_only_for_others(core, worker, remote))
             .collect();
-        self.tell(News::Worker {
+        core.index.show(News::Worker {
             worker,
             info: Box::new(info),
         });
@@ -184,9 +183,9 @@ impl Gateway {
         core.store.put_thread(thread, &listed)?;
         let archived = |listed: &Listed| listed.summary.archived.is_some();
         let is = archived(&listed);
-        let before = core.index.threads.insert(thread, listed.clone());
+        let before = core.index.threads.get(&thread).cloned();
         let was = before.as_ref().is_some_and(archived);
-        self.tell(News::Thread {
+        core.index.show(News::Thread {
             thread,
             listed: Box::new(listed),
         });
@@ -218,12 +217,12 @@ impl Gateway {
     }
 
     pub(super) fn unlist(&self, core: &mut Core, thread: ThreadId) {
-        core.index.threads.remove(&thread);
+        core.index.index_mut().threads.remove(&thread);
         self.forget_notifications(core, thread);
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
         }
-        self.tell(News::ThreadGone { thread });
+        core.index.show(News::ThreadGone { thread });
     }
 
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
@@ -231,7 +230,7 @@ impl Gateway {
             "couldn't keep a usage reading",
             self.0.usage.read(profile, &readings),
         );
-        let held = core.index.quotas.entry(profile).or_default();
+        let mut held = core.index.quotas.get(&profile).cloned().unwrap_or_default();
         for new in readings {
             match held
                 .iter_mut()
@@ -242,10 +241,10 @@ impl Gateway {
                 None => held.push(new),
             }
         }
-        let readings = held.clone();
+        let readings = held;
         if let Err(error) = core.store.put_quota(profile, &readings) {
             meh_telemetry::report!(error, "couldn't save a quota");
         }
-        self.tell(News::Quota { profile, readings });
+        core.index.show(News::Quota { profile, readings });
     }
 }

@@ -321,13 +321,8 @@ impl Gateway {
         let row = core.rows.unread.get(&thread);
         let is = row.filter(|row| row.is.came_ms <= now_ms);
         let is = is.map(|row| row.is.clone());
-        let shown = &mut core.index.notifications.unread;
-        let was = match &is {
-            Some(is) => shown.insert(thread, is.clone()),
-            None => shown.remove(&thread),
-        };
-        if was != is {
-            self.tell(News::Notified {
+        if core.index.notifications.unread.get(&thread) != is.as_ref() {
+            core.index.show(News::Notified {
                 thread,
                 notification: is.map(Box::new),
             });
@@ -395,8 +390,7 @@ impl Gateway {
                 }
                 (listed.summary.unread, listed.summary.unread_because) = (None, None);
                 core.store.put_thread(thread, &listed)?;
-                core.index.threads.insert(thread, listed.clone());
-                self.tell(News::Thread {
+                core.index.show(News::Thread {
                     thread,
                     listed: Box::new(listed),
                 });
@@ -448,8 +442,7 @@ impl Gateway {
                 let at_ms = now_ms();
                 let mut core = self.changing()?;
                 core.store.keep(KIND, &SEEN, Some(&at_ms))?;
-                core.index.notifications.seen_ms = at_ms;
-                self.tell(News::NotificationsSeen { at_ms });
+                core.index.show(News::NotificationsSeen { at_ms });
                 Ok(())
             }
             ForNotifications::Read { ids } => {
@@ -492,8 +485,7 @@ impl Gateway {
     fn clear(&self, core: &mut Core) -> Result<()> {
         let at_ms = now_ms().max(core.index.notifications.cleared_ms + 1);
         core.store.keep(KIND, &CLEARED, Some(&at_ms))?;
-        core.index.notifications.cleared_ms = at_ms;
-        self.tell(News::NotificationsCleared { at_ms });
+        core.index.show(News::NotificationsCleared { at_ms });
         Ok(())
     }
 
@@ -541,7 +533,7 @@ impl Gateway {
                     Happened::Failed { text } => (Why::Failed, text),
                     _ => continue,
                 };
-                self.alert(app, why, text, vec![is.thread]);
+                self.alert(core, app, why, text, vec![is.thread]);
             }
             self.rang(core, is.thread);
         }
@@ -551,7 +543,7 @@ impl Gateway {
         let has_gathered = gathered.is_some_and(|since| now_ms.saturating_sub(since) >= GATHER_MS);
         if let Some(app) = app.filter(|_| has_gathered) {
             let text = finished_words(core, &finished);
-            self.alert(app, Why::Finished, text, finished.clone());
+            self.alert(core, app, Why::Finished, text, finished.clone());
             for thread in finished {
                 self.rang(core, thread);
             }
@@ -568,7 +560,7 @@ impl Gateway {
         }
     }
 
-    fn alert(&self, app: DeviceId, why: Why, text: String, threads: Vec<ThreadId>) {
+    fn alert(&self, core: &Core, app: DeviceId, why: Why, text: String, threads: Vec<ThreadId>) {
         let Some(&thread) = threads.first() else {
             return;
         };
@@ -583,7 +575,7 @@ impl Gateway {
             text,
             threads,
         };
-        let _ = self.0.news.send((Some(app), alert));
+        core.index.tell(app, alert);
     }
 
     pub async fn watch_notifications(self) {

@@ -54,7 +54,8 @@ mod tests {
             group: None,
         };
         let put = |sign_in| {
-            let connectors = &mut gateway.core().index.state.connectors;
+            let mut core = gateway.core();
+            let connectors = &mut core.index.index_mut().state.connectors;
             connectors.insert(id, connector(sign_in));
         };
         put(true);

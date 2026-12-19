@@ -83,11 +83,7 @@ impl Gateway {
             card.trouble.clone_from(&held.known.trouble);
             card
         });
-        match &card {
-            Some(card) => drop(core.index.prs.insert(id.clone(), card.clone())),
-            None => drop(core.index.prs.remove(id)),
-        }
-        self.tell(News::Pr {
+        core.index.show(News::Pr {
             pr: id.clone(),
             card: card.map(Box::new),
         });
@@ -266,8 +262,7 @@ impl Gateway {
 
     fn show_github(&self, core: &mut Core, account: Account) {
         if core.index.github != account {
-            core.index.github = account.clone();
-            self.tell(News::GitHub { github: account });
+            core.index.show(News::GitHub { github: account });
         }
     }
 

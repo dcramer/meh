@@ -3,6 +3,7 @@ mod adding;
 mod agents;
 mod ages;
 mod apps;
+mod base;
 #[cfg(test)]
 mod bench;
 mod builds;
@@ -57,6 +58,7 @@ use crate::{
     worker::Worker,
 };
 use ages::Ages;
+use base::{Board, board::Heard};
 use builds::Builds;
 use challenges::{Challenges, Used};
 use following::Watched;
@@ -64,7 +66,7 @@ use kept::{Held, Kept};
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ConnectorKey, Index, Moved, News, TerminalChunk},
+    api::{ConnectorKey, Index, Moved, TerminalChunk},
     keys::DeviceKey,
     pairing::{Attempt, DeviceKind, Introduction, PairError},
     release::Version,
@@ -183,13 +185,12 @@ struct Inner {
     icons: icons::Icons,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
-    news: broadcast::Sender<(Option<DeviceId>, News)>,
 }
 
 struct Core {
     shared: Shared,
     store: Store,
-    index: Index,
+    index: Board,
     offer: Option<LetIn>,
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
@@ -374,7 +375,7 @@ impl Gateway {
         let core = Core {
             shared,
             store,
-            index,
+            index: Board::new(index),
             offer: None,
             clicks: clicks::Clicks::default(),
             attempts: HashMap::new(),
@@ -413,7 +414,6 @@ impl Gateway {
             leftover,
             next: 0,
         };
-        let (news, _) = broadcast::channel(1024);
         let challenges = Challenges::new()?;
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
@@ -459,7 +459,6 @@ impl Gateway {
             github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
-            news,
         });
         let gateway = Self(inner);
         gateway.settle_skills(&mut gateway.core());
@@ -508,17 +507,12 @@ impl Gateway {
         self.0.worker.get()
     }
 
-    fn tell(&self, news: News) {
-        let _ = self.0.news.send((None, news));
-    }
-
     pub fn index(&self) -> Index {
         self.core().index.clone()
     }
 
-    fn news(&self) -> (Index, broadcast::Receiver<(Option<DeviceId>, News)>) {
-        let core = self.core();
-        (core.index.clone(), self.0.news.subscribe())
+    fn news(&self) -> (Index, broadcast::Receiver<Heard>) {
+        self.core().index.follow()
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {

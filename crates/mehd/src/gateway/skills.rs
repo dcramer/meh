@@ -393,7 +393,12 @@ impl Gateway {
         let mut shown_now = BTreeMap::new();
         for (repository, picked, newest) in known {
             let Some(newest) = newest else {
-                let still = core.index.skills.remove(&repository).unwrap_or_default();
+                let still = core
+                    .index
+                    .index_mut()
+                    .skills
+                    .remove(&repository)
+                    .unwrap_or_default();
                 shown_now.insert(repository, still);
                 continue;
             };
@@ -441,8 +446,7 @@ impl Gateway {
 
     fn show_skills(&self, core: &mut Core, skills: BTreeMap<String, KnownSkills>) {
         if core.index.skills != skills {
-            core.index.skills.clone_from(&skills);
-            self.tell(News::Skills { skills });
+            core.index.show(News::Skills { skills });
         }
     }
 
@@ -538,10 +542,9 @@ impl Gateway {
         if let Some(trouble) = trouble {
             self.couldnt_read(&mut core, repository, &trouble);
         }
-        if let Some(shown) = core.index.skills.get_mut(repository) {
-            shown.checked_ms = asked_ms;
+        if core.index.skills.contains_key(repository) {
             let checked_ms = [(repository.to_owned(), asked_ms)].into();
-            self.tell(News::SkillsChecked { checked_ms });
+            core.index.show(News::SkillsChecked { checked_ms });
         }
     }
 
@@ -730,7 +733,13 @@ mod tests {
         let gateway = &bench.gateway;
         for at in 0..MOST_AT_ONCE + 2 {
             let (repository, its) = (format!("acme/{at}"), shared::Skills::default());
-            gateway.core().index.state.skills.insert(repository, its);
+            gateway
+                .core()
+                .index
+                .index_mut()
+                .state
+                .skills
+                .insert(repository, its);
         }
         let due = |being_looked_at: &BTreeSet<String>| -> BTreeSet<String> {
             let due = gateway.skills_due(being_looked_at).unwrap();
@@ -814,7 +823,13 @@ mod tests {
         let (gateway, _folder) = gateway();
         let its = "acme/skills";
         let picked = shared::Skills::default();
-        gateway.core().index.state.skills.insert(its.into(), picked);
+        gateway
+            .core()
+            .index
+            .index_mut()
+            .state
+            .skills
+            .insert(its.into(), picked);
         let mut looks = [(its.to_owned(), Look::default())];
         looks[0].1.next_ms = now_ms();
         gateway.core().skills.looks.extend(looks);

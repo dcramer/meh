@@ -168,7 +168,7 @@ impl Gateway {
         let (sign_ins, keys) = (core.signed_in(), core.connector_keys());
         let signed_out: BTreeSet<_> = core.signed_out.keys().copied().collect();
         let may_still_be_let_in = core.may_still_be_let_in();
-        let index = &mut core.index;
+        let index = &core.index;
         let new = (&sign_ins, &keys, &signed_out, &may_still_be_let_in);
         let old = (
             &index.sign_ins,
@@ -183,8 +183,7 @@ impl Gateway {
                 signed_out,
                 may_still_be_let_in,
             };
-            index.apply(news.clone());
-            self.tell(news);
+            core.index.show(news);
         }
     }
 

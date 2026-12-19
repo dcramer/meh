@@ -1,6 +1,6 @@
 use super::{Core, Gateway, Result};
 use crate::update::trial::REACHES_WITHIN;
-use meh_link::api::{Listed, News, What};
+use meh_link::api::{Listed, News, What, WorkerInfo};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::HeldBy,
@@ -74,16 +74,18 @@ impl Gateway {
             gone.is_some_and(|gone| now_ms.saturating_sub(gone) > longest)
         });
         for worker in stayed_away.map(|(id, _)| *id).collect::<Vec<_>>() {
-            let Some(info) = core.index.workers.get_mut(&worker) else {
+            let Some(info) = core.index.workers.get(&worker) else {
                 continue;
             };
-            info.is_restarting = false;
-            let info = Box::new(info.clone());
+            let info = Box::new(WorkerInfo {
+                is_restarting: false,
+                ..info.clone()
+            });
             tracing::warn!(%worker, "a device didn't come back from its update");
             if let Err(error) = core.store.put_worker(worker, &info) {
                 meh_telemetry::report!(error, "couldn't save that a device didn't come back");
             }
-            self.tell(News::Worker { worker, info });
+            core.index.show(News::Worker { worker, info });
         }
         self.0.restarted.send_replace(());
     }

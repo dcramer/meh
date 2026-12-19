@@ -225,7 +225,7 @@ impl Gateway {
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             let _ = core.send(worker, None, order::Moved { to: to.clone() });
         }
-        self.tell(News::Moved { to });
+        core.index.show(News::Moved { to });
     }
 
     pub(super) fn admits(&self, device: DeviceId, link: bool) -> Result<()> {
