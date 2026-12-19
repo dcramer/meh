@@ -12,7 +12,7 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
   something takes a click.
 - **What agents can do comes from MCP servers.** You add your own under Connectors, and meh's MCP proxy gives them to
   every agent. An extension [can bring one](#tools-for-agents), such as [a browser](#live-screens) that you can watch,
-  and it's there for as long as the extension is on. **Next:** a phone's simulator.
+  and it's there for as long as the extension is on. **Next:** [an iPhone's simulator](#the-ios-simulator).
 - **It's a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
   `tools.meh/`.
 - **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in the desktop app. No build step, and a save
@@ -468,7 +468,7 @@ and knows nothing of Chrome or phones. Otherwise each new one would be a change 
 | | Pictures and input | Tools for the agent |
 | --- | --- | --- |
 | **Browser** | Any Chromium, over its DevTools protocol. [Tested](#what-was-measured) | `@playwright/mcp` or `chrome-devtools-mcp` |
-| **iOS simulator** | [serve-sim](https://github.com/EvanBacon/serve-sim), which Orca uses too. Only read about | [mobile-mcp](https://github.com/mobile-next/mobile-mcp) |
+| **iOS simulator** | [idb](https://github.com/meta/idb), from Meta. [Tried on a Mac](#the-ios-simulator) | Its own, over the same idb |
 | **Android emulator** | [Its own gRPC service](https://android.googlesource.com/platform/tools/base/+/studio-master-dev/emulator/proto/emulator_controller.proto): `streamScreenshot`, `sendTouch` and `sendKey`. Only read about | mobile-mcp |
 
 | Part | Whose |
@@ -483,8 +483,8 @@ and knows nothing of Chrome or phones. Otherwise each new one would be a change 
 | **A server with tools,** for as long as it's on | [Built](#tools-for-agents) |
 | **A screen:** mehd gives the server an address, in the variable `MEH_SCREEN`. It sends pictures there and gets clicks and keys | Built. [The spec](../web/site/src/content/docs/docs/extension-spec.mdx#a-live-screen) says how the two talk. Fingers aren't in it yet, only a mouse |
 | **Files of their own,** for the bridge | Built: those named in the command, 64 KB in all. The browser's bridge is 10 KB. A larger one can be a package on npm |
-| **A say in where the thread runs.** An iOS simulator needs a Mac with Xcode | Devices have a `mac` tag, but an extension can't ask for one |
-| **A limit on how many run at once.** A simulator takes gigabytes | Nothing |
+| **A say in where the thread runs.** An iOS simulator needs a Mac with Xcode | Devices have a `mac` tag, but an extension can't ask for one. [How it would](#what-meh-needs-for-it) |
+| **A limit on how many run at once.** A simulator takes gigabytes | Nothing, and meh needs nothing: [the server counts](#whose-simulator) what's running on its device |
 | **To be stopped with the thread,** also when mehd was restarted meanwhile | Built. mehd finds a thread's programs by a variable it gave them |
 
 #### Where it runs
@@ -543,11 +543,147 @@ people mix them up, one has to go.
 - **Keep others on that computer out.** Playwright reaches Chrome over a port on `127.0.0.1`, which any user of the
   device can open. A pipe would close that, but Playwright's server can't take one.
 
+#### The iOS simulator
+
+**It fits, and meh hardly changes.** It's one more package like the browser: a server with tools, and a screen for each
+phone that's open. An agent builds the app as the project always does, opens it on a phone, taps through it and looks.
+You watch in a panel named after the phone, and tap and type there too. Not built yet.
+
+##### What drives it
+
+Xcode has no way to tap or type from a program. These do:
+
+| | Without a window | With Xcode 27 | |
+| --- | --- | --- | --- |
+| **[idb](https://github.com/meta/idb)** 1.8.0, from Meta | Yes, tried | Yes, tried | MIT. One program of 31.6 MB, no Python needed. It answers over a Unix socket, so nobody else on the network gets in |
+| **[serve-sim](https://github.com/EvanBacon/serve-sim)** 0.1.50 | It says pictures and taps work | It says typing needs Device Hub in front, with that phone's window | Apache-2.0. What Orca uses, with 64 KB of changes to it |
+| **[SimDeck](https://github.com/NativeScript/SimDeck)** | Not tried | It says so | 174 MB, and its own server with a page |
+| **[Argent](https://github.com/software-mansion/argent)** | Not tried | Not tried | The part that matters is closed, and it reports usage unless you turn that off |
+
+**idb it is.** It's the only one we ran, and it did all of this with no window. meh's own bridge talks to it, so nothing
+else is installed: no Homebrew, no Python, nothing from npm.
+
+On a Mac with an M5, 32 GB, macOS 27.3 and Xcode 27.3, on an iPhone 17 Pro with iOS 27.3. Other work kept that Mac very
+busy, so these are probably on the slow side:
+
+| | |
+| --- | --- |
+| **Tap** | 0.14 s, and a picture that shows it 0.33 s after the tap |
+| **Type 13 characters** | 0.5 s. Accents and € work. An emoji doesn't, so pasting goes through the phone's clipboard |
+| **Swipe, home, backspace** | Work |
+| **Read what's on the screen,** with labels and places | 0.1 s, and 4 s the first time |
+| **Two fingers** | Not tried. idb can pinch in one go, but not follow two fingers |
+| **What it sends home** | Nothing in its public source |
+
+##### Whose simulator
+
+**One of its own for each thread, never yours.** Agents don't share a phone: they'd tap in each other's app. Claude's app
+does share, and skips the busy ones.
+
+**It's among Xcode's usual simulators,** with a name such as "iPhone 17 Pro (meh, fix login)". A separate set would keep
+Xcode's list clean, and deleting it would be deleting a folder. But then `xcodebuild` doesn't see it. That was tried. Expo,
+React Native and Flutter look for a running simulator in the usual place, and so do agents with `xcrun simctl`.
+
+| It costs | |
+| --- | --- |
+| **To start** | 44 s the first time, 36 of them for iOS to set itself up |
+| **Memory** | 2.4 GB after 2 minutes, 4 GB after 15 with Settings and Safari opened |
+| **CPU** | More than two cores for the first minutes, then 1% of one |
+| **Disk** | 0.6 GB after the first start, 2.7 GB after 15 minutes |
+
+So it has to be careful with them:
+
+- **None until an agent opens one.** Reading the list of tools starts nothing.
+- **One for each 8 GB of memory,** and 10 GB of disk free. It counts all that are running, also yours and Xcode's. Past
+  that the tool says which are running and refuses, and never shuts one down that isn't its own. Claude's app counts
+  that way too.
+- **Off after 10 idle minutes** that nobody watches, like the browser. The app and what's in it stay for the next start.
+- **It goes with the thread.** idb can tie a phone to itself, so that it shuts down when idb ends, however that happens.
+  Archiving the thread or turning the extension off also deletes it. When that was missed, the next server that starts on
+  that Mac does it: each keeps the names of its phones in `PLUGIN_DATA`, and a phone of ours that nobody has is left over.
+
+**A faster start is a copy.** Set one up once, and copy it for each thread. The copy took 13 s and only about 1 MB, since
+APFS shares the rest. How long that one takes to start wasn't measured, so it's for later.
+
+##### Tools
+
+Eight, all over the same idb that the panel uses, so an agent's tap and yours go the same way:
+
+| | |
+| --- | --- |
+| `open` | Starts a phone, by its model or the newest iPhone. Says its ID, for `xcodebuild` and `simctl` |
+| `run` | Installs an `.app` and starts it, or opens an address or a link in one |
+| `look` | What's on the screen, with labels and places, once it has settled. A picture if asked |
+| `tap` | By label, or by place |
+| `type` | Text, or a key such as Return |
+| `swipe` | From one place to another |
+| `press` | Home, lock, or turn it |
+| `close` | Shuts it down |
+
+**They don't build, and don't read logs.** The project knows how it's built, and `simctl` does the rest. An agent has both
+already. mobile-mcp has 36 tools and Xcode's helpers have more, and an agent reads every one in each thread.
+
+##### Pictures
+
+| At 604 by 1312 pixels, half its size | A second | Each | Together |
+| --- | --- | --- | --- |
+| **JPEGs,** 30 asked for | 30 | 66 KB | 2 MB a second |
+| **H.264,** 60 asked for | 60 | 5 KB | 0.3 MB a second |
+
+**JPEGs first,** since that's what the panel takes. Only while somebody watches, and only when something moved: idb repeats a
+still picture 7 times a second, and the bridge drops those. It took 9% of a core. H.264 is six times less to send and twice
+as smooth, but the app would have to decode it, and nobody has looked at those pictures yet. That's for when somebody
+watches over a slow connection and it isn't enough.
+
+##### In the panel
+
+The size that clicks are counted in is the phone's own, 402 by 874 points, so the picture can be sharper. What meh sends
+is a mouse and keys, and the bridge makes fingers of it:
+
+| You | The phone gets |
+| --- | --- |
+| **Click, or drag** | One finger, live |
+| **Scroll** | A finger that drags |
+| **Hold Alt and drag** | A pinch, once you let go |
+| **Type** | A hardware keyboard |
+| **Paste** | Its clipboard, and then paste |
+| **⌘⇧H, or drag up from the bottom edge** | Home. The keys are those of Apple's Simulator |
+
+Copying out of an app is for later, as is a row of buttons for home and lock.
+
+##### What meh needs for it
+
+None of it knows what a phone is:
+
+| | Also for |
+| --- | --- |
+| **`"needs": "mac"`** in `plugin.json`. Agents on other devices don't get the tools. `device_list` says which device has them, so an agent on Linux can start a subthread on the Mac, which brings its commits back | Anything that uses a Mac's own programs |
+| **A folder that all threads share,** deleted with the extension. idb goes there, downloaded once from its release and checked against a hash in the server | A Chromium, where there's no browser |
+| **A few words until the first picture,** such as "Starting". The panel is empty for those 44 seconds now | The browser |
+| **More time to end.** mehd kills a server after 5 seconds. A phone takes 3 to shut down, and then has to be deleted | |
+
+Xcode has to be there already, with an iOS to simulate. If either is missing, `open` says which, and the agent tells you.
+meh doesn't install them: they take many gigabytes and your Apple account.
+
+**It's as dangerous as the browser.** The server runs as you. What's on the screen may be from a stranger, and an agent
+reads it. The phone starts empty, with no account in it, and you sign in in the panel if an app needs it.
+
+##### Before building it
+
+In this order, since each could change the design:
+
+1. **Does the phone shut down when idb is killed?** Its source says so. If not, mehd has to clean up after it.
+2. **Does idb still run when mehd starts it,** in the background? It was started from a shell, and it's only signed ad hoc.
+3. **A drag, live,** and a pinch.
+4. **The second start,** a copy's first, and two at once, on a quiet Mac.
+5. **An app of our own:** `ios/` built by an agent, opened and tapped through in the panel.
+
+Then Android. Its emulator has the pictures and fingers built in, and runs on Linux, a Mac and Windows, so it needs less
+of this. Only read about.
+
 #### Not known yet
 
-- **Typing on iOS.** serve-sim says that with Xcode 27 the simulator's window has to be visible and in front.
-- **Moving pictures.** Pictures one by one were enough for a page. A phone that scrolls at 60 a second may need video.
-- **One simulator for each thread, or one that they share.**
+- **Moving pictures.** Pictures one by one were enough for a page. For a phone, [idb sends 30 a second](#pictures).
 
 ### What WebAssembly doesn't hold back
 
@@ -707,7 +843,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | **3. Scopes** | Done: the gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, hidden text is taken out of what's sent, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
 | **4. Other services** | Next: a sign-in to Sentry's and Linear's [own APIs](#other-services), each with a panel | Nobody has checked yet what registering meh with them takes |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
-| **6. Live screens** | Done: [servers](#tools-for-agents), [the tab](#live-screens) and the browser, tried by real agents on Linux and a Mac. Next: the iOS simulator and Android | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running. The iOS simulator then needs no change to meh |
+| **6. Live screens** | Done: [servers](#tools-for-agents), [the tab](#live-screens) and the browser, tried by real agents on Linux and a Mac. Next: [the iOS simulator](#the-ios-simulator), and then Android | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running. The iOS simulator then needs [nothing in meh that knows what a phone is](#what-meh-needs-for-it) |
 | **7. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **8. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 
@@ -715,7 +851,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 
 - **The browser elsewhere.** Real agents used it on Linux and on a Mac. Nobody has watched it over a slow connection or
   on a sharp screen yet.
-- **A simulator.** Neither was run.
+- **The rest of the iOS simulator:** [what nobody has tried](#before-building-it). Nothing of Android's was run.
 - **With a real agent.** Only the pretend one in `./dev look` has written an extension so far.
 - **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run compiled
   WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms compiled. All the
