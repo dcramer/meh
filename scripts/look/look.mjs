@@ -27,8 +27,10 @@ const USAGE = `./dev look start            build meh and open it as someone new 
                             Notion says no and Neon is down. GitHub takes a token like github_pat_1.
                             Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
                             and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
-  --found linear,github     what Claude Code already has: any of linear, sentry, github and tickets, or
-                            none. board and supabase are in calc's repository, and supabase only has that
+  --found linear,github     what Claude Code already has: any of linear, sentry, github, tickets and
+                            long, which has a very long name, or none. docs, repl and sse are in Codex,
+                            and sse is Linear at another address. several gives each project 7 of its own.
+                            board and supabase are in calc's repository, and supabase only has that
                             name. kept is a Linear with a key for calc only, and odd fills the
                             repository with misleading and very long ones instead. Without this
                             it's tickets and board
@@ -153,7 +155,10 @@ function furnish({ agents, look, wsl, ssh, signedIn, projects, found, connectors
   const isFound = found ?? ['tickets', 'board'];
   const ofCalc = isFound.includes('kept') ? { mcpServers: { linear: connectors.FOUND.linear } } : {};
   const workedIn = Object.fromEntries(['calc', ...projects].map((name) => [join(home, 'code', name), name === 'calc' ? ofCalc : {}]));
-  const servers = (all, more) => JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(all).filter(([name]) => isFound.includes(name))), ...more });
+  const only = (all) => Object.fromEntries(Object.entries(all).filter(([name]) => isFound.includes(name)));
+  const servers = (all, more) => JSON.stringify({ mcpServers: connectors.named(only(all)), ...more });
+  const ofCodex = Object.entries(only(connectors.IN_CODEX)).map(([name, it]) => `[mcp_servers.${name}]\n${it}\n`);
+  if (ofCodex.length) put(join(home, '.codex/config.toml'), ofCodex.join('\n'));
   put(join(home, '.claude.json'), servers(connectors.FOUND, { projects: workedIn }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
@@ -178,6 +183,9 @@ function furnish({ agents, look, wsl, ssh, signedIn, projects, found, connectors
     for (const name of ssh) put(join(base, 'ssh', name, '.gitconfig'), clonesHere);
   }
   for (const name of projects) fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
+  if (isFound.includes('several')) {
+    for (const name of ['calc', ...projects]) put(join(home, 'code', name, '.mcp.json'), JSON.stringify({ mcpServers: connectors.several(name) }));
+  }
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });
 }
 
@@ -250,7 +258,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
   };
   const middle = ({ at: [x, y, width, height] }) => [x + width / 2, y + height / 2].map(Math.round);
 
-  async function find(name) {
+  async function find(name, scrolls = () => false) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
     let last;
     let there;
@@ -260,7 +268,12 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
       if (now !== there) [there, since] = [now, Date.now()];
       return Date.now() - since > 5_000;
     };
-    for (const end = Date.now() + 20_000; Date.now() < end && !isStill(); await sleep(120)) {
+    for (let end = Date.now() + 20_000; Date.now() < end && !isStill(); await sleep(120)) {
+      if (scrolls()) {
+        await settle();
+        end = Date.now() + 20_000;
+        continue;
+      }
       const found = pick(spots().filter(isSeen), name);
       if (found.length > 1) {
         throw new Error(`${found.length} are called ${name}: ${found.map((spot) => spot.name).join(' | ')}. Say more of it, or ${name}#1`);
@@ -274,16 +287,15 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
 
   const missing = (name) => `nothing is called ${name}. There's: ${listed(spots())}`;
 
-  async function reach(name) {
-    for (let tries = 0; tries < 100; tries++) {
-      if (pick(spots().filter(isSeen), name).length) break;
-      const [hidden, another] = pick(spots().filter((spot) => !isSeen(spot)), name);
-      if (!hidden || another) break;
+  const reach = (name) => {
+    let left = 100;
+    return find(name, () => {
+      const hidden = furtherOn(spots(), name);
+      if (!hidden || !left--) return false;
       mouse('mousemove', ...middle({ at: hidden.beyond }), 'sleep', '0.05', 'click', hidden.at[1] < hidden.beyond[1] ? '4' : '5');
-      await settle();
-    }
-    return find(name);
-  }
+      return true;
+    });
+  };
 
   async function settle() {
     let last;
@@ -397,6 +409,14 @@ export function pick(spots, wanted) {
 
 const isSeen = (spot) => !spot.beyond;
 
+export function furtherOn(spots, name) {
+  const [hidden, another] = pick(spots.filter((spot) => !isSeen(spot)), name);
+  const isExact = hidden?.name.toLowerCase() === name.toLowerCase();
+  const seen = pick(spots.filter(isSeen), name);
+  const isBetter = isExact && seen[0]?.name.toLowerCase() !== name.toLowerCase();
+  return another || (seen.length && !isBetter) ? undefined : hidden;
+}
+
 function listed(spots, between = ' | ') {
   const where = ({ at, beyond }) => (beyond ? ` (further ${at[1] < beyond[1] ? 'up' : 'down'})` : '');
   return spots.filter((spot) => spot.name).map((spot) => spot.name + where(spot)).join(between);
@@ -491,7 +511,7 @@ async function start([app, mehd, ...options]) {
   if (!wanted.signedIn.every((name) => wanted.ssh.includes(name))) fail('--signed-in is some of the devices of --ssh');
   if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
   if (wanted.reach && !['itself', 'network', 'anywhere'].includes(wanted.reach)) fail('--reach is itself, network or anywhere');
-  const canBeFound = [...Object.keys({ ...connectors.FOUND, ...connectors.IN_REPOSITORY }), 'kept', 'odd'];
+  const canBeFound = [...Object.keys({ ...connectors.FOUND, ...connectors.IN_CODEX, ...connectors.IN_REPOSITORY }), 'kept', 'odd', 'several'];
   if (!(wanted.found ?? []).every((name) => canBeFound.includes(name))) fail(`--found is ${canBeFound.join(', ')}, with commas between them, or none`);
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 

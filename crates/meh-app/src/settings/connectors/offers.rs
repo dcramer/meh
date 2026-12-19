@@ -30,16 +30,32 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let columns = match self.has_room_for_two(window) {
+        let columns = self.columns(window);
+        let offers = self.render_cells(offers, columns, window, cx);
+        let beside = div().children(self.where_it_goes(cx));
+        section_of(title, beside, offers)
+    }
+
+    pub(super) fn columns(&self, window: &Window) -> usize {
+        match self.has_room_for_two(window) {
             true => 2,
             false => 1,
-        };
+        }
+    }
+
+    pub(super) fn render_cells(
+        &self,
+        offers: Vec<Offer>,
+        columns: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let room = self.room_in_a_cell(columns, window);
         let cells = offers
             .into_iter()
-            .map(|offer| self.render_offer(offer, window, cx));
-        let cells: Vec<_> = cells.collect();
-        let beside = div().children(self.where_it_goes(cx));
-        section_of(title, beside, grid(cells, columns))
+            .map(|offer| self.render_offer(offer, room, window, cx));
+        let cells = cells.collect();
+        grid(cells, columns)
     }
 
     pub(super) fn has_room_for_two(&self, window: &Window) -> bool {
@@ -69,16 +85,22 @@ impl Shell {
         Some(select.into_any_element())
     }
 
-    fn room_in_a_cell(&self, window: &Window) -> f32 {
+    fn room_in_a_cell(&self, columns: usize, window: &Window) -> f32 {
         let room = self.room_on_a_page(window);
-        let cell = match self.has_room_for_two(window) {
-            true => (room - BETWEEN_CELLS) / 2.,
-            false => room,
+        let cell = match columns {
+            2 => (room - BETWEEN_CELLS) / 2.,
+            _ => room,
         };
         cell - LEFT - RIGHT
     }
 
-    fn render_offer(&self, offer: Offer, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_offer(
+        &self,
+        offer: Offer,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let (name, key) = (offer.is.name.clone(), offer.is.id.clone());
         let (says, host) = (offer.says(), offer.is.leads_to.clone());
         let icon = match offer.is_githubs() {
@@ -96,7 +118,7 @@ impl Shell {
         let entry = Entry {
             icon,
             name: name.clone().into(),
-            from: offer.from.clone(),
+            from: self.says_where_from(&offer),
             leads_to: host,
             group: offer.is.group.clone(),
             mark: None,
@@ -113,7 +135,6 @@ impl Shell {
             }),
             ..entry
         };
-        let room = self.room_in_a_cell(window);
         if offer.has_a_page() {
             let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
             let chevron = under_the_icons(chevron(cx)).into_any_element();
@@ -132,7 +153,12 @@ impl Shell {
             true => "…",
             false => "",
         };
-        let does = format!("Add {}{asks_first}", name.trim_end_matches('…'));
+        let with_its_key = match offer.brings_its_key_from() {
+            Some(from) => format!(" with its key from {from}"),
+            None => String::new(),
+        };
+        let name = name.trim_end_matches('…');
+        let does = format!("Add {name}{with_its_key}{asks_first}");
         let add = ui::icon_button(id.clone(), "plus", does, &self.holes, cx)
             .relative()
             .aria_description(described)

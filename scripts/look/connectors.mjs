@@ -27,7 +27,25 @@ export const FOUND = {
   sentry: { type: 'http', url: 'https://mcp.sentry.dev/mcp' },
   github: { type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer github_pat_pretend' } },
   tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } },
+  long: { type: 'http', url: 'https://tools.internal.platform-engineering.customer-portal.eu-central-1.acme.example/mcp' },
 };
+
+export const IN_CODEX = {
+  docs: 'url = "https://docs.acme.example/mcp"',
+  repl: 'command = "node_repl"',
+  sse: 'url = "https://mcp.linear.app/sse"',
+};
+
+const NAMES = { long: 'customer-portal-frontend-staging-tools-and-reports' };
+export const named = (all) => Object.fromEntries(Object.entries(all).map(([name, it]) => [NAMES[name] ?? name, it]));
+
+export const several = (project) =>
+  Object.fromEntries(
+    ['board', 'wiki', 'metrics', 'deploys', 'flags', 'mail', 'search'].map((what, at) => [
+      `${project}-${what}`,
+      at % 2 ? { type: 'http', url: `https://${what}.${project}.example/mcp` } : { command: 'tickets', args: [what, project] },
+    ]),
+  );
 
 export const IN_REPOSITORY = {
   board: { command: 'tickets', args: ['board'] },

@@ -6,7 +6,7 @@ use crate::gateway::{
 use meh_link::{
     api::{
         FoundServer, Hidden, What, WorkerCommand, WorkerInfo,
-        connectors::{GetOffers, Offers, RemoveConnector},
+        connectors::{GetOffers, Offer, Offers, RemoveConnector},
     },
     shared::Project,
 };
@@ -127,6 +127,10 @@ fn typed(words: &str) -> AddConnector {
     }
 }
 
+fn found(offers: &[Offer]) -> &Offer {
+    offers.iter().find(|it| it.is_found()).unwrap()
+}
+
 fn offered(offer: &str) -> AddConnector {
     AddConnector {
         from: AddFrom::Offer {
@@ -154,10 +158,10 @@ fn why<T: std::fmt::Debug>(refused: Result<T>) -> String {
 #[tokio::test]
 async fn one_that_was_found_comes_with_its_key_in_one_save() {
     let mut office = Office::new();
-    let found = [board("board --safe")];
-    let Offers { offers, silent } = office.offers(&found).await;
+    let there = [board("board --safe")];
+    let Offers { offers, silent } = office.offers(&there).await;
     assert_eq!(silent, [office.bench.gateway.id()][..0], "atlas answered");
-    let offer = offers[0].clone();
+    let offer = found(&offers).clone();
     let asked = AddConnector {
         agreed: true,
         ..offered(&offer.id)
@@ -165,7 +169,7 @@ async fn one_that_was_found_comes_with_its_key_in_one_save() {
     let audited = office.bench.audited().len();
     for broken in 1.. {
         let adding = office.asks_to_add(asked.clone());
-        office.says_what_is_there(&found).await;
+        office.says_what_is_there(&there).await;
         let order = office.atlas.is_asked(gives).await;
         let before = office.bench.everything();
         let database = office.bench.refuse_write(broken);
@@ -207,7 +211,7 @@ async fn one_that_was_found_comes_with_its_key_in_one_save() {
 async fn nothing_is_added_that_nobody_was_shown() {
     let mut office = Office::new();
     let shown = [board("board --safe")];
-    let offer = office.offers(&shown).await.offers[0].id.clone();
+    let offer = found(&office.offers(&shown).await.offers).id.clone();
     let agreed = AddConnector {
         agreed: true,
         ..offered(&offer)
@@ -268,11 +272,11 @@ async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
         state.projects.insert(project, calc);
     });
     edited.unwrap();
-    let found = [FoundServer {
+    let there = [FoundServer {
         project: Some(project),
         ..board("board")
     }];
-    let offer = office.offers(&found).await.offers[0].clone();
+    let offer = found(&office.offers(&there).await.offers).clone();
     assert_eq!(offer.group.as_deref(), Some("Work"));
     let asked = AddConnector {
         agreed: true,
@@ -280,7 +284,7 @@ async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
         ..offered(&offer.id)
     };
     let adding = office.asks_to_add(asked.clone());
-    office.says_what_is_there(&found).await;
+    office.says_what_is_there(&there).await;
     office.gives_its_keys(&[("BOARD_KEY", "hush")]).await;
     meh_testing::soon(adding).await.unwrap().unwrap();
     let state = office.bench.gateway.index().state;
@@ -438,8 +442,8 @@ async fn a_device_that_says_nothing_is_named_and_what_it_said_before_stays_a_whi
     let gateway = office.bench.gateway.clone();
     let now = |look| get_offers(gateway.clone(), office.caller(), GetOffers { look });
     assert_eq!(now(false).await.unwrap().silent, [office.atlas.id]);
-    let found = [board("board")];
-    assert_eq!(office.offers(&found).await.silent, []);
+    let there = [board("board")];
+    assert_eq!(office.offers(&there).await.silent, []);
     let caller = office.caller();
     let looks_again = get_offers(gateway.clone(), caller.clone(), GetOffers { look: true });
     let looks_again = tokio::spawn(looks_again);
@@ -449,7 +453,8 @@ async fn a_device_that_says_nothing_is_named_and_what_it_said_before_stays_a_whi
         .gateway
         .unlink(office.atlas.id, office.atlas.link);
     let Offers { offers, silent } = meh_testing::soon(looks_again).await.unwrap().unwrap();
-    assert_eq!((&*offers[0].name, silent), ("board", vec![]));
+    assert_eq!(found(&offers).name, "board");
+    assert_eq!(silent, []);
 
     let is_older = |core: &mut crate::gateway::Core| {
         let found = &mut core.parts.connectors.found;
@@ -459,7 +464,7 @@ async fn a_device_that_says_nothing_is_named_and_what_it_said_before_stays_a_whi
     let asked = GetOffers::default();
     let later = get_offers(gateway.clone(), caller, asked).await.unwrap();
     assert_eq!(later.silent, [office.atlas.id]);
-    assert_ne!(later.offers[0].name, "board");
+    assert!(!later.offers.iter().any(Offer::is_found));
     let there: Vec<DeviceId> = gateway.with(|core| {
         let found = &core.parts.connectors.found;
         found.keys().copied().collect()

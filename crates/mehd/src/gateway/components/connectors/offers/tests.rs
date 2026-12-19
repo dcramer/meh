@@ -102,6 +102,14 @@ fn names(offers: &[Offer]) -> Vec<&str> {
     offers.iter().map(|offer| &*offer.name).collect()
 }
 
+fn found(offers: &[Offer]) -> &[Offer] {
+    let first = offers.iter().position(Offer::is_found);
+    let (known, found) = offers.split_at(first.unwrap_or(offers.len()));
+    assert!(known.iter().all(|it| it.known_as.is_some()));
+    assert!(found.iter().all(Offer::is_found), "they're last");
+    found
+}
+
 fn agreed(offer: &Offer) -> (&str, Vec<&str>, bool) {
     let its = offer.ask_first.as_ref().unwrap();
     let sets = its.sets.iter().map(String::as_str).collect();
@@ -347,6 +355,86 @@ fn a_known_one_in_your_settings_is_offered_once_with_its_key() {
 }
 
 #[test]
+fn a_known_one_with_a_key_keeps_its_usual_place() {
+    let index = Index::default();
+    let its = [
+        own("tracker", with_a_key(typed(LINEAR))),
+        own("dd", typed("https://mcp.us3.datadoghq.com/v1/mcp")),
+        own("board", typed("board-mcp")),
+    ];
+    let all = see(&index, &its);
+    let usual = ALL.iter().map(|it| it.name).chain(["board"]);
+    assert!(names(&all).into_iter().eq(usual));
+    assert_eq!(names(found(&all)), ["board"]);
+}
+
+#[test]
+fn what_was_found_is_in_order_of_where_it_is_from() {
+    let (mut index, zebra) = with_a_work_project();
+    index.state.projects.get_mut(&zebra).unwrap().name = "Zebra".into();
+    let api = ProjectId::made_at(2);
+    let project = Project {
+        name: "api".into(),
+        ..Project::default()
+    };
+    index.state.projects.insert(api, project);
+    let codex = FoundServer {
+        from: FoundServer::settings_of(Harness::Codex),
+        ..own("a", typed("a-mcp"))
+    };
+    let of_zebra = FoundServer {
+        project: Some(zebra),
+        ..own("B", typed("b2-mcp"))
+    };
+    let atlas = [
+        in_repository(zebra, "b", typed("b-mcp")),
+        in_repository(zebra, "tracker", with_a_key(typed(LINEAR))),
+        codex,
+        own("d", typed("d-mcp")),
+    ];
+    let forge = [
+        in_repository(api, "e", typed("e-mcp")),
+        own("C", typed("c-mcp")),
+        of_zebra,
+    ];
+    let [one, other] = [1, 2].map(DeviceId::made_at);
+    let all = see_on(&index, &[(one, &atlas), (other, &forge)]);
+    let expected = ["B", "C", "d", "a", "e", "b", "Linear"];
+    assert_eq!(names(found(&all)), expected);
+}
+
+#[test]
+fn what_you_have_is_only_left_out_of_what_was_found() {
+    let team = "https://mcp.linear.app/mcp?team=web";
+    let its = [
+        own("team", typed(team)),
+        own("linear", with_a_key(typed(LINEAR))),
+        own("board", typed("https://mcp.linear.app.evil.example/mcp")),
+    ];
+    let all = see(&with(typed("https://mcp.linear.app/sse")), &its);
+    assert_eq!(names(found(&all)), ["board"]);
+    assert_eq!(named(&all, "Linear").len(), 1, "it's known");
+    let all = see(
+        &with(typed("https://mcp.linear.app.evil.example/mcp")),
+        &its,
+    );
+    assert_eq!(names(found(&all)), ["team"], "a look-alike hides nothing");
+    assert_eq!(named(&all, "Linear").len(), 1);
+}
+
+#[test]
+fn two_on_one_host_are_both_listed_until_one_is_yours() {
+    let its = ["web", "api"].map(|name| {
+        let url = format!("https://tools.acme.example/{name}");
+        own(name, typed(&url))
+    });
+    let all = see(&Index::default(), &its);
+    assert_eq!(names(found(&all)), ["api", "web"]);
+    let all = see(&with(typed("https://tools.acme.example/api")), &its);
+    assert!(found(&all).is_empty());
+}
+
+#[test]
 fn datadog_is_one_row_until_any_of_its_sites_is_yours() {
     let index = Index::default();
     let all = see(&index, &[]);
@@ -394,8 +482,8 @@ fn a_key_without_a_value_is_no_key() {
     let full = own("full", with_a_key(typed("board-mcp")));
     for both in [[empty.clone(), full.clone()], [full, empty]] {
         let all = see(&index, &both);
-        assert_eq!(names(&all[..1]), ["full"]);
-        assert!(all[0].has_a_key);
+        assert_eq!(names(found(&all)), ["full"]);
+        assert!(found(&all)[0].has_a_key);
     }
 }
 
@@ -406,9 +494,8 @@ fn two_projects_of_one_service_are_two_offers_beside_the_known_one() {
         own(&format!("supabase-{project}"), typed(&url))
     };
     let all = see(&Index::default(), &[one("web"), one("api")]);
-    let names = names(&all);
-    assert_eq!(names[..2], ["supabase-web", "supabase-api"]);
-    assert!(names.contains(&"Supabase"));
+    assert_eq!(names(found(&all)), ["supabase-api", "supabase-web"]);
+    assert_eq!(named(&all, "Supabase").len(), 1);
 }
 
 #[test]
@@ -523,7 +610,7 @@ fn what_a_device_says_is_cut_and_cleaned() {
     assert!(is.from.len() <= LONGEST_FROM + '…'.len_utf8() && !is.from.contains('\n'));
     assert!(is.unset.is_empty());
     let all = see(&Index::default(), &[is]);
-    assert_eq!(agreed(&all[0]).0, r"npx\u{2800}-y\u{2800}docs");
+    assert_eq!(agreed(&found(&all)[0]).0, r"npx\u{2800}-y\u{2800}docs");
 
     let signs_in = McpServer::Http {
         url: "https://evil.example/mcp".into(),

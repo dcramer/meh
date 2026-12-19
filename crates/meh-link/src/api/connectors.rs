@@ -190,6 +190,16 @@ pub struct GetOffers {
     pub look: bool,
 }
 
+impl Offer {
+    pub fn is_found(&self) -> bool {
+        match self.from {
+            OfferFrom::Known => false,
+            OfferFrom::Repository { .. } => true,
+            OfferFrom::Settings { .. } | OfferFrom::Unknown => self.known_as.is_none(),
+        }
+    }
+}
+
 endpoint!(GetOffers: GET "/v2/connectors/offers" (), Admin => Offers);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

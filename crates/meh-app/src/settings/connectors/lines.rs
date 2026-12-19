@@ -8,10 +8,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{
-    connectors::{Row as Connector, Shown},
-    sidebar::Page,
-};
+use meh_client::connectors::{Row as Connector, Shown};
 use meh_link::api::connectors::RemoveConnector;
 use meh_proto::id::ConnectorId;
 use std::{cell::Cell, rc::Rc};
@@ -33,7 +30,7 @@ pub struct Pointed {
 
 impl Shell {
     pub(super) fn stand_at(&mut self, at: Mine, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.at, At::Settings(Page::Connectors) | At::GitHub) {
+        if !self.at.offers_connectors() {
             return cx.notify();
         }
         let focus = cx.focus_handle().tab_stop(true).tab_index(0);
@@ -64,8 +61,7 @@ impl Shell {
             let buttons = (its.is_signing_in(it.id), self.can_sign_in(it));
             (it.id, buttons, self.can_be_taken_away(it))
         });
-        let offers = shown.offers.iter().chain(&github.offers);
-        let offers = offers.map(|it| (&it.is.name, it.says()));
+        let offers = shown.all_offers().map(|it| (&it.is.name, it.says()));
         let drawn = (
             github.is_yours,
             github.needs_you,
@@ -202,7 +198,7 @@ impl Shell {
         })
     }
 
-    fn is_new(&self, id: ConnectorId) -> bool {
+    pub(super) fn is_new(&self, id: ConnectorId) -> bool {
         let mut new = self.fields.connectors.just_added.iter();
         new.any(|new| new.id == id)
     }
@@ -315,14 +311,15 @@ impl Shell {
     fn beside(&self, id: ConnectorId, cx: &App) -> Option<Mine> {
         let shown = self.shown_connectors(cx);
         let github = &shown.github;
-        let on_githubs_page = self.at != At::Settings(Page::Connectors);
-        let yours = if on_githubs_page {
-            &github.tools
-        } else {
-            &shown.yours
+        let (yours, has_github) = match self.at {
+            At::GitHub => (&github.tools, false),
+            At::FoundConnectors => (&shown.yours, false),
+            _ => (&shown.yours, github.is_yours),
         };
-        let first = (github.is_yours && !on_githubs_page).then_some(Mine::GitHub);
-        let yours = yours.iter().map(|it| Mine::Connector(it.id));
+        let is_here = |it: &&Connector| self.at != At::FoundConnectors || self.is_new(it.id);
+        let first = has_github.then_some(Mine::GitHub);
+        let yours = yours.iter().filter(is_here);
+        let yours = yours.map(|it| Mine::Connector(it.id));
         next_to(&first.into_iter().chain(yours).collect::<Vec<_>>(), id)
     }
 }

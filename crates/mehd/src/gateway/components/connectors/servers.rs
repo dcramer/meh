@@ -1,6 +1,6 @@
 use super::known::{self, ALL, Needs, Popular};
 use meh_link::{
-    servers::{AUTHORIZATION, LeadsTo, host_in_sight, runs},
+    servers::{AUTHORIZATION, LeadsTo, host_in_sight, package, runs},
     shared::McpServer,
 };
 use std::collections::BTreeMap;
@@ -202,6 +202,46 @@ pub fn is_same(one: &McpServer, other: &McpServer) -> bool {
         }
         _ => false,
     }
+}
+
+pub fn already_serves(yours: &McpServer, found: &McpServer) -> bool {
+    match (yours, found) {
+        (McpServer::Http { url, .. }, McpServer::Http { url: its, .. }) => {
+            origin(url).is_some_and(|here| origin(its) == Some(here))
+        }
+        (
+            McpServer::Command {
+                command,
+                args,
+                secrets,
+            },
+            McpServer::Command {
+                command: its,
+                args: its_args,
+                secrets: its_secrets,
+            },
+        ) => {
+            let is_called_the_same = match (package(command, args), package(its, its_args)) {
+                (Some(package), Some(its)) => package == its,
+                (None, None) => {
+                    let runs_by_itself = args.is_empty() || its_args.is_empty();
+                    let is_a_name = !command.contains(['/', '\\']);
+                    let is_a_runner = RUNNERS.contains(&&**command);
+                    command == its && runs_by_itself && is_a_name && !is_a_runner
+                }
+                _ => false,
+            };
+            let changes_nothing_else = secrets.iter().all(|it| its_secrets.contains(it));
+            is_called_the_same && changes_nothing_else
+        }
+        _ => false,
+    }
+}
+
+fn origin(url: &str) -> Option<(String, String)> {
+    let (scheme, _) = url.split_once(':')?;
+    let host = Some(host_in_sight(url)).filter(|host| !host.is_empty())?;
+    Some((scheme.to_ascii_lowercase(), host))
 }
 
 fn normal(url: &str) -> String {

@@ -95,11 +95,14 @@ impl Spot {
     }
 }
 
+const ENOUGH_TO_POINT_AT: Pixels = px(4.);
+
 impl Place {
     fn of(whole: Bounds<Pixels>, view: Bounds<Pixels>) -> Option<Self> {
         let is_real = |area: &Bounds<Pixels>| area.size.width > px(0.) && area.size.height > px(0.);
         let seen = whole.intersect(&view);
-        if is_real(&seen) {
+        let can_be_pointed_at = seen.size.height >= whole.size.height.min(ENOUGH_TO_POINT_AT);
+        if is_real(&seen) && can_be_pointed_at {
             return Some(Self {
                 at: sides(seen),
                 beyond: None,
@@ -202,6 +205,8 @@ mod tests {
             beyond: Some([200., 50., 600., 400.]),
         };
         assert_eq!(place(300., 900.), Some(below));
+        let sliver = place(300., 449.4).unwrap();
+        assert!(sliver.beyond.is_some(), "its middle rounds to outside");
         assert_eq!(
             place(900., 900.),
             None,

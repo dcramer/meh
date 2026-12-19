@@ -1,5 +1,6 @@
 pub mod calls;
 mod page;
+mod source;
 pub mod tools;
 mod way_in;
 
@@ -21,6 +22,7 @@ use meh_proto::{
     pr::github_repository,
 };
 pub use page::{How, OnADevice, devices, scopes, used};
+pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
 use way_in::{in_the_menu, way_in};
 
@@ -149,31 +151,32 @@ fn problems(index: &Index, trouble: &[Trouble]) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
     pub is: api::Offer,
-    pub from: Option<String>,
+    pub source: Option<Source>,
     pub place: Option<String>,
 }
 
 impl Offer {
     fn of(index: &Index, is: &api::Offer) -> Self {
-        let (from, place) = match &is.from {
+        let place = match &is.from {
             OfferFrom::Settings { of, on, project } => {
                 let file = format!("{}'s settings", servers::readable(of));
-                let from = format!("from {}", servers::readable(of));
-                (Some(from), Some(place(index, &file, *on, *project)))
+                Some(place(index, &file, *on, *project))
             }
             OfferFrom::Repository { file, on, project } => {
-                let file = servers::readable(file);
-                let project_there = project.and_then(|id| index.state.projects.get(&id));
-                let from = match project_there {
-                    Some(it) => format!("from the {} repository", servers::readable(&it.name)),
-                    None => format!("from {file}"),
-                };
-                (Some(from), Some(place(index, &file, *on, *project)))
+                Some(place(index, &servers::readable(file), *on, *project))
             }
-            OfferFrom::Known | OfferFrom::Unknown => (None, None),
+            OfferFrom::Known | OfferFrom::Unknown => None,
         };
+        let source = is.is_found().then(|| Source::of(index, &is.from));
         let is = is.clone();
-        Self { is, from, place }
+        Self { is, source, place }
+    }
+
+    pub fn brings_its_key_from(&self) -> Option<String> {
+        match &self.is.from {
+            OfferFrom::Settings { of, .. } if self.is.has_a_key => Some(servers::readable(of)),
+            _ => None,
+        }
     }
 
     pub fn needs_first(&self) -> Option<String> {
@@ -279,12 +282,17 @@ pub struct Shown {
     pub yours: Vec<Row>,
     pub github: GitHub,
     pub offers: Vec<Offer>,
+    pub found: Vec<Offer>,
 }
 
 impl Shown {
+    pub fn all_offers(&self) -> impl Iterator<Item = &Offer> {
+        let listed = self.offers.iter().chain(&self.github.offers);
+        listed.chain(&self.found)
+    }
+
     pub fn still_offers(&self, id: &str) -> bool {
-        let mut offers = self.offers.iter().chain(&self.github.offers);
-        offers.any(|it| it.is.id == id)
+        self.all_offers().any(|it| it.is.id == id)
     }
 }
 
@@ -300,6 +308,7 @@ pub fn shown(index: &Index, offers: &[api::Offer], just_added: &[JustAdded]) -> 
     let offers = offers.map(|offer| Offer::of(index, offer));
     let (of_github, offers): (Vec<_>, Vec<_>) =
         offers.partition(|it| it.is_githubs() && !it.has_a_page());
+    let (found, offers): (Vec<_>, Vec<_>) = offers.into_iter().partition(|it| it.is.is_found());
     let takes_a_token = offers.iter().find(|offer| offer.has_a_page()).cloned();
     let github = GitHub {
         takes_a_token,
@@ -315,7 +324,6 @@ pub fn shown(index: &Index, offers: &[api::Offer], just_added: &[JustAdded]) -> 
                         about: FOUND_TOOLS.to_owned(),
                         ..offer.is
                     },
-                    from: Some("found on your devices".to_owned()),
                     ..offer
                 },
                 false => offer,
@@ -326,6 +334,7 @@ pub fn shown(index: &Index, offers: &[api::Offer], just_added: &[JustAdded]) -> 
         yours,
         github,
         offers,
+        found,
     }
 }
 
@@ -590,28 +599,28 @@ mod tests {
         index.state.projects.insert(project, codex);
         let says = |from: OfferFrom| {
             let offer = Offer::of(&index, &found("board", from));
-            (offer.from.clone().unwrap(), offer.says())
+            (offer.source.as_ref().unwrap().title(), offer.says())
         };
         let line = |from: &str, says: &str| (from.to_owned(), says.to_owned());
         assert_eq!(
             says(in_settings("Codex", None)),
-            line("from Codex", "From Codex's settings")
+            line("Codex", "From Codex's settings")
         );
         assert_eq!(
             says(in_settings("Codex", Some(project))),
-            line("from Codex", "From Codex's settings in codex")
+            line("Codex", "From Codex's settings in codex")
         );
         assert_eq!(
             says(in_repository(Some(project))),
-            line("from the codex repository", "From .mcp.json in codex")
+            line("The codex repository", "From .mcp.json in codex")
         );
         assert_eq!(
             says(in_repository(None)),
-            line("from .mcp.json", "From .mcp.json")
+            line("A repository", "From .mcp.json")
         );
         let odd = "docs\n\nFrom Claude Code's settings on atlas.\u{202e}";
-        let (from, _) = says(in_settings(odd, None));
-        assert_eq!(from, "from docs From Claude Code's settings on atla…");
+        let (title, _) = says(in_settings(odd, None));
+        assert_eq!(title, "Docs From Claude Code's settings on atla…");
     }
 
     #[test]
@@ -619,7 +628,7 @@ mod tests {
         let index = Index::default();
         let linear = Offer::of(&index, &known("Linear"));
         assert_eq!(linear.says(), "Issues and projects");
-        assert_eq!((linear.from.as_ref(), linear.needs_first()), (None, None));
+        assert_eq!((&linear.source, linear.needs_first()), (&None, None));
         assert!(linear.signs_in() && !linear.asks_first());
         let from = in_settings("Claude Code", None);
         let found = api::Offer {
@@ -672,7 +681,6 @@ mod tests {
         let made_at = there.github.token_made_at();
         assert_eq!(made_at, Some("https://github.com/settings"));
         assert_eq!(offer.says(), "Tools found on your devices");
-        assert_eq!(offer.from.as_deref(), Some("found on your devices"));
         assert_eq!(names(&there.github.offers), ["gh"]);
 
         index.github.who = Some("dana".into());
@@ -706,7 +714,8 @@ mod tests {
         let there = shown(&index, &[found(GITHUB, in_repository(None))], &[]);
         assert_eq!(there.yours[0].id, id);
         assert!(there.github.tools.is_empty() && there.github.offers.is_empty());
-        assert_eq!(names(&there.offers), [GITHUB]);
+        assert!(there.offers.is_empty());
+        assert_eq!(names(&there.found), [GITHUB]);
     }
 
     #[test]
@@ -729,6 +738,7 @@ mod tests {
             let yours: Vec<_> = there.yours.iter().map(|row| &*row.name).collect();
             assert_eq!(yours, ["Linear", "Sentry", "board"]);
             assert_eq!(names(&there.offers), ["Notion"]);
+            assert!(there.found.is_empty());
             assert!(!there.still_offers("known-sentry"), "for a second click");
             assert!(there.still_offers("known-notion"));
             there
@@ -746,7 +756,58 @@ mod tests {
             check(&index);
         }
         let there = shown(&index, &offers, &[]);
-        assert_eq!(there.offers.len(), 3, "the gateway says what's offered");
+        assert_eq!(
+            there.all_offers().count(),
+            3,
+            "the gateway says what's offered"
+        );
+    }
+
+    #[test]
+    fn what_was_found_is_apart_and_grouped_however_the_gateway_orders_it() {
+        let (mut index, project) = (Index::default(), ProjectId::made_at(1));
+        let calc = Project {
+            name: "calc".into(),
+            ..Project::default()
+        };
+        index.state.projects.insert(project, calc);
+        let with_a_key = |from: OfferFrom, id: &str| api::Offer {
+            id: id.into(),
+            from,
+            has_a_key: true,
+            needs: Needs::Nothing,
+            ..known("Linear")
+        };
+        let offers = [
+            found("d", in_settings("Claude Code", None)),
+            with_a_key(in_settings("Codex", None), "own"),
+            found("a", in_settings("Codex", None)),
+            found("c", in_settings("Claude Code", None)),
+            known("Notion"),
+            with_a_key(in_repository(Some(project)), "theirs"),
+            found("new", OfferFrom::Unknown),
+        ];
+        let there = shown(&index, &offers, &[]);
+        assert_eq!(names(&there.offers), ["Linear", "Notion"]);
+        let keys = |offers: &[Offer]| {
+            let keys = offers.iter().map(Offer::brings_its_key_from);
+            keys.collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&there.offers), [Some("Codex".to_owned()), None]);
+        assert!(there.offers.iter().all(|it| it.source.is_none()));
+        assert!(there.still_offers("theirs"));
+        let groups = by_source(there.found).into_iter();
+        let groups: Vec<_> = groups
+            .map(|(source, its)| (source.title(), names(&its).join(" ")))
+            .collect();
+        let expected = [
+            ("Claude Code", "d c"),
+            ("Codex", "a"),
+            ("The calc repository", "Linear"),
+            ("One of your devices", "new"),
+        ];
+        let expected = expected.map(|(title, names)| (title.to_owned(), names.to_owned()));
+        assert_eq!(groups, expected);
     }
 
     #[test]

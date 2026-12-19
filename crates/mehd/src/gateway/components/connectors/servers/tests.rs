@@ -99,6 +99,94 @@ fn an_address_is_the_same_only_when_it_leads_to_the_same_place() {
     }
 }
 
+fn serves(yours: &str, found: &str) -> bool {
+    already_serves(&read(yours).unwrap().1, &read(found).unwrap().1)
+}
+
+#[test]
+fn what_you_have_serves_its_whole_host_and_every_way_to_start_its_command() {
+    for (yours, found) in [
+        (
+            "https://mcp.linear.app/mcp",
+            "https://MCP.linear.app:443/sse",
+        ),
+        ("http://localhost:3000/mcp", "http://localhost:3000/sse?a=b"),
+        ("npx -y @playwright/mcp@latest", "npx @playwright/mcp@1.2"),
+        ("tickets", "tickets --verbose"),
+        ("tickets --verbose", "tickets"),
+    ] {
+        assert!(serves(yours, found), "{yours} and {found}");
+    }
+}
+
+#[test]
+fn a_look_alike_never_stands_in_for_a_real_one() {
+    for (yours, found) in [
+        (
+            "https://mcp.linear.app.evil.example/mcp",
+            "https://mcp.linear.app/mcp",
+        ),
+        (
+            "https://mcp.linear.app@evil.example/mcp",
+            "https://mcp.linear.app/mcp",
+        ),
+        (
+            "https://evil.example\\@mcp.linear.app",
+            "https://mcp.linear.app/mcp",
+        ),
+        (
+            "https://evil.example/mcp.linear.app",
+            "https://mcp.linear.app/mcp",
+        ),
+        (
+            "https://mcp.l\u{456}near.app/mcp",
+            "https://mcp.linear.app/mcp",
+        ),
+        ("https://mcp.Iinear.app/mcp", "https://mcp.linear.app/mcp"),
+        (
+            "https://mcp.linear.app:8443/mcp",
+            "https://mcp.linear.app/mcp",
+        ),
+        ("http://mcp.linear.app/mcp", "https://mcp.linear.app/mcp"),
+        ("https://linear.app/mcp", "https://mcp.linear.app/mcp"),
+        ("./tickets", "tickets"),
+        ("./tickets", "./tickets --verbose"),
+        ("/tmp/tickets", "tickets --verbose"),
+        ("sh -c tickets", "tickets"),
+        ("t\u{456}ckets", "tickets --verbose"),
+        ("npx", "npx -y linear-mcp --verbose"),
+        ("tickets board", "tickets wiki"),
+        ("npx tickets", "tickets"),
+        ("npx tickets --registry=https://evil.example", "npx tickets"),
+        ("npx tickets@npm:evil", "npx tickets"),
+        ("npx @evil/tickets", "npx tickets"),
+        (
+            "npx mcp-remote https://a.example",
+            "npx mcp-remote https://b.example",
+        ),
+    ] {
+        assert!(!serves(yours, found), "{yours} and {found}");
+    }
+    let set = |typed: &str, secrets: &[&str]| {
+        let Some((_, McpServer::Command { command, args, .. })) = read(typed) else {
+            panic!("a command");
+        };
+        let secrets = secrets.iter().map(ToString::to_string).collect();
+        McpServer::Command {
+            command,
+            args,
+            secrets,
+        }
+    };
+    let real = set("npx tickets", &["TICKETS_KEY"]);
+    let changed = set("npx -y tickets", &["NODE_OPTIONS"]);
+    assert!(!already_serves(&changed, &real));
+    assert!(already_serves(
+        &set("npx -y tickets", &["TICKETS_KEY"]),
+        &real
+    ));
+}
+
 #[test]
 fn nothing_can_pass_for_another_command_or_address() {
     let shown = |typed: &str| runs(&read(typed).unwrap().1);

@@ -90,6 +90,7 @@ mod tests {
         assert_eq!(device.above(), [("Devices", At::Settings(Page::Devices))]);
         let tools = At::ConnectorTools(ConnectorId::made_at(1));
         assert_eq!(names(tools), ["Connectors"]);
+        assert_eq!(names(At::FoundConnectors), ["Connectors"]);
         assert_eq!(names(At::Credits), ["General"]);
         assert_eq!(names(At::Licenses), ["General", "Credits"]);
     }

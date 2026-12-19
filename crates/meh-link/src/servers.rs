@@ -82,7 +82,7 @@ static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^((?:@{name}/)?{name})(?:@{version})?$")).expect("it's written right")
 });
 
-fn package<'a>(command: &str, args: &'a [String]) -> Option<&'a str> {
+pub fn package<'a>(command: &str, args: &'a [String]) -> Option<&'a str> {
     let named = match args {
         [named] => named,
         [yes, named] if ["-y", "--yes"].contains(&&**yes) => named,

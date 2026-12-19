@@ -1,8 +1,4 @@
-use crate::{
-    hub::Status,
-    settings::Page,
-    shell::{At, Shell},
-};
+use crate::{hub::Status, shell::Shell};
 use gpui_kit::*;
 use meh_link::{
     api::connectors::{GetOffers, Offer},
@@ -48,7 +44,7 @@ impl Shell {
     }
 
     pub fn learn_offers(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.at, At::Settings(Page::Connectors) | At::GitHub) {
+        if !self.at.offers_connectors() {
             return;
         }
         let yours = &self.hub.read(cx).index.state.connectors;

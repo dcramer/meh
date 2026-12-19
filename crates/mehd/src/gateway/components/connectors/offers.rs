@@ -4,7 +4,7 @@ mod tests;
 use super::{
     State,
     known::{self, ALL, Popular, Site},
-    servers::{as_listed, is_same, leads_to, site_of, the_real_one},
+    servers::{already_serves, as_listed, is_same, leads_to, site_of, the_real_one},
 };
 use crate::{
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
@@ -281,17 +281,44 @@ fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
     let is_in_own = |server: &McpServer| own.iter().any(|it| is_same(&it.server, server));
     let mut theirs = each_once(theirs, |one, other| one.same_as == other.same_as);
     theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server));
-    let known = ALL.iter().filter(|it| {
+    let is_left = |it: &Popular| {
         let has_a_page = it.needs == known::Needs::Token;
         let is_there =
             |its: &McpServer| is_yours(&index.state, its) || (is_in_own(its) && !has_a_page);
         !it.servers().iter().any(is_there)
+    };
+    let left: Vec<_> = ALL.iter().map(|it| (it, is_left(it))).collect();
+    let all = own.into_iter().chain(theirs);
+    let (mut found, listed): (Vec<_>, Vec<_>) = all.partition(|it| it.offer.is_found());
+    found.retain(|it| !is_served(&index.state, &it.server));
+    found.sort_by_cached_key(|it| in_order(index, &it.offer));
+    let known = left.into_iter().flat_map(|(it, is_left)| {
+        let its = listed.iter().map(|one| &one.offer);
+        let its = its.filter(|offer| offer.known_as.as_deref() == Some(it.name));
+        its.cloned().chain(is_left.then(|| of_known(it)))
     });
-    let known: Vec<_> = known.map(of_known).collect();
-    let own = own.into_iter().map(|it| it.offer);
-    own.chain(known)
-        .chain(theirs.into_iter().map(|it| it.offer))
-        .collect()
+    let known: Vec<_> = known.collect();
+    let found = found.into_iter().map(|it| it.offer);
+    known.into_iter().chain(found).collect()
+}
+
+fn is_served(settings: &Settings, found: &McpServer) -> bool {
+    let mut yours = settings.connectors.values();
+    yours.any(|its| already_serves(&its.server, found))
+}
+
+fn in_order(index: &Index, offer: &Offer) -> (bool, String, Option<ProjectId>, String) {
+    let (is_in_a_repository, source, project) = match &offer.from {
+        OfferFrom::Repository { project, .. } => {
+            let its = project.and_then(|id| index.state.projects.get(&id));
+            let name = its.map_or("", |its| &its.name);
+            (true, name, *project)
+        }
+        OfferFrom::Settings { of, .. } => (false, &**of, None),
+        OfferFrom::Known | OfferFrom::Unknown => (false, "", None),
+    };
+    let name = offer.name.to_lowercase();
+    (is_in_a_repository, source.to_lowercase(), project, name)
 }
 
 pub async fn get_offers(gateway: Gateway, caller: Caller, asked: GetOffers) -> Result<Offers> {

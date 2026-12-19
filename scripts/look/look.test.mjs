@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { hosts } from './connectors.mjs';
 import { sites } from './icons.mjs';
-import { carrying } from './look.mjs';
+import { carrying, furtherOn } from './look.mjs';
 
 test('stopping one copy finds only what that copy started', { skip: process.platform !== 'linux' }, async () => {
   const marks = ['one', 'one-more'].map((name) => `MEH_LOOK=/nowhere/${process.pid}/${name}`);
@@ -24,4 +24,16 @@ test('every popular address has a pretend server', () => {
   assert.ok(all.includes('mcp.linear.app') && all.includes('api.githubcopilot.com'), all.join());
   const icons = sites();
   assert.ok(icons.includes('linear.app') && icons.includes('playwright.dev'), icons.join());
+});
+
+test('it scrolls to what is called just that, and not past what can be seen', () => {
+  const spot = (name, beyond) => ({ name, beyond });
+  const calc = spot('calc', []);
+  assert.equal(furtherOn([spot('web'), calc], 'calc'), calc);
+  assert.equal(furtherOn([spot('web')], 'calc'), undefined);
+  assert.equal(furtherOn([spot('Calc'), calc], 'calc'), undefined);
+  const first = spot('service-1', []);
+  assert.equal(furtherOn([spot('service-19'), spot('service-17'), first], 'service-1'), first);
+  assert.equal(furtherOn([spot('service-19'), spot('service-10', [])], 'service-1'), undefined);
+  assert.equal(furtherOn([spot('service-11', []), spot('service-10', [])], 'service-1'), undefined);
 });

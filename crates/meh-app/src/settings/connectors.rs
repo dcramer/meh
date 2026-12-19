@@ -1,6 +1,7 @@
 mod calls;
 mod devices;
 mod fit;
+mod found;
 mod github;
 mod lines;
 mod offers;
@@ -20,6 +21,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, field, mono},
 };
+pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::{Mine, Pointed};
 use meh_client::{
@@ -146,7 +148,8 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let mut shown = self.shown_connectors(cx);
         let has_none = shown.yours.is_empty() && shown.github.tools.is_empty();
-        let count = shown.yours.len() + shown.offers.len() + usize::from(shown.github.is_yours);
+        let offered = shown.offers.len() + shown.found.len();
+        let count = shown.yours.len() + offered + usize::from(shown.github.is_yours);
         let search = self.search_page(Page::Connectors, count, window, cx);
         let cover = self.cover(&shown, window, cx);
         shown.yours.retain(|it| {
@@ -158,16 +161,8 @@ impl Shell {
             ];
             is_pointed_at || search.finds(&it.name, &about)
         });
-        shown.offers.retain(|it| {
-            let (says, host, needs) = (it.says(), &it.is.leads_to, it.needs_first());
-            let about = [
-                Some(&*says),
-                Some(host.as_str()),
-                needs.as_deref(),
-                it.is.group.as_deref(),
-            ];
-            search.finds(&it.is.name, &about)
-        });
+        shown.offers.retain(|it| found::is_match(&search, it));
+        shown.found.retain(|it| found::is_match(&search, it));
         let github = &shown.github;
         let has_github =
             github.is_yours && search.finds(connectors::GITHUB, &[Some(&inside_github(github))]);
@@ -183,8 +178,9 @@ impl Shell {
             let words = "Give your agents more tools. Add a connector once, and they have it on every device.";
             head = head.about(ui::quiet(words, cx).text_size(px(13.)));
         }
-        let is_empty = rows.is_empty() && shown.offers.is_empty();
+        let is_empty = rows.is_empty() && shown.offers.is_empty() && shown.found.is_empty();
         let mut content = vec![head.render()];
+        let is_searching = search.is_on();
         content.extend(search.field);
         if !rows.is_empty() {
             content.push(group(rows));
@@ -196,6 +192,12 @@ impl Shell {
                 "Add more"
             };
             content.push(self.render_offers(title, shown.offers, window, cx));
+        }
+        if !shown.found.is_empty() {
+            content.push(match is_searching {
+                true => self.render_found_matches(shown.found, window, cx),
+                false => self.line_to_found(&shown.found, cx),
+            });
         }
         if is_empty {
             content.push(Search::nothing(cx));
