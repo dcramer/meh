@@ -43,17 +43,16 @@ here, not something that slips in.
 Before adding to a list: find the option in the maker's documentation, and check it against the terms below.
 
 These run the real programs against a pretend API, with no account, and read what they send. Run them after
-changing an adapter. They need `npm ci` in `agents/`:
+changing an adapter. They need `npm ci` in `agents/`, and take about a minute:
 
 ```bash
-cargo nextest run --locked -p mehd --test all --run-ignored only -E \
-  'test(=claude::claude_code_keeps_its_own_prompt_and_tools) or test(/^codex::/)'
+cargo nextest run --locked -p mehd --test all --run-ignored only -E 'not test(/^real::/)'
 ```
 
-`test(/^gone::/)` runs them the same way, and checks that a thread goes on after its session's files are deleted.
-`test(/^idle::/)` checks that it goes on after its agent exits between two turns, that meh knows what Claude
-planned to carry on with by itself, and that an idle agent stops, comes back in the same session and leaves a dev
-server running.
+`claude` and `codex` check the prompt, the tools and which account pays. `gone` checks that a thread goes on after
+its session's files are deleted. `idle` checks that it goes on after its agent exits between two turns, that meh knows
+what Claude planned to carry on with by itself, and that an idle agent stops, comes back in the same session and leaves
+a dev server running.
 
 Claude Code is compared with itself, run without meh. Codex's prompt is compared with the one OpenAI publishes for that
 model. Nothing like it runs for Antigravity.

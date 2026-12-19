@@ -125,8 +125,10 @@ Some tests use real agents, so they cost a little and need you to be signed in. 
 public pull requests with `gh`:
 
 ```
-cargo test -p mehd --test all -- --ignored
+cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^real::/)'
 ```
+
+`docs/terms.md` has those that run the agents for free.
 
 ### mehd on another device
 

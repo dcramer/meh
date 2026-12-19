@@ -23,7 +23,7 @@
 - A new app doesn't update a running `mehd`. Say so when a change needs both.
 - `./dev run` opens a window on the user's screen, and `./dev install` replaces their app and `mehd`.
   Ask first.
-- Tests marked `ignored` use the user's accounts and cost money. Ask first.
+- Ignored tests with `real` in their name use the user's accounts and cost money. Ask first. The others are free.
 
 ## Find out why
 - Every build that isn't for release traces itself, here and in tests. When something is slow, stuck, fails
