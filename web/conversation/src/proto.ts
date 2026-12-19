@@ -24,7 +24,7 @@ export type Block =
 
 export type BlockRef = { seq: number, index: number };
 
-export type Brief = { exit_code?: number, tests?: Tests };
+export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean };
 
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }

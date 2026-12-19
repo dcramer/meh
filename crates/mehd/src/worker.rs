@@ -1,5 +1,6 @@
 mod actor;
 pub mod offers;
+mod output;
 pub mod plans;
 pub mod pull_requests;
 mod slots;
@@ -511,6 +512,11 @@ impl Worker {
             .shared
             .store
             .with(|store| store.after(thread, after, limit))?)
+    }
+
+    pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.opened(thread, after))?)
     }
 
     pub fn turn_page(

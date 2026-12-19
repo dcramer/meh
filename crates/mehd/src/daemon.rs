@@ -269,6 +269,14 @@ impl Daemon {
         });
         let its = desk.clone();
         keep("tidying up", move || its.clone().tidy());
+        let (worker, proven) = (desk.worker().clone(), updates.clone());
+        keep("keeping output apart", move || {
+            let (worker, proven) = (worker.clone(), proven.clone());
+            async move {
+                proven.proven().await;
+                worker.keep_output_apart().await;
+            }
+        });
         let its_home = home.clone();
         keep("forgetting what was before updates", move || {
             trial::keep_only_whats_needed(its_home.clone())

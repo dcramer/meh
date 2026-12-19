@@ -68,7 +68,6 @@ use meh_link::{
     shared::{self, Profile, Project, State, shares},
 };
 use meh_proto::{
-    brief::in_brief,
     event::{Archived, EventKind, TurnEnd},
     extension::{Notes, fits, has_room},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -1692,8 +1691,11 @@ impl Session {
             }
             What::Worker(order::Worker { command }) => desk.own_command(command).await,
             What::Read(read) => answer_now(read, |its| {
-                let events = worker.after(its.thread, its.after, its.limit)?;
-                fine(in_brief(events, its.brief))
+                if its.limit == 1 && !its.brief {
+                    let opened = worker.opened(its.thread, its.after)?;
+                    return fine(opened.into_iter().collect());
+                }
+                fine(worker.after(its.thread, its.after, its.limit)?)
             }),
             What::Turns(turns) => answer_now(turns, |its| {
                 worker.turn_page(its.thread, its.before, its.limit)
@@ -1701,7 +1703,8 @@ impl Session {
             What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
             What::Blob(blob) => answer_now(blob, |its| {
                 let found = worker.blob(its.thread, its.blob)?;
-                let (mime, bytes) = found.ok_or("that file is gone")?;
+                let gone = || Failure::new(FailureKind::Gone, "that file is gone");
+                let (mime, bytes) = found.ok_or_else(gone)?;
                 let bytes = Bytes(bytes);
                 fine(BlobReply { mime, bytes })
             }),

@@ -42,6 +42,7 @@ mod histories;
 mod holds;
 mod news;
 mod older;
+mod output;
 mod places;
 mod resting;
 mod starting;

@@ -175,8 +175,8 @@ stream, at most 200 at a time: ask again until there are no more.
 A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. What the agent says comes as `agent_message`, and
 what it asks as `asked`. The rest are in [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs).
 
-Most of a long thread is what commands printed. Add `brief=true` to leave that out, or read a page of turns at a time with
-`GET /v1/threads/{thread}/turns`.
+Most of a long thread is what commands printed, so that's left out. Ask for one event to get it: `/log?after=41&limit=1` has all of
+the 42nd. `GET /v1/threads/{thread}/turns` has a page of turns at a time.
 
 ### Is it done?
 

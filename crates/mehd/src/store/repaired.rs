@@ -102,11 +102,7 @@ mod tests {
     fn repaired_at(at_ms: u64, turns: &[Usage]) -> (Store, ThreadId) {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS).unwrap();
-        let mut store = Store {
-            db,
-            spare: None,
-            breaks: None,
-        };
+        let mut store = Store::of(db, None);
         let (thread, _) = with_thread(&mut store);
         for usage in turns {
             let end = EventKind::TurnFinished {

@@ -388,11 +388,7 @@ fn what_was_said_before_there_was_a_search_is_found_too() {
     migrate(&mut db, None, &STEPS).unwrap();
 
     assert_eq!(who_said(&db), [By::You, By::Agent]);
-    let store = Store {
-        db,
-        spare: None,
-        breaks: None,
-    };
+    let store = Store::of(db, None);
     let bench = Bench { store, at_ms: 40 };
     let expected = [
         (threads[0], 1, "Bump sqlx last".into()),

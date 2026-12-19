@@ -1080,7 +1080,7 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stream_in_brief_leaves_out_what_steps_printed_and_the_log_has_it() {
+async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
     async fn next_step(events: &mut Stream<ThreadNews>) -> (u64, Step) {
         soon(async {
             loop {
@@ -1097,13 +1097,6 @@ async fn a_stream_in_brief_leaves_out_what_steps_printed_and_the_log_has_it() {
     remote.ready().await;
     let thread = remote.start("run cargo test").await;
     let path = format!("/v1/threads/{thread}/events");
-    let whole = remote.app.stream::<ThreadNews>(&path).await;
-    let (seq, step) = next_step(&mut whole.unwrap()).await;
-    assert_eq!(
-        (step.brief, &step.result[..]),
-        (None, &[Block::text(PRINTED)][..])
-    );
-
     let tests = Some(Tests {
         passed: 40,
         failed: 2,
@@ -1111,10 +1104,10 @@ async fn a_stream_in_brief_leaves_out_what_steps_printed_and_the_log_has_it() {
     let brief = Some(Brief {
         exit_code: Some(101),
         tests,
+        is_gone: false,
     });
-    let path = format!("{path}?brief=true");
     let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
-    let kept = next_step(&mut events).await.1;
+    let (seq, kept) = next_step(&mut events).await;
     assert_eq!(
         (kept.brief, &kept.result[..]),
         (brief, &[Block::text("")][..])
@@ -1127,6 +1120,9 @@ async fn a_stream_in_brief_leaves_out_what_steps_printed_and_the_log_has_it() {
         (brief, &[Block::text("")][..])
     );
 
+    let path = format!("/v1/threads/{thread}/log?after={}&limit=2", seq - 1);
+    let several: Vec<Event> = remote.app.get(&path).await.unwrap();
+    assert!(several.iter().all(|event| event.clone().brief() == *event));
     let path = format!("/v1/threads/{thread}/log?after={}&limit=1", seq - 1);
     let log: Vec<Event> = remote.app.get(&path).await.unwrap();
     let [

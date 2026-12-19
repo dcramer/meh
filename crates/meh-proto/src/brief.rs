@@ -5,7 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MOST_OF_A_COMMAND: usize = 240;
+const MOST_OF_A_COMMAND: usize = 1000;
 const TESTS_END_WITHIN: usize = 20_000;
 const LONGEST_RESULT_LINE: usize = 200;
 
@@ -16,6 +16,8 @@ pub struct Brief {
     pub exit_code: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<Tests>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_gone: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,14 +38,17 @@ impl Event {
 }
 
 #[must_use]
-pub fn in_brief(events: Vec<Event>, brief: bool) -> Vec<Event> {
-    if !brief {
-        return events;
-    }
+pub fn in_brief(events: Vec<Event>) -> Vec<Event> {
     events.into_iter().map(Event::brief).collect()
 }
 
 impl Step {
+    pub fn is_gone(&mut self) {
+        if let Some(brief) = &mut self.brief {
+            brief.is_gone = true;
+        }
+    }
+
     fn shorten(&mut self) {
         if self.brief.is_some() {
             return;
@@ -58,6 +63,7 @@ impl Step {
         self.brief = Some(Brief {
             exit_code: exit_code(&output).filter(|_| is_run && self.status == StepStatus::Failed),
             tests: tests(&output).filter(|_| is_run && self.status != StepStatus::Running),
+            is_gone: false,
         });
         if is_long {
             let end = self.subject.floor_char_boundary(MOST_OF_A_COMMAND);
@@ -221,6 +227,7 @@ mod tests {
                 passed: 40,
                 failed: 2,
             }),
+            is_gone: false,
         };
         assert_eq!(step(short.clone()).brief, Some(wanted));
         assert_eq!(short.clone().brief(), short, "again changes nothing");

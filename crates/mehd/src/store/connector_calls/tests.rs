@@ -113,11 +113,7 @@ fn what_was_counted_before_is_still_known() {
     put(&db, "connectors", &kept.to_string());
     put(&db, "other", "{\"calls\": {\"x\": {\"1\": 2}}}");
     migrate(&mut db, None, &STEPS).unwrap();
-    let store = Store {
-        db,
-        spare: None,
-        breaks: None,
-    };
+    let store = Store::of(db, None);
     let how = store.how_connectors_are_called(TODAY_MS).unwrap();
     let this_week = 7;
     let last_ms = None;

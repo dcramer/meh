@@ -26,7 +26,6 @@ pub(super) enum Wake {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Asked {
     pub(super) after: u64,
-    pub(super) brief: bool,
     pub(super) turns: Option<usize>,
 }
 
@@ -56,7 +55,7 @@ impl Gateway {
             brief,
         };
         let page = self.order(self.worker_of(thread)?, device, read).await?;
-        Ok(in_brief(page, brief))
+        Ok(if brief { in_brief(page) } else { page })
     }
 
     pub async fn turns(
@@ -144,7 +143,6 @@ impl Gateway {
         mut asked_by: Option<String>,
     ) -> Result<()> {
         let mut watching = self.watch(thread)?;
-        let brief = asked.brief || asked.turns.is_some();
         let mut last = asked.after;
         loop {
             let (span, from) = (catching_up(asked_by.take().as_deref()), last);
@@ -169,7 +167,7 @@ impl Gateway {
                     () = out.closed() => return Ok(()),
                 };
                 let news = match wake {
-                    Ok(Wake::News(ThreadNews::Event { event })) if brief => ThreadNews::Event {
+                    Ok(Wake::News(ThreadNews::Event { event })) => ThreadNews::Event {
                         event: event.brief(),
                     },
                     Ok(Wake::News(news)) => news,
@@ -224,9 +222,8 @@ impl Gateway {
                 Err(error) => return Err(error),
             }
         }
-        let brief = asked.brief || asked.turns.is_some();
         loop {
-            let page = self.events(device, thread, *last, PAGE, brief).await?;
+            let page = self.events(device, thread, *last, PAGE, true).await?;
             let Some(end) = page.last() else {
                 return Ok(());
             };

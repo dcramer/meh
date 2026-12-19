@@ -124,6 +124,7 @@ impl From<Failure> for Problem {
             FailureKind::Unreachable => Exit::Unreachable,
             FailureKind::TimedOut => Exit::TimedOut,
             FailureKind::NoThread
+            | FailureKind::Gone
             | FailureKind::TooOld
             | FailureKind::NotARepository
             | FailureKind::NoModel

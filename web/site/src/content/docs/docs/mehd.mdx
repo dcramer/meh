@@ -66,7 +66,8 @@ Then run `meh restart`. Without systemd, `MEH_LOG=debug meh restart` is all it t
 
 ```text
 ~/.meh
-├─ threads.db       every thread's log
+├─ threads.db       every conversation
+├─ output.db        what commands in them printed, and pictures
 ├─ worktrees/       a folder per thread
 ├─ repositories/    projects it cloned, unless you chose another folder
 ├─ agents/          its own copies of agents

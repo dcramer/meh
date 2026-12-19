@@ -1,0 +1,123 @@
+use super::Worker;
+use crate::{
+    log_error,
+    store::{MadeSmall, StoreError},
+};
+use std::time::Duration;
+use tokio::time::sleep;
+
+const REST: Duration = Duration::from_millis(100);
+const LATER: Duration = Duration::from_secs(60);
+const AFTER_A_PROBLEM: Duration = Duration::from_secs(10 * 60);
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Did {
+    Some,
+    Nothing,
+}
+
+impl Worker {
+    pub async fn keep_output_apart(self) {
+        while !self.has_settled().await {
+            sleep(AFTER_A_PROBLEM).await;
+        }
+        loop {
+            if !self.shared.store.with(|store| store.keeps_output_well()) {
+                sleep(AFTER_A_PROBLEM).await;
+                let again = self.with_store(|store| {
+                    store.tries_output_again();
+                    Ok(())
+                });
+                log_error("couldn't try to keep output apart again", again.await);
+                continue;
+            }
+            let rest = match self.keep_some_output_apart().await {
+                Ok(Did::Some) => REST,
+                Ok(Did::Nothing) => LATER,
+                Err(error) => {
+                    meh_telemetry::report!(error, "couldn't tidy up what steps printed");
+                    AFTER_A_PROBLEM
+                }
+            };
+            sleep(rest).await;
+        }
+    }
+
+    async fn has_settled(&self) -> bool {
+        let settled = self.settle_output().await;
+        log_error("couldn't keep output apart yet", settled) == Some(true)
+    }
+
+    pub(super) async fn settle_output(&self) -> Result<bool> {
+        const AT_ONCE: usize = 50;
+        if !self.with_store(|store| store.settles()).await? {
+            return Ok(false);
+        }
+        if !self.shared.store.with(|store| store.keeps_output_well()) {
+            return Ok(true);
+        }
+        let threads = self
+            .with_store(|store| {
+                store.forget_whats_damaged();
+                store.threads_with_output()
+            })
+            .await?;
+        for some in threads.chunks(AT_ONCE) {
+            let some = some.to_vec();
+            self.with_store(move |store| store.forget_what_has_no_event(&some))
+                .await?;
+            sleep(REST).await;
+        }
+        Ok(true)
+    }
+
+    pub(super) async fn keep_some_output_apart(&self) -> Result<Did> {
+        if self
+            .with_store(|store| store.forget_some_of_deleted())
+            .await?
+        {
+            return Ok(Did::Some);
+        }
+        if self.with_store(|store| store.give_room_back()).await? {
+            return Ok(Did::Some);
+        }
+        if let Some(piece) = self.with_store(|store| store.next_to_move()).await? {
+            let ready = in_the_background(move || piece.pack()).await?;
+            self.with_store(move |store| store.moves(&ready)).await?;
+            return Ok(Did::Some);
+        }
+        if let Some(small) = self.with_store(|store| store.could_be_smaller()).await?
+            && self.hold_turns()
+        {
+            let made = self.make_smaller(small).await;
+            self.let_turns();
+            made?;
+        }
+        Ok(Did::Nothing)
+    }
+
+    async fn make_smaller(&self, small: MadeSmall) -> Result<()> {
+        self.with_store(|store| store.waits_for_long(true)).await?;
+        let made = in_the_background(move || small.make()).await;
+        self.with_store(|store| store.waits_for_long(false)).await?;
+        made?;
+        self.with_store(|store| store.is_small()).await
+    }
+
+    async fn with_store<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut crate::store::Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let shared = self.shared.clone();
+        in_the_background(move || shared.store.with(work)).await
+    }
+}
+
+async fn in_the_background<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = meh_telemetry::blocking(work).await;
+    done.unwrap_or_else(|error| Err(StoreError::Output(error.into())))
+}

@@ -104,6 +104,7 @@ impl GatewayError {
             Self::TooSlow(_) => ErrorCode::TooSlow,
             Self::Worker(failure) => match failure.kind {
                 FailureKind::NoThread => ErrorCode::NoThread,
+                FailureKind::Gone => ErrorCode::Gone,
                 FailureKind::Unreachable => ErrorCode::Offline,
                 FailureKind::TimedOut => ErrorCode::TooSlow,
                 FailureKind::TooOld => ErrorCode::DeviceTooOld,
@@ -676,9 +677,7 @@ struct After {
 }
 
 #[derive(Deserialize)]
-struct InBrief {
-    #[serde(default)]
-    brief: bool,
+struct AtFirst {
     #[serde(default)]
     turns: Option<usize>,
 }
@@ -721,7 +720,7 @@ async fn log(
     Query(Limit { limit }): Query<Limit>,
 ) -> Result<Json<Vec<Event>>> {
     gateway
-        .events(device, thread, after, limit as usize, false)
+        .events(device, thread, after, limit as usize, limit != 1)
         .await
         .map(Json)
 }
@@ -741,17 +740,13 @@ async fn events(
     UntilRemoved(mut session): UntilRemoved,
     Path(thread): Path<ThreadId>,
     Query(After { after }): Query<After>,
-    Query(InBrief { brief, turns }): Query<InBrief>,
+    Query(AtFirst { turns }): Query<AtFirst>,
 ) -> Result<Response> {
     gateway.worker_of(thread)?;
     let (out, received) = mpsc::channel(64);
     let (news_out, mut news) = mpsc::channel(64);
     let asked_by = meh_telemetry::here();
-    let asked = Asked {
-        after,
-        brief,
-        turns,
-    };
+    let asked = Asked { after, turns };
     tokio::spawn(async move {
         let send = async {
             while let Some(news) = news.recv().await {

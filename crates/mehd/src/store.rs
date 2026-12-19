@@ -3,6 +3,7 @@ mod counted;
 pub mod inbox;
 mod ledger;
 pub mod news;
+mod output;
 mod ports;
 pub mod pull_requests;
 mod repaired;
@@ -10,6 +11,8 @@ mod search;
 mod turns;
 
 use crate::{
+    home::Home,
+    log_error,
     migrate::{Failure, MigrateError, Step, migrate},
     spare::Spare,
     worktree::Worktree,
@@ -18,6 +21,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
 use meh_link::shared::Setup;
 use meh_proto::{
+    brief::in_brief,
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
     id::{BlobId, ProjectId, ThreadId},
@@ -25,6 +29,8 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::Hold;
+pub use output::moving::MadeSmall;
+use output::{Output, Printed, moving};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -35,6 +41,8 @@ use std::{
 };
 
 const DELETED: &str = "deleted";
+const APART: &str = "apart";
+const OUTPUT_APART: &str = "output-apart";
 const MAY_START_AGAIN_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, thiserror::Error)]
@@ -53,6 +61,8 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("the agent has it already")]
     Taken,
+    #[error("couldn't read or write what was printed: {0}")]
+    Output(Failure),
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -234,6 +244,9 @@ pub fn ends_a_turn(kind: &EventKind) -> bool {
 
 pub struct Store {
     db: Connection,
+    output: Output,
+    home: Option<Home>,
+    is_settled: bool,
     spare: Option<Spare>,
     #[cfg(test)]
     breaks: Option<Breaks>,
@@ -251,6 +264,20 @@ impl Store {
         Self::prepare(Connection::open_in_memory()?, None)
     }
 
+    fn of(db: Connection, path: Option<&Path>) -> Self {
+        let is_on_disk = db.path().is_some_and(|path| !path.is_empty());
+        let on_disk = path.filter(|_| is_on_disk);
+        Self {
+            output: on_disk.map_or_else(Output::in_memory, Output::beside),
+            db,
+            home: None,
+            is_settled: false,
+            spare: path.map(Spare::beside),
+            #[cfg(test)]
+            breaks: None,
+        }
+    }
+
     fn prepare(mut db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
@@ -261,13 +288,15 @@ impl Store {
         if let Err(error) = ports::give_missing(&mut db) {
             meh_telemetry::report!(error, "couldn't give every thread a port");
         }
-        let spare = path.map(Spare::beside);
-        Ok(Self {
-            db,
-            spare,
-            #[cfg(test)]
-            breaks: None,
-        })
+        let mut store = Self::of(db, path);
+        let home = path.and_then(Path::parent);
+        store.home = home.map(|home| Home(home.to_owned()));
+        if store.setting(OUTPUT_APART)? {
+            store.output.take_new();
+        }
+        let settled = store.settles();
+        log_error("couldn't save that output is kept apart", settled);
+        Ok(store)
     }
 
     pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
@@ -326,6 +355,10 @@ impl Store {
     ) -> Result<Written> {
         let mut kinds = first.into_iter();
         let kind = kinds.next().ok_or(ApplyError::NotCreated)?;
+        let first: Vec<_> = kinds.collect();
+        if first.iter().any(has_files_apart) {
+            moving::to_forget(&self.db, thread)?;
+        }
         let created = Event {
             seq: 1,
             at_ms,
@@ -348,10 +381,11 @@ impl Store {
         insert_event(&tx, thread, &created)?;
         search::note(&tx, thread, &created)?;
         let rest = Change {
-            events: kinds.collect(),
+            events: first,
             ..Change::default()
         };
-        let mut written = write(&tx, thread, at_ms, &rest)?;
+        let mut written = write(&tx, &self.output, thread, at_ms, &rest)?;
+        moving::is_forgotten(&tx, thread)?;
         tx.commit()?;
         written.events.insert(0, created);
         Ok(written)
@@ -380,7 +414,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let written = write(&tx, thread, at_ms, change)?;
+        let written = write(&tx, &self.output, thread, at_ms, change)?;
         tx.commit()?;
         Ok(written)
     }
@@ -396,7 +430,37 @@ impl Store {
             params![thread.to_string(), after as i64, limit as i64],
             |row| row.get::<_, String>(0),
         )?;
-        rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
+        let events = rows.map(|body| Ok(serde_json::from_str(&body?)?));
+        Ok(in_brief(events.collect::<Result<_>>()?))
+    }
+
+    pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {
+        if self.summary(thread)?.is_none() {
+            return Err(StoreError::NoThread);
+        }
+        let mut query = self.db.prepare_cached(
+            "SELECT body, body ->> ('$.' || ?3) IS NOT NULL FROM events
+             WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT 1",
+        )?;
+        let its = params![thread.to_string(), after as i64, APART];
+        let found = query.query_row(its, |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        });
+        let Some((body, is_apart)) = found.optional()? else {
+            return Ok(None);
+        };
+        let mut event: Event = serde_json::from_str(&body)?;
+        if !is_apart {
+            return Ok(Some(event));
+        }
+        let printed = self.output.printed(thread, event.seq);
+        if let Some(printed) = printed.map_err(StoreError::Output)? {
+            return Ok(Some(printed.back_in(event)));
+        }
+        if let EventKind::Step(step) = &mut event.kind {
+            step.is_gone();
+        }
+        Ok(Some(event))
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -575,14 +639,18 @@ impl Store {
     }
 
     pub fn blob(&self, id: BlobId, thread: ThreadId) -> Result<Option<(String, Vec<u8>)>> {
-        Ok(self
+        let not_moved = self
             .db
             .query_row(
                 "SELECT mime, bytes FROM blobs WHERE id = ?1 AND thread = ?2",
                 [id.to_string(), thread.to_string()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?)
+            .optional()?;
+        if not_moved.is_some() || !exists(&self.db, thread)? {
+            return Ok(not_moved);
+        }
+        self.output.file(id, thread).map_err(StoreError::Output)
     }
 
     pub fn delete(&mut self, thread: ThreadId, now_ms: u64) -> Result<Option<Told>> {
@@ -602,7 +670,10 @@ impl Store {
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             [DELETED, &deleted],
         )?;
+        moving::to_forget(&tx, thread)?;
         tx.commit()?;
+        let forgotten = self.forget_some_of_deleted();
+        log_error("couldn't delete what a thread printed yet", forgotten);
         Ok(told)
     }
 
@@ -612,13 +683,19 @@ impl Store {
     }
 }
 
-fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Result<Written> {
+fn write(
+    db: &Connection,
+    output: &Output,
+    thread: ThreadId,
+    at_ms: u64,
+    change: &Change,
+) -> Result<Written> {
     let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
     let before = summary.clone();
     summary.note_what_shows();
     let mut events = vec![];
     for kind in &change.events {
-        events.push(add(db, thread, &mut summary, at_ms, kind.clone())?);
+        events.push(add(db, output, thread, &mut summary, at_ms, kind.clone())?);
     }
     let local = change.local.as_ref();
     let local = local.map(|local| write_local(db, thread, local));
@@ -634,7 +711,7 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
             unread: true,
             because: None,
         };
-        events.push(add(db, thread, &mut summary, at_ms, unread)?);
+        events.push(add(db, output, thread, &mut summary, at_ms, unread)?);
     }
     if summary != before {
         write_summary(db, thread, &summary)?;
@@ -650,6 +727,7 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
 
 fn add(
     db: &Connection,
+    output: &Output,
     thread: ThreadId,
     summary: &mut Summary,
     at_ms: u64,
@@ -662,8 +740,8 @@ fn add(
     };
     summary.apply(&event)?;
     measure(&mut event);
-    lift(db, thread, &mut event)?;
-    insert_event(db, thread, &event)?;
+    let files = lift(&mut event);
+    put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
     if matches!(event.kind, EventKind::TurnFinished { .. }) {
@@ -728,7 +806,8 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
         let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse()) else {
             continue;
         };
-        lift(tx, id, &mut event)?;
+        let files = lift(&mut event);
+        keep_here(tx, id, &files)?;
         tx.execute(
             "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
             params![thread, seq, serde_json::to_string(&event)?],
@@ -738,43 +817,115 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
     Ok(())
 }
 
-fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
-    let content = content(&mut event.kind);
-    for (mime, data) in content.iter_mut().filter_map(data) {
+#[derive(Clone, Debug, PartialEq)]
+pub struct File {
+    id: BlobId,
+    mime: String,
+    bytes: Vec<u8>,
+}
+
+fn is_big(data: &Data) -> bool {
+    matches!(data, Data::Text(text) | Data::Base64(text) if text.len() > INLINE_LIMIT)
+}
+
+fn is_for_an_agent(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::UserMessage { .. } | EventKind::MessageEdited { .. }
+    )
+}
+
+fn has_files_apart(kind: &EventKind) -> bool {
+    if is_for_an_agent(kind) {
+        return false;
+    }
+    let mut kind = kind.clone();
+    let mut files = content(&mut kind).iter_mut().filter_map(data);
+    files.any(|(_, data)| is_big(data))
+}
+
+fn lift(event: &mut Event) -> Vec<File> {
+    let at_ms = event.at_ms;
+    let mut files = vec![];
+    for (mime, data) in content(&mut event.kind).iter_mut().filter_map(data) {
+        if !is_big(data) {
+            continue;
+        }
         let (bytes, text) = match &*data {
-            Data::Text(text) if text.len() > INLINE_LIMIT => (text.clone().into_bytes(), true),
-            Data::Base64(base64) if base64.len() > INLINE_LIMIT => {
-                let Ok(bytes) = STANDARD.decode(base64) else {
-                    continue;
-                };
-                (bytes, false)
-            }
-            _ => continue,
+            Data::Text(text) => (text.clone().into_bytes(), true),
+            Data::Base64(base64) => match STANDARD.decode(base64) {
+                Ok(bytes) => (bytes, false),
+                Err(_) => continue,
+            },
+            Data::Blob { .. } => continue,
         };
-        let id = BlobId::made_at(event.at_ms);
-        db.execute(
-            "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
-            params![id.to_string(), thread.to_string(), mime, bytes],
-        )?;
+        let (id, mime) = (BlobId::made_at(at_ms), mime.to_owned());
         *data = Data::Blob {
             id,
             bytes: bytes.len() as u64,
             text,
         };
+        files.push(File { id, mime, bytes });
+    }
+    files
+}
+
+fn keep_here(db: &Connection, thread: ThreadId, files: &[File]) -> Result<()> {
+    for File { id, mime, bytes } in files {
+        db.execute(
+            "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
+            params![id.to_string(), thread.to_string(), mime, bytes],
+        )?;
     }
     Ok(())
 }
 
+fn put(
+    db: &Connection,
+    output: &Output,
+    thread: ThreadId,
+    event: &Event,
+    files: &[File],
+) -> Result<()> {
+    let apart = Printed::apart(event);
+    if apart.is_none() && files.is_empty() {
+        return insert_event(db, thread, event);
+    }
+    if is_for_an_agent(&event.kind) {
+        keep_here(db, thread, files)?;
+        return insert_event(db, thread, event);
+    }
+    let printed = apart.as_ref().map(|(_, printed)| printed);
+    if !output.keeps(thread, event.seq, printed, files) {
+        if output.takes_new() {
+            moving::starts_again(db)?;
+        }
+        keep_here(db, thread, files)?;
+        return insert_event(db, thread, event);
+    }
+    let Some((short, _)) = apart else {
+        return insert_event(db, thread, event);
+    };
+    let mut body = serde_json::to_value(short)?;
+    body[APART] = true.into();
+    insert_body(db, thread, event.seq, &body.to_string())
+}
+
 fn insert_event(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
+    insert_body(db, thread, event.seq, &serde_json::to_string(event)?)
+}
+
+fn insert_body(db: &Connection, thread: ThreadId, seq: u64, body: &str) -> Result<()> {
     db.execute(
         "INSERT INTO events (thread, seq, body) VALUES (?1, ?2, ?3)",
-        params![
-            thread.to_string(),
-            event.seq as i64,
-            serde_json::to_string(event)?
-        ],
+        params![thread.to_string(), seq as i64, body],
     )?;
     Ok(())
+}
+
+fn exists(db: &Connection, thread: ThreadId) -> Result<bool> {
+    let mut query = db.prepare_cached("SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1)")?;
+    Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
 }
 
 fn read_summary(db: &Connection, thread: ThreadId) -> Result<Option<Summary>> {
@@ -1150,11 +1301,7 @@ pub mod tests {
         let path = folder.join("threads.db");
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..1]).unwrap();
-        let store = Store {
-            db,
-            spare: None,
-            breaks: None,
-        };
+        let store = Store::of(db, None);
         let thread = with_old_thread(&store);
         let old = Event {
             seq: 2,
@@ -1176,11 +1323,7 @@ pub mod tests {
     fn the_day_it_kept_itself_goes_and_its_settings_stay() {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS[..12]).unwrap();
-        let store = Store {
-            db,
-            spare: None,
-            breaks: None,
-        };
+        let store = Store::of(db, None);
         store.set_setting("load-of-day", &[1]).unwrap();
         store.set_setting("clones-to", &"/a").unwrap();
         let store = Store::prepare(store.db, None).unwrap();
