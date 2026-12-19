@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+
+const root = resolve(import.meta.dirname, '..');
+const astGrep = join(root, 'web/conversation/node_modules/.bin/ast-grep');
+const GATEWAY = 'crates/mehd/src/gateway';
+
+function refused(file, code) {
+  const folder = mkdtempSync(join(tmpdir(), 'meh-rules-'));
+  try {
+    for (const its of ['rules', 'sgconfig.yml']) cpSync(join(root, its), join(folder, its), { recursive: true });
+    const path = join(folder, GATEWAY, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, code);
+    const { stdout, stderr } = spawnSync(astGrep, ['scan', '--json=compact'], { cwd: folder, encoding: 'utf8' });
+    assert.ok(stdout, stderr);
+    return [...new Set(JSON.parse(stdout).map(({ ruleId }) => ruleId))];
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+
+const each = (files, expected) => {
+  for (const [file, code] of files) assert.deepEqual(refused(file, code), expected, `${file}: ${code}`);
+};
+
+const COMPONENT = 'components/agents.rs';
+const DEEPER = 'components/agents/store.rs';
+
+test('a component never uses another one, or what is above it', () => {
+  each(
+    [
+      [COMPONENT, 'use crate::gateway::components::skills;'],
+      [COMPONENT, 'use crate::gateway::{Result, components::skills::State};'],
+      [COMPONENT, 'use crate::{gateway::{Step, components::{skills}}, now_ms};'],
+      [COMPONENT, 'fn a(step: &mut Step) { crate::gateway::components::skills::add(step) }'],
+      [COMPONENT, 'fn a(state: &crate::gateway::components::skills::State) {}'],
+      [COMPONENT, 'use crate::gateway; fn a() { gateway::components::skills::add() }'],
+      [COMPONENT, 'use crate::gateway::together::removal;'],
+      [COMPONENT, 'use crate::gateway::{Components};'],
+      [COMPONENT, 'use crate::gateway::{Core, Step};'],
+      [DEEPER, 'use crate::gateway::components::skills;'],
+      ['components.rs', 'use crate::gateway::together::removal;'],
+    ],
+    ['gateway-components-stay-apart'],
+  );
+});
+
+test('shared never uses a component, and the base uses neither', () => {
+  each(
+    [
+      ['shared/access.rs', 'use crate::gateway::components::agents;'],
+      ['shared/access.rs', 'use crate::gateway::together::fit;'],
+    ],
+    ['gateway-components-stay-apart'],
+  );
+  each(
+    [
+      ['base/board.rs', 'use crate::gateway::components::agents;'],
+      ['base/board.rs', 'use crate::gateway::{Result, together::fit};'],
+      ['base/board.rs', 'use crate::gateway::Core;'],
+    ],
+    ['gateway-components-stay-apart'],
+  );
+  each(
+    [
+      ['base/board.rs', 'use crate::gateway::shared::Access;'],
+      ['base/board.rs', 'use crate::gateway::{Result, shared::Access};'],
+      ['base/board.rs', 'fn a(step: &crate::gateway::Step) {}'],
+      ['base.rs', 'use crate::gateway::Gateway;'],
+    ],
+    ['gateway-base-uses-nothing-above'],
+  );
+});
+
+test('what is redone never uses what is not', () => {
+  each(
+    [
+      [COMPONENT, 'use crate::gateway::lending::lend;'],
+      [COMPONENT, 'use crate::gateway::{Result, lending::{lend}};'],
+      [COMPONENT, 'use crate::{gateway::{lending}};'],
+      [COMPONENT, 'fn a() { crate::gateway::lending::lend() }'],
+      [COMPONENT, 'fn a(store: &crate::gateway::Store) {}'],
+      [COMPONENT, 'use crate::gateway::*;'],
+      [COMPONENT, 'use crate::gateway as all;'],
+      [COMPONENT, 'use crate::gateway::{self as all};'],
+      ['base/db.rs', 'use crate::gateway::store::Store;'],
+      ['shared/access.rs', 'use crate::gateway::{base::Board, changes::accept};'],
+      ['together/reports.rs', 'use crate::gateway::{Core, lending::lend};'],
+    ],
+    ['gateway-uses-only-whats-redone'],
+  );
+});
+
+test('a path cannot lead out of a folder unseen', () => {
+  each(
+    [
+      [DEEPER, 'use super::super::skills;'],
+      [DEEPER, 'use super::{Said, super::skills};'],
+      [DEEPER, 'fn a() { self::super::super::skills::add() }'],
+      ['base/board.rs', 'use super::super::lending;'],
+      ['together/start.rs', 'use super::super::lending;'],
+    ],
+    ['gateway-paths-say-where-they-lead'],
+  );
+  each(
+    [
+      ['components/agents/store/deep.rs', 'use super::super::super::skills;'],
+      ['base/db/deep.rs', 'use super::super::super::lending;'],
+    ],
+    ['gateway-paths-say-where-they-lead-from-deeper'],
+  );
+  each(
+    [
+      [COMPONENT, 'use super::skills;'],
+      [COMPONENT, 'use super::{skills};'],
+      [COMPONENT, 'fn a() { super::skills::add() }'],
+      [COMPONENT, 'fn a() { assert!(super::skills::is_on()) }'],
+      ['together.rs', 'use super::lending;'],
+    ],
+    ['gateway-component-doesnt-look-beside-itself'],
+  );
+});
+
+test('what is redone changes things only in a save', () => {
+  each(
+    [
+      [COMPONENT, 'fn a(board: &mut Board) { board.index_mut().models.clear() }'],
+      ['together/start.rs', 'fn a(core: &mut Core) { core.index.index_mut().models.clear() }'],
+      ['base/work.rs', 'fn a(board: &mut Board) { Board::index_mut(board).models.clear() }'],
+      ['shared/access.rs', 'fn a(gateway: &Gateway) { gateway.core().index.models.len() }'],
+      [COMPONENT, 'fn a(gateway: &Gateway, op: Op) { gateway.set(op) }'],
+      ['together/start.rs', 'fn a(core: &mut Core, news: News) { core.index.show(news) }'],
+      ['together/start.rs', 'fn a(core: &mut Core) { core.store.put_quota() }'],
+      ['together/start.rs', 'fn a(core: &mut Core, next: Shared) { core.shared = next }'],
+    ],
+    ['gateway-changes-only-in-a-save'],
+  );
+  each([[COMPONENT, 'fn a(step: &Step) { step.parts() }']], ['gateway-parts-are-for-together']);
+  each(
+    [
+      [COMPONENT, 'impl Gateway { pub fn add(&self) {} }'],
+      [COMPONENT, 'impl Adds for crate::gateway::Step<\'_> {}'],
+      ['together/start.rs', 'impl Core { pub fn start(&self) {} }'],
+    ],
+    ['gateway-has-no-methods-from-its-parts'],
+  );
+});
+
+test('a macro hides nothing', () => {
+  each(
+    [
+      [COMPONENT, 'fn a() { tracing::info!("{}", crate::gateway::usage::total()) }'],
+      ['together/start.rs', 'fn a() { vec![(crate::gateway::lending::lend(),)] }'],
+      ['together/start.rs', 'fn a(core: &mut Core) { matches!(core.index.index_mut(), _) }'],
+    ],
+    ['gateway-isnt-hidden-in-a-macro'],
+  );
+});
+
+test('what goes down, and tests, are left alone', () => {
+  each(
+    [
+      [COMPONENT, 'mod store; use crate::gateway::{Result, Step, View, base::Tx, shared::Access}; pub(super) struct State;'],
+      [COMPONENT, '#[cfg(test)] mod tests { use super::*; use crate::gateway::{bench::Bench, components::skills}; }'],
+      ['components/agents/tests.rs', 'use super::*; use crate::gateway::{bench::Bench, together::removal};'],
+      [DEEPER, 'use super::{Said, SaidBy}; use crate::gateway::base::Tx;'],
+      ['base/board.rs', 'use super::db; impl Board { pub fn index_mut(&mut self) {} }'],
+      ['shared/access.rs', 'use super::settings; use crate::gateway::{Gateway, shared::devices};'],
+      ['together/start.rs', 'use crate::gateway::{Components, Core, components::agents}; fn a(step: &Step) { step.parts() }'],
+      [COMPONENT, 'fn a(path: &Path, asked: Asked) { let components = path.components(); (asked.parts, asked.core, components) }'],
+      [DEEPER, 'fn a() { vec![super::said()] }'],
+      ['components/agents/store/deep.rs', 'use super::super::Said;'],
+      ['base/db/deep.rs', 'use super::super::Board;'],
+      ['together/reports.rs', 'fn a(core: &mut Core) { core.save(Keep::Soon, |step| Ok(())); core.view().show(news) }'],
+      ['lending.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
+    ],
+    [],
+  );
+});

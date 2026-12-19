@@ -112,7 +112,7 @@ const quickChecks = () => [
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'send', 'checks', 'packages', 'dev', 'hook', 'traces', 'room-for-tests', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'traces', 'room-for-tests', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 

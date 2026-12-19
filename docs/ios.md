@@ -52,8 +52,8 @@ The first design was made as screenshots in December 2026. These are its decisio
   unsaved work, because it can't ask a worker: those worktrees stay, and the thread's menu on the desktop can delete them.
 - **A new thread says where it runs.** Beside the project are the device and the profile, each only when there are two
   or more to choose from. What's picked at first, what's refused and the note above the composer come from
-  `meh_client::compose`, as on the desktop. There are no tags yet, and no model or effort: a device has to be asked for
-  its models, and a phone may not ask one.
+  `meh_client::compose`, as on the desktop. There are no tags yet, and no model or effort. The gateway has the models
+  now, in `Index::models`, so it can get them.
 - **A thread whose device is off says so.** One you've had open stays readable, with a line above the composer. Without
   a copy, the desktop's words stand where the conversation goes.
 - **Wider windows get columns,** by the window's width, not the device: from 600 points, as on iPad,

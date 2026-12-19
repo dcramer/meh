@@ -113,6 +113,45 @@ Then:
   `Board` in `meh-client/src/board.rs` does this for both apps. When nobody can know what comes of it, such as an update
   or a sign-in, the app shows that it's under way instead. `docs/motion.md` has the rest.
 
+## Where code goes in the gateway
+
+The gateway moves into four folders, one component at a time ([#264](https://github.com/dcramer/meh/issues/264)). Each
+uses only itself and what's below it:
+
+| In `mehd/src/gateway` | Has |
+| --- | --- |
+| **`together/`** | What several components do in a fixed order: starting, taking a device's reports, removing something |
+| **`components/`** | One file or folder for each thing the gateway keeps, with its state, rules and tables. It never uses another one |
+| **`shared/`** | What several components need. It's made once something goes there |
+| **`base/`** | The database, and the `Board`: the `Index` and its news |
+
+What isn't redone is still beside them. It may call into `together/`, and nothing in the folders uses it.
+`rules/gateway-calls-go-down.yml` checks all of this.
+
+A component has a `State` that's private to it, and functions that take a `Step` or a `View`. To add one, add its `State`
+to `Components` in `save.rs`, and the compiler asks for the rest: each function in `together/` takes `Components` apart
+by name. A table is one more step at the end of `STEPS` in `store.rs`. What clients should see gets a field in `Index`, a
+kind of `News`, and a line in `Index::apply`.
+
+### A save
+
+`Core::save` is how a component changes anything:
+
+1. The work gets a `Step`. It writes with `tx()`, and says with `change` and `show` what follows in memory and in the
+   news. It sees everything as it was before the save.
+2. If anything fails, also at the end, nothing changed on disk or in memory, and nobody heard.
+3. Once it's saved, memory changes, then clients hear it.
+
+`Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
+again. A `View` is for what's never saved: it reads and shows.
+
+### Which models there are
+
+Each worker says which models its agents have, for each profile, after every `Hello` and when that changed. The gateway
+keeps it, so it's known while a device is off. `components/agents.rs` makes one list for each profile of what its devices
+said, and the newest agent decides. `api/agents.rs` in `meh-link` answers the rest for everyone: `offered`, `usual` and
+`has`. When `has` doesn't know, such as with an older worker, a thread may still go there.
+
 ## What's true of one agent
 
 Claude Code, Codex and Antigravity differ in where they come from, how you sign in, what they call things and how they
