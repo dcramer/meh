@@ -1,6 +1,6 @@
 use crate::{
+    bench::{Bench, ends},
     network::without_the_internet,
-    offline::{Offline, ends},
 };
 use meh_proto::{
     event::{EventKind, TurnEnd},
@@ -14,48 +14,48 @@ fn allow(folder: &Path, mode: u32) {
 }
 
 async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
-    let offline = Offline::new(harness, as_it_is).await;
-    let (agents, worker) = offline.start();
+    let bench = Bench::pretend(harness, as_it_is).await;
+    let (agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let thread = offline.thread(&worker, "What colour is the shed?").await;
+    let thread = bench.thread(&worker, "What colour is the shed?").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let first = worker.local(thread).unwrap().session.unwrap();
     worker.stop().await;
     drop((worker, updates, agents));
 
-    let records = offline.account.join(match harness {
+    let records = bench.account.join(match harness {
         Harness::ClaudeCode => "projects",
         _ => "sessions",
     });
-    let (agents, worker) = offline.start();
+    let (agents, worker) = bench.start();
     let mut updates = worker.updates();
     allow(&records, 0o0);
-    offline.say(&worker, thread, "Is it dry?").await;
+    bench.say(&worker, thread, "Is it dry?").await;
     let unreadable = ends(&mut updates).await;
     allow(&records, 0o700);
     let TurnEnd::Failed { error } = unreadable else {
         panic!("{harness:?}: {unreadable:?}");
     };
     assert!(error.contains("it may still be there"), "{error}");
-    offline.say(&worker, thread, "Is it dry now?").await;
+    bench.say(&worker, thread, "Is it dry now?").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
     let session = worker.local(thread).unwrap().session;
     assert_eq!(session.as_ref(), Some(&first));
-    let last = offline.last_heard("Is it dry now?");
+    let last = bench.last_heard("Is it dry now?");
     for once in ["What colour is the shed?", "Is it dry?", "Is it dry now?"] {
         assert_eq!(last.matches(once).count(), 1, "{once}: {last}");
     }
     worker.stop().await;
     drop((worker, updates));
-    agents.forget(offline.profile, &first);
+    agents.forget(bench.profile, &first);
     drop(agents);
 
-    let (_agents, worker) = offline.start();
+    let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
     for said in ["Paint the door too.", "And the fence."] {
-        offline.say(&worker, thread, said).await;
+        bench.say(&worker, thread, said).await;
         assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
-        let heard = offline.last_heard(said);
+        let heard = bench.last_heard(said);
         for once in ["What colour is the shed?", "Paint the door too.", said] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
         }

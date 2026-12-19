@@ -1,3 +1,4 @@
+use crate::mind::{Does, Mind};
 use axum::{
     Router,
     body::Bytes,
@@ -70,13 +71,15 @@ impl Certificate {
 
 pub struct PretendAnthropic {
     pub url: String,
+    pub mind: Mind,
     heard: Heard,
 }
 
 impl PretendAnthropic {
     pub async fn as_an_address_and_a_proxy(certificate: &Certificate) -> Self {
-        let heard = Heard::default();
-        let app = Router::new().fallback(respond).with_state(heard.clone());
+        let (heard, mind) = (Heard::default(), Mind::default());
+        let state = (heard.clone(), mind.clone());
+        let app = Router::new().fallback(respond).with_state(state);
         let (server, api) = listen().await;
         tokio::spawn(async move { axum::serve(server, app).await });
         let (listener, address) = listen().await;
@@ -88,6 +91,7 @@ impl PretendAnthropic {
         });
         Self {
             url: format!("http://{address}"),
+            mind,
             heard,
         }
     }
@@ -157,19 +161,8 @@ pub fn is_for_a_name(request: &Value) -> bool {
     request["output_config"]["format"]["type"] == "json_schema"
 }
 
-fn tool_to_use(request: &Value) -> Option<(String, String)> {
-    let mut said = request["messages"].as_array()?.iter();
-    let last = said.rfind(|message| message["role"] == "user")?;
-    let asked = last["content"]
-        .as_array()?
-        .iter()
-        .find_map(|block| block["text"].as_str()?.strip_prefix("Use "));
-    let (name, input) = asked?.split_once(' ')?;
-    Some((name.to_owned(), input.to_owned()))
-}
-
 async fn respond(
-    State(heard): State<Heard>,
+    State((heard, mind)): State<(Heard, Mind)>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -179,12 +172,11 @@ async fn respond(
     let with: Vec<_> = with.into_iter().flatten().collect();
     let is_work = uri.path() == "/v1/messages";
     let request = serde_json::from_slice(&body).unwrap_or_default();
-    let said = if is_for_a_name(&request) {
-        r#"{"title":"Token refresh race"}"#
+    let does = if is_for_a_name(&request) {
+        Does::Says(r#"{"title":"Token refresh race"}"#.to_owned())
     } else {
-        "Done."
+        mind.does(&request)
     };
-    let uses = tool_to_use(&request);
     let number = rand::random::<u32>();
     heard.lock().unwrap().push(Asked {
         path: uri.path().to_owned(),
@@ -196,13 +188,13 @@ async fn respond(
         return StatusCode::NOT_FOUND.into_response();
     }
     let usage = json!({"input_tokens": 3, "output_tokens": 1});
-    let (block, delta, stops) = match uses {
-        Some((name, input)) => (
+    let (block, delta, stops) = match does {
+        Does::Uses(name, input) => (
             json!({"type": "tool_use", "id": format!("toolu_{number}"), "name": name, "input": {}}),
-            json!({"type": "input_json_delta", "partial_json": input}),
+            json!({"type": "input_json_delta", "partial_json": input.to_string()}),
             "tool_use",
         ),
-        None => (
+        Does::Says(said) => (
             json!({"type": "text", "text": ""}),
             json!({"type": "text_delta", "text": said}),
             "end_turn",

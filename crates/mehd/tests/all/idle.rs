@@ -1,6 +1,6 @@
 use crate::{
+    bench::{Bench, ends, ends_with, processes_of},
     network::without_the_internet,
-    offline::{Offline, ends, ends_with, processes_of},
 };
 use meh_proto::{event::TurnEnd, id::ThreadId, profile::Harness, thread::Mark};
 use mehd::worker::Limits;
@@ -8,10 +8,10 @@ use serde_json::json;
 use std::{process::Command, time::Duration};
 
 async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
-    let offline = Offline::new(harness, false).await;
-    let (_agents, worker) = offline.start();
+    let bench = Bench::pretend(harness, false).await;
+    let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let thread = offline.thread(&worker, "What colour is the shed?").await;
+    let thread = bench.thread(&worker, "What colour is the shed?").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let session = worker.local(thread).unwrap().session.unwrap();
     for (said, waits_ms) in [("Is it dry?", 1000), ("Is it dry now?", 0), ("Still?", 5)] {
@@ -22,9 +22,9 @@ async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
         });
         assert!(kills.filter(|killed| *killed).count() > 0, "{harness:?}");
         tokio::time::sleep(Duration::from_millis(waits_ms)).await;
-        offline.say(&worker, thread, said).await;
+        bench.say(&worker, thread, said).await;
         assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
-        let heard = offline.last_heard(said);
+        let heard = bench.last_heard(said);
         for once in ["What colour is the shed?", said] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
         }
@@ -54,12 +54,12 @@ async fn only_the_server_is_left(thread: ThreadId) {
 }
 
 async fn stops_while_idle_and_comes_back(harness: Harness) {
-    let offline = Offline::new(harness, false).await;
+    let bench = Bench::pretend(harness, false).await;
     let limits = Limits {
         rests_after: SOON,
         ..Limits::default()
     };
-    let (_agents, worker) = offline.start_with(limits);
+    let (_agents, worker) = bench.start_with(limits);
     let mut updates = worker.updates();
     let serve = "setsid nohup sleep 60 < /dev/null > /dev/null 2>&1 &";
     let (serve, runs_on) = match harness {
@@ -72,17 +72,17 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
             json!({"cmd": "sleep 9", "yield_time_ms": 300}),
         ),
     };
-    let thread = offline.thread(&worker, &serve).await;
+    let thread = bench.thread(&worker, &serve).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let session = worker.local(thread).unwrap().session.unwrap();
     let mut used = vec![];
     for said in ["Is it dry?", "Is it dry now?"] {
         only_the_server_is_left(thread).await;
-        offline.say(&worker, thread, said).await;
+        bench.say(&worker, thread, said).await;
         let (end, usage) = ends_with(&mut updates).await;
         assert_eq!(end, TurnEnd::Finished, "{harness:?}");
         used.push(usage);
-        let heard = offline.last_heard(said);
+        let heard = bench.last_heard(said);
         assert_eq!(heard.matches(said).count(), 1, "{heard}");
         assert!(heard.contains("setsid nohup"), "{heard}");
         assert_eq!(worker.local(thread).unwrap().session, Some(session.clone()));
@@ -93,7 +93,7 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
 
     let tool = serve.split(' ').nth(1).unwrap();
     let runs_on = format!("Use {tool} {runs_on}");
-    offline.say(&worker, thread, &runs_on).await;
+    bench.say(&worker, thread, &runs_on).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     tokio::time::sleep(SOON * 4).await;
     let names = names_of(thread);
@@ -105,29 +105,29 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
 }
 
 async fn keeps_what_was_said_since_it_was_cleared() {
-    let offline = Offline::new(Harness::ClaudeCode, false).await;
+    let bench = Bench::pretend(Harness::ClaudeCode, false).await;
     let limits = Limits {
         rests_after: SOON,
         ..Limits::default()
     };
-    let (_agents, worker) = offline.start_with(limits);
+    let (_agents, worker) = bench.start_with(limits);
     let mut updates = worker.updates();
-    let thread = offline.thread(&worker, "The shed is red").await;
+    let thread = bench.thread(&worker, "The shed is red").await;
     ends(&mut updates).await;
     let first = worker.local(thread).unwrap().session;
     let mut used = vec![];
     for said in ["/clear", "The shed is blue", "What colour is it?"] {
-        offline.say(&worker, thread, said).await;
+        bench.say(&worker, thread, said).await;
         used.push(ends_with(&mut updates).await.1.output);
     }
     assert!(used[1] > 0 && used[2] > 0, "{used:?}");
     while !processes_of(thread).is_empty() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    offline.say(&worker, thread, "And now?").await;
+    bench.say(&worker, thread, "And now?").await;
     let (_, usage) = ends_with(&mut updates).await;
     assert_eq!(usage.output, used[2]);
-    let heard = offline.last_heard("And now?");
+    let heard = bench.last_heard("And now?");
     assert!(heard.contains("The shed is blue"), "{heard}");
     assert!(!heard.contains("The shed is red"), "{heard}");
     assert_ne!(worker.local(thread).unwrap().session, first);
@@ -135,13 +135,13 @@ async fn keeps_what_was_said_since_it_was_cleared() {
 }
 
 async fn says_what_it_goes_on_with() {
-    let offline = Offline::new(Harness::ClaudeCode, false).await;
-    let (_agents, worker) = offline.start();
+    let bench = Bench::pretend(Harness::ClaudeCode, false).await;
+    let (_agents, worker) = bench.start();
     let mut updates = worker.updates();
     let soon = json!({"delaySeconds": 600, "reason": "They take a while", "noop": false,
         "prompt": "Look at the checks again"});
     let first = format!("Use ScheduleWakeup {soon}");
-    let thread = offline.thread(&worker, &first).await;
+    let thread = bench.thread(&worker, &first).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let known = worker.summary(thread).unwrap();
     assert_eq!(known.mark(), Mark::Waiting);
@@ -154,7 +154,7 @@ async fn says_what_it_goes_on_with() {
 
     let daily = json!({"cron": "0 9 * * *", "prompt": "Look at the day", "recurring": true,
         "durable": true});
-    offline
+    bench
         .say(&worker, thread, &format!("Use CronCreate {daily}"))
         .await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
@@ -162,7 +162,7 @@ async fn says_what_it_goes_on_with() {
     let texts: Vec<_> = known.iter().map(|wake_up| &*wake_up.text).collect();
     assert_eq!(texts, ["Look at the checks again", "Look at the day"]);
 
-    offline
+    bench
         .say(&worker, thread, r#"Use ScheduleWakeup {"stop": true}"#)
         .await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);

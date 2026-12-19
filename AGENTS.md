@@ -23,7 +23,7 @@
 - A new app doesn't update a running `mehd`. Say so when a change needs both.
 - `./dev run` opens a window on the user's screen, and `./dev install` replaces their app and `mehd`.
   Ask first.
-- Ignored tests with `real` in their name use the user's accounts and cost money. Ask first. The others are free.
+- Ignored tests with `real` in their name use the user's accounts, and some cost money. Ask first. The others are free.
 
 ## Find out why
 - Every build that isn't for release traces itself, here and in tests. When something is slow, stuck, fails
@@ -36,6 +36,8 @@
 ## Builds
 - `./dev test` runs Rust tests with [nextest](https://nexte.st), each in a process of its own. It stops
   one after 3 minutes and names it. `.config/nextest.toml` has the limits.
+- Tests never ask a real model. They run the real agent with a pretend one, whose plan a test writes with
+  `tests/all/mind.rs`, from what a real one was seen to do. The only exception is one smoke test for each agent in `real.rs`.
 - What a run's tests leave in the temporary folder stays in `/tmp/meh-tests-<user>/` for an hour or more.
 - `./dev` runs `cargo` through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between
   worktrees and deletes old builds by itself. `target` is a link into its cache. The `cargo` you type has to

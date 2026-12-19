@@ -1,282 +1,51 @@
-use crate::host::Meh;
+use crate::{bench::Bench, work::does_its_work};
 use meh_link::api::Hidden;
 use meh_proto::{
-    content::Block,
-    event::{Event, EventKind, ModelChoice, PrState, StepKind, TurnEnd},
-    id::{ProfileId, ProjectId, ThreadId},
+    event::PrState,
     pr::{PrDetail, PrId},
     profile::{Harness, Model},
 };
 use mehd::{
-    adapter::{
-        Launcher, SignIn, Work,
-        agents::{Agents, Programs},
-    },
-    door::Door,
+    adapter::{Launcher, SignIn},
     gateway::{
         github::{GitHub, Places},
         kept::Source,
     },
-    install::Installer,
-    store::Store,
-    worker::{NewThread, Update, Worker},
 };
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-    time::Duration,
-};
+use std::process::Command;
 
-struct Bench {
-    dir: PathBuf,
-    profile: ProfileId,
-    harness: Harness,
-    choice: ModelChoice,
-    meh: Arc<Meh>,
-    door: Arc<Door>,
+fn small(model: &&Model) -> bool {
+    let sizes = ["haiku", "luna", "mini"];
+    sizes.iter().any(|name| model.id.contains(name))
 }
 
-impl Bench {
-    async fn new(harness: Harness, model: &str, effort: Option<&str>) -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::made_at(1)));
-        for folder in ["repo", "trees"] {
-            std::fs::create_dir_all(dir.join(folder)).unwrap();
-        }
-        std::fs::write(
-            dir.join("repo/calc.py"),
-            "def add(a, b):\n    return a - b\n",
-        )
-        .unwrap();
-        let git = "git init -q -b main && git add . && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q -m first";
-        let made = Command::new("sh")
-            .args(["-c", git])
-            .current_dir(dir.join("repo"))
-            .status();
-        assert!(made.unwrap().success());
-        let choice = ModelChoice {
-            model: model.into(),
-            effort: effort.map(Into::into),
-        };
-        let meh = Arc::<Meh>::default();
-        let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-        let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
-        door.clone().open(meh.clone(), nobody).await.unwrap();
-        Self {
-            dir,
-            profile: ProfileId::made_at(1),
-            harness,
-            choice,
-            meh,
-            door,
-        }
-    }
-
-    fn start(&self) -> (Worker, Arc<Agents>) {
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
-        let programs = Programs {
-            openai: String::new(),
-            installer: Arc::new(Installer::given(folder, "node".into())),
-        };
-        let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
-        agents.set_profile(self.profile, self.harness, SignIn::default());
-        let store = Store::open(&self.dir.join("threads.db")).unwrap();
-        (Worker::start(store, agents.clone()).unwrap(), agents)
-    }
-
-    fn thread(&self, say: &str) -> NewThread {
-        NewThread {
-            is_chat: false,
-            id: ThreadId::made_at(1),
-            title: None,
-            setup: Default::default(),
-            project: ProjectId::made_at(1),
-            profile: self.profile,
-            choice: self.choice.clone(),
-            repo: self.dir.join("repo"),
-            root: self.dir.join("trees"),
-            from: "main".into(),
-            parent: None,
-            sender: None,
-            content: vec![Block::text(say)],
-            device: None,
-            notes: Default::default(),
-        }
-    }
-}
-
-async fn turn(updates: &mut tokio::sync::broadcast::Receiver<Update>) -> String {
-    let mut said = String::new();
-    loop {
-        let update = tokio::time::timeout(Duration::from_secs(120), updates.recv());
-        let Update::Event { event, .. } = update.await.expect("the agent took too long").unwrap()
-        else {
-            continue;
-        };
-        match event.kind {
-            EventKind::AgentMessage { content, .. } => {
-                if let [Block::Text { text }] = content.as_slice() {
-                    said = text.clone();
-                }
-            }
-            EventKind::TurnFinished { end, usage } => {
-                assert_eq!(end, TurnEnd::Finished);
-                println!(
-                    "  {} out, cost {:?}: {said}",
-                    usage.output, usage.cost_micros
-                );
-                assert!(usage.output > 0);
-                return said;
-            }
-            _ => {}
-        }
-    }
-}
-
-async fn fixes_a_bug_and_remembers_it_after_a_restart(bench: Bench) {
-    let (worker, agents) = bench.start();
-    let (account, models) = agents
-        .inspect(bench.harness, &SignIn::default())
-        .await
-        .unwrap();
-    assert!(account.is_some(), "not signed in");
-    let model = &bench.choice.model;
-    assert!(
-        models.iter().any(|m| m.id == *model),
-        "{model} isn't in {models:?}"
-    );
-
-    let mut updates = worker.updates();
-    let new = bench.thread(
-        "In calc.py the function `add` returns a - b, but it should return a + b. Change that \
-         one line and nothing else. Don't commit it or test it. Remember the code word \
-         heron for later. Reply with one short sentence.",
-    );
-    let thread = worker.create(new).await.unwrap();
-    turn(&mut updates).await;
-
-    let fixed = std::fs::read_dir(bench.dir.join("trees"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let read = |at: &Path| std::fs::read_to_string(at.join("calc.py")).unwrap();
-    assert!(read(&fixed).contains("a + b"));
-    assert!(
-        read(&bench.dir.join("repo")).contains("a - b"),
-        "your checkout is untouched"
-    );
-    let log = worker.after(thread, 0, 500).unwrap();
-    let edit = log.iter().find_map(|e| match &e.kind {
-        EventKind::Step(s) if s.kind == StepKind::Edit && !s.files.is_empty() => {
-            Some(s.files[0].clone())
-        }
-        _ => None,
-    });
-    let by_command = |e: &Event| matches!(&e.kind, EventKind::Step(s) if s.kind == StepKind::Run && s.subject.contains("calc.py"));
-    match edit {
-        Some(edit) => assert_eq!(
-            (edit.path.as_str(), edit.added, edit.removed),
-            ("calc.py", 1, 1)
-        ),
-        None => assert!(
-            bench.harness == Harness::Codex && log.iter().any(by_command),
-            "the edit wasn't logged: {log:#?}"
-        ),
-    }
-
-    let title = if bench.harness == Harness::ClaudeCode {
-        worker.summary(thread).unwrap().title
-    } else {
-        let asked = "add() in calc.py subtracts, please fix it";
-        agents.title(bench.profile, asked).await.unwrap()
-    };
-    println!("  title: {title}");
-    assert!(
-        title.lines().count() == 1 && title.split_whitespace().count() <= 8,
-        "{title}"
-    );
-
-    drop((worker, agents, updates));
-    let (worker, _agents) = bench.start();
-    let mut updates = worker.updates();
-    let ask = vec![Block::text(
-        "What was the code word? Reply with just the word.",
-    )];
-    worker.send(thread, ask, None).await.unwrap();
-    assert!(turn(&mut updates).await.to_lowercase().contains("heron"));
-    std::fs::remove_dir_all(bench.dir).unwrap();
-}
-
-async fn uses_mehs_tools(bench: Bench) {
-    let (worker, _agents) = bench.start();
-    let mut updates = worker.updates();
-    let new = bench.thread(
-        "This checks a tool setup, so do exactly these two things, one at a time, and carry on \
-         if one fails:\n\
-         1. Run this shell command: echo \"port is $PORT\"\n\
-         2. Call the meh `notify` tool with the message: from a tool\n\
-         Then reply with the output of the command.",
-    );
-    let thread = worker.create(new).await.unwrap();
-    let said = turn(&mut updates).await;
-    let port = worker.local(thread).unwrap().port.unwrap();
-    assert!(
-        said.contains(&port.to_string()),
-        "the thread's port reached its commands"
-    );
-    let calls = bench.meh.0.lock().unwrap().clone();
-    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
-    assert_eq!(notes.count(), 1, "{calls:#?}");
-    assert!(calls.iter().all(|(by, ..)| *by == thread));
-    worker.delete(thread).await.unwrap();
-    std::fs::remove_dir_all(bench.dir).unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "runs the real Claude Code"]
-async fn claude_code() {
-    fixes_a_bug_and_remembers_it_after_a_restart(
-        Bench::new(Harness::ClaudeCode, "haiku", None).await,
-    )
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "runs the real Claude Code"]
-async fn claude_code_tools() {
-    uses_mehs_tools(Bench::new(Harness::ClaudeCode, "haiku", None).await).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "runs the real Codex"]
-async fn codex() {
-    fixes_a_bug_and_remembers_it_after_a_restart(on_codex().await).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "runs the real Codex"]
-async fn codex_tools() {
-    uses_mehs_tools(on_codex().await).await;
-}
-
-async fn on_codex() -> Bench {
-    let mut bench = Bench::new(Harness::Codex, "", Some("low")).await;
-    let (worker, agents) = bench.start();
-    let found = agents.inspect(Harness::Codex, &SignIn::default()).await;
+async fn works_on_your_account(harness: Harness) {
+    let mut bench = Bench::on_your_account(harness).await;
+    let (agents, worker) = bench.start();
+    let found = agents.inspect(harness, &SignIn::default()).await;
     drop((worker, agents));
     let (account, models) = found.unwrap();
     assert!(account.is_some(), "not signed in");
-    let small = |model: &&Model| ["luna", "mini"].iter().any(|name| model.id.contains(name));
-    let model = models
-        .iter()
-        .find(small)
-        .or(models.iter().find(|model| model.is_default));
-    bench.choice.model = model.expect("no models").id.clone();
-    println!("  {}", bench.choice.model);
-    bench
+    let first = models.iter().filter(|model| model.is_default);
+    assert_eq!(first.count(), 1, "{models:?}");
+    let model = models.iter().find(small).expect("a small model");
+    bench.choice.model = model.id.clone();
+    let low = model.efforts.iter().find(|effort| *effort == "low");
+    bench.choice.effort = low.cloned();
+    println!("  {:?}", bench.choice);
+    does_its_work(bench).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses your Claude account"]
+async fn claude_works_on_your_account() {
+    works_on_your_account(Harness::ClaudeCode).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses your OpenAI account"]
+async fn codex_works_on_your_account() {
+    works_on_your_account(Harness::Codex).await;
 }
 
 fn listed(state: &str) -> Vec<serde_json::Value> {

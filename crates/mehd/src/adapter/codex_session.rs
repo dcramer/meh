@@ -1125,31 +1125,6 @@ mod tests {
         assert!(session.send(&[Block::text("hello")]).await.is_err());
     }
 
-    #[tokio::test]
-    #[ignore = "needs Codex on this device"]
-    async fn real_codex_reports_its_account_and_models() {
-        let mut child = spawn(
-            Path::new("codex"),
-            &SignIn::default(),
-            Path::new("."),
-            None,
-            &[],
-        )
-        .unwrap();
-        let (stdout, stdin) = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
-        let _process = Process::new(child);
-        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::CODEX));
-        initialize(&peer, None).await.unwrap();
-        assert!(account(&peer, &SignIn::default()).await.unwrap().is_some());
-        let models = models(&peer).await.unwrap();
-        assert_eq!(
-            models.iter().filter(|m| m.is_default).count(),
-            1,
-            "{models:?}"
-        );
-        assert!(models.iter().all(|m| !m.efforts.is_empty()));
-    }
-
     #[test]
     fn a_thread_has_mehs_servers_and_none_of_codexs_own() {
         let theirs = ["docs".to_owned(), "github".to_owned()];

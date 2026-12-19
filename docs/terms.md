@@ -50,9 +50,17 @@ cargo nextest run --locked -p mehd --test all --run-ignored only -E 'not test(/^
 ```
 
 `claude` and `codex` check the prompt, the tools and which account pays. `gone` checks that a thread goes on after
-its session's files are deleted. `idle` checks that it goes on after its agent exits between two turns, that meh knows
+its session's files are deleted. `work` checks that an agent fixes a bug, gets its port, uses meh's tools and remembers
+it all after a restart. `idle` checks that it goes on after its agent exits between two turns, that meh knows
 what Claude planned to carry on with by itself, and that an idle agent stops, comes back in the same session and leaves
 a dev server running.
+
+`real` has the same work done by a real model, with the same checks, once for each agent. That shows whether the pretend
+one still behaves like it. It uses your accounts, so run it now and then, such as when an agent's new version changes a lot:
+
+```bash
+cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^real::.*on_your_account/)'
+```
 
 Claude Code is compared with itself, run without meh. Codex's prompt is compared with the one OpenAI publishes for that
 model. Nothing like it runs for Antigravity.

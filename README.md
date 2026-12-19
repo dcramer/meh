@@ -121,8 +121,8 @@ as this repo's `agents` after `npm install`, so it downloads nothing.
 `MEH_GITHUB` is where to find GitHub, such as `http://127.0.0.1:8000`. `./dev look start --github` has a pretend one.
 Signing in there also takes a build with `MEH_GITHUB_APP`, such as `"pretend pretend"`.
 
-Some tests use real agents, so they cost a little and need you to be signed in. Others read
-public pull requests with `gh`:
+Tests use pretend models. Only two ask a real one, once for each agent, so they cost a little and need you to be
+signed in. Two others read public pull requests with `gh`:
 
 ```
 cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^real::/)'

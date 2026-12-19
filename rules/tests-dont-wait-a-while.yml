@@ -9,7 +9,7 @@ message: >-
 files: ['**/tests/**/*.rs', '**/tests.rs']
 ignores:
   - 'crates/mehd/src/worker/tests/histories.rs'
-  - 'crates/mehd/tests/all/{claude,codex,idle,offline,real}.rs'
+  - 'crates/mehd/tests/all/{claude,codex,idle}.rs'
 rule:
   kind: call_expression
   has: { field: function, regex: '(^|::)(sleep|timeout)$' }

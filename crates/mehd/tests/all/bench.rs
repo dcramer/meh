@@ -1,5 +1,6 @@
 use crate::{
     host::Meh,
+    mind::{Does, Mind},
     network::{Certificate, PretendAnthropic, is_for_a_name},
 };
 use axum::{
@@ -30,26 +31,28 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use tokio::sync::broadcast::Receiver;
 
 type Heard = Arc<Mutex<Vec<String>>>;
 
-fn tool_to_use(request: &Value) -> Option<(&str, &str)> {
-    let last = request["input"].as_array()?.last()?;
-    let text = last["content"][0]["text"].as_str()?;
-    text.strip_prefix("Use ")?.split_once(' ')
-}
-
-async fn as_openai(State(heard): State<Heard>, Json(request): Json<Value>) -> Response {
+async fn as_openai(
+    State((heard, mind)): State<(Heard, Mind)>,
+    Json(request): Json<Value>,
+) -> Response {
     heard.lock().unwrap().push(request["input"].to_string());
-    let said = match tool_to_use(&request) {
-        Some((name, input)) => json!({"type": "function_call", "id": "f",
-            "call_id": format!("call_{}", rand::random::<u32>()), "name": name,
-            "arguments": input}),
-        None => json!({"type": "message", "role": "assistant", "id": "m",
-            "content": [{"type": "output_text", "text": "Done."}]}),
+    let said = match mind.does(&request) {
+        Does::Uses(name, input) => {
+            let (server, name) = match name.rsplit_once("__") {
+                Some((server, name)) => (Some(server), name),
+                None => (None, &*name),
+            };
+            json!({"type": "function_call", "id": "f",
+                "call_id": format!("call_{}", rand::random::<u32>()), "namespace": server,
+                "name": name, "arguments": input.to_string()})
+        }
+        Does::Says(said) => json!({"type": "message", "role": "assistant", "id": "m",
+            "content": [{"type": "output_text", "text": said}]}),
     };
     let usage = json!({"input_tokens": 3, "output_tokens": 1, "total_tokens": 4});
     let events = [
@@ -71,8 +74,8 @@ pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
 
 pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     loop {
-        let update = tokio::time::timeout(Duration::from_secs(60), updates.recv());
-        if let Update::Event { event, .. } = update.await.expect("it took too long").unwrap()
+        let update = meh_testing::soon(updates.recv()).await;
+        if let Update::Event { event, .. } = update.unwrap()
             && let EventKind::TurnFinished { end, usage } = event.kind
         {
             return (end, usage);
@@ -80,31 +83,32 @@ pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     }
 }
 
-pub struct Offline {
+pub struct Bench {
     pub account: PathBuf,
     pub profile: ProfileId,
     pub harness: Harness,
-    as_it_is: bool,
-    dir: PathBuf,
-    meh: Arc<Meh>,
+    pub choice: ModelChoice,
+    pub dir: PathBuf,
+    pub meh: Arc<Meh>,
+    sign_in: SignIn,
     door: Arc<Door>,
     anthropic: PretendAnthropic,
     by_codex: Heard,
 }
 
-impl Offline {
-    pub async fn new(harness: Harness, as_it_is: bool) -> Self {
+impl Bench {
+    pub async fn pretend(harness: Harness, as_it_is: bool) -> Self {
         let certificate = Certificate::for_anthropic();
         let anthropic = PretendAnthropic::as_an_address_and_a_proxy(&certificate).await;
         let by_codex = Heard::default();
         let app = Router::new()
             .route("/v1/responses", post(as_openai))
-            .with_state(by_codex.clone());
+            .with_state((by_codex.clone(), anthropic.mind.clone()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await });
 
-        let dir = std::env::temp_dir().join(format!("meh-offline-{}", ThreadId::made_at(1)));
+        let dir = std::env::temp_dir().join(format!("meh-bench-{}", ThreadId::made_at(1)));
         let (repo, account) = (dir.join("repo"), dir.join("account"));
         for folder in [&repo, &account, &dir.join("trees")] {
             std::fs::create_dir_all(folder).unwrap();
@@ -123,8 +127,9 @@ impl Offline {
              requires_openai_auth = true\n"
         );
         std::fs::write(account.join("config.toml"), config).unwrap();
-        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q --allow-empty -m first";
+        std::fs::write(repo.join("calc.py"), "def add(a, b):\n    return a - b\n").unwrap();
+        let git = "git init -q -b main && git add . && git -c user.name=T -c user.email=t@example.com \
+                   -c commit.gpgsign=false commit -q -m first";
         let made = Command::new("sh")
             .args(["-c", git])
             .current_dir(&repo)
@@ -136,16 +141,39 @@ impl Offline {
         let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
         door.clone().open(meh.clone(), nobody).await.unwrap();
         Self {
+            sign_in: SignIn {
+                home: Some(account.clone()),
+                api_key: (!as_it_is).then(|| "made-up".to_owned()),
+                as_it_is,
+                ..SignIn::default()
+            },
+            choice: ModelChoice {
+                model: match harness {
+                    Harness::ClaudeCode => "sonnet",
+                    _ => "fake-model",
+                }
+                .into(),
+                effort: None,
+            },
             account,
             profile: ProfileId::made_at(1),
             harness,
-            as_it_is,
             dir,
             meh,
             door,
             anthropic,
             by_codex,
         }
+    }
+
+    pub async fn on_your_account(harness: Harness) -> Self {
+        let mut bench = Self::pretend(harness, false).await;
+        bench.sign_in = SignIn::default();
+        bench
+    }
+
+    pub fn mind(&self) -> &Mind {
+        &self.anthropic.mind
     }
 
     pub fn start(&self) -> (Arc<Agents>, Worker) {
@@ -159,23 +187,13 @@ impl Offline {
             installer: Arc::new(Installer::given(folder, "node".into())),
         };
         let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
-        let sign_in = SignIn {
-            home: Some(self.account.clone()),
-            api_key: (!self.as_it_is).then(|| "made-up".to_owned()),
-            as_it_is: self.as_it_is,
-            ..SignIn::default()
-        };
-        agents.set_profile(self.profile, self.harness, sign_in);
+        agents.set_profile(self.profile, self.harness, self.sign_in.clone());
         let store = Store::open(&self.dir.join("threads.db")).unwrap();
         let worker = Worker::start_with(store, agents.clone(), limits).unwrap();
         (agents, worker)
     }
 
     pub async fn thread(&self, worker: &Worker, text: &str) -> ThreadId {
-        let model = match self.harness {
-            Harness::ClaudeCode => "sonnet",
-            _ => "fake-model",
-        };
         let new = NewThread {
             is_chat: false,
             id: ThreadId::made_at(1),
@@ -183,10 +201,7 @@ impl Offline {
             setup: Default::default(),
             project: ProjectId::made_at(1),
             profile: self.profile,
-            choice: ModelChoice {
-                model: model.into(),
-                effort: None,
-            },
+            choice: self.choice.clone(),
             repo: self.dir.join("repo"),
             root: self.dir.join("trees"),
             from: "main".into(),
@@ -218,7 +233,7 @@ impl Offline {
     }
 }
 
-impl Drop for Offline {
+impl Drop for Bench {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
