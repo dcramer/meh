@@ -7,6 +7,7 @@ type Point = { x: number; y: number };
 
 const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 const NOTHING_IS_IN_THE_BACKGROUND = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+const SCROLLBARS_TAKE_ROOM = "--disable-features=OverlayScrollbar";
 const LEAVES_THE_KEYCHAIN_ALONE = "--use-mock-keychain";
 type Reply = { result: any } | { error: { message: string } };
 
@@ -202,7 +203,7 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; closeTabs(): Prom
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, LEAVES_THE_KEYCHAIN_ALONE, ...NOTHING_IS_IN_THE_BACKGROUND, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, ...NOTHING_IS_IN_THE_BACKGROUND, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);
