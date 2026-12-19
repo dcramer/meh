@@ -16,14 +16,16 @@ import Status from "../../../drawings/Status.astro";
   ]}
 />
 
-meh runs the agents just as their makers publish them, with one process per thread. An **adapter** starts each one and
-turns what it says into events. Past that point, nothing in meh needs to know which agent it is.
+meh runs the agents just as their makers publish them, with one process per thread. An **adapter** starts each one and turns
+what it says into events. Past that point, nothing in meh needs to know which agent it is.
 
 | | Its adapter uses |
 | --- | --- |
 | **Claude Code** | The Agent SDK |
 | **Codex** | `codex app-server` |
 | **Antigravity** | `agy acp` |
+
+meh installs them and [keeps them up to date](/docs/updates/#agents), on every device.
 
 ## Two records of one conversation
 
@@ -32,19 +34,10 @@ turns what it says into events. Past that point, nothing in meh needs to know wh
 | **The session** | The agent, in its own files | What the agent remembers |
 | [**The log**](/docs/threads/) | meh | What you see |
 
-meh knows which session belongs to which thread. That's how an agent goes on where it left off after a
-restart, a pause or a week.
+meh knows which session belongs to which thread. That's how an agent goes on where it left off after a restart or a week.
 
-Sessions can go missing. Claude Code, for one, deletes its own after 30 days. The next message then starts a new
-session, which first gets what the log has:
-
-| It hears | It doesn't |
-| --- | --- |
-| What you, it and other threads said | What it read, and what its commands printed |
-| What it ran and edited | Pictures, only that there were some |
-| Its plan, its pull request, its open question and what it waits for | In a long thread, what came between the first message and the latest |
-
-The thread says when that happened. Other trouble, such as a sign-in that stopped working or files it can't read, leaves the session alone.
+Sessions can go missing: Claude Code deletes its own after 30 days. The next message then starts a new one, which first gets
+what was said and done from the log, and the thread says so. What the agent read and what its commands printed is gone.
 
 ## How they differ
 
@@ -62,61 +55,37 @@ The thread says when that happened. Other trouble, such as a sign-in that stoppe
 | **Permissions** | Agents never ask, and there's [no sandbox](/docs/sandbox/). Only deny rules in Claude Code's own settings still count |
 | **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any client can answer |
 | **Worktrees** | meh makes them. Claude Code can't move to one of its own, and has no plan mode |
-| **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the ones in their own settings |
+| **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the MCP servers in their own settings. Antigravity keeps those too |
 | **Skills** | They get the [ones you picked](/docs/skills/), beside your project's own |
-| **Who pays** | Only the [account you picked](/docs/profiles/). Another key in your shell, in Claude Code's settings or in the repository's is left out, also for commands the agent runs. An account that's set up outside meh and billed by use, such as Amazon Bedrock, still follows those settings |
+| **Who pays** | Only the [account you picked](/docs/profiles/). Another key in your shell or in the repository's settings is left out |
 
-Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`. Your personal ones, with your skills and
-hooks, only do with the sign-in you use outside meh. An API key or a second account starts without them.
-[Skills you add in meh](/docs/skills/) are there with every sign-in.
-
-Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
-`~/.gemini`, which does nothing when you use `agy` yourself.
-
-## Where your Claude account goes
-
-Only to Anthropic's own address, with what you write. Settings that would change that, or who pays, are left out:
-
-| | In a repository | Your own |
-| --- | --- | --- |
-| **Another address,** `ANTHROPIC_BASE_URL` | Left out | Left out |
-| **A network proxy,** such as `HTTPS_PROXY` | Left out | Used |
-| **Certificate checks turned off,** with `NODE_TLS_REJECT_UNAUTHORIZED` | Left out | Used |
-| **Headers on each request,** `ANTHROPIC_CUSTOM_HEADERS` | Left out | Used, but not `x-api-key` or `Authorization`, which would pay instead |
-
-Your own are the ones in the settings of that account, or in the environment mehd runs in, which
-[isn't always your shell's](/docs/trouble/#what-you-see). A thread keeps the ones it started with. Commands the agent
-runs get the same.
-
-Certificates a repository adds with `NODE_EXTRA_CA_CERTS` still count, since its tests may need them. They only help
-someone who's already between you and Anthropic.
-
-An account that's set up outside meh and billed by use follows all of these.
-
-**This stops a setting, not an attack.** A repository's hooks can send what you write anywhere. So can whatever the
-agent runs, and both can [read your sign-ins](/docs/security/#if-an-agent-is-tricked).
+Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`. Your personal ones, with your skills and hooks, only
+do with the sign-in you also use outside meh.
 
 ## What meh leaves alone
 
 | | |
 | --- | --- |
 | **The program** | It comes straight from its maker, and meh never changes it |
-| **Its system prompt and tools** | meh changes neither, so the agent's cache keeps working. Its own tools come from [an MCP server](/docs/agent-tools/), like any other |
+| **Its system prompt and tools** | meh's own tools come from an MCP server, like any other. So the agent's cache keeps working |
 | **Its sign-in** | You sign in on the maker's own page. meh never reads a Claude or Google sign-in, and never switches accounts to get past a limit |
 
-That's how meh keeps to the makers' terms. Which of an agent's options it can use is a fixed list, and it refuses to
-send others. Google's [allow](https://antigravity.google/terms) running Antigravity from another app this way. What
-they don't allow is taking its sign-in out to use elsewhere. Anthropic's
-[let you sign in](https://code.claude.com/docs/en/legal-and-compliance) to an unmodified Claude Code with your own
-subscription, or use an API key.
+That's how meh keeps to the makers' terms. [Google's](https://antigravity.google/terms) allow running Antigravity from another app
+this way, and [Anthropic's](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to an unmodified Claude Code with
+your own subscription.
 
-meh installs the agents and [keeps them up to date](/docs/updates/#agents), on every device.
+## Where your Claude account goes
+
+Only to Anthropic's own address. A repository's settings can't send it elsewhere: meh leaves out another `ANTHROPIC_BASE_URL`, a
+proxy, extra headers, and turned-off certificate checks. Your own proxy still works. An account that's billed by use and set up
+outside meh, such as Amazon Bedrock, follows those settings all the same.
+
+**This stops a setting, not an attack.** Whatever an agent or a repository's hook runs can
+[read your sign-ins](/docs/security/#if-an-agent-is-tricked).
 
 ## One protocol for all
 
 <Status is="planned" />
 
-Three adapters are three things to keep working. Antigravity already speaks
-[ACP](https://agentclientprotocol.com), a protocol for talking to any agent. In a test, Claude Code and Codex
-ran over it too, and it covered nearly everything meh needs. Once its next version is final, they can share one
-adapter, and a new agent is much less work.
+Three adapters are three things to keep working. Antigravity already speaks [ACP](https://agentclientprotocol.com), a protocol for
+talking to any agent. Once its next version is final, all of them can share one adapter, and a new agent is much less work.

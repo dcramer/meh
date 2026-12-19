@@ -8,13 +8,17 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="hourglass" alt="A moon sleeps in the top of an hourglass, while stars run through." />
 
-| | Looks for a new version | Changes over |
-| --- | --- | --- |
-| **The app** | When it starts, then every 6 hours | When you restart or quit it |
-| **mehd on the gateway** | Every 6 hours, or when an app connects that comes with a newer one | Once no turn is running there |
-| **mehd on workers** | They follow the gateway | The same, on each |
-| **Agents** | Every hour, on the gateway | Once no turn is running on that agent, or after a day |
-| **[Extensions](/docs/extensions/) from meh** | They come with mehd on the gateway | Right away, unless it wants to do more than you agreed to |
+Everything stays current by itself. Turn off **Update automatically** to decide each time.
+
+| | Changes over |
+| --- | --- |
+| **The app** | When you restart or quit it |
+| **mehd on the gateway** | Once no turn is running there |
+| **mehd on workers** | After the gateway, each once no turn is running there |
+| **Agents** | Once no turn is running on that agent |
+| **[Extensions](/docs/extensions/) from meh** | Right away, unless it wants to do more than you agreed to |
+
+mehd and the agents wait a day at most.
 
 ## mehd
 
@@ -30,99 +34,52 @@ Your agents depend on mehd, so it takes its time.
   ]}
 />
 
-**The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older
-one. The gateway checks it, updates itself first, and then sends it to the others, one after another. A device that's off
-gets it when it's back. If that fails, the gateway tries again after 10 minutes, and then waits longer each time, up to
-a day. If your gateway can't use the one an app brings, such as when it doesn't start, its row in
-**Settings > Devices** says why until an app brings one that works, or its mehd restarts.
+**The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older one. The
+gateway updates itself first, then the others. A device that's off gets it when it's back.
 
-Once the gateway has it, you can close the app. If you quit while it's still sending, it shows how far it is and closes
-when that's done, or right away if you choose **Close anyway**. Then the gateway gets it the next time an app is open.
-
-**New turns wait for it too,** so there's a moment when nothing is running. That goes for every turn on that device, also
-those agents start and those that go on after a wait. Every client shows those threads as waiting, how many others still
-have to finish, and when the update starts. There are two ways to not wait:
+**New turns wait for it,** or there'd never be a moment when nothing is running. You can keep sending, new threads too: the device
+saves what waits. To not wait yourself:
 
 - **Update now** stops what's running, and it goes on after the update.
-- **Start anyway** starts that one turn. The update then waits for it too, and everything else stays held.
+- **Start anyway** starts that one turn. The update then waits for it too.
 
-What you send to a turn that's already running still gets there. Something left in the background, such as a dev server,
-holds up the update like a turn does. Stop it, or choose **Update now**.
+After a day the update stops whatever still runs, such as a dev server left in the background. The app warns you an hour before, and
+the threads [pick up by themselves](/docs/threads/#when-a-turn-is-cut-off).
 
-**You can keep sending meanwhile,** new threads too. The device saves what waits, so it's still there after the update.
-While its mehd starts again, the gateway holds what you send and passes it on once the device is back.
+**One that doesn't work gets rolled back.** If the new version can't start, can't reach its gateway or keeps stopping, the old one
+takes over again and **Settings > Devices** says why. If the new one had changed how meh stores things, what happened since is lost: a
+few minutes of messages, settings and keys. Files stay.
 
-After a day it stops whatever is still running. The app warns you an hour before, and the threads
-[pick up by themselves](/docs/threads/#when-a-turn-is-cut-off) once mehd is back.
-
-**One that doesn't work gets rolled back.** If the new version can't start, can't reach its gateway or
-keeps stopping, the old one takes over again and **Settings > Devices** says why. If the new one had changed how meh
-stores things, what happened since is lost: a few minutes of messages, settings and keys. Files stay.
-
-**One that can't be installed changes nothing.** If there's no room for it on the disk, for example, the old one keeps
-running and **Settings > Devices** says why. It tries again within a day, unless it's one the device would download
-itself and automatic updates are off. **Try again** does it now.
-
-**A device can't stay behind for good.** Once your gateway has had a newer version for 14 days, a worker without it takes
-no new threads or messages until it's updated. The app says so, with a button to update it. What's running there
-finishes. One that was off gets an hour to update by itself first. There's no such limit for apps and phones.
+**A device can't stay behind for good.** A worker that's two weeks behind the gateway takes no new threads or messages until it's
+updated. What's running there finishes.
 
 ## Agents
 
-meh installs its own copy of each agent you use, on every device that needs it, and keeps it current. New models
-show up by themselves. You don't pick versions, and there's nothing to set per device. An agent takes 300 to 400 MB on
-each.
+meh installs its own copy of each agent you use, on every device that needs it. New models show up by themselves. You don't pick
+versions, and there's nothing to set per device. 
 
-Your gateway asks where the agent comes from, npm or Google, and tells every device. Each downloads the new version right
-away and changes over once no turn is running on that agent, or after a day even if one is. A turn that's running
-finishes on the old version, and the thread's next one is on the new, unless the old one left something running in the
-background. Antigravity doesn't say what it left running, so it changes over all the same, and a command it left behind can
-end with it.
+The gateway looks for new versions and tells every device. A turn that's running finishes on the old version, and the thread's next
+one is on the new. The profile's page in **Settings > Profiles** says which devices are behind and why.
 
-**A profile's page shows all of it,** under the agent's name: the version, when your gateway last checked, and which
-devices are behind and what each is waiting for. In **Settings > Profiles**, a ring marks one with an update.
-
-- **Check now** asks right away.
-- **Update now** updates every device that's online without waiting for quiet. Nothing that's running stops.
-
-- **A device that doesn't have an agent yet** gets it when you sign in there, or with a thread's first message.
-- **An agent that's too old for meh** doesn't wait for quiet. It's updated before the next thread. When that
-  doesn't work, the thread and **Settings > Devices** say why, and meh keeps trying.
-- **An agent you installed yourself** stays as it is, for your terminal. meh doesn't run it or update it, so the two can
-  be different versions. They share its sign-in.
-
-Turn off [**Update automatically**](#by-hand) and agents only update when you choose **Update now**, or when they're too
-old for meh. Your gateway still checks, so the profile's page says what's out.
+- **Update now** updates every device that's online. Nothing that's running stops.
+- **An agent that's too old for meh** is updated before the next thread, also with automatic updates off.
+- **An agent you installed yourself** stays as it is, for your terminal. meh doesn't run it or update it. They share its sign-in.
 
 ## What can't happen
 
-- **An unsigned version runs.** The keys that check are built into the app and mehd.
-- **An older version comes back,** whoever asks. A bad release is fixed by a newer one.
-- **We learn what you do.** Looking is one request for a [small signed file](https://meh.tools/releases/notice). There's
-  no ID in it, but like any request it shows your IP address. The file says which version is on offer, can hold back a
-  bad one, and says where [reports](/docs/logs/) go if you share them. It can't run anything.
+- **A release that isn't ours runs.** Each is signed, and the keys that check are built into the app and mehd.
+- **Somebody gives you an older release.** Only one that doesn't work is rolled back.
+- **We learn what you do.** Looking is one request for a [small signed file](https://meh.tools/releases/notice). There's no ID in it, but
+  like any request it shows your IP address. It says which version is on offer, can hold back a bad one, and says where
+  [reports](/docs/logs/) go if you share them. It can't run anything.
 
 ## By hand
 
-In **Settings > Devices**, a device shows an icon when there's something to say. Hover over it for the words:
+In **Settings > Devices**, a device with an update has an arrow. Click it, or use
+[`meh update`](/docs/command/#when-something-is-wrong).
 
-| | |
-| --- | --- |
-| **An arrow in a ring** | There's an update. Click to start it |
-| **A dashed ring** | It updates by itself, once it's its turn and nothing's running. If you can click it, that starts it now |
-| **A ring that fills** | The update is on its way there |
-| **A ring that turns** | It's restarting. The ring closes while meh checks that the new version works |
-| **A tick** | It worked. It's gone after 2 seconds |
-
-The versions are at the end of each device's own page, and a client's is in its menu. Turn off **Update
-automatically** to decide each time, or use [`meh update`](/docs/command/#when-something-is-wrong).
-
-- **A device that can't reach meh.tools** gets the mehd that came with your app. If you turned off **Update
-  automatically**, it has the same arrow. If several need it, **Update all** does the gateway first, then the others.
-  Updating one that needs a newer gateway updates the gateway too, once nothing's running there.
+- **A device that can't reach meh.tools** gets the mehd that came with your app.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for
-  [mehd's service](/docs/mehd/#variables-for-its-service). A Mac forgets it when you log out, so set it again after each
-  login. Agents still come from their makers.
-- **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or
-  from a file with `meh update --from mehd`. That goes through your gateway too, so it can't make a device newer than the
-  gateway. Another build of the same number is taken once. One that was rolled back isn't sent there again.
+  [mehd's service](/docs/mehd/#variables-for-its-service). Agents still come from their makers.
+- **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or from a file with
+  `meh update --from mehd`.

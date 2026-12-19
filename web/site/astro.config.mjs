@@ -8,7 +8,12 @@ const page = (name) => `docs/${name}`;
 export default defineConfig({
   devToolbar: { enabled: false },
   site: "https://meh.tools",
-  redirects: { "/docs/plugins": "/docs/extensions/" },
+  redirects: {
+    "/docs/plugins": "/docs/extensions/",
+    "/docs/drawing": "/docs/conversation/",
+    "/docs/look": "/docs/threads/#the-marks",
+    "/docs/shared-settings": "/docs/gateway/#shared-settings",
+  },
   integrations: [
     starlight({
       title: "meh",
@@ -22,12 +27,12 @@ export default defineConfig({
         { label: "Start", items: ["docs", ...["setup", "design", "roadmap"].map(page)] },
         {
           label: "Working in threads",
-          items: ["new-thread", "threads", "conversation", "worktrees", "pull-requests", "projects"].map(page),
+          items: ["new-thread", "threads", "conversation", "worktrees", "pull-requests", "projects", "search"].map(page),
         },
         { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp", "skills"].map(page) },
-        { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "shared-settings", "moving", "security"].map(page) },
-        { label: "The programs", items: ["desktop", "extensions", "mehd", "updates", "look", "drawing"].map(page) },
-        { label: "Not built yet", items: ["phone", "search", "sandbox", "localhost", "speech"].map(page) },
+        { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "moving", "security"].map(page) },
+        { label: "The programs", items: ["desktop", "extensions", "mehd", "updates", "speech"].map(page) },
+        { label: "Not built yet", items: ["phone", "sandbox", "localhost"].map(page) },
         { label: "Reference", items: ["command", "api", "extension-spec", "logs", "trouble"].map(page) },
         { label: "The fine print", items: ["privacy", "terms", "support"] },
       ],

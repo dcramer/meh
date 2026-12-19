@@ -8,47 +8,35 @@ import Status from "../../../drawings/Status.astro";
 
 <Plate name="trumpet" alt="A sun holds an ear trumpet to its ear, and points it at the stars." />
 
-[Clients](/docs/#the-words) and [workers](/docs/worker/) connect to the gateway, and never to each
-other. There's one, and the device it's on is also a worker.
+[Clients](/docs/#the-words) and [workers](/docs/worker/) connect to the gateway, and never to each other. There's one, and
+the device it's on is also a worker.
 
-Workers call the gateway and stay on the line, and orders come back the same way. So a worker needs no open
-port, and can be behind any router.
+Workers call the gateway and stay on the line, and orders come back the same way. So a worker needs no open port, and can be
+behind any router.
 
 | It does | It doesn't |
 | --- | --- |
 | [Let devices in](/docs/pairing/), and cut them off | Run agents |
-| Keep the [shared settings](/docs/shared-settings/), and every thread's title and state | Keep conversations. Workers do |
+| Keep the [settings](#shared-settings), and every thread's title and state | Keep conversations or code. Workers do |
 | [Pick a worker](/docs/placement/) for each new thread | Move a thread to another worker |
-| Lend [keys](/docs/profiles/) to workers | Show a key to a client |
-| Sign in to [GitHub](/docs/pull-requests/#signing-in), ask it about pull requests, and pass on what workers push and fetch | Keep your code. Workers do |
+| Keep your [keys](/docs/profiles/), and lend them to workers | Show a key to a client |
+| [Ask GitHub](/docs/pull-requests/) about pull requests, once for everyone | |
+| Add up [what your agents used](#what-you-used) | |
 
-Its page in **Settings > Devices** shows where other devices reach it. The clients
-you've let in are on **Settings > Devices** itself, below the devices.
+## Shared settings
 
-## One copy for everyone
+Your projects, profiles, devices, connectors and skills are kept here. Change one in any app and it's changed everywhere. If
+two people change the same thing, the change that reaches the gateway last wins.
 
-What meh needs from another service, the gateway asks for and keeps. Clients, workers and agents ask the gateway.
-Today that's [pull requests](/docs/pull-requests/). The rules are the same for whatever comes next:
+The app shows your change before the gateway has it. If the gateway can't be reached, leave the app open until it can: quitting loses
+changes to settings that still wait. If the gateway refuses one, the app puts it back and says why.
 
-- **One question at a time.** Whoever asks about the same thing meanwhile gets the same answer.
-- **You say how old an answer may be.** The gateway decides if it has to ask again.
-- **It first asks what changed,** which is cheap, and reads only that.
-- **News is sent, not fetched.** Clients and workers hear of a change once, and never have to look.
-- **If the service can't be reached,** you get the last answer, when it's from, and what's wrong.
-- **It slows down before it runs into a limit,** and stops at one until it's over.
+How an app looks, and what it notifies you about, stays with that app.
 
 ## What you used
 
-The gateway keeps the statistics. For each turn it has the thread, project, profile and models, when it began and ended,
-its tokens, and its cost if the agent says one. Codex doesn't. A profile's page in **Settings > Profiles** shows the last
-14 days, and so does **Usage** [on a phone](/docs/phone/#whats-left-of-your-limits).
-
-- **It counts each turn once.** A worker writes a turn down as it ends, and sends it until the gateway has it. So turns
-  that ended while the gateway was off arrive later, and a device you remove and add again doesn't count twice.
-- **It stays.** A thread you delete or a device you remove doesn't change what was used.
-- **It's small:** around 200 bytes for each turn. It moves along when you [change gateways](/docs/moving/).
-
-A turn counts when it ends, so one that's running isn't in there yet.
+Each turn counts once, with its tokens and, if the agent says one, its cost. You see it on a profile's page, and it stays
+when you delete the thread or remove the device.
 
 ## Away from home
 
@@ -58,36 +46,29 @@ Your gateway isn't on the internet, so from elsewhere you need a VPN. We suggest
 1. Install it on the gateway, and on each device that should reach it. If the gateway is in WSL, install it in WSL.
 2. Sign in to the same Tailscale network on all of them.
 
-There's nothing to set in meh. The gateway finds its Tailscale address, and devices that are connected learn it. So
-do this while you're still at home. The gateway's page in **Settings > Devices** says **On Tailscale, from anywhere**, or
-that it's only on its network.
+There's nothing to set in meh. Devices that are connected learn the new address, so do this while you're still at home. If
+your Tailscale network has access rules, allow port 7433.
 
-Without Tailscale, your router may give the gateway another address. A device that was off when that happened can't
-find it any more. In the app, click **Can't reach atlas**, then **Change address**. On a worker, run
-`meh setup join <address>`. Both keep the key they had, and neither accepts a different gateway there.
-
-If your Tailscale network has access rules, let your devices connect to the gateway on port 7433.
+Without Tailscale, your router may give the gateway another address. If a device can't find it any more, click
+**Can't reach atlas** in the app, then **Change address**. On a worker, run `meh setup join <address>`.
 
 ## When a side is gone
 
-- **A worker is offline:** the gateway refuses orders for it, and saves none for later. Only deleting a thread waits
-  until it's back. [A message you send waits in the app](/docs/conversation/#while-it-works), and goes by itself once
-  the worker is back, unless the thread moved on without it.
-- **The iPhone app can't reach the gateway:** what you send waits in the app, as on a computer, and goes while the app
-  is open. An answer isn't tried again by itself: if it didn't arrive, it's back where you wrote it.
-- **The gateway is off:** threads carry on, but you can't see or answer them until it's back. What you send
-  waits in the app. Ones that use Sign in with ChatGPT stop within the hour, and a worker that restarts has no API keys.
-  Nobody looks at pull requests, so a failed check wakes the agent only once it's back. Put it on a device that stays on.
+| What's off | What happens |
+| --- | --- |
+| **A worker** | Its threads can't be reached. What you send [waits in the app](/docs/conversation/#while-it-works) and goes once it's back |
+| **The gateway** | Threads carry on, but you can't see or answer them. Ones that use ChatGPT's sign-in soon stop, and nobody looks at pull requests |
 
-[Changing gateways](/docs/moving/) says how to move it, and what to do if it's gone.
+So put the gateway on a device that stays on. [Changing gateways](/docs/moving/) says how to move it, and what to do if it's
+gone.
 
 ## Security
 
-**Whoever controls the gateway controls every worker,** and has your API keys and your GitHub sign-in. It belongs on the device you
-trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
+**Whoever controls the gateway controls every worker,** and has your API keys and your GitHub sign-in. It belongs on the
+device you trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
 
-It listens on port 7433, on your local network and [Tailscale](https://tailscale.com). It never uses a public
-address unless you name one. `meh audit` shows what each client changed, not what it read.
+It listens on port 7433, on your local network and Tailscale. It never uses a public address unless you name one.
+`meh audit` shows what each client changed.
 
 ## A second gateway
 
@@ -95,12 +76,5 @@ address unless you name one. `meh audit` shows what each client changed, not wha
 
 <Plate name="suns" alt="Two suns on one orbit. One is awake, the other sleeps." />
 
-Two gateways would both keep everything and take changes, so one can be off.
-
-Not decided:
-
-- **Which change wins** when both took one to the same setting. With one gateway, it's
-  [the last to arrive](/docs/shared-settings/#which-change-wins).
-- **What a device changed just before you removed it.** Today that counts only if it arrives before the removal.
-- **A gateway that was off when you removed a device.** The device can still get in there.
-- **Who renews a ChatGPT or GitHub sign-in.** If both do, it can stop working.
+Two gateways would both keep everything and take changes, so one can be off. What's hard is that they have to agree on who
+was let in or removed while one of them was away.

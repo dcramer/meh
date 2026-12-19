@@ -7,47 +7,32 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="letter" alt="A letter in flight. Its seal has a face." />
 
-This is what the desktop app uses to talk to a [gateway](/docs/gateway/), and what your own client can
-use too.
+This is what the desktop app uses to talk to a [gateway](/docs/gateway/), and what your own client can use too. This page has what
+you need to get in, start threads and follow them. For the rest, read the code:
 
 | | |
 | --- | --- |
-| `/v1/pair` | Once, to be let in |
-| `/v1/token` | Every 10 minutes, for a new pass |
-| `/v2/news` | Everything, then each change |
-| `/v1/threads/…/events` | One thread, as it happens |
-| `/v1/threads/…/turns` | One thread, a page of turns at a time |
-| `/v1/threads/…` | To send, answer or stop |
-| `/v1/notifications` | What came of your threads |
-| `/v1/search` | To find what was said and done |
+| [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every `/v2` request |
+| [`http.rs`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/http.rs) | Every `/v1` request, in `router` |
+| [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) | What each takes and answers |
+| [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) | Threads, events, messages and settings |
+| [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) | A complete client in Rust |
 
-The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs),
-[`api/`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) with every request and what it answers,
-and [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto). Where this page and
-the types differ, the types are right.
-[`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) is a complete client in
-Rust.
-
-A gateway understands clients one release older than itself. For that to work both ways, ignore fields,
-events and news you don't know. Requests under `/link/` are for [workers](/docs/worker/), and aren't
-part of this API.
+The API moves from `/v1` to `/v2`, a part at a time, and both work with the same token. A gateway understands clients one release
+older than itself. Ignore fields, events and news you don't know.
 
 ## The basics
 
 - HTTPS with TLS 1.3 only, HTTP/1.1 or HTTP/2, usually on port 7433.
-- The gateway signs its own certificate. Remember the certificate's SHA-256 when you pair,
-  and accept only that one afterwards. No certificate authority is involved.
-- Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url,
-  without `=` at the end.
-- A connection has 30 seconds to send its first request with a token. Until then it counts as a stranger's, and the
-  gateway takes 64 of those from one address and 256 in all. More are closed.
-- IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the threads, projects, profiles
-  and messages you create, so sending one again after a lost reply does nothing twice. Send it unchanged, with the same
-  ID.
+- The gateway signs its own certificate. Remember its SHA-256 when you pair, and accept only that one afterwards.
+- Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url, without `=` at the end.
+- IDs are ULIDs. You make up the IDs of what you create, so sending the same request again after a lost reply does nothing twice.
 - Times end in `_ms`: milliseconds since 1970.
-- An error has a status of 400 or higher and `{"error": "a sentence to show as it is", "code": "no_thread"}`. Decide by
-  `code`, never by the sentence, which can change. A newer gateway may send a code you don't know, and an older one
-  sends none. Go by the status then.
+- Nothing gives a key or a sign-in back.
+
+An error has a status of 400 or higher, a `code`, and a sentence to show as it is. That's `error` under `/v1`, and `detail` under
+`/v2`, which answers with [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457). Decide by `code`, never by the sentence. If you don't
+know the code, go by the status.
 
 | Code | Status | Means |
 | --- | --- | --- |
@@ -60,7 +45,7 @@ part of this API.
 | `wrong_code` | 403 | The pairing code didn't match |
 | `unknown_request` | 404 | No such request in this release |
 | `no_thread` | 404 | No such thread |
-| `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. [You can start one there](#adding-projects-and-accounts) |
+| `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. |
 | `no_model` | 409 | The device doesn't have that model yet, or none that could take the thread does |
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
@@ -72,65 +57,13 @@ part of this API.
 | `suspended` | 423 | This device is suspended. Ask again now and then: it may be resumed |
 | `too_old` | 426 | Your client is too old for this gateway |
 | `failed` | 500 | The gateway couldn't do it, such as save something |
-| `offline` | 503 | The device is offline. Nothing is queued. While it starts again for an update, starting a thread and sending to one wait for it instead, up to 6 minutes |
+| `offline` | 503 | The device is offline. Nothing is queued |
 | `moving` | 503 | The gateway is moving to another device. Try again in a minute |
 | `too_slow` | 504 | The device took too long to answer. It may still do what you asked |
 
-## From `/v1` to `/v2`
-
-The API moves to `/v2`, a part at a time. Until all of it has, `/v1` stays, and both work with the same token.
-These are there so far:
-
-| `/v2` | Has | Answers |
-| --- | --- | --- |
-| `GET /v2/index` | | [Everything at a glance](#everything-at-a-glance) |
-| `GET /v2/news` | | [The same, then each change](#everything-at-a-glance) |
-| `PUT /v2/threads/{thread}/model` | `choice` | 204 |
-| `PUT /v2/threads/{thread}/title` | `title` | 204 |
-| `PUT /v2/threads/{thread}/pinned` | `pinned` | 204 |
-| Everything under [Settings](#settings) | | 204 |
-| `GET /v2/usage?since=…` | | [What was used](#usage) |
-| `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
-| `GET /v2/connectors/offers?look=…` | | [Which connectors you could add](#adding-a-connector) |
-| `POST /v2/connectors` | `connector`, `from`, `group`, `key`, `agreed` | 201. [Adds one](#adding-a-connector), and says what it needs next |
-| `GET /v2/connectors/{connector}` | | [What only a connector's own page shows](#how-a-connector-is) |
-| `POST /v2/connectors/{connector}/sign-in` | `redirect` | `{"url"}`. [Starts signing in](#a-connectors-sign-in-and-keys) |
-| `POST /v2/connectors/{connector}/sign-in/finish` | `back` | 204. [Ends it](#a-connectors-sign-in-and-keys) |
-| `POST /v2/connectors/{connector}/sign-out` | | `{"may_still_be_live"}`. [Forgets the sign-in](#a-connectors-sign-in-and-keys) |
-| `PUT /v2/connectors/{connector}/secrets/{name}` | `value` | 204. [Sets a key](#a-connectors-sign-in-and-keys) |
-| `DELETE /v2/connectors/{connector}/secrets/{name}` | | 204. Forgets it |
-| `POST /v2/connectors/{connector}/try` | | [Tries it](#a-connectors-sign-in-and-keys), and says how it is then |
-| `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
-| `POST /v2/github/sign-in` | `redirect` | `{"url"}`. [Starts signing in to GitHub](#signing-in-to-github) |
-| `POST /v2/github/sign-in/finish` | `back` | 204. [Ends it](#signing-in-to-github) |
-| `POST /v2/github/sign-out` | | `{"may_still_be_live"}`. [Signs out](#signing-in-to-github) |
-| `GET /v2/github/repositories?at_most=…` | | [The repositories you can use](#repositories) |
-| `GET /v2/pulls/{owner}/{repository}/{number}?at_most=…` | | [One pull request](#pull-requests) |
-| `POST /v2/icons/look` | | 202. [Looks for icons](#icons) that are missing or old |
-| `GET /v2/icons/{sum}` | | [An icon](#icons), as a PNG |
-| `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
-| `GET /v2/projects/{project}/skills?profile=…&on=…&wait=…` | | [Those a new thread would have](#which-skills-there-are) |
-| `POST /v2/skills/check` | `repository` | 202. It looks for changes in that one, or in all without it. [How it goes](#what-the-gateway-is-doing) comes as news |
-| `POST /v2/skills/update` | `repository`, `to` | 204. It uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
-
-A gateway that doesn't have one yet says `unknown_request`. What's different from `/v1`:
-
-- **A request is a method and a path of its own.** What's in the path isn't in the body too. If it is, the path counts.
-- **A reply is 200, or 204 without a body** when there's nothing to say. 201 means that something was made, and 202 that
-  it was begun and goes on.
-- **An error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)**, with the type `application/problem+json`:
-  `{"type": "about:blank", "title": "Not Found", "status": 404, "detail": "no such thread", "code": "no_thread"}`. The
-  codes are those above, and `detail` is the sentence to show. `moved` is there too when another device is the gateway.
-- **A request has at most 16 KB,** and `too_large` says it had more. Settings, servers and connectors can have 64 KB, and
-  an extension 400 KB.
-- **It's done even if you hang up** before the reply.
-- **A device gets 2 minutes** to do what it's asked about a thread. Then it's `too_slow`. That goes for `choose`,
-  `rename` and `pin` under `/v1` too.
-
 ## Pairing
 
-A device needs a code once. A code has 6 characters, works for 10 minutes, once, and allows
-5 tries. Get one from the app under **Settings > Devices**, or with `meh setup code` on the gateway.
+A device needs a code once. Get one from the app under **Settings > Devices**, or with `meh setup code` on the gateway.
 
 Make an Ed25519 key and a device ID first. **Make new ones every time you pair.** Removing
 a device is for good, so an ID that was removed can never come back.
@@ -172,80 +105,29 @@ where `key` is your public key.
 
 ## Signing in
 
-`POST /v1/challenge` gives `{"challenge"}`, good for a minute. Sign these bytes with your
-device's key: `meh sign-in v1`, a zero byte, the gateway's ID, a zero byte, the challenge.
-Send `POST /v1/token` `{"device", "challenge", "signature", "receipt"}` and get
+`POST /v1/challenge` gives `{"challenge"}`, good for a minute. Sign these bytes with your device's key: `meh sign-in v1`, a zero
+byte, the gateway's ID, a zero byte, the challenge. Send `POST /v1/token` `{"device", "challenge", "signature", "receipt"}` and get
 `{"token", "expires_in_ms", "receipt"}`.
-
-The receipt is how the gateway notices that two devices have the same key. Keep each one before you use the token, show
-it at the next sign-in, and send `""` while you have none. Programs that share a key share its receipt too, so let only
-one of them sign in at a time. If an answer gets lost, the last receipt still works. After two wrong ones in a row,
-the gateway asks its owner about your device, and still lets you in. You can leave
-the field out only until your device shows its first one. After that, a sign-in without it gets a 426.
 
 Send the token as `Authorization: Bearer …` with everything below. It lasts 10 minutes.
 
-### What a phone may ask
+The receipt is how the gateway notices that two devices have the same key. Keep each one before you use the token, show it at the next
+sign-in, and send `""` while you have none. Programs that share a key share its receipt too, so let only one of them sign in at a time.
 
-A device of the kind `phone` gets threads, new projects and what was used, and nothing else:
-
-- **Read:** the index, the news, notifications, search, [usage](#usage), [which skills there are](#which-skills-there-are),
-  and a thread's log, events, turns and files.
-- **Do:** say that it's used, mark notifications as read or clear them, start a thread, and send one anything except to delete it, let
-  go of its worktree, archive it with unsaved work, or use its panel, folder or extensions.
-- **Projects:** [start a new one](/docs/projects/#starting-a-new-one), and send a device the command `look_for_new` for it.
-  Not add a repository you already have.
-- **Settings:** remove itself.
-
-Anything else is `refused`. Show it nothing that asks for more.
-
-### What a worker may ask
-
-A device of the kind `computer` runs threads. It gets the index with only its own threads and itself, can update and
-remove itself, and links to the gateway to do its work. Anything else is `refused`, so a program of yours joins as a
-`script`, on a worker too.
+What you may ask depends on your `kind`. A `script` can do nearly all that the app can. A `phone` reads, starts and answers threads, and
+a `computer` runs them. Anything else is `refused`.
 
 ## Everything at a glance
 
-`GET /v2/index` is one `Index`: the shared settings, every thread's summary, what each device
-says about itself and how busy it is, each profile's limits and [models](#which-models-there-are), each app's version and when it was last connected, the card of every pull request a thread has, and
-who's signed in to GitHub. It has the unread [notifications](#notifications) and your connectors' [icons](#icons) too.
+`GET /v2/index` is one `Index`: the shared settings, every thread's summary, and what each device says about itself.
 
-`GET /v2/news` streams the same as server-sent events, one JSON object in each. The first is
-`{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
-everything you had. A stream that's quiet still sends a comment every 15 seconds, so connect again if you hear
-nothing for 40. After it:
-
-| `news` | Has |
-| --- | --- |
-| `state` | `state`: all of the shared settings, without the files of [extensions](#extensions) |
-| `thread` | `thread`, `listed`: a thread is new or changed. |
-| `thread_gone` | `thread` |
-| `worker` | `worker`, `info`: a device came, went, or changed |
-| `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |
-| `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
-| `quota` | `profile`, `readings` |
-| `models` | `profile`, `models`: the [models](#which-models-there-are) it has now. Without `models`, forget them |
-| `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again. `may_still_be_let_in`: the ones with access that the service hasn't confirmed it ended |
-| `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, and when the ones that are on last changed in `updated_ms`. `checked_ms` and `trouble` are what `work` says, and go with `/v1` |
-| `skills_checked` | `checked_ms`: for each repository that was checked again, when. It goes with `/v1` too |
-| `work` | `key`, `doing`: [what the gateway is doing](#what-the-gateway-is-doing) in the background. Without `doing`, forget it |
-| `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
-| `connector` | `connector`, `state`: [how a connector is](#how-a-connector-is) now. Without `state`, forget it |
-| `connector_tools` | `connector`, and the `sum` of [what its tools do](#a-connectors-tools). Without a `sum`, the gateway no longer knows |
-| `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
-| `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
-| `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
-| `newest_agents` | `newest_agents`: the newest version of [each agent](#updating-agents), and when the gateway last checked |
-| `notified` | `thread`, `notification`: its unread [notification](#notifications). Without one, it's read |
-| `notifications_seen` | `at_ms`: when someone last looked at the list |
-| `notifications_cleared` | `at_ms`: when someone cleared the list. What was read by then is off it |
-| `alert` | `thread`, `why`, `text`: show it to them now. `why` is `needs_you`, `failed` or `finished`. With several in one, all of them are in `threads`, and `text` has their titles. Only one client gets it |
-| `moved` | `to`: another device is the gateway now. It's the last news from this one |
+`GET /v2/news` streams the same as server-sent events, one JSON object in each. The first is `{"news": "all", "index"}`. It can come
+again if you fall behind, and then it replaces everything you had. After it comes each change, named by `news`, such as `thread`, with the ID of
+the `thread` that's new or changed and what the index says of it in `listed`. A quiet stream still sends a comment every 15 seconds, so connect again if you hear nothing for 40.
 
 ## Threads
 
-`POST /v1/threads` starts one:
+`POST /v1/threads` starts one, and answers with its ID:
 
 ```json
 {
@@ -258,74 +140,48 @@ nothing for 40. After it:
 }
 ```
 
-It answers with the thread's ID. What goes in comes from the [index](#everything-at-a-glance):
-
 | | |
 | --- | --- |
-| `project` | An ID from `state.projects`. Each has a `name` |
-| `profile` | An ID from `state.profiles`. `profiles` of a device in `workers` are the ones that are signed in there |
-| `choice` | One of the profile's [models](#which-models-there-are). `model` is its `id`, and `effort` one of its `efforts`, or left out. Start with the one that `is_default`, else the first. `default` works everywhere: the agent picks |
+| `project`, `profile` | IDs from the index, in `state` |
+| `choice` | One of the profile's `models` in the index. The model `default` works everywhere: the agent picks |
+| `on` | `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway [picks the device](/docs/placement/), or refuses and says why |
 
-If you don't hear back, send it again with the same `id` and a device in `on`: you get the thread that's there, not a
-second one. If it was deleted since, it isn't started again.
+`POST /v1/threads/{thread}` does something to it, named by `do`:
 
-For a [chat](/docs/new-thread/#without-a-project), `project` is the one in the index with `is_for_chats` and the same `group`
-as the profile. The gateway makes one for each group, and refuses changes to it.
+| `do` | With | |
+| --- | --- | --- |
+| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way |
+| `answer` | `question`, `answer` | Answer what it asked |
+| `interrupt` | | Stop this turn |
+| `read` | `upto` | You've read up to that event |
+| `archive` | | Stops it, with its subthreads |
 
-`title` is optional, and so is `parent`, the thread it belongs under. `on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
-device, or refuses and says why.
-
-### Which models there are
-
-`models` in the index has them for each profile, also while its devices are off:
-
-```json
-{
-  "said_by": ["01K…", "01L…"],
-  "all": [
-    {"id": "opus", "name": "Opus", "description": "…", "efforts": ["low", "high"], "default_effort": "high",
-      "is_default": true, "is_older": false, "only_on": ["01K…"]}
-  ]
-}
-```
-
-`all` is in the order to show them. `only_on` has the devices with that model, if not all in `said_by` have it. Of a
-device that isn't in `said_by`, nobody knows yet: a thread can start there, and the agent says so if it's wrong. A
-profile is missing until a device has listed its models. An older gateway has no `models`. Ask a device then, with
-`POST /v1/workers/{worker}` `{"do": "models", "profile"}`.
+The others are in [`for_thread.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_thread.rs).
 
 ### Following a thread
 
-`GET /v1/threads/{thread}/log?after=0&limit=200` gives events in order. They're numbered
-from 1 with no gaps, so ask again with `after` set to the last `seq` you have. You get at most 200 at a time.
-
-`GET /v1/threads/{thread}/events?after=0` streams them, and carries on as they happen:
+`GET /v1/threads/{thread}/events?after=0` streams its events and carries on as they happen. They're numbered from 1 with no gaps, so
+connect again with `after` set to the last `seq` you have. `GET /v1/threads/{thread}/log` has the same without a
+stream, at most 200 at a time: ask again until there are no more.
 
 | `type` | Means |
 | --- | --- |
 | `event` | `event`: the next one, in order, with none missing |
-| `live` | `live`: text as it's written, and the latest output of what runs in the background. It isn't kept: a whole message comes as an event |
+| `live` | `live`: text as it's written. It isn't kept: a whole message comes as an event |
 | `caught_up` | You have everything so far |
 | `offline` | The device is offline. The stream stays open, and still has no gaps after |
 | `gone` | The thread was deleted |
 
-A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. Its `outcome` is `finished`,
-`interrupted` or `failed`, and then `error` says why. What the agent says comes as `agent_message`. What it asks comes as
-`asked`, with `choices` if it has any.
+A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. What the agent says comes as `agent_message`, and
+what it asks as `asked`. The rest are in [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs).
 
-With `brief=true`, a step comes without what it printed, and with only the start of a long command. Its `brief`
-then has the `exit_code` and how many `tests` passed and failed, if it says. Most of a long thread is what
-commands printed, so it arrives much sooner. For all of a step, ask the log with `after` one before its `seq` and
-`limit=1`.
-
-An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
-[`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs), and what messages are made of is in
-[`content.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/content.rs).
+Most of a long thread is what commands printed. Add `brief=true` to leave that out, or read a page of turns at a time with
+`GET /v1/threads/{thread}/turns`.
 
 ### Is it done?
 
-The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. Its `summary` knows. It comes
-with every `thread` in the news, and `seq` is the last event it counts. The first of these that fits is how it is:
+The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. Its `summary` knows. It's in the index, and in
+`listed` with every `thread` in the news. The first of these that fits is how it is:
 
 | In `summary` | |
 | --- | --- |
@@ -334,559 +190,13 @@ with every `thread` in the news, and `seq` is the last event it counts. The firs
 | `question` | It asked you something. Send an `answer` |
 | `running` | It's in a turn |
 | `paused_until_ms` | It's out of usage, or was cut off. With `auto_resume` it carries on by itself, and otherwise with your next message |
+| `held` | It waits for an update or a free place on its device, and carries on by itself |
 | `due`, `waits` | It carries on by itself |
 | `failed` | The last turn failed, and nothing more comes |
 | `background`, `wake_ups` | It carries on by itself |
 | None of them | It's finished. If it never had a turn, it's about to begin |
 
-### A page of turns at a time
+### Files
 
-`GET /v1/threads/{thread}/turns?limit=20` gives the newest turns, in the order they happened:
-
-```json
-{
-  "summary": {…},
-  "turns": [{"first": 412, "last": 460, "events": […]}],
-  "before": 412
-}
-```
-
-`before` is the cursor. Ask again with `before=412` for the turns before those, until it's `null`. You get at most 100
-at a time.
-
-A turn that's over comes as you'd see it folded: what was said, asked and changed, without the work in between. Where
-that was there's an event of the kind `skipped`, with the `last` event it stands for, how many `steps` there were, how
-many `failed`, and which `files` changed. `GET /v1/threads/{thread}/turns/{seq}` gives all events of the turn that `seq`
-is in, as with `brief=true`. The turn that's going on comes with all of them.
-
-To show a thread and follow it, add `turns=30` to `events`. With `after=0`, or when you're far behind, you first get
-`turns`, with a `page` of the newest 30 that takes the place of what you had. Then come the events after it.
-
-### Files and commands
-
-`GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event.
-A blob never changes. Agents make them, so never trust one as a page of your own.
-
-`POST /v1/threads/{thread}` does something, named by `do`:
-
-| `do` | With | |
-| --- | --- | --- |
-| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. The same `id` again does nothing, for as long as the thread exists. Without one, sending it again says it twice |
-| `edit`, `remove` | `message`, and `content` to edit | Change or take back a message the agent hasn't got yet |
-| `move` | `message`, and `before`, the queued message it goes in front of | Change the order the agent gets them in. Without `before`, it goes last |
-| `interrupt` | | Stop this turn, or the agent while it starts. Between turns, what runs in the background |
-| `answer` | `question`, `answer` | Answer what it asked. If it has an `offer`, `New thread` starts that thread |
-| `suggestion` | `suggestion`, `act` | Act on a suggestion: `start`, `here` or `dismiss` |
-| `choose` | `choice` | Change model or effort, from the next turn. A model that its device doesn't have is `no_model` |
-| `rename` | `title` | |
-| `start_anyway` | | Start the turn that's held for an update of mehd. The update then waits for it too |
-| `dont_resume` | | Stay paused when the limit is over or mehd is back, until someone sends a message |
-| `cancel_wait` | `wait` | Stop waiting for something |
-| `stop_task` | `task` | Stop one thing that runs in the background |
-| `pin` | `pinned` | |
-| `read` | `upto` | You've read up to that event, and what finished in its subthreads. What ended after it stays unread. Works while the device is offline |
-| `unread` | | Mark it as unread |
-| `archive` | `drop_folders`, if you like: what `unsaved_folders` said of each worktree to delete too | Stops it, with its subthreads. Answers with `unsaved`: the threads whose worktree stays, since work in it isn't committed or pushed. One you agreed to stays too if it has uncommitted changes that weren't there when you asked |
-| `unsaved_folders` | | What `archive` would leave: each `thread` of it and its subthreads with unsaved work in its worktree, if there's something `uncommitted`, that only a submodule has or that git couldn't tell, and how many commits are `unpushed`. Changes nothing |
-| `drop_folder` | | Delete an archived thread's worktree all the same. Its branch stays |
-| `restore` | | |
-| `keep` | | Don't ask about archiving it for a week |
-| `delete` | | For good, with its subthreads. Works while the device is offline |
-| `panels`, `panel` | `panel`, `action` | The side panel's tools |
-| `app` | `seq`, `index`, `method`, `params` | A call from an MCP app in the conversation |
-| `fetch` | `fetch` | Load something from a port on the thread's device |
-| `look_in_folder` | `look`, such as `{"look": "read", "path": "a.ts"}` | See what changed, a diff, a folder or a file. Answers with a stamp too |
-| `watch_folder` | `watched`: each a `look` and its `stamp` | Waits up to 25 seconds. `true` once one of them is different |
-| `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
-| `let_run` | `mark`: the SHA-256 of the extension's files, as you saw them | Let [the one being tried](/docs/extension-spec/#while-youre-trying-it) run its program, in this thread only. Refused if its files are different by now. Only for the desktop app |
-| `stop_trying` | | Take that panel away, and stop its program. Its files stay |
-| `see_screens` | `after`, the `at` of the last answer or 0 | Waits up to 25 seconds until something else is open. Answers with `at` and `all`: each [live screen](/docs/extension-spec/#a-live-screen) with `by`, the extension it's from, `id`, `title`, `icon` and `about`. Only for the desktop app |
-| `see_screen` | `by`, `id` and `after` | Waits up to 25 seconds for its next picture. Answers with `at`, `is_open` and `picture`: a `jpeg` as base64, with its `width` and `height`. Only for the desktop app |
-| `use_screen` | `by`, `id`, `inputs` | Click and type there. Each input is one that the extension's server gets. Only for the desktop app |
-| `note` | `by`, `note` | What [an extension](/docs/extensions/) keeps about the thread: JSON of at most 1 KB. Without `note`, forget it |
-
-## Notifications
-
-The gateway keeps one unread notification for each thread, and newer news takes its place:
-
-```json
-{ "id": "…", "thread": "…", "at_ms": 1790000000000, "came_ms": 1790000300000, "read_ms": null,
-  "what": { "is": "archived", "why": "merged", "pr": 482 } }
-```
-
-| `is` | Has | When |
-| --- | --- | --- |
-| `needs_you` | `text`, `sign_in` | At once, until it's answered |
-| `failed` | `text` | At once. Also when checks still fail or someone asks for changes |
-| `finished` | | If it's still unread after 5 minutes, or at once if nobody uses an app |
-| `archived` | `why`, `pr` | At once, when it archived itself |
-
-- Opening the thread reads it, so there's nothing here to do for that. `POST /v1/notifications`
-  `{"do": "read", "ids": […]}` reads several, with their threads, but never one that needs you.
-- `{"do": "clear", "ids": […]}` does the same, and then takes everything that's read off the list. Without `ids`, only what
-  was read already goes. The threads stay.
-- `{"do": "seen"}` says that someone looked at the list. The unread ones stay.
-- `GET /v1/notifications?limit=50` has all of the last 30 days since it was cleared, read or not, the newest first. For older ones, send the
-  last one's `id` as `before`.
-- `POST /v1/here` says that someone uses your client. Send it at most once a minute. After 5 minutes without one, the
-  gateway takes them to be away.
-
-## Search
-
-`GET /v1/search?words=refresh+token` looks in [every thread](/docs/search/), or only in one project's with
-`&project=`, or only in threads that changed a file with `&file=` in its path. With `file`, `words` can be
-left out. It streams what each device finds, as it comes in:
-
-| `search` | Has |
-| --- | --- |
-| `hits` | `worker`, `hits`: at most 20, one for each thread, newest first. A hit has `thread`, `seq`, `at_ms`, the `line` it's in, and `found`: where the words are in that line, each a `start` and `end` in bytes of UTF-8 |
-| `no_answer` | `worker`: it's offline, too old or too slow |
-| `done` | Every device was asked, and nothing more comes |
-
-Each word has to be there, or be the start of a longer one.
-
-## Usage
-
-`GET /v2/usage?since=1797235200000,1797321600000` is [what was used](/docs/gateway/#what-you-used) in each period you
-name. `since` has the start of each, in order and at most 400. A period lasts until the next one starts, and the last has
-no end. So for days or months in your own time zone, send when they start there.
-
-| Field | |
-| --- | --- |
-| `used` | For each period, thread and profile with a turn that ended in it: `{"since_ms", "thread", "project", "profile", "usage"}`. A period without any isn't listed |
-| `devices` | The devices whose turns are counted. One with an older `mehd` isn't among them |
-| `readings` | How much of each profile's limits was used, at most every 15 minutes, for up to 31 days |
-
-`usage` has `input`, `output`, `cache_read` and `cache_write` in tokens, which don't overlap, and `cost_micros` in
-millionths of a dollar if the agent said what it costs.
-
-`GET /v2/threads/{thread}/usage` is what one thread used, also after it's deleted:
-
-| Field | |
-| --- | --- |
-| `turns` | Each of its own turns, oldest first |
-| `below` | Each thread below it that used something, with all it used |
-| `by_profile` | What it and those below it used, by profile |
-
-An older gateway has both under `/v1`.
-
-## How busy a device was
-
-`GET /v1/workers/{worker}/load` is [a device's last 24 hours](/docs/worker/#how-busy-it-is), and what its threads use.
-The gateway answers it, so the device can be off. For clients that manage things: a phone is refused.
-
-| Field | |
-| --- | --- |
-| `load` | The last one it measured, with the same fields as `load` in the news |
-| `moments` | One for each 15 minutes it was on, oldest first: `at_ms` when it began, `cpu_percent` on average, and `memory_bytes` when the most was in use, of which threads used `threads_bytes` |
-| `threads` | `thread`, `memory_bytes` and `disk_bytes` for each that uses any, as last measured |
-
-A device with an older `mehd` has no moments and no threads. Its worker sends new numbers once a minute.
-
-## Settings
-
-`POST /v2/settings` changes settings that have one value: names, groups, tags, what's on. It takes 1 to 50 changes, in
-order:
-
-```json
-{"changes": [
-  {"type": "name", "of": {"project": "01K…"}, "name": "web-app"},
-  {"type": "group", "of": {"project": "01K…"}, "group": "Work"}
-]}
-```
-
-They happen whole or not at all. If one is refused, none of them is made, and `detail` says why. The code `gone`
-means that what it's about was removed.
-
-| `type` | Has |
-| --- | --- |
-| `name` | `of`: a `device`, `project`, `profile` or `connector`, with its ID. `name`: 1 to 80 characters |
-| `group` | `of`: the same, or `skills` with a repository. `group`, or `null` for none |
-| `device_tag` | `device`, `tag`, and `on`: whether it has it |
-| `device_threads` | `device`, and `on`: whether threads run there |
-| `device_turns` | `device`, and `most`: how many agents run at once, 1 to 100. `null` lets meh decide |
-| `project_setup` | `project`, and `setup`: how its worktrees are set up |
-| `project_choice` | `project`, `by`: an extension, and its `choice` |
-| `turn_extension` | `extension`, and `on` |
-| `remove_extension` | `extension` |
-| `pick_skills` | `repository`, such as `acme/skills`, and `picked`. It's added if it isn't there |
-| `remove_skills` | `repository` |
-| `diagnostics` | `diagnostics` |
-| `automatic_updates` | `on` |
-
-Everything else that changes settings is a request of its own:
-
-| Request | Has | Does |
-| --- | --- | --- |
-| `POST /v2/devices/{device}/suspend` | | [Suspends](/docs/pairing/) another device |
-| `POST /v2/devices/{device}/resume` | `since_ms` | Lets it in again |
-| `POST /v2/devices/{device}/questions/{question}/settle` | `since_ms` | Answers a question about another device, such as `joined`: it's yours |
-| `DELETE /v2/devices/{device}` | | Removes a device. Its threads leave the list, but for those that another device has too |
-| `POST /v2/devices/{device}/replace` | `old` | Puts it in the place of `old`, with its threads, name, group and tags, [if it was set up again](/docs/pairing/#replacing-a-device). `old` is removed |
-| `POST /v2/leave` | | Removes the device that asks. Any may, but the gateway itself and a suspended one |
-| `DELETE /v2/projects/{project}` | | Removes a project |
-| `PUT /v2/projects/{project}/servers/{name}` | `server` | Adds or changes an MCP server that only this project has |
-| `DELETE /v2/projects/{project}/servers/{name}` | | Removes it |
-| `DELETE /v2/profiles/{profile}` | | Removes a profile |
-| `PUT /v2/connectors/{connector}/server` | `server` | Changes where it is, or which keys it takes |
-| `DELETE /v2/connectors/{connector}` | | Removes it |
-| `POST /v2/extensions` | `from` | [Adds or updates an extension](#extensions) |
-
-All of them answer 204, and are for clients that manage things. A phone can only leave. The fields are in
-[`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api).
-
-Send one again if you got no answer: it says what should be so. Wait for the answer before you send the next one, so they
-arrive in order. The one that arrives last wins, also over what someone else changed in between.
-
-`since_ms` is optional, and says which suspension or question you mean, by when it began. With it, you can't undo a newer
-one that you haven't seen: that's `refused`.
-
-#### Signed changes
-
-`POST /v1/changes` is how clients did this before, with a signature and a date on each change. A gateway still takes them
-from older clients, until `/v1` goes. Don't use it for anything new.
-
-### Adding projects and accounts
-
-Say what to add, and the gateway decides the rest: whether you have it already, what it's called, and which
-[group](/docs/profiles/#keeping-work-and-personal-apart) it joins. For clients only.
-
-| Request | Answers |
-| --- | --- |
-| `POST /v1/projects` `{"id", "from": {"remote"}}` | The project's ID. A device clones it once a thread needs it |
-| `POST /v1/projects` `{"id", "from": {"worker", "path"}}` | The same, for the repository that folder is in. The device has to be online |
-| `POST /v1/projects` `{"id", "from": {"worker", "name", "path", "commit"}}` | The same, for a [new project](/docs/projects/#starting-a-new-one). The device makes its folder. `path` and `commit` are optional |
-| `POST /v1/profiles` `{"accounts": [{"id", "harness", "account"}], "group"}` | A list with a profile's ID for each account, in order. `group` is optional |
-
-You make up each `id`, a ULID like a thread's. If what you add is there already, nothing changes and you get
-the ID it has. So use the ID in the answer, and send the same request again if you missed it.
-
-Without a `path`, a new project goes where the device keeps its clones. With one, send the worker command `look_for_new`
-`{"path"}` first. It makes nothing, and says if the folder `is_there` and which `files` would go in a first commit. To
-commit them, send their `mark` as `commit`. If they changed since, you get a 409. Without `commit` they're left out.
-
-`POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
-`{"code"}` it accepts the code a new device is showing. With `{"kind": "phone"}` the new code only lets a phone in, and
-the same goes for the other kinds. A device that [there's a question about](/docs/pairing/#when-a-device-joins) can't do
-either.
-
-`GET /v1/audit?limit=200` is who did what, newest first: `[{"at_ms", "device", "what"}]`.
-
-## Devices
-
-`POST /v1/workers/{worker}` asks a device for something that isn't about a thread: which
-repositories and accounts it knows, a debug report, adding or removing an agent. The requests are
-`WorkerCommand` in [`for_worker.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_worker.rs), each with what it
-answers.
-
-### Which skills there are
-
-`GET /v2/threads/{thread}/skills` says which [skills](/docs/skills/) can be named in a message to a thread, and
-`GET /v2/projects/{project}/skills` which a new thread would have:
-
-| In the query | |
-| --- | --- |
-| `profile` | For a new thread: its profile |
-| `on` | For a new thread: `anywhere`, `device:` with a device's ID, or `tag:` with a tag |
-| `wait` | `true` answers once the agent has said. Without it, you get what the gateway knows now |
-
-The answer is `{"skills": [{"name", "about"}], "is_all", "is_looking"}`. The gateway asks the agent on that device, and keeps
-what it said for a minute. Until then, or if it can't say, `skills` has only the ones picked in meh and `is_all` is
-`false`. Write skills by their full name then, since the agent may have another that's called the same. It's also `false` with `on`
-`anywhere` or a tag, because the thread may still start on another device. With `is_looking`, ask
-again with `wait` for the rest. `POST /v1/skills` answers the same for a `whose` of `thread` or `new`, until `/v1` goes.
-
-### What the gateway is doing
-
-`work` in the index has what the gateway does in the background, by its key. `skills/acme/skills` is looking at that
-repository. Skip a key you don't know.
-
-| Field | |
-| --- | --- |
-| `since_ms` | Since when it's under way. Without it, it isn't |
-| `is_asked` | Somebody asked for it, so show that it's under way |
-| `last_ms` | When it last ended, even if it failed |
-| `trouble` | What went wrong the last time, as a sentence to show |
-| `again_ms` | When it's tried again, if that's sooner or later than usual because it failed |
-
-### Updating mehd
-
-Give the gateway a newer `mehd` once. It [checks it, takes it first itself](/docs/updates/#mehd),
-and then gives it to whoever needs it.
-
-| Request | Answers |
-| --- | --- |
-| `POST /v1/builds` `{"builds": [{"file", "version", "sum", "size", "proof"}]}` | `{"wants": [sum]}`: the ones to send, in that order. Often none |
-| `POST /v1/builds/{sum}` `{"at", "bytes", "packed"}` | `{"at"}`: where to go on from, which can be earlier. It has all of it once that's the size |
-| `POST /v1/updates` `{"devices": [id]}` | For each device its `version`, and whether that starts `now`, comes `after` another device, or the `problem` |
-
-- `sum` is the file's SHA-256, and `proof` is [our signature](/docs/updates/#by-hand). Without release keys, a gateway
-  takes one without it.
-- Send at most 512 KB at a time. A part the gateway has already changes nothing, so if you miss an answer, send it
-  again. `packed` says that you compressed it, with raw Deflate.
-- To give one to a device that should have it even with automatic updates off, add `"asked_for": id` to
-  `/v1/builds`. If it can't have that one, you get a 409 that says why.
-
-`handouts` in the index says how far each device is, until it has the file. From there on, see `update`, `is_restarting`
-and `is_proving` in its `info`.
-
-| `step` | |
-| --- | --- |
-| `arriving` | The gateway is being given it. `percent` is how much it has |
-| `ready` | The gateway has it, but automatic updates are off. Ask with `/v1/updates` |
-| `waiting` | For the device in `after`, until `again_ms`, or to be online. On the gateway, with a `problem`, for one that works |
-| `sending` | On its way. `percent` is how much the device has |
-
-A `problem` says why the last try failed. A gateway without `handouts` is older than this. Update that one with
-`take_build` and `take_part` in `POST /v1/workers/{worker}`, which take the same fields.
-
-### Updating agents
-
-The gateway checks for newer agents every hour, and [devices update by themselves](/docs/updates/#agents). For clients only:
-
-| Request | Answers |
-| --- | --- |
-| `POST /v1/agents/check` `{"harness"}` | Checks now: `{"version", "as_of_ms", "trouble"}`. If that fails, `version` is what it knew before, and `trouble` says why |
-| `POST /v1/agents/update` `{"harness"}` | Checks, then has every online device that's behind update without waiting for quiet. `{device: problem}` for each that couldn't start |
-
-`newest_agents` in the index has the same answer for each agent, by its name. In a device's `info`, `versions` has the
-`version` it runs. If a newer one is on its way, `next` has that `version`, and `by_ms` once it's downloaded: when it
-changes over even if a turn is running. A `problem` says why the last try failed.
-
-## Pull requests
-
-`GET /v2/pulls/{owner}/{repository}/{number}?at_most=60` is one pull request with its checks, reviews and comments:
-`{"is", "as_of_ms", "trouble"}`. `at_most` is how many seconds old the answer may be, and 60 if you leave it out. The
-gateway [asks GitHub](/docs/gateway/#one-copy-for-everyone) only if what it has is older. If that fails, you get what it
-has, and `trouble` says why. For clients only.
-
-You rarely need this. The cards in the index and the news about them keep up by themselves.
-
-## Repositories
-
-`GET /v2/github/repositories?at_most=60` is what the account that's signed in to GitHub can use, the latest push first and
-without what's archived: `{"is": [{"name", "remote", "pushed_ms"}], "as_of_ms", "trouble"}`. `at_most` and `trouble` are
-as for a pull request. It has the first 500. For clients only.
-
-The worker command `known_repositories` is what a device knows: where agents have worked there, and its folder for
-clones.
-
-## Signing in to GitHub
-
-`github` in the index says `who` is signed in, if that `is_over`, and if this gateway `cannot_sign_in`. News of the kind
-`github` says when it changes. For clients only:
-
-1. `POST /v2/github/sign-in` with `{"redirect"}`, an address like `http://127.0.0.1:5000/auth/callback` that you listen
-   on. Open the `url` it answers with.
-2. `POST /v2/github/sign-in/finish` with `{"back"}`, the whole address the browser came back to, within 10 minutes. If
-   you got no answer, send the same again.
-
-`POST /v2/github/sign-out` signs out, and ends meh's access on GitHub. If GitHub couldn't be told,
-`may_still_be_live` is true. Then you can only end it on GitHub, under Settings, Applications.
-
-## How a connector is
-
-`connectors` in the index says how each one is, and news of the kind `connector` says when that changes. The gateway works
-it out, so show it as it is.
-
-- `way_in` has a `type`: `nothing`, `not_signed_in`, `signed_out`, `signed_in` (`who`, `since_ms`), `expired` (`who`),
-  `turned_away` for one that says no and has no key or sign-in, `keys` (`each` with its `name`, what it's `shown_as`,
-  `since_ms`, `from` and `on` which device), or `wants_key` (`name`, `shown_as`).
-- `can` is what you can do about that: `sign_in`, `sign_out`, `set_key` (`name`), `add_key` (`as_a` `header` or
-  `variable`) or `paste_token` (`made_at`, where you make one).
-- `leads_to` is a `host` or a `command`, `site` is where its icon is from, and `known_as` is its name if meh knows it.
-- `trouble` is why it doesn't work: `what`, `on` which devices, and `names_a_program` if it starts with a program's name.
-  Without a device, none could try it.
-- `may_still_be_live` is set if the service hasn't confirmed that a session ended. `has_answered` is set once a device
-  listed its tools, and `is_being_tried` while one tries it.
-
-`GET /v2/connectors/{connector}` is the rest: `{"page", "devices": [{"worker", "is_online", "how"}], "tools", "described",
-"scopes", "calls_this_week"}`. `how` is `works` (`at_ms`), `failed` (`why`, `at_ms`, `printed`), `checking` or
-`not_tried`. Ask again when `page` in `connectors` is another one. For clients only.
-
-Skip a `type` you don't know. No key or sign-in is ever in any of this.
-
-## Adding a connector
-
-`GET /v2/connectors/offers` is what you could add: the ones meh knows, and what's set up for the agents on your devices,
-without what you have. With `look=true` it asks the devices first, for at most 5 seconds. Else it has what they said in the
-last 10 minutes. `{"offers", "silent"}`, where `silent` are the devices it knows nothing of. An offer has:
-
-- `id`, `name`, `about`, `leads_to`, `site`, and `known_as` if it's exactly one that meh knows.
-- `from`: a `type` of `known`, `settings` (`of` which agent, `on` which device, `project`) or `repository` (`file`, `on`,
-  `project`).
-- `needs`: `nothing`, `sign_in`, `token` (`made_at`), `program` (`name`) or `unknown`. `has_a_key` says that it brings one.
-- `places`, such as Datadog's sites, each with a `name`. Say which when you add it.
-- `group`, if it's from a project in one. It always goes there.
-- `ask_first`, if somebody has to see it before it's added: what it `runs`, the variables or headers it `sets`, whether it
-  `runs_as_you`, and `isnt_the_real` if it's only called like one that meh knows. The gateway decides that by what would run, not by
-  where it's from. It never has the value of a key.
-
-`POST /v2/connectors` adds one, with its key, in one go:
-
-```json
-{
-  "connector": "01K9Z3V7Q8M4T2B6C0D1E5F9GH",
-  "from": {"type": "offer", "offer": "known-datadog", "place": "EU1"},
-  "group": "Work"
-}
-```
-
-- `connector` is an ID that you make up. The same one again gets the same answer and adds nothing, so send it again if you
-  got none. One that was removed is refused.
-- `from` is an `offer`, or `typed` with the `words` of a command or an address.
-- `agreed` has to be true for an offer with `ask_first`. The gateway asks its device again. If it's off, or anything you
-  were shown is different now, nothing is added.
-- `key` is one you give it: `{"name", "value"}`. `name` is the variable or the header it goes in. Leave it out for
-  `Authorization`.
-
-A command that starts with a variable, such as `KEY=… npx`, is refused: give that as the `key`.
-
-The answer is `{"next"}` with a `type`: `nothing`, `sign_in` or `set_key` (`name`). The gateway tries it right away, unless
-you have to sign in first. For clients only.
-
-## A connector's sign-in and keys
-
-Nothing gives a key or a sign-in back. The gateway keeps them, and lends each to the devices that may use it. It renews
-sign-ins by itself, and `connectors` says when one ran out. All of these are for clients only.
-
-To sign in to one:
-
-1. Listen on an address of your own, such as `http://127.0.0.1:5000/auth/callback`, and send it as `redirect` in
-   `POST …/sign-in`. Open the `url` you get. It's good for 10 minutes.
-2. Send the whole address the browser came back to as `back` in `POST …/sign-in/finish`. The same one again within 10
-   minutes gets the same answer. A sign-in takes the place of a key in `Authorization`.
-
-`POST …/sign-out` forgets the sign-in, keeps the connector, and asks the service to end its access. `may_still_be_live`
-means that the service hasn't confirmed that. If it couldn't be reached, the gateway keeps asking for a day.
-
-`PUT …/secrets/{name}` sets a key. `name` is one from `can`, or the variable or header a new one goes in. A key in a header
-takes the place of a sign-in.
-
-The gateway tries a connector once you've signed in or set a key. `POST …/try` has it done again: every online device that
-gets the connector connects once and lists its tools. If none of those is online, another device that its group allows does. The answer is
-[how the connector is](#how-a-connector-is) then.
-
-## A connector's tools
-
-`GET /v1/connectors/{connector}/tools` is what the tools of a connector do: `{"sum", "tools": [{"name", "about", "takes",
-"claims", "is_shortened"}], "left_out"}`. Ask again when its `sum` in `connector_tools` changes. For clients only.
-
-- `claims` is what the server says: `only_reads`, `only_adds`, `destructive` or `nothing`. Nobody checked it. As in MCP, a tool that
-  isn't said to only read is `destructive` unless the server says it isn't.
-- `takes` has the `name`, `kind`, `about`, `is_optional` and `choices` of each thing the tool takes. `kind` is `text`, `number`,
-  `yes_or_no`, `list`, `object` or `unsaid`.
-- `is_shortened` means that some of it was left out, as there was too much.
-- `left_out` is how many more tools there are than are listed. It's only there if there are any.
-
-All of it is the server's own text, so show it as plain text. In `worker` news, `described` is the `sum` of what that device was
-told last, under `connectors`. The gateway may not have that one yet, or have it from another device: the one that looked last, out of
-those that get the connector.
-
-## A connector's calls
-
-`GET /v2/connectors/{connector}/calls?most=5` is what agents did with a connector, the newest first: `{"calls": [{"worker", "thread",
-"tool", "at_ms", "took_ms", "error"}], "silent"}`. `most` is at most 200. For clients only.
-
-- `error` is why it failed, as at most 300 characters of plain text. Without one, it worked.
-- `silent` has the devices whose calls are missing, as they're offline or didn't answer within 10 seconds.
-
-What was asked and answered isn't there. The gateway keeps none of this: it asks each device that made calls, so ask only while someone
-looks. In `worker` news, `called_ms` under `connectors` is when that device made its last one, so ask again when it changes.
-
-## Icons
-
-`icons` in the index has the icon of each connector's website, by its host: `{"sum", "fades_on_dark", "fades_on_light"}`.
-A popular one is under the service's own site, such as `github.com`, and any other under the host in its address. One
-that `fades_on_dark` can't be seen on a dark background, so put something light behind it.
-
-- `POST /v2/icons/look` asks for icons that are missing or old. They come as news. It takes no
-  address: the gateway only looks for the [popular ones](/docs/mcp/) and for connectors you've added.
-- `GET /v2/icons/{sum}` is one, as a square PNG of at most 64 pixels. `sum` is its SHA-256, so you can keep it for as
-  long as that's in the index.
-
-A host that isn't there has no icon, or none yet. Both are for clients only, and looking is for those that manage things.
-
-## Extensions
-
-In the settings, `extensions` has each [extension](/docs/extensions/) you added, by an ID such as `own:browser`: its
-`manifest`, which is its `plugin.json` as text, the `mark` of all its files, and the `release` of meh it came with, unless
-it's your own. These are for clients that manage things:
-
-| Request | |
-| --- | --- |
-| `GET /v2/extensions/offers` | `{"offers"}`: those that come with meh |
-| `POST /v2/extensions` `{"from": {"type": "offer", "extension", "mark"}}` | Adds one of those, or updates the one you have. `mark` is the one you saw. If it's another by now, that's `refused`, so nobody agrees to what they weren't shown |
-| `POST /v2/extensions` `{"from": {"type": "update", "extension", "mark"}}` | Updates the one you have, also to one that wants more. If it was removed meanwhile, it stays removed |
-| `POST /v2/extensions` `{"from": {"type": "tried", "package"}}` | Keeps one of your own, in the place of one with the same name, and turns it on. `package` has its `manifest`, its `code` and its other `files` by name |
-| `GET /v2/extensions/packages/{mark}` | The files of one you have, as JSON like `package`. They never change, so keep them |
-
-All three answer 204, and do nothing more when you send them again. Updating one leaves it off if it was. An
-offer has:
-
-| Field | |
-| --- | --- |
-| `extension` | Its ID |
-| `name`, `icon`, `about`, `site` | What to show. `icon` is the name of one from [Lucide](https://lucide.dev) |
-| `api` | The version of [the spec](/docs/extension-spec/) it's made for |
-| `may` | [What it may do](/docs/extension-spec/#scopes), as in its `plugin.json`. Refuse to add one if you can't read all of it |
-| `runs` | The command of the program it runs on each device, if it has one |
-| `mark` | What it's added with |
-| `yours` | `nothing` if you don't have it, `current`, or `older`. `wants_more` then says if it wants more than yours. `own` if you have one of your own with that name, which it never replaces |
-
-The gateway updates an `older` one by itself, unless it `wants_more` or
-[automatic updates](/docs/updates/) are off.
-
-## Keys and secrets
-
-You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers
-that may use it. Setting a secret, and checking and updating skills, are for clients only.
-
-| Request | |
-| --- | --- |
-| `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that device, and keeps it if it works |
-| `POST /v1/workers/{worker}` with `use_agent_platform` | Tries a Google Cloud project with that device's own login. Nothing secret is sent |
-| `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
-| `POST /v1/skills/check` `{"repository"}` | Looks for changes now, in all of them without a `repository`. What it finds comes as news |
-| `POST /v1/skills/update` `{"repository", "to"}` | Uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
-| `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
-| `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
-
-## Moving the gateway
-
-Only a client of kind `app` may do this.
-
-1. Send the worker command `could_host`. It says where the new gateway would be, and listens there
-   for 20 seconds, so you can see if you can connect.
-2. Send `POST /v1/gateway` `{"to"}`. When it's done you get
-   `{"gateway", "key", "name", "addresses", "certificate"}`. If you missed it, `moved` has the same.
-   If a worker says it can't reach the new gateway, nothing moves and the error names it. One that's off or
-   doesn't answer within 5 seconds doesn't stop the move.
-3. Go on there with the device ID and key you have. Accept only that certificate.
-
-### To a gateway of its own
-
-If the new device already runs a gateway, your client has to be paired with both. The old gateway makes
-all the connections, so this works even if the new one can't reach it.
-
-1. Ask the new gateway: `POST /v1/gateway/expect` `{"from"}`, with the old gateway's ID. You get
-   `{"to", "release", "ticket"}`. The ticket works once, for 10 minutes.
-2. Send all of step 1's answer to the old gateway: `POST /v1/gateway/out`. When it's done you get the same
-   as above, and workers are asked the same way first.
-
-This replaces what the new gateway keeps. Other clients that were paired only with it have to pair again. If
-anything fails before the new gateway runs with everything, both go back to what they had.
-
-### To a gateway that keeps its own settings
-
-`POST /v1/gateway/worker` `{"of", "addresses", "code"}` makes the gateway you ask a worker of another one. `of`
-is the other gateway's ID, and the code comes from its `POST /v1/codes`. The answer is the worker's new device
-ID. Its settings and keys are deleted once the other gateway has let it in. Its other clients and devices have to
-pair with the new gateway themselves.
-
-## Terminals
-
-1. Open `GET /v1/terminals/{terminal}`. It streams `{"at", "bytes"}`, where `at` counts bytes from
-   the terminal's start.
-2. Ask for what's there so far, with the worker command `terminal` and `{"action": "read"}`.
-3. Skip chunks from before that.
+`GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event. Agents make them, so never trust one as a
+page of your own.

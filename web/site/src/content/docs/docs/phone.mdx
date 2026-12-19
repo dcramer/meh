@@ -11,58 +11,28 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
 
-A question often takes you ten seconds, and keeps an agent waiting for an hour. The phone app is for those ten
-seconds: see what needs you, read the conversation, answer.
+A question often takes you ten seconds, and keeps an agent waiting for an hour. The phone app is for those ten seconds: see
+what needs you, read the conversation, answer.
 
-It's a client like the desktop app. You pair it by scanning a code, and it shows the same
-[conversation page](/docs/drawing/). Away from home it reaches your gateway
-[through Tailscale](/docs/gateway/#away-from-home).
+It's a client like the desktop app. You pair it by scanning a code, and it shows the same conversations. Away from home it
+reaches your gateway [through Tailscale](/docs/gateway/#away-from-home).
 
-Pages an agent shows and connectors' apps run in the conversation there too,
-[locked in the same way](/docs/conversation/#none-of-it-is-trusted). A page that's wider than the screen scrolls sideways.
-There's no panel to open one in.
-
-You can talk instead of typing, with [a model that runs on the phone](/docs/speech/#on-a-phone). The paperclip attaches
-photos, files up to 20 MB, or a picture you copied. You can also paste a picture where you type. A photo is made smaller
-first, and leaves without the place it was taken.
-
-## Starting and tidying up
-
-A new thread runs on the device you pick, with the profile you pick, as on your computer. Its model is that profile's
-usual one.
-
-Hold a thread in the sidebar, or press **…** when it's open, to pin, rename or archive it. Find an archived one
-with **Jump to anything**, the magnifying glass above the threads, and **Restore** brings it back.
-
-[The bell](/docs/desktop/#the-bell) beside **Settings** has the same list as on your computer. Swipe a row or hold it to
-mark it as read, or to restore a thread that's archived.
-
-A thread lives on the device it runs on. If that one is off, the app says so, and the thread goes on once it's back.
-
-## What's left of your limits
-
-**Usage**, at the bottom of the sidebar, has every [profile](/docs/profiles/): what's left of each of its limits, when they
-reset, and what it used in the last 14 days. Below them is the total, day by day. The numbers come from
-[your gateway](/docs/gateway/#what-you-used), so they count all your devices.
+| On the phone | Only on a computer |
+| --- | --- |
+| Read, start and answer threads | [The panel](/docs/desktop/#the-panel): changes, files, a terminal |
+| Pin, rename, archive and restore them | Delete them |
+| Attach photos and files, or [talk](/docs/speech/#on-a-phone) | Add devices, projects you already have, and connectors |
+| [The bell](/docs/desktop/#the-bell), and what's left of your limits | Change keys and settings |
 
 ## If you lose it
 
-A phone gets lost more easily than a computer, so it can do less. It can read your threads, start,
-answer, rename and archive them, and see what you used. Your gateway refuses it everything else: it can't add or remove devices, change keys or
-settings, or delete a thread.
-
-It can still tell an agent what to do, so [remove it](/docs/pairing/#removing-a-device) in the desktop app as soon as you
-miss it.
-
-## Which device rings
-
-One: the one you're using. If your computer is locked or you've left it for 5 minutes, it's the phone. Answer
-anywhere, and it's gone everywhere. An iPhone may take a while to notice.
+A phone gets lost more easily than a computer, so your gateway refuses it everything in the right column. It can still tell an
+agent what to do, so [remove it](/docs/pairing/#removing-a-device) in the desktop app as soon as you miss it.
 
 ## Waking it up
 
-Android can do without us, through [UnifiedPush](https://unifiedpush.org): you install a small app that listens, and pick
-the server it listens to. An iPhone can only be woken by Apple, and Apple only listens to the app's maker.
+Today an iPhone only rings while the app is open. Only Apple can wake one, and Apple only listens to the app's maker. So your
+gateway would have to send its notifications through a relay of ours:
 
 <Steps
   steps={[
@@ -73,10 +43,4 @@ the server it listens to. An iPhone can only be woken by Apple, and Apple only l
   ]}
 />
 
-## Not decided
-
-- **Whether to run that relay.** It would be the only server of ours that anything of yours passes through. Without it,
-  iPhones don't ring, so this comes first.
-- **How your gateway knows you've left.** A computer that falls asleep doesn't say goodbye.
-- **Whether it asks for your face or fingerprint.** Until you remove a lost phone, it can still answer an agent.
-- **What the rest of it is made with.** Only the conversation page can be reused.
+It would be the only server of ours that anything of yours passes through, so whether to run it isn't decided.

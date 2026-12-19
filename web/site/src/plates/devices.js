@@ -88,36 +88,6 @@ export const devices = {
     },
   },
 
-  gears: {
-    size: [720, 330],
-    paint({ body, hatch, stars, loop, fill }) {
-      const gear = (x, y, teeth, turn, face) => {
-        const r = teeth * 5.6;
-        const edge = [];
-        for (let i = 0; i < teeth; i++) {
-          for (const [at, far] of [[-0.32, -8], [-0.17, 9], [0.17, 9], [0.32, -8]]) {
-            const angle = ((i + at) / teeth + turn) * TURN;
-            edge.push([x + Math.cos(angle) * (r + far), y + Math.sin(angle) * (r + far)]);
-          }
-        }
-        const under = edge.map(([a, b]) => [a + 6, b + 8]);
-        hatch(under, 0.08, { gap: 2.7 });
-        hatch(edge, (a, b) => 0.78 - ((a - x) * 0.5 + (b - y) * 0.4) / r / 2.2, { gap: 3 });
-        const well = ellipse(x, y, r * 0.74);
-        fill(well);
-        hatch(well, 0.3, { gap: 2.7 });
-        const web = ellipse(x + 3, y + 4, r * 0.74 - 5);
-        fill(web);
-        hatch(web, 0.88);
-        loop(well, 1.3);
-        face(r);
-      };
-      gear(232, 168, 20, 0, (r) => body("moon", 232, 168, r * 0.56, { surface: plain, lids: 0.2, gaze: [0.05, 0.02] }));
-      gear(416, 190, 13, 0.0345, (r) => body("moon", 416, 190, r * 0.5, { on: "banded" }));
-      gear(534, 116, 12, 0.0075, (r) => body("moon", 534, 116, r * 0.5, { on: "pitted" }));
-      stars([50, 50, 6], [60, 280, 5], [390, 60, 7], [440, 40, 4], [650, 50, 5], [650, 220, 7], [560, 270, 5], [330, 300, 4]);
-    },
-  },
 
   cart: {
     size: [720, 330],

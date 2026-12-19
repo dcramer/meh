@@ -12,8 +12,8 @@ import Steps from "../../../drawings/Steps.astro";
   caption="Three threads: one works, one waits for you, one rests. Each has a log, a folder and an agent of its own."
 />
 
-Every device with [mehd](/docs/mehd/) is a worker, the gateway included. A thread stays on the worker it
-started on, because that's where its files are.
+Every device with [mehd](/docs/mehd/) is a worker, the gateway included. A thread stays on the worker it started on, because
+that's where its files are.
 
 ## From a message to a turn
 
@@ -30,40 +30,18 @@ started on, because that's where its files are.
 A thread has one turn at a time, so two clients can't start two. What you write during one
 [reaches the agent at its next step](/docs/agents/#how-they-differ).
 
-A worker runs as many turns at once as it has cores, from 4 to 16. **Agent limit** on the device's page under
-**Settings > Devices** sets another number, up to 100. A higher one starts threads that wait right away. With a lower
-one, what's running gets to finish. Threads that wait say how many start before them.
+A worker runs as many turns at once as it has cores, from 4 to 16. The others wait in line. **Agent limit** on the device's
+page in **Settings > Devices** sets another number.
 
-A thread whose turn ends goes on with what came meanwhile before the threads in line start, while its agent still
-has the conversation at hand. It gives up its place when nothing waits, when it's waiting for you, or when an update
-holds new turns.
-
-An agent that has had nothing to do for 10 minutes stops, so it doesn't take up memory. Your next message starts it
-again in the same session, and what it left running on its own, such as a dev server, carries on. It doesn't stop while
-it has asked you something, runs something in the background or plans to carry on by itself. Antigravity stays until
-there's a newer version of it, because it doesn't say what it still runs.
+An agent with nothing to do for 10 minutes stops, to free its memory. Your next message starts it again in the same session,
+and what it left running, such as a dev server, carries on.
 
 ## How busy it is
 
-Every 15 seconds a worker measures its CPU, its memory and the disk its threads' folders are on, and tells the
-gateway if something changed. You see it under **Settings > Devices**, on each device's page and in `meh device`.
-Agents see it too, when they pick a device for a [subthread](/docs/agent-tools/#handing-work-on).
+Each device's page shows its CPU, memory and disk, now and over the last 24 hours, and which threads use the most. A device
+that's short of something gets a warning sign in the list.
 
-| | What it shows | Short of it when |
-| --- | --- | --- |
-| **CPU** | How much was in use over the last minute | It's at 90% or more, and for 5 minutes over 1.5 programs per core wanted it |
-| **Memory** | What programs can still get. That's more than what's free, because the system gives back what it only keeps to be quick | Under 10% is left |
-| **Disk** | What's left. In WSL that can be the Windows drive, if it's the fuller one | Under 20 GB is left, or under 10% of a small disk |
-
-The device's page also shows the last 24 hours, with memory split into threads and everything else, and the threads
-that use the most memory and disk. Each bar is 15 minutes: the average for CPU, the most there was for memory. Folders
-are measured once an hour.
-
-The gateway keeps these numbers, so you see them while the device is off too. What a worker measures while it can't
-reach the gateway arrives once it's back. A gap means that the device was off, or that mehd started again before it
-could hand them over.
-
-A device that's short of something gets a warning sign in the list. Hover over it to see why. It still gets
+Agents see the same when they pick a device for a [subthread](/docs/agent-tools/#handing-work-on). A busy device still gets
 threads: [where one runs](/docs/placement/) doesn't depend on this.
 
 ## When something stops
@@ -71,15 +49,9 @@ threads: [where one runs](/docs/placement/) doesn't depend on this.
 | What stops | What happens |
 | --- | --- |
 | The connection | Threads carry on |
-| An agent, during a turn | It starts again and carries on where it left off. After three times in an hour it waits for you |
-| An agent with something in the background | That stops too, and the thread says what it was |
-| The disk, because it's full | Running turns fail. Make some room, and your next message goes on |
+| An agent, during a turn | It starts again and [carries on where it left off](/docs/threads/#when-a-turn-is-cut-off) |
 | mehd, or the device | Running turns carry on once it's back, and messages that were waiting are sent |
+| The disk, because it's full | Running turns fail. Make some room, and your next message goes on |
 
-## Catching up
-
-Each time a worker connects, both sides tell each other everything: the gateway its settings and the keys it lends,
-the worker its tags, checkouts, sign-ins and the state of every thread. So a break of a second and a break of a week
-are handled the same way.
-
-A thread's events aren't in there. They go up only while a client has it open.
+Each time a worker connects, both sides tell each other where they stand. So a break of a second and a break of a week are
+handled the same way.

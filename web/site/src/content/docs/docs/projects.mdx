@@ -8,68 +8,29 @@ import Status from "../../../drawings/Status.astro";
 
 <Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
 
-The settings are on the [gateway](/docs/gateway/), and any checkout with the same remote belongs to the project.
-
-The code never goes through the gateway. Each worker clones it with its own access. A repository without a
-remote only works on the device it's on.
+A project's settings are on the [gateway](/docs/gateway/). Its code isn't: each worker clones it, and any checkout with the same
+remote belongs to the project. A repository without a remote only works on the device it's on.
 
 ## Adding one
 
-**Add a project** lists the repositories on that device that agents have worked in, and yours on GitHub, latest first.
-One that's in both shows once. You can also paste a GitHub URL or a folder's path.
-
-- For those on GitHub, [sign in](/docs/pull-requests/#signing-in) once. You can do it right there.
-- GitHub's list has the 500 that were pushed to last, without archived ones. Paste the URL of any other.
+**Add a project** lists the repositories your agents have worked in, and yours on GitHub once you've
+[signed in](/docs/pull-requests/#signing-in). You can also paste a GitHub URL or a folder's path.
 
 ## Starting a new one
 
-You don't need a repository or a folder first. Choose **New project** in **Add a project** or in the project menu of a
-new thread, give it a name, and pick a device if you have several. Its first thread can start right away.
+Choose **New project** in the project menu of a new thread and give it a name. meh makes a folder with a git repository, and its
+first thread can start right away.
 
-meh makes the folder where that device [keeps its clones](#where-its-cloned), named after the project. In it is a git
-repository with one empty commit, so threads get [worktrees](/docs/worktrees/) as in any other project. If the device
-is in a group, the project joins it.
+To choose the folder yourself, paste its path in **Add a project**. If there's no repository yet, meh says what's there and asks
+before it makes one. It never commits your files by itself: it says how many there are and names those that look like secrets.
 
-To choose the folder yourself, paste its path in **Add a project**. If there's no repository, meh says what's there and
-asks before it makes anything, so a typo doesn't become a project.
-
-| At that path | What meh does once you say so |
-| --- | --- |
-| Nothing | Makes the folder, a repository and a first commit |
-| An empty folder | Makes a repository and a first commit |
-| A folder with files, but no git | Asks if the files go in the first commit |
-| A repository with files, but no commit | The same |
-
-- **It never commits your files by itself.** It says how many there are and how big, and names those that look like
-  secrets or are over 10 MB. If they change before you answer, it asks again. Files that a `.gitignore` leaves out don't
-  count.
-- **If you leave them out,** they stay in the folder, and threads don't see them. With more than 10,000, that's the only
-  choice.
-- **An empty repository without a commit** is added like any other. It gets its first commit when a thread starts, and so
-  does the clone of an empty one.
-- **Some folders can't be one project:** your home folder, one with repositories in it, and one inside another
-  repository.
-
-A new project has no remote, so it only works on that device. To use it on others, add a remote named `origin` to its
-repository. meh finds it the next time your settings change or that device's `mehd` starts.
+A new project only works on that device. To use it on others, give its repository a remote named `origin`.
 
 ## Where it's cloned
 
-meh never searches your disk. For a project that isn't on a device yet, it looks in the folders where Claude Code
-and Codex have worked there, and in the folder for clones. Without a checkout in either, it clones when the first
-thread starts, into `~/.meh/repositories` or the folder you choose per device in **Settings > Devices**, under
+meh never searches your disk. It uses a checkout that Claude Code or Codex has worked in, or one you added by its path. Without
+one, it clones when the first thread starts, into `~/.meh/repositories` or the folder you choose per device under
 **Cloned repos**.
-
-To use a checkout from anywhere else, paste its path in **Add a project**. If its repository is a project already,
-that project uses it from then on.
-
-- The clone is named after the repository. If a different one has that name already, it becomes `api-2`.
-- If the folder has the same repository, meh uses that.
-- Changing the folder doesn't move what's there already.
-- **Folders that macOS asks about are only opened if you choose them:** `Desktop`, `Documents`, `Downloads`, iCloud
-  Drive, other disks and the like, on every system. meh may list one an agent worked in, going by its path, but it
-  doesn't look inside, or use the checkout there, until you pick it. Until then it can't tell that it's also on GitHub,
-  so both show.
 
 ## What you can set
 
@@ -81,19 +42,13 @@ that project uses it from then on.
 There's no default profile, model or device. A new thread [starts with what you used last](/docs/new-thread/).
 
 :::caution[Scripts are code]
-They run on every worker that has a thread in the project, and any paired device can change them. `meh audit`
-shows which one did.
+They run on every worker that has a thread in the project, and any app you've paired can change them. `meh audit` shows which one
+did.
 :::
 
 ## Several repositories
 
 <Status is="planned" />
 
-Some changes need more than one repository, such as a frontend and its backend. Add both to one project, and each
-thread gets a worktree of every one, side by side, on branches with the same name.
-
-The agent starts in the first. Each repository has its own scripts, and gets its own pull request if something in
-it changed. You merge them, in the order you want. The thread is done when each is merged or closed.
-
-Agents only read the first one's instructions by themselves, so meh has to pass on the others'.
-
+Some changes need more than one repository, such as a frontend and its backend. Add both to one project, and each thread will get
+a worktree of every one, side by side, with a pull request for each that changed.

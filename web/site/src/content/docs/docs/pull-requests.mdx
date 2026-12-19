@@ -9,7 +9,7 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="pulley" alt="A moon hangs from a rope over a pulley. The other end has a handle, for you to pull." />
 
-A thread has at most one open pull request. meh watches the one it opened, not one made another way.
+A thread has at most one open pull request. meh watches the one the agent opened with meh's tool, not one made another way.
 
 <Steps
   steps={[
@@ -23,81 +23,46 @@ A thread has at most one open pull request. meh watches the one it opened, not o
 
 ## Signing in
 
-In **Settings > Connectors**, open **GitHub**, choose **Sign in** and say yes on the page that opens. **Add a project**
-offers it too. Once is enough for all your devices, and they don't need GitHub's `gh`.
+In **Settings > Connectors**, open **GitHub**, choose **Sign in** and say yes on the page that opens. Once is enough for all your
+devices, and they don't need GitHub's `gh`. meh can then reach every repository you can. An organization may have to approve it
+first.
 
-The browser has to be on the same computer as the app. If it isn't, its last page won't load. Paste that page's address
-into meh instead.
+If the browser is on another computer than the app, its last page won't load. Paste that page's address into meh.
 
-meh can then reach every repository you can. An organization may have to approve it first.
+## What you see
 
-## How it keeps up
+A card under the agent's answer has its title, its size and its state. The **Pull request**
+[panel](/docs/desktop/#the-panel) has the checks, reviews and comments. There you can comment, merge, or ask the agent to fix
+something.
 
-The [gateway](/docs/gateway/#one-copy-for-everyone) asks GitHub and keeps the answer for everyone, so GitHub never has to
-reach your devices.
-
-| A pull request | Is looked at |
-| --- | --- |
-| **An agent waits for** | Every 30 seconds |
-| **That's open** | Every minute, and every 5 minutes while no app is open |
-| **Of an archived thread** | Every hour |
-| **That's merged or closed** | No more |
-
-GitHub limits how much you can ask in an hour. When less than a fifth is left, the gateway looks every 5 minutes. When
-nothing is, it waits until there's more. Your own `gh` counts towards the same limit.
-
-Under the agent's newest answer that has it, a card shows the pull request's title, its size, and whether it's a
-draft, open, merged or closed. If meh can't reach
-it, hold the mouse over the card to see why. Click it to open the pull request on GitHub.
+The [gateway](/docs/gateway/) asks GitHub, and keeps the answer for everyone.
 
 ## What wakes the agent
 
 <Status is="partial">Reviews, comments and conflicts will wake it too, so you're only asked when a person has to decide.</Status>
 
-Only a failed check, and 8 times in a row at most. An agent that can't fix it could go on forever, at your
-cost. Reviews, comments and conflicts are noted in the conversation, and the agent hears of them with your next
-message.
+Today only a failed check does, and 8 times in a row at most, or an agent that can't fix it could go on forever at your cost.
+The agent hears of reviews, comments and conflicts with your next message.
 
-You can do the rest from the **Pull request** [panel](/docs/desktop/#the-panel): read the review, comment, merge, or
-ask the agent to fix something.
-
-## What you hear of
-
-You get a [notification](/docs/desktop/#notifications) when:
-
-- **Someone asks for changes.** Not if the agent is waiting for a review, since then it starts on them itself.
-- **A check fails and the agent gives up.** It ended its turn without pushing a fix, or it has already carried on
-  8 times without you. While it's still trying, you hear nothing.
+You get a [notification](/docs/desktop/#notifications) when someone asks for changes, or when a check fails and the agent gives up.
 
 ## Without one
 
-Agents land work the way your project's instructions say, or you do. If that's a push to the main branch, they
-rebase onto it and push. If nobody says, they're told to open a pull request instead.
-
-meh doesn't watch the main branch. It won't tell the agent when a check fails there, and the thread stays until
-you archive it.
+Agents land work the way your project's instructions say. If nobody says, they open a pull request. If the way is a push to the
+main branch, they do that, and meh doesn't watch what happens there.
 
 ## Security
 
-- **Strangers can write to your agent.** On a public repository anyone can comment, and the agent reads that
-  when it looks. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
-- **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock,
-  protect the branch on GitHub.
-- **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. No
-  worker gets the token. When meh pushes, clones or fetches, git goes through the gateway, which adds it.
-- **The gateway only passes on what a worker needs:** the repositories of [projects it's for](/docs/profiles/#keeping-work-and-personal-apart), their
-  pull requests, and pushes to branches that start with `meh/`. `meh audit` lists those pushes. That holds for someone who
-  took the [worker's own key](/docs/security/#if-an-agent-is-tricked) too.
-- **The projects a worker has when it joins** come along. One it brings later is listed without its
-  repository, and meh doesn't use your sign-in for that until you paste its address in **Add a project**.
-- **Only you comment, approve, merge or mark as ready with your sign-in,** by clicking it in the app. The gateway
-  checks that you did.
-- **A pull request in a repository you haven't added** doesn't show here in full. Add it as a
-  [project](/docs/projects/), and it does.
-- **Anything else uses the worker's own git sign-in,** if it has one. That's when an agent runs `git push` itself, when
-  you aren't signed in to GitHub here, and for repositories that aren't on GitHub.
-- **GitHub's answer goes to your own computer,** never to a server of ours. Paste that last page's address only into meh.
-- **meh's name on GitHub's page doesn't prove it's meh.** Anyone can copy what identifies an open-source app. Say yes
-  only when you just chose **Sign in** yourself.
-- **Signing out** ends meh's access on GitHub, for every gateway you signed in on. If GitHub can't be reached, meh says so,
-  and you can revoke it [there](https://github.com/settings/applications).
+- **Strangers can write to your agent.** On a public repository anyone can comment, and the agent reads that when it looks. See
+  [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
+- **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock, protect the branch
+  on GitHub.
+- **Only the gateway has your GitHub sign-in.** When a worker pushes, clones or fetches, git goes through the gateway. It only
+  passes on the repositories of [projects that worker is for](/docs/profiles/#keeping-work-and-personal-apart), and pushes to
+  branches that start with `meh/`.
+- **Only you comment, approve or merge with your sign-in,** by clicking it in the app.
+- **Anything else uses the worker's own git sign-in,** if it has one: when an agent runs `git push` itself, or for a repository
+  that isn't on GitHub.
+- **Say yes on GitHub's page only when you just chose Sign in yourself.** Anyone can copy the name of an open-source app.
+- **Signing out** asks GitHub to end meh's access, for every gateway you signed in on. If that fails, end it in
+  [GitHub's settings](https://github.com/settings/applications).

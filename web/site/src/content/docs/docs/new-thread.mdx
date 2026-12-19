@@ -8,56 +8,32 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Composer />
 
-**New thread** opens an empty message, not a project. The project is one of the choices under it, and starts with the
-last one you used: where you last started a thread, sent a message or picked it here. Reading a thread doesn't change
-it. If there's no last one, you choose before you send. The thread shows up under its project once you do.
+**New thread** opens an empty message. The choices under it start with what you used last, so mostly you just type and send. If
+something won't work, such as a device that's off, a line above your message says so before you send.
 
-For something brand new, choose **New project** there. [It only needs a name](/docs/projects/#starting-a-new-one).
+Once you send, the thread keeps its [device](/docs/placement/) and its [profile](/docs/profiles/). You can change the model at
+any time, from the next turn on.
 
-To start in a certain project, point at its name in the sidebar and press the plus.
-
-Under the message is a tip, and every so often it's another one. They're about things you wouldn't find by looking.
-
-There's no form and there are no defaults to set. Each choice starts with what the project used last. If something
-won't work, such as a device that's off, a line above your message says so before you send.
-
-With more than eight projects, devices or profiles, their menu starts with a search and shows up to five. Type to find the
-rest: a profile by its account too, and devices by a tag. The lists in **Settings** have a search too, and show
-everything.
-
-Once you send, the thread keeps its [device](/docs/placement/) and its [profile](/docs/profiles/). You can change
-the model at any time, from the next turn on.
+For something brand new, choose **New project**. [It only needs a name](/docs/projects/#starting-a-new-one).
 
 ## Without a project
 
-For a question, or work that has no repository, choose **No project** at the top of the project menu. That's a chat. Its
-agent works in an empty folder of its own, and the files it makes stay there.
+For a question, or work that has no repository, choose **No project**. That's a chat. Its agent works in an empty folder of its
+own, and the files it makes stay there until you [archive it](/docs/worktrees/#a-chats-folder).
 
-The profile you choose decides the chat's [group](/docs/profiles/#keeping-work-and-personal-apart). With a profile in Work, it gets the
-connectors and devices of Work.
-
-Chats are under **Chats** in the sidebar, below your projects, once you have some. Archive one, and its folder is
-[cleaned up like a worktree](/docs/worktrees/#a-chats-folder).
+Its profile decides its [group](/docs/profiles/#keeping-work-and-personal-apart): with a profile in Work, it gets the connectors
+and devices of Work.
 
 A chat can't become a project yet. Ask its agent to copy the files where you want them.
 
 ## Choosing a model
 
-The menu lists what the agent offers. Press a model's number, or click it. **Effort** opens beside the menu. If there
-are many models, it has the newest of each, up to eight, and the others are under **More models**. Each device keeps your
-gateway up to date on what its agents have, so a new model shows up by itself.
-
-An agent that isn't updated yet can lack one. If the thread can run on several devices, such as with **Anywhere**, a model
-that only some of them have says which on the right.
-
-A new thread starts with the model you used last. If no device that can run it now has that one, it starts with one that
-they do have. A model you pick yourself is never changed: if it isn't there, a line above your message says so.
-
-If the model you pick doesn't have the effort you were on, meh says what it's on instead.
+The menu lists what the agent offers, and a new model shows up by itself. If only some of your devices have it, the menu says
+which. A model you pick yourself is never swapped for another.
 
 ## What's left of a limit
 
-On a subscription, the limit is what runs out. So it's where you choose the account.
+On a subscription, the limit is what runs out. So you see it where you choose the account.
 
 <Plate
   name="eclipse"
@@ -69,12 +45,8 @@ On a subscription, the limit is what runs out. So it's where you choose the acco
   ]}
 />
 
-Once less than a quarter is left, the profile says how much. When it's out, the button says **Send at 14:30**. Your
-message waits until then, or you pick a profile with room.
+When it's out, the button says **Send at 14:30**. Your message waits until then, or you pick a profile with room. meh never
+switches accounts for you to get around a limit.
 
-Open the profile any time for each limit: what's left of it, when it resets, and whether you'll run out before then.
-
-- **meh never switches accounts for you** to get around a limit.
-- **The numbers are from the last reply.** After an hour without one, they fade.
-- **Some accounts don't say.** An API key shows what you spent this month instead. ChatGPT shows its limits in its
-  own settings.
+The numbers are from the agent's last reply. An API key shows what you spent this month instead, and ChatGPT shows its limits in
+its own settings.

@@ -8,8 +8,7 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="coins" alt="A moon looks at two piles of coins, and at one coin with a face on it." />
 
-“Claude, with your work account” is a profile. Each thread uses one from start to end, and only that account
-pays for it.
+“Claude, with your work account” is a profile. Each thread uses one from start to end, and only that account pays for it.
 
 meh makes one for each account that's already signed in on a worker. Add others in **Settings > Profiles**.
 
@@ -23,59 +22,39 @@ meh makes one for each account that's already signed in on a worker. Add others 
 | **Agent Platform,** for Antigravity | On each worker, with `gcloud` |
 | **What Claude Code or Codex is set up with there,** such as Amazon Bedrock | On each worker, outside meh |
 
-To sign in to a subscription, meh runs the agent's own command and you sign in on its maker's page. The agent
-keeps the sign-in, and meh never reads it.
-
-You can also sign in to Claude Code or Codex in a terminal on the worker. meh notices a new sign-in within seconds.
+To sign in to a subscription, meh runs the agent's own command and you sign in on its maker's page. The agent keeps the sign-in,
+and meh never reads it.
 
 ### A worker where nobody is signed in
 
-meh can't pass a Claude or Google sign-in on to your other devices: their makers don't allow it. So a worker that none
-of your profiles work on asks you, with “linux-02 isn't signed in” at the bottom of the sidebar and in
-**Settings > Devices**.
+meh can't pass a Claude or Google sign-in on to your other devices: their makers don't allow it. So a new worker asks you at the
+bottom of the sidebar. **Sign in** opens the maker's page on the computer you're at. **Don't run threads** stops it asking.
 
-- **Sign in** opens the maker's page on the computer you're at. You don't have to go to the worker.
-- **Don't run threads** if you don't want agents there. It stops asking.
-
-If an agent starts a thread there first, the thread waits for you and starts by itself once you've signed in.
+If an agent starts a thread there first, the thread waits and starts by itself once you've signed in.
 
 ## Where sign-ins are kept
 
 <Kept />
 
-A worker is only lent the keys it can use. A client never gets one back: it shows an API key's last four
-characters.
+A worker is only lent the keys it can use. A client never gets one back.
 
-Claude Code and Antigravity get an API key as an environment variable, so commands they run can use it too.
+Claude Code and Antigravity get an API key as an environment variable, so commands they run can use it too. With ChatGPT, the sign-in never leaves the gateway, and a worker gets a pass that soon runs out.
 
-With ChatGPT, the sign-in itself never leaves the gateway. It gets a pass for one hour from OpenAI, and lends that to
-the worker.
-
-Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be
-signed out there, so the app shows you the command.
-
-When it was your last profile for an agent, each device that had one also removes meh's copy of that agent. A device
-that's off does it once it's back. It stays where someone is signing in to it, or where it isn't meh's own copy.
+Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be signed out there, so the
+app shows you the command.
 
 ## When a sign-in stops working
 
-That isn't the thread's failure, so it doesn't say it failed. It says “Sign in to Claude on linux-02 again”
-and waits. You get one notification per device, however many threads use that account. Sign in from any of them, and all
-of them carry on.
+Its threads say “Sign in to Claude on linux-02 again” and wait. You get one notification per device. Sign in from any of them, and
+all of them carry on.
 
 ## Keeping work and personal apart
 
-Put a profile in a **group**, such as Work, and only projects in Work can use it. Connectors and devices can be
-in a group too.
+Put a profile in a **group**, such as Work, and only projects in Work can use it. Connectors, skills and devices can be in a group
+too. What's in no group, every project can use.
 
-| In | Can be used by |
-| --- | --- |
-| No group | Every project |
-| Work | Projects in Work |
+Groups mostly fill themselves: a new project joins the group your others from the same GitHub owner are in, and what a device in a
+group brings along joins that one.
 
-Groups mostly fill themselves. A new project joins the group your others from the same GitHub owner are in, and
-a profile you add while starting a thread joins that project's. What a device in a group brings along joins that
-group. A [chat](/docs/new-thread/#without-a-project) has no project, so it's in the group of its profile.
-
-Agents are held to it in every thread they start, and can't change it. It keeps accounts from being mixed up,
-but it isn't a wall between your devices, which [all trust each other](/docs/security/).
+Agents are held to it in every thread they start, and can't change it. It keeps accounts from being mixed up, but it isn't a wall
+between your devices, which [all trust each other](/docs/security/).

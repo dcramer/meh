@@ -17,126 +17,59 @@ import Thread from "../../../drawings/Thread.astro";
 
 <Thread name="finished" alt="A finished thread. Your message on the right, a line that says how long the agent worked, its answer, an app with a small chart, buttons for the file it changed and a subthread, and a card for its draft pull request." />
 
-The line above the answer opens everything the agent did, in order. The buttons under it are from meh, not from
-the agent, so they're facts: what changed, the pull request, and subthreads.
-
-An agent can fold away what's long, such as a log, with `<details>`. It starts closed, and search opens it if what you
-looked for is inside. Tags that could load or run something show as text.
+The line above the answer opens everything the agent did, in order. The buttons under it are from meh, not from the agent, so
+they're facts: what changed, the pull request, and subthreads.
 
 ## While it works
 
 <Thread name="working" alt="A thread at work. What the agent said and did is in order, with a subthread that's running, and the last line is the command it's running now." />
 
-You see each thing as it happens, and the last line is what it's doing now. When the turn ends, it all folds into
-that one line.
+You see each thing as it happens. When the turn ends, it all folds into one line.
 
-The agent's plan stays at the end too, above that last line, until every step is done or the turn ends.
+You can keep writing. A message waits above the composer until the agent's next step, and until then you can change it, take it
+back or reorder it. **Stop and send** doesn't wait. Type `$` or `/` to [pick a skill](/docs/skills/#asking-for-one-by-name).
 
-You can keep writing. A message waits on top of the composer until the agent's next step. Until then, point at it to
-change it, take it back or not wait, with **Stop and send**. If there are several, drag one to where you want it: the
-agent gets them all at once, in that order.
+**Stop**, or **Esc** twice, ends the turn. **Resume** has the agent carry on where it left off.
 
-Type `$` or `/` to [pick a skill by name](/docs/skills/#asking-for-one-by-name).
+If the gateway or the thread's device can't be reached, your message waits in the app and goes by itself once it's back, even
+if you quit the app in between. It doesn't go if the thread moved on meanwhile, such as when it was archived or asked you
+something. Then it says why, and you decide.
 
-The send button is **Stop** while the agent starts or works, until you type something. Then **Stop** is beside it. **Esc**
-twice ends the turn too, when you haven't typed anything. The first one closes what's open, such as an image, or asks
-for the second.
-
-If the gateway or the thread's device can't be reached, your message waits there too, with its attachments. So does a new
-thread, if the gateway can't be reached. It goes by itself once they're back, even if you quit the app in between and
-opened it again, however long that takes. It doesn't if it may no longer be what you want: the thread was archived, has a
-question for you, or got a newer message from another of your devices. Then it says why, and you can send, change or
-remove it. What was waiting behind it in that thread waits for you too, and goes once you send the one before it.
-
-A turn you stopped has a **Resume** button until the thread goes on. It tells the agent to carry on where it left off.
-You can also stop a thread that's only about to start, such as one that waits for a free place. What would have started
-it, such as your message, waits until you go on.
-
-Claude can leave something running, such as tests, and go on once it ends. Until then it's under the conversation, with
-how long it's been running. After five minutes without output, it says that too, since a stuck command looks the same as
-a slow one. Click a command to see its latest output or stop only that one. Claude isn't told until your next message.
-
-If there are several, click the line to see them all. Once the turn is over, the composer's **Stop** ends them all.
+An agent can leave something running, such as tests or a dev server. It's under the conversation, with its latest output and a
+button to stop it.
 
 ## When it starts subthreads
 
-Each [subthread](/docs/agent-tools/) has a row, with what it said once it's done. Click a row to open it. Subthreads
-started together share a card.
-
-- One that needs you has an amber dot and its question. Click it to answer there.
-- One that failed has a red dot, and one that was stopped has a square.
-- A row names the device when it's another one, and the subthread's pull request.
-
-If the agent isn't working when one finishes, its row moves to the end of the conversation, where you'd look for it.
-Otherwise it stays in the card. Once all of them are done and the turn is over, they fold into a button such as **3
-subthreads**. A card stays open while one of them needs you, failed or goes on.
-
-When the agent tells, reads or stops another thread, there's a line for it with the thread's name. A message that
-another thread sent names that thread, with what it said below. Click a name to open it.
-A subthread starts with its task, and the name of the thread that gave it.
+Each [subthread](/docs/agent-tools/#handing-work-on) has a row, with its state and what it said once it's done. Click one to
+open it. One with an amber dot needs you.
 
 ## When it asks you something
 
 <Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />
 
-Click a choice, type its number and press **Enter**, or write your own answer. If what you type looks like a
-password or a key, the app asks first: the agent would see it, and it would stay in the log.
+Click a choice, type its number, or write your own answer. If what you type looks like a password or a key, the app asks
+first: the agent would see it, and it would stay in the log.
 
-Your answer is then a message of yours at the end of the conversation, with the question above it. If the agent is
-still writing, it waits above the composer until the agent is done.
-
-If what you asked for has nothing to do with the thread, the agent asks if it gets [its own
-thread](/docs/agent-tools/#a-new-task). If you say so, a line links to that thread, and this one stays as it was.
-
-## When it suggests something
-
-Work the agent [noticed on the way](/docs/agent-tools/#work-it-noticed) is in a card under its answer. Start a thread for
-it, have it done here, or dismiss it. What you started stays in the card as a link, and the rest goes.
+If what you asked for has nothing to do with the thread, the agent asks if it gets
+[its own](/docs/agent-tools/#a-new-task). Work it [noticed on the way](/docs/agent-tools/#work-it-noticed) is in a card under
+its answer, for you to start or dismiss.
 
 ## None of it is trusted
 
-Agents can show text, charts, images and files, and pages they wrote. [Connectors](/docs/mcp/) can show apps.
-Agents repeat what they read on the web, and apps are somebody else's code. So text is never run, and pages and
-apps are locked in a frame of their own:
+Agents can show text, charts, images and pages they wrote, and [connectors](/docs/mcp/) can show apps. Agents repeat what they
+read on the web, and apps are somebody else's code. So text is never run, and pages and apps are locked in a frame:
 
 | It can | It can't |
 | --- | --- |
 | Draw, and react to clicks | Reach your files, or anything in meh |
 | Load from sites its MCP server named | Reach any other site |
 | An app: use its own server's tools | Use another server's |
-| An app: tell the agent something, marked as the app's | Send a form, or open a frame |
-| An app: send a message as you, once you've read it and said yes | |
-
-What an app says about itself isn't believed either. When it asks for a tool, the worker looks up in the log whose
-app it is.
-
-[How it's drawn](/docs/drawing/) says how a long thread stays quick.
+| An app: send a message as you, once you've read it and said yes | Send one without asking |
 
 ## Coordinator
 
 <Status is="planned">Today you see the work as it happens, and can open it later.</Status>
 
-A chat will be like messaging someone who's doing the work. You see what you wrote and what the agent chose to send
-you: a message, a question, something it made. What it says to itself, reads and runs isn't there. Every chat will
-work this way, and you can switch to the full conversation when you want to see it all. That only changes what's
-shown, not how the agent works.
-
-Agents have [the tools](/docs/agent-tools/) for it already: `reply`, `ask_user`, `show` and `notify`. The
+A chat will be like messaging someone who's doing the work. You see what you wrote and what the agent chose to send you: a
+message, a question, something it made. You can switch to the full conversation at any time, and the
 [log](/docs/threads/) still keeps everything.
-
-Others have something like it:
-
-| | |
-| --- | --- |
-| [OpenClaw](https://docs.openclaw.ai/channels/groups) | Can show only what an agent sends with a tool. It isn't the default, and works best with models that reliably use it |
-| [Orca](https://www.onorca.dev/docs/bots) | A bot's last message is its answer. It hands code to workers, and lists what needs you on a page of its own |
-
-What we have to find out before we build it:
-
-| | |
-| --- | --- |
-| **Is a tool the only way to reach you?** | We think so. But an agent that forgets it then leaves you without an answer, so we have to try each agent, and decide what happens when it does |
-| **What do you see while it's quiet?** | Twenty minutes of nothing looks broken. Too many updates, and you're watching again |
-| **How do you switch to the full conversation?** | For one chat or for all of them, and whether it stays that way. You need it when something goes wrong, so it has to be easy to find |
-| **Does it do the work, or only hand it on?** | It could start a thread for each piece and stay free to talk. That may cost more, and make small changes slower |
-| **How long does a chat last?** | One for each task, as now, or one that goes on for months and has to remember. It might also need to see more than one project |

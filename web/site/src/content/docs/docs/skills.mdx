@@ -7,15 +7,16 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="reading" alt="Three moons read from the same open book." />
 
-A [skill](https://agentskills.io) is a folder with instructions for one kind of work, such as how your team writes a
-pull request. Agents read the list of them, and open one when it fits.
+A [skill](https://agentskills.io) is a folder with instructions for one kind of work, such as how your team writes a pull request.
+Agents read the list of them, and open one when it fits.
 
-In **Settings > Skills**, add a repository on GitHub and switch on the skills you want. Every new thread then has them, in
-every project, with every agent, on every device. A thread that's already there gets them when its agent starts again.
+In **Settings > Skills**, add a repository on GitHub and switch on the skills you want. Every new thread then has them, with every
+agent, on every device. **All** also switches on the ones added later. In a
+[group](/docs/profiles/#keeping-work-and-personal-apart), only that group's projects have them.
 
-- **All** switches on every skill, and the ones added later. Otherwise a new one stays off until you say so.
-- **In a [group](/docs/profiles/#keeping-work-and-personal-apart),** only that group's projects have them.
-- **A private repository** needs you to [sign in to GitHub](/docs/pull-requests/#signing-in).
+:::caution[Read a skill before you switch it on]
+There's [no sandbox](/docs/sandbox/). A skill you didn't read is like a script you didn't read.
+:::
 
 ## Updates
 
@@ -24,62 +25,22 @@ A skill can make an agent run commands as you, so who can change one matters:
 | A repository | Its skills |
 | --- | --- |
 | **You can push to** | Follow its default branch by themselves |
-| **Of anyone else** | Stay as they are when one that's on changes, until you click **Update**, even if you switch it off. **See changes** shows them on GitHub first |
+| **Of anyone else** | Stay as they are until you click **Update**. **See changes** shows them on GitHub first |
 
-A repository's page says when its skills last changed for your agents, and when your gateway last checked. **Check now** doesn't
-wait for the next time. Under **Settings > Skills** it checks all of them. By itself, your gateway checks every 5 minutes
-while an app is open, and once an hour while none is.
-
-Your gateway only knows what you can push to once you sign in to GitHub. Until then every repository counts as someone
-else's, and it looks once an hour.
-
-:::caution[Read a skill before you switch it on]
-There's [no sandbox](/docs/sandbox/). A skill you didn't read is like a script you didn't read.
-:::
+meh only knows what you can push to once you [sign in to GitHub](/docs/pull-requests/#signing-in). Until then every repository counts
+as someone else's.
 
 ## What meh takes
 
-Only skills: folders with a `SKILL.md`, below a folder called `skills`. If there are none, it takes those in
-`.claude/skills` or `.agents/skills`, and then those anywhere else. Those below `examples`, `templates`, `tests` or
-the like count as anywhere else. When two have the same name, the one nearest the
-top counts. A plugin's hooks and MCP servers stay out, and nothing runs when you add a repository.
+Only skills: folders with a `SKILL.md`, below a folder called `skills`, or wherever they are if there's none. A plugin's hooks and
+MCP servers stay out, and nothing runs when you add a repository.
 
-The gateway fetches them, and a device gets those that its projects use. A device that lost its gateway keeps using the ones it has.
-
-A repository can be up to 200 MB to download. Its skills together can be up to 32 MB, in 10,000 files. If it's too big, or
-has no skills, your gateway downloads it again once it changes, or when you click **Check now**.
+A skill that uses a command, such as `sentry-cli`, needs that command and its sign-in on each device.
 
 ## Asking for one by name
 
-Agents open a skill when they think it fits. To make sure, type `$` or `/` in a message and pick one. Both signs do the
-same, anywhere in a message and with every agent.
+Agents open a skill when they think it fits. To make sure, type `$` or `/` anywhere in a message and pick one. The list has the
+skills you picked, the project's own and those on the device. With Antigravity it only has the ones you picked.
 
-- **The list** has what the agent has in that project: the skills you picked, the project's own and those on the device.
-  The gateway asks the device, so it's the same on your computer and your iPhone, and before a new thread starts too.
-  The skills you picked are there first, and the rest follow once the agent has said. If the device is off, they don't.
-  With Antigravity it only has the ones you picked.
-- **Enter** or **Tab** picks one, and **Esc** closes the list. If you type the whole name yourself, or something no skill
-  starts with, **Enter** sends.
-- **The short name is enough,** such as `/ship`. When two skills share one, the list writes where it's from too:
-  `/acme-skills:ship`.
-- **Several in one message** work too, such as "Use /test, then /ship".
-- **In backticks it's only text.** Without them, a path such as `/test` counts as the skill called `test`, if you have
-  one.
-
-Claude Code opens a skill at once when your message starts with it. Further on it reads the name, and opens the skill
-itself. Codex only sees a skill's name until it opens it, so it's the one most likely to need asking.
-
-On an iPhone, tap one in the list above the message.
-
-## What agents call them
-
-| | A skill called `ship` in `acme/skills` |
-| --- | --- |
-| **Claude Code, Codex** | `acme-skills:ship`, so it never hides one of the same name on the device |
-| **Antigravity** | `ship` |
-
-meh tells the agent the name it knows, whichever way you wrote it. Only an answer to a question of the agent's goes as
-you typed it.
-
-Skills in your project's repository, or in an agent's own settings, [still count](/docs/agents/#what-meh-changes) as
-before. A skill that uses a command, such as `sentry-cli`, needs that command and its sign-in on each device.
+The short name is enough, such as `/ship`. When two skills share one, the list writes where it's from too: `/acme-skills:ship`. To
+write a path such as `/test` without naming a skill, put it in backticks.

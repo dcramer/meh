@@ -8,83 +8,45 @@ import Status from "../../../drawings/Status.astro";
 
 <Plate name="bottle" alt="A letter in a bottle, on the sea. The cork is still in, and a moon watches." />
 
-meh asks once, during setup, whether it may report how it runs: crashes, errors, and what you open and how long that
-takes. The answer is in **Settings > General**, and every device follows it.
+meh asks once, during setup, whether it may report how it runs. The answer is in **Settings > General**, and every device follows it.
 
 | Sent, if you say yes | Never sent |
 | --- | --- |
-| **Crashes:** where in meh's code, its version, your system | Messages, prompts and thinking |
-| **Errors:** what failed, the kind of error, and where in meh's code | Commands, their output, files and diffs |
-| **What happened:** that you opened a thread or a panel, sent a message or lost the gateway, and how long it took | Names of people, devices, projects, branches and threads |
-| **Conversations:** when each turn, tool and answer began and ended, the model and tokens. Not a word of what was said | |
-| **What was slow or failed:** the steps in it, your system, and whether a device reaches its gateway on the same computer, over Tailscale or another network | |
-| **Metrics:** how long turns, tools, first answers and opening something take | Email addresses, network addresses, links and paths |
-| **Runs:** when meh started, and if it crashed | Anything that looks like a key |
+| **Crashes and errors:** what kind, where in meh's code, its version, your system | Messages, prompts and thinking |
+| **What happened:** that you opened a thread or a panel, sent a message or lost the gateway | Commands, their output, files and diffs |
+| **Conversations:** when each turn, tool and answer began and ended, the model and tokens | Names of people, devices, projects, branches and threads |
+| **How long things take,** and which device held them up | Email addresses, network addresses, links and paths |
+| | Anything that looks like a key |
 
-The phone app sends only crashes, errors, when it started, and when it found or lost the gateway. Your other devices
-already send the rest.
+Reports are cleaned on your device, before they leave it. An error's own text stays there too, because git and your scripts write what
+they like in it.
 
-Reports are cleaned on your device, before they leave it.
+Each report has an **install ID**, so we can tell one person's bad day from everybody's. It's a random number your gateway made up, the
+same for all its devices. Random IDs for the session and the thread put reports in order. None says who you are.
 
-Each one carries an **install ID**, so we can tell one person's bad day from everybody's. It's a random number your
-gateway made up, the same for all its devices, and it moves along when the gateway does. It links your reports to each
-other, but says nothing about who you are.
-
-Two more random numbers put them in order: a **session ID**, new each time the app or mehd starts, and the **thread's
-ID**, so we can follow one conversation without knowing what it's about.
-
-An error's own text stays on your device, because git and your scripts write what they like in it. We only hear that git
-failed, not what it said.
-
-## One conversation, one trace
-
-Each thread is a trace, and each turn a branch of it:
-
-```text
-invoke_agent Codex                  the turn: model, tokens, how it ended
-├─ chat                             the agent thinks or answers
-├─ execute_tool Bash                what the agent did
-├─ tools/call ask_user              what it asked of meh
-└─ chat
-```
-
-What you do in the app is a list of things that happened, each with how long it took. One that was slow or failed also
-gets a trace of its own, to see which device held it up:
-
-```text
-send message                        the app
-├─ POST /v1/threads/{thread}
-│  └─ POST /v1/threads/{thread}     the gateway
-│     └─ thread/send                the worker
-└─ wait for the agent
-```
-
-The names are [OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
+Agents and MCP servers aren't meh. What they send is up to them.
 
 ## Your own Sentry
 
-Set **Share diagnostics** to **My own Sentry** and paste its address (its DSN). Only then can you turn on **Full
-details**, which includes messages, commands and names. Keys are still taken out.
+Set **Share diagnostics** to **My own Sentry** and paste its address (its DSN). Only then can you turn on **Full details**, which
+includes messages, commands and names. Keys are still taken out.
 
-To look without sending anything anywhere, run [`npx sentry local`](https://cli.sentry.dev/commands/local/) on
-each device you want to look at, and use `http://meh@localhost:8969/1` as the address.
+Each thread is a trace, with a branch for each turn, answer and tool. The names are
+[OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
+
+To look without sending anything anywhere, run [`npx sentry local`](https://cli.sentry.dev/commands/local/) on each device you want to
+look at, and use `http://meh@localhost:8969/1` as the address.
 
 ## Your threads in your own tools
 
 <Status is="planned">Today, traces only go to Sentry: ours or your own.</Status>
 
-You'll be able to send your threads to anything that takes [OpenTelemetry](https://opentelemetry.io): each turn,
-its model and tokens, and what the agent did. It's for you, so it's separate from what you share with us.
+You'll be able to send your threads to anything that takes [OpenTelemetry](https://opentelemetry.io): each turn, its model and tokens,
+and what the agent did. It's for you, so it's separate from what you share with us.
 
 ## The log on your device
 
-mehd writes what it does to `~/.meh/mehd.log`, and never sends that file. `meh logs` shows it. `MEH_LOG` sets how
-much goes in: `error`, `warn`, `info`, `debug` or `trace`. Your shell's doesn't reach mehd, so
-[give it to its service](/docs/mehd/#variables-for-its-service).
-
-At 10 MB it becomes `mehd.log.1`, in place of the one before, and a new one starts. So the two stay around 20 MB
-together, and `meh logs` reads both.
+mehd writes what it does to `~/.meh/mehd.log`, and never sends that file. `meh logs` shows it. `MEH_LOG` sets how much goes in, from
+`error` to `trace`. Your shell's doesn't reach mehd, so [give it to its service](/docs/mehd/#variables-for-its-service).
 
 To share it when something's wrong, use the [debug report](/docs/trouble/#asking-for-help).
-
-Agents and MCP servers aren't meh. What they send is up to them.

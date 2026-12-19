@@ -46,13 +46,21 @@ The gateway and the workers run the same program, [mehd](/docs/mehd/).
   ]}
 />
 
+## What's kept where
+
+| | Keeps | When it's off |
+| --- | --- | --- |
+| **Gateway** | Settings, keys, and every thread's title and state | Threads carry on, but you can't see or answer them |
+| **Worker** | Its threads' conversations, code and worktrees | Its threads can't be reached |
+| **Client** | Copies of what you've read, and messages that wait to be sent | Nothing else notices |
+
 ## The words
 
 | | |
 | --- | --- |
 | [**Project**](/docs/projects/) | A git repository and its settings |
 | [**Profile**](/docs/profiles/) | An agent and the account it uses |
-| [**Thread**](/docs/threads/) | One conversation with one agent, in a folder of its own |
+| [**Thread**](/docs/threads/) | One conversation with one agent, in a worktree of its own |
 | **Turn** | The agent's work from your message until it stops |
 | [**Gateway**](/docs/gateway/) | The device everything else connects to |
 | [**Worker**](/docs/worker/) | A device that runs threads. The app just calls it a device |

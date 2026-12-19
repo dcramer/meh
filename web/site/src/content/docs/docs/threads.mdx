@@ -11,7 +11,7 @@ import Thread from "../../../drawings/Thread.astro";
 
 <Plate name="spool" alt="A spool of thread. The thread runs over a star, and a moon hangs from its end." />
 
-A thread has [a folder of its own](/docs/worktrees/), and lives on one [worker](/docs/worker/).
+A thread has [a worktree of its own](/docs/worktrees/), and lives on one [worker](/docs/worker/).
 
 <Log
   events={[
@@ -30,77 +30,47 @@ A thread has [a folder of its own](/docs/worktrees/), and lives on one [worker](
   ]}
 />
 
-This log is only ever added to, and numbered without gaps. A client that was away asks for everything after the
-last number it has. The thread's title, state and question all follow from it.
-
-## Its title
-
-A thread is called what your first message starts with, until it has a title moments later.
-
-- **Claude Code** names its own sessions, and meh uses that. It leaves what's too short to name, such as "fix it",
-  until you say more.
-- **Codex and Antigravity** don't, so meh asks them for a title once, from what you asked.
-
-A title you gave it stays.
+This log is only ever added to. A thread's title, state and question all follow from it, and a client that was away asks for
+what it missed. That's why every client shows the same.
 
 ## The marks
 
-A filled dot is for you, and an outline is the agent's. Either flashes while the agent works, and a dashed one waits.
+A filled dot is for you, and an outline is the agent's. Either flashes while the agent works.
 
 | | | |
 | --- | --- | --- |
-| <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working). A solid dot is stuck until you do something. A flashing one asked, and works on meanwhile |
+| <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
 | <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes, and you haven't looked yet |
 | <Mark is="unread" /> | **Unread** | It finished, and you haven't read what it said |
-| <Mark is="running" /> | **Working** | A turn is going on, or about to start, such as while its worktree is made. When it doesn't flash, the turn is over, but Claude left something running, such as tests. The thread shows what, with its latest output and a button to stop it, and Claude goes on once that ends |
-| <Mark is="later" /> | **Goes on later** | It [waits for something](/docs/agent-tools/#waiting) such as checks, the account's limit ran out, or the turn was [cut off](#when-a-turn-is-cut-off). A time beside it is when it goes on. **queued** is for an [update](/docs/updates/) or the device's [agent limit](/docs/worker/), and the thread says which |
+| <Mark is="running" /> | **Working** | Nothing for you to do |
+| <Mark is="later" /> | **Goes on later** | It [waits for something](/docs/agent-tools/#waiting), such as checks, a limit, an [update](/docs/updates/) or a free place on its device |
 | | **Nothing** | You've read it |
 
-The sidebar lists threads under their project, the newest first. A thread stays where it is, whatever it's doing, so you
-can find it again. **Mod+Shift+N** goes to the next one that needs you or is unread. Click a project's name to fold it.
-What needs you, failed, is unread or is running still shows then, and so does the thread you have open.
-[Chats](/docs/new-thread/#without-a-project) are in a section of their own, below the projects.
+Amber means that something needs you, everywhere in the app. Opening a thread reads it on all your devices.
 
-**Pinned** threads are above the projects, and stay where they are. A quiet one has a pin instead of a dot. With more than one
-project, its project is beside it, unless there's a pull request or a time to show. Point at it to see the project then.
+## In the sidebar
 
-[Subthreads](/docs/agent-tools/#handing-work-on) are under the thread that started them, until they finish, and so has
-all they started. Click the thread you have open to fold them, and again to unfold them. One that needs you, is unread,
-or that you have open, still shows. Once they finish, open one from that thread's conversation, or jump to it with **Mod+K**.
-
-### Read and unread
-
-- **Opening a thread reads it,** on all your devices. So does writing to it.
-- **If it finishes while you're looking at it,** it's never unread. If the app is behind another window, it is.
-- **A subthread that finished is unread** if the thread above it won't tell you: it isn't running, and doesn't wait for
-  that subthread. Reading the thread above reads it too, since the result is in there.
-- **What isn't news:** a turn you stopped, and an agent that woke up and had nothing for you.
-- **Right-click a thread** to mark it as unread again.
+Threads are under their project, newest first, and stay where they are whatever they're doing. **Mod+Shift+N** goes to the next
+one that needs you or is unread. Pinned ones are at the top, and [chats](/docs/new-thread/#without-a-project) at the bottom.
+[Subthreads](/docs/agent-tools/#handing-work-on) are under the thread that started them, until they finish.
 
 ## When a limit runs out
 
 <Thread name="paused" alt="A paused thread. It says that it hit its 5-hour limit and will pick up on its own at 17:00, with a link that says Don't resume." />
 
-OpenAI doesn't tell meh when a ChatGPT plan resets. There, the thread tries again every half hour, or as soon as you
-send something.
+The thread waits, and goes on by itself when the limit resets. OpenAI doesn't say when a ChatGPT plan does, so there it tries
+again every half hour.
 
 ## When a turn is cut off
 
-Closing the app stops nothing. Turns run in [mehd](/docs/mehd/), and the app catches up when you open it.
+Closing the app stops nothing. If mehd stops during a turn, because of an update, a crash or a power cut, the thread carries on
+by itself once it's back. The same goes for an agent that stops unexpectedly.
 
-If mehd itself stops during a turn, because of an update, a crash or a power cut, the thread carries on by itself once
-mehd is back and has reached its gateway. The same goes for an agent that stops unexpectedly.
-
-- **Nothing you sent is lost, or said twice.** meh asks the agent's own session what it heard, and sends only the rest.
-  If the session can't say, the agent gets it again, and hears that it may already know it. Antigravity's never can.
-- **What it was running has stopped.** The agent hears what that was, and that it should look how far it got
-  before it does it again. It can still repeat its last step.
-- **What you stopped stays stopped,** until you write to it or choose **Resume**. A failed check, a wait that ends or
-  another thread's message waits for you until then.
-- **It doesn't go round in circles.** After three crashes in an hour, the thread waits for you. Updates and restarts on
-  purpose don't count.
-
-**Don't resume**, in the thread, keeps it paused.
+- **Nothing you sent is lost.** meh asks the agent's own session what it heard, and sends only the rest. If it can't say, as with
+  Antigravity, the agent gets the message again, with a warning.
+- **What it was running has stopped.** The agent is told what that was. It can still repeat its last step.
+- **What you stopped stays stopped,** until you write to it or choose **Resume**.
+- **If it keeps crashing,** the thread waits for you.
 
 ## How it ends
 
@@ -116,35 +86,20 @@ mehd is back and has reached its gateway. The same goes for an agent that stops 
 | --- | --- |
 | A merged pull request | After an hour |
 | A closed pull request | After 3 days |
-| No changes at all | After a day |
+| No changes at all | After a day, once you've read it |
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
-Never while it's working or about to start, goes on later by itself, needs you, or is pinned or open. So a thread
-whose pull request is merged stays while it still waits for something. One without changes stays until you've read it,
-since its answer is all there is.
+Never while it works, waits for something or needs you, or if it's pinned or open. A subthread is archived with the thread at
+the top. When a thread archives itself, the [bell](/docs/desktop/#the-bell) says so.
 
-When a thread archives itself, the [bell](/docs/desktop/#the-bell) says so, and keeps saying it until you've read it.
-
-A subthread is archived with the thread at the top. If you pinned that one, it stays, and its subthreads go by the times
-above. meh doesn't ask about those with changes and no pull request. While a subthread works, is about to start or
-goes on later by itself, the threads above it stay too, whichever device it's on. While a device can't reach the
-gateway, it can't know that, so it archives nothing by itself until it can.
-
-Archive one yourself and it stops, with its subthreads. The app asks first if any of them is running or about to
-start, or if work in a worktree isn't committed or pushed. It asks once, and deletes the worktree too unless you
-untick that. Messages still in the queue wait there until you send another.
-
-Archive the one you have open and you're at a new thread in the same project.
-
-Press **Mod+K** to find an archived thread, by its title or by [what was said in it](/docs/search/). To bring it back, send
-it a message, or open it and pick **Restore** from the **⋯** at the top. Its worktree comes back too. A project whose
-threads are all archived isn't in the sidebar until one is back or you start another. With more than eight projects,
-neither is one that never had a thread. They're all in a new thread's menu.
+Archive one yourself and it stops, with its subthreads. The app asks first if something is running, or if
+[work isn't committed or pushed](/docs/worktrees/#deleting-it-without-losing-work). To bring one back, find it with **Mod+K** and send
+it a message, or choose **Restore**.
 
 ## What stays in the log
 
 Everything, including a password that a command happened to print. It's on the worker's disk, not encrypted.
-**Delete** removes the log and the worktree. The branch stays, and so can a copy of the log from before an update, for a
-week or more. If a password was printed, change it.
 
-How many tokens it used [still counts](/docs/gateway/#what-you-used). None of its words are kept with that.
+**Delete** removes the thread and its subthreads, with their logs, worktrees and snapshots. A device that's off does it once it's back.
+Branches stay, and a copy of the log from before an update can stay for a week
+or more. If a password was printed, change it.

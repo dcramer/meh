@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { colours } from "./drawings/colours.js";
 import { scenes } from "./plates/scenes.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -80,14 +79,6 @@ test("the roadmap has every page that says it isn't finished, and no other", () 
   const planned = [...page("roadmap").matchAll(/\]\(\/docs\/([a-z-]+)\//g)].map(([, name]) => name);
   assert.ok(planned.length > 5, `only found ${planned}`);
   assert.deepEqual(planned.toSorted(), unfinished.toSorted());
-});
-
-test("the colours in the docs are the app's", () => {
-  const [, dark, light] = read("../../../crates/meh-app/src/look.rs").split(/const (?:DARK|LIGHT): Look = Look \{/);
-  const of = (look, token) => `#${look.match(new RegExp(`\\b${token}: hex\\(0x([0-9a-f]{6})\\)`))[1]}`;
-  for (const colour of colours) {
-    assert.deepEqual([colour.dark, colour.light], [of(dark, colour.token), of(light, colour.token)], colour.name);
-  }
 });
 
 test("every page has a plate, and no two share one", () => {

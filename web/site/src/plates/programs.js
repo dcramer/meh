@@ -72,16 +72,6 @@ export const programs = {
     },
   },
 
-  asleep: {
-    size: [720, 290],
-    paint({ body, stars, star }) {
-      const dreaming = [[92, 208, 58, 0.02], [306, 212, 60, 0], [604, 206, 60, 0], [196, 150, 66, 0], [512, 152, 62, 0]];
-      for (const [x, y, r] of dreaming) body("moon", x, y, r, { lids: -1.5 });
-      body("moon", 408, 170, 76, { lids: 1.2, gaze: [-0.01, -0.05] });
-      star(404, 46, 24);
-      stars([50, 70, 5], [120, 50, 4], [290, 60, 5], [560, 50, 4], [660, 80, 6], [690, 268, 4], [26, 274, 4]);
-    },
-  },
 
   caliper: {
     size: [720, 320],
@@ -98,22 +88,6 @@ export const programs = {
     },
   },
 
-  burin: {
-    size: [720, 320],
-    paint({ body, inside, lathe, loop, stars, hatch }) {
-      const [x, y, r] = [280, 160, 128];
-      const until = 196;
-      inside([[0, 0], [720, 0], [720, until], [x + 48, until], [x + 48, until + 4], [0, until + 4]], () => body("moon", x, y, r, { lids: 0.35, gaze: [0.07, 0.03] }));
-      loop(ellipse(x, y, r), 1.3);
-      const tip = [x + 48, until + 1];
-      const angle = Math.atan2(56 - tip[1], 600 - tip[0]);
-      const on = (far, off = 0) => [tip[0] + Math.cos(angle) * far - Math.sin(angle) * off, tip[1] + Math.sin(angle) * far + Math.cos(angle) * off];
-      hatch([tip, on(34, -5), on(150, -7), on(150, 0)], 0.92, { lean: angle, gap: 2.6 });
-      hatch([tip, on(34, 5), on(150, 7), on(150, 0)], 0.25, { lean: angle, gap: 2.6 });
-      lathe(on(262), on(146), [[0, 20], [0.12, 27], [0.3, 28], [0.55, 18], [0.8, 14], [0.84, 17], [0.95, 17], [1, 12]], { tilt: 0.3 });
-      stars([50, 50, 6], [90, 270, 5], [450, 50, 5], [520, 260, 7], [660, 40, 5], [670, 200, 6], [600, 290, 4], [440, 290, 4]);
-    },
-  },
 
   glass: {
     size: [720, 320],

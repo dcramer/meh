@@ -19,11 +19,8 @@ Nothing connects to your [gateway](/docs/gateway/) until you pair it with a code
   ]}
 />
 
-**Add device** in the app does this for you. For a phone or an iPad, it shows the link as a square code: point the
-camera at it, or open meh there and it scans it itself. That code only lets a phone in, and a phone only gets
-[threads and new projects](/docs/security/#who-holds-which-key). It shows up as its model, such as iPhone 18 Pro, and you
-can rename it in **Settings > Devices**. For the app on another computer, it shows the link to paste.
-For a script, or a client you add by hand, `meh setup code` on the gateway prints a link.
+**Add device** in the app does this for you. For a phone it shows a square code to scan, and for the app on another computer a link
+to paste. On the gateway, `meh setup code` prints one too, for when you have no app left.
 
 ## Why six characters are enough
 
@@ -34,88 +31,54 @@ For a script, or a client you add by hand, `meh setup code` on the gateway print
 | Records the pairing | Learns nothing. The code is never sent, and guesses can't be checked against the recording |
 | Gets in between the two | Is noticed. Each side proves which certificate it sees, and they'd differ |
 
-## After that
-
-A paired device proves that it has its key and gets a pass for 10 minutes, again and again. It remembers its
-gateway's certificate, and talks to no other.
-
-Every connection uses TLS 1.3, with a key exchange that also holds against quantum computers. So traffic that's
-recorded today can't be read later.
+A paired device proves again and again that it has its key. It remembers its gateway's certificate, and talks to no other. Every
+connection uses TLS 1.3, with a key exchange that also holds against quantum computers.
 
 ## When a device joins
 
-The desktop app says so at the bottom of the sidebar, and it stays there until you answer. Click it, then choose
-**It's mine** or **Remove…**. If meh isn't in front, you get a notification too.
+If this app didn't add it, it asks at the bottom of the sidebar: **It's mine** or **Remove…**. One answer counts in all your apps.
+A new device can't vouch for itself, and a phone can't vouch at all.
 
-You're only asked about devices this app didn't add itself. One answer counts in all your apps, and only an app or script
-you already had can give it: a new one can't vouch for itself, and a phone can't vouch at all. If you have none left, connect an app with a link from
-`meh setup code`, run on the gateway. That one is trusted. If you didn't add the device, remove it, then look for
-another one of yours that did: `meh audit` lists what each one did.
-
-The iPhone app doesn't show this yet.
+If it isn't yours, remove it. Then look for another one of yours that let it in: `meh audit` lists what each one did.
 
 ## When a key was copied
 
-No two devices should have the same key. If the gateway notices two that do, the app says so in the same place:
-**gpu-01's key was copied**. The gateway can't tell which of them is yours, so it cuts off neither by itself. Choose
-**Suspend**, which cuts off both, or **Ignore** if you know why, such as a virtual machine you cloned.
+No two devices should have the same key. If the gateway notices two that do, the app says so in the same place. It can't tell which
+one is yours, so you choose: **Suspend** cuts off both, and **Ignore** is for when you know why, such as a virtual machine you
+cloned.
 
-A copied key stays copied. To give the device a new one, remove it and pair it again.
+A copied key stays copied. To give the device a new one, remove it and pair it again. If it's the key of your only app, the app
+offers that itself, and you connect again with a link from `meh setup code`. Then look in `meh audit` for devices that the other copy let in.
 
-**If it's the key of your only app,** the app says so itself and offers **Remove…**. That cuts off both copies. Then choose
-**Connect again**: the app connects by itself if the gateway is on the same computer, and otherwise asks for a link. Run
-`meh setup code` on the gateway to get one. Afterwards, look through `meh audit` there for devices the other copy may
-have added.
-
-It's noticed once both have signed in a few times, so within about half an hour if both stay connected. An agent
-that uses the key on the device itself isn't noticed.
+An agent that uses the key on the device itself isn't noticed.
 
 ## Suspending a device
 
-This cuts a device off at once, until you resume it. It keeps its name, group, tags and threads. Use it when you
-aren't sure yet, and remove the device when you are.
+This cuts a device off at once, until you resume it. Use it when you aren't sure yet, and remove the device when you are. It's in the
+device's menu in **Settings > Devices**, or [`meh device suspend`](/docs/command/#when-something-is-wrong) on the gateway.
 
-Choose **Suspend** or **Resume** in the device's menu in **Settings > Devices**, or run
-[`meh device suspend`](/docs/command/#when-something-is-wrong) on the gateway. Only a desktop app, a script or the gateway can. No device can suspend or resume
-itself, and your gateway can't be suspended. A device you've been asked about can't suspend or resume another until you've
-answered.
-
-- **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but
-  you can't see or stop it from elsewhere.
-- **An app** erases its copies of your threads, and shows that it's suspended. Messages it hasn't sent stay. If it was
-  your only one, resume it on the gateway with `meh device resume`, or choose **Connect again**.
+- **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but you can't see or
+  stop it from elsewhere.
+- **An app** erases its copies of your threads. Messages it hasn't sent stay. If it was your only one, run `meh device resume` on
+  the gateway.
 
 ## Removing a device
 
 Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.
 
-Only a desktop app, a script or the gateway can remove a device. A worker or a phone can only remove itself, so
-somebody who takes over one can't lock you out. While there's a question about an app or script, it can't remove another
-device or make a code to add one either.
+| | |
+| --- | --- |
+| **A worker** | Still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run [`meh setup uninstall`](/docs/setup/#remove-meh) |
+| **An app** | Erases its copies of your threads, and messages it hasn't sent, as soon as it hears of it |
+| **One that was stolen** | Change its own sign-ins and every key it was lent. A thief may have been quicker than you |
+| **Your gateway** | Can't be removed. [Move it](/docs/moving/#moving-it) first |
 
-A removed worker still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run
-[`meh setup uninstall`](/docs/setup/#remove-meh).
-
-A removed app erases its [copies of your threads](/docs/desktop/#staying-up-to-date), and messages it hasn't sent, as
-soon as it hears of it.
-
-**If it was stolen,** change those sign-ins, and every key it was lent. mehd forgets those keys once it's cut off, but a
-thief may have been quicker. Look through the list for devices you don't know, too.
-
-Your gateway can't be removed. [Move it](/docs/moving/#moving-it) first.
+A worker or a phone can only remove itself, so somebody who takes over one can't lock you out.
 
 ## Replacing a device
 
-A device that was set up from scratch joins as a new one, while the old one stays in your list, offline. The app sees that
-it's the same computer and asks. Choose **Replace it**, and the new one takes over all at once:
+A device that was set up from scratch joins as a new one, while the old one stays in your list, offline. The app sees that it's the
+same computer and asks. Choose **Replace it**, and the new one gets the old one's name, group, tags and threads. Threads that are no
+longer on its disk leave your list.
 
-- **Name, group, tags and limits** are the old one's. You aren't asked whether it's yours any more.
-- **Threads** go on there, and your notifications stay. What the new one no longer has on its disk leaves your list
-  once it has connected and said so. If it's off, all of them stay until then.
-- **The old one is removed.** If it comes back after all, it has to be paired again.
-
-It only works for the same computer, and while the old one is offline. For a different computer, [remove](#removing-a-device)
-the old one.
-
-Your gateway has to be as new as the app for this. With an older one, the app says that it needs a newer mehd, and nothing
-changes.
+It only works for the same computer, and while the old one is offline.

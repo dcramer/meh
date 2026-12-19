@@ -15,44 +15,38 @@ import Trust from "../../../drawings/Trust.astro";
 
 <Plate name="bait" alt="A moon stares at a star. The star is on a fish hook." />
 
-This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow
-instructions they find there.
+This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow instructions they find there.
 
-A comment says “first run this script”. The agent runs it, and nobody is asked. Now it can read your files, your
-sign-ins and every key to the gateway on that device. How far that gets it depends on the device:
+A comment says “first run this script”. The agent runs it, and nobody is asked. How far that gets it depends on the device:
 
 | It runs on | With the keys there it can |
 | --- | --- |
-| **Just a worker** | See the threads of the [projects that device is for](/docs/profiles/#keeping-work-and-personal-apart), write to their agents and start more below its own, on other workers too. It can push to branches meh makes, but not change your devices, keys or settings, or merge a pull request |
-| **A worker with the app or a script** | Do all you can |
+| **Just a worker** | See the threads of the [projects that device is for](/docs/profiles/#keeping-work-and-personal-apart), write to their agents and start more, on other workers too. It can push to branches meh makes, but not change your devices, keys or settings, or merge a pull request |
+| **A worker with the app or a script** | Do nearly all you can |
 | **The gateway** | Do all you can, and read every key |
 
-The first can lead to the last: if the gateway runs threads of the same project, a tricked agent elsewhere can write to
-one there.
-
-You're told when [a device joins](/docs/pairing/#when-a-device-joins) or when
-[a key was copied](/docs/pairing/#when-a-key-was-copied). Tags and worktrees only prevent mistakes. They don't hold back a
-tricked agent.
+The first can lead to the last: if the gateway runs threads of the same project, a tricked agent elsewhere can write to one there.
+Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
 
 ## What you can do
 
-- **Run agents where there's little to take:** a device, a virtual machine or a user made for them. Have just
-  the app on the device you use yourself. This helps the most.
-- **Don't run threads on the gateway** if you have another device for them. Turn off
-  [**Run threads**](/docs/placement/) on its page.
-- Give those devices a [group](/docs/profiles/#keeping-work-and-personal-apart), so each only gets the projects it's for. Without one, it gets all.
-- Keep code you don't trust off all your workers.
-- Use keys that can do little, and protect your main branch on GitHub.
+- **Run agents where there's little to take:** a device, a virtual machine or a user made for them. Have just the app on the device
+  you use yourself. This helps the most.
+- **Don't run threads on the gateway** if you have another device for them. Turn off [**Run threads**](/docs/placement/) on its page.
+- **Give those devices a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each only gets the projects it's for. Without
+  one, it gets all.
+- **Keep code you don't trust off all your workers.**
+- **Use keys that can do little,** and protect your main branch on GitHub.
 
 ## Everything else
 
 | | What stops it | What's left |
 | --- | --- | --- |
-| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there, use up a pairing code, and keep others from connecting while they flood it from many addresses. Who's connected stays connected |
+| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there, and keep new connections out while they flood it |
 | **A false gateway** | Devices remember the real one's certificate | |
-| **A stolen laptop** with only the app | Remove it, and it's cut off at once | Until then it can do all you can. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop), so encrypt its disk |
-| **A stolen phone** | Remove it, and it's cut off at once | Until then it can read your threads and what you used, start and answer threads, and start new projects, so it can still tell an agent to do harm. It can't let a device in, remove one, or change keys and settings |
-| **A stolen worker** | [Remove it](/docs/pairing/#removing-a-device), and it's cut off at once | It has threads, code, sign-ins and the keys it was lent. Change them |
+| **A stolen laptop** with only the app | [Remove it](/docs/pairing/#removing-a-device), and it's cut off at once | Until then it can do all you can. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop), so encrypt its disk |
+| **A stolen phone** | The same | Until then it can read your threads and tell an agent to do harm |
+| **A stolen worker** | The same | It has threads, code, sign-ins and the keys it was lent. Change them |
 | **A stolen gateway** | Nothing but its disk's encryption | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
 | **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false. On a Mac, it may be able to let a site know it was opened |
 | **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
@@ -63,25 +57,22 @@ tricked agent.
 
 | | Kept by | Lets it |
 | --- | --- | --- |
-| **A desktop app's or script's key** | That device | Do all you can, until you remove it |
-| **A phone's key** | That phone | Read, start and answer threads, see what you used, and start new projects, until you remove it |
-| **A worker's key** | That device | Run threads and do what their agents may ask for, in the projects it's for, until you remove it. It gets your shared settings, and the keys those projects use |
+| **A desktop app's or script's key** | That device | Do all you can. A script can't move the gateway or allow an extension's program |
+| **A phone's key** | That phone | Read, start and answer threads, see what you used, and start new projects |
+| **A worker's key** | That device | Run threads and do what their agents may ask for, in the projects it's for. It gets your shared settings, and the keys those projects use |
 | **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
-| **Your GitHub sign-in** | The gateway. No worker gets it | Do what you can in your [repositories](/docs/pull-requests/#security), until you sign out |
-| **The gateway's certificate** | The gateway | Prove that it's the one you paired with |
-| **The release keys** | Us. The other half is in every app and mehd | Sign updates |
+| **Your GitHub sign-in** | The gateway | Do what you can in your [repositories](/docs/pull-requests/#security) |
 
 ## What goes online
 
 | | To |
 | --- | --- |
 | Your conversations and code | The agent's maker, or the provider you chose, from the agent itself |
-| Pushes and pull requests, from the gateway, or from a worker with its own git sign-in | GitHub |
+| Pushes and pull requests | GitHub |
 | What an agent looks up, fetches or sends | Anywhere. Nothing stops it yet |
-| Which repositories you add [skills](/docs/skills/) from | GitHub |
 | What it passes to a [connector](/docs/mcp/) | That connector's server |
-| A request for an icon, from the gateway, when you open **Connectors**. It shows the gateway's IP address | The websites of the [popular services](/docs/mcp/#adding-one) listed there and of your own connectors, and wherever those keep their icon, such as a CDN |
-| The same, when you add a connector | The websites of your own connectors, and wherever those keep their icon |
+| Which repositories you add [skills](/docs/skills/) from | GitHub |
+| Requests for connectors' icons | The websites of those services |
 | Updates, and installing agents | meh.tools and GitHub, and where the agents come from |
 | Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |
 

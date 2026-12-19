@@ -8,160 +8,68 @@ import Window from "../../../drawings/Window.astro";
 
 <Plate name="window" alt="A moon looks in through a window." />
 
-The desktop app is a [client](/docs/#the-words): it shows threads and sends what you type. Have it on as many
-computers as you like: they all show the same.
+The desktop app is a [client](/docs/#the-words): it shows threads and sends what you type. Have it on as many computers as
+you like. They all show the same.
 
 <Window />
 
 ## The panel
 
-The button at the top right of a thread opens it. It starts on the overview:
-
-- **Its work:** the pull request and what changed, with a button for what's next, such as **Ask the agent to fix** when a
-  check failed.
-- **Running:** its dev server and what else it left running, with the memory that takes. **Stop** ends all of it.
-- **What the agent showed you.**
-- **Details,** at the bottom: how many tokens it used, with its subthreads. Click it for each turn, each subthread, what you
-  were billed if you pay by use, and its branch, worktree and port. Its profile and device
-  are there too, and a click opens their settings.
-
-A part with nothing in it isn't there. Click something and it gets a tab.
+The button at the top right of a thread opens it. It starts on an overview: the pull request and what changed, what's
+running, what the agent showed you, and what it all used. Click something and it gets a tab.
 
 | | |
 | --- | --- |
 | **Changes** | What the thread changed |
 | **Pull request** | Its [pull request](/docs/pull-requests/): checks, reviews and comments |
 | **Terminal** | A shell in the thread's folder. Every client sees the same screen |
-| **Files** | The thread's folder. A link to a file in a message opens it here, at its line if it has one |
-| **A web page** | Such as the thread's dev server. For another, click **+** and type a port or a URL. [Not every page works yet](/docs/localhost/) |
+| **Files** | The thread's folder |
+| **A web page** | Such as the thread's dev server, also when it runs on another computer. [Not every page works yet](/docs/localhost/) |
 
-Changes and Files are [extensions](/docs/extensions/), so you can turn them off.
-
-A page or a drawing the agent shows gets a tab by itself, with a dot until you look. You stay where you are. If it
-shows a newer one, that takes the same tab. Tables, charts and text wait on the overview.
-
-Each thread keeps its own tabs. A link to `localhost` in a conversation opens here too, since the server may run on
-another computer.
-
-## Make room
-
-Drag the edge of the sidebar or the panel to make it wider or narrower. Double-click it to go back to the usual width.
-The app remembers both on this computer.
+A page the agent shows gets a tab by itself, with a dot until you look. Changes and Files are
+[extensions](/docs/extensions/), so you can turn them off.
 
 ## The bell
 
 The bell beside **Settings** has what came of your threads: what needs you, what failed, what finished and what archived
-itself. It has a dot when there's something new since you last looked, on any of your devices.
-
-- **Only what's unread is in its list,** with what needs you first. Click one to open its thread, which reads it.
-  Point at it to mark it as read, or to restore a thread that's archived. The double check marks all of them as read,
-  but a question stays until someone answers it.
-- **The icon says what happened:** a question, a sign-in, a failure, finished, merged, closed or archived with no changes.
-- **One for each thread.** Once a thread that finished is merged and archived, that takes its place.
-- **What finished comes after 5 minutes,** so what you read right away never gets there. If you're away, it's there at once.
-- **Show all** has everything of the last 30 days, read or not, by day. The brush there clears it on all your devices, and
-  marks what it takes away as read. A question stays.
-
-It's the same list on every device, and reading a thread anywhere takes it off.
+itself. It's the same list on every device, and opening a thread anywhere takes it off. **Show all** has the last 30 days.
 
 ## Notifications
 
-You get one when a thread needs you or fails, or when its
-[pull request](/docs/pull-requests/#what-you-hear-of) does. When a thread finishes,
-you get one if you've been away from meh for 5 minutes. Threads that finish together share one, and it opens
-[the list](#the-bell). You can turn that off in **Settings > General**.
-
-It goes to the app you used last. If no app was open, it comes when one is. On macOS and Windows it's gone once you've
-read the threads or answered anywhere. On Linux it stays until your desktop clears it.
-
-You also get one when [a device joins](/docs/pairing/#when-a-device-joins) and meh isn't in front.
+You get one when a thread needs you or fails. When one finishes, you only get one if you've been away for 5 minutes, and you
+can turn that off in **Settings > General**. It goes to the app you used last.
 
 ## Closing the window
 
-meh keeps running, so notifications keep coming. The first time, it tells you so.
+meh keeps running, so notifications keep coming. It's in the tray on Windows and Linux, and in the Dock on a Mac. To quit by
+closing the window, turn off **Settings > General > Close to the tray**. Threads carry on either way: they run in
+[mehd](/docs/mehd/), not in the app.
 
-| | Where it is | To quit it |
-| --- | --- | --- |
-| **Windows** | In the tray | Right-click its icon, or **Ctrl+Q** in the window |
-| **Linux** | In the tray, if your desktop has one. If not, closing the window quits it | The same |
-| **macOS** | In the Dock | **⌘Q** |
+## Without your gateway
 
-Click its icon or a notification to get the window back, or just start meh again. To quit by closing the window,
-turn off **Settings > General > Close to the tray**.
-
-## Staying up to date
-
-When it connects, the app gets every thread's title and state, and the settings. Then it gets each change as it
-happens, and the events of the thread you have open. After a break it asks for what it missed.
-
-A thread opens with its last 30 turns, and the ones before them follow. What an agent did in a turn is loaded when you
-open that turn, and what a step printed when you open that step.
-
-So that you rarely wait, the app loads the newest turns of your active threads before you open them, and keeps a copy
-on its disk of those and of what you've opened. Going back to a thread is immediate, also after a restart, and only
-what's new is loaded.
-
-| It keeps | At most |
-| --- | --- |
-| **Threads:** up to 200 active ones before you open them, and every one you've opened | 16 MB, compressed. The newest turns of a thread usually take under 10 KB |
-| **Pictures and pages** you've seen in them | 128 MB |
-| **The sidebar and settings** | One copy, up to 20 seconds old |
-| **What your profiles used** | The last 31 days, as of when you last looked |
-
-When it's full, what you've gone longest without opening makes room. A thread you delete goes from here too. An update
-of the app starts it afresh.
-
-### Without your gateway
-
-The app opens with what it has. You can read your threads, but not answer or change anything.
-[What you send waits](/docs/conversation/#while-it-works). A turn you haven't opened before, or a picture you haven't seen,
-shows once the gateway is back.
+The app keeps a copy of the threads you've read and the active ones, so it opens at once and you can read them while the
+gateway is off. [What you send waits](/docs/conversation/#while-it-works), and so do
+[changes to settings](/docs/gateway/#shared-settings), until you quit the app.
 
 ### If you lose the laptop
 
-You lose no work, because threads live on your [workers](/docs/worker/). But
-[remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies,
-and messages it hasn't sent, the next time it reaches the gateway. Someone who keeps it offline can still read them, so
-turn on your disk's encryption. The copies are in `~/.meh/app/cache`, which only your user can open.
-
-Drafts, and messages that are waiting to be sent, stay in files in `~/.meh/app` that only your user can open. A message
-and its attachments are deleted there once they're sent. If you change gateways, ones for the old gateway are deleted after a
-week.
+Your threads are safe on your other [workers](/docs/worker/). Drafts and messages that weren't sent yet are gone, and so are the
+threads that ran on the laptop itself.
+[Remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies the next
+time it reaches the gateway. Someone who keeps it offline can still read them, so turn on your disk's encryption.
 
 ## Keys
 
-**Mod** is **⌘** on a Mac and **Ctrl** elsewhere. **Mod+/** shows these in the app.
+**Mod** is **⌘** on a Mac and **Ctrl** elsewhere. **Mod+/** shows all of them in the app.
 
 | | |
 | --- | --- |
 | **Mod+N** | New thread |
 | **Mod+K** | Jump to anything, or [find what was said](/docs/search/) |
-| **Mod+I** | [Talk](/docs/speech/). Hold it, or press it to start and stop |
 | **Mod+Shift+N** | Next thread that needs you, or is unread |
-| **Ctrl+Tab** and **Ctrl+Shift+Tab** | Next and previous thread, in the sidebar's order |
-| **Esc** | Close what's open. Twice [stops the agent](/docs/conversation/#while-it-works) |
+| **Mod+I** | [Talk](/docs/speech/) |
+| **Esc** twice | [Stop the agent](/docs/conversation/#while-it-works) |
 | **Ctrl+`** | Show or hide the terminal |
 | **Mod+B** | Show or hide the sidebar |
-| **Mod+[** and **Mod+]** | Back and forward |
-| **Mod++** and **Mod+-** | Zoom in and out, conversations and the terminal too. It stays that way on this computer |
-| **Mod+0** | Actual size |
-| **Mod+,** | Settings |
-| **Mod+W** | [Close the window](#closing-the-window) |
-| **Mod+Q** | Quit. Threads carry on. It waits if it's still [sending an update](/docs/updates/#mehd) |
 
-A thread's menu has keys of its own. Right-click the thread, or press **⋯** beside it or at the top
-of the open one, then:
-
-| | |
-| --- | --- |
-| **P** | Pin or unpin |
-| **U** | Mark as read or unread |
-| **R** | Rename |
-| **C** | Copy its link |
-| **O** | Open in a new window |
-| **A** | Archive or restore. It asks first if something is running, or if a worktree has unsaved work |
-| **W** | Delete the worktree, if an archived thread still has one because of unsaved work. It asks first |
-| **D** | Delete. It asks first |
-
-While you're in the terminal, the shell gets your keys. On Windows and Linux that's these too, so **Ctrl+W**
-deletes a word and doesn't close the window. **Ctrl+`**, **Ctrl+Tab** and the keys that zoom still work.
+Right-click a thread to pin, rename, archive or delete it. Its menu shows a key for each.

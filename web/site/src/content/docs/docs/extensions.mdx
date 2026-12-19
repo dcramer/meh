@@ -10,65 +10,34 @@ import Status from "../../../drawings/Status.astro";
 
 <Plate name="jigsaw" alt="A moon with a piece missing. The piece, with one of its eyes, is beside it." />
 
-Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
-in **Settings > Extensions** and it's gone from every thread, on all your computers.
+Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off in
+**Settings > Extensions** and it's gone from every thread, on all your computers.
 
-**More from meh** is below them, with two you can add:
-
-- **Browser:** [a browser for your agents](#the-browser). You can watch it, use it, and sign in for them.
-- **iOS Simulator:** [an iPhone or iPad for your agents](#the-ios-simulator) to try apps on. It needs a Mac with Xcode.
-
-**Add** lists its permissions first.
-
-They come with mehd on your [gateway](/docs/gateway/) and [update by themselves](/docs/updates/), also with the app closed.
-One that wants to do more than you agreed to waits, with an arrow beside it. If you had an agent change one, it's yours, and stays as it is.
+**More from meh** is below them. You see what one may do before you add it. It [updates by itself](/docs/updates/), but if it wants to
+do more than you agreed to, it waits for you.
 
 ## The browser
 
-Agents can open pages with it, click, fill in forms and take screenshots, also on a dev server of their own. Each
-page gets a panel beside the conversation, with its title, and you can click and type there too. Use that to sign in to
-something for the agent.
+With **Browser**, agents can open pages, click, fill in forms and take screenshots. Each page gets a panel beside the conversation,
+where you can click and type too. Use that to sign in to something for the agent.
 
-Above the page you can change its address, go back, or reload it. The camera adds a picture of what you see to your message.
-
-- **It runs on the thread's device,** without a window, and goes on with the app closed. It uses the Chrome, Edge, Brave or
-  Chromium that's there. Without one, the agent hears that it has to be installed.
-- **Each thread has its own,** signed in to nothing. It has none of your own browser's cookies or passwords, and it's
-  deleted once the thread is archived.
-- **A thread gets it the next time its agent starts.** Turn the extension off and it closes, also in a thread that's
-  running.
-- **You see what the agent sees.** Close a page's panel and the page stays open for the agent. It's still on the overview.
-- **Copy and paste work** between a page and the rest of your computer, with the usual keys. What an agent or a page copies
-  by itself stays in that browser.
-- **It makes room.** It closes when the agent is done with it, or after 10 minutes without use, unless you're looking at it.
-  The agent can open it again. A thread that never opens a page runs nothing for it.
-- **A page can try to trick your agent,** and an agent does what it reads. What you sign in to there, the agent can use.
-- **It's a program that runs as you,** outside [the sandbox](#how-one-works) that panels have.
-- **Anyone else with a login on that device** could control it while it's open.
-
-A page's calendar, its colour picker and the menu of a right-click don't show yet, so type a date instead. The browser is
-only in the desktop app, not on your phone.
+- **It runs on the thread's device,** with the Chrome, Edge, Brave or Chromium that's there, and goes on with the app closed.
+- **Each thread has its own,** signed in to nothing. It has none of your own browser's cookies or passwords, and it's deleted once the
+  thread is archived.
+- **What you sign in to there, the agent can use.** A page can try to trick it, and an agent does what it reads.
+- **It's a program that runs as you,** outside the sandbox that panels have. Anyone else with a login on that device could control it
+  while it's open.
+- **A thread gets it the next time its agent starts.** It's not on your phone.
 
 ## The iOS simulator
 
-Agents can run your app on a simulated iPhone or iPad with it, tap, type, swipe, and see what's on the screen. The phone
-gets a panel beside the conversation, and you can use it there too: click to tap, drag to swipe.
+With **iOS Simulator**, agents run your app on an iPhone or iPad, tap, type and look. It gets a panel too, where you can click to tap and
+drag to swipe.
 
-Above the phone you can go home, lock it or turn it. **More** has volume, a shake and **Turn off**. The camera adds a
-picture of the phone to your message.
-
-- **It needs a Mac with Xcode,** and an iOS to simulate. If one is missing, the agent says which. The Mac doesn't have to be
-  the one you're at.
-- **A thread anywhere can use that Mac.** It's tagged `ios-simulator:ready`, so an agent on Linux can start a subthread there.
-- **Each thread has a phone of its own.** It never uses one of yours, and Xcode lists it with the thread's name. It's deleted
-  once the thread is archived.
-- **The first start takes most of a minute,** and a later one about 10 seconds.
-- **It makes room.** A phone takes gigabytes of memory, so there's at most one for each 8 GB, yours counted too. It's off
-  when the agent is done with it, or after 10 minutes without use, unless you're looking at it.
-- **Hold Alt and drag to zoom.** ⌘⇧H, or a drag up from the bottom, goes home.
-- **It downloads [idb](https://github.com/meta/idb),** a tool from Meta that taps and types, the first time it's used.
-- **It's a program that runs as you,** outside [the sandbox](#how-one-works) that panels have. What the phone shows can try to
-  trick your agent, as a web page can.
+- **It needs a Mac with Xcode.** Any thread can use that Mac: an agent on another device starts a
+  [subthread](/docs/agent-tools/#handing-work-on) there.
+- **Each thread has a phone of its own,** never one of yours. It's deleted once the thread is archived.
+- **It downloads [idb](https://github.com/meta/idb),** a tool from Meta that taps and types, and runs as you, like the browser.
 
 ## Making one
 
@@ -77,41 +46,23 @@ Ask an agent for what you'd like to see beside the conversation, such as:
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
 
-1. It writes the panel in the thread's worktree, and it shows up beside that thread.
-2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
-   line it's on. The agent is told too, and what the panel drew, so it can fix it.
-3. If it brings [tools for agents](/docs/extension-spec/#tools-for-agents), it asks before its program runs. **Let it** shows
-   you the command, and gives the tools to that thread only. It asks again if the program changes.
-4. **Keep it** puts it in every thread, on all your computers, after you see its permissions. **Stop** takes it away again,
-   and leaves the files.
+It writes the panel, and it shows up beside that thread, again with each change. Have the thread open in the desktop app, because
+that's where the panel runs. The agent hears what was drawn and what broke, so it can fix it.
 
-Have the thread open in the desktop app while the agent works. That's where the panel runs, also when the agent is on
-another device.
-
-To change one you kept, ask in any thread. The agent gets a copy, and keeping that replaces it. **Remove** is in
-**Settings > Extensions**. What the extension [kept](/docs/extension-spec/#the-thread) about threads and projects goes
-with it, and doesn't come back if you add it again. Turning it off keeps that.
-
-An update of meh can take away something an extension used. Then it says **Doesn't work with this meh** there, and you can
-still remove it. With **Update meh to use this**, it's made for a newer app than the one you're in.
+**Keep it** puts it in every thread, on all your computers, once you've seen what it may do. To change it later, ask in any thread.
+**Remove** in **Settings > Extensions** also deletes what it kept about your threads.
 
 ## How one works
 
-- **It runs in the desktop app,** never on your other devices, in a sandbox made of WebAssembly. It can't open a file, start a program or use the
-  network. It asks the app, and gets only what it's allowed.
+- **It runs in the desktop app,** in a sandbox made of WebAssembly. It can't open a file, start a program or use the network. It asks
+  the app, and gets only what it's allowed.
 - **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
-- **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.
-- **It only does something when you click.** Then it can send a message to that thread or start another, if it's allowed
-  to.
-- **It can keep a small note about a thread,** and you have it on every computer.
-- **It's TypeScript,** in one file. All of an extension is at most 64 KB.
-- **An agent can write one, but not install it.** Only you can keep it.
+- **It only does something when you click.** Then it can send a message to that thread or start another, if it's allowed to.
+- **It never changes how an agent runs.** An agent can write one, but only you can keep it.
+- **It can bring [tools for agents](/docs/extension-spec/#tools-for-agents),** as the browser does. That's a program outside the
+  sandbox, so you see its command before you agree. For a service's tools, add a [connector](/docs/mcp/).
 
 [The extension spec](/docs/extension-spec/) has every field, call and limit.
-
-It never changes how an agent runs. It can [bring tools](/docs/extension-spec/#tools-for-agents) that agents use while
-it's on, as the browser does. That's a program outside the sandbox, so for one that isn't from meh, you see the command
-before you agree. For a service's tools, add a [connector](/docs/mcp/).
 
 ## What's next
 

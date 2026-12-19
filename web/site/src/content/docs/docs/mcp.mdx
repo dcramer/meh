@@ -7,158 +7,62 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="plug" alt="A moon with a power cord. The plug is about to go into a planet that has a socket." />
 
-An issue tracker, a browser, a database: add it in **Settings > Connectors**.
+An issue tracker, a browser, a database: add it in **Settings > Connectors**, and agents get its tools in every thread, on every
+device.
 
-The agent asks the worker for a tool, and the worker passes that on with the key. So meh never tells an agent the key.
-Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
-
-A thread keeps its list of tools until its agent starts again, even if a server changes them. That keeps the agent's
-cache working.
+The agent asks the worker for a tool, and the worker passes that on with the key. So meh never tells an agent the key. Some tools
+come with an **app**: a small page in the conversation, such as a chart you can click.
 
 ## Adding one
 
-Under each name is where it leads: the service's own site, such as `linear.app`. For one that meh doesn't know, it's the exact
-host, and for a command it's the package or the program, so a familiar name can't hide another address. Point at a name to read
-what it's for.
+Choose **+** beside one that's listed. If it needs you to sign in, your browser opens, once for all your devices.
 
-The icon comes from that website. When you open **Connectors**, the gateway asks the websites of the services below and of the
-connectors you've added. When you add one, it only asks for yours. A website can keep its icon on another host, such as a CDN, which is then asked too. They see your gateway's IP address, and nothing in the request says who you are. An
-icon that was found is kept for 30 days. If there was none, the gateway can ask again after a day. GitHub's icon is part of meh, so
-nobody is asked for it.
+- **Popular services** are listed first, such as Sentry, Linear, Notion and Playwright.
+- **What you've set up in Claude Code or Codex** on your devices is in the same list, and brings its key along.
+- **What a project's `.mcp.json` has** is at the end. Anybody who can change the repository can write that.
 
-Another site gets a plug if its icon leads to one of the services below, or is the same picture the gateway got from there. A
-changed copy can still look like it, so go by the host under the name.
+Under each name is the host or the command it leads to, since a familiar name can hide another address. For anything that isn't
+exactly a service meh knows, you see the whole command or address before it's added.
 
-A plug stands in for an icon that can't be found. An address on your own network and a command that isn't in the table always have
-one, and behind a proxy no icon can be fetched. What was only found on a device or in a repository isn't looked up until you add it.
-
-Choose **+** beside one that's listed. It moves to your own list right away, last until you leave the page. If it needs you to sign
-in, your browser opens. If you change your mind there, it waits as **Not signed in**: sign in later, or remove it with **×**, and
-it's listed under **Add more** again.
-
-| | For | Needs |
-| --- | --- | --- |
-| **Sentry** | Errors, traces and logs | A sign-in |
-| **Linear** | Issues and projects | A sign-in |
-| **GitHub** | Pull requests, issues and code | [A token](#github), for the tools |
-| **Context7** | Up-to-date docs for libraries | Nothing |
-| **Notion** | Pages and databases | A sign-in |
-| **Atlassian** | Jira and Confluence | A sign-in. Your organization may have to allow it first |
-| **Playwright** | Clicking through a browser. [The browser extension](/docs/extensions/#the-browser) has the same tools, and you can watch | Node, on the devices your threads run on |
-| **Datadog** | Logs, metrics and traces | A sign-in, on the site your organization uses. Changing anything there is off until an admin allows it |
-| **Supabase** | Postgres, sign-ins and storage | A sign-in |
-| **Cloudflare** | Workers, DNS and storage | A sign-in |
-| **Neon** | Postgres databases | A sign-in |
-| **PlanetScale** | MySQL and Postgres databases | A sign-in |
-| **DeepWiki** | Answers about public repositories | Nothing |
-
-What you set up in Claude Code or Codex on your devices is in the same list, and says where it's from. Adding it brings its key
-along, if it has one.
-
-So is what a project's `.mcp.json` has, at the end. Anybody who can change the repository can write that. It has its own line,
-even when it's called the same as one you know.
-
-**You see what you add before it's added.** For anything from a device that isn't exactly one from the table, or that brings a
-key or a variable of its own, meh shows the whole command or address and the names of those first. That goes for all of it,
-wherever it's from. A character that could pass for another is shown by its number, such as `\u{456}`. If it's called like one
-from the table and isn't, meh says what the real one's address is. If it changed since you saw it, it isn't added.
-
-With [groups](/docs/profiles/#keeping-work-and-personal-apart), you choose above the list which projects get what you add: all of
-them, or only a group's. A key you kept for one project stays in that project's group, and so does what isn't in the table.
-
-## Add your own
-
-For anything else, choose **Add your own**.
+For anything else, choose **Add your own**:
 
 | | You enter | It runs |
 | --- | --- | --- |
-| **A command** | `npx -y linear-mcp` | Once per thread, in its folder, when the agent first uses it |
-| **An address** | `https://mcp.example.com` | Somewhere else. All threads on a device share one connection |
+| **A command** | `npx -y linear-mcp` | Once per thread, on the thread's device |
+| **An address** | `https://mcp.example.com` | Somewhere else |
 
-**Sign in** opens your browser, once for all your devices. The gateway keeps the sign-in and lends a device a
-token that soon runs out. A server without a sign-in takes a key, and so does
-one that only lets in apps it knows.
+With [groups](/docs/profiles/#keeping-work-and-personal-apart), you choose which projects get it.
 
-A connector's page says how it gets in: who's signed in and since when, or which key it uses and where that came from. Not every
-service gives your email address, and then it's only **Signed in**. **Access** is what the service said the sign-in allows, or, if
-it didn't say, what meh asked for.
+:::caution[A command runs as your user]
+Only add ones you'd install yourself, and give them keys that can do no more than they need. On the same device, an agent could
+find one.
+:::
 
-**Sign out** keeps the connector, also when its sign-in expired. The gateway forgets the sign-in and takes the token back from your
-devices, then asks the service to end its access. Until the service confirms that, the page says on all your devices that its access
-may still be live. If the service can't be reached, the gateway keeps asking for a day. If it stays after that, or the service has
-no way to end it, remove meh's access there. Signing in again doesn't end the old access: the next time you sign out, the page says
-it again.
+## Its page
 
-A device that's offline keeps its token until it's back or the token runs out. A thread that's running keeps its list of tools, and
-is told to sign in once it uses one. The connector then says **Signed out**, without the dot of one that waits for you.
+| | |
+| --- | --- |
+| **How it gets in** | Who's signed in, or which key it uses and where that came from |
+| **Tools** | What each says it does. **Destructive** means that it can overwrite or delete. That's the server's word, and meh can't check it |
+| **Calls** | The last times an agent used it, from which thread, and what failed |
+| **Devices** | Whether it works on each, and why not. **Check again** asks them all |
 
-## When one doesn't work
-
-**Devices** on a connector's page has a line for each device that gets it: whether it worked there the last time, and when. If it
-failed, the line says why, such as an address that can't be reached, a program that isn't installed or a key that's refused. If a
-command stopped, the last 20 lines it printed are below it.
-
-A device learns this when you add the connector, sign in or change its key, or when a thread uses it. meh doesn't check in between. **Check again** asks every device
-that's online to connect and list the tools, and uses none of them. It gives up after 2 minutes. A device that's offline keeps what
-it said last.
-
-In an error, and in what a command prints, meh shows `•••` instead of the connector's own keys and tokens, also as they're written
-in an address or in JSON. It can't spot one that was changed in another way, such as in base64 or split over two lines. A command
-can print other private things too, so read it before you share it. What a tool answers goes to the agent as it is.
-
-## What agents did with it
-
-**Calls** on a connector's page has the last five times an agent used one of its tools: which tool, when, how long it took and from
-which thread. If one failed, it says why. Click a call to open its thread. **All calls** has up to 200, and can show only those that
-failed.
-
-meh doesn't keep what the agent asked or what it got back. Those are in the thread. It does keep the words of an error, up to 300
-characters and with `•••` for the connector's keys, and a server may repeat in them what it was asked.
-
-Each device keeps the last 200 calls of its own threads. While one is off, its calls aren't in the list, and the page says so. Deleting
-a thread or removing the connector deletes its calls too. What a connector's own app calls isn't listed.
-
-## What its tools do
-
-A connector's page has its tools. If there are more than 8, they open on a page of their own, where you can search their names and
-descriptions. Click one for all it says about itself, and what it takes.
-
-Some tools have a word beside them:
-
-- **Adds:** it can change things, but only by adding to them.
-- **Destructive:** it can overwrite or delete. A server has to say if a tool can't, so one that only adds may have this word too.
-
-No word means that it only reads, or that the server doesn't say. Click the tool to see which. All of this is what the server says, and
-meh can't check it.
-
-meh keeps this on your gateway, so it's there while your devices are off. It's what the device that looked last was told, out of those
-that get the connector. The connector's own keys are taken out. Very long descriptions are cut short here, but not for agents, and only
-the first 1,000 tools are listed.
+**Sign out** keeps the connector, takes the token back from your devices and asks the service to end its access. If the service
+doesn't confirm that, the page says that access may still be live. Remove it there then.
 
 ## GitHub
 
-GitHub is one line on the page, with two things in it:
+GitHub is one line with two things in it:
 
-- **Pull requests:** you sign in, and meh follows, opens and merges [pull requests](/docs/pull-requests/#signing-in). That sign-in
-  stays on the gateway, so agents never get it.
-- **Tools for agents:** GitHub's own MCP server, with a token you [make there](https://github.com/settings/personal-access-tokens/new)
-  and paste. An agent can do whatever the token allows, so allow little.
-
-## What each one costs
-
-A thread starts with only the names of a connector's tools. Its agent looks one up when it needs it, so having many
-costs little.
-
-GPT-5.5 on a ChatGPT plan is the exception. It looks tools up in a way that OpenAI
-[doesn't support there](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), so each of its
-threads gets everything the tools say about themselves. Pick a newer model if you have many connectors.
+- **Pull requests:** you sign in, and meh follows, opens and merges [pull requests](/docs/pull-requests/#signing-in). Agents never
+  get that sign-in.
+- **Tools for agents:** GitHub's own MCP server, with a token you
+  [make there](https://github.com/settings/personal-access-tokens/new). An agent can do whatever the token allows, so allow little.
 
 ## Agents only get what's here
 
-The MCP servers in an agent's own settings are off, so a thread has the same tools on every device.
-Add the ones you want to keep. Antigravity can't turn its own off, so it has both.
+The MCP servers in an agent's own settings are off, so a thread has the same tools on every device. Add the ones you want to keep.
+Antigravity can't turn its own off, so it has both.
 
-:::caution[A command runs as your user]
-Playwright is one. Only add ones you'd install yourself, and give them keys that can do no more than they need. On the same device,
-an agent could find one.
-:::
+A thread keeps its list of tools until its agent starts again. It starts with only their names and looks one up when it needs it, so
+having many connectors costs little. GPT-5.5 on a ChatGPT plan is the exception: it reads all of them in each thread.

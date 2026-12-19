@@ -8,8 +8,8 @@ import Plate from "../../../drawings/Plate.astro";
 <Plate name="lantern" alt="A lantern with a small sun in it." />
 
 mehd runs in the background on each of your devices. It's a [worker](/docs/worker/) everywhere, and the
-[gateway](/docs/gateway/) on one of them. You talk to it with the app.
-[`meh`](/docs/command/) sets it up, and says what's wrong if the app can't.
+[gateway](/docs/gateway/) on one of them. You talk to it with the app. [`meh`](/docs/command/) sets it up, and says what's
+wrong if the app can't.
 
 ## What it starts
 
@@ -24,55 +24,37 @@ mehd
 └─ npx some-mcp-server    a connector
 ```
 
-All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when
-you log in, so a Mac without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
+All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when you log in, so a Mac
+without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
 
-On a Mac, what agents run gets as much of the computer as the apps you have open, just as in a terminal. If mehd was set
-up there before it could do that, update it, then log in again or run `meh restart`.
-
-If a bug crashes one thread, mehd starts that thread again. What mehd does in the background,
-such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
-data locked. Either way, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off).
+If mehd stops, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off) once it's back.
 
 ## How it finds programs
 
-Agents, setup scripts, connectors and git find the programs you'd find in a new terminal. Each time a thread, an
-agent or a script starts, mehd starts your shell in the background, lets it read its startup files, such as
-`.zshrc` or `.bashrc`, and takes its `PATH`. So something you just installed is there for the next agent. One that's
-already running keeps what it has.
-
-mehd takes only `PATH`. It doesn't hand on or keep anything else your startup files set or print. The shells an agent
-starts itself still read some of them, such as `.zshenv`. What a startup file leaves running in this shell is stopped
-again.
-
-An agent waits for this as long as a terminal takes to open, or up to twice that if another thread started just before
-it. mehd gives your shell 10 seconds. If it doesn't answer, agents
-get the `PATH` it gave before, or else the one mehd was started with, and `meh doctor` says so. From then on they wait
-a second at most.
+Agents, scripts, connectors and git find the programs you'd find in a new terminal. mehd starts your shell in the background,
+lets it read its startup files, such as `.zshrc`, and takes its `PATH`. So something you just installed is there for the next
+agent. Nothing else from those files is taken.
 
 There's no terminal to type in, so a startup file that ends in `exec tmux` leaves mehd without an answer.
-`MEH_ASKS_FOR_PATH` is set while mehd asks, so it can leave that out:
+`MEH_ASKS_FOR_PATH` is set while mehd asks, so your file can skip that part:
 
 ```sh
 [ -n "$MEH_ASKS_FOR_PATH" ] || [ -n "$TMUX" ] || exec tmux
 ```
 
-If yours ends in `exec zsh`, make zsh your shell with `chsh` instead. mehd then asks that one.
-
 ## Variables for its service
 
-`MEH_LOG` says [how much it logs](/docs/logs/#the-log-on-your-device), and `MEH_RELEASES` [where updates come
-from](/docs/updates/#by-hand). systemd or launchd starts mehd, not your shell, so setting them in a terminal or in
-`.zshrc` does nothing for it.
+systemd or launchd starts mehd, not your shell. So a variable such as [`MEH_LOG`](/docs/logs/#the-log-on-your-device) has no
+effect from a terminal or `.zshrc`.
 
-On Linux, run `systemctl --user edit mehd` and add this. It stays until you take it out, also when mehd updates:
+On Linux, run `systemctl --user edit mehd` and add:
 
 ```ini
 [Service]
 Environment=MEH_LOG=debug
 ```
 
-On a Mac, run this. It lasts until you log out, and also goes for the app if you open it afterwards:
+On a Mac, this lasts until you log out:
 
 ```sh
 launchctl setenv MEH_LOG debug
@@ -84,19 +66,15 @@ Then run `meh restart`. Without systemd, `MEH_LOG=debug meh restart` is all it t
 
 ```text
 ~/.meh
-├─ meh.json         which gateway it belongs to
-├─ device.key       proves which device this is
-├─ device.receipt   from its last sign-in, to notice a copied key
 ├─ threads.db       every thread's log
-├─ mehd.lock        keeps a second mehd out
 ├─ worktrees/       a folder per thread
 ├─ repositories/    projects it cloned, unless you chose another folder
 ├─ agents/          its own copies of agents
 ├─ accounts/        sign-ins made in meh
 ├─ updates/         the version before this one, and its databases
-├─ mehd.log         what it did. mehd.log.1 is the one before
-├─ spare            8 MB to give up when the disk is full, so threads can still say so
-├─ app/             the app's: its settings, its key and copies of threads you've read
+├─ device.key       proves which device this is
+├─ mehd.log         what it did
+├─ app/             the app's settings, its key and copies of threads
 │
 ├─ gateway.db       only on the gateway: settings, thread list, keys and secrets
 └─ gateway.key      only on the gateway: proves that it's yours
