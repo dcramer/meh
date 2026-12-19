@@ -8,7 +8,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-const GRACE: Duration = Duration::from_secs(5);
+pub const GRACE: Duration = Duration::from_secs(5);
 const DYING: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 

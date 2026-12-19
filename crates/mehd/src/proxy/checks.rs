@@ -128,7 +128,7 @@ mod tests {
     use crate::{
         connectors::{Serving, Source},
         mcp::Cause,
-        no_agents,
+        no_agents, process,
     };
     use meh_link::shared::McpServer;
     use meh_proto::id::ConnectorId;
@@ -290,13 +290,17 @@ mod tests {
         let first = bench.left();
         assert!(!first.is_empty());
         let newer = bench.check_with(bench.with_another_key());
-        meh_testing::quickly(bench.until_asked_for_tools(2)).await;
+        meh_testing::lives_through(process::GRACE).await;
+        bench.until_asked_for_tools(2).await;
         let left = bench.left();
         assert!(!left.is_empty() && first.iter().all(|pid| !left.contains(pid)));
 
         let newest = bench.check();
         tokio::task::yield_now().await;
-        meh_testing::quickly(bench.checks.stop()).await;
+        let checks = bench.checks.clone();
+        let stopped = tokio::spawn(async move { checks.stop().await });
+        meh_testing::lives_through(process::GRACE).await;
+        meh_testing::soon(stopped).await.unwrap();
         assert_eq!(bench.left(), [""; 0]);
         for asked in [older, newer, newest] {
             assert_eq!(asked.await.unwrap().unwrap_err(), "it was stopped");
