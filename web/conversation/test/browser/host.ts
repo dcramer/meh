@@ -12,7 +12,10 @@ export const TOKEN = "the-token";
 
 export async function start() {
   const server = await serve();
-  const chrome = await launch();
+  const chrome = await launch().catch((error) => {
+    server.close();
+    throw error;
+  });
 
   async function open(name: string, options: { before?: string; theme?: Theme; width?: number; height?: number; platform?: Platform; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();

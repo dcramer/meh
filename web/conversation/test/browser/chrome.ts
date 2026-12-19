@@ -1,14 +1,18 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { IS_STUCK_MS } from "./rest.ts";
 import { temporary } from "./temporary.ts";
 
 type Point = { x: number; y: number };
 
+const isOnAMac = process.platform === "darwin";
+const INSTALLED = isOnAMac ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome";
 const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
-const NOTHING_IS_IN_THE_BACKGROUND = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+const DRAWS_WITH_THE_SCREEN_OFF = "--disable-backgrounding-occluded-windows";
 const SCROLLBARS_TAKE_ROOM = "--disable-features=OverlayScrollbar";
 const LEAVES_THE_KEYCHAIN_ALONE = "--use-mock-keychain";
+const LEAVES_GOOGLES_UPDATER_ALONE = "--disable-updater-scheduler";
 type Reply = { result: any } | { error: { message: string } };
 
 export class Tab {
@@ -177,6 +181,9 @@ export class Tab {
   }
 }
 
+const keepsTheMacAwakeWith = ({ pid }: ChildProcess) => void spawn("caffeinate", ["-i", "-s", "-w", `${pid}`], { stdio: "ignore" }).unref();
+const letGoOf = (whatOthersMayKeepOpen: Socket) => void whatOthersMayKeepOpen.unref();
+
 function unlessTheFrameIsGone(error: Error) {
   if (!/Session with given id not found|The tab closed/.test(error.message)) throw error;
 }
@@ -202,26 +209,29 @@ async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T
 export async function launch(): Promise<{ tab(): Promise<Tab>; closeTabs(): Promise<void>; close(): Promise<void> }> {
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
-    process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, ...NOTHING_IS_IN_THE_BACKGROUND, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    process.env.CHROME ?? INSTALLED,
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, DRAWS_WITH_THE_SCREEN_OFF, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, LEAVES_GOOGLES_UPDATER_ALONE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);
+  let late: ReturnType<typeof setTimeout> | undefined;
   const address = await new Promise<string>((resolve, reject) => {
     let said = "";
-    const late = setTimeout(() => reject(new Error(`Chrome didn't start: ${said}`)), IS_STUCK_MS);
+    const failed = () => reject(new Error(`Chrome didn't start: ${said}`));
+    late = setTimeout(failed, IS_STUCK_MS);
     chrome.stderr!.on("data", (data) => {
       said += data;
       const found = /DevTools listening on (ws:\S+)/.exec(said);
-      if (!found) return;
-      clearTimeout(late);
-      resolve(found[1]!);
+      if (found) resolve(found[1]!);
     });
     chrome.on("error", reject);
-  }).catch(async (error) => {
+    chrome.on("close", failed);
+  }).finally(() => clearTimeout(late)).catch(async (error) => {
     await profile.remove();
     throw error;
   });
+  letGoOf(chrome.stderr as Socket);
+  if (isOnAMac) keepsTheMacAwakeWith(chrome);
   const { host } = new URL(address);
   const open = new Set<Tab>();
   return {
