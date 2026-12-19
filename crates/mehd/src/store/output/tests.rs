@@ -20,6 +20,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod letting_go;
+
 const THREADS: &str = "threads.db";
 const LONG: usize = 5000;
 

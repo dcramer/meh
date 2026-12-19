@@ -344,13 +344,14 @@ impl Store {
         let Some(thread) = deleted.first().copied().filter(|_| self.is_settled) else {
             return Ok(false);
         };
-        if !exists(&self.db, thread)?
-            && self
-                .output
-                .forget_some(thread)
-                .map_err(StoreError::Output)?
-        {
-            return Ok(true);
+        if !exists(&self.db, thread)? {
+            let part = self.output.some_of(thread, None);
+            let part = part.map_err(StoreError::Output)?;
+            if !part.is_nothing() {
+                let forgotten = self.output.forget_some(thread, &part);
+                forgotten.map_err(StoreError::Output)?;
+                return Ok(true);
+            }
         }
         is_forgotten(&self.db, thread)?;
         Ok(true)

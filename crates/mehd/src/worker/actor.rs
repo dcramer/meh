@@ -446,7 +446,10 @@ impl Actor {
                 done,
             } => self.clean(cleanup, merged_at, on_unsaved, done).await,
             Command::DropFolder => self.drop_folder(),
-            Command::Forget => self.forget_folder().await?,
+            Command::Forget { now_ms } => self.forget_folder(now_ms).await?,
+            Command::LetGo(done) => {
+                let _ = done.send(self.let_go_of_some().await?);
+            }
             Command::Interrupt(_) | Command::ToolDone | Command::Ready => {}
             Command::Delete | Command::Quit | Command::Settle => {
                 unreachable!("handled by the loop")

@@ -14,6 +14,7 @@ use meh_proto::{
     id::ThreadId,
     thread::{Doing, Later, Summary},
 };
+use meh_thread::may_let_go;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     os::unix::fs::MetadataExt as _,
@@ -24,7 +25,6 @@ use std::{
 const EVERY: Duration = Duration::from_secs(60);
 const KEEP_FOLDER_MS: u64 = 5 * 60 * 1000;
 const KEEP_UNSAVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-const KEEP_SNAPSHOT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
 const MEASURE: Duration = Duration::from_secs(60 * 60);
@@ -75,10 +75,6 @@ fn on_unsaved(archived_at_ms: u64, now_ms: u64) -> OnUnsaved {
         KEEP_UNSAVED_MS.. => OnUnsaved::Save,
         _ => OnUnsaved::Keep,
     }
-}
-
-fn snapshot_can_go(archived_at_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(archived_at_ms) >= KEEP_SNAPSHOT_MS
 }
 
 fn kept_name(thread: ThreadId) -> String {
@@ -226,10 +222,10 @@ impl Desk {
         for (thread, (project, summary)) in self.worker().all()? {
             let local = self.worker().local(thread)?;
             if local.removed {
-                let since = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
+                let now_ms = now_ms();
                 if !local.forgotten
-                    && snapshot_can_go(since, now_ms())
-                    && let Err(error) = self.worker().forget_folder(thread).await
+                    && may_let_go(&summary, now_ms)
+                    && let Err(error) = self.worker().forget_folder(thread, now_ms).await
                 {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
                 }
@@ -497,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_goes_in_minutes_with_unsaved_work_in_a_week_and_its_snapshot_in_a_month() {
+    fn a_folder_goes_in_minutes_and_with_unsaved_work_in_a_week() {
         let (minute, archived) = (HOUR / 60, HOUR);
         assert!(!folder_can_go(archived, archived + 5 * minute - 1));
         assert!(folder_can_go(archived, archived + 5 * minute));
@@ -505,8 +501,6 @@ mod tests {
         let before = on_unsaved(archived, archived + week - 1);
         assert_eq!(before, OnUnsaved::Keep);
         assert_eq!(on_unsaved(archived, archived + week), OnUnsaved::Save);
-        assert!(!snapshot_can_go(archived, archived + 30 * 24 * HOUR - 1));
-        assert!(snapshot_can_go(archived, archived + 30 * 24 * HOUR));
     }
 
     #[test]

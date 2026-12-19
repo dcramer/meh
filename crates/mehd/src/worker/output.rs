@@ -1,6 +1,6 @@
 use super::Worker;
 use crate::{
-    log_error,
+    log_error, now_ms,
     store::{MadeSmall, StoreError},
 };
 use std::time::Duration;
@@ -80,6 +80,9 @@ impl Worker {
         {
             return Ok(Did::Some);
         }
+        if self.let_something_go().await? {
+            return Ok(Did::Some);
+        }
         if self.with_store(|store| store.give_room_back()).await? {
             return Ok(Did::Some);
         }
@@ -96,6 +99,23 @@ impl Worker {
             made?;
         }
         Ok(Did::Nothing)
+    }
+
+    async fn let_something_go(&self) -> Result<bool> {
+        let next = self.with_store(|store| store.next_to_let_go(now_ms()));
+        let Some(thread) = next.await? else {
+            return Ok(false);
+        };
+        let went = self.let_go_of_some(thread).await;
+        let went = log_error("couldn't let go of what a thread printed", went);
+        if went != Some(true) {
+            self.with_store(move |store| {
+                store.has_let_go(thread);
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(true)
     }
 
     async fn make_smaller(&self, small: MadeSmall) -> Result<()> {

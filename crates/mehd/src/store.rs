@@ -30,7 +30,7 @@ use meh_proto::{
 };
 use meh_thread::Hold;
 pub use output::moving::MadeSmall;
-use output::{Output, Printed, moving};
+use output::{Output, Printed, letting_go::LettingGo, moving};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -247,6 +247,7 @@ pub struct Store {
     output: Output,
     home: Option<Home>,
     is_settled: bool,
+    letting_go: LettingGo,
     spare: Option<Spare>,
     #[cfg(test)]
     breaks: Option<Breaks>,
@@ -272,6 +273,7 @@ impl Store {
             db,
             home: None,
             is_settled: false,
+            letting_go: LettingGo::default(),
             spare: path.map(Spare::beside),
             #[cfg(test)]
             breaks: None,

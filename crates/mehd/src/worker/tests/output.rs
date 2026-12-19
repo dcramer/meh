@@ -127,3 +127,43 @@ async fn a_picture_that_waits_for_an_agent_stays_with_the_conversation_until_its
         .unwrap();
     assert_eq!(left, 0, "it's heard, so it moves");
 }
+
+#[tokio::test]
+async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
+    let mut bench = Bench::new();
+    let (thread, _) = archived(&mut bench).await;
+    bench.worker.stop().await;
+    printed_before(&bench, thread, "a line", 500);
+    let db = Connection::open(bench.dir.join("threads.db")).unwrap();
+    let long_ago = "UPDATE threads SET summary = json_set(summary, '$.archived_at_ms', 1)";
+    db.execute(long_ago, []).unwrap();
+    bench.restart();
+    let worker = bench.worker.clone();
+    assert!(worker.settle_output().await.unwrap());
+    let tidies = || async { while worker.keep_some_output_apart().await.unwrap() == Did::Some {} };
+    let is_gone = |at: u64| {
+        let opened = worker.opened(thread, at).unwrap().unwrap();
+        let EventKind::Step(step) = opened.kind else {
+            panic!("{opened:?}");
+        };
+        step.brief.is_some_and(|brief| brief.is_gone)
+    };
+    let last = worker.summary(thread).unwrap().seq - 1;
+    tidies().await;
+    assert!(!is_gone(last), "it's off");
+
+    let lets_go = || worker.shared.store.with(|store| store.lets_go());
+    lets_go();
+    assert_eq!(worker.keep_some_output_apart().await.unwrap(), Did::Some);
+    assert!(is_gone(last - 499) && !is_gone(last), "a piece at a time");
+    worker.restore(thread).await.unwrap();
+    lets_go();
+    tidies().await;
+    assert!(!is_gone(last), "it's back, so the rest stays");
+
+    let archive = worker.archive(thread, Archived::ByHand);
+    archive.await.unwrap();
+    lets_go();
+    tidies().await;
+    assert!(!is_gone(last), "its month starts over");
+}

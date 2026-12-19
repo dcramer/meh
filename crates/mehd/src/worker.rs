@@ -238,7 +238,10 @@ enum Command {
         done: oneshot::Sender<Result<Cleanup>>,
     },
     DropFolder,
-    Forget,
+    Forget {
+        now_ms: u64,
+    },
+    LetGo(oneshot::Sender<bool>),
     Delete,
     Quit,
     Settle,
@@ -1077,8 +1080,14 @@ impl Worker {
         }))
     }
 
-    pub async fn forget_folder(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Forget).await
+    pub async fn forget_folder(&self, thread: ThreadId, now_ms: u64) -> Result<()> {
+        self.ask(thread, Command::Forget { now_ms }).await
+    }
+
+    pub(super) async fn let_go_of_some(&self, thread: ThreadId) -> Result<bool> {
+        let (done, went) = oneshot::channel();
+        self.ask(thread, Command::LetGo(done)).await?;
+        went.await.map_err(|_| WorkerError::Gone)
     }
 
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {

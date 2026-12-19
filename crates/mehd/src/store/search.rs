@@ -1,13 +1,17 @@
 use super::{Failure, Result, Store};
 use meh_link::search::{By, Hit, Search, Words};
 use meh_proto::{
+    brief::MOST_OF_A_COMMAND,
     content::Block,
     event::{Event, EventKind, Step, StepKind, StepStatus},
     gist,
     id::{MessageId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::HashMap,
+    ops::{Range, RangeInclusive},
+};
 
 const MOST_THREADS: usize = 20;
 const MOST_LINES: usize = 3;
@@ -157,6 +161,31 @@ pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     if let Some((id, by)) = note_words(db, thread, event)? {
         let mut says_who = db.prepare_cached("UPDATE said SET by = ?2 WHERE id = ?1")?;
         says_who.execute(params![id, written(by)?])?;
+    }
+    Ok(())
+}
+
+pub fn long_lines(
+    db: &Connection,
+    thread: ThreadId,
+    steps: RangeInclusive<u64>,
+) -> Result<Vec<(i64, u64)>> {
+    let mut query = db.prepare_cached(
+        "SELECT id, seq FROM said
+         WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3 AND octet_length(words) > ?4",
+    )?;
+    let (first, last) = (steps.start().cast_signed(), steps.end().cast_signed());
+    let its = params![thread.to_string(), first, last, MOST_OF_A_COMMAND as i64];
+    let lines = query.query_map(its, |row| {
+        Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+    })?;
+    Ok(lines.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn note_again(db: &Connection, line: i64, event: &Event) -> Result<()> {
+    if let Some(Change::Says(_, _, words)) = change(&event.kind) {
+        db.prepare_cached("UPDATE said SET words = ?2 WHERE id = ?1 AND words <> ?2")?
+            .execute(params![line, words])?;
     }
     Ok(())
 }

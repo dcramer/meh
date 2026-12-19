@@ -16,6 +16,7 @@ use meh_proto::{
     event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
     id::ThreadId,
 };
+use meh_thread::may_let_go;
 use std::{
     future::Future,
     path::Path,
@@ -52,8 +53,9 @@ pub(super) struct Cleaning {
 }
 
 impl Actor {
-    pub(super) async fn forget_folder(&mut self) -> Result<()> {
-        if self.local.removed && !self.local.forgotten && self.unpacking.is_none() {
+    pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
+        let is_saved = self.local.removed && !self.local.forgotten;
+        if is_saved && self.unpacking.is_none() && may_let_go(&self.summary, now_ms) {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
             let mut local = self.next_local();
@@ -64,6 +66,19 @@ impl Actor {
             })?;
         }
         Ok(())
+    }
+
+    pub(super) async fn let_go_of_some(&mut self) -> Result<bool> {
+        let is_coming_back = self.unpacking.is_some();
+        if is_coming_back {
+            return Ok(false);
+        }
+        let (shared, thread) = (self.shared.clone(), self.thread);
+        let work = move || {
+            let store = &shared.store;
+            store.with(|store| store.let_go_of_some(thread, now_ms()))
+        };
+        Ok(meh_telemetry::blocking(work).await??)
     }
 
     pub(super) async fn clean(

@@ -1,3 +1,4 @@
+pub mod letting_go;
 pub mod moving;
 mod packing;
 
@@ -185,25 +186,6 @@ impl Output {
 
     pub fn forget_after(&self, thread: ThreadId, last: u64) -> Result<()> {
         self.change(|tx| forget_from(tx, thread, last + 1))
-    }
-
-    pub fn forget_some(&self, thread: ThreadId) -> Result<bool> {
-        const PRINTED: usize = 200;
-        const FILES: usize = 10;
-        self.change(|tx| {
-            let thread = thread.to_string();
-            let printed = tx.execute(
-                "DELETE FROM printed WHERE rowid IN (
-                     SELECT rowid FROM printed WHERE thread = ?1 LIMIT ?2)",
-                params![thread, PRINTED as i64],
-            )?;
-            let files = tx.execute(
-                "DELETE FROM files WHERE rowid IN (
-                     SELECT rowid FROM files WHERE thread = ?1 LIMIT ?2)",
-                params![thread, FILES as i64],
-            )?;
-            Ok(printed == PRINTED || files == FILES)
-        })
     }
 
     pub fn give_room_back(&self) -> Result<bool> {

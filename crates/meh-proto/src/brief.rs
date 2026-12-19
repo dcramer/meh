@@ -5,7 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MOST_OF_A_COMMAND: usize = 1000;
+pub const MOST_OF_A_COMMAND: usize = 1000;
 const TESTS_END_WITHIN: usize = 20_000;
 const LONGEST_RESULT_LINE: usize = 200;
 
