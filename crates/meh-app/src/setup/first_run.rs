@@ -1,5 +1,5 @@
 use crate::{
-    engraving::Sky,
+    engraving::{NIGHT, Sky},
     face::Face,
     hub::Status,
     logos,
@@ -212,7 +212,11 @@ impl Shell {
     pub fn sky_in_the_corner(&self, window: &Window, cx: &App) -> Option<Sky> {
         let face = self.page_of_setup()?.face.as_ref()?;
         let is_there = self.is_welcoming() || window.viewport_size().width >= ROOM_FOR_A_FACE;
-        is_there.then(|| face.read(cx).sky())
+        let is_darkened = look(cx).dark && self.setup.as_ref().is_some_and(Setup::is_dialog);
+        is_there.then(|| match is_darkened {
+            true => NIGHT,
+            false => face.read(cx).sky(),
+        })
     }
 
     fn render_cut_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

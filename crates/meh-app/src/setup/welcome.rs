@@ -60,6 +60,7 @@ impl Shell {
                     .size(ring_radius * 2.)
                     .rounded_full()
                     .cursor_pointer()
+                    .occlude()
                     .ring(sky.ink)
                     .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
                         swapped.update(cx, |face, cx| face.swap(cx));

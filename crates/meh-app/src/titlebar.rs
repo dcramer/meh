@@ -20,6 +20,14 @@ pub fn room_for_buttons(window: &Window, usual: Pixels) -> Pixels {
     if is_ours(window) { ROOM } else { usual }
 }
 
+pub fn above_setup(window: &Window) -> Pixels {
+    if cfg!(target_os = "macos") || is_ours(window) {
+        px(GAP)
+    } else {
+        px(0.)
+    }
+}
+
 pub fn drag_strip(window: &Window) -> Option<Div> {
     is_ours(window).then(|| {
         div()

@@ -1156,7 +1156,7 @@ impl Shell {
             .items_center()
             .gap(px(12.))
             .h(px(titlebar::HEADER))
-            .mt(px(GAP))
+            .mt(titlebar::above_setup(window))
             .mr(px(GAP))
             .pl(zoom::room_for_lights(window, px(16.), cx))
             .pr(titlebar::room_for_buttons(window, px(8.)))
@@ -1252,7 +1252,7 @@ impl Shell {
                 })
                 .pr(right)
                 .children(hidden.then(|| self.render_sidebar_toggle(cx)))
-                .children(self.at.page().map(|_| {
+                .children(self.at.page().filter(|_| hidden).map(|_| {
                     ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
                         .occlude()
                         .text_color(look.quiet)

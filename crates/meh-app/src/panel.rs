@@ -123,6 +123,7 @@ pub struct Side {
     pub wide: bool,
     is_brief: bool,
     scroll: ScrollHandle,
+    strip: strip::Strip,
 }
 
 impl Side {

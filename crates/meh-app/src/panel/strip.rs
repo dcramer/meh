@@ -7,12 +7,29 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::tabs::{Key, Tab};
+use std::cell::Cell;
 
 const WIDEST: f32 = 136.;
 const ONLY_AN_ICON: f32 = 34.;
 const ROOM_FOR_WORDS: f32 = 88.;
 const BETWEEN: f32 = 2.;
 const AROUND: f32 = 124.;
+
+#[derive(Default)]
+pub struct Strip {
+    scroll: ScrollHandle,
+    last: Cell<(Option<usize>, f32)>,
+}
+
+impl Strip {
+    fn keep_in_sight(&self, tab: Option<usize>, panel: f32) {
+        if self.last.replace((tab, panel)) != (tab, panel)
+            && let Some(tab) = tab
+        {
+            self.scroll.scroll_to_item(tab);
+        }
+    }
+}
 
 fn width_of_each(panel: f32, tabs: usize) -> f32 {
     let tabs = tabs.max(1) as f32;
@@ -29,7 +46,13 @@ impl Shell {
             .occlude()
             .when(at_home, |home| home.bg(look.raise_3).aria_selected(true))
             .on_click(cx.listener(|shell, _, window, cx| shell.open_overview(window, cx)));
-        let tabs = self.side.tabs.open.iter();
+        let tabs = &self.side.tabs;
+        let at = tabs
+            .open
+            .iter()
+            .position(|it| Some(&it.key) == tabs.at.as_ref());
+        self.side.strip.keep_in_sight(at, panel);
+        let tabs = tabs.open.iter();
         let tabs: Vec<_> = tabs.map(|tab| self.render_tab(tab, width, cx)).collect();
         let (icon, name) = if self.side.wide {
             ("minimize-2", "Back to the side")
@@ -62,6 +85,7 @@ impl Shell {
                     .items_center()
                     .gap(px(BETWEEN))
                     .overflow_x_scroll()
+                    .track_scroll(&self.side.strip.scroll)
                     .children(tabs),
             )
             .child(div().flex_1())
