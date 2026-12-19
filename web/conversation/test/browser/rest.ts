@@ -68,17 +68,19 @@ function watch(longestSoon: number, isStuck: number) {
   });
 
   const frames = () => [...document.querySelectorAll("iframe")];
-  const stepsIn = (frame: HTMLIFrameElement) => new Promise<number>((answer) => {
-    const isGone = real.setInterval(() => {
-      if (frame.isConnected) return;
+  const stepsIn = (frame: HTMLIFrameElement) => new Promise<number>((resolve) => {
+    const ask = ++asked;
+    const answer = (its: number) => {
       real.clearInterval(isGone);
-      answer(0);
-    }, 50);
-    answers.set(++asked, (its) => {
-      real.clearInterval(isGone);
-      answer(its);
-    });
-    frame.contentWindow!.postMessage({ asksIfAtRest: asked }, "*");
+      frame.removeEventListener("load", isElsewhere);
+      answers.delete(ask);
+      resolve(its);
+    };
+    const isElsewhere = () => answer(0);
+    const isGone = real.setInterval(() => frame.isConnected || answer(0), 50);
+    frame.addEventListener("load", isElsewhere);
+    answers.set(ask, answer);
+    frame.contentWindow!.postMessage({ asksIfAtRest: ask }, "*");
   });
   const drawn = async () => {
     for (let n = 0; n < 2; n++) await new Promise(real.requestAnimationFrame);
