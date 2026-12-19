@@ -59,6 +59,14 @@ impl Default for Reads {
 }
 
 impl Reads {
+    fn is_within(&self, had: &Self) -> bool {
+        match (self, had) {
+            (_, Self::All(true)) | (Self::All(false), _) => true,
+            (Self::All(true), _) => false,
+            (Self::Under(places), had) => places.iter().all(|place| had.has(place)),
+        }
+    }
+
     pub fn is_any(&self) -> bool {
         match self {
             Self::All(all) => *all,
@@ -87,6 +95,11 @@ pub struct May {
 }
 
 impl May {
+    pub fn is_within(&self, had: &Self) -> bool {
+        let Self { read, changes, say } = self;
+        read.is_within(&had.read) && (!changes || had.changes) && (!say || had.say)
+    }
+
     pub fn looks(&self, look: &Look) -> bool {
         match look {
             Look::Changes | Look::Diff { .. } => self.changes,
@@ -196,6 +209,49 @@ impl Package {
         all.finalize().iter().fold(String::new(), |mut mark, byte| {
             let _ = write!(mark, "{byte:02x}");
             mark
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub manifest: Arc<str>,
+    #[serde(default)]
+    pub mark: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<Arc<str>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    files: BTreeMap<String, Arc<str>>,
+}
+
+impl Kept {
+    pub fn without_files(package: &Package) -> Self {
+        Self {
+            manifest: package.manifest.clone(),
+            mark: package.mark(),
+            release: package.release.clone(),
+            code: None,
+            files: BTreeMap::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_files_of(self, package: &Package) -> Self {
+        Self {
+            code: Some(package.code.clone()),
+            files: package.files.clone(),
+            ..self
+        }
+    }
+
+    pub fn package(&self) -> Option<Package> {
+        Some(Package {
+            manifest: self.manifest.clone(),
+            code: self.code.clone()?,
+            files: self.files.clone(),
+            release: self.release.clone(),
         })
     }
 }
@@ -337,6 +393,51 @@ mod tests {
         assert!(may_in(&manifest(json!({"say": true}))).unwrap().say);
         let newer = may_in(&manifest(json!({"say": true, "microphone": true})));
         assert!(newer.unwrap_err().contains("microphone"));
+    }
+
+    #[test]
+    fn what_wants_nothing_more_is_within_what_it_had() {
+        let may = |may: Value| serde_json::from_value::<May>(may).unwrap();
+        let all = may(json!({"read": true, "changes": true, "say": true}));
+        let some = may(json!({"read": ["coverage"]}));
+        let nothing = May::default();
+        for (new, had, is_within) in [
+            (&nothing, &some, true),
+            (&some, &all, true),
+            (&all, &all, true),
+            (&some, &some, true),
+            (&may(json!({"read": ["coverage/html"]})), &some, true),
+            (&may(json!({"read": ["coverage", "src"]})), &some, false),
+            (&may(json!({"read": true})), &some, false),
+            (&some, &nothing, false),
+            (&may(json!({"say": true})), &some, false),
+            (&may(json!({"changes": true})), &nothing, false),
+        ] {
+            assert_eq!(new.is_within(had), is_within, "{new:?} in {had:?}");
+        }
+    }
+
+    #[test]
+    fn a_kept_one_has_its_files_only_once_theyre_filled_in() {
+        let package = Package {
+            files: [("server.mjs".to_owned(), "1".into())].into(),
+            release: Some("0.1.0".into()),
+            ..Package::new("{}", "code")
+        };
+        let kept = Kept::without_files(&package);
+        let shown = json!({"manifest": "{}", "mark": package.mark(), "release": "0.1.0"});
+        assert_eq!(serde_json::to_value(&kept).unwrap(), shown);
+        assert_eq!(kept.package(), None);
+
+        let filled = serde_json::to_value(kept.with_files_of(&package)).unwrap();
+        let read_by_older: Package = serde_json::from_value(filled.clone()).unwrap();
+        assert_eq!(read_by_older, package);
+        let read: Kept = serde_json::from_value(filled).unwrap();
+        assert_eq!(read.package(), Some(package.clone()));
+        let from_older = serde_json::to_value(&package).unwrap();
+        let from_older: Kept = serde_json::from_value(from_older).unwrap();
+        assert_eq!(from_older.package(), Some(package));
+        assert!(from_older.mark.is_empty());
     }
 
     #[test]
