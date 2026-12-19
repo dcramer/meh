@@ -36,8 +36,9 @@
 ## Builds
 - `./dev test` runs Rust tests with [nextest](https://nexte.st), each in a process of its own. It stops
   one after 3 minutes and names it. `.config/nextest.toml` has the limits.
-- Tests never ask a real model. They run the real agent with a pretend one, whose plan a test writes with
-  `tests/all/mind.rs`, from what a real one was seen to do. The only exception is one smoke test for each agent in `real.rs`.
+- `tests/all/harness` checks that meh and the real Claude Code and Codex fit together. `./dev test` runs it when that code
+  or their version changes. They get a pretend model, whose plan a test writes with `harness/mind.rs`, from what a real one was
+  seen to do. Only one smoke test for each, in `harness/real.rs`, asks a real one. Don't add more.
 - What a run's tests leave in the temporary folder stays in `/tmp/meh-tests-<user>/` for an hour or more.
 - `./dev` runs `cargo` through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between
   worktrees and deletes old builds by itself. `target` is a link into its cache. The `cargo` you type has to

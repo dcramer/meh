@@ -23,7 +23,7 @@ function versionIn(folder) {
 
 function isInstalled(folder) {
   const record = join(folder, 'node_modules/.package-lock.json');
-  if (!existsSync(record)) return false;
+  if (!existsSync(record) || !existsSync(join(folder, 'package-lock.json'))) return false;
   const wanted = packagesIn(join(folder, 'package-lock.json'));
   const installed = packagesIn(record);
   const isSame = (name) => installed[name].version === wanted[name]?.version && installed[name].integrity === wanted[name]?.integrity;

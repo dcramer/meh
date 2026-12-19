@@ -42,11 +42,13 @@ here, not something that slips in.
 
 Before adding to a list: find the option in the maker's documentation, and check it against the terms below.
 
-These run the real programs against a pretend API, with no account, and read what they send. Run them after
-changing an adapter. They need `npm ci` in `agents/`, and take about a minute:
+The tests in `crates/mehd/tests/all/harness` check that meh and the real programs fit together. They run them with a pretend
+model and no account, and read what they send. On Linux, `./dev test` runs them when an adapter or a program's version
+changes. To run them yourself:
 
 ```bash
-cargo nextest run --locked -p mehd --test all --run-ignored only -E 'not test(/^real::/)'
+scripts/agents-for-tests.sh
+cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^harness::/) - test(/real::/)'
 ```
 
 `claude` and `codex` check the prompt, the tools and which account pays. `gone` checks that a thread goes on after
@@ -56,10 +58,10 @@ what Claude planned to carry on with by itself, and that an idle agent stops, co
 a dev server running.
 
 `real` has the same work done by a real model, with the same checks, once for each agent. That shows whether the pretend
-one still behaves like it. It uses your accounts, so run it now and then, such as when an agent's new version changes a lot:
+one still behaves like it, and prints what the real one did. It uses your accounts, so run it now and then, such as when an agent's new version changes a lot:
 
 ```bash
-cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^real::.*on_your_account/)'
+cargo nextest run --locked -p mehd --test all --run-ignored only --success-output final -E 'test(/^harness::real::/)'
 ```
 
 Claude Code is compared with itself, run without meh. Codex's prompt is compared with the one OpenAI publishes for that

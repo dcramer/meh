@@ -8,7 +8,7 @@ const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
-  /^scripts\/(?!checks|keep-log|room-for-tests|staged)/,
+  /^scripts\/(?!agents-for-tests|checks|keep-log|room-for-tests|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
@@ -29,6 +29,14 @@ const DECIDES_WHAT_A_MAC_LINKS =
   /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
+
+const TOUCHES_A_HARNESS = [
+  /^agents\//,
+  /^scripts\/agents-for-tests\.sh$/,
+  /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(resting|starting_over))(\.rs$|\/)/,
+  /^crates\/mehd\/tests\/all\/harness(\.rs$|\/)/,
+];
+export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 
 export const cratesHere = () => readdirSync(resolve(root, 'crates'));
 
@@ -133,11 +141,16 @@ async function linkForAMac() {
   else console.log('skipped linking mehd for a Mac, which needs ./dev setup');
 }
 
+const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
+
 async function check(changes) {
   const { crates, browser } = changedBy(changes, cratesHere());
   const mac = process.platform === 'linux' && linksForAMac(changes);
-  await together([...(crates.size ? [buildTests()] : []), ...(mac ? [linkForAMac()] : []), ...quickChecks()]);
-  const tests = crates.size ? [run('Rust tests', [...NEXTEST, '-E', andWhatUsesThem(crates)])] : [];
+  const harnesses = process.platform === 'linux' && touchesAHarness(changes);
+  await together([...(crates.size ? [buildTests()] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac()] : []), ...quickChecks()]);
+  const which = andWhatUsesThem(crates);
+  const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
+  const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
   if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/examples/browser/server.test.mjs']));
   if (browser && has(process.env.CHROME || 'google-chrome')) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
@@ -145,6 +158,7 @@ async function check(changes) {
   const left = [];
   if (!crates.size) left.push('Rust');
   if (!browser) left.push('conversation in a browser');
+  if (crates.size && !harnesses) left.push('Claude Code and Codex themselves');
   if (left.length) console.log(`not tested, since nothing in them changed: ${left.join(', ')}`);
 }
 

@@ -1,27 +1,19 @@
-mod bench;
-mod claude;
 mod cli;
-mod codex;
 mod connectors;
 mod gateway;
-mod gone;
-mod host;
-mod idle;
+mod harness;
 #[cfg(target_os = "linux")]
 mod known_folders;
-mod mind;
 mod moving;
-mod network;
 mod news;
 mod place;
-mod real;
+mod real_github;
 mod running;
 mod search_path;
 #[cfg(target_os = "linux")]
 mod service;
 mod signing_in;
 mod tools;
-mod work;
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{

@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     bench::{Bench, ends, ends_with, processes_of},
     network::without_the_internet,
 };
@@ -172,37 +172,37 @@ async fn says_what_it_goes_on_with() {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_says_what_it_goes_on_with_by_itself() {
     without_the_internet(says_what_it_goes_on_with());
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_goes_on_after_it_exits_while_idle() {
     without_the_internet(goes_on_after_its_idle_agent_exits(Harness::ClaudeCode));
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_goes_on_after_it_exits_while_idle() {
     without_the_internet(goes_on_after_its_idle_agent_exits(Harness::Codex));
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_stops_while_idle_and_comes_back() {
     without_the_internet(stops_while_idle_and_comes_back(Harness::ClaudeCode));
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_stops_while_idle_and_comes_back() {
     without_the_internet(stops_while_idle_and_comes_back(Harness::Codex));
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_keeps_what_was_said_since_it_was_cleared() {
     without_the_internet(keeps_what_was_said_since_it_was_cleared());
 }

@@ -125,7 +125,7 @@ Tests use pretend models. Only two ask a real one, once for each agent, so they 
 signed in. Two others read public pull requests with `gh`:
 
 ```
-cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^real::/)'
+cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/real/)'
 ```
 
 `docs/terms.md` has those that run the agents for free.

@@ -1,4 +1,4 @@
-use crate::mind::{Does, Mind};
+use super::mind::{Does, Mind};
 use axum::{
     Router,
     body::Bytes,

@@ -8,7 +8,7 @@ Have an agent see a screen, in the states people meet it in, before saying it's 
 
 - In: opening, using and photographing the Linux desktop app with pretend agents, which
   states to look at, and where the conversation page's own pictures come from.
-- Out: the Windows and Mac apps, real agents (`crates/mehd/tests/all/real.rs`), the
+- Out: the Windows and Mac apps, real agents (`crates/mehd/tests/all/harness/real.rs`), the
   conversation page's tests (`web/conversation/test/browser`), and design rules
   (`docs/motion.md`).
 

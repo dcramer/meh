@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     bench::{Bench, ends},
     network::without_the_internet,
 };
@@ -72,7 +72,7 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_goes_on_when_its_session_is_gone() {
     without_the_internet(async {
         for as_it_is in [false, true] {
@@ -82,7 +82,7 @@ fn claude_goes_on_when_its_session_is_gone() {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_goes_on_when_its_session_is_gone() {
     without_the_internet(goes_on_without_its_session(Harness::Codex, false));
 }

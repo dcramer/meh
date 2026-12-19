@@ -1,4 +1,4 @@
-use crate::host::{IN_A_BIG_CONNECTOR, Meh, SKILL};
+use super::host::{IN_A_BIG_CONNECTOR, Meh, SKILL};
 use axum::{
     Json, Router,
     extract::State,
@@ -100,13 +100,13 @@ fn call(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_uses_mehs_tools_and_runs_its_hook() {
     try_with(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_on_a_chatgpt_plan() {
     try_with(true).await;
 }

@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     bench::{Bench, ends},
     mind::{Does, Mind, Step},
     network::without_the_internet,
@@ -103,6 +103,11 @@ pub async fn does_its_work(bench: Bench) {
     let yours = calc(&bench.dir.join("repo"));
     assert!(yours.contains("a - b"), "your checkout changed: {yours}");
     let log = worker.after(thread, 0, 500).unwrap();
+    for event in &log {
+        if let EventKind::Step(step) = &event.kind {
+            println!("  {:?} {:?}: {}", step.status, step.kind, step.subject);
+        }
+    }
     let edit = log.iter().find_map(|event| match &event.kind {
         EventKind::Step(step) if step.kind == StepKind::Edit => step.files.first().cloned(),
         _ => None,
@@ -161,13 +166,13 @@ fn works_for_a_pretend_model(harness: Harness) {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::ClaudeCode);
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::Codex);
 }

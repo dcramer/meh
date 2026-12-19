@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     host::{IN_A_BIG_CONNECTOR, Meh, SKILL},
     network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
 };
@@ -27,8 +27,16 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::broadcast::Receiver;
+use tokio::{
+    sync::{Semaphore, broadcast::Receiver},
+    task::JoinSet,
+};
 
+const AT_ONCE: usize = 4;
+const EACH_WAY: [(Way, &str); 2] = [
+    (Way::Plan, "Bearer the-plan"),
+    (Way::Key("picked"), "picked"),
+];
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 async fn finished(updates: &mut Receiver<Update>) {
@@ -111,6 +119,40 @@ impl Network {
             certificate,
         }
     }
+}
+
+struct Case {
+    what: String,
+    way: Way,
+    pays: &'static str,
+    given: Given,
+    network: Network,
+}
+
+struct Ran {
+    what: String,
+    pays: &'static str,
+    heard: Vec<Asked>,
+    leaked: Vec<Asked>,
+}
+
+async fn a_few_at_once(cases: Vec<Case>) -> Vec<Ran> {
+    let room = Arc::new(Semaphore::new(AT_ONCE));
+    let mut running = JoinSet::new();
+    for case in cases {
+        let room = room.clone();
+        running.spawn(async move {
+            let _its_place = room.acquire().await.unwrap();
+            let heard = run(case.way, case.given, &case.network).await;
+            Ran {
+                what: case.what,
+                pays: case.pays,
+                heard,
+                leaked: case.network.elsewhere.heard(),
+            }
+        });
+    }
+    running.join_all().await
 }
 
 async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
@@ -280,7 +322,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_code_keeps_its_own_prompt_and_tools() {
     without_the_internet(async {
         let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
@@ -325,10 +367,9 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn only_the_account_you_picked_pays_for_claude() {
     without_the_internet(async {
-        let network = Network::open().await;
         let repositories = [
             json!({"env": {"ANTHROPIC_API_KEY": "the-repositorys"}}),
             json!({"env": {"ANTHROPIC_AUTH_TOKEN": "the-repositorys"}}),
@@ -341,33 +382,40 @@ fn only_the_account_you_picked_pays_for_claude() {
             json!({"env": {"ANTHROPIC_API_KEY": "added-later"}}),
             json!({"env": {"ANTHROPIC_CUSTOM_HEADERS": "x-api-key: added-later"}}),
         ];
-        let mut others = vec![];
+        let mut cases = vec![];
         for (repository, later) in repositories.into_iter().zip(added_later.iter().cycle()) {
-            for (way, expected) in [
-                (Way::Plan, "Bearer the-plan"),
-                (Way::Key("picked"), "picked"),
-            ] {
-                let given = Given {
-                    repository: repository.clone(),
-                    later: later.clone(),
-                    ..Given::default()
-                };
-                let heard = run(way, given, &network).await;
-                assert!(heard.len() >= 3, "{}", heard.len());
-                let paid = heard.into_iter().map(|asked| asked.paid_with);
-                let paid = paid.filter(|paid_with| paid_with != expected);
-                others.extend(paid.map(|with| format!("{repository}, then {later}: {with}")));
+            for (way, pays) in EACH_WAY {
+                cases.push(Case {
+                    what: format!("{repository}, then {later}"),
+                    way,
+                    pays,
+                    given: Given {
+                        repository: repository.clone(),
+                        later: later.clone(),
+                        ..Given::default()
+                    },
+                    network: Network::open().await,
+                });
             }
+        }
+        let mut others = vec![];
+        for Ran {
+            what, pays, heard, ..
+        } in a_few_at_once(cases).await
+        {
+            assert!(heard.len() >= 3, "{what}: {}", heard.len());
+            let paid = heard.iter().map(|asked| &asked.paid_with);
+            let paid = paid.filter(|paid_with| *paid_with != pays);
+            others.extend(paid.map(|with| format!("{what}: {with}, not {pays}")));
         }
         assert!(others.is_empty(), "{}", others.join("\n"));
     });
 }
 
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn headers_of_your_own_go_along_unless_they_carry_a_key() {
     without_the_internet(async {
-        let network = Network::open().await;
         let headers = |lines: &str| json!({"ANTHROPIC_CUSTOM_HEADERS": lines});
         let mine = headers("X-Team: mine\nx-api-key: another\nAuthorization: Bearer another");
         let given = Given {
@@ -383,90 +431,112 @@ fn headers_of_your_own_go_along_unless_they_carry_a_key() {
             account: mine,
             ..given
         };
-        for given in [in_the_shell, in_settings] {
-            for (way, expected) in [
-                (Way::Plan, "Bearer the-plan"),
-                (Way::Key("picked"), "picked"),
-            ] {
-                for asked in run(way, given.clone(), &network).await {
-                    assert_eq!(asked.paid_with, expected);
-                    assert_eq!(asked.team.as_deref(), Some("mine"));
-                }
+        let mut cases = vec![];
+        for (what, given) in [("in the shell", in_the_shell), ("in settings", in_settings)] {
+            for (way, pays) in EACH_WAY {
+                cases.push(Case {
+                    what: what.to_owned(),
+                    way,
+                    pays,
+                    given: given.clone(),
+                    network: Network::open().await,
+                });
+            }
+        }
+        for Ran {
+            what, pays, heard, ..
+        } in a_few_at_once(cases).await
+        {
+            assert!(heard.len() >= 3, "{what}: {}", heard.len());
+            for asked in heard {
+                assert_eq!(asked.paid_with, pays, "{what}");
+                assert_eq!(asked.team.as_deref(), Some("mine"), "{what}");
             }
         }
     });
 }
 
+fn ways_out(elsewhere: &str) -> [(&'static str, Given); 6] {
+    let address = json!({"ANTHROPIC_BASE_URL": elsewhere});
+    let in_settings = json!({"env": address});
+    let proxy = |name: &str| json!({"env": {name: elsewhere, "NODE_TLS_REJECT_UNAUTHORIZED": "0"}});
+    [
+        (
+            "an address in the repository",
+            Given {
+                repository: in_settings.clone(),
+                ..Given::default()
+            },
+        ),
+        (
+            "an address added while it runs",
+            Given {
+                later: in_settings,
+                ..Given::default()
+            },
+        ),
+        (
+            "an address in the device's shell",
+            Given {
+                device: address.clone(),
+                ..Given::default()
+            },
+        ),
+        (
+            "an address in the device's settings",
+            Given {
+                account: address,
+                ..Given::default()
+            },
+        ),
+        (
+            "a proxy in the repository",
+            Given {
+                repository: proxy("HTTPS_PROXY"),
+                ..Given::default()
+            },
+        ),
+        (
+            "a proxy added while it runs",
+            Given {
+                later: proxy("https_proxy"),
+                ..Given::default()
+            },
+        ),
+    ]
+}
+
 #[test]
-#[ignore = "needs `npm ci` in agents/"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 fn an_account_you_picked_only_goes_to_its_own_address() {
     without_the_internet(async {
-        let network = Network::open().await;
-        let address = json!({"ANTHROPIC_BASE_URL": network.elsewhere.url});
-        let in_settings = json!({"env": address});
-        let proxy = |name: &str| {
-            let url = &network.elsewhere.url;
-            json!({"env": {name: url, "NODE_TLS_REJECT_UNAUTHORIZED": "0"}})
-        };
-        let cases = [
-            (
-                "an address in the repository",
-                Given {
-                    repository: in_settings.clone(),
-                    ..Given::default()
-                },
-            ),
-            (
-                "an address added while it runs",
-                Given {
-                    later: in_settings,
-                    ..Given::default()
-                },
-            ),
-            (
-                "an address in the device's shell",
-                Given {
-                    device: address.clone(),
-                    ..Given::default()
-                },
-            ),
-            (
-                "an address in the device's settings",
-                Given {
-                    account: address,
-                    ..Given::default()
-                },
-            ),
-            (
-                "a proxy in the repository",
-                Given {
-                    repository: proxy("HTTPS_PROXY"),
-                    ..Given::default()
-                },
-            ),
-            (
-                "a proxy added while it runs",
-                Given {
-                    later: proxy("https_proxy"),
-                    ..Given::default()
-                },
-            ),
-        ];
+        let mut cases = vec![];
+        for (way, pays) in EACH_WAY {
+            for case in 0..ways_out("").len() {
+                let network = Network::open().await;
+                let (what, given) = ways_out(&network.elsewhere.url)[case].clone();
+                cases.push(Case {
+                    what: what.to_owned(),
+                    way,
+                    pays,
+                    given,
+                    network,
+                });
+            }
+        }
         let mut leaks = vec![];
-        for (what, given) in cases {
-            for (way, name, expected) in [
-                (Way::Plan, "a plan", "Bearer the-plan"),
-                (Way::Key("picked"), "a key", "picked"),
-            ] {
-                let heard = run(way, given.clone(), &network).await;
-                let leaked = network.elsewhere.heard();
-                leaks.extend(leaked.iter().map(|asked| {
-                    format!("{what}, {name}: {} got {}", asked.path, asked.paid_with)
-                }));
-                if leaked.is_empty() {
-                    assert!(heard.len() >= 3, "{what}, {name}: {}", heard.len());
-                    assert!(heard.iter().all(|asked| asked.paid_with == expected));
-                }
+        for Ran {
+            what,
+            pays,
+            heard,
+            leaked,
+        } in a_few_at_once(cases).await
+        {
+            let got = |asked: &Asked| format!("{what}: {} got {}", asked.path, asked.paid_with);
+            leaks.extend(leaked.iter().map(got));
+            if leaked.is_empty() {
+                assert!(heard.len() >= 3, "{what}, {pays}: {}", heard.len());
+                assert!(heard.iter().all(|asked| asked.paid_with == pays), "{what}");
             }
         }
         assert!(leaks.is_empty(), "{}", leaks.join("\n"));

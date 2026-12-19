@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, linksForAMac } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, linksForAMac, touchesAHarness } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -37,6 +37,14 @@ test('mehd is linked for a Mac when what that needs may have changed, or nobody 
   }
   assert.ok(linksForAMac(undefined));
   assert.ok(!linksForAMac(['crates/mehd/src/daemon.rs', 'scripts/look/look.mjs']));
+});
+
+test('Claude Code and Codex run when what meh does with them changes, or nobody says what did', () => {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/codex.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs']) {
+    assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
+  }
+  assert.ok(touchesAHarness(undefined));
+  assert.ok(!touchesAHarness(['crates/mehd/src/gateway.rs', 'crates/mehd/src/worker/actor.rs', 'crates/mehd/tests/all/moving.rs', 'web/conversation/src/turns.ts']));
 });
 
 test('the page is tested in a browser and in the app', () => {
