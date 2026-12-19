@@ -327,7 +327,7 @@ fn says_it_waits(kind: &EventKind) -> bool {
     )
 }
 
-fn limit_is_reached() -> EventKind {
+pub(super) fn limit_is_reached() -> EventKind {
     EventKind::Paused {
         window: "w".into(),
         until_ms: now_ms(),

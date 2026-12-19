@@ -32,8 +32,11 @@ A thread has one turn at a time, so two clients can't start two. What you write 
 
 A worker runs as many turns at once as it has cores, from 4 to 16. **Agent limit** on the device's page under
 **Settings > Devices** sets another number, up to 100. A higher one starts threads that wait right away. With a lower
-one, what's running gets to finish. Threads that wait say how many start before them. A thread that's waiting for you
-gives up its place.
+one, what's running gets to finish. Threads that wait say how many start before them.
+
+A thread whose turn ends goes on with what came meanwhile before the threads in line start, while its agent still
+has the conversation at hand. It gives up its place when nothing waits, when it's waiting for you, or when an update
+holds new turns.
 
 An agent that has had nothing to do for 10 minutes stops, so it doesn't take up memory. Your next message starts it
 again in the same session, and what it left running on its own, such as a dev server, carries on. It doesn't stop while

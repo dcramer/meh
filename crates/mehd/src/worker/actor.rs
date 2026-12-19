@@ -1,5 +1,6 @@
 pub(super) mod asking;
 pub(super) mod cut_off;
+mod deciding;
 pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
@@ -24,13 +25,14 @@ use crate::{
 };
 use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, finished};
-use inbox::{MOST_WAKES, lets_in, wrote};
+use inbox::{lets_in, wrote};
 use meh_proto::{
     content::Block,
     event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     id::{DeviceId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
+use meh_thread::MOST_WAKES;
 use process::{Next, Process};
 use std::{
     future::Future,
@@ -261,17 +263,13 @@ impl Actor {
         loop {
             while let Some(between) = self.looks.take() {
                 self.take_in();
-                self.hand_over(between).await;
+                self.do_whats_next(between).await;
             }
-            self.ask_if_in_doubt();
-            if self.looks.is_none() {
-                self.stop_if_full().await;
-            }
+            self.stop_if_full().await;
             if self.looks.is_none() {
                 break;
             }
         }
-        self.leave_what_nothing_waits_for().await;
         self.shared.steps_done.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -499,7 +497,7 @@ impl Actor {
             local.waits_for_you = local.waits_for_you.filter(holds);
         }
         let has_no_turns_left = !is_from_a_person && local.wakes >= MOST_WAKES;
-        if has_no_turns_left && self.would_start_without_a_person(&local) {
+        if has_no_turns_left && self.is_out_of_turns_with_a_threads_message(&local) {
             local.hold(WaitsForYou::OutOfTurns);
         }
         let is_busy = self.summary.as_stored().running
@@ -619,14 +617,6 @@ impl Actor {
         if is_stopped && self.waiting_items().iter().any(is_new) {
             local.waits_for_you = None;
         }
-    }
-
-    fn would_start_without_a_person(&self, local: &Local) -> bool {
-        let is_busy =
-            self.summary.as_stored().running || !self.handed.is_empty() || self.is_put_off();
-        let is_asked =
-            local.next_turn_is_free || self.waiting_items().iter().any(Item::is_from_a_person);
-        !is_busy && !is_asked
     }
 
     pub(super) fn has_ended(&self) -> bool {

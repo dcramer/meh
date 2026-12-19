@@ -92,11 +92,7 @@ impl Actor {
         self.look_soon(false);
     }
 
-    pub(super) fn ask_if_in_doubt(&mut self) {
-        let is_behind = self.unsaved.is_some() || self.out_of_room;
-        if self.asking.is_some() || self.is_quitting || is_behind || !self.is_in_doubt() {
-            return;
-        }
+    pub(super) fn ask_its_session(&mut self) {
         let mut handovers = self.handed.clone();
         handovers.extend(self.local.just_heard.clone());
         let mut asked = handovers.clone();
@@ -106,19 +102,7 @@ impl Actor {
             let nothing_to_ask = Err("it has no session".to_owned());
             return self.its_session_said(handovers, &nothing_to_ask);
         };
-        if !self.account_is_ready() {
-            return;
-        }
         let launcher = self.shared.launcher.clone();
-        let is_signed_out = !launcher.is_ready(self.summary.profile);
-        if is_signed_out {
-            let is_put_off = self.is_put_off() || self.summary.archived.is_some();
-            let is_held = self.local.waits_for_you.is_some();
-            if !is_put_off && !is_held {
-                self.start_unheard();
-            }
-            return;
-        }
         let store = &self.shared.store;
         let last_known = store.with(|store| store.last_heard(self.thread, &handovers));
         let asks = Asks {
@@ -191,7 +175,9 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
-        self.look_soon(false);
+        if !self.is_in_doubt() {
+            self.look_soon(false);
+        }
     }
 
     fn leaves_or_begins_again(
@@ -284,6 +270,9 @@ impl Actor {
             local: Some(local),
             ..Change::default()
         });
+        if !self.summary.as_stored().running {
+            self.look_soon(false);
+        }
     }
 
     pub(super) fn is_sure(&self, local: &mut Local) -> Change {

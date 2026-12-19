@@ -15,6 +15,7 @@ use meh_proto::{
     pr::PrDetail,
     thread::Summary,
 };
+use meh_thread::held_by;
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -228,8 +229,7 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
     let (would_start, goes_on): (bool, bool) = coming?;
     if would_start {
         let local = read_local(db, thread)?;
-        let is_held = !(goes_on && local.next_turn_is_free);
-        summary.waits_for_you = local.waits_for_you.filter(|_| is_held);
+        summary.waits_for_you = held_by(local.waits_for_you, goes_on, local.next_turn_is_free);
     }
     summary.store_due(would_start && summary.waits_for_you.is_none());
     Ok(())
@@ -701,30 +701,8 @@ impl Store {
 }
 
 impl Item {
-    pub fn is_awaited(&self, summary: &Summary) -> bool {
-        let Body::Over { finished, .. } = &self.body else {
-            return false;
-        };
-        summary
-            .waits
-            .iter()
-            .any(|wait| wait.is_for(finished.thread))
-    }
-
-    pub fn is_shown(&self) -> bool {
-        self.event.is_some() || !self.is_news_of_a_subthread()
-    }
-
-    pub fn is_news_of_a_subthread(&self) -> bool {
-        matches!(self.body, Body::Over { .. })
-    }
-
     pub fn is_message(&self) -> bool {
         matches!(self.body, Body::Message { .. })
-    }
-
-    pub fn is_the_past(&self) -> bool {
-        matches!(self.body, Body::Past { .. })
     }
 
     pub fn goes_on(&self) -> bool {

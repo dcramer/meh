@@ -115,11 +115,16 @@ pub fn next(thread: &Thread) -> Next {
     if thread.is_behind {
         return Next::Wait;
     }
+    let is_put_off = matches!(
+        thread.state,
+        State::Paused | State::SignedOut | State::Archived
+    );
     match thread.told {
-        Told::InDoubt { can_be_asked } => return settle_the_doubt(thread, can_be_asked),
-        Told::Asked => return Next::Wait,
-        Told::Unread if thread.waits_for_you.is_some() => return Next::Rest,
-        Told::Unread => return Next::Wait,
+        Told::InDoubt { can_be_asked } => {
+            return settle_the_doubt(thread, can_be_asked, is_put_off);
+        }
+        Told::Unread if is_put_off => return Next::Rest,
+        Told::Asked | Told::Unread => return Next::Wait,
         Told::Heard => {}
     }
     match thread.state {
@@ -148,11 +153,7 @@ pub fn now_held_by(before: Option<WaitsForYou>, why: WaitsForYou) -> WaitsForYou
         .unwrap_or(why)
 }
 
-fn settle_the_doubt(thread: &Thread, can_be_asked: bool) -> Next {
-    let is_put_off = matches!(
-        thread.state,
-        State::Paused | State::SignedOut | State::Archived
-    );
+fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {
     match thread.account {
         _ if !can_be_asked => Next::AskItsSession,
         Account::Ready => Next::AskItsSession,

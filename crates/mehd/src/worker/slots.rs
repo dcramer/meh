@@ -111,6 +111,11 @@ impl Slots {
         is_taken.then(|| Slot(self.clone()))
     }
 
+    pub fn lets_keep(&self) -> bool {
+        let room = self.0.borrow();
+        !room.is_closed && !room.puts_off && room.running <= room.most
+    }
+
     pub fn has_come_to(&self, thread: ThreadId) -> bool {
         let room = self.0.borrow();
         room.has_room()

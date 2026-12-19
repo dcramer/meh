@@ -1,10 +1,10 @@
 use super::{
     Actor,
-    inbox::{MOST_WAKES, now_waits_for_you, wrote},
+    inbox::{now_waits_for_you, wrote},
     writing::{didnt_get, failed, stopped},
 };
 use crate::{
-    adapter::{Capabilities, NotSent, new_uuid},
+    adapter::{NotSent, new_uuid},
     notes::note,
     store::{
         Change, Local, StoreError,
@@ -133,94 +133,33 @@ impl Actor {
         self.summary.pause().is_some() || self.summary.sign_in.is_some()
     }
 
-    pub(super) async fn hand_over(&mut self, between: bool) {
-        let is_behind = self.unsaved.is_some() || self.out_of_room;
-        if self.is_quitting || is_behind || self.is_put_off() || self.process.is_starting() {
-            return;
-        }
-        let is_running = self.summary.as_stored().running;
-        if self.agent_is_gone() {
-            if self.process.fresh().is_some() {
-                return self.died_before_it_was_told(None);
-            }
-            if is_running || self.agent_has_last_words() {
-                return;
-            }
-            self.leave_agent(Change::default());
-        }
-        if self.is_in_doubt() || self.unread().is_some() {
-            return;
-        }
-        let can = self.process.can().filter(|_| self.process.is_in_use());
-        let is_mid_turn = is_running && can.is_some();
-        let may_steer = |can: Capabilities| {
-            can.steer && (between || can.steers_at_once) && !self.local.is_stopping
-        };
-        if is_mid_turn && !can.is_some_and(may_steer) {
-            return;
-        }
-        let mut items = self.waiting_items();
-        items.retain(|item| {
-            item.is_shown() && !item.is_awaited(&self.summary) && !item.is_the_past()
-        });
-        if self.local.waits_for_you.is_some() {
-            let goes_on = items.iter().any(Item::goes_on) && self.local.next_turn_is_free;
-            if is_mid_turn || !goes_on {
-                return;
-            }
-            items.retain(|item| item.goes_on() || matches!(item.body, Body::Lost { .. }));
-        }
-        if !items.iter().any(|item| item.starts) {
-            if is_running && !is_mid_turn && self.setup.is_none() {
-                return self.record(stopped());
-            }
-            if !is_mid_turn || !items.iter().any(Item::is_news_of_a_subthread) {
-                return;
-            }
-        }
-        let is_asked = self.local.next_turn_is_free || items.iter().any(Item::is_from_a_person);
-        if !is_asked && !is_running && self.local.wakes >= MOST_WAKES {
-            return self.is_out_of_turns(&items);
-        }
-        if !is_running && !(self.account_is_ready() && self.has_slot()) {
-            return;
-        }
+    pub(super) async fn start(&mut self, items: Vec<Item>, counts: bool) {
         let was_packed = self.local.removed;
         if let Err(error) = self.unpack().await {
-            let mut local = self.next_local();
-            local.hold(WaitsForYou::Failed);
-            return self.happened(Change {
-                events: vec![failed(&error.to_string())],
-                local: Some(local),
-                ..Change::default()
-            });
+            return self.couldnt_start(&error.to_string());
         }
         if was_packed {
-            return self.look_soon(between);
+            return self.look_soon(false);
         }
         if self.unsaved.is_some() || self.begin_setup() {
             return;
         }
-        if !is_running && self.agent_is_outdated() {
+        if !self.summary.as_stored().running && self.agent_is_outdated() {
             self.close_agent().await;
             self.catch_up().await;
-            if self.summary.as_stored().running || self.unsaved.is_some() {
-                return;
+            if !self.summary.as_stored().running && self.unsaved.is_none() {
+                self.leave_agent(Change::default());
             }
-            self.leave_agent(Change::default());
+            return self.look_soon(false);
         }
-        let going = Going::new(items, is_mid_turn);
-        if is_mid_turn {
-            return self.steer(going).await;
-        }
+        let going = Going::new(items, false);
         if self.process.is_gone() {
             return self.start_agent(&going);
         }
-        let is_first = self.local.session.is_none() && going.are_messages;
-        self.start_turn(going, !is_asked && !is_first).await;
+        self.start_turn(going, counts).await;
     }
 
-    fn is_out_of_turns(&mut self, items: &[Item]) {
+    pub(super) fn hold(&mut self, why: WaitsForYou, items: &[Item]) {
         let mut senders = vec![];
         for item in items {
             if let Body::Message {
@@ -239,12 +178,15 @@ impl Actor {
         let news = news.chain([wrote.as_str()]).filter(|news| !news.is_empty());
         let news = news.collect::<Vec<_>>().join(" ");
         let mut local = self.next_local();
-        local.hold(WaitsForYou::OutOfTurns);
+        local.hold(why);
         self.happened(Change {
-            events: now_waits_for_you(WaitsForYou::OutOfTurns, &news).into(),
+            events: now_waits_for_you(why, &news).into(),
             local: Some(local),
             ..Change::default()
         });
+        if self.local.waits_for_you.is_some() {
+            self.look_soon(false);
+        }
     }
 
     fn hand(&mut self, mut change: Change, ids: Vec<String>, handover: &str) -> bool {
@@ -261,7 +203,8 @@ impl Actor {
         false
     }
 
-    async fn steer(&mut self, going: Going) {
+    pub(super) async fn steer(&mut self, items: Vec<Item>) {
+        let going = Going::new(items, true);
         let handover = new_uuid();
         if !self.hand(Change::default(), going.ids(), &handover) {
             return;
@@ -297,6 +240,7 @@ impl Actor {
     }
 
     async fn start_turn(&mut self, going: Going, is_counted: bool) {
+        self.starts_anyway = false;
         let content = self.content_of(&going, 0).unwrap_or_default();
         self.begin_trace(&content);
         let span = self.traced.span();
@@ -456,7 +400,7 @@ impl Actor {
 
     pub(super) fn died_before_it_was_told(&mut self, error: Option<String>) {
         self.process.leave();
-        if self.summary.as_stored().running || self.would_start() {
+        if !self.would_rest() {
             let error = error.unwrap_or_else(|| NotSent::Stopped.to_string());
             self.couldnt_start(&error);
         }
@@ -535,22 +479,15 @@ impl Actor {
         format!("{news}\n\n{NOBODY_ASKED}")
     }
 
-    fn has_slot(&mut self) -> bool {
-        if self.slot.is_some() {
-            return true;
-        }
-        if self.waiting.is_some() {
-            return false;
-        }
+    pub(super) fn line_up(&mut self) {
         let (slots, starts_anyway) = (&self.shared.slots, self.starts_anyway);
         self.slot = slots.take(starts_anyway);
         if self.slot.is_some() {
             self.starts_anyway = false;
-            return true;
+            return self.look_soon(false);
         }
         let place = slots.line_up(self.thread, starts_anyway);
         self.waiting = Some(Box::pin(place.comes()));
-        false
     }
 
     pub(super) fn begin_trace(&mut self, content: &[Block]) {

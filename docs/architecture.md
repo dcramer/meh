@@ -137,6 +137,15 @@ agents share stays in `mehd/src/adapter`.
 A default in a trait is what most agents do. When one can tell better, such as which of its models are older, it answers
 for itself in its own file.
 
+## What a thread does next
+
+| | Where | Does |
+| --- | --- | --- |
+| **`next`** | `meh-thread/src/next.rs` | Takes what's known about a thread and says one thing to do: rest, wait, ask its session, line up, start, steer or hold it. No database, clock or process, so each rule is a row in its test |
+| **`do_whats_next`** | `worker/actor/deciding.rs` | Gathers what's known, asks `next` and does what it says |
+
+A new reason to start, wait or stop goes in `next`, not where it's done.
+
 ## When you should hear of something
 
 The worker says what happened in a thread, and the gateway makes a notification of it.

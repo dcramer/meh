@@ -154,7 +154,7 @@ impl Actor {
             && (self.process.is_starting() || self.process.is_running() && !self.handed.is_empty());
         let would_start = self.waiting_items().iter().any(|item| item.starts);
         if !is_running && !is_on_its_way && !would_start {
-            if self.is_in_doubt() {
+            if self.unsaved.is_none() {
                 self.look_soon(false);
             }
             return;
@@ -211,12 +211,19 @@ impl Actor {
                 self.begin_trace(&[]);
                 if self.slot.is_none() {
                     self.slot = self.shared.slots.take(true);
+                    if self.slot.is_some() {
+                        self.waiting = None;
+                    }
                 }
             }
             EventKind::Asked { .. } => self.outlived = false,
             EventKind::TurnFinished { end, .. } => {
                 let went_well = *end == TurnEnd::Finished;
-                (self.slot, self.native) = (None, None);
+                self.native = None;
+                if !self.shared.slots.lets_keep() {
+                    self.slot = None;
+                }
+                self.look_soon(false);
                 self.outlived = self.summary.question.is_some();
                 if std::mem::take(&mut self.tries_again) && went_well {
                     self.sign_in_works(true);
@@ -270,7 +277,7 @@ impl Actor {
             .send(Update::WaitsForYou { thread, text });
     }
 
-    fn report(&self, error: &StoreError) {
+    pub(super) fn report(&self, error: &StoreError) {
         meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't write what happened in a thread");
     }
 }

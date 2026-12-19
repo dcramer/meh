@@ -247,7 +247,10 @@ fn what_an_agent_may_have_heard_is_settled_first() {
         ("there's no session to ask", Thread { told: InDoubt { can_be_asked: false }, ..signed_out }, AskItsSession),
         ("it's being asked", told(Asked, [yours()]), Wait),
         ("its agent is about to read it", told(Unread, [yours()]), Wait),
-        ("its agent won't, as it's stopped", Thread { waits_for_you: Some(YouStoppedIt), ..told(Unread, [yours()]) }, Rest),
+        ("its agent is about to go on, though it's held", Thread { waits_for_you: Some(YouStoppedIt), ..told(Unread, [yours()]) }, Wait),
+        ("it goes on, though it's held", Thread { state: LISTENING, waits_for_you: Some(YouStoppedIt), ..told(Unread, [note()]) }, Wait),
+        ("it's told to stop before it reads it", Thread { state: Stopping, waits_for_you: Some(YouStoppedIt), ..told(Unread, [note()]) }, Wait),
+        ("it reached a limit before it read it", Thread { state: Paused, ..told(Unread, [yours()]) }, Rest),
     ]);
 }
 

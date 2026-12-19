@@ -54,6 +54,7 @@ meh-client = { path = "crates/meh-client" }
 meh-desktop = { path = "crates/meh-desktop" }
 meh-telemetry = { path = "crates/meh-telemetry" }
 meh-testing = { path = "crates/meh-testing" }
+meh-thread = { path = "crates/meh-thread" }
 meh-version = { path = "crates/meh-version" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

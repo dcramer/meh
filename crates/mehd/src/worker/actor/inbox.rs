@@ -12,8 +12,7 @@ use meh_proto::{
     thread::WaitsForYou,
     words,
 };
-
-pub(in crate::worker) const MOST_WAKES: u32 = 8;
+use meh_thread::MOST_WAKES;
 
 pub(in crate::worker) fn waits_for_you(why: WaitsForYou) -> String {
     let what = match why {

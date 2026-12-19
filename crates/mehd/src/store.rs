@@ -23,6 +23,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary, WaitsForYou},
 };
+use meh_thread::now_held_by;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -176,10 +177,7 @@ pub struct Local {
 impl Local {
     pub fn hold(&mut self, why: WaitsForYou) {
         self.next_turn_is_free = false;
-        let is_firm = self.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
-        if !is_firm {
-            self.waits_for_you = Some(why);
-        }
+        self.waits_for_you = Some(now_held_by(self.waits_for_you, why));
     }
 
     pub fn leave_session(&mut self) {

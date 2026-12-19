@@ -51,6 +51,9 @@ impl Actor {
 
     pub(super) async fn stop_for_now(&mut self) {
         self.is_quitting = true;
+        if let Err(error) = self.write_unsaved() {
+            self.report(&error);
+        }
         self.catch_up().await;
         if self.was_working() {
             let mut local = self.next_local();
@@ -73,14 +76,6 @@ impl Actor {
             });
         }
         self.was_cut_off(CutOff::Agent, error);
-    }
-
-    pub(super) fn agent_is_gone(&self) -> bool {
-        self.process.has_exited()
-    }
-
-    pub(super) fn agent_has_last_words(&self) -> bool {
-        self.agent_is_gone() && self.process.has_said_more()
     }
 
     fn forget_agent(&mut self, local: &mut Local) {

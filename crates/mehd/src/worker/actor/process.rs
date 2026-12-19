@@ -1,8 +1,7 @@
-use super::{Actor, CLOSES_WITHIN, INTERRUPTS_WITHIN, writing::stopped};
+use super::{Actor, CLOSES_WITHIN, INTERRUPTS_WITHIN};
 use crate::{
     adapter::{Agent, Capabilities, Launch, Launcher, NotStarted, Output, Running},
     processes,
-    store::inbox::Item,
 };
 use meh_proto::{id::ThreadId, tally::Tally};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
@@ -237,35 +236,5 @@ impl Actor {
             }
         }
         self.look_soon(false);
-    }
-
-    pub(super) async fn leave_what_nothing_waits_for(&mut self) {
-        let (is_running, is_starting) =
-            (self.summary.as_stored().running, self.process.is_starting());
-        let is_used = (is_running && !is_starting) || !self.handed.is_empty();
-        let has_place = is_starting || self.slot.is_some();
-        if is_used || !has_place || self.unsaved.is_some() || self.would_start() {
-            return;
-        }
-        if is_starting {
-            self.halt().await;
-        }
-        if is_running {
-            self.record(stopped());
-        }
-        self.slot = None;
-        self.traced.leave();
-    }
-
-    pub(super) fn would_start(&self) -> bool {
-        let store = &self.shared.store;
-        let Ok(items) = store.with(|store| store.waiting(self.thread)) else {
-            return true;
-        };
-        let local = &self.local;
-        match local.waits_for_you {
-            Some(_) => local.next_turn_is_free && items.iter().any(Item::goes_on),
-            None => items.iter().any(|item| item.starts),
-        }
     }
 }
