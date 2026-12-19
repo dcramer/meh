@@ -1,6 +1,6 @@
-use super::{Elsewhere, Gateway, icons::Web, store::Store};
+use super::{Components, Elsewhere, Gateway, components::agents, icons::Web, store::Store};
 use meh_link::{
-    api::{Listed, Report, WorkerInfo},
+    api::{Index, Listed, Report, WorkerInfo},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
     shared::{Change, Op, Shared, Signed, State},
@@ -11,7 +11,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     thread::Summary,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, types::Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -63,6 +63,45 @@ impl Bench {
         database
     }
 
+    pub(super) fn refuse_write(&self, number: usize) -> Connection {
+        let database = Connection::open(self.database()).unwrap();
+        let mut refusing = format!(
+            "CREATE TABLE writes_left (n INTEGER); INSERT INTO writes_left VALUES ({number});"
+        );
+        for table in tables(&database) {
+            for write in ["INSERT", "UPDATE", "DELETE"] {
+                refusing += &format!(
+                    "CREATE TRIGGER refuse_{write}_{table} BEFORE {write} ON {table} BEGIN
+                         UPDATE writes_left SET n = n - 1;
+                         SELECT RAISE(ABORT, 'disk full') FROM writes_left WHERE n = 0;
+                     END;"
+                );
+            }
+        }
+        database.execute_batch(&refusing).unwrap();
+        database
+    }
+
+    pub(super) fn everything(&self) -> Everything {
+        let core = self.gateway.core();
+        let Components { agents } = &core.parts;
+        let database = Connection::open(self.database()).unwrap();
+        let rows = |table: String| {
+            let mut all = database.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = all.column_count();
+            let row = |row: &rusqlite::Row| -> rusqlite::Result<Vec<Value>> {
+                (0..columns).map(|at| row.get(at)).collect()
+            };
+            let all = all.query_map([], row).unwrap().map(Result::unwrap);
+            (table, all.collect())
+        };
+        Everything {
+            index: core.index.clone(),
+            agents: agents.clone(),
+            saved: tables(&database).into_iter().map(rows).collect(),
+        }
+    }
+
     pub(super) fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
         let store = Store::open(&self.database()).unwrap();
         let shared = Shared::load(self.gateway.id(), store.changes().unwrap()).unwrap();
@@ -81,6 +120,21 @@ impl Bench {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct Everything {
+    pub(super) index: Index,
+    agents: agents::State,
+    saved: BTreeMap<String, Vec<Vec<Value>>>,
+}
+
+fn tables(database: &Connection) -> Vec<String> {
+    let all = "SELECT name FROM sqlite_schema
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'writes_left'";
+    let mut all = database.prepare(all).unwrap();
+    let all = all.query_map([], |row| row.get(0)).unwrap();
+    all.map(Result::unwrap).collect()
+}
+
 fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
     let elsewhere = Elsewhere {
         icons,
@@ -91,6 +145,14 @@ fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
 
 pub(super) fn allow(database: &Connection) {
     database.execute_batch("DROP TRIGGER refuse").unwrap();
+}
+
+pub(super) fn allow_writes(database: &Connection) {
+    let undoing = "SELECT group_concat('DROP TRIGGER ' || name || ';', ' ') FROM sqlite_schema
+                   WHERE type = 'trigger' AND name LIKE 'refuse_%'";
+    let undoing: String = database.query_row(undoing, [], |row| row.get(0)).unwrap();
+    let undoing = undoing + "DROP TABLE writes_left";
+    database.execute_batch(&undoing).unwrap();
 }
 
 pub(super) fn project(id: ProjectId, name: &str) -> Op {

@@ -1,4 +1,9 @@
-use super::{Core, Gateway, GatewayError, Result, chats, store::Gone, suspending::suspended};
+use super::{
+    Core, Gateway, GatewayError, Keep, Result, chats,
+    store::{Gone, put_changes},
+    suspending::suspended,
+    together::removal,
+};
 use crate::now_ms;
 use meh_link::{
     api::{News, order},
@@ -133,7 +138,10 @@ impl Gateway {
             ..core.gone_in(next.state())
         };
         core.secrets.keep(next.state(), &core.new_secrets)?;
-        core.store.put_changes(&newer, &gone)?;
+        core.save(Keep::ForSure, |step| {
+            put_changes(step.tx(), &newer, &gone)?;
+            removal::forget(step, &gone.devices, &gone.profiles)
+        })?;
         let were_suspended = suspended(core.shared.state());
         let had_agents = core.agents_of(&gone.profiles);
         core.shared = next;

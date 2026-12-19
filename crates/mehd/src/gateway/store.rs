@@ -1,9 +1,18 @@
 mod measured;
 
-use super::{notifications::Row, usage};
+pub use super::base::{StoreError, db::id};
+use super::{
+    base::{
+        Keep, Tx,
+        db::{begin, json, parse},
+    },
+    components::agents,
+    notifications::Row,
+    usage,
+};
 use crate::{
     aside::aside,
-    migrate::{MigrateError, Step, migrate},
+    migrate::{Step, migrate},
 };
 use meh_link::{
     api::{AppInfo, Listed, WorkerInfo},
@@ -20,19 +29,9 @@ use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
-#[derive(Debug, thiserror::Error)]
-pub enum StoreError {
-    #[error(transparent)]
-    Migrate(#[from] MigrateError),
-    #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
-    #[error("stored data can't be read: {0}")]
-    Unreadable(String),
-}
-
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -87,6 +86,7 @@ const STEPS: [Step; 10] = [
     Step::Sql(usage::TABLES),
     Step::Sql(usage::EACH_TURN_ONCE),
     Step::Sql(measured::TABLES),
+    Step::Sql(agents::MODELS),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -142,17 +142,37 @@ pub(super) fn open(path: &Path, synchronous: &str) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn id<T: FromStr>(text: &str) -> Result<T> {
-    text.parse()
-        .map_err(|_| StoreError::Unreadable(format!("odd ID {text}")))
-}
-
-fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|e| StoreError::Unreadable(e.to_string()))
-}
-
-fn json(value: &impl Serialize) -> String {
-    serde_json::to_string(value).expect("these types always serialize")
+pub(super) fn put_changes(
+    db: &Connection,
+    changes: &[(String, &Signed)],
+    gone: &Gone,
+) -> Result<()> {
+    for (slot, signed) in changes {
+        db.execute(
+            "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
+            params![slot, signed.change, signed.signature.0],
+        )?;
+    }
+    for slot in &gone.slots {
+        db.execute("DELETE FROM changes WHERE slot = ?1", [slot])?;
+    }
+    for profile in &gone.profiles {
+        let id = profile.to_string();
+        db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
+    }
+    for device in &gone.devices {
+        let id = device.to_string();
+        db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
+        db.execute("DELETE FROM deletions WHERE worker = ?1", [&id])?;
+        db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
+        measured::forget(db, &id)?;
+    }
+    for thread in &gone.threads {
+        let id = thread.to_string();
+        db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
+        db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -208,36 +228,19 @@ impl Store {
             .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
     }
 
+    pub fn begin(&self, keep: Keep) -> Result<Tx<'_>> {
+        begin(match keep {
+            Keep::ForSure => &self.durable.0,
+            Keep::Soon => &self.fast.0,
+        })
+    }
+
     pub fn put_changes(&self, changes: &[(String, &Signed)], gone: &Gone) -> Result<()> {
-        self.durable.all_or_nothing(|db| {
-            for (slot, signed) in changes {
-                db.execute(
-                    "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
-                    params![slot, signed.change, signed.signature.0],
-                )?;
-            }
-            for slot in &gone.slots {
-                db.execute("DELETE FROM changes WHERE slot = ?1", [slot])?;
-            }
-            for profile in &gone.profiles {
-                let id = profile.to_string();
-                db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
-            }
-            for device in &gone.devices {
-                let id = device.to_string();
-                db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
-                db.execute("DELETE FROM deletions WHERE worker = ?1", [&id])?;
-                db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
-                measured::forget(db, &id)?;
-            }
-            for thread in &gone.threads {
-                let id = thread.to_string();
-                db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
-                db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
-            }
-            Ok(())
-        })?;
-        Ok(())
+        aside(|| {
+            let tx = self.begin(Keep::ForSure)?;
+            put_changes(&tx, changes, gone)?;
+            Ok(tx.commit()?)
+        })
     }
 
     pub fn threads(&self) -> Result<BTreeMap<ThreadId, Listed>> {
@@ -509,6 +512,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate::MigrateError;
     use meh_link::{
         keys::DeviceKey,
         notification::{Happened, Notification},
@@ -522,7 +526,7 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6", "004d88f1"
+                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -572,6 +576,23 @@ mod tests {
             ["own:one"]
         );
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_gateway_from_before_models_were_kept_goes_on_with_what_it_had() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..10]).unwrap();
+        old.execute("INSERT INTO audit VALUES (1, 5, 'x', 'paired')", [])
+            .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.audited(10).unwrap()[0].what, "paired");
+        let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
+        let row = params![device.to_string(), profile.to_string(), "1.0.0", 7, "[]"];
+        let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
+        store.durable.0.execute(add, row).unwrap();
     }
 
     #[test]

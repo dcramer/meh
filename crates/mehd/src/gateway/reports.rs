@@ -1,4 +1,4 @@
-use super::{Core, Gateway, Result, following::Wake};
+use super::{Core, Gateway, Result, following::Wake, together::reports};
 use crate::{log_error, now_ms};
 use meh_link::{
     api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
@@ -120,7 +120,10 @@ impl Gateway {
                 }
             }
             Report::Quota { profile, readings } => self.quota(core, profile, readings),
-            Report::Models { .. } => {}
+            Report::Models { models } => {
+                let saved = reports::models(core, worker, models, now_ms());
+                log_error("couldn't save which models a device has", saved);
+            }
             Report::Ask { ask, what } => {
                 let gateway = self.clone();
                 tokio::spawn(async move {

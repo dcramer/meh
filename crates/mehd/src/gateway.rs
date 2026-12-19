@@ -14,6 +14,7 @@ mod chatgpt_accounts;
 mod chats;
 mod clicks;
 mod commands;
+mod components;
 mod concerns;
 mod connectors;
 mod following;
@@ -37,11 +38,13 @@ mod receipts;
 mod reports;
 mod repositories;
 mod restarting;
+mod save;
 mod search;
 mod sign_in;
 mod skills;
 mod store;
 mod suspending;
+mod together;
 mod tokens;
 mod usage;
 
@@ -58,7 +61,7 @@ use crate::{
     worker::Worker,
 };
 use ages::Ages;
-use base::{Board, board::Heard};
+use base::{Board, Keep, board::Heard};
 use builds::Builds;
 use challenges::{Challenges, Used};
 use following::Watched;
@@ -81,6 +84,7 @@ use meh_proto::{
 use moving::{Expecting, Moving};
 use pairing::LetIn;
 use receipts::Receipts;
+use save::{Components, Step, View};
 pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -191,6 +195,7 @@ struct Core {
     shared: Shared,
     store: Store,
     index: Board,
+    parts: Components,
     offer: Option<LetIn>,
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
@@ -339,6 +344,7 @@ impl Gateway {
         let prs = cards.collect();
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
+        let parts = together::start::load(&store.begin(Keep::Soon)?)?;
         let index = Index {
             state: shared.state().clone(),
             newest: shared.newest(),
@@ -377,6 +383,7 @@ impl Gateway {
             shared,
             store,
             index: Board::new(index),
+            parts,
             offer: None,
             clicks: clicks::Clicks::default(),
             attempts: HashMap::new(),
@@ -462,6 +469,7 @@ impl Gateway {
             renewing: Default::default(),
         });
         let gateway = Self(inner);
+        together::start::show(&mut gateway.core().view());
         gateway.settle_skills(&mut gateway.core());
         gateway.make_room_for_chats(&mut gateway.core())?;
         gateway.show_sign_ins(&mut gateway.core());
