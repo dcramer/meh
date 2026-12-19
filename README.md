@@ -78,7 +78,8 @@ cd web/site && npm run dev
 ```
 
 The docs are in `web/site/src/content/docs/docs`, and their drawings in `web/site/src/drawings`. If
-a change makes a page wrong, change the page along with it. `npm test` there fails when a command
+a change makes a page wrong, change the page along with it. Building something from the roadmap takes it off
+`roadmap.mdx`, and `<Status>` off its page. `npm test` there fails when a command
 or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 
 ### Using your own build
@@ -128,7 +129,17 @@ signed in. Two others read public pull requests with `gh`:
 cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/real/)'
 ```
 
-`docs/terms.md` has those that run the agents for free.
+`docs/terms.md` has those that run the agents for free. Don't add more that ask a real model.
+
+### When a build or a test gets in the way
+
+- **`output file … is not writeable`** means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.
+- **A Rust test that takes over 3 minutes** is stopped and named. `.config/nextest.toml` has the limits.
+- **What tests leave behind** stays in `/tmp/meh-tests-<user>/` for an hour or more.
+- **A test of several devices that fails** prints each one's log, and the command for its trace.
+- **Nothing in a trace for what you need to know?** Add a span or a log line, and leave it in.
+- **A Rust type that the page or the iPhone app uses changed?** `./dev types` writes theirs.
+- **More than about 600 lines of tests** go in `foo/tests.rs`.
 
 ### mehd on another device
 

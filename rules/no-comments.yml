@@ -1,7 +1,8 @@
 id: no-comments-rust
 language: rust
 severity: error
-message: No code comments. Say it with names, types and tests, and put why in the commit.
+message: >-
+  No code comments. Say it with names, types and tests, and put why in the commit. Help text for clap goes in help = "…".
 rule:
   any: [{ kind: line_comment }, { kind: block_comment }]
 ---

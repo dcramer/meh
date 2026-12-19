@@ -33,6 +33,7 @@ pictures. Do it before saying a change to a screen is done.
 - `start` builds first, and replaces the one that's open. Run it again after each change.
 - `do` prints the path of each picture, and always takes one at the end:
   `target/look/now.png`. **Read the pictures.** That a step worked doesn't mean it looks right.
+- Look at a screen in the states people meet it in, such as empty, full, failed and offline, before you call it done.
 - Click by name, not by position: `click:Continue`. It waits until that's there, scrolls to
   it when it's further down, and each step waits until the screen is still. Give several
   steps to one `do`.

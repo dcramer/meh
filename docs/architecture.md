@@ -74,9 +74,17 @@ it's there while the device is off, it's the same in every client, and a thin cl
   missed is gone.
 - **What a client fetched is a copy.** It may keep one to open quickly, and never has what another client can't get.
 
+- **What the app should have after a restart or without its gateway goes on a `Shelf`** of `meh-client/src/cache.rs`, with a
+  name and a limit in bytes. Anything on it may be gone, so always be able to ask again. Never put a key or a secret there.
+
 [`clients-ask-the-gateway.yml`](../rules/clients-ask-the-gateway.yml) lists what a client may have passed on to a worker.
 Anything new is refused by the checks. It also names what's still to move to the gateway: take a name out with its move,
 and never add one.
+
+## What other services say
+
+Only the gateway asks another service, once for everyone. Write a `Source` and hold it in a `Kept`, as `gateway/github.rs`
+and `gateway/prs.rs` do. Workers ask with an `Ask`, and clients hear `News`.
 
 ## Where a rule goes
 
