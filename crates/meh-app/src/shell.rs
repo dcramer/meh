@@ -44,7 +44,7 @@ use meh_client::{
     tells::Theme,
 };
 use meh_desktop::prefs::{self, Look};
-use meh_link::api::{Index, ThreadCommand, UsageReport};
+use meh_link::api::{Index, ThreadCommand};
 use meh_proto::{
     content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -148,7 +148,6 @@ pub struct Shell {
     under: Rc<Cell<Pixels>>,
     pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
-    pub past: Vec<UsageReport>,
     wanted: Option<At>,
     pub shows_trouble: bool,
     left_unread: Option<ThreadId>,
@@ -392,7 +391,6 @@ impl Shell {
             under: Rc::default(),
             can_join: false,
             chips: Rc::default(),
-            past: vec![],
             wanted: at.or(last),
             shows_trouble: false,
             left_unread: None,

@@ -1,5 +1,5 @@
 use meh_link::shared::Profile;
-pub use meh_proto::words::{all, clock, local, when};
+pub use meh_proto::words::{all, clock, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
     profile::{Account, Harness, Model},
@@ -68,14 +68,6 @@ pub fn bytes(n: u64) -> String {
         format!("{size:.1} {unit}")
     } else {
         format!("{size:.0} {unit}")
-    }
-}
-
-pub fn tokens(n: u64) -> String {
-    match n {
-        0..1_000 => n.to_string(),
-        1_000..999_500 => format!("{}k", (n + 500) / 1_000),
-        _ => format!("{:.2}M", n as f64 / 1e6),
     }
 }
 
@@ -332,10 +324,6 @@ mod tests {
         assert_eq!(
             [bytes(812), bytes(3_200_000_000), bytes(45_600_000)],
             ["812 bytes", "3.2 GB", "46 MB"]
-        );
-        assert_eq!(
-            [tokens(999), tokens(412_300), tokens(1_390_000)],
-            ["999", "412k", "1.39M"]
         );
         assert_eq!(dollars(4_120_000), "$4.12");
         assert_eq!(ago(NOW - 90_000, NOW), "1 minute ago");

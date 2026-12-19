@@ -474,8 +474,9 @@ impl Store {
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
         let mut query = self.db.prepare_cached(
-            "SELECT body FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' = 'turn_finished' ORDER BY seq",
+            "SELECT events.body FROM turns
+             JOIN events ON events.thread = turns.thread AND events.seq = turns.last
+             WHERE turns.thread = ?1 ORDER BY turns.first",
         )?;
         let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
         let mut turns = vec![];

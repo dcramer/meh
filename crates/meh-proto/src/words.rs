@@ -35,6 +35,15 @@ pub fn all(names: &[String]) -> String {
     }
 }
 
+pub fn tokens(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..999_500 => format!("{}k", (n + 500) / 1_000),
+        999_500..999_995_000 => format!("{:.2}M", n as f64 / 1e6),
+        _ => format!("{:.2}B", n as f64 / 1e9),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,6 +70,24 @@ mod tests {
         assert!(when(now + DAY, now).starts_with("tomorrow at "));
         for at in [now - 7 * DAY, now + 7 * DAY] {
             assert_eq!(when(at, now), local(at).strftime("%-d %B").to_string());
+        }
+    }
+
+    #[test]
+    fn tokens_are_short() {
+        let said = [
+            (999, "999"),
+            (1_000, "1k"),
+            (412_499, "412k"),
+            (999_499, "999k"),
+            (999_500, "1.00M"),
+            (1_390_000, "1.39M"),
+            (999_994_999, "999.99M"),
+            (999_995_000, "1.00B"),
+            (4_241_370_000, "4.24B"),
+        ];
+        for (n, expected) in said {
+            assert_eq!(tokens(n), expected);
         }
     }
 

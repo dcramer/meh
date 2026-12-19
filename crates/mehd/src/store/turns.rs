@@ -220,6 +220,30 @@ mod tests {
     }
 
     #[test]
+    fn what_each_turn_used_is_found_without_reading_the_rest() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let used = |output| Usage {
+            output,
+            ..Usage::default()
+        };
+        for (at_ms, output) in [(10, 5), (20, 7)] {
+            let [started, step, says, _] = turn("one");
+            let end = EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: used(output),
+            };
+            for kind in [started, step, says, end] {
+                store.append(thread, at_ms, kind).unwrap();
+            }
+        }
+        store.append(thread, 30, EventKind::TurnStarted).unwrap();
+        let unread = "UPDATE events SET body = 'unread' WHERE seq NOT IN (SELECT last FROM turns)";
+        store.db.execute(unread, []).unwrap();
+        assert_eq!(store.turns(thread).unwrap(), [(10, used(5)), (20, used(7))]);
+    }
+
+    #[test]
     fn a_finished_turn_is_an_outline_until_its_asked_for() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);

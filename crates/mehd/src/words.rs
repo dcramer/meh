@@ -1,7 +1,7 @@
 use crate::problem::{Exit, Problem};
 use meh_link::shared::Where;
 use meh_proto::words::local;
-pub use meh_proto::words::{all, when};
+pub use meh_proto::words::{all, tokens, when};
 
 pub fn say(error: impl std::fmt::Display) -> String {
     error.to_string()

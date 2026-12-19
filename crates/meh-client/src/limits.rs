@@ -65,7 +65,7 @@ pub struct Limits {
     pub about: String,
 }
 
-pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> Limits {
+pub fn limits(index: &Index, id: ProfileId, past: &[&UsageReport], now: u64) -> Limits {
     let Some(profile) = index.state.profiles.get(&id) else {
         return Limits::default();
     };
@@ -211,7 +211,7 @@ pub fn meters(readings: &[Reading], now: u64) -> Vec<(String, f64, bool)> {
     general
 }
 
-pub fn spent(past: &[UsageReport], id: ProfileId, now: u64) -> Option<String> {
+pub fn spent(past: &[&UsageReport], id: ProfileId, now: u64) -> Option<String> {
     let month = words::local(now).strftime("%Y-%m").to_string();
     let micros: u64 = past
         .iter()

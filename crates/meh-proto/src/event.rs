@@ -94,6 +94,10 @@ pub struct Usage {
 }
 
 impl Usage {
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+
     pub fn add(&mut self, more: &Self) {
         self.input += more.input;
         self.output += more.output;

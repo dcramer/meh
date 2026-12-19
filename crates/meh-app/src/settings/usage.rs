@@ -13,7 +13,6 @@ use meh_client::{
     usage::{self, Day, Used},
     words,
 };
-use meh_link::api::for_worker;
 use meh_proto::id::ProfileId;
 
 pub const DAYS: u64 = 14;
@@ -23,46 +22,20 @@ const WIDEST: f32 = 748.;
 const SIDES: f32 = 24.;
 
 impl Shell {
-    pub fn ask_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let since_ms =
-            words::start_of_day(meh_client::now_ms()).saturating_sub((DAYS - 1) * words::DAY_MS);
-        let workers = self.hub.read(cx).index.workers.iter();
-        let online: Vec<_> = workers
-            .filter(|(_, info)| info.online)
-            .map(|(id, _)| *id)
-            .collect();
-        self.fields
-            .usage
-            .retain(|worker, _| online.contains(worker));
-        self.fields.usage_waiting = online.len();
-        for worker in online {
-            let asked = link.ask_worker(worker, for_worker::Usage { since_ms });
-            self.ask_either(asked, window, cx, move |shell, report, _, cx| {
-                shell.fields.usage_waiting = shell.fields.usage_waiting.saturating_sub(1);
-                shell.fields.usage_known |= shell.fields.usage_waiting == 0;
-                if let Ok(report) = report {
-                    shell.fields.usage.insert(worker, report);
-                }
-                cx.notify();
-            });
-        }
-    }
-
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
-        let is_known = self.fields.usage_known && !self.fields.usage.is_empty();
-        is_known.then(|| {
-            let turns = self.fields.usage.values().flat_map(|report| &report.turns);
-            let index = &self.hub.read(cx).index;
-            usage::used(index, turns, id, DAYS, meh_client::now_ms())
-        })
+        let hub = self.hub.read(cx);
+        let known = hub.usage.known(&hub.index);
+        let turns = known.iter().flat_map(|report| &report.turns);
+        let used = usage::used(&hub.index, turns, id, DAYS, meh_client::now_ms());
+        let may_be_more = used.tokens == 0 && hub.usage.waits_for_a_first_answer();
+        (!known.is_empty() && !may_be_more).then_some(used)
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
         let title = format!("Last {DAYS} days");
         let Some(used) = self.used(id, cx) else {
             let row = panel(cx).min_h(px(52.)).id("used");
-            let row = if self.fields.usage_waiting > 0 {
+            let row = if self.hub.read(cx).usage.waits_for_a_first_answer() {
                 row.child(busy("Asking your devices", cx))
             } else {
                 let words = "Your devices keep these numbers, and none of them are online.";
@@ -84,9 +57,11 @@ impl Shell {
             None => tokens,
         };
         let hub = self.hub.read(cx);
-        let uncounted = hub.index.workers.iter().filter(|(worker, info)| {
-            info.profiles.contains(&id) && !self.fields.usage.contains_key(worker)
-        });
+        let uncounted = hub
+            .index
+            .workers
+            .iter()
+            .filter(|(worker, info)| info.profiles.contains(&id) && !hub.usage.has(**worker));
         let uncounted: Vec<_> = uncounted.map(|(it, _)| hub.device_name(*it)).collect();
         if !uncounted.is_empty() {
             all = format!("{all}, without {}", words::all(&uncounted));

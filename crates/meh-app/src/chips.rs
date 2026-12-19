@@ -1,4 +1,5 @@
 use crate::{
+    hub::Hub,
     logos,
     look::{Look, look},
     names::Named as _,
@@ -13,7 +14,6 @@ use meh_client::{
     limits,
     words::{self, Room},
 };
-use meh_link::api::for_worker;
 use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
@@ -349,7 +349,7 @@ impl Shell {
 
     pub fn open_picker(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(kind, Kind::Profiles) {
-            self.ask_past(window, cx);
+            self.hub.update(cx, Hub::ask_usage);
         }
         if matches!(kind, Kind::Models) {
             self.ask_for_new_models(window, cx);
@@ -398,29 +398,11 @@ impl Shell {
             .collect()
     }
 
-    fn ask_past(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        const LONGEST: u64 = 31;
-        let Some(link) = self.link(cx) else { return };
-        let since_ms = meh_client::now_ms().saturating_sub(LONGEST * words::DAY_MS);
-        let workers = self.hub.read(cx).index.workers.iter();
-        let online: Vec<_> = workers
-            .filter(|(_, info)| info.online)
-            .map(|(id, _)| *id)
-            .collect();
-        self.past.clear();
-        for worker in online {
-            let asked = link.ask_worker(worker, for_worker::Usage { since_ms });
-            self.ask_either(asked, window, cx, |shell, report, _, cx| {
-                shell.past.extend(report.ok());
-                cx.notify();
-            });
-        }
-    }
-
     pub fn render_limits(&self, alone: bool, cx: &App) -> Option<AnyElement> {
         let look = look(cx);
         let id: ProfileId = self.profile(cx)?;
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
         let profile = index.state.profiles.get(&id)?;
         if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start.on)
             && !compose::is_signed_in_at(index, project, id, on)
@@ -428,8 +410,9 @@ impl Shell {
             return None;
         }
         let now = meh_client::now_ms();
-        let limits = limits::limits(index, id, &self.past, now);
-        let spent = limits::spent(&self.past, id, now);
+        let past = hub.usage.known(index);
+        let limits = limits::limits(index, id, &past, now);
+        let spent = limits::spent(&past, id, now);
         let rows = limits.windows.into_iter().map(|window| {
             div()
                 .flex()

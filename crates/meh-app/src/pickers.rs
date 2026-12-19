@@ -125,6 +125,7 @@ impl Shell {
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
         let now_on = self.composer.start.profile;
+        let past = hub.usage.known(&hub.index);
         let mut lines = vec![];
         for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);
@@ -160,7 +161,7 @@ impl Shell {
                 } else {
                     limits::meters(readings, now)
                 };
-                let right = match (&candidate.room, limits::spent(&self.past, id, now)) {
+                let right = match (&candidate.room, limits::spent(&past, id, now)) {
                     _ if on || !meters.is_empty() => String::new(),
                     (Room::PerUse, Some(spent)) => spent,
                     (room, _) => room.say(now),

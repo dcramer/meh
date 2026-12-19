@@ -17,6 +17,7 @@ use meh_client::{
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
+    usage::{self, Reports},
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -82,6 +83,7 @@ pub struct Hub {
     kept_index: Shelf,
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
+    pub usage: Reports,
     pub(crate) icons: Icons,
     crowd: Option<Crowd>,
     pub status: Status,
@@ -163,6 +165,7 @@ impl Hub {
             board,
             hearing: None,
             copies: Copies::on_disk(COPIES, &cache),
+            usage: Reports::on_disk(&cache),
             icons: Icons::default(),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
@@ -513,8 +516,26 @@ impl Hub {
     fn forget_copies(&mut self) {
         self.keeping_index = None;
         self.copies.forget();
+        self.usage.forget();
         self.forget_icons();
         self.cache.clear();
+    }
+
+    pub fn ask_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        for device in self.usage.ask(&self.board.index) {
+            let asked = usage::ask(&link, device);
+            cx.spawn(async move |hub, cx| {
+                let report = asked.await.ok();
+                let _ = hub.update(cx, |hub, cx| {
+                    hub.usage.answered(&hub.board.index, device, report);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn show_kept_index(&mut self) {
