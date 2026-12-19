@@ -1,7 +1,9 @@
+mod tried;
+
 use crate::{
     desk::extensions::has_a_fine_name,
     log_error,
-    mcp::{Cause, Era, Listed, Refusal},
+    mcp::{Era, Listed, Refusal},
     now_ms,
     proxy::plain_name,
     worker::Worker,
@@ -21,6 +23,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
+use tried::AllTried;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const DAYS_COUNTED: u64 = 7;
@@ -189,8 +192,6 @@ struct Kept {
     learned: BTreeMap<String, Learned>,
     spoke: BTreeMap<String, Spoke>,
     calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
-    #[serde(skip)]
-    problems: BTreeMap<ConnectorId, Refusal>,
 }
 
 impl Kept {
@@ -209,12 +210,14 @@ fn is_this_week(day: u64) -> bool {
 pub struct Connectors {
     worker: Worker,
     kept: Mutex<Kept>,
+    tried: AllTried,
 }
 
 impl Connectors {
     pub fn new(worker: Worker) -> Self {
         let kept = log_error("couldn't read what connectors can do", worker.setting(KEPT));
         Self {
+            tried: AllTried::new(worker.clone()),
             worker,
             kept: Mutex::new(kept.unwrap_or_default()),
         }
@@ -242,10 +245,8 @@ impl Connectors {
     }
 
     pub fn learn(&self, serving: &Serving, hello: &Value, listed: Listed) -> Learned {
+        self.worked(serving);
         let mut kept = self.kept.lock().unwrap();
-        if let Source::Connector(id) = serving.source {
-            kept.problems.remove(&id);
-        }
         let learned = Learned {
             hello: hello.clone(),
             tools: listed.tools,
@@ -257,11 +258,12 @@ impl Connectors {
         learned
     }
 
-    pub fn failed(&self, source: &Source, why: &Refusal) {
-        if let Source::Connector(id) = source {
-            let mut kept = self.kept.lock().unwrap();
-            kept.problems.insert(*id, why.clone());
-        }
+    pub fn worked(&self, serving: &Serving) -> bool {
+        self.tried.worked(serving)
+    }
+
+    pub fn failed(&self, serving: &Serving, why: &Refusal) -> bool {
+        self.tried.failed(serving, why)
     }
 
     pub fn count(&self, source: &Source) {
@@ -286,10 +288,10 @@ impl Connectors {
         kept.learned.retain(|key, _| keys.contains(key));
         kept.spoke.retain(|key, _| keys.contains(key));
         kept.calls.retain(|id, _| is_there(id));
-        kept.problems.retain(|id, _| is_there(id));
         if sizes(&kept) != before {
             self.save(&kept);
         }
+        self.tried.keep_only(&keys);
     }
 
     pub fn used(&self, there: &[Serving]) -> BTreeMap<ConnectorId, ConnectorUse> {
@@ -299,17 +301,14 @@ impl Connectors {
                 return None;
             };
             let learned = kept.learned.get(&serving.key());
-            let problem = kept.problems.get(&id);
-            let is_because = |cause| problem.is_some_and(|its| its.cause == cause);
-            let used = ConnectorUse {
+            let mut used = ConnectorUse {
                 tools: learned.map(Learned::names).unwrap_or_default(),
                 tokens: learned.map(Learned::tokens).unwrap_or_default(),
                 looked_ms: learned.map(|it| it.looked_ms).unwrap_or_default(),
                 calls_this_week: kept.calls_this_week(id),
-                problem: problem.map(|its| its.message.clone()),
-                was_refused: is_because(Cause::NotLetIn),
-                lacks_its_program: is_because(Cause::NoProgram),
+                ..ConnectorUse::default()
             };
+            self.tried.tell(serving, &mut used);
             (used != ConnectorUse::default()).then_some((id, used))
         };
         there.iter().filter_map(one).collect()
@@ -328,6 +327,7 @@ mod tests {
     use super::*;
     use crate::{
         adapter::{Command, Inspected, Launch, Launcher, NotStarted, Reply, Running, SignIn},
+        mcp::Cause,
         store::Store,
     };
     use meh_proto::{id::ProfileId, profile::Harness};
@@ -403,6 +403,48 @@ mod tests {
         assert_eq!(connectors.era(&serving), Some(Era::Stateless));
         connectors.keep_only(&[]);
         assert!(connectors.kept.lock().unwrap().spoke.is_empty());
+    }
+
+    #[tokio::test]
+    async fn how_a_connector_did_is_still_known_after_a_restart() {
+        let (worker, serving) = (worker(), a_command());
+        let (all, Source::Connector(id)) = ([serving.clone()], serving.source.clone()) else {
+            unreachable!()
+        };
+        let again = || Connectors::new(worker.clone()).used(&all)[&id].clone();
+        let connectors = Connectors::new(worker.clone());
+        assert!(connectors.worked(&serving));
+        assert!(!connectors.worked(&serving), "that's no news");
+        let worked = again();
+        assert!(worked.worked_ms.is_some() && worked.failed_ms.is_none());
+
+        let why = Refusal {
+            cause: Cause::NoProgram,
+            printed: "a\nb".into(),
+            ..Refusal::from(format!("no\u{200b}pe {}", "é".repeat(5_000)))
+        };
+        assert!(connectors.failed(&serving, &why));
+        let failed = again();
+        assert_eq!(failed.worked_ms, worked.worked_ms);
+        assert!(failed.failed_ms.is_some() && failed.lacks_its_program);
+        assert_eq!(failed.printed, "a\nb");
+        let problem = failed.problem.unwrap();
+        assert!(problem.starts_with("nope é") && problem.len() < 510);
+
+        assert!(connectors.worked(&serving), "it works again");
+        assert_eq!(again().problem, None);
+        assert_eq!(again().printed, "");
+
+        let mut another = serving.clone();
+        another.server = McpServer::Command {
+            command: "other".into(),
+            args: vec![],
+            secrets: vec![],
+        };
+        let used = connectors.used(&[another]);
+        assert!(used.is_empty(), "another program hasn't been tried");
+        connectors.keep_only(&[]);
+        assert!(Connectors::new(worker.clone()).used(&all).is_empty());
     }
 
     #[tokio::test]

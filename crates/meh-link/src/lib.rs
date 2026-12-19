@@ -21,5 +21,6 @@ pub mod recent;
 pub mod release;
 pub mod reporting;
 pub mod search;
+pub mod seen;
 pub mod shared;
 pub mod tls;

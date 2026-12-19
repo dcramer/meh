@@ -22,7 +22,7 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use still_open::Left;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tracing::Instrument;
 
 const SET_UP: &str = "set up a connector";
@@ -69,16 +69,27 @@ fn signed_out_meanwhile() -> GatewayError {
 
 impl Core {
     pub fn connectors_for(&self, worker: DeviceId) -> impl Iterator<Item = String> {
-        let state = &self.index.state;
-        let projects = state.projects.iter();
-        let used: BTreeSet<ConnectorId> = projects
-            .filter(|(id, _)| place::runs(&self.index, worker, **id).is_ok())
-            .filter(|(id, _)| place::can_have(&self.index, worker, **id).is_ok())
-            .flat_map(|(_, project)| project.connectors.iter().copied())
-            .collect();
-        used.into_iter()
-            .filter_map(|id| Some((id, state.connectors.get(&id)?)))
-            .flat_map(|(id, connector)| connector_secrets(id, connector))
+        let connectors = self.index.state.connectors.iter();
+        connectors
+            .filter(move |(id, _)| place::gets_connector(&self.index, worker, **id))
+            .flat_map(|(id, connector)| connector_secrets(*id, connector))
+    }
+
+    fn who_can_try(
+        &self,
+        connector: ConnectorId,
+        own: DeviceId,
+        needs_a_secret: bool,
+    ) -> Vec<DeviceId> {
+        let online: Vec<_> = self.links.keys().copied().collect();
+        let gets_it = |id: &DeviceId| place::gets_connector(&self.index, *id, connector);
+        let all: Vec<_> = online.iter().copied().filter(gets_it).collect();
+        if !all.is_empty() {
+            return all;
+        }
+        let own = online.iter().find(|id| **id == own);
+        let other = || online.first().filter(|_| !needs_a_secret);
+        own.or_else(other).copied().into_iter().collect()
     }
 
     pub fn secret_to_lend(&self, name: &str) -> Option<String> {
@@ -399,8 +410,9 @@ impl Gateway {
         device: DeviceId,
         connector: ConnectorId,
     ) -> Result<Value> {
-        let (worker, lent) = {
+        let (workers, lent) = {
             let core = self.core();
+            core.only_clients(device, SET_UP)?;
             let found = core.index.state.connectors.get(&connector);
             let found =
                 found.ok_or_else(|| GatewayError::Worker("that connector was removed".into()))?;
@@ -410,21 +422,22 @@ impl Gateway {
                 Some((name, value))
             });
             let lent = Lent(lent.collect());
-            let own = core.links.contains_key(&self.0.own).then_some(self.0.own);
-            let other = || {
-                let mut online = core.links.keys().copied();
-                online.find(|worker| {
-                    let mut all = core.connectors_for(*worker);
-                    lent.0.is_empty() || all.any(|name| lent.0.contains_key(&name))
-                })
-            };
-            let worker = own.or_else(other).ok_or_else(|| {
-                GatewayError::Worker("none of your devices are online to try it".into())
-            })?;
-            (worker, lent)
+            let workers = core.who_can_try(connector, self.0.own, !lent.0.is_empty());
+            (workers, lent)
         };
-        let what = order::LookAtConnector { connector, lent };
-        self.relay(worker, device, what).await
+        let mut looking = JoinSet::new();
+        for worker in workers {
+            let (gateway, lent) = (self.clone(), lent.clone());
+            let what = order::LookAtConnector { connector, lent };
+            let looks = async move { gateway.relay(worker, device, what).await };
+            looking.spawn(looks.in_current_span());
+        }
+        let looked = looking.join_all().await;
+        let nobody = GatewayError::Worker("none of your devices are online to try it".into());
+        looked
+            .into_iter()
+            .reduce(|first, other| first.or(other))
+            .unwrap_or(Err(nobody))
     }
 
     pub async fn renew_sign_ins(&self) {

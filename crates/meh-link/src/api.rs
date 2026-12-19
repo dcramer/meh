@@ -590,6 +590,12 @@ pub struct ConnectorUse {
     pub problem: Option<String>,
     pub was_refused: bool,
     pub lacks_its_program: bool,
+    #[serde(default)]
+    pub worked_ms: Option<u64>,
+    #[serde(default)]
+    pub failed_ms: Option<u64>,
+    #[serde(default)]
+    pub printed: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

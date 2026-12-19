@@ -1,5 +1,6 @@
 use crate::rpc;
 use era::{Greeted, Speaks};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
     Mutex,
@@ -7,29 +8,36 @@ use std::sync::{
 };
 
 mod era;
+mod hidden;
 mod http;
+mod last_words;
 mod mirrored;
 mod stdio;
 #[cfg(test)]
 mod tests;
 
 pub use era::Era;
+pub use hidden::Hidden;
 pub use http::{Address, same_place_only};
+pub use last_words::shortened;
 pub use stdio::Start;
 
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
-const STOPPED: &str = "it stopped. Its last words are in mehd's log";
+const STOPPED: &str = "it stopped";
 const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
 
 pub type Answer = Result<Value, Refusal>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Cause {
     NotLetIn,
     NoProgram,
+    Down,
+    Answered,
     #[default]
     Other,
 }
@@ -39,6 +47,7 @@ pub struct Refusal {
     pub code: i64,
     pub message: String,
     pub cause: Cause,
+    pub printed: String,
 }
 
 impl Refusal {
@@ -56,6 +65,7 @@ impl From<String> for Refusal {
             code: rpc::INTERNAL,
             message,
             cause: Cause::default(),
+            printed: String::new(),
         }
     }
 }
@@ -74,7 +84,7 @@ impl From<Refusal> for String {
 
 struct Trouble {
     refusal: Refusal,
-    data: Value,
+    data: Box<Value>,
     status: Option<u16>,
     is_from_the_server: bool,
 }
@@ -83,7 +93,7 @@ impl<T: Into<Refusal>> From<T> for Trouble {
     fn from(refusal: T) -> Self {
         Self {
             refusal: refusal.into(),
-            data: Value::Null,
+            data: Box::default(),
             status: None,
             is_from_the_server: false,
         }
@@ -124,6 +134,13 @@ impl Link {
     async fn end(&self) {
         if let Self::Program(program) = self {
             program.end().await;
+        }
+    }
+
+    async fn end_after(&self, why: Trouble) -> Trouble {
+        match self {
+            Self::Program(program) => program.end_after(why).await,
+            Self::Web(_) => why,
         }
     }
 }

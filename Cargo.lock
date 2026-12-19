@@ -5776,6 +5776,7 @@ dependencies = [
  "meh-version",
  "rand 0.10.5",
  "rcgen",
+ "regex",
  "reqwest 0.13.5",
  "rustls",
  "rustls-native-certs",

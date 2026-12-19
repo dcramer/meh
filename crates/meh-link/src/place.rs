@@ -5,7 +5,7 @@ use crate::{
     shared::{Device, Project, State, Where, shares},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,15 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
         "{} isn't on {device}, and has no remote to clone it from",
         shared.name
     ))
+}
+
+pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
+    let mut projects = index.state.projects.iter();
+    projects.any(|(project, its)| {
+        its.connectors.contains(&connector)
+            && runs(index, id, *project).is_ok()
+            && can_have(index, id, *project).is_ok()
+    })
 }
 
 fn fits(index: &Index, on: &Where, id: DeviceId) -> bool {

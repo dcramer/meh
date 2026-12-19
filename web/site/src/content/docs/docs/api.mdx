@@ -559,8 +559,8 @@ that may use it. Setting a secret, signing in to a connector or out of it, impor
 | `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |
 | `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
 | `POST /v1/connectors/{connector}/sign-out` | Forgets the sign-in and keeps the connector. `may_still_be_let_in` in the answer means that the service hasn't confirmed that it ended all of its access |
-| `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your devices, and lists its tools |
-| `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them |
+| `POST /v1/connectors/{connector}/look` | Has every online device that gets it connect once and list its tools, or another device if none of those is online. How it went is in each one's `worker` news, under `connectors`: `worked_ms`, or `failed_ms` with the `problem` and what a command `printed`. It's only refused if it worked on none |
+| `POST /v1/connectors/{connector}/import` `{"worker", "found", "from"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them. `from` is what `find_servers` said, and is kept to show where the key came from |
 | `POST /v1/skills/check` `{"repository"}` | Looks for changes now, in all of them without a `repository`. What it finds comes as news |
 | `POST /v1/skills/update` `{"repository", "to"}` | Uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
 | `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |

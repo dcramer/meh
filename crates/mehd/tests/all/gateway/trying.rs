@@ -1,0 +1,157 @@
+use super::{Net, Remote, change, remote_in, sign_in_to, tracker::Tracker, until};
+use meh_link::{
+    api::{ConnectorUse, Index, News},
+    client::{ClientError, Stream},
+    shared::{McpServer, Op},
+};
+use meh_proto::id::{ConnectorId, DeviceId};
+use serde_json::{Value, json};
+
+const PRETEND: &str = include_str!("../../data/mcp.sh");
+const KEY: &str = "ntn-secret-4f2a";
+const ONLY_THE_FIRST_WORKS: &str = r#"
+    if mkdir taken 2>/dev/null; then exec sh -c "$1" sh new "$PWD/heard"; fi
+    echo "reading ./notes.json" >&2
+    printf 'Error: \033[31mbad key %s\033[0m\n' "$NOTES_KEY" >&2
+    exit 1
+"#;
+
+struct Bench {
+    remote: Remote,
+    id: ConnectorId,
+    news: Stream<News>,
+    index: Index,
+}
+
+impl Bench {
+    async fn with(server: McpServer) -> Self {
+        let remote = remote_in(Net::new().await).await;
+        let (news, index) = remote.ready().await;
+        let id = ConnectorId::made_at(1);
+        let name = "Notes".to_owned();
+        change(&remote.app, [Op::Connector { id, name, server }]).await;
+        Self {
+            remote,
+            id,
+            news,
+            index,
+        }
+    }
+
+    async fn check(&self) -> Result<Value, ClientError> {
+        let look = format!("/v1/connectors/{}/look", self.id);
+        self.remote.app.post(&look, &json!(null)).await
+    }
+
+    async fn until_it(&mut self, on: DeviceId, is_so: impl Fn(&ConnectorUse) -> bool) {
+        let id = self.id;
+        let its = move |index: &Index| index.workers.get(&on)?.connectors.get(&id).cloned();
+        until(&mut self.news, &mut self.index, |index| {
+            its(index).is_some_and(|its| is_so(&its))
+        })
+        .await;
+    }
+
+    fn on(&self, worker: DeviceId) -> &ConnectorUse {
+        &self.index.workers[&worker].connectors[&self.id]
+    }
+}
+
+fn has_failed(its: &ConnectorUse) -> bool {
+    its.problem.is_some() && its.failed_ms.is_some()
+}
+
+fn works(its: &ConnectorUse) -> bool {
+    its.problem.is_none() && its.worked_ms.is_some()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_there() {
+    let mut bench = Bench::with(McpServer::Command {
+        command: "sh".into(),
+        args: ["-c", ONLY_THE_FIRST_WORKS, "sh", PRETEND]
+            .map(str::to_owned)
+            .into(),
+        secrets: vec!["NOTES_KEY".into()],
+    })
+    .await;
+    let there = bench.remote.worker;
+    let secret = json!({"name": "NOTES_KEY", "value": KEY});
+    let path = format!("/v1/connectors/{}/secrets", bench.id);
+    bench.remote.app.post::<()>(&path, &secret).await.unwrap();
+
+    let here = bench.remote.net.own_desk().own();
+    let is_online = |index: &Index| index.workers.get(&here).is_some_and(|its| its.online);
+    until(&mut bench.news, &mut bench.index, is_online).await;
+    let only_for = |group: Option<&str>| Op::DeviceGroup {
+        id: here,
+        group: group.map(str::to_owned),
+    };
+    change(&bench.remote.app, [only_for(Some("Work"))]).await;
+    bench.check().await.unwrap();
+    bench.until_it(there, works).await;
+    let on_the_other = bench.index.workers[&here].connectors.get(&bench.id);
+    assert_eq!(on_the_other, None, "it's only for other projects");
+
+    change(&bench.remote.app, [only_for(None)]).await;
+    bench.check().await.unwrap_err();
+    for worker in [here, there] {
+        bench.until_it(worker, has_failed).await;
+        let its = bench.on(worker);
+        assert_eq!(its.problem.as_deref(), Some("it stopped"));
+        assert_eq!(its.printed, "reading ./notes.json\nError: bad key •••");
+    }
+    assert!(!bench.on(there).tools.is_empty(), "it's what it had before");
+
+    std::fs::remove_dir(bench.remote.net.dir.join("user/taken")).unwrap();
+    bench.check().await.unwrap();
+    let one_works = |index: &Index| {
+        let on = |worker| &index.workers[&worker].connectors[&bench.id];
+        works(on(here)) != works(on(there))
+    };
+    until(&mut bench.news, &mut bench.index, one_works).await;
+    let written = std::process::Command::new("grep")
+        .args(["-rla", KEY])
+        .args(["gpu-01", "own"].map(|name| bench.remote.net.dir.join(name)))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&written.stdout), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_threads_calls_say_whether_a_connector_works() {
+    let tracker = Tracker::start().await;
+    let mut bench = Bench::with(McpServer::Http {
+        url: format!("{}/mcp", tracker.at),
+        secrets: Default::default(),
+        sign_in: true,
+    })
+    .await;
+    sign_in_to(&bench.remote.app, bench.id).await;
+    let worker = bench.remote.worker;
+    let desk = bench.remote.desk.clone();
+    let thread = bench.remote.start("One").await;
+    let is_lent = async || desk.mcp_server(thread, "Notes").is_ok();
+    meh_testing::until(is_lent, |is_lent| *is_lent).await;
+    let call = async || {
+        let find = json!({"name": "find", "arguments": {}});
+        let proxy = desk.proxy();
+        proxy
+            .agent(&desk, thread, "Notes", "tools/call", find)
+            .await
+    };
+    call().await.unwrap();
+    bench.until_it(worker, works).await;
+
+    tracker.seen.lock().unwrap().is_down = true;
+    call().await.unwrap_err();
+    bench.until_it(worker, has_failed).await;
+    let said = bench.on(worker).problem.as_deref();
+    assert_eq!(said, Some("it answered with an error, 503"));
+
+    tracker.seen.lock().unwrap().is_down = false;
+    tracker.seen.lock().unwrap().repeats_the_token = true;
+    let refused = call().await.unwrap_err();
+    assert_eq!(refused.message, "no such issue for Bearer •••");
+    bench.until_it(worker, works).await;
+}

@@ -131,13 +131,13 @@ impl Web {
                     .and_then(|url| url.host_str())
                     .unwrap_or(&self.url);
                 if error.is_connect() {
-                    return format!("couldn't reach {host}");
+                    return down(format!("couldn't reach {host}"));
                 }
                 let mut why: &dyn std::error::Error = &error;
                 while let Some(deeper) = why.source() {
                     why = deeper;
                 }
-                why.to_string()
+                down(why.to_string())
             })?;
         match response.status().as_u16() {
             200..300 => Ok(response),
@@ -195,7 +195,7 @@ impl Web {
             .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
         if !streams {
             let reply = serde_json::from_slice(&whole(response).await?)
-                .map_err(|_| "it answered with something that isn't JSON")?;
+                .map_err(|_| down("it answered with something that isn't JSON"))?;
             return answer(reply, id).unwrap_or_else(|| Err("it answered something else".into()));
         }
         let mut events = Events::default();
@@ -209,19 +209,23 @@ impl Web {
                 }
             }
         }
-        Err("it hung up before it answered".into())
+        Err(down("it hung up before it answered").into())
     }
 }
 
-fn lost(error: reqwest::Error) -> String {
-    format!("lost the connection: {error}")
+fn down(why: impl Into<String>) -> Refusal {
+    Refusal::because(Cause::Down, why.into())
 }
 
-async fn whole(mut response: Response) -> Result<Vec<u8>, String> {
+fn lost(error: reqwest::Error) -> Refusal {
+    down(format!("lost the connection: {error}"))
+}
+
+async fn whole(mut response: Response) -> Result<Vec<u8>, Refusal> {
     let mut all = vec![];
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if all.len() + chunk.len() > LARGEST_ANSWER {
-            return Err(TOO_LARGE.to_owned());
+            return Err(TOO_LARGE.into());
         }
         all.extend_from_slice(&chunk);
     }
@@ -232,11 +236,14 @@ async fn turned_away(status: u16, response: Response) -> Trouble {
     let said = whole(response).await.unwrap_or_default();
     let said: Value = serde_json::from_slice(&said).unwrap_or_default();
     let without_its_words = format!("it answered with an error, {status}");
-    let mut why = Trouble::from(without_its_words);
+    let mut why = Trouble::from(down(without_its_words));
     if let Some(code) = said["error"]["code"].as_i64() {
         why.refusal.code = code;
-        why.data = said["error"]["data"].clone();
+        *why.data = said["error"]["data"].clone();
         why.is_from_the_server = true;
+        if status < 500 {
+            why.refusal.cause = Cause::Answered;
+        }
     }
     why.status = Some(status);
     why
@@ -251,7 +258,7 @@ fn refused(error: &Value) -> Trouble {
             code: error["code"].as_i64().unwrap_or(rpc::INTERNAL),
             ..why.into()
         },
-        data: error["data"].clone(),
+        data: Box::new(error["data"].clone()),
         status: None,
         is_from_the_server: true,
     }

@@ -239,3 +239,4 @@ meh sees people's code and conversations, so:
   working on.
 - What agents and MCP servers print goes in mehd's log and is never sent. Neither is the
   log itself, except to `sentry local` while working on meh. Only [what happened](#what-happened) is.
+  The last lines of a connector's command that stopped also go to your own gateway, without its keys, for the app to show.

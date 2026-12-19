@@ -2,13 +2,13 @@ use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
     log_error,
-    mcp::{self, Answer, Cause, Client, Place, Refusal},
+    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal},
     processes, rpc,
     screens::Listening,
     search_path,
     words::say,
 };
-use meh_link::{api::ConnectorUse, shared::McpServer};
+use meh_link::{api::ConnectorUse, seen, shared::McpServer};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
@@ -62,6 +62,7 @@ impl Setup {
                     args: args.clone(),
                     folder: self.folder.clone(),
                     environment,
+                    hidden: self.hidden(),
                 };
                 let screen = match &self.serving.source {
                     Source::Extension { id, mark } => {
@@ -84,6 +85,10 @@ impl Setup {
                 (Place::Web(address), None)
             }
         })
+    }
+
+    fn hidden(&self) -> Hidden {
+        Hidden::new(self.secrets.values().chain(&self.token))
     }
 
     fn still_fits(&self, new: &Self) -> bool {
@@ -138,6 +143,7 @@ struct Shown {
 struct Server {
     serving: Serving,
     client: Client,
+    hidden: Mutex<Hidden>,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
     was_used: AtomicBool,
     _screen: Option<Listening>,
@@ -213,6 +219,7 @@ impl Proxy {
             && was.still_fits(&setup)
             && !server.client.is_closed()
         {
+            *server.hidden.lock().unwrap() = setup.hidden();
             server.client.use_token(setup.token);
             return Ok(server.clone());
         }
@@ -222,13 +229,7 @@ impl Proxy {
                 before.client.end().await;
             }
         }
-        let server = Server::start(desk, thread, &setup)
-            .await
-            .inspect_err(|error| {
-                desk.connectors().failed(&setup.serving.source, error);
-                desk.tell_connectors();
-            })?;
-        let server = Arc::new(server);
+        let server = Arc::new(Server::start(desk, thread, &setup).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
@@ -315,15 +316,8 @@ impl Proxy {
     }
 
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
-        let source = &setup.serving.source;
-        let looking = async {
-            let server = Server::start(desk, crate::new_thread(), setup).await?;
-            server.learn(desk).await
-        };
-        let learned = looking
-            .await
-            .inspect_err(|error| desk.connectors().failed(source, error))?;
-        Ok(learned.into())
+        let server = Server::start(desk, crate::new_thread(), setup).await?;
+        Ok(server.learn(desk).await?.into())
     }
 
     fn stop_looking(&self, is_over: impl Fn(ThreadId, &AbortHandle) -> bool) {
@@ -401,13 +395,11 @@ impl Proxy {
         server.was_used.store(true, Ordering::Relaxed);
         let first = server.client.request(method, params.clone()).await;
         if first.is_ok() || !server.client.should_greet_again() {
-            return first;
+            return server.heard(desk, first);
         }
-        self.server(desk, thread, name)
-            .await?
-            .client
-            .request(method, params)
-            .await
+        let server = self.server(desk, thread, name).await?;
+        let second = server.client.request(method, params).await;
+        server.heard(desk, second)
     }
 
     pub async fn agent(
@@ -651,20 +643,49 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 impl Server {
     async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
-        let (place, screen) = setup.place(desk, thread).await?;
-        let client = Client::connect(&place, known).await?;
+        let hidden = setup.hidden();
+        let started = async {
+            let (place, screen) = setup.place(desk, thread).await?;
+            Ok((Client::connect(&place, known).await?, screen))
+        };
+        let started = started.await;
+        let (client, screen) =
+            started.map_err(|why| didnt_work(desk, &setup.serving, &hidden, why))?;
         desk.connectors().speaks(&setup.serving, client.era());
         Ok(Self {
             serving: setup.serving.clone(),
             client,
+            hidden: Mutex::new(hidden),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
             _screen: screen,
         })
     }
 
+    fn heard(&self, desk: &Desk, answer: Answer) -> Answer {
+        let it_works = match &answer {
+            Ok(_) => true,
+            Err(why) => match why.cause {
+                Cause::Answered => true,
+                Cause::NotLetIn | Cause::NoProgram | Cause::Down => {
+                    return answer.map_err(|why| self.didnt_work(desk, why));
+                }
+                Cause::Other => false,
+            },
+        };
+        if it_works && desk.connectors().worked(&self.serving) {
+            desk.tell_connectors();
+        }
+        answer.map_err(|why| without_secrets(&self.hidden.lock().unwrap(), why))
+    }
+
+    fn didnt_work(&self, desk: &Desk, why: Refusal) -> Refusal {
+        didnt_work(desk, &self.serving, &self.hidden.lock().unwrap(), why)
+    }
+
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
-        let listed = self.client.list_tools().await?;
+        let listed = self.client.list_tools().await;
+        let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
         let hello = self.client.hello();
         let learned = desk.connectors().learn(&self.serving, hello, listed);
         desk.tell_connectors();
@@ -696,6 +717,31 @@ impl Server {
         let page = read_page(&self.client.request("resources/read", asked).await?)?;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)
+    }
+}
+
+fn without_secrets(hidden: &Hidden, why: Refusal) -> Refusal {
+    Refusal {
+        message: hidden.out_of(&seen::line(&why.message)),
+        ..why
+    }
+}
+
+fn didnt_work(desk: &Desk, serving: &Serving, hidden: &Hidden, why: Refusal) -> Refusal {
+    let why = without_secrets(hidden, why);
+    if desk.connectors().failed(serving, &why) {
+        desk.tell_connectors();
+    }
+    if why.printed.is_empty() {
+        return why;
+    }
+    let look_there = match serving.source {
+        Source::Connector(_) => "What it printed is in Settings, under Connectors",
+        _ => "What it printed is in mehd's log",
+    };
+    Refusal {
+        message: format!("{}. {look_there}", why.message),
+        ..why
     }
 }
 

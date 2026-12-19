@@ -77,6 +77,7 @@ mod search;
 mod settling;
 mod signing_out;
 mod skills;
+mod trying;
 mod usage;
 mod work;
 
@@ -2558,6 +2559,8 @@ mod tracker {
         pub revoked: Vec<String>,
         pub refuses: bool,
         pub cant_revoke: bool,
+        pub is_down: bool,
+        pub repeats_the_token: bool,
         issued: usize,
         held: BTreeMap<&'static str, Held>,
     }
@@ -2632,7 +2635,16 @@ mod tracker {
         if seen.refuses {
             return StatusCode::UNAUTHORIZED.into_response();
         }
+        if seen.is_down {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         let result = match asked["method"].as_str().unwrap() {
+            "tools/call" if seen.repeats_the_token => {
+                let message = format!("no such issue for {}", token.to_str().unwrap());
+                let error = json!({"code": -32000, "message": message});
+                let refused = json!({"jsonrpc": "2.0", "id": asked["id"], "error": error});
+                return Json(refused).into_response();
+            }
             "initialize" => {
                 seen.greeted += 1;
                 json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},

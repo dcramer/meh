@@ -27,12 +27,14 @@ pub fn log_errors(name: &str, child: &mut Child) {
         return;
     };
     let name = name.to_owned();
-    tokio::spawn(each_line_said(stderr, move |said| {
-        tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
-    }));
+    tokio::spawn(each_line_said(stderr, move |said| log_error(&name, &said)));
 }
 
-async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
+pub fn log_error(name: &str, said: &str) {
+    tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
+}
+
+pub async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
     let mut reader = BufReader::new(from);
     let mut line = vec![];
     while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {

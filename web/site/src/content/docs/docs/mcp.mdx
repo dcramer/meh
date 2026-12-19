@@ -88,6 +88,18 @@ again doesn't end the old access: the next time you sign out, the page says it a
 A device that's offline keeps its token until it's back or the token runs out. A thread that's running keeps its list of tools, and
 is told to sign in once it uses one. The connector then says **Signed out**, without the dot of one that waits for you.
 
+## When one doesn't work
+
+**Devices** on a connector's page has a line for each device that gets it: whether it worked there the last time, and when. If it
+failed, the line says why, such as an address that can't be reached, a program that isn't installed or a key that's refused. If a
+command stopped, the last 20 lines it printed are below it.
+
+A device learns this when you add the connector or a thread uses it. meh doesn't check in between. **Check again** asks every device
+that's online to connect and list the tools, and uses none of them. A device that's offline keeps what it said last.
+
+Before anything is kept or leaves the device, meh takes out the connector's own keys and tokens, and shows `•••` instead. A command
+can still print something else you'd rather keep to yourself, so read it before you share it.
+
 ## GitHub
 
 GitHub is one line on the page, with two things in it:

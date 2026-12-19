@@ -55,8 +55,13 @@ export const answers = {
 };
 
 if (process.argv[1] === import.meta.filename) {
-  if (process.argv.includes('--broken')) {
-    console.error('tickets has no database');
+  const [isBroken, onlyOn] = process.argv.slice(process.argv.indexOf('--broken'));
+  if (isBroken === '--broken' && (!onlyOn || process.env.HOME?.endsWith(`/${onlyOn}`))) {
+    console.error(`Error: tickets has no database for ${process.env.TICKETS_KEY ?? 'nobody'}
+    at connect (tickets/database.js:14:11)
+    at main (tickets/index.js:9:18)
+
+Node.js v24.2.0`);
     process.exit(1);
   }
 

@@ -1,4 +1,4 @@
-use super::{APPS, Link, PAGE, Place, Refusal, STOPPED, Trouble, mirrored};
+use super::{APPS, Cause, Link, PAGE, Place, Refusal, STOPPED, Trouble, mirrored};
 use crate::rpc;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -56,10 +56,7 @@ pub async fn greet(place: &Place, known: Option<Era>) -> Result<(Link, Greeted),
     let link = Link::open(place)?;
     let why = match ask_before_greeting(&link).await {
         Greeting::Done(greeted) => return Ok((link, greeted)),
-        Greeting::Refused(why) => {
-            link.end().await;
-            return Err(why);
-        }
+        Greeting::Refused(why) => return Err(link.end_after(why).await),
         Greeting::Failed(why) => why,
     };
     match link {
@@ -76,10 +73,7 @@ async fn greet_before_asking(place: &Place) -> Result<(Link, Greeted), Trouble> 
     let greeted = timeout(STARTING, greet_and_only_ask_if_refused(&link)).await;
     match greeted.unwrap_or_else(|_| Err(TOO_LONG.into())) {
         Ok(greeted) => Ok((link, greeted)),
-        Err(why) => {
-            link.end().await;
-            Err(why)
-        }
+        Err(why) => Err(link.end_after(why).await),
     }
 }
 
@@ -105,7 +99,7 @@ async fn ask_before_greeting(link: &Link) -> Greeting {
     let in_time = tokio::select! {
         biased;
         answer = &mut question => Some(answer),
-        () = &mut stopped => return Greeting::Failed(STOPPED.into()),
+        () = &mut stopped => return Greeting::Failed(stopped_early()),
         () = sleep(PROBING) => None,
     };
     let mut is_unanswered = in_time.is_none();
@@ -133,7 +127,7 @@ async fn ask_before_greeting(link: &Link) -> Greeting {
                 Ok(greeted) => return Greeting::Done(greeted),
                 Err(why) => break why,
             },
-            () = &mut stopped => return Greeting::Failed(STOPPED.into()),
+            () = &mut stopped => return Greeting::Failed(stopped_early()),
             () = &mut too_long => return Greeting::Failed(TOO_LONG.into()),
         }
     };
@@ -144,6 +138,10 @@ async fn ask_before_greeting(link: &Link) -> Greeting {
         return Greeting::Done(greeted);
     }
     Greeting::Failed(why)
+}
+
+fn stopped_early() -> Trouble {
+    Refusal::because(Cause::Down, STOPPED.to_owned()).into()
 }
 
 async fn stops(link: &Link) {
@@ -388,6 +386,9 @@ impl Trouble {
         let mut refusal = self.refusal;
         if is_only_said_by_newer_servers(refusal.code) {
             refusal.code = rpc::INTERNAL;
+        }
+        if self.is_from_the_server && refusal.cause == Cause::Other {
+            refusal.cause = Cause::Answered;
         }
         refusal
     }

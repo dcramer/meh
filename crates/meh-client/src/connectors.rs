@@ -1,3 +1,4 @@
+mod devices;
 mod way_in;
 
 use crate::{
@@ -6,6 +7,7 @@ use crate::{
     servers::{self, LeadsTo},
     words,
 };
+pub use devices::{How, OnADevice, Tries, devices};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
     popular::{self, GITHUB, Needs, Popular, Site},
@@ -632,7 +634,7 @@ mod tests {
             args: vec![],
             secrets: vec![],
         });
-        let missing = "npx isn't installed on this device";
+        let missing = "npx isn't installed";
         let lacks_it = ConnectorUse {
             lacks_its_program: true,
             ..uses(&[], 0, Some(missing))

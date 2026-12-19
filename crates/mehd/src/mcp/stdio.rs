@@ -1,4 +1,7 @@
-use super::{Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble};
+use super::{
+    Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble, hidden::Hidden,
+    last_words::LastWords,
+};
 use crate::{
     process::Process,
     processes::{self, Environment},
@@ -22,6 +25,7 @@ pub struct Start {
     pub args: Vec<String>,
     pub folder: PathBuf,
     pub environment: Environment,
+    pub hidden: Hidden,
 }
 
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
@@ -30,6 +34,7 @@ const NOT_LISTENING: u64 = 0;
 pub struct Program {
     peer: Peer,
     listening: Arc<AtomicU64>,
+    last_words: LastWords,
     process: Process,
 }
 
@@ -63,14 +68,15 @@ impl Program {
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => Refusal::because(
                     Cause::NoProgram,
-                    format!("{} isn't installed on this device", start.command),
+                    format!("{} isn't installed", start.command),
                 ),
                 _ => error.to_string().into(),
             })?;
         processes::started(child.id(), &start.environment);
         let pipes = child.stdout.take().zip(child.stdin.take());
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
-        rpc::log_errors(&start.name, &mut child);
+        let errors = child.stderr.take().ok_or("it has no pipes")?;
+        let last_words = LastWords::of(&start.name, start.hidden.clone(), errors);
         let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
@@ -104,25 +110,28 @@ impl Program {
         Ok(Self {
             peer,
             listening,
+            last_words,
             process: Process::new(child),
         })
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
         let asked = self.ask(method, params).await;
+        if let Err(RpcError::Closed | RpcError::Unanswered) = asked {
+            return Err(self.stopped().await.into());
+        }
         asked.map_err(|error| match error {
-            RpcError::Closed | RpcError::Unanswered => STOPPED.into(),
             RpcError::TooLarge => TOO_LARGE.into(),
             RpcError::Refused(code, message, data) => Trouble {
                 refusal: Refusal {
                     code,
                     ..message.into()
                 },
-                data,
+                data: Box::new(data),
                 status: None,
                 is_from_the_server: true,
             },
-            error @ RpcError::Unlisted(_) => error.to_string().into(),
+            error => error.to_string().into(),
         })
     }
 
@@ -165,8 +174,22 @@ impl Program {
         });
     }
 
+    pub async fn stopped(&self) -> Refusal {
+        Refusal {
+            printed: self.last_words.once_it_stopped().await,
+            ..Refusal::because(Cause::Down, STOPPED.to_owned())
+        }
+    }
+
     pub async fn end(&self) {
         self.process.end().await;
+    }
+
+    pub async fn end_after(&self, why: Trouble) -> Trouble {
+        self.end().await;
+        let mut why = why;
+        why.refusal.printed = self.last_words.once_it_stopped().await;
+        why
     }
 
     pub async fn exits(&self) {

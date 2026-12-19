@@ -1,3 +1,4 @@
+mod devices;
 mod fit;
 mod github;
 mod lines;
@@ -10,7 +11,7 @@ use crate::{
     groups::Grouped,
     look::look,
     over::{Answer, Line, Wait, then},
-    rows::{Head, Row, failed, group, panel},
+    rows::{Head, Row, group, panel},
     settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
@@ -20,7 +21,7 @@ use futures_channel::oneshot;
 use gpui_kit::*;
 use lines::{Mine, Pointed};
 use meh_client::{
-    connectors::{self, Found, GitHub, Row as Connector, Shown},
+    connectors::{self, Found, GitHub, Row as Connector, Shown, Tries},
     link::Link,
     servers,
     sidebar::Page,
@@ -43,6 +44,11 @@ enum Key {
     Typed { secret: String, token: String },
 }
 
+struct Trying {
+    _work: Task<()>,
+    since: Tries,
+}
+
 struct SigningIn {
     _work: Task<()>,
     is_in_browser: bool,
@@ -51,7 +57,7 @@ struct SigningIn {
 #[derive(Default)]
 pub struct State {
     found: BTreeMap<DeviceId, Vec<FoundServer>>,
-    trying: BTreeMap<ConnectorId, Task<()>>,
+    trying: BTreeMap<ConnectorId, Trying>,
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
     signing_out: BTreeSet<ConnectorId>,
@@ -232,14 +238,12 @@ impl Shell {
             return vec![];
         };
         let it = connectors::row(index, id, connector);
-        let is_trying = self.fields.connectors.trying.contains_key(&id);
         let more = ui::more("connector", &self.spots, &self.holes, cx)
             .bg(look(cx).raise_2)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("connector");
                 shell.show_connector_menu(id, at, window, cx)
             }));
-        let problems = self.fields.connectors.problems_of(&it);
         let icon = match it.takes_a_token {
             true => emblem::githubs(emblem::ON_ITS_OWN, cx),
             false => {
@@ -249,23 +253,10 @@ impl Shell {
         };
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
-        let mut rows = vec![];
-        let is_fine = problems.is_empty() && it.wants_sign_in.is_none();
-        for problem in problems {
-            let again = self.try_button("Try again", id, cx);
-            rows.push(failed(problem, cx).control(again).render(cx));
-        }
-        rows.push(self.group_row(Grouped::Connector(id), cx));
+        let on_devices = self.render_on_devices(&it, cx);
+        let mut rows = vec![self.group_row(Grouped::Connector(id), cx)];
         let is_open = self.fields.connectors.open;
-        if it.tools.is_empty() && (is_trying || is_fine) {
-            let row = Row::new("Tools");
-            let row = if is_trying {
-                row.show(ui::busy("Checking", cx))
-            } else {
-                row.control(self.try_button("Check for tools", id, cx))
-            };
-            rows.push(row.render(cx));
-        } else if !it.tools.is_empty() {
+        if !it.tools.is_empty() {
             let words = if is_open { "Hide" } else { "Show" };
             let see = ui::button("tools", words, Weight::Plain, cx).on_click(cx.listener(
                 move |shell, _, _, cx| {
@@ -281,29 +272,22 @@ impl Shell {
                 rows.push(panel(cx).id("names").child(names.min_w_0()));
             }
         }
-        vec![
-            Head::new(it.name)
-                .lead(icon)
-                .below(self.at, &cx.weak_entity(), cx)
-                .about(about)
-                .action(more)
-                .render(),
-            group(way_in),
-            group(rows),
-        ]
+        let head = Head::new(it.name)
+            .lead(icon)
+            .below(self.at, &cx.weak_entity(), cx)
+            .about(about)
+            .action(more)
+            .render();
+        let mut content = vec![head, group(way_in)];
+        content.extend(on_devices);
+        content.push(group(rows));
+        content
     }
 
-    fn try_button(
-        &self,
-        words: &'static str,
-        id: ConnectorId,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        ui::button(words, words, Weight::Plain, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
-            },
-        ))
+    fn check_again(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.fields.connectors.is_busy_with(id) {
+            self.try_connector_after(id, std::future::ready(Ok(())), window, cx);
+        }
     }
 
     fn add_connector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -444,8 +428,10 @@ impl Shell {
                 cx.notify();
             });
         });
+        let since = Tries::so_far(&self.hub.read(cx).index, id);
+        let trying = Trying { _work: work, since };
         self.fields.connectors.refused.remove(&id);
-        self.fields.connectors.trying.insert(id, work);
+        self.fields.connectors.trying.insert(id, trying);
         cx.notify();
     }
 
@@ -526,10 +512,12 @@ impl Shell {
             return;
         };
         let mut lines = vec![];
-        lines.push(Line::new("Try it now", move |shell, window, cx| {
-            shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
-        }));
         let it = connectors::row(index, id, &connector);
+        if !devices::are_shown(&it) {
+            lines.push(Line::new("Check again", move |shell, window, cx| {
+                shell.check_again(id, window, cx)
+            }));
+        }
         let could_sign_in =
             matches!(&connector.server, McpServer::Http { secrets, .. } if secrets.is_empty());
         if could_sign_in && !it.takes_a_token && !it.way_in.signs_in() {
