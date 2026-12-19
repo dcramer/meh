@@ -869,6 +869,7 @@ impl Shell {
                 .max_w(px(180.))
                 .text_color(look.quiet)
                 .child(ui::dot(look.news).flex_none())
+                .tooltip(ui::tip(tab.name.clone(), &self.holes))
                 .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&key, window, cx)))
                 .into_any_element()
         });

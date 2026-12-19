@@ -473,6 +473,7 @@ impl Render for Tip {
             .rounded(px(6.))
             .bg(look.raise_3)
             .text_color(look.text)
+            .font_family(crate::look::SANS)
             .text_size(px(12.))
             .child(self.text.clone())
             .child(self.holes.record())
