@@ -1,21 +1,23 @@
 use super::{Answer, VARIABLE};
 use crate::{home::home_folder, patience, pc, processes, service};
 use portable_pty::CommandBuilder;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::retry_on_intr,
+};
 use serde_json::json;
 use std::{
     ffi::OsString,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
+    os::{fd::AsFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
 pub const LIMIT: Duration = Duration::from_secs(10);
 pub const ASKING: &str = "MEH_ASKS_FOR_PATH";
 const LOOK: Duration = Duration::from_millis(20);
-const LAST_WORDS: Duration = Duration::from_millis(200);
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
 const LONGEST: usize = 1024 * 1024;
 
@@ -180,25 +182,24 @@ impl Question {
         let Ok(mut shell) = shell else {
             return (Err(Silence::CouldNotStart), None);
         };
-        let (tell, told) = mpsc::channel();
-        if let Some(output) = shell.stdout.take() {
-            std::thread::spawn(move || tell.send(find(output, &word)));
-        }
-        let mut ended = None;
+        let Some(mut output) = shell.stdout.take() else {
+            return (Err(Silence::CouldNotStart), None);
+        };
+        let mut ear = Ear::for_a_path_beside(&word);
         let said = loop {
-            match told.recv_timeout(LOOK) {
-                Ok(Some(path)) if !path.is_empty() => break Ok(path),
-                Ok(_) | Err(RecvTimeoutError::Disconnected) => break Err(Silence::Ended),
-                Err(RecvTimeoutError::Timeout) => {}
+            let has_ended = matches!(shell.try_wait(), Ok(Some(_)));
+            let wait = if has_ended { Duration::ZERO } else { LOOK };
+            if has_more(&output, wait) {
+                match ear.hear(&mut output) {
+                    Heard::Noise => {}
+                    Heard::Path(path) if !path.is_empty() => break Ok(path),
+                    Heard::Path(_) | Heard::Enough => break Err(Silence::Ended),
+                }
+            } else if has_ended {
+                break Err(Silence::Ended);
             }
             if (self.took)() >= self.limit {
                 break Err(Silence::TookTooLong(self.limit));
-            }
-            if ended.is_none() && matches!(shell.try_wait(), Ok(Some(_))) {
-                ended = Some(Instant::now());
-            }
-            if ended.is_some_and(|at| at.elapsed() >= LAST_WORDS) {
-                break Err(Silence::Ended);
             }
         };
         (said, Some(Left { shell, mark }))
@@ -229,35 +230,69 @@ fn quoted(shell: &str, program: &Path) -> String {
     format!("{runs}'{}'", text.replace('\'', r"'\''"))
 }
 
-fn find(mut output: impl Read, word: &str) -> Option<String> {
-    let (before, after) = around(word);
-    let position = |text: &[u8], of: &str| {
-        let mut windows = text.windows(of.len());
-        windows.position(|window| window == of.as_bytes())
-    };
-    let (mut heard, mut began) = (vec![], false);
-    let mut chunk = [0; 16 * 1024];
-    loop {
-        let read = output.read(&mut chunk).ok().filter(|read| *read > 0)?;
-        heard.extend_from_slice(&chunk[..read]);
-        if !began {
-            match position(&heard, &before) {
+fn has_more(output: &impl AsFd, wait: Duration) -> bool {
+    let wait = Timespec::try_from(wait).ok();
+    let mut asked = [PollFd::new(output, PollFlags::IN)];
+    retry_on_intr(|| poll(&mut asked, wait.as_ref())).is_ok_and(|ready| ready > 0)
+}
+
+#[derive(Debug, PartialEq)]
+enum Heard {
+    Noise,
+    Path(String),
+    Enough,
+}
+
+struct Ear {
+    before: String,
+    after: String,
+    heard: Vec<u8>,
+    began: bool,
+}
+
+impl Ear {
+    fn for_a_path_beside(word: &str) -> Self {
+        let (before, after) = around(word);
+        Self {
+            before,
+            after,
+            heard: vec![],
+            began: false,
+        }
+    }
+
+    fn hear(&mut self, output: &mut impl Read) -> Heard {
+        let mut chunk = [0; 16 * 1024];
+        let Some(read) = output.read(&mut chunk).ok().filter(|read| *read > 0) else {
+            return Heard::Enough;
+        };
+        self.heard.extend_from_slice(&chunk[..read]);
+        if !self.began {
+            match self.position(&self.before) {
                 Some(at) => {
-                    heard.drain(..at + before.len());
-                    began = true;
+                    self.heard.drain(..at + self.before.len());
+                    self.began = true;
                 }
                 None => {
-                    let noise = heard.len().saturating_sub(before.len());
-                    heard.drain(..noise);
+                    let noise = self.heard.len().saturating_sub(self.before.len());
+                    self.heard.drain(..noise);
                 }
             }
         }
-        if began && let Some(at) = position(&heard, &after) {
-            return Some(String::from_utf8_lossy(&heard[..at]).into_owned());
+        if self.began
+            && let Some(at) = self.position(&self.after)
+        {
+            return Heard::Path(String::from_utf8_lossy(&self.heard[..at]).into_owned());
         }
-        if heard.len() > LONGEST {
-            return None;
+        match self.heard.len() > LONGEST {
+            true => Heard::Enough,
+            false => Heard::Noise,
         }
+    }
+
+    fn position(&self, of: &str) -> Option<usize> {
+        let mut windows = self.heard.windows(of.len());
+        windows.position(|window| window == of.as_bytes())
     }
 }
 

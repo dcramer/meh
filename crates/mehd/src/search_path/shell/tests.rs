@@ -244,6 +244,17 @@ fn a_user_without_a_shell_gets_what_mehd_has() {
     assert_eq!(answer.path, GIVEN);
 }
 
+fn find(mut output: impl Read, word: &str) -> Option<String> {
+    let mut ear = Ear::for_a_path_beside(word);
+    loop {
+        match ear.hear(&mut output) {
+            Heard::Noise => {}
+            Heard::Path(path) => return Some(path),
+            Heard::Enough => return None,
+        }
+    }
+}
+
 #[test]
 fn an_answer_is_found_however_it_arrives() {
     struct Bytes<'a>(&'a [u8], usize);
