@@ -6,14 +6,20 @@ exports:
   - targets: [ x86_64-macos, arm64-macos ]
     symbols:
       - _CFArrayCreate
+      - _CFArrayGetCount
+      - _CFArrayGetValueAtIndex
       - _CFDataCreate
+      - _CFDataGetBytePtr
       - _CFDataGetBytes
       - _CFDataGetLength
       - _CFDataGetTypeID
       - _CFDateCreate
+      - _CFDictionaryGetValueIfPresent
+      - _CFEqual
       - _CFErrorCopyDescription
       - _CFErrorGetCode
       - _CFGetTypeID
+      - _CFNumberGetValue
       - _CFRelease
       - _CFRetain
       - _CFStringCreateWithBytes
