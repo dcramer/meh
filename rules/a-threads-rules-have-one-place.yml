@@ -1,0 +1,40 @@
+id: store-uses-nothing-above
+language: rust
+severity: error
+message: >-
+  The store can't use what's built on it. Take what it needs as an argument, or put it where it belongs: "A rule about a
+  thread" in docs/architecture.md.
+files: ['crates/mehd/src/store.rs', 'crates/mehd/src/store/**']
+rule:
+  kind: identifier
+  regex: '^(worker|desk|gateway|harness)$'
+  inside:
+    any:
+      - kind: scoped_identifier
+      - kind: scoped_type_identifier
+      - kind: scoped_use_list
+      - kind: use_list
+      - kind: use_as_clause
+---
+id: each-reason-it-waits-for-you-is-named
+language: rust
+severity: error
+message: >-
+  Match each WaitsForYou by name. A catch-all gives a new reason the words of an old one.
+utils:
+  names-a-reason:
+    regex: '\b(WaitsForYou::[A-Z]|Self::(YouStoppedIt|AThreadStoppedIt|OutOfTurns|NoRoom)\b)'
+rule:
+  any:
+    - kind: match_pattern
+      regex: '(^|\|)\s*(Some\s*\(\s*)?((ref|mut)\s+)*(_|[a-z][a-z0-9_]*)\s*\)?\s*(\||\bif\b|$)'
+      inside:
+        kind: match_arm
+        inside:
+          kind: match_block
+          has:
+            kind: match_arm
+            has: { kind: match_pattern, matches: names-a-reason }
+    - kind: macro_invocation
+      has: { field: macro, regex: '^matches$' }
+      matches: names-a-reason

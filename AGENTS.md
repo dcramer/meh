@@ -66,7 +66,7 @@
 ## Read before you change
 | What | File |
 | --- | --- |
-| Where code goes, the gateway's parts, adding an agent | `docs/architecture.md` |
+| Where code goes, the gateway's parts, a thread's rules, adding an agent | `docs/architecture.md` |
 | Who gets in, and what each may do | `docs/gateway-access.md` |
 | How anything looks or reads. The apps are one product | `DESIGN.md` |
 | Animation, toasts and what shows at once | `docs/motion.md` |

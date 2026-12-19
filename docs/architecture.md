@@ -109,10 +109,24 @@ Nothing outside these names an agent. Add it to `Harness::ALL` and the compiler 
 
 It also needs a logo in `meh-app/logos` and `ios/Meh/Assets.xcassets/Icons`, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
 
+## A rule about a thread
+
+| | Goes in |
+| --- | --- |
+| **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, and others go beside it. Older ones are still in the worker and the desk: move one when you change it |
+| **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. The desk brings facts, such as a pull request, and decides nothing about a thread |
+| **What's saved** | `mehd/src/store`. What belongs together is one `Change`, so a crash can't leave half of it |
+| **An item's words** | `worker/actor/words.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |
+
+**For an edge case, first find every place that answers the same question,** also after a restart. If there's more than one, bring
+them together as part of the fix. Give that place the facts it lacks, save those it needs after a restart, and take out the other
+answers and what worked around them.
+
+**Decide from what's known now, not because an event came.** One can be missed, or come while nothing can be saved.
+
 ## Who owns what else
 
 | | Where |
 | --- | --- |
-| **What a thread does next** | `next` in `meh-thread`. A new reason to start, wait or stop goes there |
 | **If you should hear of something** | `Summary` in `meh-proto` says it from the events. `gateway/notifications.rs` picks what rings and where. Nothing else sends one |
 | **What a device says of itself** | `WorkerInfo`, with a part for each owner in `meh-link/src/api`. A new field goes in its owner's part |

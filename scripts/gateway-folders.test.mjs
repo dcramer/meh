@@ -225,3 +225,44 @@ test('what goes down, and tests, are left alone', () => {
     [],
   );
 });
+
+test('the store uses nothing of what is built on it', () => {
+  each(
+    [
+      ['../store/inbox/words.rs', 'use crate::worker::offers;'],
+      ['../store/inbox.rs', 'use crate::{now_ms, worker::{Over, offers}};'],
+      ['../store/inbox.rs', 'use crate::{desk, now_ms};'],
+      ['../store/news.rs', 'fn a() { crate::gateway::notifications::ring() }'],
+      ['../store/news.rs', 'fn a(over: &super::super::worker::Over) {}'],
+      ['../store.rs', 'use crate::worker as above;'],
+      ['../store/inbox.rs', 'use crate::harness::on_device;'],
+    ],
+    ['store-uses-nothing-above'],
+  );
+  each(
+    [
+      ['../store/inbox.rs', 'use super::news; use crate::now_ms; fn a(worker: &str) { news::of(worker) }'],
+      ['../worker/actor/words.rs', 'use crate::worker::offers;'],
+    ],
+    [],
+  );
+});
+
+test('a new reason a thread waits for you is not told in the words of another', () => {
+  const says = (arms) => ['../tools.rs', `fn a(why: Option<WaitsForYou>) -> &str { match why { Some(WaitsForYou::Failed) => "It failed", ${arms} } }`];
+  each(
+    [
+      ...['_ => ""', 'Some(_) => "", None => ""', 'Some(other) => "", None => ""', 'None | Some(_) => ""', '_ if is_late => "", None => ""'].map(says),
+      ['../tools.rs', 'impl WaitsForYou { fn a(self) -> bool { matches!(self, Self::YouStoppedIt | Self::OutOfTurns) } }'],
+      ['../tools.rs', 'fn a(why: WaitsForYou) -> bool { matches!(why, WaitsForYou::Failed) }'],
+    ],
+    ['each-reason-it-waits-for-you-is-named'],
+  );
+  each(
+    [
+      says('Some(WaitsForYou::CutOff | WaitsForYou::Unknown) => "", None => ""'),
+      ['../tools.rs', 'fn a(mark: Mark) -> bool { matches!(mark, Mark::Failed) }'],
+    ],
+    [],
+  );
+});
