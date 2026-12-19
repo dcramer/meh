@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const SCRIPT = join(import.meta.dirname, 'room-for-tests.sh');
+const ALL = `/tmp/meh-tests-${process.getuid()}`;
+
+function roomOf(pid, minutesOld = 0) {
+  const room = join(ALL, String(pid));
+  mkdirSync(room, { recursive: true, mode: 0o700 });
+  writeFileSync(join(room, 'left'), '');
+  const then = new Date(Date.now() - minutesOld * 60_000);
+  utimesSync(room, then, then);
+  return room;
+}
+
+test('a run gets an empty room, and only the rooms of runs that ended over an hour ago go', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'meh-room-'));
+  const goesOn = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => {
+    goesOn.kill();
+    for (const path of [folder, join(ALL, String(goesOn.pid)), join(ALL, String(process.pid))]) rmSync(path, { recursive: true, force: true });
+  });
+  const ended = roomOf(spawnSync('true').pid, 90);
+  const justEnded = roomOf(spawnSync('true').pid, 5);
+  const inUse = roomOf(goesOn.pid, 90);
+  const own = roomOf(process.pid);
+  const said = join(folder, 'env');
+  t.after(() => rmSync(justEnded, { recursive: true, force: true }));
+
+  execFileSync(SCRIPT, { env: { ...process.env, NEXTEST_ENV: said } });
+
+  assert.equal(readFileSync(said, 'utf8'), `TMPDIR=${own}\n`);
+  assert.ok(existsSync(own) && !existsSync(join(own, 'left')));
+  assert.ok(existsSync(join(inUse, 'left')));
+  assert.ok(existsSync(join(justEnded, 'left')));
+  assert.ok(!existsSync(ended));
+});

@@ -1,5 +1,15 @@
+experimental = ["setup-scripts"]
+
+[scripts.setup.room]
+command = { command-line = "scripts/room-for-tests.sh", relative-to = "workspace-root" }
+
 [profile.default]
 fail-fast = false
 failure-output = "final"
 status-level = "slow"
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+[[profile.default.scripts]]
+platform = { host = "cfg(unix)" }
+filter = "all()"
+setup = "room"
