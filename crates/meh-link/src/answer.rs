@@ -10,6 +10,7 @@ pub enum FailureKind {
     TimedOut,
     TooOld,
     NotARepository,
+    NoModel,
     #[default]
     #[serde(other)]
     Other,

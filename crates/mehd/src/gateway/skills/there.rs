@@ -149,7 +149,7 @@ impl Gateway {
                 profile,
                 on,
             } => {
-                let worker = place::pick_or_wait_for_a_sign_in(index, *project, *profile, on);
+                let worker = place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
                 let of = worker.ok().map(|worker| (worker, *profile, *project, None));
                 (*project, of)
             }

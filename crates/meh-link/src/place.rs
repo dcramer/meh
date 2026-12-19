@@ -1,5 +1,9 @@
 use crate::{
-    api::{Index, WorkerInfo},
+    answer::{Failure, FailureKind},
+    api::{
+        Index, WorkerInfo,
+        agents::{self, Has, has},
+    },
     load::Load,
     pairing::DeviceKind,
     shared::{Device, Project, State, Where, shares},
@@ -9,7 +13,45 @@ use meh_proto::{
     profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    NoModel,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotPlaced {
+    pub why: Why,
+    pub words: String,
+}
+
+impl fmt::Display for NotPlaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.words)
+    }
+}
+
+impl From<String> for NotPlaced {
+    fn from(words: String) -> Self {
+        let why = Why::Other;
+        Self { why, words }
+    }
+}
+
+impl From<NotPlaced> for Failure {
+    fn from(NotPlaced { why, words }: NotPlaced) -> Self {
+        let kind = match why {
+            Why::NoModel => FailureKind::NoModel,
+            Why::Other => FailureKind::Other,
+        };
+        Self::new(kind, words)
+    }
+}
 
 pub fn tag(text: &str) -> Result<String, String> {
     const LONGEST: usize = 24;
@@ -251,37 +293,64 @@ pub fn pick(
     index: &Index,
     project: ProjectId,
     profile: ProfileId,
+    model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, String> {
-    choose(index, project, profile, on, |_| false)
+) -> Result<DeviceId, NotPlaced> {
+    choose(index, project, profile, model, on, |_| false)
 }
 
 pub fn pick_or_wait_for_a_sign_in(
     index: &Index,
     project: ProjectId,
     profile: ProfileId,
+    model: Option<&str>,
     on: &Where,
-) -> Result<DeviceId, String> {
+) -> Result<DeviceId, NotPlaced> {
     let could = |id| could_sign_in(index, id, profile);
-    choose(index, project, profile, on, could)
+    choose(index, project, profile, model, on, could)
+}
+
+pub fn takes_model(
+    index: &Index,
+    id: DeviceId,
+    profile: ProfileId,
+    model: &str,
+) -> Result<(), NotPlaced> {
+    match has(index, id, profile, model) {
+        Has::Yes | Has::Unknown => Ok(()),
+        Has::No => {
+            let device = index.state.devices.get(&id);
+            let device = device.map_or("that device", |device| &device.name);
+            Err(lacks_model(index, profile, model, device))
+        }
+    }
+}
+
+fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> NotPlaced {
+    let model = agents::name(index, profile, model);
+    NotPlaced {
+        why: Why::NoModel,
+        words: format!("{model} isn't on {place} yet"),
+    }
 }
 
 fn choose(
     index: &Index,
     project: ProjectId,
     profile: ProfileId,
+    model: Option<&str>,
     on: &Where,
     may_wait: impl Fn(DeviceId) -> bool,
-) -> Result<DeviceId, String> {
+) -> Result<DeviceId, NotPlaced> {
     let shared = index
         .state
         .profiles
         .get(&profile)
-        .ok_or("That profile was removed")?;
+        .ok_or_else(|| "That profile was removed".to_owned())?;
     if let Some(group) = &shared.group
         && !allows(&index.state, project, profile)
     {
-        return Err(format!("{} is only for {group} projects", shared.name));
+        return Err(format!("{} is only for {group} projects", shared.name).into());
     }
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
@@ -289,7 +358,7 @@ fn choose(
     let first = left[0];
     left.retain(|id| can_have(index, *id, project).is_ok());
     if left.is_empty() {
-        return Err(if one {
+        let why = if one {
             can_have(index, first, project).unwrap_err()
         } else if index.state.is_for_chats(project) {
             format!(
@@ -302,16 +371,18 @@ fn choose(
                 "{project} isn't on {}, and has no remote to clone it from",
                 kind(on, "any")
             )
-        });
+        };
+        return Err(why.into());
     }
     let signed_in = |id: &DeviceId| index.workers[id].profiles.contains(&profile);
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
-        return Err(if one {
+        let why = if one {
             format!("{} is offline", name(first))
         } else {
             format!("{} is online", kind(on, "No"))
-        });
+        };
+        return Err(why.into());
     }
     if left.iter().any(signed_in) {
         left.retain(|id| online(id) && signed_in(id));
@@ -319,7 +390,18 @@ fn choose(
         left.retain(|id| may_wait(*id));
         if left.is_empty() {
             let place = if one { name(first) } else { kind(on, "any") };
-            return Err(format!("{} isn't signed in on {place}", shared.name));
+            return Err(format!("{} isn't signed in on {place}", shared.name).into());
+        }
+    }
+    if let Some(model) = model {
+        let ready = left.clone();
+        left.retain(|id| takes_model(index, *id, profile, model).is_ok());
+        if left.is_empty() {
+            let place = match ready[..] {
+                [only] => name(only),
+                _ => format!("{} that's online", kind(on, "any")),
+            };
+            return Err(lacks_model(index, profile, model, &place));
         }
     }
     let running = |worker: DeviceId| {
@@ -351,6 +433,7 @@ fn choose(
             kind(on, "Every"),
             shared.name
         )
+        .into()
     })
 }
 
@@ -472,13 +555,17 @@ pub fn named(state: &State, on: &str) -> Where {
 mod tests {
     use super::*;
     use crate::{
-        api::{AgentFailure, Listed, OwnSignIn},
+        api::{
+            AgentFailure, Listed, OwnSignIn,
+            agents::{ModelsOf, Offered},
+        },
         keys::DeviceKey,
         shared::Profile,
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
         id::ThreadId,
+        profile::Model,
         thread::Summary,
     };
     use meh_testing::Pretend as _;
@@ -620,17 +707,71 @@ mod tests {
         }
 
         fn pick(&self, profile: ProfileId, on: &str) -> Result<DeviceId, String> {
-            pick(
-                &self.index,
-                self.project,
-                profile,
-                &named(&self.index.state, on),
-            )
+            let on = named(&self.index.state, on);
+            let picked = pick(&self.index, self.project, profile, None, &on);
+            picked.map_err(|refused| refused.words)
         }
     }
 
     fn refused(reason: &str) -> Result<DeviceId, String> {
         Err(reason.to_owned())
+    }
+
+    #[test]
+    fn a_thread_isnt_placed_where_its_model_isnt() {
+        let mut bench = Bench::new();
+        let profile = bench.subscription(None);
+        let [idle, busy] = ["idle", "busy"].map(|name| {
+            let id = bench.computer(name, &[]);
+            bench.info(id).profiles.insert(profile);
+            id
+        });
+        bench.running(busy, profile);
+        let model = |id: &str, only_on: Option<DeviceId>| Offered {
+            model: Model {
+                id: id.into(),
+                name: format!("{id} 5.5"),
+                description: String::new(),
+                efforts: vec![],
+                default_effort: None,
+                is_default: false,
+                is_older: false,
+            },
+            only_on: only_on.map(|its| [its].into()),
+        };
+        let gone = DeviceId::made_at(9);
+        let models = ModelsOf {
+            said_by: [idle, busy, gone].into(),
+            all: vec![
+                model("Haiku", None),
+                model("Opus", Some(busy)),
+                model("Sonnet", Some(gone)),
+            ],
+        };
+        bench.index.models.insert(profile, models);
+        let on = |model, on: &Where| {
+            let picked = pick(&bench.index, bench.project, profile, Some(model), on);
+            let waiting =
+                pick_or_wait_for_a_sign_in(&bench.index, bench.project, profile, Some(model), on);
+            assert_eq!(picked, waiting);
+            picked
+        };
+        assert_eq!(on("Haiku", &Where::Anywhere), Ok(idle));
+        assert_eq!(on("Opus", &Where::Anywhere), Ok(busy));
+        assert_eq!(on("an-alias", &Where::Anywhere), Ok(idle));
+        let no_model = |words: &str| NotPlaced {
+            why: Why::NoModel,
+            words: words.into(),
+        };
+        let itself = Where::Computer { id: idle };
+        let refused = on("Opus", &itself).unwrap_err();
+        assert_eq!(refused, no_model("Opus 5.5 isn't on idle yet"));
+        assert_eq!(Failure::from(refused).kind, FailureKind::NoModel);
+        let refused = on("Sonnet", &Where::Anywhere).unwrap_err();
+        assert_eq!(
+            refused,
+            no_model("Sonnet 5.5 isn't on any device that's online yet")
+        );
     }
 
     #[test]
@@ -644,12 +785,12 @@ mod tests {
         let big = Where::Tag { tag: "big".into() };
         let itself = Where::Computer { id: old };
         for on in [&Where::Anywhere, &big, &itself] {
-            let refused = pick(&bench.index, bench.project, profile, on);
-            assert_eq!(refused, Err("old has to update first".to_owned()));
+            let refused = pick(&bench.index, bench.project, profile, None, on).unwrap_err();
+            assert_eq!(refused.words, "old has to update first");
         }
         let new = bench.computer("new", &[]);
         bench.info(new).profiles.insert(profile);
-        let picked = pick(&bench.index, bench.project, profile, &Where::Anywhere);
+        let picked = pick(&bench.index, bench.project, profile, None, &Where::Anywhere);
         assert_eq!(picked, Ok(new));
     }
 
@@ -798,7 +939,7 @@ mod tests {
         }
         cant_get_codex(bench.info(a));
         let on = Where::Anywhere;
-        let picked = pick_or_wait_for_a_sign_in(&bench.index, bench.project, codex, &on);
+        let picked = pick_or_wait_for_a_sign_in(&bench.index, bench.project, codex, None, &on);
         assert_eq!(picked, Ok(b));
     }
 
@@ -894,7 +1035,8 @@ mod tests {
         bench.info(mac).own_sign_ins = Some(BTreeMap::new());
         let claude = bench.subscription(None);
         let start = |bench: &Bench, id, on: &Where| {
-            pick_or_wait_for_a_sign_in(&bench.index, bench.project, id, on)
+            let picked = pick_or_wait_for_a_sign_in(&bench.index, bench.project, id, None, on);
+            picked.map_err(|refused| refused.words)
         };
         let on = |id| Where::Computer { id };
         assert_eq!(start(&bench, claude, &on(mac)), Ok(mac));

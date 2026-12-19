@@ -1,4 +1,4 @@
-use super::{Ask, ForThread, News, Order, Report, TakeSecrets, What, WorkerCommand};
+use super::{Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand};
 use crate::answer::Failure;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -299,4 +299,32 @@ fn sign_ins_and_an_import_are_read_from_and_by_an_older_meh() {
 
     let take: TakeSecrets = serde_json::from_value(json!({"worker": T, "found": "f"})).unwrap();
     assert_eq!(take.from, None);
+}
+
+fn models_said() -> Value {
+    let model = json!({"id": "big-1", "name": "Big", "description": "For hard work", "efforts": ["low"],
+        "default_effort": null, "is_default": true, "is_older": false});
+    json!({"report": "models", "models": {T: {"agent": "2.1.0", "models": [model]}}})
+}
+
+#[test]
+fn which_models_a_device_has_is_sent_as_other_releases_read_it() {
+    let said = models_said();
+    same::<Report>(&said);
+    let mut offered = said["models"][T]["models"][0].clone();
+    let everywhere = offered.clone();
+    offered["only_on"] = json!([T]);
+    let models = json!({"said_by": [T, OTHER], "all": [offered, everywhere]});
+    same::<News>(&json!({"news": "models", "profile": T, "models": models}));
+    same::<News>(&json!({"news": "models", "profile": T, "models": null}));
+}
+
+#[test]
+fn an_index_from_an_older_gateway_has_no_models() {
+    let mut older = serde_json::to_value(Index::default()).unwrap();
+    older.as_object_mut().unwrap().remove("models").unwrap();
+    assert_eq!(
+        serde_json::from_value::<Index>(older).unwrap(),
+        Index::default()
+    );
 }

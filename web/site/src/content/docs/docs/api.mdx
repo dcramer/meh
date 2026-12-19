@@ -61,6 +61,7 @@ part of this API.
 | `unknown_request` | 404 | No such request in this release |
 | `no_thread` | 404 | No such thread |
 | `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. [You can start one there](#adding-projects-and-accounts) |
+| `no_model` | 409 | The device doesn't have that model yet, or none that could take the thread does |
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
@@ -155,7 +156,7 @@ remove itself, and links to the gateway to do its work. Anything else is `refuse
 ## Everything at a glance
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
-says about itself and how busy it is, each profile's limits, each app's version and when it was last connected, the card of every pull request a thread has, and
+says about itself and how busy it is, each profile's limits and [models](#which-models-there-are), each app's version and when it was last connected, the card of every pull request a thread has, and
 who's signed in to GitHub. It has the unread [notifications](#notifications) and your connectors' [icons](#icons) too.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
@@ -172,6 +173,7 @@ nothing for 40. After it:
 | `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
+| `models` | `profile`, `models`: the [models](#which-models-there-are) it has now. Without `models`, forget them |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again. `may_still_be_let_in`: the ones with access that the service hasn't confirmed it ended |
 | `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
 | `skills_checked` | `checked_ms`: for each repository that was checked again, when |
@@ -207,7 +209,7 @@ It answers with the thread's ID. What goes in comes from the [index](#everything
 | --- | --- |
 | `project` | An ID from `state.projects`. Each has a `name` |
 | `profile` | An ID from `state.profiles`. `profiles` of a device in `workers` are the ones that are signed in there |
-| `choice` | `POST /v1/workers/{worker}` `{"do": "models", "profile"}` lists them. `model` is one's `id`, and `effort` one of its `efforts`, or left out. Start with the one that `is_default` |
+| `choice` | One of the profile's [models](#which-models-there-are). `model` is its `id`, and `effort` one of its `efforts`, or left out. Start with the one that `is_default`, else the first. `default` works everywhere: the agent picks |
 
 If you don't hear back, send it again with the same `id` and a device in `on`: you get the thread that's there, not a
 second one. If it was deleted since, it isn't started again.
@@ -217,6 +219,27 @@ as the profile. The gateway makes one for each group, and refuses changes to it.
 
 `title` is optional, and so is `parent`, the thread it belongs under. `on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
 device, or refuses and says why.
+
+### Which models there are
+
+`models` in the index has them for each profile, also while its devices are off:
+
+```json
+{
+  "said_by": ["01K…", "01L…"],
+  "all": [
+    {"id": "opus", "name": "Opus", "description": "…", "efforts": ["low", "high"], "default_effort": "high",
+      "is_default": true, "is_older": false, "only_on": ["01K…"]}
+  ]
+}
+```
+
+`all` is in the order to show them. `only_on` has the devices with that model, if not all in `said_by` have it. Of a
+device that isn't in `said_by`, nobody knows yet: a thread can start there, and the agent says so if it's wrong. A
+profile is missing until a device has listed its models. An older gateway has no `models`. Ask a device then, with
+`POST /v1/workers/{worker}` `{"do": "models", "profile"}`.
+
+### Following a thread
 
 `GET /v1/threads/{thread}/log?after=0&limit=200` gives events in order. They're numbered
 from 1 with no gaps, so ask again with `after` set to the last `seq` you have. You get at most 200 at a time.
@@ -299,7 +322,7 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `interrupt` | | Stop this turn, or the agent while it starts. Between turns, what runs in the background |
 | `answer` | `question`, `answer` | Answer what it asked. If it has an `offer`, `New thread` starts that thread |
 | `suggestion` | `suggestion`, `act` | Act on a suggestion: `start`, `here` or `dismiss` |
-| `choose` | `choice` | Change model or effort, from the next turn |
+| `choose` | `choice` | Change model or effort, from the next turn. A model that its device doesn't have is `no_model` |
 | `rename` | `title` | |
 | `start_anyway` | | Start the turn that's held for an update of mehd. The update then waits for it too |
 | `dont_resume` | | Stay paused when the limit is over or mehd is back, until someone sends a message |

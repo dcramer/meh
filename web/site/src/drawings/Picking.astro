@@ -1,12 +1,12 @@
 ---
 import Mark from "./Mark.astro";
-const checks = ["Fits", "Can have the project", "Online", "Signed in"];
+const checks = ["Fits", "Can have the project", "Online", "Signed in", "Has the model"];
 const workers = [
   ["studio", 0, "It's a Mac"],
   ["build-02", 2, "Offline"],
   ["cloud-01", 3, "Not signed in to Codex"],
-  ["atlas", 4, "Fits, but has 3 threads running"],
-  ["forge", 4, "Picked: 1 thread running", true],
+  ["atlas", 5, "Fits, but has 3 threads running"],
+  ["forge", 5, "Picked: 1 thread running", true],
 ];
 ---
 
@@ -27,8 +27,8 @@ const workers = [
 <style>
   .ask { padding-bottom: 10px; }
   .ask b { margin-right: 6px; }
-  li { display: grid; grid-template-columns: 6em 104px minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--sl-color-gray-5); }
+  li { display: grid; grid-template-columns: 6em 130px minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--sl-color-gray-5); }
   .head { padding-block: 0 5px; border: 0; font-weight: 600; color: var(--sl-color-gray-3); }
-  .marks { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; }
+  .marks { display: grid; grid-template-columns: repeat(5, 1fr); justify-items: center; }
   .picked { border-color: transparent; border-radius: 9px; background: var(--pick); color: var(--sl-color-white); }
 </style>

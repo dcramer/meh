@@ -536,13 +536,13 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        let worker = match place::pick(index, project, profile, &on) {
+        let worker = match place::pick(index, project, profile, None, &on) {
             Ok(worker) => worker,
             Err(why) => {
-                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, &on);
+                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, None, &on);
                 return match waits {
                     Ok(worker) => self.sign_in_on(worker, profile, window, cx),
-                    Err(_) => self.cant(sentence(&why), cx),
+                    Err(_) => self.cant(sentence(&why.words), cx),
                 };
             }
         };
@@ -583,9 +583,9 @@ impl Shell {
         };
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
-        let worker = match place::pick(index, project, profile, &on) {
+        let worker = match place::pick(index, project, profile, None, &on) {
             Ok(worker) => worker,
-            Err(why) => return self.cant(sentence(&why), cx),
+            Err(why) => return self.cant(sentence(&why.words), cx),
         };
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),

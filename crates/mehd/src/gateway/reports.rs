@@ -120,6 +120,7 @@ impl Gateway {
                 }
             }
             Report::Quota { profile, readings } => self.quota(core, profile, readings),
+            Report::Models { .. } => {}
             Report::Ask { ask, what } => {
                 let gateway = self.clone();
                 tokio::spawn(async move {

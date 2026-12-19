@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError, Result, agents::leftover::sets_up};
+use super::{Core, Gateway, GatewayError, Result, agents::leftover::sets_up};
 use crate::{now_ms, secrets::key_name};
 use meh_link::{
     answer::{Failure, Request, read},
@@ -10,11 +10,21 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    event::Archived,
+    event::{Archived, ModelChoice},
     id::{DeviceId, MessageId, ThreadId},
     profile::Account,
 };
 use serde_json::Value;
+
+impl Core {
+    fn thread_takes(&self, thread: ThreadId, choice: &ModelChoice) -> Result<()> {
+        let listed = self.index.threads.get(&thread);
+        let listed = listed.ok_or(GatewayError::NoThread)?;
+        let profile = listed.summary.profile;
+        let takes = place::takes_model(&self.index, listed.worker, profile, &choice.model);
+        Ok(takes.map_err(Failure::from)?)
+    }
+}
 
 impl Gateway {
     pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<ThreadId> {
@@ -45,6 +55,7 @@ impl Gateway {
                     &core.index,
                     start.project,
                     start.profile,
+                    Some(&start.choice.model),
                     &start.on,
                 )
                 .map_err(Failure::from)?,
@@ -77,6 +88,9 @@ impl Gateway {
         match command {
             ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
                 self.core().only_up_to_date(worker)?;
+            }
+            ForThread::ThreadCommand(ThreadCommand::Choose { ref choice }) => {
+                self.core().thread_takes(thread, choice)?;
             }
             ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
                 self.read_thread(device, thread, upto).await?;

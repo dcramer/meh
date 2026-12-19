@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod ask;
 pub mod error;
 pub mod for_thread;
@@ -190,6 +191,8 @@ pub struct Index {
     pub newest_agents: NewestAgents,
     #[serde(default)]
     pub icons: BTreeMap<String, Icon>,
+    #[serde(default)]
+    pub models: agents::Models,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -727,6 +730,10 @@ impl Index {
                 (self.sign_ins, self.keys) = (sign_ins, keys);
                 (self.signed_out, self.may_still_be_let_in) = (signed_out, may_still_be_let_in);
             }
+            News::Models { profile, models } => match models {
+                Some(models) => drop(self.models.insert(profile, models)),
+                None => drop(self.models.remove(&profile)),
+            },
             News::Icons { icons } => self.icons = icons,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
@@ -787,6 +794,10 @@ pub enum News {
     Quota {
         profile: ProfileId,
         readings: Vec<Reading>,
+    },
+    Models {
+        profile: ProfileId,
+        models: Option<agents::ModelsOf>,
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
@@ -1181,6 +1192,9 @@ pub enum Report {
     Quota {
         profile: ProfileId,
         readings: Vec<Reading>,
+    },
+    Models {
+        models: BTreeMap<ProfileId, agents::ModelsSaid>,
     },
     Alert {
         thread: ThreadId,

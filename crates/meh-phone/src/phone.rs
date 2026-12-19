@@ -1355,9 +1355,9 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         };
         let on = usual.on.unwrap_or(Where::Anywhere);
-        let worker = match place::pick(index, project, profile, &on) {
+        let worker = match place::pick(index, project, profile, None, &on) {
             Ok(worker) => worker,
-            Err(why) => return self.reply(id, Err(sentence(&why))),
+            Err(why) => return self.reply(id, Err(sentence(&why.words))),
         };
         let content = match content(attached, text) {
             Ok(content) => content,

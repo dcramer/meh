@@ -126,6 +126,7 @@ impl From<Failure> for Problem {
             FailureKind::NoThread
             | FailureKind::TooOld
             | FailureKind::NotARepository
+            | FailureKind::NoModel
             | FailureKind::Other => Exit::Failed,
         };
         Self::new(exit, words)

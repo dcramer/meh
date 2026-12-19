@@ -20,6 +20,7 @@ pub enum ErrorCode {
     ChangeRefused,
     NoThread,
     NotARepository,
+    NoModel,
     Refused,
     DeviceTooOld,
     Offline,
@@ -38,7 +39,11 @@ impl ErrorCode {
             Self::SignedOut => 401,
             Self::NotPaired | Self::BadSignature | Self::WrongCode => 403,
             Self::UnknownRequest | Self::NoThread => 404,
-            Self::AlreadySetUp | Self::NotARepository | Self::Refused | Self::DeviceTooOld => 409,
+            Self::AlreadySetUp
+            | Self::NotARepository
+            | Self::NoModel
+            | Self::Refused
+            | Self::DeviceTooOld => 409,
             Self::CodeOver => 410,
             Self::TooLarge => 413,
             Self::Moved => 421,

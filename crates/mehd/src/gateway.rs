@@ -358,6 +358,7 @@ impl Gateway {
             notifications: rows.shown(&store, now_ms())?,
             newest_agents: BTreeMap::new(),
             icons: BTreeMap::new(),
+            models: BTreeMap::new(),
         };
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;

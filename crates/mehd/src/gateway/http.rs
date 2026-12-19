@@ -106,6 +106,7 @@ impl GatewayError {
                 FailureKind::TimedOut => ErrorCode::TooSlow,
                 FailureKind::TooOld => ErrorCode::DeviceTooOld,
                 FailureKind::NotARepository => ErrorCode::NotARepository,
+                FailureKind::NoModel => ErrorCode::NoModel,
                 FailureKind::Other => ErrorCode::Refused,
             },
             Self::ChatGpt(_) | Self::SignIn(_) => ErrorCode::Refused,

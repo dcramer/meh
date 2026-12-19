@@ -149,7 +149,7 @@ impl Unsent {
     fn can_be_taken(&self, index: &Index) -> bool {
         match self.starts() {
             Some(start) if !is_there(index, start.id) => {
-                place::pick(index, start.project, start.profile, &start.on).is_ok()
+                place::pick(index, start.project, start.profile, None, &start.on).is_ok()
             }
             _ => self.is_reachable(index),
         }

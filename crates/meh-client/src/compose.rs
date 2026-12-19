@@ -65,7 +65,7 @@ impl Start {
         allowed.retain(|id| place::suits(&index.state, project, *id));
         let ready = |id: &ProfileId| {
             let on = on.as_ref().unwrap_or(&Where::Anywhere);
-            place::pick(index, project, *id, on).is_ok()
+            place::pick(index, project, *id, None, on).is_ok()
         };
         let profile = recent::profile(index, project)
             .or_else(|| allowed.iter().copied().find(ready))
@@ -147,7 +147,7 @@ impl Start {
             return Some(*id);
         }
         let picked = self.profile.and_then(|profile| {
-            place::pick_or_wait_for_a_sign_in(index, project, profile, on).ok()
+            place::pick_or_wait_for_a_sign_in(index, project, profile, None, on).ok()
         });
         picked.or_else(|| place::sign_in_at(index, project, on))
     }
@@ -183,7 +183,7 @@ pub fn usual_chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId
         let mut profiles = state.profiles.keys();
         let ready = profiles.find(|id| {
             let chats = state.chats_of(**id);
-            chats.is_some_and(|its| place::pick(index, its, **id, &Where::Anywhere).is_ok())
+            chats.is_some_and(|its| place::pick(index, its, **id, None, &Where::Anywhere).is_ok())
         });
         state.chats_of(*ready?)
     };
@@ -457,7 +457,7 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     let info = worker.and_then(|worker| index.workers.get(&worker));
     let computer = worker.map(|worker| name(index, worker)).unwrap_or_default();
     if let Some(profile) = start.profile {
-        let refused = place::pick(index, project, profile, on).err();
+        let refused = place::pick(index, project, profile, None, on).err();
         let about_its_agent = worker
             .filter(|id| place::runs(index, *id, project).is_ok())
             .filter(|id| place::can_have(index, *id, project).is_ok())
