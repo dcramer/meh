@@ -117,14 +117,15 @@ fn stop_as_time_passes(
     grace: Duration,
     find: impl Fn() -> Vec<String>,
 ) {
-    let mut asked = BTreeSet::new();
+    let (mut asked, mut has_insisted) = (BTreeSet::new(), false);
     loop {
         let found = find();
         let waited = waited();
-        if found.is_empty() || waited >= grace + DYING {
+        if found.is_empty() || (has_insisted && waited >= grace + DYING) {
             return;
         }
         let insists = waited >= grace;
+        has_insisted |= insists;
         let signal = if insists { "-KILL" } else { "-TERM" };
         let is_next = |pid: &&String| insists || !asked.contains(*pid);
         let next: Vec<_> = found.iter().filter(is_next).cloned().collect();
@@ -212,7 +213,7 @@ fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
 mod tests {
     use super::*;
     use meh_testing::until;
-    use std::{os::unix::process::CommandExt, path::Path, process::Child};
+    use std::{cell::Cell, os::unix::process::CommandExt, path::Path, process::Child};
 
     fn start(thread: ThreadId, script: &str) -> Child {
         let environment = environment(thread, Some(1));
@@ -221,6 +222,14 @@ mod tests {
         let child = command.process_group(0).spawn().unwrap();
         started(Some(child.id()), &environment);
         child
+    }
+
+    fn after_asking_once(then: Duration) -> impl Fn() -> Duration {
+        let has_asked = Cell::new(false);
+        move || match has_asked.replace(true) {
+            true => then,
+            false => Duration::ZERO,
+        }
     }
 
     fn memory(thread: ThreadId) -> u64 {
@@ -303,18 +312,28 @@ mod tests {
 
     #[tokio::test]
     async fn stops_what_the_thread_started_and_nothing_else() {
-        let insists = "trap '' TERM; sleep 60 & wait; sleep 60";
-        let grace = Duration::from_millis(500);
+        let insists = "trap '' TERM; sleep 600 & wait; sleep 600";
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut stubborn, mut untouched) = (start(ours, insists), start(other, insists));
         has_two(ours).await;
         has_two(other).await;
         let reaper = std::thread::spawn(move || stubborn.wait());
-        stop_within(grace, || find(of(&[ours])));
+        stop_as_time_passes(after_asking_once(GRACE), GRACE, || find(of(&[ours])));
         reaper.join().unwrap().unwrap();
         assert_eq!(find(of(&[ours])), Vec::<String>::new());
         assert!(untouched.try_wait().unwrap().is_none());
-        stop_within(grace, || find(of(&[other])));
-        untouched.wait().unwrap();
+        let reaper = std::thread::spawn(move || untouched.wait());
+        stop_as_time_passes(after_asking_once(GRACE), GRACE, || find(of(&[other])));
+        reaper.join().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn insists_even_if_looking_took_longer_than_it_would_wait() {
+        let thread = ThreadId::made_at(1);
+        let mut stubborn = start(thread, "trap '' TERM; sleep 600 & wait; sleep 600");
+        has_two(thread).await;
+        let too_late = after_asking_once(GRACE + DYING);
+        stop_as_time_passes(too_late, GRACE, || find(of(&[thread])));
+        stubborn.wait().unwrap();
     }
 }
