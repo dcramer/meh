@@ -107,6 +107,11 @@ fn of(threads: &[ThreadId]) -> impl Fn(&str) -> bool {
     |variable| marked(variable).is_some_and(|thread| threads.contains(&thread))
 }
 
+fn also_what_started_while_it_looked(find: impl Fn() -> Vec<String>) -> Vec<String> {
+    let found = find();
+    if found.is_empty() { find() } else { found }
+}
+
 fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) {
     let started = Instant::now();
     stop_as_time_passes(|| started.elapsed(), grace, find);
@@ -119,7 +124,7 @@ fn stop_as_time_passes(
 ) {
     let (mut asked, mut has_insisted) = (BTreeSet::new(), false);
     loop {
-        let found = find();
+        let found = also_what_started_while_it_looked(&find);
         let waited = waited();
         if found.is_empty() || (has_insisted && waited >= grace + DYING) {
             return;
@@ -292,8 +297,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_a_threads_agent_and_not_what_that_started() {
-        let folder = std::env::temp_dir().join(format!("meh-agent-{}", crate::new_thread()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let agent = folder.join("agent");
         std::fs::copy("/bin/sleep", &agent).unwrap();
         let script = format!("{} 60 & exec sleep 60", agent.display());
@@ -307,7 +311,25 @@ mod tests {
         stop_within(Duration::from_millis(500), || find(of(&[ours, other])));
         server.wait().unwrap();
         untouched.wait().unwrap();
-        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_that_started_while_it_looked_is_stopped_too() {
+        let thread = ThreadId::made_at(1);
+        let mut missed = start(thread, "sleep 600 & wait");
+        has_two(thread).await;
+        let looks = std::cell::Cell::new(0);
+        let misses_it_at_first = || {
+            looks.set(looks.get() + 1);
+            match looks.get() {
+                1 => vec![],
+                _ => find(of(&[thread])),
+            }
+        };
+        let reaper = std::thread::spawn(move || missed.wait());
+        stop_within(GRACE, misses_it_at_first);
+        assert_eq!(find(of(&[thread])), Vec::<String>::new());
+        reaper.join().unwrap().unwrap();
     }
 
     #[tokio::test]
