@@ -186,7 +186,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
         core.builds.went(device);
         core.ages.went(device);
         core.chatgpts.remove(&device);
-        core.githubs.remove(&device);
         core.asking_for_tools.went(device);
         for worker in beside {
             gateway.end_link(core, worker);

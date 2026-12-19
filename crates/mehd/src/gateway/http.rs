@@ -5,7 +5,7 @@ use super::{
     changes::Signed,
     components::{
         connectors::icons,
-        extensions, skills,
+        extensions, github, skills,
         usage::{get_thread_usage, get_usage},
     },
     following::Asked,
@@ -47,6 +47,10 @@ use meh_link::{
         WorkerCommand,
         devices::{FollowNews, GetIndex},
         endpoint::File,
+        github::{
+            FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
+            SignedOutOfGitHub, StartGitHubSignIn,
+        },
         icons::{GetIcon, LookForIcons},
         skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
@@ -90,6 +94,9 @@ const STRANGERS: Limits = Limits {
     from_everywhere: 256,
     time: Duration::from_secs(30),
 };
+
+const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
+                             revoke it on GitHub, under Settings, Applications";
 
 type Result<T> = std::result::Result<T, GatewayError>;
 
@@ -756,22 +763,27 @@ async fn finish_chatgpt(
 
 async fn begin_github(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(start): Json<StartSignIn>,
-) -> Result<Json<SignInStarted>> {
-    gateway.begin_github(device, start).map(Json)
+    Admits(caller): Admits,
+    Json(asked): Json<StartGitHubSignIn>,
+) -> Result<Json<GitHubSignInStarted>> {
+    github::start(gateway, caller, asked).await.map(Json)
 }
 
 async fn finish_github(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(finish): Json<FinishSignIn>,
+    Admits(caller): Admits,
+    Json(asked): Json<FinishGitHubSignIn>,
 ) -> Result<Json<()>> {
-    gateway.finish_github(device, finish).await.map(Json)
+    github::finish(gateway, caller, asked).await.map(Json)
 }
 
-async fn leave_github(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<()>> {
-    gateway.leave_github(device).await.map(Json)
+async fn leave_github(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<()>> {
+    let SignedOutOfGitHub { may_still_be_live } =
+        github::sign_out(gateway, caller, SignOutOfGitHub {}).await?;
+    match may_still_be_live {
+        true => Err(GatewayError::Worker(STILL_ALLOWED.into())),
+        false => Ok(Json(())),
+    }
 }
 
 async fn carries(
@@ -838,11 +850,11 @@ async fn pack(
 
 async fn repositories(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Query(AtMost { at_most }): Query<AtMost>,
+    Admits(caller): Admits,
+    Query(asked): Query<GetRepositories>,
 ) -> Result<Json<Known<Vec<GitHubRepository>>>> {
-    let at_most = Duration::from_secs(at_most);
-    gateway.repositories(device, at_most).await.map(Json)
+    let listed = github::get_repositories(gateway, caller, asked).await;
+    listed.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -1159,7 +1171,6 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
 pub async fn renew_sign_ins(gateway: Gateway) {
     loop {
         gateway.renew_chatgpts().await;
-        gateway.renew_github().await;
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }

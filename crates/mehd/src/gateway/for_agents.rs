@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError};
+use super::{Gateway, GatewayError, components::github};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
@@ -100,7 +100,7 @@ impl Gateway {
             Ask::OpenPr(open) => answer(open, |its| self.open_pr(worker, *its.new)).await,
             Ask::ChangePr(change) => {
                 answer(change, async |its| {
-                    self.change_pr(worker, &its.pr, its.change).await
+                    github::change(self, worker, &its.pr, its.change).await
                 })
                 .await
             }

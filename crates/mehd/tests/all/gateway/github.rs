@@ -1,4 +1,5 @@
 use super::adding::ByHand;
+use super::requests::as_if_older;
 use super::*;
 use axum::{
     Json, Router,
@@ -13,7 +14,10 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use meh_link::api::{
-    GitHubRepository, KnownProject, ProjectsThere, Report, SignInStarted, WorkerInfo, ask,
+    GitHubRepository, Hidden, KnownProject, ProjectsThere, Report, SignInStarted, WorkerInfo, ask,
+    github::{
+        FinishGitHubSignIn, GetPullRequest, GetRepositories, SignOutOfGitHub, StartGitHubSignIn,
+    },
 };
 use meh_proto::{
     known::Known,
@@ -525,6 +529,7 @@ async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
 async fn you_sign_in_to_github_once_at_the_gateway() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app) = (&remote.net.gateway, &remote.app);
 
@@ -554,7 +559,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         assert!(said.contains(why), "{said}");
         let again = refusal(finish(app, &state, "code=c0de").await);
         assert!(again.contains("isn't open any more"), "{again}");
-        assert!(gateway.github_token().unwrap().is_none());
+        assert!(gateway.github_token().is_none());
     }
 
     sign_in(&github, app, &mut news, &mut index).await;
@@ -566,7 +571,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     assert_eq!(github.how.lock().unwrap().issued, 1, "it's still good");
     gateway.end_github_soon();
     gateway.renew_github().await;
-    assert_eq!(gateway.github_token().unwrap().unwrap().0, "gho-2");
+    assert_eq!(gateway.github_token().unwrap().0, "gho-2");
     let (own, key) = (gateway.id(), gateway.key().clone());
     let folder = remote.net.dir.join("atlas");
     let with = |github| Elsewhere {
@@ -577,7 +582,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let again = Gateway::open_with(&folder, own, key, "atlas", there);
     let again = again.unwrap();
     assert!(again.index().github.is_signed_in());
-    assert_eq!(again.github_token().unwrap().unwrap().0, "gho-2");
+    assert_eq!(again.github_token().unwrap().0, "gho-2");
     drop(again);
     let (own, key) = (gateway.id(), gateway.key().clone());
     let without = Places {
@@ -586,11 +591,12 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     };
     let without = Gateway::open_with(&folder, own, key, "atlas", with(without));
     let without = without.unwrap();
+    tokio::spawn(without.clone().works());
     without.end_github_soon();
     without.renew_github().await;
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
-    assert_eq!(without.github_token().unwrap().unwrap().0, "gho-2");
+    assert_eq!(without.github_token().unwrap().0, "gho-2");
     without.lose_github_token();
     without.renew_github().await;
     let account = without.index().github.clone();
@@ -601,7 +607,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     gateway.end_github_soon();
     gateway.renew_github().await;
     until(&mut news, &mut index, |index| index.github.is_over).await;
-    assert!(gateway.github_token().unwrap().is_none());
+    assert!(gateway.github_token().is_none());
     sign_in(&github, app, &mut news, &mut index).await;
 
     let leave = async || app.post::<Value>("/v1/github/leave", &json!({})).await;
@@ -617,10 +623,61 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     }
 }
 
+async fn asks_all_of_github(github: &GitHub, app: &Client, is_older: bool) {
+    let redirect = BACK.to_owned();
+    let started = app.ask(StartGitHubSignIn { redirect }).await.unwrap();
+    let asked = openai::fields(started.url.split_once('?').unwrap().1);
+    github.set(|how| {
+        how.is_down = false;
+        how.challenge = asked["code_challenge"].clone();
+    });
+    let back = Hidden(format!("{BACK}?code=c0de&state={}", asked["state"]));
+    app.ask(FinishGitHubSignIn { back }).await.unwrap();
+    let yours = app.ask(GetRepositories::default()).await.unwrap();
+    assert_eq!(yours.is[0].name, "acme/api");
+    let now = GetPullRequest {
+        at_most: 0,
+        ..GetPullRequest::of(&number(482))
+    };
+    assert_eq!(app.ask(now).await.unwrap().is.title, "Fix it");
+    let missing = PrId::new("acme/web", 7).unwrap();
+    let missing = app.ask(GetPullRequest::of(&missing)).await.unwrap_err();
+    let said = missing.to_string();
+    assert!(said.contains("Could not resolve to a Repository"), "{said}");
+    let out = app.ask(SignOutOfGitHub {}).await.unwrap();
+    assert!(!out.may_still_be_live && github.how.lock().unwrap().revoked);
+
+    let started = begin(github, app).await;
+    finish(app, &started["state"], "code=c0de").await.unwrap();
+    github.set(|how| how.is_down = true);
+    let out = app.ask(SignOutOfGitHub {}).await;
+    match is_older {
+        true => assert!(out.unwrap_err().to_string().contains("couldn't be told")),
+        false => assert!(out.unwrap().may_still_be_live),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_uses_github_the_same_way_through_an_older_gateway() {
+    let github = GitHub::start().await;
+    github.change(482, checked(None));
+    github.set(|how| how.yours = vec![vec![there("acme/api", false)]]);
+    let net = Net::with_github(&github.at).await;
+    net.works();
+    let app = net.join("laptop", DeviceKind::App).await;
+    asks_all_of_github(&github, &app, false).await;
+    let older = as_if_older(&net, &app).await;
+    asks_all_of_github(&github, &older, true).await;
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    let refused = phone.ask(GetPullRequest::of(&number(482))).await;
+    assert!(refused.is_err(), "a phone manages nothing");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (desk, app) = (&remote.desk, &remote.app);
     let thread = remote.start("one").await;
@@ -712,6 +769,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
 async fn a_worker_clones_with_the_gateways_sign_in_and_only_what_a_project_has() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let address = "https://github.com/acme/before.git";
@@ -786,6 +844,7 @@ async fn a_worker_clones_with_the_gateways_sign_in_and_only_what_a_project_has()
 async fn everybody_shares_one_copy_of_a_pull_request() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
     let (gateway, desk, app) = (&remote.net.gateway, &remote.desk, &remote.app);
@@ -816,7 +875,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     assert_eq!(github.asked(), (2, 1), "nothing changed, so it only peeked");
 
     github.change(482, checked(Some("FAILURE")));
-    let watching = tokio::spawn(gateway.clone().watch_prs());
+    ask(0).await.unwrap();
     let fails = |index: &Index| {
         let threads = [one, two].map(|thread| index.threads[&thread].summary.pr.clone());
         threads
@@ -826,8 +885,6 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     };
     until(&mut news, &mut index, fails).await;
     assert_eq!(github.asked(), (3, 2), "one look for both threads");
-    watching.abort();
-
     let known = ask(60).await.unwrap();
     github.set(|how| how.is_down = true);
     let old = ask(0).await.unwrap();
@@ -858,6 +915,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
 async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
     github.change(482, checked(Some("SUCCESS")));
@@ -902,6 +960,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
 async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
     github.change(482, checked(Some("SUCCESS")));
@@ -949,6 +1008,7 @@ fn new_project(at: u64, remote: &str) -> (ProjectId, [Op; 2]) {
 async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let is_cloning = async || {
@@ -1018,6 +1078,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
 async fn everybody_shares_one_list_of_your_repositories() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
     let list = async |at_most: u64| {
@@ -1048,10 +1109,10 @@ async fn everybody_shares_one_list_of_your_repositories() {
     let api = &first.is[0];
     assert_eq!(api.remote, "https://github.com/acme/p1.git");
     assert_eq!(api.pushed_ms, 1_797_328_800_000);
-    assert_eq!(github.how.lock().unwrap().listed, 6);
+    assert_eq!(github.how.lock().unwrap().listed, 5);
 
     list(0).await.unwrap();
-    assert_eq!(github.how.lock().unwrap().listed, 7, "nothing changed");
+    assert_eq!(github.how.lock().unwrap().listed, 6, "nothing changed");
     github.set(|how| how.yours = vec![vec![there("acme/new", false)]]);
     assert_eq!(names(&list(0).await.unwrap()), ["acme/new"]);
 
@@ -1076,12 +1137,9 @@ async fn everybody_shares_one_list_of_your_repositories() {
     assert_eq!(why, "couldn't reach GitHub", "it forgot them");
 
     github.set(|how| how.is_down = false);
-    let a_peek = 1;
-    let last = github.how.lock().unwrap().listed + a_peek;
+    let last = github.how.lock().unwrap().listed;
     github.holds_back_from.send_replace(Some(last));
     let leave = async {
-        let listed = async || github.how.lock().unwrap().listed;
-        meh_testing::until(listed, |listed| *listed == last).await;
         let held = async || github.holds_back_from.receiver_count();
         meh_testing::until(held, |held| *held > 0).await;
         let left = app.post::<Value>("/v1/github/leave", &json!({})).await;
@@ -1103,6 +1161,7 @@ async fn everybody_shares_one_list_of_your_repositories() {
 async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     github.change(482, checked(Some("SUCCESS")));
@@ -1148,6 +1207,7 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
 async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
@@ -1188,6 +1248,7 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
 async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let github = GitHub::start().await;
     let net = Net::with_github(&github.at).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let mut news = app.follow(FollowNews {}).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;
@@ -1264,6 +1325,7 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
 async fn a_device_that_joins_brings_its_repositories_once() {
     let github = GitHub::start().await;
     let net = Net::with_github(&github.at).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let mut news = app.follow(FollowNews {}).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;

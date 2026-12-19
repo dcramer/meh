@@ -14,7 +14,7 @@ A thread has at most one open pull request. meh watches the one it opened, not o
 <Steps
   steps={[
     ["Opened", "The agent calls <code>pr_open</code>, for a draft"],
-    ["Watched", "meh looks for news every minute"],
+    ["Watched", "meh looks for news by itself"],
     ["Fixed", "A check fails, and wakes the agent"],
     ["Merged", "By you"],
     ["Archived", "The thread, an hour later. The bell says so"],
@@ -38,8 +38,8 @@ reach your devices.
 
 | A pull request | Is looked at |
 | --- | --- |
-| **That's open** | Every minute |
 | **An agent waits for** | Every 30 seconds |
+| **That's open** | Every minute, and every 5 minutes while no app is open |
 | **Of an archived thread** | Every hour |
 | **That's merged or closed** | No more |
 

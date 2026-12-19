@@ -6,7 +6,7 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
-    components::{agents, connectors, extensions, skills, usage},
+    components::{agents, connectors, extensions, github, skills, usage},
     links::Links,
     not_redone::{self, After, NotRedone, Went},
     shared::{
@@ -30,6 +30,7 @@ pub struct Components {
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
     pub(super) extensions: extensions::State,
+    pub(super) github: github::State,
     pub(super) skills: skills::State,
     pub(super) usage: usage::Book,
 }
@@ -66,6 +67,16 @@ impl Part for extensions::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.extensions
+    }
+}
+
+impl Part for github::State {
+    fn of(all: &Components) -> &Self {
+        &all.github
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.github
     }
 }
 
@@ -235,8 +246,8 @@ impl<'a> Step<'a> {
         let is_change = differs || self.tx.total_changes() > before;
         let settings = self.settings.write(&self.tx, self.now_ms)?;
         let secrets = self.secrets.write(&self.tx)?;
-        if let Some(by) = by.filter(|_| is_change) {
-            for line in &self.lines {
+        if let Some(by) = by {
+            for line in self.lines.iter().filter(|_| is_change) {
                 store::audit(&self.tx, self.now_ms, by, line, false)?;
             }
         }
@@ -308,7 +319,11 @@ impl View<'_> {
     }
 
     pub fn is_the_gateway(&self) -> bool {
-        self.access.is_the_gateway().is_ok()
+        self.still_works().is_ok()
+    }
+
+    pub fn still_works(&self) -> Result<()> {
+        self.access.is_the_gateway()
     }
 
     pub fn ends_for_who_is_out(&mut self) {
@@ -380,6 +395,14 @@ impl Core {
             self.used.insert(device, now_ms());
         }
         Ok(answer)
+    }
+
+    pub fn note(&mut self, by: &Caller, did: &[String]) -> Result<()> {
+        let now_ms = now_ms();
+        for did in did {
+            self.store.audit(now_ms, by.device(), did, false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn save_by<T>(

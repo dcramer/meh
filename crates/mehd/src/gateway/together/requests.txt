@@ -18,6 +18,10 @@ POST   /v2/devices/{device}/suspend     admin    SuspendDevice
 POST   /v2/extensions                   admin    AddExtension
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
+GET    /v2/github/repositories          admin    GetRepositories
+POST   /v2/github/sign-in               admin    StartGitHubSignIn
+POST   /v2/github/sign-in/finish        admin    FinishGitHubSignIn
+POST   /v2/github/sign-out              admin    SignOutOfGitHub
 POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon
 GET    /v2/index                        member   GetIndex
@@ -28,6 +32,7 @@ DELETE /v2/projects/{project}           admin    RemoveProject
 DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer
 PUT    /v2/projects/{project}/servers/{name} admin    SetProjectServer
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
+GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 POST   /v2/settings                     admin    ChangeSettings
 POST   /v2/skills/check                 admin    CheckSkills
 POST   /v2/skills/update                admin    UpdateSkills

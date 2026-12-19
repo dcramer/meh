@@ -86,10 +86,16 @@ and never add one.
 ## What other services say
 
 Only the gateway asks another service, once for everyone. It looks in the background, with [a job](#a-job), and keeps what
-it found in its component, as `components/skills` does. Pull requests, icons and newest agents still have a `Source` in a
+it found in its component, as `components/skills` and `components/github` do. Newest agents still have a `Source` in a
 `Kept` and a loop, until they're redone. Workers ask with an `Ask`, and clients hear `News`.
 
 `shared/github.rs` is how anything asks GitHub: `view.github()` has the session and knows how much GitHub still allows.
+It doesn't know what a pull request is. `components/github` has those, your repositories, signing in, git for workers, and
+which device may see or change what. All of those rules are functions on the settings and the index in its `rules.rs`.
+
+One job looks at all pull requests that are due, since GitHub is asked about 100 at once. After each look, and when a
+thread, an app or the session changes, it works out when the next is due. One that's asked for between is looked at by
+itself, and everyone who asks meanwhile gets that answer. Of two looks, the one that began later counts.
 
 ## Where a rule goes
 
@@ -152,6 +158,9 @@ kind of `News`, and a line in `Index::apply`.
 
 `Core::act` is a save that somebody asked for: `log` in its `Step` says what they did, and is saved with it. When nothing
 changed, nothing is logged.
+
+What a component did elsewhere, such as at GitHub, can't be undone by a save that fails. `Core::note` writes that in the
+log, also when the device was suspended meanwhile or the gateway is moving.
 
 `gateway/not_redone.rs` has what else has to happen then, until its component is redone. Its part of the save is `fit`,
 which writes with the same `tx()` and says with `after` what follows in memory.

@@ -1,17 +1,10 @@
-use super::{
-    Core, Gateway, GatewayError, Result,
-    shared::{access::is_for, trouble::Trouble},
-};
+use super::{Core, Gateway, GatewayError, Result, components::github, shared::access::is_for};
 use meh_link::{
     api::{Ask, StartThread, ThreadCommand, ask},
     shared::State,
 };
-use meh_proto::{
-    id::{DeviceId, ProjectId, ThreadId},
-    pr::{NewPr, PrDetail, PrId, github_repository},
-};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
-const SIGNED_OUT: Trouble = Trouble::SignedOut("GitHub");
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
 const ONLY_MESSAGES: &str = "an agent can only message or interrupt another thread";
@@ -23,19 +16,9 @@ fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     }
 }
 
-fn repositories_of(state: &State, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {
-    let some = state.projects.iter().filter(|(id, _)| is_one(**id));
-    some.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
-        .collect()
-}
-
 impl Core {
     pub(super) fn is_for(&self, worker: DeviceId, project: ProjectId) -> bool {
         is_for(&self.index.state, worker, project)
-    }
-
-    fn repositories_for(&self, worker: DeviceId) -> Vec<String> {
-        repositories_of(&self.index.state, |id| self.is_for(worker, id))
     }
 
     pub(super) fn runs_on(&self, worker: DeviceId, thread: ThreadId) -> bool {
@@ -109,66 +92,7 @@ impl Gateway {
     }
 
     pub(super) fn is_only_for_others(&self, state: &State, worker: DeviceId, remote: &str) -> bool {
-        let others = repositories_of(state, |id| !is_for(state, worker, id));
-        github_repository(remote).is_some_and(|name| self.is_among(&others, &[&name]))
+        let now_called = |name: &str| self.0.github.now_called(name);
+        github::is_only_for_others(state, worker, remote, now_called)
     }
-
-    fn is_among(&self, its: &[String], names: &[&str]) -> bool {
-        let github = &self.0.github;
-        its.iter().any(|its| {
-            let now = github.now_called(its);
-            let is_it =
-                |name: &&str| name.eq_ignore_ascii_case(its) || name.eq_ignore_ascii_case(&now);
-            names.iter().any(is_it)
-        })
-    }
-
-    async fn has_one_of(&self, worker: DeviceId, names: &[&str]) -> Result<bool> {
-        let its = self.core().repositories_for(worker);
-        if self.is_among(&its, names) {
-            return Ok(true);
-        }
-        self.0.github.learn_names(&its).await?;
-        Ok(self.is_among(&its, names))
-    }
-
-    pub(super) fn knows_its_pr(
-        &self,
-        core: &Core,
-        worker: DeviceId,
-        id: &PrId,
-        pr: &PrDetail,
-    ) -> bool {
-        self.is_among(
-            &core.repositories_for(worker),
-            &[&repository_of(id), &pr.from],
-        )
-    }
-
-    pub(super) async fn may_see_pr(
-        &self,
-        worker: DeviceId,
-        id: &PrId,
-        pr: &PrDetail,
-    ) -> Result<()> {
-        let into = repository_of(id);
-        let is_its_own = self.has_one_of(worker, &[&into, &pr.from]).await?;
-        only_if(is_its_own, &not_a_project(&into))
-    }
-
-    pub(super) async fn may_open_pr(&self, worker: DeviceId, new: &NewPr) -> Result<()> {
-        if self.0.github.token().is_none() {
-            return Err(SIGNED_OUT.into());
-        }
-        let is_its_own = self.has_one_of(worker, &[&new.from]).await?;
-        only_if(is_its_own, &not_a_project(&new.from))
-    }
-}
-
-fn repository_of(id: &PrId) -> String {
-    format!("{}/{}", id.owner(), id.repository())
-}
-
-fn not_a_project(repository: &str) -> String {
-    format!("{repository} isn't one of this device's projects in meh. Add it as a project first")
 }

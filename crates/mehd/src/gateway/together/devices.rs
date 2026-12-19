@@ -1,7 +1,7 @@
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{connectors, skills},
+        components::{connectors, github, skills},
         shared::{api::Software, devices},
     },
     now_ms,
@@ -21,6 +21,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         agents: _,
         connectors: _,
         extensions: _,
+        github: _,
         skills: _,
         usage: _,
     } = view.parts();
@@ -65,6 +66,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         agents: _,
         connectors: _,
         extensions: _,
+        github: _,
         skills: _,
         usage: _,
     } = view.parts();
@@ -102,6 +104,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
     }
     view.devices().opens(app);
     view.work(|work| work.apps_are_open(true));
+    github::plan(&mut view);
     let info = AppInfo {
         online: true,
         seen_ms: now_ms(),
@@ -119,6 +122,7 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
     }
     let is_one_open = view.devices().has_an_app_open();
     view.work(|work| work.apps_are_open(is_one_open));
+    github::plan(&mut view);
     let Some(info) = view.index().apps.get(&app).cloned() else {
         return;
     };
@@ -128,8 +132,4 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
         ..info
     };
     app_is(core, app, info);
-}
-
-pub fn github_changed(view: &mut View) {
-    skills::github_changed(view);
 }

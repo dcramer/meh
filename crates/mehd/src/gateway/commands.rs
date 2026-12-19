@@ -2,6 +2,7 @@ use super::{
     Gateway, GatewayError, Keep, Result,
     agents::leftover::sets_up,
     base::secrets::SecretId,
+    components::github::note_click,
     lending::BY_YOU,
     save::While,
     shared::{
@@ -97,7 +98,7 @@ impl Gateway {
             command => command,
         };
         let worker = self.worker_of(thread)?;
-        self.core().note_click(worker, thread, &command, now_ms());
+        note_click(&mut self.core().view(), worker, thread, &command);
         match command {
             ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
                 self.core().only_up_to_date(worker)?;

@@ -1,0 +1,589 @@
+use super::*;
+use crate::gateway::{
+    base::secrets::SecretId,
+    bench::{Bench, Worker, project, summary},
+    changes::Op,
+};
+use crate::passage::Errand;
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::State as Shared,
+    http::{HeaderMap, Method, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::{delete, get as gets, post},
+};
+use meh_link::api::{Report, What, WorkerInfo};
+use meh_proto::{
+    event::{Awaited, Checks, PrState, PullRequest, Wait},
+    id::{ProfileId, ProjectId, ThreadId, WaitId},
+    pr::{NewPr, PrId},
+    thread::Summary,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+#[derive(Clone)]
+pub(super) struct Pretend {
+    at: String,
+    pub(super) seen: Arc<Mutex<Seen>>,
+    pub(super) may_answer: Arc<Semaphore>,
+}
+
+#[derive(Default)]
+pub(super) struct Seen {
+    pub(super) codes: u32,
+    pub(super) renewals: Vec<String>,
+    pub(super) revoked: Vec<String>,
+    pub(super) is_down: bool,
+    pub(super) refuses: bool,
+    title: String,
+    asked: Vec<Vec<u64>>,
+    queries: Vec<String>,
+    holds: Option<&'static str>,
+    why: Option<&'static str>,
+    is_open_already: bool,
+}
+
+impl Pretend {
+    pub(super) async fn starts() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let github = Self {
+            at: format!("http://{}", listener.local_addr().unwrap()),
+            seen: Arc::default(),
+            may_answer: Arc::new(Semaphore::new(1000)),
+        };
+        let who = gets(async || Json(json!({"login": "dana"})));
+        let router = Router::new()
+            .route("/login/oauth/access_token", post(grants))
+            .route("/applications/{app}/grant", delete(revokes))
+            .route("/user", who)
+            .route("/graphql", post(answers))
+            .fallback(git)
+            .with_state(github.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        github
+    }
+
+    pub(super) fn bench(&self) -> Bench {
+        let bench = Bench::with_github(&self.at);
+        tokio::spawn(bench.gateway.clone().works());
+        bench
+    }
+
+    pub(super) fn set(&self, change: impl FnOnce(&mut Seen)) {
+        change(&mut self.seen.lock().unwrap());
+    }
+
+    fn times(&self, what: &str) -> usize {
+        let seen = self.seen.lock().unwrap();
+        seen.queries.iter().filter(|its| its.contains(what)).count()
+    }
+
+    fn holds_back(&self, what: &'static str) {
+        self.answers_nothing_yet();
+        self.set(|seen| seen.holds = Some(what));
+    }
+
+    async fn is_asked(&self, what: &str) {
+        let times = async || self.times(what);
+        meh_testing::until(times, |times| *times > 0).await;
+    }
+
+    fn asked(&self) -> Vec<Vec<u64>> {
+        self.seen.lock().unwrap().asked.clone()
+    }
+
+    pub(super) fn answers_nothing_yet(&self) {
+        self.may_answer.forget_permits(usize::MAX);
+    }
+}
+
+async fn grants(Shared(github): Shared<Pretend>, body: String) -> Response {
+    let asked: BTreeMap<_, _> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let number = {
+        let mut seen = github.seen.lock().unwrap();
+        match asked.get("refresh_token") {
+            Some(token) => seen.renewals.push(token.clone()),
+            None => seen.codes += 1,
+        }
+        1 + seen.renewals.len()
+    };
+    github.may_answer.acquire().await.unwrap().forget();
+    let seen = github.seen.lock().unwrap();
+    if seen.is_down {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if seen.refuses {
+        return Json(json!({"error": "bad_refresh_token"})).into_response();
+    }
+    let granted = json!({
+        "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
+        "expires_in": 8 * 60 * 60,
+    });
+    Json(granted).into_response()
+}
+
+async fn revokes(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> StatusCode {
+    let mut seen = github.seen.lock().unwrap();
+    if seen.is_down {
+        return StatusCode::BAD_GATEWAY;
+    }
+    let token = asked["access_token"].as_str().unwrap().to_owned();
+    seen.revoked.push(token);
+    StatusCode::NO_CONTENT
+}
+
+async fn git(Shared(github): Shared<Pretend>, uri: Uri) -> &'static str {
+    github.set(|seen| seen.queries.push(format!("git {uri}")));
+    "refs"
+}
+
+fn about_opening(query: &str, is_open_already: bool) -> Option<Value> {
+    let is = |what: &str| query.contains(what);
+    let its = json!({"id": "R1", "defaultBranchRef": {"name": "main"}});
+    if is("into: repository") {
+        return Some(json!({"data": {"into": its, "from": its}}));
+    }
+    if is("createPullRequest") && is_open_already {
+        let message = "A pull request already exists for acme:meh/fix-it.";
+        return Some(json!({"data": null, "errors": [{"message": message}]}));
+    }
+    if is("createPullRequest") {
+        let opened = json!({"pullRequest": {"number": 7}});
+        return Some(json!({"data": {"createPullRequest": opened}}));
+    }
+    let there = json!({"number": 7, "headRepository": {"id": "R1"}});
+    let all = json!({"pullRequests": {"nodes": [there]}});
+    is("node(id: $id)").then(|| json!({"data": {"node": all}}))
+}
+
+async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Response {
+    let query = asked["query"].as_str().unwrap();
+    let (holds, why, is_open_already) = {
+        let mut seen = github.seen.lock().unwrap();
+        seen.queries.push(query.to_owned());
+        (seen.holds, seen.why, seen.is_open_already)
+    };
+    let numbers = query.split("pullRequest(number: ").skip(1);
+    let numbers = numbers.map(|rest| rest.split(')').next().unwrap().parse().unwrap());
+    let numbers: Vec<u64> = numbers.collect();
+    let title = {
+        let mut seen = github.seen.lock().unwrap();
+        if !numbers.is_empty() && !query.contains("headRefName") {
+            seen.asked.push(numbers.clone());
+        }
+        seen.title.clone()
+    };
+    if holds.is_none_or(|holds| query.contains(holds)) {
+        github.may_answer.acquire().await.unwrap().forget();
+    }
+    if let Some(message) = why {
+        let errors = json!([{"message": message, "path": ["p0"]}]);
+        return Json(json!({"data": null, "errors": errors})).into_response();
+    }
+    if let Some(said) = about_opening(query, is_open_already) {
+        return Json(said).into_response();
+    }
+    if query.contains(" r0: ") {
+        let now = json!({"r0": {"nameWithOwner": "acme/api"}});
+        return Json(json!({"data": now})).into_response();
+    }
+    let each = numbers.iter().enumerate().map(|(at, number)| {
+        let pr = json!({
+            "id": format!("PR_{number}"), "number": number, "title": title, "state": "OPEN",
+            "url": format!("https://github.com/acme/api/pull/{number}"), "isDraft": false,
+            "headRefName": "meh/fix-it", "headRefOid": "a".repeat(40),
+            "headRepository": {"nameWithOwner": "acme/api"}, "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN", "viewerDidAuthor": true,
+        });
+        let found = json!({"viewerDefaultMergeMethod": "SQUASH", "pullRequest": pr});
+        (format!("p{at}"), found)
+    });
+    let data: serde_json::Map<_, _> = each.collect();
+    Json(json!({"data": data})).into_response()
+}
+
+pub(super) fn session(number: u32, ends_ms: u64) -> String {
+    let session = json!({
+        "who": "dana", "access": format!("gho-{number}"), "refresh": format!("ghr-{number}"),
+        "ends_ms": ends_ms,
+    });
+    session.to_string()
+}
+
+pub(super) const HOUR: u64 = 60 * 60 * 1000;
+
+pub(super) fn is_signed_in(bench: &Bench, ends_ms: u64) {
+    let session = session(1, ends_ms);
+    bench.is_given(&SecretId::GitHub, &session).unwrap();
+}
+
+pub(super) fn shows_no_token(bench: &Bench) {
+    let shown = bench.gateway.with(|core| {
+        let view = core.view();
+        let its = (view.mine::<State>(), view.secrets(), view.index());
+        format!("{its:?}")
+    });
+    assert!(shown.contains("dana"), "it shows something");
+    assert!(!shown.contains("gho-") && !shown.contains("ghr-"));
+}
+
+fn id(number: u64) -> PrId {
+    PrId::new("acme/api", number).unwrap()
+}
+
+fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
+    let mut summary = summary(ProfileId::made_at(1));
+    summary.pr = Some(PullRequest {
+        number,
+        url: format!("https://github.com/acme/api/pull/{number}"),
+        state: PrState::Open,
+        checks: Checks::None,
+        changes_requested: false,
+    });
+    let wait = |what| Wait {
+        id: WaitId::made_at(1),
+        what,
+        text: String::new(),
+        until_ms: u64::MAX,
+    };
+    summary.waits = waits_for.into_iter().map(wait).collect();
+    summary
+}
+
+fn has_a_project(bench: &Bench) -> ProjectId {
+    has_a_project_at(bench, "acme/api")
+}
+
+fn has_a_project_at(bench: &Bench, repository: &str) -> ProjectId {
+    let api = ProjectId::made_at(1);
+    bench.gateway.set(project(api, "api")).unwrap();
+    let remote = Some(format!("https://github.com/{repository}"));
+    let op = Op::ProjectRemote { id: api, remote };
+    bench.gateway.set(op).unwrap();
+    api
+}
+
+fn lists(bench: &Bench, worker: &Worker, all: Vec<(ThreadId, Summary)>) {
+    let api = ProjectId::made_at(1);
+    let threads = all.into_iter();
+    let threads = threads.map(|(id, summary)| (id, (api, summary)));
+    let hello = Report::Hello {
+        info: WorkerInfo::default(),
+        threads: threads.collect(),
+        projects: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    worker.reports(&bench.gateway, hello);
+}
+
+fn is_told_of(what: &What, title: &str) -> bool {
+    let Ok(told) = serde_json::to_value(what) else {
+        return false;
+    };
+    told.to_string().contains(title)
+}
+
+fn all_are_due(bench: &Bench) {
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        let long_ago = now_ms() - HOUR;
+        let looked = &mut view.mine_mut::<State>().pulls.looked;
+        looked.values_mut().for_each(|at| *at = long_ago);
+        plan(&mut view);
+    });
+}
+
+fn title(bench: &Bench, number: u64) -> Option<String> {
+    let index = bench.gateway.index();
+    index.prs.get(&id(number)).map(|card| card.title.clone())
+}
+
+async fn is_shown(bench: &Bench, number: u64, wanted: &str) {
+    let title = async || title(bench, number);
+    meh_testing::until(title, |it| it.as_deref() == Some(wanted)).await;
+}
+
+#[tokio::test]
+async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.title = "it was so".into());
+    let bench = github.bench();
+    has_a_project(&bench);
+    let [mut one, mut two] = [2, 3].map(|at| Worker::joins(&bench.gateway, at));
+    let [a, b, c] = [1, 2, 3].map(ThreadId::made_at);
+    lists(&bench, &one, vec![(a, with(1, None)), (b, with(1, None))]);
+    lists(&bench, &two, vec![(c, with(2, Some(Awaited::Checks)))]);
+    assert_eq!(github.asked(), Vec::<Vec<u64>>::new(), "nobody signed in");
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    for number in [1, 2] {
+        is_shown(&bench, number, "it was so").await;
+    }
+    assert_eq!(github.asked(), [[1, 2]]);
+    one.is_asked(|what| is_told_of(what, "it was so")).await;
+    two.is_asked(|what| is_told_of(what, "it was so")).await;
+
+    all_are_due(&bench);
+    let looks = async || github.asked().len();
+    meh_testing::until(looks, |looks| *looks == 2).await;
+    github.set(|seen| seen.title = "it came later".into());
+    let ended = async || {
+        let key = Key::new(meh_link::api::work::Kind::PullRequests, "");
+        bench
+            .gateway
+            .with(|core| core.view().work(|work| work.joins(&key)))
+            .is_none()
+    };
+    meh_testing::until(ended, |ended| *ended).await;
+    all_are_due(&bench);
+    one.is_asked(|what| is_told_of(what, "it came later")).await;
+    two.is_asked(|what| is_told_of(what, "it came later")).await;
+    meh_testing::until(ended, |ended| *ended).await;
+    assert!(
+        one.wasnt_asked(|what| is_told_of(what, "it came later")),
+        "once is enough"
+    );
+    assert_eq!(github.asked(), [[1, 2], [1, 2], [1, 2]]);
+}
+
+#[tokio::test]
+async fn whats_waited_for_is_looked_at_right_after_a_restart() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.title = "it was so".into());
+    let mut bench = github.bench();
+    has_a_project(&bench);
+    let worker = Worker::joins(&bench.gateway, 2);
+    let thread = (ThreadId::made_at(1), with(1, Some(Awaited::Review)));
+    lists(&bench, &worker, vec![thread]);
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    is_shown(&bench, 1, "it was so").await;
+    github.set(|seen| seen.title = "it came later".into());
+    bench.gateway = bench.opened_again();
+    assert_eq!(title(&bench, 1).as_deref(), Some("it was so"), "it's kept");
+    let mut worker = worker;
+    worker.comes_back(&bench.gateway);
+    tokio::spawn(bench.gateway.clone().works());
+    worker
+        .is_asked(|what| is_told_of(what, "it came later"))
+        .await;
+    assert_eq!(github.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_for_an_account_thats_gone_isnt_kept() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    github.answers_nothing_yet();
+    let looks = tokio::spawn({
+        let gateway = bench.gateway.clone();
+        async move { get(&gateway, &id(1), Duration::ZERO).await }
+    });
+    let asked = async || github.asked().len();
+    meh_testing::until(asked, |asked| *asked == 1).await;
+    let other = session(2, now_ms() + 8 * HOUR).replace("dana", "robin");
+    bench.is_given(&SecretId::GitHub, &other).unwrap();
+    github.may_answer.add_permits(1);
+    let refused = looks.await.unwrap().unwrap_err().to_string();
+    assert!(refused.contains("isn't signed in"), "{refused}");
+    assert_eq!(title(&bench, 1), None);
+}
+
+#[tokio::test]
+async fn a_full_disk_costs_no_news_and_what_nobody_uses_is_forgotten() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.title = "one".into());
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let database = bench.refuse("INSERT ON kept");
+    let known = get(&bench.gateway, &id(1), Duration::ZERO).await.unwrap();
+    assert_eq!(known.is.title, "one");
+    assert_eq!(title(&bench, 1).as_deref(), Some("one"));
+    assert_eq!(bench.opened_again().index().prs.get(&id(1)), None);
+    crate::gateway::bench::allow(&database);
+    github.set(|seen| seen.title = "two".into());
+    get(&bench.gateway, &id(1), Duration::ZERO).await.unwrap();
+    assert!(bench.opened_again().index().prs.contains_key(&id(1)));
+
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        view.mine_mut::<State>().pulls.is_from_long_ago(&id(1));
+        plan(&mut view);
+    });
+    let title = async || title(&bench, 1);
+    meh_testing::until(title, Option::is_none).await;
+    assert_eq!(bench.opened_again().index().prs.get(&id(1)), None);
+    assert_eq!(github.asked().len(), 2);
+}
+
+#[test]
+fn nothing_shows_a_token_or_how_a_sign_in_comes_back() {
+    let bench = Bench::with_github("http://127.0.0.1:1");
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    shows_no_token(&bench);
+}
+
+#[tokio::test]
+async fn nobody_waits_for_a_gateway_that_moved() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    bench.gateway.hold("desk").unwrap();
+    let refused = get(&bench.gateway, &id(1), Duration::ZERO).await;
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("desk is taking over"), "{why}");
+    assert_eq!(github.asked().len(), 0);
+}
+
+struct Desk {
+    github: Pretend,
+    bench: Bench,
+    worker: Worker,
+}
+
+impl Desk {
+    async fn for_a_project_at(repository: &str) -> Self {
+        let github = Pretend::starts().await;
+        github.set(|seen| seen.title = "it was so".into());
+        let bench = github.bench();
+        has_a_project_at(&bench, repository);
+        is_signed_in(&bench, now_ms() + 8 * HOUR);
+        let worker = Worker::joins(&bench.gateway, 2);
+        Self {
+            github,
+            bench,
+            worker,
+        }
+    }
+
+    fn opens(&self) -> impl Future<Output = Result<Known<meh_proto::pr::PrDetail>>> {
+        let new = NewPr {
+            repository: "acme/api".into(),
+            from: "acme/api".into(),
+            branch: "meh/fix-it".into(),
+            title: "Fix it".into(),
+            body: String::new(),
+            draft: false,
+        };
+        let (gateway, worker) = (self.bench.gateway.clone(), self.worker.id);
+        async move { open(&gateway, worker, new).await }
+    }
+
+    fn says_it_opened(&self) -> bool {
+        let log = self.bench.audited();
+        log.contains(&"opened pull request acme/api#7".to_owned())
+    }
+}
+
+#[tokio::test]
+async fn whats_opened_is_logged_though_its_device_was_suspended_meanwhile() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    desk.github.holds_back("createPullRequest");
+    let meanwhile = async {
+        desk.github.is_asked("createPullRequest").await;
+        let suspends = |state: &mut meh_link::shared::State| {
+            let device = state.devices.get_mut(&desk.worker.id).unwrap();
+            device.suspended = Some(device.suspended_at(now_ms()));
+        };
+        desk.bench.edits(suspends).unwrap();
+        desk.github.may_answer.add_permits(1);
+    };
+    let (opened, ()) = tokio::join!(desk.opens(), meanwhile);
+    assert_eq!(opened.unwrap().is.number, 7);
+    assert!(desk.says_it_opened());
+    desk.opens().await.unwrap_err();
+}
+
+#[tokio::test]
+async fn whats_opened_is_logged_and_answered_though_a_move_begins() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    let gateway = &desk.bench.gateway;
+    desk.github.holds_back("createPullRequest");
+    let meanwhile = async {
+        desk.github.is_asked("createPullRequest").await;
+        let still = gateway.stands_still().await.unwrap();
+        gateway.hold("desk").unwrap();
+        desk.github.may_answer.add_permits(1);
+        still
+    };
+    let (opened, still) = tokio::join!(desk.opens(), meanwhile);
+    assert_eq!(opened.unwrap().is.number, 7);
+    gateway.carry_on();
+    drop(still);
+    assert!(desk.says_it_opened());
+}
+
+#[tokio::test]
+async fn one_thats_open_already_is_read_and_nobody_is_said_to_have_opened_it() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    desk.github.set(|seen| seen.is_open_already = true);
+    assert_eq!(desk.opens().await.unwrap().is.number, 7);
+    assert!(!desk.says_it_opened());
+}
+
+#[tokio::test]
+async fn the_gateway_before_this_one_changes_nothing_until_its_settled() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    let gateway = &desk.bench.gateway;
+    gateway.only(desk.worker.id);
+    desk.opens().await.unwrap_err();
+    let errand = Errand {
+        method: Method::GET,
+        repository: "acme/api".into(),
+        rest: "info/refs".into(),
+        query: Some("service=git-receive-pack".into()),
+        headers: HeaderMap::new(),
+        body: Body::empty(),
+    };
+    carry(gateway, desk.worker.id, errand).await.unwrap_err();
+    let asked = desk.github.times("createPullRequest") + desk.github.times("git ");
+    assert_eq!(asked, 0);
+}
+
+#[tokio::test]
+async fn a_device_hears_of_a_renamed_repository_also_when_a_move_was_called_off() {
+    for moves in [false, true] {
+        let mut desk = Desk::for_a_project_at("acme/before").await;
+        let gateway = desk.bench.gateway.clone();
+        desk.github.holds_back("r0: repository");
+        let thread = (ThreadId::made_at(1), with(1, None));
+        lists(&desk.bench, &desk.worker, vec![thread]);
+        desk.github.is_asked("r0: repository").await;
+        if moves {
+            let still = gateway.stands_still().await.unwrap();
+            gateway.hold("desk").unwrap();
+            gateway.carry_on();
+            drop(still);
+        }
+        desk.github.may_answer.add_permits(10);
+        let hears = desk.worker.is_asked(|what| is_told_of(what, "it was so"));
+        hears.await;
+    }
+}
+
+#[tokio::test]
+async fn everybody_who_asks_hears_the_real_reason() {
+    let desk = Desk::for_a_project_at("acme/api").await;
+    desk.github.set(|seen| seen.why = Some("the real reason"));
+    desk.github.holds_back("pullRequest(number");
+    let asks = (0..8).map(|_| {
+        let gateway = desk.bench.gateway.clone();
+        tokio::spawn(async move { get(&gateway, &id(1), Duration::ZERO).await })
+    });
+    let asks: Vec<_> = asks.collect();
+    desk.github.is_asked("pullRequest(number").await;
+    desk.github.may_answer.add_permits(100);
+    for asked in asks {
+        let why = asked.await.unwrap().unwrap_err().to_string();
+        assert!(why.contains("the real reason"), "{why}");
+    }
+    let times = desk.github.times("pullRequest(number");
+    assert!(times <= 2, "asked {times} times");
+}

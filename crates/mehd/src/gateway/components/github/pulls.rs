@@ -1,0 +1,179 @@
+mod held;
+mod looking;
+mod telling;
+#[cfg(test)]
+mod tests;
+
+use super::{
+    Found, SIGNED_OUT, State, Wanted, asking, asks,
+    clicks::Click,
+    follow, found, may_act, note,
+    rules::{is_among, repositories_for, repository_of},
+};
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Result, View,
+        base::{Tx, db},
+    },
+    now_ms,
+};
+use meh_link::api::work::{Key, Kind};
+use meh_proto::{
+    event::{Awaited, PrState},
+    id::DeviceId,
+    known::Known,
+    pr::{NewPr, PrChange, PrDetail, PrId},
+    thread::Summary,
+};
+use std::time::Duration;
+
+pub(super) use held::Pulls;
+pub use looking::plan;
+pub use telling::catch_up;
+
+const KIND: &str = "pr";
+const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
+const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
+
+pub(super) fn load(tx: &Tx) -> Result<Pulls> {
+    Ok(Pulls::of(db::kept(tx, KIND)?))
+}
+
+pub(super) fn show(view: &mut View) {
+    let held = view.mine::<State>().pulls.all();
+    for (id, held) in held {
+        telling::shows(view, id, Some(&held));
+    }
+}
+
+pub(super) fn pr_of(summary: &Summary) -> Option<PrId> {
+    PrId::of_url(&summary.pr.as_ref()?.url)
+}
+
+fn is_waited_for(summary: &Summary) -> bool {
+    let mut waits = summary.waits.iter();
+    waits.any(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review))
+}
+
+fn is_open(summary: &Summary) -> bool {
+    let pr = summary.pr.as_ref();
+    pr.is_some_and(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
+}
+
+pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Summary>) {
+    let matters = |summary: &Summary| {
+        let id = pr_of(summary)?;
+        let is_archived = summary.archived.is_some();
+        Some((id, is_open(summary), is_archived, is_waited_for(summary)))
+    };
+    if before.and_then(matters) != now.and_then(matters) {
+        plan(view);
+    }
+}
+
+pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
+    let wanted = gateway.with(|core| Wanted::since(&core.view(), at_most, now_ms()));
+    let find = |view: &mut View| {
+        let pulls = &view.mine::<State>().pulls;
+        if let Some(known) = pulls.that_meets(id, wanted, now_ms()) {
+            return Ok(Found::There(known));
+        }
+        let is_looked_at = pulls.is_looked_at(id);
+        let under_way = view.work(|work| work.joins(&looking::key()));
+        if let Some(asking) = under_way.filter(|_| is_looked_at) {
+            return Ok(Found::Comes(asking));
+        }
+        let key = Key::new(Kind::PullRequests, id.to_string());
+        let looks = looking::looks_at_one(gateway.clone(), id.clone());
+        asks(view, key, looks)
+    };
+    found(gateway, find).await
+}
+
+pub async fn for_device(
+    gateway: &Gateway,
+    worker: DeviceId,
+    id: &PrId,
+    at_most: Duration,
+) -> Result<Known<PrDetail>> {
+    let known = get(gateway, id, at_most).await?;
+    let into = repository_of(id);
+    reaches(gateway, worker, &[&into, &known.is.from], &into).await?;
+    Ok(known)
+}
+
+async fn reaches(gateway: &Gateway, worker: DeviceId, names: &[&str], named: &str) -> Result<()> {
+    let (github, its) = gateway.with(|core| {
+        let view = core.view();
+        let its = repositories_for(&view.index().state, worker);
+        (view.github().clone(), its)
+    });
+    let is_its_own = || is_among(&its, names, |name| github.now_called(name));
+    if !is_its_own() {
+        let learned = github.learn_names(&its).await;
+        learned.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
+    }
+    match is_its_own() {
+        true => Ok(()),
+        false => Err(GatewayError::Worker(not_a_project(named).into())),
+    }
+}
+
+fn not_a_project(repository: &str) -> String {
+    format!("{repository} isn't one of this device's projects in meh. Add it as a project first")
+}
+
+async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Known<PrDetail>> {
+    match get(gateway, id, Duration::ZERO).await {
+        Err(_) => looking::only_reads(gateway, id).await,
+        known => known,
+    }
+}
+
+pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
+    let caller = may_act(gateway, worker)?;
+    let github = gateway.with(|core| core.view().github().clone());
+    github.token().ok_or(SIGNED_OUT)?;
+    reaches(gateway, worker, &[&new.from], &new.from).await?;
+    let opened = asking::open(&github, &new).await;
+    let opened = opened.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
+    if opened.is_new {
+        let number = opened.id.number();
+        let what = format!("opened pull request {}#{number}", new.repository);
+        note(gateway, &caller, &[what]);
+    }
+    after_a_change(gateway, &opened.id).await
+}
+
+pub async fn change(
+    gateway: &Gateway,
+    worker: DeviceId,
+    id: &PrId,
+    change: PrChange,
+) -> Result<Known<PrDetail>> {
+    let caller = may_act(gateway, worker)?;
+    let click = Click {
+        worker,
+        pr: id.clone(),
+        change: change.clone(),
+    };
+    let was_clicked = gateway.with(|core| {
+        let mut view = core.view();
+        view.mine_mut::<State>().clicks.take(&click, now_ms())
+    });
+    if !was_clicked {
+        return Err(GatewayError::Worker(NOBODY_CLICKED.into()));
+    }
+    let before = for_device(gateway, worker, id, BEFORE_A_CHANGE).await?.is;
+    let github = gateway.with(|core| core.view().github().clone());
+    let changed = asking::change(&github, &before, &change).await;
+    changed.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
+    let did = match change {
+        PrChange::Ready => "marked ready",
+        PrChange::Approve => "approved",
+        PrChange::Comment { .. } => "commented on",
+        PrChange::Merge => "merged",
+    };
+    note(gateway, &caller, &[format!("{did} pull request {id}")]);
+    after_a_change(gateway, id).await
+}

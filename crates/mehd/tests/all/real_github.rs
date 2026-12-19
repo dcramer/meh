@@ -3,10 +3,7 @@ use meh_proto::{
     event::PrState,
     pr::{PrDetail, PrId},
 };
-use mehd::gateway::{
-    github::{GitHub, Places},
-    kept::Source,
-};
+use mehd::gateway::github::{self, GitHub, Places};
 use std::process::Command;
 
 fn listed(state: &str) -> Vec<serde_json::Value> {
@@ -53,9 +50,9 @@ async fn read(repo: &str, numbers: &[u64]) -> Vec<PrDetail> {
     let ids = numbers.iter().map(|number| PrId::new(repo, *number));
     let ids: Vec<_> = ids.collect::<Result<_, _>>().unwrap();
     let github = github_as_gh();
-    let peeked = github.peek(&ids).await.unwrap();
+    let peeked = github::peek(&github, &ids).await.unwrap();
     assert!(peeked.values().all(Result::is_ok) && peeked.len() == ids.len());
-    let read = github.read(&ids).await.unwrap();
+    let read = github::read(&github, &ids).await.unwrap();
     read.into_values().map(Result::unwrap).collect()
 }
 

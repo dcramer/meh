@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fmt::Write,
+    fmt::{self, Write},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -88,9 +88,10 @@ impl Session {
         works.then(|| Hidden(self.access.clone()))
     }
 
-    pub fn needs_renewing(&self, was_refused: bool) -> bool {
-        let ends_soon = self.ends_ms.is_some_and(|ends| ends < now_ms() + MARGIN_MS);
-        !self.is_over && (ends_soon || was_refused)
+    pub fn renews_ms(&self, was_refused: bool) -> Option<u64> {
+        let before_it_ends = self.ends_ms.map(|ends| ends.saturating_sub(MARGIN_MS));
+        let at = if was_refused { Some(0) } else { before_it_ends };
+        at.filter(|_| !self.is_over)
     }
 
     pub fn end(&mut self) {
@@ -110,10 +111,17 @@ impl Session {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Attempt {
     state: String,
     verifier: String,
     redirect: String,
+}
+
+impl fmt::Debug for Attempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a sign-in to GitHub")
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -305,6 +313,11 @@ impl GitHub {
 
     pub fn pace(&self) -> Pace {
         pace(*self.0.points.lock().unwrap(), now_ms())
+    }
+
+    pub fn paced_until_ms(&self) -> Option<u64> {
+        let points = *self.0.points.lock().unwrap();
+        points.map(|points| points.until_ms)
     }
 
     async fn send<T: serde::de::DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {

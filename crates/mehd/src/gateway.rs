@@ -10,7 +10,6 @@ mod challenges;
 pub mod changes;
 mod chatgpt;
 mod chatgpt_accounts;
-mod clicks;
 mod commands;
 mod components;
 mod concerns;
@@ -19,7 +18,6 @@ mod copies;
 mod following;
 mod for_agents;
 mod for_requests;
-mod git;
 pub mod github;
 mod handing;
 pub mod http;
@@ -33,10 +31,8 @@ mod new_projects;
 mod not_redone;
 mod notifications;
 mod pairing;
-mod prs;
 mod receipts;
 mod reports;
-mod repositories;
 mod restarting;
 mod save;
 mod search;
@@ -54,18 +50,14 @@ use crate::{
     arriving::Arriving, aside::Aside, install::Sources, now_ms, update::Updates, worker::Worker,
 };
 use ages::Ages;
-use base::{
-    Board, Keep, Work,
-    secrets::{SecretId, Secrets},
-};
+use base::{Board, Keep, Work, secrets::Secrets};
 use builds::Builds;
 use challenges::{Challenges, Used};
 use following::Watched;
-use kept::{Held, Kept};
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ConnectorKey, Index, Moved, TerminalChunk},
+    api::{ConnectorKey, GitHub as Account, Index, Moved, TerminalChunk},
     keys::DeviceKey,
     pairing::{Attempt, DeviceKind, PairError},
     release::Version,
@@ -74,7 +66,6 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
-    pr::{PrDetail, PrId},
     profile::Harness,
 };
 use moving::Expecting;
@@ -176,8 +167,6 @@ struct Inner {
     builds_changed: Notify,
     openai: chatgpt::OpenAi,
     github: github::GitHub,
-    prs: prs::Prs,
-    repositories: repositories::Repositories,
     newest_agents: agents::Newest,
     agents_wanted: Notify,
     renewing: tokio::sync::Mutex<()>,
@@ -204,7 +193,6 @@ struct Core {
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
     placed: HashMap<ThreadId, DeviceId>,
-    clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
@@ -213,7 +201,6 @@ struct Core {
     new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
-    githubs: HashMap<DeviceId, github::Attempt>,
     access: Access,
     expecting: Option<Expecting>,
     is_proven: bool,
@@ -283,16 +270,7 @@ impl Gateway {
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        let session = secrets
-            .get(&SecretId::GitHub)
-            .and_then(|kept| github::Session::read(kept.reveal()));
         let github = github::GitHub::new(github);
-        github.use_token(session.as_ref().and_then(github::Session::access));
-        let held = store.kept::<PrId, Held<PrDetail>>("pr")?;
-        let cards = held
-            .iter()
-            .map(|(id, held)| (id.clone(), held.known.is.card()));
-        let prs = cards.collect();
         let rows = notifications::Rows::open(&store)?;
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
@@ -314,8 +292,8 @@ impl Gateway {
             may_still_be_let_in: BTreeSet::new(),
             apps: known.apps,
             loads: BTreeMap::new(),
-            prs,
-            github: github.account(session.as_ref()),
+            prs: BTreeMap::new(),
+            github: Account::default(),
             skills: BTreeMap::new(),
             handouts: Some(BTreeMap::new()),
             notifications: rows.shown(&store, now_ms())?,
@@ -342,7 +320,6 @@ impl Gateway {
             work: Work::default(),
             github: github.clone(),
             offer: None,
-            clicks: clicks::Clicks::default(),
             attempts: HashMap::new(),
             used_challenges: Used::default(),
             receipts,
@@ -362,7 +339,6 @@ impl Gateway {
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
             chatgpts: HashMap::new(),
-            githubs: HashMap::new(),
             access: Access::new(own, name.to_owned()),
             expecting: None,
             is_proven: false,
@@ -390,15 +366,6 @@ impl Gateway {
             arriving: tokio::sync::Mutex::default(),
             builds_changed: Notify::new(),
             openai: chatgpt::OpenAi::new(openai),
-            prs: Kept::new(github.clone(), held, {
-                let gateway = gateway.clone();
-                move |id: &PrId, held: Option<&Held<PrDetail>>| {
-                    if let Some(gateway) = gateway.upgrade() {
-                        Gateway(gateway).pr_changed(id, held);
-                    }
-                }
-            }),
-            repositories: repositories::OfAccount::on(github.clone()),
             newest_agents: agents::Makers::at(agents),
             agents_wanted: Notify::new(),
             github,
@@ -420,11 +387,7 @@ impl Gateway {
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.core.is_poisoned()
-            || self.0.prs.is_broken()
-            || self.0.github.is_broken()
-            || self.0.repositories.is_broken()
-            || self.0.newest_agents.is_broken()
+        self.0.core.is_poisoned() || self.0.github.is_broken() || self.0.newest_agents.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {

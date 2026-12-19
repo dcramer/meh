@@ -6,11 +6,14 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     changes::{Change, Op, Signed, after},
-    components::{agents, connectors, extensions, skills},
+    components::{agents, connectors, extensions, github, skills},
     handing::Handed,
     icons::Web,
     save::While,
-    shared::{github::Places, settings::Settings},
+    shared::{
+        github::{App, Places},
+        settings::Settings,
+    },
     store::Store,
 };
 use meh_link::{
@@ -65,7 +68,7 @@ impl Bench {
             github: Places {
                 site: at.to_owned(),
                 api: at.to_owned(),
-                app: None,
+                app: App::read("meh-app its-secret"),
             },
             icons: Web::nowhere(),
             ..Elsewhere::usual()
@@ -139,6 +142,7 @@ impl Bench {
             agents,
             connectors,
             extensions,
+            github,
             skills,
             usage: _,
         } = &core.parts;
@@ -159,6 +163,7 @@ impl Bench {
             agents: agents.clone(),
             connectors: connectors.clone(),
             extensions: extensions.clone(),
+            github: github.clone(),
             skills: skills.clone(),
             leftover: core.leftover.clone(),
             made_on: core.made_on.clone(),
@@ -249,6 +254,7 @@ pub(super) struct Everything {
     agents: agents::State,
     connectors: connectors::State,
     extensions: extensions::State,
+    github: github::State,
     skills: skills::State,
     leftover: Leftover,
     made_on: BTreeMap<ProjectId, DeviceId>,

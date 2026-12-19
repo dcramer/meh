@@ -73,7 +73,8 @@ shows how the worker is doing and updates it. `cli/reach.rs` picks the key.
 ## What a worker may ask
 
 An agent's tools ask through its worker, so a worker's key can ask the same without an agent. `may_ask` in
-`gateway/its_projects.rs` checks each `Ask` against the shared settings, never against what the worker says about itself:
+`gateway/its_projects.rs` and `rules.rs` in `components/github` check that against the shared settings, never against what
+the worker says about itself:
 
 | | Only |
 | --- | --- |
@@ -83,7 +84,7 @@ An agent's tools ask through its worker, so a worker's key can ask the same with
 | **Write to a thread** | As one of its own threads. It can interrupt one too, and nothing else |
 | **Fetch and push** | Repositories of its projects, and branches that start with `meh/` |
 | **Pull requests** | It reads those that go into or come from a repository of its projects, and opens those that come from one. A repository renamed on GitHub counts under both names |
-| **Change one** | Right after a client clicked exactly that, once. `gateway/clicks.rs` remembers the click for 2 minutes |
+| **Change one** | Right after a client clicked exactly that, once. `components/github/clicks.rs` remembers the click for 2 minutes |
 
 A worker without a group may have every project, so groups are what makes this tight. A project that was removed is for
 none that has a group.

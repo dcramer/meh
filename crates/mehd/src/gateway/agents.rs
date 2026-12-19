@@ -27,15 +27,7 @@ pub struct Makers(Sources);
 
 impl Makers {
     pub fn at(sources: Sources) -> Newest {
-        Kept::new(Self(sources), BTreeMap::new(), |_, _| {})
-    }
-
-    async fn newest(&self, of: Harness) -> Result<Version> {
-        if let Some(pretend) = meh_link::pretend::newest_agent() {
-            return Ok(pretend);
-        }
-        let newest = self.0.newest(of).await;
-        newest.map_err(|error| Trouble::Refused(error.to_string()))
+        Kept::new(Self(sources))
     }
 }
 
@@ -43,21 +35,12 @@ impl Source for Makers {
     type Key = Harness;
     type Value = Version;
 
-    async fn peek(&self, keys: &[Harness]) -> Result<BTreeMap<Harness, Result<String>>> {
-        let mut marks = BTreeMap::new();
-        for of in keys {
-            let newest = self.newest(*of).await;
-            marks.insert(*of, newest.map(|version| version.to_string()));
+    async fn read(&self, of: &Harness) -> Result<Version> {
+        if let Some(pretend) = meh_link::pretend::newest_agent() {
+            return Ok(pretend);
         }
-        Ok(marks)
-    }
-
-    async fn read(&self, keys: &[Harness]) -> Result<BTreeMap<Harness, Result<Version>>> {
-        let mut read = BTreeMap::new();
-        for of in keys {
-            read.insert(*of, self.newest(*of).await);
-        }
-        Ok(read)
+        let newest = self.0.newest(*of).await;
+        newest.map_err(|error| Trouble::Refused(error.to_string()))
     }
 }
 

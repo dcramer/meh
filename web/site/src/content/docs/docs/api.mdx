@@ -101,6 +101,11 @@ These are there so far:
 | `DELETE /v2/connectors/{connector}/secrets/{name}` | | 204. Forgets it |
 | `POST /v2/connectors/{connector}/try` | | [Tries it](#a-connectors-sign-in-and-keys), and says how it is then |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
+| `POST /v2/github/sign-in` | `redirect` | `{"url"}`. [Starts signing in to GitHub](#signing-in-to-github) |
+| `POST /v2/github/sign-in/finish` | `back` | 204. [Ends it](#signing-in-to-github) |
+| `POST /v2/github/sign-out` | | `{"may_still_be_live"}`. [Signs out](#signing-in-to-github) |
+| `GET /v2/github/repositories?at_most=…` | | [The repositories you can use](#repositories) |
+| `GET /v2/pulls/{owner}/{repository}/{number}?at_most=…` | | [One pull request](#pull-requests) |
 | `POST /v2/icons/look` | | 202. [Looks for icons](#icons) that are missing or old |
 | `GET /v2/icons/{sum}` | | [An icon](#icons), as a PNG |
 | `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
@@ -650,21 +655,34 @@ changes over even if a turn is running. A `problem` says why the last try failed
 
 ## Pull requests
 
-`GET /v1/pulls/{owner}/{repository}/{number}?at_most=60` is one pull request with its checks, reviews and comments:
+`GET /v2/pulls/{owner}/{repository}/{number}?at_most=60` is one pull request with its checks, reviews and comments:
 `{"is", "as_of_ms", "trouble"}`. `at_most` is how many seconds old the answer may be, and 60 if you leave it out. The
 gateway [asks GitHub](/docs/gateway/#one-copy-for-everyone) only if what it has is older. If that fails, you get what it
-has, and `trouble` says why.
+has, and `trouble` says why. For clients only.
 
 You rarely need this. The cards in the index and the news about them keep up by themselves.
 
 ## Repositories
 
-`GET /v1/repositories?at_most=60` is what the account that's signed in to GitHub can use, the latest push first and
+`GET /v2/github/repositories?at_most=60` is what the account that's signed in to GitHub can use, the latest push first and
 without what's archived: `{"is": [{"name", "remote", "pushed_ms"}], "as_of_ms", "trouble"}`. `at_most` and `trouble` are
 as for a pull request. It has the first 500. For clients only.
 
 The worker command `known_repositories` is what a device knows: where agents have worked there, and its folder for
 clones.
+
+## Signing in to GitHub
+
+`github` in the index says `who` is signed in, if that `is_over`, and if this gateway `cannot_sign_in`. News of the kind
+`github` says when it changes. For clients only:
+
+1. `POST /v2/github/sign-in` with `{"redirect"}`, an address like `http://127.0.0.1:5000/auth/callback` that you listen
+   on. Open the `url` it answers with.
+2. `POST /v2/github/sign-in/finish` with `{"back"}`, the whole address the browser came back to, within 10 minutes. If
+   you got no answer, send the same again.
+
+`POST /v2/github/sign-out` signs out, and ends meh's access on GitHub. If GitHub couldn't be told,
+`may_still_be_live` is true. Then you can only end it on GitHub, under Settings, Applications.
 
 ## How a connector is
 
@@ -833,9 +851,6 @@ that may use it. Setting a secret, and checking and updating skills, are for cli
 | `POST /v1/skills/update` `{"repository", "to"}` | Uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
 | `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
 | `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
-| `POST /v1/github` | Starts signing in to GitHub. Send `{"redirect"}`, an address like `http://127.0.0.1:5000/auth/callback` that you listen on, and open the `url` it answers with. For clients only |
-| `POST /v1/github/finish` | Ends it. Send `{"back"}`, the whole address the browser came back to |
-| `POST /v1/github/leave` | Signs out, and ends meh's access on GitHub |
 
 ## Moving the gateway
 

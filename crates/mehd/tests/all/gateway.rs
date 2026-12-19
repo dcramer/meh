@@ -3660,6 +3660,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
 #[tokio::test(flavor = "multi_thread")]
 async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let remote = remote().await;
+    remote.net.works();
     let (mut news, _) = remote.ready().await;
     tokio::spawn(remote.desk.clone().follow());
     let thread = remote.idle_with_a_pull_request().await;

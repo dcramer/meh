@@ -1,7 +1,7 @@
 use crate::gateway::{
     Components, Result, View,
     base::Tx,
-    components::{agents, connectors, connectors::icons::Web, extensions, skills, usage},
+    components::{agents, connectors, connectors::icons::Web, extensions, github, skills, usage},
 };
 use std::path::Path;
 
@@ -10,6 +10,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, icons: Web) -> Result<Comp
         agents: agents::load(tx)?,
         connectors: connectors::load(tx, icons)?,
         extensions: extensions::load(tx)?,
+        github: github::load(tx)?,
         skills: skills::load(tx, home)?,
         usage,
     })
@@ -20,11 +21,13 @@ pub fn show(view: &mut View) {
         agents: _,
         connectors: _,
         extensions: _,
+        github: _,
         skills: _,
         usage: _,
     } = view.parts();
     agents::show(view);
     connectors::show(view);
     extensions::follow(view);
+    github::show(view);
     skills::show(view);
 }

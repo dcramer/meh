@@ -3,6 +3,7 @@ use crate::{
         Gateway, View,
         base::work::{Begun, End, Failed},
         components::skills,
+        together::follow,
     },
     now_ms,
 };
@@ -58,6 +59,7 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
         gateway.with(|core| {
             let mut view = core.view();
             view.work(|work| work.ended(&key, end, now_ms()));
+            follow::github(&mut view);
             skills::tell_older_apps(&mut view);
         });
     };

@@ -1,7 +1,7 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::connectors,
+    components::{connectors, github},
     pairing::another_name,
     save::While,
     secret,
@@ -227,7 +227,7 @@ impl Gateway {
         log_error("sign-ins took too long to finish", finished);
         log_error(
             "couldn't save sign-ins before stopping",
-            connectors::keep_unsaved(self),
+            self.keeps_unsaved(),
         );
         still
     }
@@ -235,8 +235,12 @@ impl Gateway {
     pub async fn stands_still(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Still)> {
         let still = self.begins_nothing();
         let stands = (self.0.renewing.lock().await, still.stands().await);
-        connectors::keep_unsaved(self)?;
+        self.keeps_unsaved()?;
         Ok(stands)
+    }
+
+    fn keeps_unsaved(&self) -> Result<()> {
+        connectors::keep_unsaved(self).and(github::keep_unsaved(self))
     }
 
     pub fn holds_what_cant_go_back(&self) -> Still {

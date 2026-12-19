@@ -163,11 +163,7 @@ impl Daemon {
                     link::stay_here(here.clone(), its_desk.clone())
                 });
                 let listening_to = gateway.clone();
-                let watching = gateway.clone();
                 let noticing = gateway.clone();
-                keep("watching pull requests", move || {
-                    watching.clone().watch_prs()
-                });
                 let checking = gateway.clone();
                 keep("looking for newer agents", move || {
                     checking.clone().watch_agents()

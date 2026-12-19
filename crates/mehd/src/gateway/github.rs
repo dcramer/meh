@@ -1,489 +1,71 @@
-pub use super::shared::github::{App, Attempt, GitHub, Pace, Places, Session};
 use super::{
-    kept::{Result, Source},
-    shared::github::refused,
+    Gateway, Result,
+    base::secrets::SecretId,
+    components::github::{self, for_device, get},
+    shared::github::Session,
 };
-use meh_link::build::hex;
+pub use super::{
+    components::github::{peek, read},
+    shared::github::{App, GitHub, Places},
+};
+use crate::passage::Errand;
+use axum::response::Response;
+use meh_link::api::Hidden;
 use meh_proto::{
-    event::PrState,
-    pr::{
-        Check, CheckState, Comment, MergeMethod, Mergeable, NewPr, PrChange, PrDetail, PrId,
-        Review, Size, Verdict,
-    },
+    id::DeviceId,
+    known::Known,
+    pr::{NewPr, PrDetail, PrId},
 };
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt::Write};
+use std::time::Duration;
 
-const PEEKED_AT_ONCE: usize = 100;
-const READ_AT_ONCE: usize = 20;
-const PAGES: usize = 20;
+impl Gateway {
+    pub fn carries(&self, worker: DeviceId, repository: &str) -> bool {
+        github::carries(self, worker, repository)
+    }
 
-impl GitHub {
-    async fn tell(&self, mutation: &str, input: Value) -> Result<Value> {
-        let kind = format!("{}{}Input", mutation[..1].to_uppercase(), &mutation[1..]);
-        let result = match mutation {
-            "createPullRequest" => "pullRequest { number }",
-            _ => "clientMutationId",
-        };
-        let query =
-            format!("mutation($input: {kind}!) {{ {mutation}(input: $input) {{ {result} }} }}");
-        let (mut said, errors) = self.ask(&query, json!({"input": input})).await?;
-        match errors.first() {
-            Some(error) => Err(refused(text(&error["message"]))),
-            None => Ok(said[mutation].take()),
+    pub async fn carry(&self, worker: DeviceId, errand: Errand) -> Result<Response> {
+        github::carry(self, worker, errand).await
+    }
+
+    pub async fn pr(&self, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
+        get(self, id, at_most).await
+    }
+
+    pub async fn pr_for(
+        &self,
+        worker: DeviceId,
+        id: &PrId,
+        at_most: Duration,
+    ) -> Result<Known<PrDetail>> {
+        for_device(self, worker, id, at_most).await
+    }
+
+    pub async fn open_pr(&self, worker: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
+        github::open(self, worker, new).await
+    }
+
+    #[doc(hidden)]
+    pub async fn renew_github(&self) {
+        github::renew_now(self).await;
+    }
+
+    #[doc(hidden)]
+    pub fn end_github_soon(&self) {
+        let mut core = self.core();
+        let kept = core.secrets.get(&SecretId::GitHub);
+        if let Some(mut session) = kept.and_then(|kept| Session::read(kept.reveal())) {
+            session.end_soon();
+            let _ = core.renewed(&SecretId::GitHub.to_string(), session.kept());
         }
     }
 
-    pub async fn open(&self, new: &NewPr) -> Result<PrId> {
-        let bad = |_| refused("that repository isn't on GitHub");
-        let (into, from) = (
-            PrId::new(&new.repository, 1).map_err(bad)?,
-            PrId::new(&new.from, 1).map_err(bad)?,
-        );
-        let query =
-            "query($owner: String!, $name: String!, $fromOwner: String!, $fromName: String!) {
-            into: repository(owner: $owner, name: $name) { id defaultBranchRef { name } }
-            from: repository(owner: $fromOwner, name: $fromName) { id parent { id } } }";
-        let variables = json!({
-            "owner": into.owner(), "name": into.repository(),
-            "fromOwner": from.owner(), "fromName": from.repository(),
-        });
-        let (said, errors) = self.ask(query, variables).await?;
-        if let Some(error) = errors.first() {
-            return Err(refused(text(&error["message"])));
-        }
-        let from = &said["from"];
-        if ![&from["id"], &from["parent"]["id"]].contains(&&said["into"]["id"]) {
-            let (from, into) = (&new.from, &new.repository);
-            return Err(refused(format!("{from} isn't a fork of {into}")));
-        }
-        let input = json!({
-            "repositoryId": said["into"]["id"],
-            "headRepositoryId": said["from"]["id"],
-            "baseRefName": said["into"]["defaultBranchRef"]["name"],
-            "headRefName": new.branch,
-            "title": new.title,
-            "body": new.body,
-            "draft": new.draft,
-        });
-        let opened = self.tell("createPullRequest", input).await?;
-        let number = opened["pullRequest"]["number"].as_u64();
-        let id = number.and_then(|number| PrId::new(&new.repository, number).ok());
-        id.ok_or_else(|| refused("GitHub didn't say which pull request it opened"))
+    #[doc(hidden)]
+    pub fn lose_github_token(&self) {
+        self.0.github.use_token(None);
     }
 
-    pub async fn change(&self, pr: &PrDetail, change: &PrChange) -> Result<()> {
-        let id = &pr.node;
-        let (mutation, input) = match change {
-            PrChange::Ready => (
-                "markPullRequestReadyForReview",
-                json!({"pullRequestId": id}),
-            ),
-            PrChange::Approve => (
-                "addPullRequestReview",
-                json!({"pullRequestId": id, "event": "APPROVE"}),
-            ),
-            PrChange::Comment { text } => ("addComment", json!({"subjectId": id, "body": text})),
-            PrChange::Merge => {
-                let how = match pr.merges_by {
-                    MergeMethod::Merge => "MERGE",
-                    MergeMethod::Squash => "SQUASH",
-                    MergeMethod::Rebase => "REBASE",
-                };
-                let input = json!({
-                    "pullRequestId": id, "mergeMethod": how, "expectedHeadOid": pr.head,
-                });
-                ("mergePullRequest", input)
-            }
-        };
-        self.tell(mutation, input).await.map(drop)
-    }
-
-    async fn of_each(&self, each: &[(&PrId, &str)]) -> Result<BTreeMap<PrId, Result<Value>>> {
-        let mut query = "query {".to_owned();
-        for (at, (id, fields)) in each.iter().enumerate() {
-            let (owner, name) = (json!(id.owner()), json!(id.repository()));
-            let number = id.number();
-            let _ = write!(
-                query,
-                " p{at}: repository(owner: {owner}, name: {name}) {{ viewerDefaultMergeMethod
-                pullRequest(number: {number}) {{ number {fields} }} }}"
-            );
-        }
-        query.push('}');
-        let (mut said, errors) = self.ask(&query, json!({})).await?;
-        let found = each.iter().enumerate().map(|(at, (id, _))| {
-            let name = format!("p{at}");
-            let why = errors
-                .iter()
-                .find(|error| error["path"][0] == name.as_str());
-            let mut repository = said[&name].take();
-            let merges = repository["viewerDefaultMergeMethod"].take();
-            let mut pr = repository["pullRequest"].take();
-            let found = if pr.is_object() {
-                pr["merges"] = merges;
-                Ok(pr)
-            } else {
-                Err(refused(why.map_or_else(
-                    || format!("GitHub can't find {id}"),
-                    |why| text(&why["message"]),
-                )))
-            };
-            ((*id).clone(), found)
-        });
-        Ok(found.collect())
-    }
-
-    async fn read_some(&self, ids: &[PrId]) -> Result<BTreeMap<PrId, Result<PrDetail>>> {
-        let fields = format!("{FIELDS} {}", checks(None));
-        let all: Vec<_> = ids.iter().map(|id| (id, fields.as_str())).collect();
-        let found = self.of_each(&all).await?;
-        let mut every: BTreeMap<&PrId, Vec<Value>> = BTreeMap::new();
-        let mut page = found.clone();
-        for _ in 0..PAGES {
-            let mut more = vec![];
-            for id in ids {
-                let Some(Ok(pr)) = page.get(id) else {
-                    continue;
-                };
-                let contexts = contexts(pr);
-                let so_far = every.entry(id).or_default();
-                so_far.extend(nodes(contexts).cloned());
-                let info = &contexts["pageInfo"];
-                if let (true, Some(end)) = (info["hasNextPage"] == true, info["endCursor"].as_str())
-                {
-                    more.push((id, checks(Some(end))));
-                }
-            }
-            if more.is_empty() {
-                break;
-            }
-            let more: Vec<_> = more.iter().map(|(id, fields)| (*id, &**fields)).collect();
-            page = self.of_each(&more).await?;
-        }
-        let read = found.iter().map(|(id, pr)| {
-            let checks = every.remove(id).unwrap_or_default();
-            let odd = || refused(format!("GitHub said something odd about {id}"));
-            let pr = pr.as_ref().map_err(Clone::clone);
-            (
-                id.clone(),
-                pr.and_then(|pr| parse(pr, &checks).ok_or_else(odd)),
-            )
-        });
-        Ok(read.collect())
-    }
-}
-
-impl Source for GitHub {
-    type Key = PrId;
-    type Value = PrDetail;
-
-    async fn peek(&self, ids: &[PrId]) -> Result<BTreeMap<PrId, Result<String>>> {
-        let mut found = BTreeMap::new();
-        for some in ids.chunks(PEEKED_AT_ONCE) {
-            let each: Vec<_> = some.iter().map(|id| (id, PEEKED)).collect();
-            let some = self.of_each(&each).await?;
-            let mark = |pr: Value| hex(Sha256::new_with_prefix(pr.to_string()));
-            found.extend(some.into_iter().map(|(id, pr)| (id, pr.map(mark))));
-        }
-        Ok(found)
-    }
-
-    async fn read(&self, ids: &[PrId]) -> Result<BTreeMap<PrId, Result<PrDetail>>> {
-        let mut found = BTreeMap::new();
-        for some in ids.chunks(READ_AT_ONCE) {
-            found.extend(self.read_some(some).await?);
-        }
-        Ok(found)
-    }
-}
-
-const PEEKED: &str = "updatedAt title isDraft state headRefOid headRepository { nameWithOwner } mergeable mergeStateStatus
-    reviewDecision additions deletions
-    comments { totalCount } reviews { totalCount } reviewThreads { totalCount }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state contexts { totalCount
-        checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
-
-const FIELDS: &str = "id url title isDraft state headRefName headRefOid mergeable mergeStateStatus
-    headRepository { nameWithOwner }
-    reviewDecision viewerDidAuthor additions deletions changedFiles
-    latestReviews(first: 30) { nodes { id state body author { login } } }
-    reviewThreads(first: 60) { nodes { isResolved
-        comments(first: 20) { nodes { id body path line author { login } } } } }
-    comments(last: 30) { nodes { id body author { login } } }
-    ";
-
-const CHECKS: &str = "nodes {
-        __typename
-        ... on CheckRun { name status conclusion detailsUrl startedAt
-            checkSuite { workflowRun { event workflow { name } } } }
-        ... on StatusContext { context state targetUrl }
-    } pageInfo { hasNextPage endCursor }";
-
-fn checks(after: Option<&str>) -> String {
-    let after = after.map_or_else(String::new, |after| format!(", after: {}", json!(after)));
-    format!(
-        "commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{
-            contexts(first: 100{after}) {{ {CHECKS} }} }} }} }} }}"
-    )
-}
-
-fn contexts(pr: &Value) -> &Value {
-    &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-}
-
-fn nodes(value: &Value) -> impl Iterator<Item = &Value> {
-    value["nodes"].as_array().into_iter().flatten()
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
-}
-
-fn author(value: &Value) -> String {
-    value["author"]["login"]
-        .as_str()
-        .unwrap_or("ghost")
-        .to_owned()
-}
-
-fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
-    let state = match pr["state"].as_str()? {
-        "MERGED" => PrState::Merged,
-        "CLOSED" => PrState::Closed,
-        _ if pr["isDraft"] == true => PrState::Draft,
-        _ => PrState::Open,
-    };
-    let reviews = nodes(&pr["latestReviews"]).filter_map(|review| {
-        let verdict = match review["state"].as_str()? {
-            "APPROVED" => Verdict::Approved,
-            "CHANGES_REQUESTED" => Verdict::ChangesRequested,
-            "COMMENTED" => Verdict::Commented,
-            _ => return None,
-        };
-        let (id, body) = (text(&review["id"]), text(&review["body"]));
-        Some(Review {
-            id,
-            author: author(review),
-            verdict,
-            body,
-        })
-    });
-    let on_code = nodes(&pr["reviewThreads"]).flat_map(|thread| {
-        let resolved = thread["isResolved"] == true;
-        nodes(&thread["comments"]).map(move |comment| Comment {
-            id: text(&comment["id"]),
-            author: author(comment),
-            body: text(&comment["body"]),
-            path: comment["path"].as_str().map(str::to_owned),
-            line: comment["line"].as_u64(),
-            resolved,
-        })
-    });
-    let on_the_whole = nodes(&pr["comments"]).map(|comment| Comment {
-        id: text(&comment["id"]),
-        author: author(comment),
-        body: text(&comment["body"]),
-        path: None,
-        line: None,
-        resolved: false,
-    });
-    Some(PrDetail {
-        node: text(&pr["id"]),
-        number: pr["number"].as_u64()?,
-        url: text(&pr["url"]),
-        title: text(&pr["title"]),
-        branch: text(&pr["headRefName"]),
-        head: text(&pr["headRefOid"]),
-        from: text(&pr["headRepository"]["nameWithOwner"]),
-        state,
-        checks: newest(checks.iter())
-            .into_iter()
-            .filter_map(check)
-            .collect(),
-        reviews: reviews.collect(),
-        comments: on_code.chain(on_the_whole).collect(),
-        mergeable: match (pr["mergeable"].as_str(), pr["mergeStateStatus"].as_str()) {
-            (Some("CONFLICTING"), _) => Mergeable::Conflicts,
-            (Some("MERGEABLE"), Some("BLOCKED")) => Mergeable::Blocked,
-            (Some("MERGEABLE"), _) => Mergeable::Yes,
-            _ => Mergeable::Unknown,
-        },
-        changes_requested: pr["reviewDecision"] == "CHANGES_REQUESTED",
-        size: size(pr),
-        yours: pr["viewerDidAuthor"] == true,
-        merges_by: match pr["merges"].as_str() {
-            Some("SQUASH") => MergeMethod::Squash,
-            Some("REBASE") => MergeMethod::Rebase,
-            _ => MergeMethod::Merge,
-        },
-    })
-}
-
-fn size(pr: &Value) -> Option<Size> {
-    Some(Size {
-        files: pr["changedFiles"].as_u64()?,
-        added: pr["additions"].as_u64()?,
-        removed: pr["deletions"].as_u64()?,
-    })
-}
-
-fn newest<'a>(checks: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
-    let which = |check: &Value| {
-        let run = &check["checkSuite"]["workflowRun"];
-        let name = [&check["name"], &check["context"]].map(text);
-        (name, text(&run["workflow"]["name"]), text(&run["event"]))
-    };
-    let when = |check: &Value| {
-        let started = check["startedAt"].as_str().map(str::to_owned);
-        (started.is_none() && check["status"] != "COMPLETED", started)
-    };
-    let mut kept: Vec<&Value> = vec![];
-    for check in checks {
-        match kept.iter_mut().find(|other| which(other) == which(check)) {
-            Some(other) if when(other) < when(check) => *other = check,
-            Some(_) => {}
-            None => kept.push(check),
-        }
-    }
-    kept
-}
-
-fn check(node: &Value) -> Option<Check> {
-    if node["__typename"] == "StatusContext" {
-        let state = match node["state"].as_str()? {
-            "SUCCESS" => CheckState::Passed,
-            "FAILURE" | "ERROR" => CheckState::Failed,
-            _ => CheckState::Running,
-        };
-        let url = node["targetUrl"].as_str().map(str::to_owned);
-        return Some(Check {
-            name: text(&node["context"]),
-            state,
-            url,
-        });
-    }
-    let state = match (node["status"].as_str()?, node["conclusion"].as_str()) {
-        ("COMPLETED", Some("SUCCESS")) => CheckState::Passed,
-        ("COMPLETED", Some("NEUTRAL" | "SKIPPED" | "STALE")) => CheckState::Skipped,
-        ("COMPLETED", _) => CheckState::Failed,
-        _ => CheckState::Running,
-    };
-    let url = node["detailsUrl"].as_str().map(str::to_owned);
-    Some(Check {
-        name: text(&node["name"]),
-        state,
-        url,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use meh_proto::event::Checks;
-
-    #[test]
-    fn reads_what_github_says() {
-        let pr = json!({
-            "id": "PR_1", "merges": "SQUASH", "number": 482, "url": "https://github.com/acme/api/pull/482", "title": "Fix",
-            "isDraft": false, "state": "OPEN", "headRefName": "meh/fix",
-            "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
-            "reviewDecision": "CHANGES_REQUESTED",
-            "additions": 182, "deletions": 40, "changedFiles": 4,
-            "latestReviews": {"nodes": [
-                {"id": "r1", "state": "CHANGES_REQUESTED", "body": "", "author": {"login": "jo"}},
-                {"id": "r2", "state": "DISMISSED", "body": "", "author": {"login": "sam"}},
-            ]},
-            "reviewThreads": {"nodes": [{"isResolved": false, "comments": {"nodes": [
-                {"id": "c1", "body": "Bound it?", "path": "src/a.rs", "line": 52, "author": null},
-            ]}}]},
-            "comments": {"nodes": [{"id": "c2", "body": "Nice", "author": {"login": "maria"}}]},
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [
-                {"__typename": "CheckRun", "name": "build", "status": "COMPLETED",
-                 "conclusion": "SUCCESS", "detailsUrl": "https://x"},
-                {"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS",
-                 "conclusion": null, "detailsUrl": null},
-                {"__typename": "StatusContext", "context": "ci/old", "state": "ERROR",
-                 "targetUrl": null},
-            ]}}}}]},
-        });
-        let every: Vec<_> = nodes(contexts(&pr)).cloned().collect();
-        let pr = parse(&pr, &every).unwrap();
-        let states: Vec<_> = pr.checks.iter().map(|check| check.state).collect();
-        assert_eq!(
-            states,
-            [CheckState::Passed, CheckState::Running, CheckState::Failed]
-        );
-        assert_eq!(pr.checks_state(), Checks::Failing);
-        assert_eq!(pr.reviews.len(), 1, "a dismissed review no longer counts");
-        assert_eq!(pr.comments[0].author, "ghost");
-        assert_eq!(
-            (pr.comments[0].line, pr.comments[1].path.as_deref()),
-            (Some(52), None)
-        );
-        assert_eq!(pr.mergeable, Mergeable::Blocked);
-        assert!(pr.short().changes_requested);
-        let size = pr.size.unwrap();
-        assert_eq!((size.files, size.added, size.removed), (4, 182, 40));
-        assert_eq!((&*pr.node, pr.merges_by), ("PR_1", MergeMethod::Squash));
-    }
-
-    #[test]
-    fn only_the_last_run_of_a_check_counts() {
-        let run = |name: &str, workflow: &str, conclusion: Option<&str>, started: Option<&str>| {
-            json!({
-                "__typename": "CheckRun",
-                "name": name,
-                "status": if conclusion.is_some() { "COMPLETED" } else { "QUEUED" },
-                "conclusion": conclusion,
-                "startedAt": started,
-                "checkSuite": {
-                    "workflowRun": {"event": "pull_request", "workflow": {"name": workflow}}
-                },
-            })
-        };
-        let states = |checks: &[Value]| -> Vec<_> {
-            let kept = newest(checks.iter()).into_iter().filter_map(check);
-            kept.map(|check| (check.name, check.state)).collect()
-        };
-        let failed = run(
-            "title",
-            "Lint",
-            Some("FAILURE"),
-            Some("2026-12-15T10:00:00Z"),
-        );
-        let passed = run(
-            "title",
-            "Lint",
-            Some("SUCCESS"),
-            Some("2026-12-15T10:05:00Z"),
-        );
-        let title = |state| vec![("title".to_owned(), state)];
-        for both in [[&failed, &passed], [&passed, &failed]] {
-            let both = both.map(Clone::clone);
-            assert_eq!(states(&both), title(CheckState::Passed));
-        }
-        let again = run("title", "Lint", None, None);
-        assert_eq!(states(&[failed.clone(), again]), title(CheckState::Running));
-        let other = run(
-            "title",
-            "Docs",
-            Some("SUCCESS"),
-            Some("2026-12-15T10:05:00Z"),
-        );
-        assert_eq!(states(&[failed, other]).len(), 2);
-    }
-
-    #[test]
-    fn a_new_pull_request_with_no_checks_is_fine() {
-        let pr = json!({"number": 1, "state": "OPEN", "isDraft": true, "url": "u", "commits":
-            {"nodes": [{"commit": {"statusCheckRollup": null}}]}});
-        let every: Vec<_> = nodes(contexts(&pr)).cloned().collect();
-        let pr = parse(&pr, &every).unwrap();
-        assert_eq!(
-            (pr.state, pr.checks_state()),
-            (PrState::Draft, Checks::None)
-        );
+    #[doc(hidden)]
+    pub fn github_token(&self) -> Option<Hidden> {
+        self.0.github.token()
     }
 }

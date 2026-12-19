@@ -2,6 +2,7 @@ use super::{
     Core, Gateway, GatewayError, Keep, Result, adding,
     agents::leftover,
     ages, builds,
+    components::github,
     connectors::tools,
     following::Wake,
     new_projects::may_say_the_remote_of,
@@ -152,7 +153,7 @@ impl Gateway {
                     );
                 }
                 self.archive_along(core, |_, child| child.worker == worker);
-                self.catch_up_on_prs(core, worker);
+                github::catch_up(&mut core.view(), worker);
                 self.wake(core, worker, &Wake::Back);
                 self.said_what_it_has(core, worker);
                 went_wrong.or_not()?;
@@ -297,11 +298,14 @@ impl Gateway {
         let is = archived(&listed);
         let before = core.index.threads.get(&thread).cloned();
         let was = before.as_ref().is_some_and(archived);
+        let now = listed.summary.clone();
         core.index.show(News::Thread {
             thread,
             listed: Box::new(listed),
         });
-        self.thread_changed(core, thread, before.as_ref().map(|before| &before.summary))?;
+        let before = before.as_ref().map(|before| &before.summary);
+        github::thread_changed(&mut core.view(), before, Some(&now));
+        self.thread_changed(core, thread, before)?;
         if is && !was {
             self.archive_along(core, |parent, _| parent == thread);
         }
@@ -342,7 +346,10 @@ impl Gateway {
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
         }
+        let before = core.index.threads.get(&thread).cloned();
         core.index.show(News::ThreadGone { thread });
+        let before = before.as_ref().map(|before| &before.summary);
+        github::thread_changed(&mut core.view(), before, None);
     }
 
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
