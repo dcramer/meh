@@ -93,7 +93,7 @@ impl Handed {
         self.sum.clone_from(&running.sum);
         for (sum, its) in &mut self.tries {
             let new = info.update.as_ref();
-            let has_it = new.is_some_and(|new| new.sum == *sum && !new.went_wrong());
+            let has_it = new.is_some_and(|new| new.sum == *sum && !new.is_given_up());
             let lost_it = its.has_it && !has_it;
             if lost_it && now.saturating_sub(its.at_ms) >= REST.as_millis() as u64 {
                 its.count = 0;
@@ -221,7 +221,8 @@ impl<'a> Fleet<'a> {
             && self.info(id).is_some_and(|info| {
                 let new = info.update.as_ref();
                 let brings = new.is_some_and(|new| new.brings(build));
-                !brings || (is_asked && !self.goes_by_itself(id))
+                let rests = new.is_some_and(|new| new.again_ms.is_some());
+                !brings || (is_asked && !rests && !self.goes_by_itself(id))
             })
     }
 
@@ -407,7 +408,7 @@ impl<'a> Fleet<'a> {
 
     fn turned_down_by(&self, id: DeviceId) -> Option<&'a TurnedDown> {
         let new = self.info(id)?.update.as_ref();
-        let has_no_other = new.is_none_or(|new| new.was_sent && new.went_wrong());
+        let has_no_other = new.is_none_or(NewVersion::is_given_up);
         self.turned_down
             .filter(|it| id == self.gateway && has_no_other && self.takes(id, &it.build))
     }

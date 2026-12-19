@@ -561,6 +561,8 @@ pub struct NewVersion {
     pub rolled_back: Option<String>,
     #[serde(default)]
     pub failed_ms: Option<u64>,
+    #[serde(default)]
+    pub again_ms: Option<u64>,
 }
 
 impl NewVersion {
@@ -569,7 +571,12 @@ impl NewVersion {
     }
 
     pub fn went_back(&self) -> bool {
-        self.rolled_back.is_some() || (self.was_sent && self.problem.is_some())
+        let was_never_tried = self.again_ms.is_some();
+        self.rolled_back.is_some() || (self.was_sent && self.problem.is_some() && !was_never_tried)
+    }
+
+    pub fn is_given_up(&self) -> bool {
+        self.was_sent && self.went_back()
     }
 
     pub fn went_back_from(&self, build: &Build) -> bool {
@@ -577,7 +584,10 @@ impl NewVersion {
     }
 
     pub fn brings(&self, build: &Build) -> bool {
-        let couldnt_download = !self.was_sent && self.problem.is_some() && self.failed_ms.is_some();
+        let couldnt_download = !self.was_sent
+            && self.problem.is_some()
+            && self.failed_ms.is_some()
+            && self.again_ms.is_none();
         let is_newer = self.version.parse::<Version>().ok() > build.version();
         !self.went_back() && !couldnt_download && (is_newer || self.is(build))
     }
@@ -608,10 +618,13 @@ impl NewVersion {
         let why = self.why_it_failed()?;
         let version = version_name(&self.version);
         let tries_again = is_automatic && !self.was_sent;
-        Some(match (&self.rolled_back, self.was_sent) {
+        Some(match (&self.rolled_back, self.is_given_up()) {
             (Some(_), _) if tries_again => format!("{why} It'll try again within a day."),
             (Some(_), _) => why,
             (None, true) => format!("{version} didn't work. {why}"),
+            (None, false) if self.again_ms.is_some() && (tries_again || self.was_sent) => {
+                format!("{version} is out. {why}. It'll try again within a day.")
+            }
             (None, false) => format!("{version} is out. {why}"),
         })
     }
@@ -1298,6 +1311,18 @@ mod tests {
             assert!(!new.went_back_from(&build("0.4.4", "fixed")));
         }
         assert!(crashed(new("")).went_back_from(&build("0.4.4", "a")));
+
+        for sum in ["", "a"] {
+            let had_no_room = NewVersion {
+                again_ms: Some(2),
+                ..failed(Some(1), new(sum))
+            };
+            assert!(had_no_room.went_wrong());
+            assert!(!had_no_room.went_back(), "it can still work");
+            assert!(had_no_room.brings(&build("0.4.4", "a")), "it tries itself");
+            let says = "0.4.4 is out. no network. It'll try again within a day.";
+            assert_eq!(had_no_room.failure(true).as_deref(), Some(says));
+        }
     }
 
     #[test]

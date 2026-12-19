@@ -256,7 +256,7 @@ fn from_itself(index: &Index, info: &WorkerInfo, now: u64) -> Update {
     };
     let went_wrong = info.online && new.went_wrong();
     let act = match went_wrong {
-        true if new.was_sent => None,
+        true if new.is_given_up() => None,
         true => Some(Act::TryAgain),
         false => Some(Act::Update),
     };

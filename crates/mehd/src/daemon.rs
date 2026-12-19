@@ -15,7 +15,7 @@ use crate::{
     store::Store,
     tools::Tools,
     update::{
-        Ready, Updates,
+        Updates,
         trial::{self, Trial},
     },
     worker::Worker,
@@ -26,7 +26,7 @@ use meh_link::{
     listen,
     notice::Notice,
     pairing::Code,
-    release::{KEYS, VERSION},
+    release::{KEYS, VERSION, Version},
     shared::Op,
 };
 use meh_proto::profile::Harness;
@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     net::{IpAddr, SocketAddr},
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -303,8 +304,8 @@ impl Daemon {
         })
     }
 
-    pub async fn updated(&self) -> Ready {
-        self.updates.ready(&self.home, &self.desk).await
+    pub async fn updated(&self, own: &Path) -> Version {
+        self.updates.ready(&self.home, &self.desk, own).await
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {

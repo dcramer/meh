@@ -1,3 +1,4 @@
+use meh_link::release::Version;
 use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
@@ -104,7 +105,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let updates = update::can_replace(&own);
     enum Next {
         Stop,
-        Update(update::Ready),
+        Update(Version),
         Again,
         GoBack(String),
         Broken,
@@ -114,7 +115,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         () = daemon.broken() => Next::Broken,
         _ = terminate.recv() => Next::Stop,
         _ = interrupt.recv() => Next::Stop,
-        ready = daemon.updated(), if updates => Next::Update(ready),
+        version = daemon.updated(&own), if updates => Next::Update(version),
         () = moving::start_again() => Next::Again,
         did = daemon.proven(trial.as_ref()) => Next::GoBack(did),
     };
@@ -133,10 +134,10 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         trial.was_stopped(&home);
     }
     match next {
-        Next::Update(ready) => {
-            tracing::info!("starting again as {}", ready.version);
+        Next::Update(version) => {
+            tracing::info!("starting again as {version}");
             drop(telemetry);
-            Err(update::become_new(&ready, &home, &own).into())
+            Err(update::start_over(&own).into())
         }
         Next::Again => {
             drop(telemetry);

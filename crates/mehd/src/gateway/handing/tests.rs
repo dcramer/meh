@@ -296,6 +296,35 @@ fn a_build_that_went_back_on_a_worker_isnt_sent_there_again() {
 }
 
 #[test]
+fn a_device_that_had_no_room_keeps_what_it_has_until_a_newer_one() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    let new = build("linux-x64", "1.1.0");
+    group.kept = vec![new.clone()];
+    group.hands(worker, Ended::Took);
+    let had_no_room = NewVersion {
+        was_sent: true,
+        sum: new.sum.clone(),
+        problem: Some("Update failed: the disk is full".into()),
+        failed_ms: Some(group.now),
+        again_ms: Some(group.now + 24 * HOUR),
+        ..told("1.1.0")
+    };
+    group.tells(worker, Some(had_no_room));
+    group.now += 23 * HOUR;
+    assert_eq!(group.next(), None, "it has the file and tries again itself");
+    assert_eq!(group.fleet().ask(worker), Ok(Asking::Start));
+
+    group.now += HOUR;
+    group.tells(worker, None);
+    assert_eq!(group.next(), Some((worker, "1.1.0".into())), "it lost it");
+
+    group.kept = vec![build("linux-x64", "1.2.0")];
+    group.now_runs(group.gateway, "1.2.0");
+    assert_eq!(group.next(), Some((worker, "1.2.0".into())));
+}
+
+#[test]
 fn an_older_worker_says_only_which_version_went_back() {
     let mut group = Group::new("linux-x64", "1.1.0");
     let worker = group.worker("linux-x64", "1.0.0");

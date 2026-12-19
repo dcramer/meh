@@ -38,7 +38,7 @@ pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
 }
 
 fn is_startable(update: &NewVersion) -> bool {
-    !(update.was_sent && update.went_wrong())
+    !update.is_given_up()
 }
 
 pub fn own(reach: &Reach) -> Result<DeviceId> {

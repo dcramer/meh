@@ -1,6 +1,7 @@
 mod crashes;
 mod news;
 mod starts;
+mod updates;
 
 use crate::{
     adapter::{

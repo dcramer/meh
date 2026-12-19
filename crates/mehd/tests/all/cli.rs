@@ -520,8 +520,7 @@ async fn only_a_person_at_a_terminal_is_asked() {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
+async fn with_a_newer_one() -> (Place, Vec<u8>) {
     let mut place = Place::with_a_gateway().await;
     place.stop();
     let mehd = place.folder.join("bin/mehd");
@@ -539,13 +538,47 @@ async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
     place.start();
     let is_up = |said: &Said| said.out.contains("Listening");
     place.until("meh status", is_up).await;
+    (place, newer)
+}
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
+    let (place, newer) = with_a_newer_one().await;
     let none = place.run("meh update --from bin/node");
     assert_eq!(none.code, 1);
     assert!(none.problem.contains("can't be used"), "{}", none.problem);
 
     let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
     place.until("meh update --from built --json", sent).await;
+    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
+    place.until("meh update --from built", runs_it).await;
+    assert_eq!(std::fs::read(place.folder.join("bin/mehd")).unwrap(), newer);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_cant_be_put_in_place_leaves_the_old_one_running() {
+    let (place, newer) = with_a_newer_one().await;
+    let mehd = place.folder.join("bin/mehd");
+    let updates = place.folder.join("home/.meh/updates");
+    let in_its_way = updates.join("previous");
+    std::fs::create_dir_all(&in_its_way).unwrap();
+    let pid = || std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid")).unwrap();
+    let (running, own) = (pid(), std::fs::read(&mehd).unwrap());
+
+    place.run("meh update --from built");
+    let why = "Update failed: the old one couldn't be replaced: ";
+    let failed = |said: &Said| said.out.contains(why);
+    let said = place.until("meh update --check", failed).await;
+    assert!(said.out.contains("again within a day"), "{}", said.out);
+    assert_eq!(pid(), running, "it never stopped");
+    assert_eq!(std::fs::read(&mehd).unwrap(), own);
+    assert!(!mehd.with_extension("new").exists());
+    assert!(!updates.join("trial.json").exists());
+
+    std::fs::remove_dir(in_its_way).unwrap();
+    place.done("meh update --yes");
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
     assert_eq!(std::fs::read(&mehd).unwrap(), newer);

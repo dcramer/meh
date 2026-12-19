@@ -61,8 +61,7 @@ fn read(version: &str) -> Option<Version> {
 
 fn coming(info: &WorkerInfo) -> Option<Version> {
     let new = info.update.as_ref()?;
-    let went_back = new.was_sent && new.went_wrong();
-    read(&new.version).filter(|_| !went_back)
+    read(&new.version).filter(|_| !new.is_given_up())
 }
 
 fn is_coming(info: &WorkerInfo, build: &Build) -> bool {
@@ -75,7 +74,7 @@ fn is_coming(info: &WorkerInfo, build: &Build) -> bool {
 
 pub fn went_back(info: &WorkerInfo, build: &Build) -> bool {
     let new = info.update.as_ref();
-    let failed = new.filter(|new| new.was_sent && new.went_wrong());
+    let failed = new.filter(|new| new.is_given_up());
     failed.is_some_and(|new| match new.sum.is_empty() {
         true => read(&new.version) == build.version(),
         false => new.sum == build.sum,

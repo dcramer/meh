@@ -1,3 +1,4 @@
+use crate::spare::why_not_written;
 use meh_link::build::{Build, hex};
 use sha2::{Digest, Sha256};
 use std::{
@@ -78,14 +79,16 @@ impl Arriving {
         if !self.is_next(at, bytes) {
             return Err("a part of it got lost. Send it again".to_owned());
         }
-        self.file.write_all(bytes).map_err(|e| e.to_string())?;
+        self.file
+            .write_all(bytes)
+            .map_err(|e| why_not_written(&e))?;
         self.hash.update(bytes);
         self.at += bytes.len() as u64;
         Ok(self.at == self.build.size)
     }
 
     pub fn finish(self) -> Result<(Build, SentFile), String> {
-        self.file.sync_all().map_err(|e| e.to_string())?;
+        self.file.sync_all().map_err(|e| why_not_written(&e))?;
         if hex(self.hash) != self.build.sum {
             return Err("it was damaged on the way. Send it again".to_owned());
         }

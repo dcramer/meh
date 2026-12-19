@@ -57,6 +57,22 @@ fn is_full(error: &std::io::Error) -> bool {
     )
 }
 
+pub fn why_not_written(error: &std::io::Error) -> String {
+    match is_full(error) {
+        true => "the disk is full".to_owned(),
+        false => error.to_string(),
+    }
+}
+
+pub fn has_room(folder: &Path, size: u64) -> std::io::Result<()> {
+    let disk = rustix::fs::statvfs(folder)?;
+    let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+    match free >= size.saturating_add(SIZE) {
+        true => Ok(()),
+        false => Err(ErrorKind::StorageFull.into()),
+    }
+}
+
 fn write(path: &Path, size: u64) -> std::io::Result<File> {
     let mut file = File::create(path)?;
     let mut noise = vec![0; PROBE];
@@ -74,6 +90,15 @@ fn write(path: &Path, size: u64) -> std::io::Result<File> {
 mod tests {
     use super::*;
     use meh_proto::id::ThreadId;
+
+    #[test]
+    fn what_doesnt_fit_is_known_before_its_written() {
+        let folder = std::env::temp_dir();
+        has_room(&folder, 0).unwrap();
+        let error = has_room(&folder, u64::MAX).unwrap_err();
+        assert_eq!(why_not_written(&error), "the disk is full");
+        assert!(has_room(&folder.join("not there"), 0).is_err());
+    }
 
     #[test]
     fn it_can_be_given_up_once_and_kept_again() {

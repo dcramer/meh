@@ -9,13 +9,14 @@ use crate::{
     desk::Desk,
     home::Home,
     now_ms, ports,
+    spare::why_not_written,
 };
 use hold::Hold;
 use meh_link::{
     api::NewVersion,
     build::{Build, Running, Unfit, sum_of},
     notice::{Notice, Notices},
-    release::{Feed, KEYS, LOOK, ReleaseError, Version},
+    release::{Feed, FetchError, KEYS, LOOK, ReleaseError, Version},
 };
 use starting::starts;
 use std::{
@@ -26,7 +27,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
-use trial::Trial;
+use trial::{Failed, LastFailure, Trial};
 
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -41,6 +42,17 @@ pub enum UpdateError {
     Broken(Broken),
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+impl UpdateError {
+    fn is_this_devices(&self) -> Option<String> {
+        match self {
+            Self::Io(error) | Self::Release(ReleaseError::Fetch(FetchError::Io(error))) => {
+                Some(why_not_written(error))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl From<Broken> for UpdateError {
@@ -94,12 +106,6 @@ pub struct Updates {
     keys: Option<&'static str>,
     running: watch::Sender<Option<Running>>,
     arriving: Arc<Mutex<Option<Arriving>>>,
-}
-
-pub struct Ready {
-    program: PathBuf,
-    pub version: Version,
-    sent: Option<Arc<SentFile>>,
 }
 
 impl Default for Updates {
@@ -164,7 +170,7 @@ impl Updates {
         self.learn_from(&build).map_err(say)?;
         self.allows(&build).map_err(say)?;
         let arriving = Arriving::start(&home.0.join("updates"), build);
-        *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| error.to_string())?);
+        *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| why_not_written(&error))?);
         Ok(())
     }
 
@@ -349,21 +355,17 @@ impl Updates {
         }
     }
 
-    pub async fn ready(&self, home: &Home, desk: &Desk) -> Ready {
+    pub async fn ready(&self, home: &Home, desk: &Desk, own: &Path) -> Version {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut since: Option<(Instant, u64)> = None;
         let mut hold: Option<Hold> = None;
+        let mut last = LastFailure::of(home);
         loop {
             let Some(Wanted { version, sent }) = wanted.borrow_and_update().clone() else {
                 (since, hold) = (None, None);
                 self.now.send_replace(false);
-                let failed = trial::sent_one_failed(home).map(|failed| NewVersion {
-                    version: failed.version.clone(),
-                    was_sent: true,
-                    sum: failed.sum.clone(),
-                    ..rolled_back(failed)
-                });
+                let failed = last.sent_one_that_went_back().cloned().map(Failed::told);
                 desk.set_info(|info| (info.update, info.hold) = (failed, None));
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
@@ -381,14 +383,15 @@ impl Updates {
                 };
                 desk.set_info(|info| (info.update, info.hold) = (Some(update), held));
             };
-            if !*self.now.borrow() && sent.is_none() {
-                if let Some(failed) = trial::failed(home, version) {
-                    hold = None;
-                    say(rolled_back(failed), None);
+            let sum = sent.as_ref().map(|sent| sent.sum());
+            if !*self.now.borrow() {
+                if let Some(failed) = last.keeps_back(version, sum) {
+                    (since, hold) = (None, None);
+                    say(failed.clone().told(), None);
                     self.asked_within(LOOK / 6, &mut wanted).await;
                     continue;
                 }
-                if desk.state().no_updates {
+                if sent.is_none() && desk.state().no_updates {
                     (since, hold) = (None, None);
                     say(NewVersion::default(), None);
                     self.asked_within(QUIET, &mut wanted).await;
@@ -404,7 +407,7 @@ impl Updates {
                     self.get(version, home).await
                 }
             };
-            match program {
+            let error = match program {
                 Ok(program) => {
                     let day = || {
                         (
@@ -423,25 +426,43 @@ impl Updates {
                     say(waits, Some(&holding));
                     tracing::info!("{version} is ready, and starts once nothing is running");
                     let is_optional = sent.is_none();
-                    tokio::select! {
+                    let is_closed = tokio::select! {
                         biased;
-                        () = self.quiet(desk, end, &holding) => {
+                        is_closed = self.quiet(desk, end, &holding) => is_closed,
+                        _ = wanted.changed() => {
+                            hold = Some(holding);
+                            continue;
+                        }
+                        () = turned_off(desk), if is_optional => continue,
+                    };
+                    match put_in_place(home, own, &program, version, sum).await {
+                        Ok(()) => {
                             holding.until_it_restarts();
                             desk.set_info(|info| info.is_restarting = true);
-                            return Ready { program, version, sent };
+                            return version;
                         }
-                        _ = wanted.changed() => hold = Some(holding),
-                        () = turned_off(desk), if is_optional => {}
+                        Err(error) => {
+                            if is_closed {
+                                desk.worker().let_turns();
+                            }
+                            UpdateError::Io(error)
+                        }
                     }
                 }
-                Err(error) => {
-                    meh_telemetry::report!(error, %version, "couldn't update");
-                    hold = None;
-                    say(not_installed(&error), None);
-                    self.now.send_replace(false);
-                    self.asked_within(LOOK, &mut wanted).await;
-                }
+                Err(error) => error,
+            };
+            meh_telemetry::report!(error, %version, "couldn't update");
+            (since, hold) = (None, None);
+            self.now.send_replace(false);
+            if sent.is_none() {
+                let _ = std::fs::remove_file(trial::downloaded(home, version));
             }
+            if let Some(why) = error.is_this_devices() {
+                last.note(Failed::to_install(version, sum, why));
+                continue;
+            }
+            say(not_installed(&error), None);
+            self.asked_within(LOOK, &mut wanted).await;
         }
     }
 
@@ -454,12 +475,12 @@ impl Updates {
         }
     }
 
-    async fn quiet(&self, desk: &Desk, end: Instant, hold: &Hold) {
+    async fn quiet(&self, desk: &Desk, end: Instant, hold: &Hold) -> bool {
         let mut now = self.now.subscribe();
         let mut line = desk.worker().room();
         while Instant::now() < end && !*now.borrow() {
             if desk.worker().hold_turns() {
-                return;
+                return true;
             }
             line.mark_unchanged();
             let held = hold.told();
@@ -470,13 +491,13 @@ impl Updates {
                 () = tokio::time::sleep(QUIET) => {}
             }
         }
+        false
     }
 
     async fn get(&self, version: Version, home: &Home) -> Result<PathBuf, UpdateError> {
         let keys = self.keys.ok_or(ReleaseError::Signature)?;
-        let folder = home.0.join("updates");
-        tokio::fs::create_dir_all(&folder).await?;
-        let program = folder.join(format!("mehd-{version}"));
+        let program = trial::downloaded(home, version);
+        tokio::fs::create_dir_all(home.0.join("updates")).await?;
         self.feed.get(version, &file_name(), keys, &program).await?;
         starts(&program, version).await?;
         Ok(program)
@@ -512,27 +533,26 @@ fn not_installed(error: &UpdateError) -> NewVersion {
     }
 }
 
-fn rolled_back(failed: trial::Failed) -> NewVersion {
-    NewVersion {
-        problem: Some(format!("It went back, because {}", failed.why)),
-        rolled_back: failed.did,
-        failed_ms: Some(failed.at_ms),
-        ..NewVersion::default()
-    }
-}
-
-pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
-    let sum = ready.sent.as_ref().map(|sent| sent.sum());
-    let replaced = trial::begin(home, own, ready.version, sum)
-        .and_then(|()| trial::replace(&ready.program, own))
-        .and_then(|()| std::fs::remove_file(&ready.program));
-    if let Err(error) = replaced {
-        return io::Error::new(
-            error.kind(),
-            format!("couldn't replace {}: {error}", own.display()),
-        );
-    }
-    start_over(own)
+async fn put_in_place(
+    home: &Home,
+    own: &Path,
+    program: &Path,
+    version: Version,
+    sent: Option<&str>,
+) -> io::Result<()> {
+    let (home, own, program) = (home.clone(), own.to_owned(), program.to_owned());
+    let sent = sent.map(str::to_owned);
+    let placed = meh_telemetry::blocking(move || {
+        trial::put_in_place(&home, &own, &program, version, sent.as_deref()).map_err(|error| {
+            let what = format!("the old one couldn't be replaced: {error}");
+            io::Error::new(error.kind(), what)
+        })?;
+        if let Err(error) = std::fs::remove_file(&program) {
+            tracing::warn!("exception.message" = %error, "couldn't remove what was installed");
+        }
+        Ok(())
+    });
+    placed.await.map_err(io::Error::other)?
 }
 
 pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
@@ -831,7 +851,7 @@ mod tests {
     #[test]
     fn a_rollback_is_known_as_one_and_an_older_app_still_reads_about_it() {
         let failed = |file| serde_json::from_value::<trial::Failed>(file).unwrap();
-        let told = rolled_back(failed(serde_json::json!({
+        let told = Failed::told(failed(serde_json::json!({
             "version": "0.4.4", "why": "it stopped 3 times", "did": "stopped 3 times", "at_ms": 7,
         })));
         assert_eq!(told.rolled_back.as_deref(), Some("stopped 3 times"));
@@ -839,17 +859,29 @@ mod tests {
         let sentence = "It went back, because it stopped 3 times";
         assert_eq!(told.problem.as_deref(), Some(sentence));
 
-        let by_an_older_mehd = rolled_back(failed(serde_json::json!({
+        let by_an_older_mehd = Failed::told(failed(serde_json::json!({
             "version": "0.4.4", "why": "it stopped 3 times", "at_ms": 7,
         })));
         assert_eq!(by_an_older_mehd.rolled_back, None);
         assert_eq!(by_an_older_mehd.failed_at(), Some(7));
         assert_eq!(by_an_older_mehd.problem.as_deref(), Some(sentence));
 
-        let by_one_that_leaves_the_sentence_out = rolled_back(failed(serde_json::json!({
+        let by_one_that_leaves_the_sentence_out = Failed::told(failed(serde_json::json!({
             "version": "0.4.4", "did": "stopped 3 times", "at_ms": 7,
         })));
         assert!(by_one_that_leaves_the_sentence_out.rolled_back.is_some());
+    }
+
+    #[test]
+    fn a_full_disk_is_the_devices_trouble_and_a_bad_version_isnt() {
+        let full = || io::Error::from(io::ErrorKind::StorageFull);
+        let while_downloading = ReleaseError::Fetch(FetchError::Io(full()));
+        for error in [UpdateError::Io(full()), while_downloading.into()] {
+            let why = error.is_this_devices();
+            assert_eq!(why.as_deref(), Some("the disk is full"));
+        }
+        let broken = UpdateError::Broken(Broken::Silent);
+        assert_eq!(broken.is_this_devices(), None);
     }
 
     #[test]

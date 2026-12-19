@@ -1,6 +1,6 @@
-use crate::{home::Home, moving, now_ms};
+use crate::{home::Home, moving, now_ms, spare::has_room};
 pub use meh_link::release::STAYS_UP;
-use meh_link::release::Version;
+use meh_link::{api::NewVersion, release::Version};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -12,6 +12,7 @@ use std::{
 
 pub const REACHES_WITHIN: Duration = Duration::from_secs(5 * 60);
 const STARTS: u32 = 3;
+const DOWNLOADED: &str = "mehd-";
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -39,11 +40,83 @@ pub struct Failed {
     was_sent: bool,
     #[serde(default)]
     pub sum: String,
+    #[serde(default)]
+    never_ran: bool,
 }
 
 impl Failed {
+    pub fn to_install(version: Version, sent: Option<&str>, why: String) -> Self {
+        Self {
+            version: version.to_string(),
+            why,
+            did: None,
+            at_ms: now_ms(),
+            was_sent: sent.is_some(),
+            sum: sent.unwrap_or_default().to_owned(),
+            never_ran: true,
+        }
+    }
+
+    fn again_ms(&self) -> u64 {
+        self.at_ms + REST.as_millis() as u64
+    }
+
     fn is_recent(&self) -> bool {
-        now_ms().saturating_sub(self.at_ms) < REST.as_millis() as u64
+        now_ms() < self.again_ms()
+    }
+
+    pub fn told(self) -> NewVersion {
+        let again_ms = self.never_ran.then(|| self.again_ms());
+        NewVersion {
+            problem: Some(match self.never_ran {
+                true => format!("Update failed: {}", self.why),
+                false => format!("It went back, because {}", self.why),
+            }),
+            version: self.version,
+            was_sent: self.was_sent,
+            sum: self.sum,
+            rolled_back: self.did,
+            failed_ms: Some(self.at_ms),
+            again_ms,
+            ..NewVersion::default()
+        }
+    }
+}
+
+pub struct LastFailure {
+    file: PathBuf,
+    failed: Option<Failed>,
+}
+
+impl LastFailure {
+    pub fn of(home: &Home) -> Self {
+        let file = folder(home).join("failed.json");
+        let failed = load(&file);
+        Self { file, failed }
+    }
+
+    pub fn note(&mut self, failed: Failed) {
+        if let Err(error) = save(&self.file, &failed) {
+            meh_telemetry::report!(error, "couldn't save why an update failed");
+        }
+        self.failed = Some(failed);
+    }
+
+    fn recent(&self) -> Option<&Failed> {
+        self.failed.as_ref().filter(|failed| failed.is_recent())
+    }
+
+    pub fn keeps_back(&self, version: Version, sent: Option<&str>) -> Option<&Failed> {
+        self.recent().filter(|failed| match sent {
+            Some(sum) => failed.sum == sum,
+            None => failed.version == version.to_string(),
+        })
+    }
+
+    pub fn sent_one_that_went_back(&self) -> Option<&Failed> {
+        let is_past = |version: &str| version.parse().is_ok_and(|it: Version| it < Version::own());
+        self.recent()
+            .filter(|failed| failed.was_sent && !failed.never_ran && !is_past(&failed.version))
     }
 }
 
@@ -51,12 +124,49 @@ fn folder(home: &Home) -> PathBuf {
     home.0.join("updates")
 }
 
+pub fn downloaded(home: &Home, version: Version) -> PathBuf {
+    folder(home).join(format!("{DOWNLOADED}{version}"))
+}
+
 fn load<T: DeserializeOwned>(file: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
 fn save(file: &Path, what: &impl Serialize) -> io::Result<()> {
-    std::fs::write(file, serde_json::to_vec(what)?)
+    let text = serde_json::to_vec(what)?;
+    whole(file, |beside| std::fs::write(beside, &text))
+}
+
+fn whole(file: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let beside = file.with_extension("new");
+    let written = write(&beside)
+        .and_then(|()| std::fs::File::open(&beside)?.sync_all())
+        .and_then(|()| std::fs::rename(&beside, file));
+    if let Err(error) = &written {
+        tracing::warn!("exception.message" = %error, file = %file.display(), "couldn't write a file");
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
+pub fn put_in_place(
+    home: &Home,
+    own: &Path,
+    program: &Path,
+    to: Version,
+    sent: Option<&str>,
+) -> io::Result<()> {
+    let both = own.metadata()?.len() + program.metadata()?.len();
+    for place in [&home.0, own.parent().unwrap_or(own)] {
+        has_room(place, both)?;
+    }
+    let placed = begin(home, own, to, sent).and_then(|()| replace(program, own));
+    if placed.is_err() {
+        for file in ["trial.json", "previous"] {
+            let _ = std::fs::remove_file(folder(home).join(file));
+        }
+    }
+    placed
 }
 
 pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Result<()> {
@@ -66,7 +176,7 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    std::fs::copy(own, folder.join("previous"))?;
+    replace(own, &folder.join("previous"))?;
     let agents = std::fs::read_dir(home.0.join("agents"));
     let agents = agents.into_iter().flatten().flatten();
     let trial = Trial {
@@ -85,17 +195,6 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
 pub fn agents(home: &Path) -> BTreeSet<String> {
     let trial: Option<Trial> = load(&home.join("updates/trial.json"));
     trial.map(|trial| trial.agents).unwrap_or_default()
-}
-
-pub fn failed(home: &Home, version: Version) -> Option<Failed> {
-    let failed: Failed = load(&folder(home).join("failed.json"))?;
-    (failed.version == version.to_string() && failed.is_recent()).then_some(failed)
-}
-
-pub fn sent_one_failed(home: &Home) -> Option<Failed> {
-    let failed: Option<Failed> = load(&folder(home).join("failed.json"));
-    let is_past = |version: &str| version.parse().is_ok_and(|it: Version| it < Version::own());
-    failed.filter(|failed| failed.was_sent && failed.is_recent() && !is_past(&failed.version))
 }
 
 fn before(home: &Home, version: &str) -> PathBuf {
@@ -121,7 +220,8 @@ impl Trial {
 
     pub fn was_stopped(&self, home: &Home) {
         let file = folder(home).join("trial.json");
-        if file.exists() {
+        let is_still_on = load::<Self>(&file).is_some_and(|trial| trial == *self);
+        if is_still_on {
             let starts = self.starts.saturating_sub(1);
             let _ = save(
                 &file,
@@ -148,8 +248,9 @@ impl Trial {
             at_ms: now_ms(),
             was_sent: self.was_sent,
             sum: self.sum.clone(),
+            never_ran: false,
         };
-        save(&folder.join("failed.json"), &failed)?;
+        LastFailure::of(home).note(failed);
         restore(home, &self.to)?;
         replace(&folder.join("previous"), own)?;
         std::fs::remove_file(folder.join("trial.json"))
@@ -157,9 +258,7 @@ impl Trial {
 }
 
 pub fn replace(new: &Path, own: &Path) -> io::Result<()> {
-    let beside = own.with_extension("new");
-    std::fs::copy(new, &beside)?;
-    std::fs::rename(&beside, own)
+    whole(own, |beside| std::fs::copy(new, beside).map(drop))
 }
 
 pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
@@ -211,11 +310,15 @@ pub fn forget_store(home: &Home, name: &str) {
 pub fn tidy(home: &Home) {
     let kept = std::fs::read_dir(folder(home)).into_iter().flatten();
     for entry in kept.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(DOWNLOADED) {
+            let _ = std::fs::remove_file(entry.path());
+        }
         let old = entry
             .metadata()
             .and_then(|about| about.modified())
             .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > BACKUP));
-        if old && entry.file_name().to_string_lossy().starts_with("before-") {
+        if old && name.starts_with("before-") {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -282,14 +385,15 @@ pub mod tests {
 
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
         assert_eq!(says(&store), "old");
-        let failed = failed(&home, Version::own()).unwrap();
+        let last = LastFailure::of(&home);
+        let failed = last.keeps_back(Version::own(), None).unwrap();
         assert_eq!(failed.did.as_deref(), Some("can't reach the gateway"));
         assert_eq!(
             failed.why, "it can't reach the gateway",
             "for an older mehd"
         );
         assert_eq!(
-            super::failed(&home, "99.0.0".parse().unwrap()),
+            last.keeps_back("99.0.0".parse().unwrap(), None),
             None,
             "a newer one isn't held back"
         );
@@ -311,9 +415,119 @@ pub mod tests {
         let trial = Trial::resume(&home).unwrap();
         trial.give_up(&home, &own, "crashed").unwrap();
         assert_eq!(std::fs::read_to_string(&store).unwrap(), "from today");
-        let failed = sent_one_failed(&home).unwrap();
+        let last = LastFailure::of(&home);
+        let failed = last.sent_one_that_went_back().unwrap();
         assert_eq!(failed.did.as_deref(), Some("crashed"));
         assert_eq!(failed.sum, "its sum");
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[test]
+    fn whichever_step_fails_the_old_one_stays_and_nothing_is_on_trial() {
+        let newer: Version = "99.0.0".parse().unwrap();
+        type Spoil = fn(&Home, &Path);
+        let steps: [(&str, Spoil); 6] = [
+            ("its folder", |home, _| {
+                std::fs::write(folder(home), "a file").unwrap();
+            }),
+            ("what was kept before", |home, _| {
+                std::fs::create_dir_all(folder(home)).unwrap();
+                std::fs::write(before(home, "99.0.0"), "a file").unwrap();
+            }),
+            ("a copy of the old one", |home, _| {
+                std::fs::create_dir_all(folder(home).join("previous")).unwrap();
+            }),
+            ("the trial", |home, _| {
+                std::fs::create_dir_all(folder(home).join("trial.json")).unwrap();
+            }),
+            ("reading the new one", |_, program| {
+                std::fs::remove_file(program).unwrap();
+                std::fs::create_dir(program).unwrap();
+            }),
+            ("writing the new one", |home, _| {
+                std::fs::create_dir_all(home.0.join("mehd.new")).unwrap();
+            }),
+        ];
+        for (step, spoil) in steps {
+            let home = home();
+            let (own, program) = (home.0.join("mehd"), home.0.join("newer"));
+            std::fs::write(&own, "the old one").unwrap();
+            std::fs::write(&program, "the new one").unwrap();
+            spoil(&home, &program);
+            put_in_place(&home, &own, &program, newer, None).unwrap_err();
+
+            assert_eq!(
+                std::fs::read_to_string(&own).unwrap(),
+                "the old one",
+                "{step}"
+            );
+            assert_eq!(Trial::resume(&home), None, "{step}");
+            let left = std::fs::read_dir(folder(&home)).into_iter().flatten();
+            let is_a_file = |path: &PathBuf| path.is_file() && *path != before(&home, "99.0.0");
+            let left = left.flatten().map(|entry| entry.path()).find(is_a_file);
+            assert_eq!(left, None, "{step}");
+            assert!(!own.with_extension("new").is_file(), "{step}");
+            std::fs::remove_dir_all(home.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn one_that_couldnt_be_put_in_place_rests_a_day_even_if_that_cant_be_saved() {
+        let newer: Version = "99.0.0".parse().unwrap();
+        for sent in [None, Some("its sum")] {
+            for can_save in [true, false] {
+                let home = home();
+                if !can_save {
+                    std::fs::create_dir_all(folder(&home).join("failed.json")).unwrap();
+                }
+                std::fs::create_dir_all(folder(&home)).unwrap();
+                let mut last = LastFailure::of(&home);
+                let full = Failed::to_install(newer, sent, "the disk is full".into());
+                last.note(full.clone());
+                assert_eq!(last.keeps_back(newer, sent), Some(&full));
+                assert_eq!(last.keeps_back(newer, Some("another sum")), None);
+                let after_a_restart = LastFailure::of(&home);
+                let kept = after_a_restart.keeps_back(newer, sent);
+                assert_eq!(kept.is_some(), can_save);
+                assert_eq!(after_a_restart.sent_one_that_went_back(), None);
+
+                last.note(Failed {
+                    at_ms: now_ms() - REST.as_millis() as u64,
+                    ..full
+                });
+                assert_eq!(last.keeps_back(newer, sent), None, "a day later");
+                std::fs::remove_dir_all(home.0).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_start_clears_downloads_that_were_cut_off_and_keeps_the_rest() {
+        let home = home();
+        let kept = before(&home, "0.1.0");
+        std::fs::create_dir_all(&kept).unwrap();
+        let cut_off = downloaded(&home, "99.0.0".parse().unwrap());
+        for file in [&cut_off, &folder(&home).join("previous")] {
+            std::fs::write(file, "mehd").unwrap();
+        }
+        tidy(&home);
+        assert!(!cut_off.exists());
+        assert!(kept.exists() && folder(&home).join("previous").exists());
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[test]
+    fn one_that_passed_leaves_the_next_ones_trial_alone() {
+        let home = home();
+        let own = home.0.join("mehd");
+        std::fs::write(&own, "the old one").unwrap();
+        begin(&home, &own, Version::own(), None).unwrap();
+        let passed = Trial::resume(&home).unwrap();
+        passed.pass(&home);
+        begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
+        passed.was_stopped(&home);
+        let next: Trial = load(&folder(&home).join("trial.json")).unwrap();
+        assert_eq!((&*next.to, next.starts), ("99.0.0", 0));
         std::fs::remove_dir_all(home.0).unwrap();
     }
 
