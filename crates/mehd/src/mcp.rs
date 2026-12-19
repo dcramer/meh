@@ -28,8 +28,11 @@ pub const PAGE: &str = "text/html;profile=mcp-app";
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const STOPPED: &str = "it stopped";
+const NO_REASON: &str = "it refused without saying why";
 const TOO_LONG: &str = "it took too long";
 const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
+
+const MAY_HAVE_HAPPENED: &str = "It may have happened anyway, so check before you call it again";
 
 pub type Answer = Result<Value, Refusal>;
 
@@ -97,6 +100,16 @@ struct Trouble {
     data: Box<Value>,
     status: Option<u16>,
     is_from_the_server: bool,
+    may_have_happened: bool,
+}
+
+impl Trouble {
+    fn no_answer(refusal: impl Into<Refusal>) -> Self {
+        Self {
+            may_have_happened: true,
+            ..Self::from(refusal)
+        }
+    }
 }
 
 impl<T: Into<Refusal>> From<T> for Trouble {
@@ -106,6 +119,7 @@ impl<T: Into<Refusal>> From<T> for Trouble {
             data: Box::default(),
             status: None,
             is_from_the_server: false,
+            may_have_happened: false,
         }
     }
 }
@@ -214,7 +228,14 @@ impl Client {
             self.list_tools().await?;
             answer = self.ask(method, params).await;
         }
-        answer.map_err(|why| why.for_whoever_asked(&self.hidden))
+        answer.map_err(|why| {
+            let may_have_happened = method == "tools/call" && why.may_have_happened;
+            let mut refusal = why.for_whoever_asked(&self.hidden);
+            if may_have_happened {
+                refusal.message = format!("{}. {MAY_HAVE_HAPPENED}", refusal.message);
+            }
+            refusal
+        })
     }
 
     async fn ask(&self, method: &str, params: Value) -> Result<Value, Trouble> {

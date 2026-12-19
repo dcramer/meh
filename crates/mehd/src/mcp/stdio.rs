@@ -128,8 +128,12 @@ impl Program {
 
     pub(super) async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
         let asked = self.ask(method, params).await;
-        if let Err(RpcError::Closed | RpcError::Unanswered) = asked {
-            return Err(self.stopped().await.into());
+        if let Err(why @ (RpcError::Closed | RpcError::Unanswered)) = &asked {
+            let may_have_happened = *why == RpcError::Unanswered;
+            return Err(Trouble {
+                may_have_happened,
+                ..self.stopped().await.into()
+            });
         }
         asked.map_err(|error| match error {
             RpcError::TooLarge => TOO_LARGE.into(),
@@ -141,6 +145,7 @@ impl Program {
                 data: Box::new(data),
                 status: None,
                 is_from_the_server: true,
+                may_have_happened: false,
             },
             error => error.to_string().into(),
         })
