@@ -59,7 +59,7 @@ impl State {
 
     pub fn is_working(summary: &Summary) -> bool {
         let now = summary.now();
-        now.is_working() || now.doing == Doing::Starting
+        matches!(now.doing, Doing::Working(Work::Turn) | Doing::Starting)
     }
 
     pub fn is_for_you(self) -> bool {
@@ -88,7 +88,6 @@ pub struct Row {
     pub says: &'static str,
     pub project: Option<String>,
     pub detail: String,
-    pub background: Option<InBackground>,
     pub branches_go_on: Vec<bool>,
     pub can_fold: bool,
     pub is_folded: bool,
@@ -100,21 +99,8 @@ impl Row {
     }
 
     pub fn project_beside_title(&self) -> Option<&str> {
-        let has_time = self.background.is_some_and(|it| it.since_ms.is_some());
-        let has_room = self.detail.is_empty() && !has_time;
+        let has_room = self.detail.is_empty();
         self.project.as_deref().filter(|_| has_room)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InBackground {
-    pub since_ms: Option<u64>,
-}
-
-impl InBackground {
-    pub fn lasted(self, now: u64) -> Option<String> {
-        let since = self.since_ms?;
-        Some(words::lasted(now.saturating_sub(since)))
     }
 }
 
@@ -222,16 +208,6 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     sections
 }
 
-fn in_background(index: &Index, listed: &Listed) -> Option<InBackground> {
-    let summary = &listed.summary;
-    let first = summary.background.first()?;
-    let now = summary.now();
-    let only_that = now.needs.is_none() && now.doing == Doing::Working(Work::Background);
-    only_that.then(|| InBackground {
-        since_ms: first.since_ms.filter(|_| is_online(index, listed)),
-    })
-}
-
 fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
     let mut families: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
     for (&thread, listed) in &index.threads {
@@ -319,7 +295,6 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
         },
         project: None,
         detail: detail(index, listed),
-        background: in_background(index, listed),
         branches_go_on: vec![],
         can_fold: false,
         is_folded: false,
@@ -341,7 +316,7 @@ fn says(summary: &Summary) -> &'static str {
         Mark::Failed => "failed",
         Mark::Waiting => match now.doing {
             Doing::Later(Later::Held(HeldBy::Update)) => "waiting for an update",
-            Doing::Later(Later::Held(HeldBy::Limit)) => "in line",
+            Doing::Later(Later::Held(HeldBy::Limit)) => "waiting for another thread",
             _ => "waiting",
         },
         _ if summary.is_unread() => "unread",
@@ -355,36 +330,27 @@ fn detail(index: &Index, listed: &Listed) -> String {
     if summary.archived.is_some() {
         return "archived".into();
     }
-    let held = match summary.now().doing {
-        Doing::Later(Later::Held(by)) => Some(by),
-        _ => None,
-    };
-    let goes_on_there = held.is_some() || State::of(summary) == State::Working;
+    let is_held = matches!(summary.now().doing, Doing::Later(Later::Held(_)));
+    let goes_on_there = is_held || State::of(summary) == State::Working;
     let info = index.workers.get(&listed.worker);
-    if goes_on_there && info.is_some_and(|info| info.is_restarting) {
-        return "updating".into();
-    }
-    if goes_on_there && !is_online(index, listed) {
+    let is_restarting = info.is_some_and(|info| info.is_restarting);
+    if goes_on_there && !is_restarting && !is_online(index, listed) {
         return "offline".into();
+    }
+    if is_held {
+        return "queued".into();
     }
     if let Some(pause) = summary.pause() {
         let at = words::clock(pause.until_ms);
         return match pause.why {
             _ if !pause.goes_on => "paused".into(),
-            PausedBy::CutOff => "resuming".into(),
+            PausedBy::CutOff => String::new(),
             PausedBy::Limit | PausedBy::LimitWithoutATime => at,
         };
     }
-    if let Some(by) = held {
-        return match by {
-            HeldBy::Update => "after update",
-            HeldBy::Limit => "in line",
-        }
-        .into();
-    }
     if summary.mark() == Mark::Waiting {
         let first = summary.goes_on_at_ms();
-        return first.map_or_else(|| "later".into(), words::clock);
+        return first.map(words::clock).unwrap_or_default();
     }
     summary
         .pr
@@ -653,10 +619,10 @@ pub(crate) mod tests {
     use meh_link::{api::WorkerInfo, shared::Project};
     use meh_proto::{
         event::{
-            Archived, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState, PullRequest,
-            WakeUp,
+            Archived, Awaited, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState,
+            PullRequest, Wait, WakeUp,
         },
-        id::{DeviceId, ProfileId, QuestionId},
+        id::{DeviceId, ProfileId, QuestionId, WaitId},
     };
     use meh_testing::Pretend as _;
 
@@ -1178,6 +1144,10 @@ pub(crate) mod tests {
                 since_ms: Some(1),
             }];
         });
+        bench.thread("Out", |s| {
+            s.pinned = true;
+            s.pretend("paused_until_ms", 1);
+        });
         bench.thread("Notes", |s| (s.pinned, s.pr) = (true, Some(pr(7))));
         bench.thread("Hunt", |s| s.pinned = true);
         let pinned = sections(&bench.index, &Showing::default()).remove(0);
@@ -1191,7 +1161,8 @@ pub(crate) mod tests {
             [
                 ("Hunt", Some("api-server")),
                 ("Notes", None),
-                ("Tests", None)
+                ("Out", None),
+                ("Tests", Some("api-server"))
             ]
         );
     }
@@ -1271,31 +1242,45 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_row_says_how_long_something_has_run_in_the_background() {
+    fn only_an_agent_at_work_flashes_and_not_what_it_left_running() {
         let mut bench = Bench::new();
-        let tests = BackgroundTask {
-            id: "b1".into(),
-            subject: "Run the tests".into(),
-            since_ms: Some(60_000),
+        let mut shown = |change: fn(&mut Summary)| {
+            let thread = bench.thread("t", |s| {
+                s.background = vec![BackgroundTask {
+                    id: "b1".into(),
+                    subject: "Run the tests".into(),
+                    since_ms: Some(60_000),
+                }];
+                change(s);
+            });
+            let row = row(&bench.index, &Showing::default(), thread);
+            (row.state, row.is_working, row.detail)
         };
-        let left = bench.thread("Left", |s| s.background = vec![tests.clone()]);
-        let beside = bench.thread("Beside", |s| {
-            s.pretend("running", true);
-            s.background = vec![tests.clone()];
-        });
-        let asks = bench.thread("Asks", |s| {
-            s.question = Some(QuestionId::made_at(1));
-            s.background = vec![tests.clone()];
-        });
-        let behind = |index: &Index, id| row(index, &Showing::default(), id).background;
-        let left_running = behind(&bench.index, left).unwrap();
-        assert_eq!(left_running.lasted(17 * 60_000).unwrap(), "16m");
-        assert_eq!(left_running.lasted(0).unwrap(), "<1m", "clocks can differ");
-        assert_eq!(behind(&bench.index, beside), None, "the agent works too");
-        assert_eq!(behind(&bench.index, asks), None, "it needs you first");
-        bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
-        let lost = behind(&bench.index, left).unwrap();
-        assert_eq!(lost.since_ms, None, "nobody knows whether it still runs");
+        let left = shown(|_| {});
+        assert_eq!(left, (State::Working, false, String::new()));
+        let beside = shown(|s| s.pretend("running", true));
+        assert_eq!(beside, (State::Working, true, String::new()));
+        let asks = shown(|s| s.question = Some(QuestionId::made_at(1)));
+        assert_eq!(asks, (State::NeedsYou, false, String::new()));
+    }
+
+    #[test]
+    fn a_wait_for_something_else_has_no_time_as_thats_when_it_gives_up() {
+        let mut bench = Bench::new();
+        let mut says = |what| {
+            let thread = bench.thread("t", |s| {
+                s.waits = vec![Wait {
+                    id: WaitId::made_at(1),
+                    what,
+                    text: String::new(),
+                    until_ms: 9,
+                }];
+            });
+            detail(&bench.index, &bench.index.threads[&thread])
+        };
+        assert_eq!(says(Awaited::Time), words::clock(9));
+        assert_eq!(says(Awaited::Checks), "");
+        assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
     }
 
     #[test]
@@ -1389,7 +1374,7 @@ pub(crate) mod tests {
             )
         };
         assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
-        assert_eq!(says(None), ("waiting", State::Later, "later".into()));
+        assert_eq!(says(None), ("waiting", State::Later, String::new()));
     }
 
     #[test]
@@ -1409,16 +1394,15 @@ pub(crate) mod tests {
             });
             let row = row(&bench.index, &Showing::default(), thread);
             assert!(!row.is_working, "nothing flashes");
-            assert_eq!(row.background, None, "it says what it waits for");
             (row.state, row.detail)
         };
         let later = |detail: &str| (State::Later, detail.to_owned());
         let (update, limit) = (HeldBy::Update, HeldBy::Limit);
-        assert_eq!(shown(update, true, false), later("after update"));
-        assert_eq!(shown(update, true, true), later("updating"));
-        assert_eq!(shown(update, false, true), later("updating"));
+        assert_eq!(shown(update, true, false), later("queued"));
+        assert_eq!(shown(update, true, true), later("queued"));
+        assert_eq!(shown(update, false, true), later("queued"));
         assert_eq!(shown(update, false, false), later("offline"));
-        assert_eq!(shown(limit, true, false), later("in line"));
+        assert_eq!(shown(limit, true, false), later("queued"));
     }
 
     #[test]

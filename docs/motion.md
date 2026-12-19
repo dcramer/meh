@@ -93,7 +93,8 @@ counts while the window is in front and the pointer is somewhere else. There are
 - **Work going on flashes, and nothing else does.** The mark fades to about a third and comes back, once every 2.4
   seconds, and all of them in the app together. It says that the agent is working: a grey outline when it doesn't need
   you, and an amber dot when it asked you something and works on. Nothing in it turns, grows or jumps. The sidebar and
-  the conversation show the same mark, as it's the same work. What goes on later stays still. On a phone, light runs
+  the conversation show the same mark, as it's the same work. What goes on later stays still, and so does
+  a command the agent left running. On a phone, light runs
   through the words instead of a grey outline, also every 2.4 seconds, and stops while the sidebar is out of sight.
 - **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the mark
   30 times a second at most, and nothing is laid out again for it. That's smooth only because each step is a few

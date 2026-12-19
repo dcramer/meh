@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, Pause, PullRequest, Step, Summary } from 
 import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -251,6 +251,11 @@ test("a dead sign-in says what to do, and later that it's over", () => {
   assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), "Work Claude's sign-in stopped working. It picked up again at 13:50.");
 });
 
+test("the latest line is the last one with words, as someone would read it", () => {
+  assert.equal(latestLine("one\n  \x1b[32mok\x1b[0m  clippy  10.0 s \n\n  \n"), "ok  clippy  10.0 s");
+  assert.equal(latestLine(" \n"), "");
+});
+
 test("only a pull request that's open can need fixing", () => {
   const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false };
   assert.equal(needsFix(pr), true);
@@ -267,8 +272,8 @@ test("the line under the title says what the thread needs, then what it does", (
   assert.equal(line({ failed: true }), "The last turn failed. Started at 13:46.");
   assert.equal(line({ doing: { is: "working", how: "turn" } }), "Running for 14 minutes.");
   assert.equal(line({ doing: { is: "starting" }, failed: true }), "About to start.");
-  assert.equal(line({ doing: { is: "later", how: { held: "update" } }, failed: true }), "Starts after an update.");
-  assert.equal(line({ doing: { is: "later", how: { held: "limit" } } }), "Starts after another thread.");
+  assert.equal(line({ doing: { is: "later", how: { held: "update" } }, failed: true }), "Queued until its device updates.");
+  assert.equal(line({ doing: { is: "later", how: { held: "limit" } } }), "Queued behind another thread.");
 
   const since = { waiting_since_ms: at(13, 54) };
   assert.equal(line({ needs: "answer", doing: { is: "working", how: "turn" } }, since), "Waiting for you since 13:54.");

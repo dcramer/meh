@@ -481,18 +481,6 @@ impl Shell {
             says => format!(", {says}"),
         };
         let is_for_you = row.state.is_for_you();
-        let lasted = row
-            .background
-            .and_then(|background| background.lasted(meh_client::now_ms()))
-            .map(|lasted| {
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(look.faint)
-                    .font_features(ui::even_digits())
-                    .child(lasted)
-            });
         let project = row.project_beside_title().map(|project| {
             div()
                 .flex_none()
@@ -618,7 +606,6 @@ impl Shell {
                         .child(at_rest(name(folded).flex_1().min_w_0()))
                         .children(project.map(at_rest))
                         .children(detail.map(at_rest))
-                        .children(lasted.map(at_rest))
                         .children(mark.map(at_rest))
                         .child(pointed_at(
                             name(folded.or(folds)).absolute().left_0().right(MORE),

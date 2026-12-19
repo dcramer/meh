@@ -134,13 +134,18 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .is-opens { stroke: currentColor; opacity: 0.7; transition: rotate var(--quick) var(--curve); }
 [aria-expanded="true"] > .is-opens { rotate: 90deg; }
 .act code, .step-line code { font-size: 12px; color: inherit; }
-.background .act[hidden], .background .steps[hidden] { display: none; }
-.background .inside { margin-top: 4px; }
-.background .output .code { margin-top: 0; }
-.background .last { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 12px; }
-.background .last .button { margin: 0; }
+.background { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0 calc(-1 * var(--bleed)) 14px; padding: 10px var(--bleed); border-radius: 8px; background: var(--raise); font-size: 13px; line-height: 20px; color: var(--quiet); }
+.background[hidden] { display: none; }
+main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden]) > .background { margin-top: -30px; }
+.background li { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; gap: 0 calc(var(--indent) - var(--mark)); }
+.background .mark { display: flex; padding-top: 3px; }
+.background .said { color: var(--text); font-weight: 600; }
+.background .took { font-size: 12px; font-variant-numeric: tabular-nums; }
+.background .button { height: 26px; margin: -3px 0 -3px 4px; }
+.background p { grid-column: 2 / -1; font-size: 12px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.background .printed { font-family: var(--mono); }
+.background .output { grid-column: 2 / -1; margin-top: 6px; }
 .now-line { font-variant-numeric: tabular-nums; }
-main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden]) > .background { margin-top: -38px; }
 :is(.now-line, .background) .act > span:first-child { display: block; min-width: 0; padding-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .made { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }

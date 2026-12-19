@@ -138,7 +138,7 @@ export const live: Live[] = [
 export const summaries: Summary[] = [
   {"seq":1,"title":"Asks","profile":"00000000000000000000000001","now":{"needs":"answer","doing":{"is":"working","how":"turn"},"failed":false},"waiting_since_ms":1,"background":0,"pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}},
   {"seq":1,"title":"Paused","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"paused":{"until_ms":1,"why":"limit","goes_on":false}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null},
-  {"seq":1,"title":"Waits","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"waiting":{"first_ms":1}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null},
+  {"seq":1,"title":"Waits","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"waiting":{"first_ms":null}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null},
 ];
 
 export const cards: PrCard[] = [
@@ -157,7 +157,7 @@ export const hosts: Host[] = [
 ];
 
 export const held: Held[] = [
-  {"by":"update","device":"desk","left":1,"of":2,"until_ms":1,"can_start_anyway":true},
+  {"by":"update","device":"desk","left":1,"of":2,"can_start_anyway":true},
   {"by":"updating","device":"desk"},
   {"by":"away","device":"desk"},
   {"by":"limit","device":"desk","most":1,"ahead":1},
@@ -176,7 +176,7 @@ export const tells: Tell[] = [
   {"tell":"sending","messages":[{"id":"00000000000000000000000001","at_ms":1,"queued":false,"starts":false,"goes_back":true,"busy":false,"waits":null,"not_sent":"text","content":[{"type":"text","text":"text"}]}]},
   {"tell":"pullRequest","thread":"00000000000000000000000001","card":{"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":{"files":1,"added":2,"removed":3},"trouble":"text"}},
   {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":1}}},
-  {"tell":"held","thread":"00000000000000000000000001","held":{"by":"update","device":"desk","left":1,"of":2,"until_ms":1,"can_start_anyway":true}},
+  {"tell":"held","thread":"00000000000000000000000001","held":{"by":"update","device":"desk","left":1,"of":2,"can_start_anyway":true}},
   {"tell":"theme","theme":"dark"},
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work"}},"models":{"opus":"Opus"}}},
   {"tell":"computer","name":"desk"},

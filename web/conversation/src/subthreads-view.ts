@@ -77,10 +77,11 @@ class Row {
     const state = stateOf(this.#thread);
     const said = state === "needs-you" ? (this.#thread.now?.asks ?? this.#thread.said) : this.#thread.said;
     const worksOn = state === "needs-you" && this.#thread.now?.is_working === true;
-    const drawn = `${state} ${worksOn} ${said}`;
+    const onlyLeftSomething = state === "running" && this.#thread.now?.is_working === false;
+    const drawn = `${state} ${worksOn} ${onlyLeftSomething} ${said}`;
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
-      this.#mark.replaceChildren(worksOn ? dot("needs-you is-working", "Needs you, still running") : MARKS[state]());
+      this.#mark.replaceChildren(worksOn ? dot("needs-you is-working", "Needs you, still running") : onlyLeftSomething ? icon("background") : MARKS[state]());
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }

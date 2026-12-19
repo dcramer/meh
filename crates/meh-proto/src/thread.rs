@@ -6,8 +6,8 @@ pub use stored::Stored;
 
 use crate::{
     event::{
-        Archived, BackgroundTask, CutOff, Event, EventKind, ModelChoice, PullRequest, StepStatus,
-        TurnEnd, Usage, Wait, WakeUp,
+        Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, PullRequest,
+        StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     extension::Notes,
     gist,
@@ -370,7 +370,8 @@ impl Summary {
     }
 
     pub fn goes_on_at_ms(&self) -> Option<u64> {
-        let waits = self.waits.iter().map(|wait| wait.until_ms);
+        let times = self.waits.iter().filter(|it| it.what == Awaited::Time);
+        let waits = times.map(|wait| wait.until_ms);
         let wake_ups = self.wake_ups.iter().filter_map(|wake_up| wake_up.at_ms);
         waits.chain(wake_ups).min()
     }
@@ -425,7 +426,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Awaited, Checks, PrState, Step, StepKind, WaitEnd},
+        event::{Checks, PrState, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -956,6 +957,7 @@ mod tests {
         assert_eq!(log.push(EventKind::Waiting(checks.clone())), Mark::Running);
         log.push(EventKind::Waiting(other.clone()));
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Waiting);
+        assert_eq!(log.0.goes_on_at_ms(), None, "that's when it gives up");
         let over = |wait: &Wait| EventKind::WaitOver {
             id: wait.id,
             end: WaitEnd::Happened,

@@ -217,6 +217,10 @@ test("a card says which subthread needs you and what it asks, until it's answere
   assert.equal(await flashing(), 1, "it asked, and works on");
   await change({ state: "working", is_working: true, asks: null });
   assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"]);
+  assert.equal(await flashing(), 1);
+  await change({ state: "working", is_working: false, asks: null });
+  assert.deepEqual(await rows(), [windows, linux, "In the background Install on macOS mac-mini, 9m"]);
+  assert.equal(await flashing(), 0, "only a command is left");
 });
 
 test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
@@ -474,28 +478,27 @@ test("what you were writing isn't lost when the agent takes the message first", 
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
 });
 
+const rowsBehind = "[...document.querySelectorAll('.background li')].filter((row) => row.checkVisibility()).map((row) => row.innerText.replace(/\\s+/g, ' ').trim())";
+const behind = (tab: Tab) => tab.run<string[]>(`return ${rowsBehind}`);
+
 test("what still runs in the background is shown under the conversation until it ends", async () => {
   const { tab, scene } = await host.open("background");
-  const below = () => tab.run<string>("const b = document.querySelector('[aria-label=\"Running in the background\"]'); return b.hidden ? '' : b.innerText.replace(/\\s+/g, ' ')");
-  assert.match(await below(), /^Run the whole test suite 8m 2\ds$/);
-  const before = await below();
-  await tab.until(`return document.querySelector(".background").innerText !== ${JSON.stringify(before)}`);
+  const [before, ...more] = await behind(tab);
+  assert.match(before!, /^Run the whole test suite 8m 2\ds Stop$/);
+  assert.deepEqual(more, []);
+  await tab.until(`return ${rowsBehind}[0] !== ${JSON.stringify(before)}`);
   await teller(tab, scene)({ kind: "background", tasks: [] });
-  assert.equal(await below(), "");
+  assert.deepEqual(await behind(tab), []);
 });
 
-test("several things in the background are one line that opens to a list, also while the agent works", async () => {
+test("several things in the background share a card, also while the agent works", async () => {
   const { tab, scene } = await host.open("backgroundBeside");
-  const shown = () => tab.run<string[]>("return [...document.querySelectorAll('.background .act')].filter((line) => line.checkVisibility()).map((line) => line.innerText.replace(/\\s+/g, ' '))");
-  assert.match((await shown()).join(), /^2 running in the background 8m \d\ds$/);
-  await tab.run("document.querySelector('.background button').click()");
-  const [all, first, second, ...more] = await shown();
-  assert.match(all!, /^2 running/);
-  assert.match(first!, /^Run the whole test suite 8m \d\ds$/);
-  assert.match(second!, /^Time every test.* 3\ds$/);
+  const [first, second, ...more] = await behind(tab);
+  assert.match(first!, /^Run the whole test suite 8m \d\ds Stop$/);
+  assert.match(second!, /^Time every test.* 3\ds Stop$/);
   assert.deepEqual(more, []);
   await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
-  assert.match((await shown()).join(), /^Run the whole test suite 8m \d\ds$/);
+  assert.match((await behind(tab)).join(), /^Run the whole test suite 8m \d\ds Stop$/);
 });
 
 const heard = (output: string, minutesAgo: number | null) => ({
@@ -503,25 +506,29 @@ const heard = (output: string, minutesAgo: number | null) => ({
   last_output_ms: minutesAgo === null ? null : Date.now() - minutesAgo * 60_000,
 });
 
-test("something in the background opens to its latest output, and can be stopped", async () => {
+test("something in the background shows its latest line, and opens to more", async () => {
   const { tab } = await host.open("background");
-  const line = () => tab.run<string>("return document.querySelector('.background .steps button').innerText.replace(/\\s+/g, ' ').trim()");
+  const row = async () => (await behind(tab))[0]!;
   const inside = () => tab.run<string>("const it = document.querySelector('.background .output'); return it.checkVisibility() ? it.innerText : ''");
   const hear = (output: string, minutesAgo: number | null) => tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard(output, minutesAgo))} })`);
-  assert.equal(await tab.run("return document.querySelector('.background .steps button').disabled"), true, "there's nothing to open yet");
+  assert.equal(await tab.run("return document.querySelector('.background .act').disabled"), true, "there's nothing to open yet");
 
   await hear("", null);
-  assert.match(await line(), /^Run the whole test suite 8m \d\ds · no output for 8m$/);
-  await tab.run("document.querySelector('.background .steps button').click()");
-  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test$/);
+  assert.match(await row(), /Stop No output for 8m$/);
+  await hear("test 1\n  \x1b[32mtest 2\x1b[0m\n\n", 0);
+  assert.match(await row(), /Stop test 2$/);
+  await hear("test 2", 6);
+  assert.match(await row(), /Stop No output for 6m$/);
 
-  await hear(Array.from({ length: 30 }, (_, i) => `\x1b[32mtest ${i}\x1b[0m`).join("\n"), 0);
-  assert.match(await line(), /^Run the whole test suite 8m \d\ds$/);
-  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 10\n[^]*test 29$/);
+  await tab.run("document.querySelector('.background .act').click()");
+  assert.match(await row(), /Stop Last output 6 minutes ago \$ \.\/dev test test 2$/);
+  await hear(Array.from({ length: 30 }, (_, i) => `test ${i}`).join("\n"), 0);
+  assert.match(await row(), /Stop Last output just now \$/);
+  assert.match(await inside(), /^\$ \.\/dev test\ntest 10\n[^]*test 29$/);
+});
 
-  await hear("test 29", 6);
-  assert.match(await line(), / · no output for 6m$/);
-  assert.match(await inside(), /Last output 6 minutes ago/);
+test("something in the background can be stopped without opening it", async () => {
+  const { tab } = await host.open("background");
   await tab.run(`${button("Stop")}.click()`);
   const [stop] = await calls(tab);
   assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
@@ -532,12 +539,12 @@ test("a long command in the background ends in an ellipsis, clear of its time", 
     const { tab } = await host.open("backgroundLong", { width });
     await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("", null))} })`);
     const line = await tab.run<{ isCut: boolean; display: string; overflow: string; gap: number; over: number }>(`
-      const act = document.querySelector(".background .steps .act");
-      const said = act.querySelector(".said"), time = act.querySelector(".took");
+      const row = document.querySelector(".background li");
+      const said = row.querySelector(".said"), time = row.querySelector(".took"), stop = row.querySelector(".button");
       const { display, textOverflow } = getComputedStyle(said);
       const right = (node) => node.getBoundingClientRect().right;
       return { isCut: said.scrollWidth > said.clientWidth, display, overflow: textOverflow,
-        gap: time.getBoundingClientRect().left - right(said), over: right(act) - right(act.closest(".background")) };`);
+        gap: time.getBoundingClientRect().left - right(said), over: right(stop) - right(row) };`);
     assert.deepEqual([line.isCut, line.display, line.overflow], [true, "block", "ellipsis"], `at ${width}`);
     assert.ok(line.gap >= 6 && line.over <= 0, `at ${width}: ${JSON.stringify(line)}`);
   }
@@ -590,13 +597,13 @@ test("a thread that waits for an update follows it, until its turn starts", asyn
     const ring = ${line}.querySelector(".ring");
     return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " "), left: Number(ring.querySelector(".so-far").style.strokeDashoffset), turns: ring.checkVisibility() && ring.classList.contains("turns") };`);
   const first = await shown();
-  assert.match(first.said, /^Starts after linux-02 updates 2 running threads finish first\. It updates by \d\d:\d\d( tomorrow)? either way\. Update now Start anyway$/);
+  assert.match(first.said, /^Queued until linux-02 updates Waiting for 2 running threads\. Update now Start anyway$/);
   assert.deepEqual([first.isShown, first.left, first.turns], [true, 0.4, false]);
   await tab.run(`${button("Start anyway")}.click()`);
   await tab.run(`${button("Update now")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["startAnyway", "updateNow"]);
   await hold({ ...scene.held!, left: 1, can_start_anyway: false });
-  assert.match((await shown()).said, /1 running thread finishes first\. .* either way\. Update now$/, "a mehd that can't yet isn't asked to");
+  assert.match((await shown()).said, /Waiting for 1 running thread\. Update now$/, "a mehd that can't yet isn't asked to");
   await hold(null, "another");
   assert.equal((await shown()).isShown, false, "that's about another thread");
   await hold({ by: "updating", device: "linux-02" });
@@ -703,15 +710,15 @@ test("pictures side by side are as tall as each other, and whole", async () => {
   }
 });
 
-test("what runs is marked alike, and what runs beside the agent is the next line", async () => {
+test("what runs is marked alike, and what runs beside the agent is right below", async () => {
   const { tab, scene } = await host.open("queue");
   await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
   const marks = await tab.run<string[]>(`return [".now-line .mark", ".background .mark", ".plan .doing .mark"].map((all) => document.querySelector(all + " .icon").innerHTML)`);
   assert.equal(new Set(marks).size, 1, marks.join("\n"));
   const flashes = await tab.run<string[]>(`return [".now-line", ".background", ".plan"].filter((all) => document.querySelector(all + " .icon.is-running"))`);
   assert.deepEqual(flashes, [".now-line"]);
-  const apart = await tab.run<number>(`const top = (all) => document.querySelector(all).getBoundingClientRect().top; return top(".background .act:not([hidden])") - top(".now-line .act")`);
-  assert.equal(apart, 24);
+  const apart = await tab.run<number>(`const at = (all) => document.querySelector(all).getBoundingClientRect(); return at(".background").top - at(".now-line .act").bottom`);
+  assert.ok(apart >= 10 && apart <= 16, `${apart}`);
   const rows = await tab.run<number[]>(`return [...document.querySelectorAll(".plan li")].map((row) => row.getBoundingClientRect().height)`);
   assert.ok(rows.every((height) => height === 20), `${rows}`);
 });

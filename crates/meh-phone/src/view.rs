@@ -69,7 +69,6 @@ pub fn build(
                         "branches_go_on": row.branches_go_on,
                         "project": row.project,
                         "detail": row.detail,
-                        "lasted": row.background.and_then(|it| it.lasted(now_ms())),
                     })
                 })
                 .collect();

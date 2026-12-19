@@ -416,7 +416,6 @@ fn held() -> Vec<Held> {
             device: device(),
             left: 1,
             of: 2,
-            until_ms: 1,
             can_start_anyway: true,
         },
         Held::Updating { device: device() },

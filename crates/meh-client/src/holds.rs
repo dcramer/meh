@@ -13,7 +13,6 @@ pub enum Held {
         device: String,
         left: usize,
         of: usize,
-        until_ms: u64,
         can_start_anyway: bool,
     },
     Updating {
@@ -62,7 +61,6 @@ fn by_an_update(
         device,
         left,
         of: hold.running.max(left),
-        until_ms: hold.until_ms,
         can_start_anyway: hold.can_start_anyway,
     })
 }
@@ -126,7 +124,6 @@ mod tests {
             device: device(),
             left: 1,
             of: 3,
-            until_ms: 100,
             can_start_anyway: true,
         };
         let updating = Some(Held::Updating { device: device() });

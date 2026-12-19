@@ -24,7 +24,6 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let project: String?
     let beside: String?
     let detail: String
-    let lasted: String?
     var id: String { thread }
     var depth: Int { branchesGoOn.count }
 

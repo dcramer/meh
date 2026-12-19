@@ -353,13 +353,13 @@ export function goesOn({ text, at_ms }: WakeUp, now: number): string {
   return `Carries on ${when}${text ? `: ${text}` : "."}`;
 }
 
-export function held(held: Held, now: number): { what: string; next: string } {
+export function held(held: Held): { what: string; next: string } {
   const { device } = held;
   switch (held.by) {
     case "update":
       return {
-        what: `Starts after ${device} updates`,
-        next: `${count(held.left, "running thread")} ${held.left === 1 ? "finishes" : "finish"} first. It updates by ${clockOn(held.until_ms, now)} either way.`,
+        what: `Queued until ${device} updates`,
+        next: `Waiting for ${count(held.left, "running thread")}.`,
       };
     case "updating":
       return { what: `Updating ${device}`, next: "This starts right after." };
@@ -396,6 +396,10 @@ export function silence(since: number, now: number): string {
   return now - since < SILENT_MS ? "" : `no output for ${brief(now - since)}`;
 }
 
+export function latestLine(output: string): string {
+  return withoutColours(output).split("\n").findLast((line) => line.trim())?.trim() ?? "";
+}
+
 export function lastOutput(at: number | null, now: number): string {
   if (at === null) return "No output yet";
   return now - at < 60_000 ? "Last output just now" : `Last output ${duration(now - at)} ago`;
@@ -429,7 +433,7 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
       return "About to start.";
     case "later":
       if (doing.how === "after_you") return "Waiting for you.";
-      if ("held" in doing.how) return doing.how.held === "update" ? "Starts after an update." : "Starts after another thread.";
+      if ("held" in doing.how) return doing.how.held === "update" ? "Queued until its device updates." : "Queued behind another thread.";
       if ("paused" in doing.how) return pauseLine(doing.how.paused, now);
       said.unshift(later("waiting" in doing.how ? doing.how.waiting.first_ms : doing.how.wake_up.first_ms, now));
   }

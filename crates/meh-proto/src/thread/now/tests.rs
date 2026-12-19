@@ -22,8 +22,8 @@ fn from_today(change: Value) -> Summary {
 fn a_wait() -> Vec<Wait> {
     vec![Wait {
         id: WaitId::made_at(1),
-        what: Awaited::Checks,
-        text: "checks on #482".into(),
+        what: Awaited::Time,
+        text: "50 minutes".into(),
         until_ms: 9,
     }]
 }

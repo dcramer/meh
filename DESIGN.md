@@ -143,6 +143,8 @@ doesn't change.** Someone who knows one app should read the other without learni
   list, and the last line of the conversation. Under a thumb, a small empty circle looks like something to tick. Dots stay
   as they are. With less motion, the outline is back, and still.
 - **In the sidebar, marks are on the right,** in one column. Point at a row and its menu takes the mark's place.
+- **Beside a mark is at most one word or time,** and only what the mark can't say: `queued`, `offline`, `paused`, or when it
+  really goes on. Why is in the thread. When it would give up waiting isn't when it goes on, so that's left out.
 - **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
   first in its project, then what failed, then what's unread, and a screen reader hears which it is. One word is
   coloured: a pull request's status on its card, as on GitHub.

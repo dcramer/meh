@@ -128,7 +128,7 @@ export type EventKind =
 export type FileChange = { path: string, added: number, removed: number };
 
 export type Held =
-  | { "by": "update", device: string, left: number, of: number, until_ms: number, can_start_anyway: boolean }
+  | { "by": "update", device: string, left: number, of: number, can_start_anyway: boolean }
   | { "by": "updating", device: string }
   | { "by": "away", device: string }
   | { "by": "limit", device: string, most: number, ahead: number };

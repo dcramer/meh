@@ -273,7 +273,6 @@ private struct RowView: View {
                     Beside(words: project).frame(maxWidth: 96, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
                 }
                 if !row.detail.isEmpty { Beside(words: row.detail).fixedSize() }
-                if let lasted = row.lasted { Beside(words: lasted).fixedSize() }
                 if isPin && row.state == .quiet {
                     Icon(name: "pin", size: 12)
                         .foregroundStyle(look.faint)

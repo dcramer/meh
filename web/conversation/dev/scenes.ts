@@ -519,7 +519,7 @@ export function scenes(now: number): Record<string, Scene> {
         [30, { kind: "turn_finished", outcome: "finished", usage }],
         [2, { kind: "user_message", id: "m3", device: DESK, content: text("Do that, and run it a hundred times.") }],
       ] as Line[], now, STARTING),
-      held: { by: "update", device: "linux-02", left: 2, of: 5, until_ms: now + 13 * MINUTE, can_start_anyway: true },
+      held: { by: "update", device: "linux-02", left: 2, of: 5, can_start_anyway: true },
     },
     limited: {
       ...scene("Rename the plan", [

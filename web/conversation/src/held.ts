@@ -30,7 +30,7 @@ export class HeldLine {
     const isNew = held !== null && this.el.hidden;
     this.el.hidden = held === null;
     if (!held) return "";
-    const { what, next } = say(held, Date.now());
+    const { what, next } = say(held);
     if (this.#what.textContent !== what) this.#what.textContent = what;
     if (this.#next.textContent !== next) this.#next.textContent = next;
     this.#anyway.hidden = held.by !== "update" || !held.can_start_anyway;
