@@ -131,8 +131,8 @@ goes on later by itself, the threads above it stay too, whichever device it's on
 gateway, it can't know that, so it archives nothing by itself until it can.
 
 Archive one yourself and it stops, with its subthreads. The app asks first if any of them is running or about to
-start, or if work in a worktree isn't committed or pushed. It asks once, and you can have it delete the worktree too.
-Messages still in the queue wait there until you send another.
+start, or if work in a worktree isn't committed or pushed. It asks once, and deletes the worktree too unless you
+untick that. Messages still in the queue wait there until you send another.
 
 Archive the one you have open and you're at a new thread in the same project.
 

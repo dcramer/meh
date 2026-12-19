@@ -21,6 +21,7 @@ pub struct BeforeArchiving {
 pub struct FoldersToo {
     pub label: String,
     pub text: String,
+    pub starts_ticked: bool,
 }
 
 fn is_chat(index: &Index, thread: ThreadId) -> bool {
@@ -66,6 +67,7 @@ pub fn before_archiving(
                 true => "Otherwise they're kept for 30 days.".to_owned(),
                 false => what_goes(unsaved),
             },
+            starts_ticked: !is_chat(index, thread),
         }),
     })
 }
@@ -181,6 +183,7 @@ mod tests {
         let folders = asks.folders.unwrap();
         assert_eq!(folders.label, "Delete its files too");
         assert_eq!(folders.text, "Otherwise they're kept for 30 days.");
+        assert!(!folders.starts_ticked);
         let asks = ask_about(&bench.index, &files).unwrap();
         assert_eq!(asks.title, "Delete the files of “Compare phones”?");
         assert_eq!(
@@ -211,6 +214,7 @@ mod tests {
         let folders = asks.folders.unwrap();
         assert_eq!(folders.label, "Delete its worktree too");
         assert_eq!(folders.text, "Changes that aren't committed would be lost.");
+        assert!(folders.starts_ticked);
         let asks = ask(&bench, std::slice::from_ref(&commit)).unwrap();
         let label = asks.folders.unwrap().label;
         assert_eq!(label, "Delete its subthread's worktree too");
@@ -235,6 +239,7 @@ mod tests {
                 text: "Changes that aren't committed would be lost. \
                        1 commit isn't pushed. It stays on its branch."
                     .into(),
+                starts_ticked: true,
             }
         );
     }

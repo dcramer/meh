@@ -104,7 +104,8 @@ impl Shell {
             };
             return self.put_away(thread, archive, window, cx);
         };
-        let deletes_folders = Rc::new(Cell::new(false));
+        let starts_ticked = asks.folders.as_ref().is_some_and(|it| it.starts_ticked);
+        let deletes_folders = Rc::new(Cell::new(starts_ticked));
         let is_ticked = deletes_folders.clone();
         let archive = then(move |shell, window, cx| {
             let drop_folders = if is_ticked.get() {

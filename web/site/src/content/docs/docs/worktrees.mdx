@@ -60,9 +60,9 @@ It also stays if git can't tell. meh finds commits on a detached `HEAD` if it's 
 stash, an unfinished rebase, or a commit that's on none of its remote's branches, also one you replaced. This counts as
 uncommitted changes, even once the thread's pull request is merged. A tag that you made but didn't push doesn't count.
 
-When you archive a thread whose worktree would stay, the app asks first, and you can tick **Delete its worktree too**.
-Later, use **Delete worktree**. Changes that aren't committed are lost then, and what only the
-worktree or a submodule has. Other commits stay on the branch.
+When you archive a thread whose worktree would stay, the app asks first. **Delete its worktree too** is ticked. Untick
+it to keep the worktree, and use **Delete worktree** later. Deleting it loses changes that aren't committed, and what
+only the worktree or a submodule has. Other commits stay on the branch.
 
 If the cleanup script fails, or takes longer than 5 minutes, the worktree stays and the thread says why. meh tries
 again once a day, or as soon as you change the script.
