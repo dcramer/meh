@@ -6,6 +6,8 @@ import { temporary } from "./temporary.ts";
 type Point = { x: number; y: number };
 
 const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
+const NOTHING_IS_IN_THE_BACKGROUND = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+const LEAVES_THE_KEYCHAIN_ALONE = "--use-mock-keychain";
 type Reply = { result: any } | { error: { message: string } };
 
 export class Tab {
@@ -74,7 +76,7 @@ export class Tab {
     const id = this.#next++;
     const reply = new Promise<Reply>((resolve) => this.#waiting.set(id, resolve));
     this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
-    const got = await reply;
+    const got = await soon(reply, () => `${method} never got an answer: ${JSON.stringify(params).slice(0, 400)}`);
     if ("error" in got) throw new Error(`${method}: ${got.error.message}`);
     return got.result;
   }
@@ -164,8 +166,8 @@ export class Tab {
   }
 
   async close() {
-    this.#socket.send(JSON.stringify({ id: this.#next++, method: "Page.close" }));
-    await this.#closed;
+    if (this.#socket.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify({ id: this.#next++, method: "Page.close" }));
+    await soon(this.#closed, () => "The tab never closed.");
   }
 
   async screenshot(path: string) {
@@ -178,6 +180,14 @@ function unlessTheFrameIsGone(error: Error) {
   if (!/Session with given id not found|The tab closed/.test(error.message)) throw error;
 }
 
+const LONGER_THAN_WHAT_WAITS_INSIDE_MS = IS_STUCK_MS + 10_000;
+
+async function soon<T>(what: Promise<T>, why: () => string): Promise<T> {
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const never = new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error(why())), LONGER_THAN_WHAT_WAITS_INSIDE_MS)));
+  return Promise.race([what, never]).finally(() => clearTimeout(late));
+}
+
 async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T) => boolean = Boolean): Promise<T> {
   const end = Date.now() + IS_STUCK_MS;
   for (;;) {
@@ -188,11 +198,11 @@ async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T
   }
 }
 
-export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<void> }> {
+export async function launch(): Promise<{ tab(): Promise<Tab>; closeTabs(): Promise<void>; close(): Promise<void> }> {
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, LEAVES_THE_KEYCHAIN_ALONE, ...NOTHING_IS_IN_THE_BACKGROUND, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);
@@ -212,10 +222,17 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
     throw error;
   });
   const { host } = new URL(address);
+  const open = new Set<Tab>();
   return {
     async tab() {
       const response = await fetch(`http://${host}/json/new?about:blank`, { method: "PUT" });
-      return Tab.open(((await response.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl);
+      const tab = await Tab.open(((await response.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl);
+      open.add(tab);
+      return tab;
+    },
+    async closeTabs() {
+      await Promise.all([...open].map((tab) => tab.close()));
+      open.clear();
     },
     close: () => profile.remove(),
   };

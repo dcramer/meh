@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
-import { start } from "./host.ts";
+import { hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 const text = (words: string) => [{ type: "text" as const, text: words }];

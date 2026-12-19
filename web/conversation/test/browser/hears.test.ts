@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import type { Tell } from "../../src/proto.ts";
 import { tells } from "../from-rust.ts";
-import { frame, start } from "./host.ts";
+import { frame, hostForTests } from "./host.ts";
 
-const host = await start();
-after(() => host.close());
+const host = hostForTests();
 
 const AROUND_ONE_BLOCK = new Set<Tell["tell"]>(["start", "only", "theme", "names", "computer", "inset", "choose", "pullRequest", "subthreads", "held"]);
 

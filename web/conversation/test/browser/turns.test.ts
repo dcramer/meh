@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { ANSWERED, ASKS, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
-import { calls, frame, start, teller } from "./host.ts";
+import { calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => (b.textContent || b.title).endsWith(${JSON.stringify(words)}))`;
 
@@ -133,7 +131,6 @@ test("everything you read starts on one edge or behind a mark that does, and wha
     assert.ok(Object.keys(found.texts).length > 2, name);
     assert.deepEqual(Object.entries(found.texts).filter(([, left]) => left !== 0), [], name);
     assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides.some((side) => side !== 12)), [], name);
-    await tab.close();
   }
 });
 
@@ -572,7 +569,6 @@ test("a pull request's card is two lines at any width", async () => {
       const apart = card.querySelector(".status").getBoundingClientRect().left - Math.max(...facts.map(right));
       return { overflows: card.scrollWidth > card.clientWidth, apart, height: card.offsetHeight };`);
     assert.deepEqual([found.overflows, found.apart > 0, found.height], [false, true, 54], `${width}: ${found.apart}`);
-    await tab.close();
   }
 });
 
@@ -704,7 +700,6 @@ test("pictures side by side are as tall as each other, and whole", async () => {
       assert.ok(row.every(({ fits }) => fits), `${width}: sticks out`);
       assert.ok(row.every(({ off }) => off < 0.03), `${width}: ${row.map(({ off }) => off)}`);
     }
-    await tab.close();
   }
 });
 
@@ -778,7 +773,6 @@ test("a message's time and copy button have room of their own", async () => {
       `);
       assert.ok(seen.shown > 0, scene);
       assert.deepEqual(seen.covered, [], `${scene} at ${width}`);
-      await tab.close();
     }
   }
 });

@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { many } from "../../dev/script.ts";
 import type { Tab } from "./chrome.ts";
-import { frame, start } from "./host.ts";
+import { frame, hostForTests } from "./host.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const folds = (tab: Tab) => tab.run<[string, string, boolean][]>(`
   return [...document.querySelectorAll(".details")].map((fold) => [

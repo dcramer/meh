@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { type Tab } from "./chrome.ts";
-import { calls, start } from "./host.ts";
+import { calls, hostForTests } from "./host.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const DEVICE = "01JDEVICE00000000000000002";
 const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, content: [{ type: "text", text }], ...more });

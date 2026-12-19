@@ -1,23 +1,21 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { ANSWERED, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
-import { TOKEN, calls, frame, start } from "./host.ts";
+import { TOKEN, calls, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const text = (selector: string) => `return document.querySelector(${JSON.stringify(selector)})?.textContent`;
 const append = (tab: Tab, event: object, summary: object) => tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify(summary)} })`);
 const seqOf = (scene: Scene, is: (event: Event) => boolean) => scene.events.findLast(is)!.seq;
 
 test("the page asks the network for nothing but itself", async () => {
-  const { tab } = await host.open("question");
+  const { tab, server } = await host.open("question");
   await tab.run(atRest);
-  assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${host.server.url}conversation.html`]);
+  assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${server.url}conversation.html`]);
   assert.equal(await tab.run(`return document.fonts.check('600 15px "Geist"') && document.fonts.check('13px "Geist Mono"')`), true);
   assert.deepEqual(tab.errors, []);
 });
@@ -173,13 +171,11 @@ test("cards, the queue and a question end where the composer does, beside a scro
       assert.deepEqual(await edges(tab, onComposer), [left, right]);
       const [start, end] = await edges(tab, "main");
       assert.deepEqual([start! - 12, end! + 12], [left, right]);
-      await tab.close();
     }
   }
   for (const width of [740, 360]) {
     const { tab } = await host.open("asksInLong", { width, height: 300 });
     assert.equal(await tab.run("const b = document.querySelector('.scroll'); return b.scrollWidth - b.clientWidth"), 0);
-    await tab.close();
   }
 });
 
@@ -546,8 +542,8 @@ test("hostile markdown can't make an element, run a script or reach the network"
 });
 
 test("the dev host shows a thread and fills the gap it makes", async () => {
-  const { tab } = await host.open("paused");
-  await tab.send("Page.navigate", { url: host.server.url });
+  const { tab, server } = await host.open("paused");
+  await tab.send("Page.navigate", { url: server.url });
   const inside = "document.getElementById('page')?.contentDocument";
   await tab.until(`return ${inside}?.title === "Fix token refresh race"`);
   await tab.run("document.getElementById('gap').click()");
@@ -563,8 +559,7 @@ test("even a script that got in couldn't turn a string into markup", async () =>
 });
 
 test("a hostile app can't reach the page, the bridge or the network", async (t) => {
-  host.server.leaks.length = 0;
-  const { tab } = await host.open("hostile", {
+  const { tab, server } = await host.open("hostile", {
     height: 3000,
     before: `window.tallest = new Map(); new MutationObserver((changes) => {
       for (const { target } of changes) if (target.matches(".stage")) tallest.set(target, Math.max(tallest.get(target) ?? 0, parseInt(target.style.height)));
@@ -588,7 +583,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.equal(asks.length, 1);
   assert.match(asks[0]!, /Open https:\/\/evil\.example\/\?q=secret\?/);
 
-  assert.deepEqual(host.server.leaks, []);
+  assert.deepEqual(server.leaks, []);
   assert.equal(await tab.run("return window.wasPwned ?? false"), false);
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
   const tallest = await tab.run<number[]>("return [...document.querySelectorAll('.stage')].map((stage) => tallest.get(stage))");

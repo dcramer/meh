@@ -1,3 +1,4 @@
+import { after, afterEach } from "node:test";
 import type { Posted } from "../../src/bridge.ts";
 import type { Event, EventKind, Platform, Summary, Tell, Theme } from "../../src/proto.ts";
 import { appOn } from "../../dev/apps.ts";
@@ -41,16 +42,28 @@ export async function start() {
       meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(scene.held ?? null)} });
       meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] });
       await document.fonts.ready;`);
-    return { tab, scene };
+    return { tab, scene, server };
   }
 
   return {
     server,
     open,
+    closeTabs: chrome.closeTabs,
     async close() {
       server.close();
       await chrome.close();
     },
+  };
+}
+
+type Host = Awaited<ReturnType<typeof start>>;
+
+export function hostForTests(): Pick<Host, "open"> {
+  let started: Promise<Host> | undefined;
+  afterEach(async () => (await started)?.closeTabs());
+  after(async () => (await started)?.close());
+  return {
+    open: async (...given) => (await (started ??= start())).open(...given),
   };
 }
 

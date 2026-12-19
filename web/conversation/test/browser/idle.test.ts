@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { WORKING } from "../../dev/scenes.ts";
-import { start, teller } from "./host.ts";
+import { hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 test("nothing ticks when nothing runs", async () => {
   const { tab, scene } = await host.open("finished");

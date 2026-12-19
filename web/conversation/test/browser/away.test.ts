@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { WORKING } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, Platform } from "../../src/proto.ts";
 import { outlined, told } from "../from-rust.ts";
 import type { Tab } from "./chrome.ts";
-import { calls, frame, start } from "./host.ts";
+import { calls, frame, hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 const older = many(20, Date.now()).events;
 const later = (events: Event[]) => events.map((event): Event => {

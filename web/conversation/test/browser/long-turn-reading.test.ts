@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { OVER, WORKING } from "../../dev/scenes.ts";
 import { many, script } from "../../dev/script.ts";
-import { start } from "./host.ts";
+import { hostForTests } from "./host.ts";
 import { atRest } from "./rest.ts";
 
-let host: Awaited<ReturnType<typeof start>>;
-before(async () => void (host = await start()));
-after(() => host.close());
+const host = hostForTests();
 
 test("two hundred steps move nothing you're reading, and swap nothing that's running", async (t) => {
   const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, Date.now())) });
