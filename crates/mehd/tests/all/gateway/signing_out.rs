@@ -203,6 +203,8 @@ async fn a_key_says_since_when_until_its_removed() {
             has_a_key(index, has)
         })
         .await;
+        let after = bench.remote.net.after_a_restart();
+        assert_eq!(after.keys, bench.index.keys);
         if let Some(key) = bench.index.keys[&id].get("KEY") {
             assert!(key.since_ms.is_some() && key.from.is_none() && key.on.is_none());
         }

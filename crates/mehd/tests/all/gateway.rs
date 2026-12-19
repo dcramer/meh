@@ -446,6 +446,12 @@ impl Net {
         }
     }
 
+    fn after_a_restart(&self) -> Index {
+        let (own, key) = (self.gateway.id(), self.gateway.key().clone());
+        let opened = Gateway::open(&self.dir.join("atlas"), own, key, "atlas");
+        opened.unwrap().index()
+    }
+
     async fn join(&self, name: &str, kind: DeviceKind) -> Client {
         let code = self.gateway.new_code();
         self.join_with(code, name, kind).await
@@ -726,10 +732,7 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     let now: Index = desktop.get("/v1/index").await.unwrap();
     assert!(!now.apps.contains_key(&id));
 
-    let own = net.gateway.id();
-    let key = net.gateway.key().clone();
-    let folder = net.dir.join("atlas");
-    let restarted = Gateway::open(&folder, own, key, "atlas").unwrap().index();
+    let restarted = net.after_a_restart();
     let desktop = &restarted.apps[&desktop.paired().device];
     assert!(!desktop.online, "it was open when the gateway stopped");
     assert!(desktop.seen_ms > opened);
