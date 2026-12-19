@@ -81,6 +81,8 @@ async function asked(env, method, params, cwd = undefined) {
   }
 }
 
+const withoutWhatMacOSAdds = ({ __CF_USER_TEXT_ENCODING: added, ...env }) => env;
+
 const everyWay = {
   ANTHROPIC_API_KEY: 'key',
   ANTHROPIC_AUTH_TOKEN: 'token',
@@ -100,7 +102,7 @@ test('Claude Code runs just as the device has it set up', async () => {
   const own = { ...everyWay, CLAUDE_CODE_MAX_OUTPUT_TOKENS: '9' };
   const { env, pathToClaudeCodeExecutable } = await given(own, { as_it_is: true });
   assert.equal(pathToClaudeCodeExecutable, '/usr/bin/claude');
-  const { MCP_TIMEOUT, DISABLE_AUTOUPDATER, ...rest } = env;
+  const { MCP_TIMEOUT, DISABLE_AUTOUPDATER, ...rest } = withoutWhatMacOSAdds(env);
   assert.equal(DISABLE_AUTOUPDATER, '1', 'meh updates it');
   assert.deepEqual(rest, { PATH: process.env.PATH, ...own });
 });
@@ -415,5 +417,5 @@ test('an option nobody checked against the terms is refused', () => {
 test('a subscription gets no switches but how long to wait for servers and who updates it', async () => {
   const { env } = await given(session, { config_dir: '/work' });
   const own = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/work' };
-  assert.deepEqual(env, { ...own, MCP_TIMEOUT: '120000', DISABLE_AUTOUPDATER: '1' });
+  assert.deepEqual(withoutWhatMacOSAdds(env), { ...own, MCP_TIMEOUT: '120000', DISABLE_AUTOUPDATER: '1' });
 });

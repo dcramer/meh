@@ -5,6 +5,25 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 quote() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+first_steps() {
+  cat << 'THERE'
+meh=$HOME/.local/bin/meh
+try() {
+  "$meh" "$@" && return
+  [ $? = 7 ] || return 1
+  echo 'trying that once more' >&2
+  "$meh" "$@"
+}
+role=$(sed -n 's/^    "role": *"\([a-z]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null)
+if [ "$role" = worker ]; then
+  try start && "$meh" status
+elif [ -n "$link" ]; then
+  try setup join "$link"
+else
+  try setup gateway
+fi
+THERE
+}
 
 host=${1:-}
 case "$host" in
@@ -50,24 +69,7 @@ there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new --ve
 
 if [ $# = 0 ] || [ -n "$link" ]; then
   todo="link=$(quote "$link")
-$(cat << 'THERE'
-meh=$HOME/.local/bin/meh
-try() {
-  "$meh" "$@" && return
-  [ $? = 7 ] || return 1
-  echo 'trying that once more' >&2
-  "$meh" "$@"
-}
-role=$(sed -n 's/^    "role": *"\([a-z]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null)
-if [ "$role" = worker ]; then
-  try start && "$meh" status
-elif [ -n "$link" ]; then
-  try setup join "$link"
-else
-  try setup gateway
-fi
-THERE
-)"
+$(first_steps)"
 else
   todo='exec "$HOME/.local/bin/meh"'
   for word in "$@"; do todo="$todo $(quote "$word")"; done
