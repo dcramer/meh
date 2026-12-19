@@ -109,7 +109,7 @@ type MarkName = IconName | keyof typeof OUTLINES;
 
 const LABELS: Partial<Record<MarkName, string>> = { ...OUTLINES, failed: "Failed", paused: "Paused" };
 
-const SIDEBAR_CIRCLE = { across: 10, radius: 10, stroke: 2 };
+const SIDEBAR_CIRCLE = { across: 11, radius: 10.4, stroke: 3.2 };
 const ICON_ACROSS = 14;
 const asInSidebar = (length: number) => ((length * SIDEBAR_CIRCLE.across) / ICON_ACROSS).toFixed(2);
 const isOutline = (name: MarkName): name is keyof typeof OUTLINES => name in OUTLINES;

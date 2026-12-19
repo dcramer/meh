@@ -15,12 +15,12 @@ colors:
   dark:
     ink: "#191a1d"
     rail: "#0c0d0e"
-    raise: "#232428"
-    raise-2: "#2c2d32"
-    pop: "#26272b"
-    line: "#303237"
+    raise: "#28292e"
+    raise-2: "#35373d"
+    pop: "#2d2f34"
+    line: "#3a3d43"
     text: "#f1efeb"
-    quiet: "#a3a19c"
+    quiet: "#adaba6"
     needs-you: "#f0b341"
     news: "#7cc4dc"
     failed: "#ef7b62"
@@ -30,12 +30,12 @@ colors:
   light:
     ink: "#ffffff"
     rail: "#ebe9e5"
-    raise: "#f4f3f0"
-    raise-2: "#e8e6e1"
+    raise: "#f0eeea"
+    raise-2: "#e2dfd9"
     pop: "#ffffff"
-    line: "#dcdad4"
+    line: "#d6d3cc"
     text: "#1b1c1e"
-    quiet: "#5e5c57"
+    quiet: "#585651"
     needs-you: "#b87503"
     news: "#1b7a99"
     failed: "#c4412a"
@@ -136,7 +136,7 @@ doesn't change.** Someone who knows one app should read the other without learni
 - **Filled is for you, and an outline is the agent's.** A dot is `needs-you` when an agent asked something, `failed`
   when it stopped, and `news` when there's something you haven't read. A grey outline is work that goes on without you,
   and it's dashed when that's later. Nothing means that nobody has to do anything. It's one ring everywhere: in the
-  sidebar, on what runs in a conversation and on a plan's steps.
+  sidebar, on what runs in a conversation and on a plan's steps. Its line is 1.5px and its grey is dimmer than the words', so a dot always wins.
 - **A mark flashes while its agent works, and only then.** An agent that asked and works on is a flashing amber dot.
   Once it can't go on without you, the dot is solid. What waits stays still.
 - **In the sidebar, marks are on the right,** in one column. Point at a row and its menu takes the mark's place.
@@ -182,7 +182,8 @@ in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the
 
 What you said has a lighter ground than what the agent made, so you find it when you scroll.
 
-No shadows. A lighter ground groups things, and a popup also gets a `line` around it. A toast is `text` with `ink` on
+No shadows, and no borders to set a box apart: give it a ground that differs enough to see. The sidebar is darkest, then the
+page, the agent's cards and the composer, and what you said. Only a popup also gets a `line` around it. A toast is `text` with `ink` on
 it, like the main button: dark by day, pale by night. What happened is on top, and why is quieter below.
 
 What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in

@@ -191,8 +191,8 @@ main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden
 .ring.turns { animation: turn 1600ms linear infinite; }
 .ring .whole { stroke: var(--line); }
 .ring .so-far { stroke: var(--quiet); stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--slow) var(--curve); }
-.icon:is(.is-pending, .is-later) { stroke-dasharray: 0.093 0.032; stroke-dashoffset: 0.0465; stroke-linecap: butt; }
-.icon:is(.is-running, .is-background, .is-doing) { stroke: var(--quiet); }
+.icon:is(.is-pending, .is-later) { stroke-dasharray: 0.1 0.0667; stroke-dashoffset: 0.05; stroke-linecap: butt; }
+.icon:is(.is-running, .is-background, .is-doing, .is-pending, .is-later) { stroke: var(--ring); }
 .needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
 
 code { font-family: var(--mono); font-size: 13px; }
@@ -404,7 +404,7 @@ figcaption code { font-size: 12px; }
 .option.chosen, .option.chosen:hover:enabled { background: var(--raise-3); }
 .option:focus-visible { outline-offset: -2px; border-radius: 8px; }
 .option:disabled { cursor: default; color: var(--quiet); }
-kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--key); border-radius: 4px; text-align: center; }
+kbd { font: 600 12px/20px var(--mono); color: var(--body); background: var(--key); border-radius: 4px; text-align: center; }
 .chosen kbd { background: var(--text); color: var(--ink); }
 .apart { word-spacing: 6px; }
 .pick { font-size: 12px; color: var(--quiet); white-space: nowrap; }
@@ -467,8 +467,8 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 .slides { transition: translate var(--usual) var(--curve); }
 @keyframes land { from { z-index: 1; background: var(--raise-3); } to { z-index: 1; } }
 
-.latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--dock-seen) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--pop); font-size: 13px; }
-.latest:hover { background: var(--raise-3); }
+.latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--dock-seen) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border-radius: 10px; background: var(--key); font-size: 13px; }
+.latest:hover { background: color-mix(in srgb, var(--key), var(--text) 12%); }
 .latest .icon { stroke: currentColor; }
 
 @media (pointer: coarse) {

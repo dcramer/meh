@@ -21,6 +21,7 @@ pub struct Look {
     pub thread: Rgba,
     pub quiet: Rgba,
     pub faint: Rgba,
+    pub ring: Rgba,
     pub code: Rgba,
     pub needs_you: Rgba,
     pub news: Rgba,
@@ -42,21 +43,22 @@ const DARK: Look = Look {
     dark: true,
     ink: hex(0x191a1d),
     rail: hex(0x0c0d0e),
-    panel: hex(0x1e1f22),
-    hover: hex(0x16171a),
-    pick: hex(0x2c2d32),
-    raise: hex(0x232428),
-    raise_2: hex(0x2c2d32),
-    raise_3: hex(0x35373c),
-    pop: hex(0x26272b),
+    panel: hex(0x222327),
+    hover: hex(0x1a1b1e),
+    pick: hex(0x303238),
+    raise: hex(0x28292e),
+    raise_2: hex(0x35373d),
+    raise_3: hex(0x3e4046),
+    pop: hex(0x2d2f34),
     bar: hex(0x5b5d64),
-    branch: hex(0x3a3c42),
-    line: hex(0x303237),
+    branch: hex(0x50535a),
+    line: hex(0x3a3d43),
     deep: hex(0x111214),
     text: hex(0xf1efeb),
-    thread: hex(0xc4c2bd),
-    quiet: hex(0xa3a19c),
-    faint: hex(0x8f8d88),
+    thread: hex(0xdedcd7),
+    quiet: hex(0xadaba6),
+    faint: hex(0xa3a19c),
+    ring: hex(0x85837e),
     code: hex(0xcfcdc8),
     needs_you: hex(0xf0b341),
     news: hex(0x7cc4dc),
@@ -72,21 +74,22 @@ const LIGHT: Look = Look {
     dark: false,
     ink: hex(0xffffff),
     rail: hex(0xebe9e5),
-    panel: hex(0xf8f7f5),
-    hover: hex(0xe5e3de),
+    panel: hex(0xf4f3f0),
+    hover: hex(0xe2dfd9),
     pick: hex(0xd3d0c9),
-    raise: hex(0xf4f3f0),
-    raise_2: hex(0xe8e6e1),
-    raise_3: hex(0xdddbd5),
+    raise: hex(0xf0eeea),
+    raise_2: hex(0xe2dfd9),
+    raise_3: hex(0xd5d2cb),
     pop: hex(0xffffff),
     bar: hex(0xaeaca5),
-    branch: hex(0xc2bfb8),
-    line: hex(0xdcdad4),
+    branch: hex(0xa8a59d),
+    line: hex(0xd6d3cc),
     deep: hex(0xf7f6f4),
     text: hex(0x1b1c1e),
-    thread: hex(0x47464a),
-    quiet: hex(0x5e5c57),
-    faint: hex(0x65635d),
+    thread: hex(0x2a2b2e),
+    quiet: hex(0x585651),
+    faint: hex(0x5a5853),
+    ring: hex(0x7b7871),
     code: hex(0x333438),
     needs_you: hex(0xb87503),
     news: hex(0x1b7a99),
@@ -204,6 +207,59 @@ mod tests {
                 assert!(apart(pointed, chosen) > 5., "it looks chosen");
                 assert!(apart(ground, pointed) < apart(ground, chosen));
             }
+        }
+    }
+
+    fn light_of(colour: Rgba) -> f32 {
+        let linear = |part: f32| match part <= 0.04045 {
+            true => part / 12.92,
+            false => ((part + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * linear(colour.r) + 0.7152 * linear(colour.g) + 0.0722 * linear(colour.b)
+    }
+
+    fn contrast(one: Rgba, other: Rgba) -> f32 {
+        let (one, other) = (light_of(one), light_of(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    #[test]
+    fn what_is_beside_a_name_can_be_read_on_every_ground() {
+        for look in [DARK, LIGHT] {
+            let grounds = [
+                look.rail,
+                look.pick,
+                look.ink,
+                look.panel,
+                look.raise,
+                look.raise_2,
+                look.pop,
+            ];
+            for ground in grounds {
+                for words in [look.thread, look.quiet, look.faint] {
+                    let found = contrast(words, ground);
+                    assert!(found >= 4.5, "{found} on {ground:?}, dark: {}", look.dark);
+                }
+            }
+            assert!(contrast(look.quiet, look.raise_3) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn a_ground_can_be_told_from_what_it_is_on() {
+        for look in [DARK, LIGHT] {
+            assert!(contrast(look.panel, look.ink) >= 1.1);
+            assert!(contrast(look.raise, look.ink) >= 1.15);
+            assert!(contrast(look.raise_2, look.ink) >= 1.3);
+            assert!(contrast(look.thread, look.quiet) >= 1.6);
+        }
+    }
+
+    #[test]
+    fn a_ring_can_be_seen_but_is_dimmer_than_the_words() {
+        for look in [DARK, LIGHT] {
+            let ring = contrast(look.ring, look.rail);
+            assert!(ring >= 3. && ring < contrast(look.faint, look.rail));
         }
     }
 }

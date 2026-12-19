@@ -95,8 +95,8 @@ struct StateMark: View {
         case .needsYou: dot(look.needsYou)
         case .failed: dot(look.failed)
         case .unread: dot(look.news)
-        case .working: Icon(name: "circle", size: 10).foregroundStyle(look.quiet)
-        case .later: Icon(name: "circle-dashed", size: 10).foregroundStyle(look.faint)
+        case .working: Icon(name: "ring", size: 11).foregroundStyle(look.ring)
+        case .later: Icon(name: "ring-later", size: 11).foregroundStyle(look.ring)
         case .quiet: Color.clear
         }
     }
