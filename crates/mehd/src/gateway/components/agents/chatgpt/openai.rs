@@ -1,10 +1,13 @@
-use crate::now_ms;
+use crate::{
+    gateway::shared::signing_in::{comes_back_to_this_device, random},
+    now_ms,
+};
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt, sync::Arc, time::Duration};
 
 const OPENAI: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
@@ -12,6 +15,7 @@ const NEW: &str = "dynamic_agent_client";
 const USE_PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
+const SOONEST_MS: u64 = 60 * 1000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -29,7 +33,7 @@ fn refused(why: &str) -> Error {
     Error::Refused(why.to_owned())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
     pub subject: String,
@@ -38,7 +42,7 @@ pub struct Session {
     tokens: Option<Tokens>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Tokens {
     access: String,
     refresh: String,
@@ -59,15 +63,17 @@ impl Session {
         Some(&tokens.access)
     }
 
-    pub fn needs_renewing(&self) -> bool {
+    pub fn needs_renewing(&self, now: u64) -> bool {
         let tokens = self.tokens.as_ref();
-        tokens.is_some_and(|t| t.ends_ms < now_ms() + MARGIN_MS)
+        tokens.is_some_and(|tokens| tokens.ends_ms < now + MARGIN_MS)
     }
 
-    pub fn end_soon(&mut self) {
-        if let Some(tokens) = &mut self.tokens {
-            tokens.ends_ms = now_ms() + 60_000;
-        }
+    pub fn next_ms(&self, now: u64) -> Option<u64> {
+        let ends = self.tokens.as_ref()?.ends_ms;
+        Some(match self.needs_renewing(now) {
+            true => now + SOONEST_MS.max(ends.saturating_sub(now) / 2),
+            false => ends - MARGIN_MS,
+        })
     }
 
     pub fn end(&mut self) {
@@ -75,12 +81,19 @@ impl Session {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Attempt {
     state: String,
     nonce: String,
     verifier: String,
     redirect: String,
     again: Option<Session>,
+}
+
+impl fmt::Debug for Attempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a sign-in to ChatGPT")
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -101,14 +114,26 @@ struct Granted {
     scope: Option<String>,
 }
 
-pub struct OpenAi {
+#[derive(Clone)]
+pub struct OpenAi(Arc<Inner>);
+
+struct Inner {
     http: reqwest::Client,
     at: String,
+    host: String,
     endpoints: tokio::sync::OnceCell<Endpoints>,
 }
 
-fn random() -> String {
-    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+impl fmt::Debug for OpenAi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OpenAI")
+    }
+}
+
+impl PartialEq for OpenAi {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 fn form(fields: &[(&str, &str)]) -> String {
@@ -121,38 +146,39 @@ impl OpenAi {
         std::env::var("MEH_OPENAI_AUTH").unwrap_or_else(|_| OPENAI.to_owned())
     }
 
-    pub fn new(at: String) -> Self {
+    pub fn new(at: String, host: String) -> Self {
         let http = meh_link::tls::internet().timeout(Duration::from_secs(30));
-        Self {
+        Self(Arc::new(Inner {
             http: http.build().expect("the client's settings are fixed"),
             at,
+            host,
             endpoints: Default::default(),
-        }
+        }))
     }
 
     async fn endpoints(&self) -> Result<&Endpoints> {
         let find = async {
-            let url = format!("{}/.well-known/openid-configuration", self.at);
+            let url = format!("{}/.well-known/openid-configuration", self.0.at);
             let found: Endpoints = self.get(&url).await?;
-            let its = |url: &str| url.starts_with(&format!("{}/", self.at));
+            let its = |url: &str| url.starts_with(&format!("{}/", self.0.at));
             let all = [
                 Some(&found.authorization_endpoint),
                 Some(&found.token_endpoint),
                 Some(&found.jwks_uri),
                 found.revocation_endpoint.as_ref(),
             ];
-            if found.issuer.trim_end_matches('/') != self.at
+            if found.issuer.trim_end_matches('/') != self.0.at
                 || !all.into_iter().flatten().all(|url| its(url))
             {
                 return Err(refused("OpenAI's sign-in isn't where it should be"));
             }
             Ok(found)
         };
-        self.endpoints.get_or_try_init(|| find).await
+        self.0.endpoints.get_or_try_init(|| find).await
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
-        let reply = self.http.get(url).send().await;
+        let reply = self.0.http.get(url).send().await;
         let reply = reply.map_err(|_| Error::Unreachable)?;
         if !reply.status().is_success() {
             return Err(Error::Unreachable);
@@ -164,12 +190,9 @@ impl OpenAi {
     pub async fn begin(
         &self,
         redirect: String,
-        host: &str,
         again: Option<Session>,
     ) -> Result<(String, Attempt)> {
-        let port = redirect.strip_prefix("http://127.0.0.1:");
-        let port = port.and_then(|rest| rest.strip_suffix("/auth/callback"));
-        if !port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0)) {
+        if !comes_back_to_this_device(&redirect) {
             return Err(refused("that isn't an address sign-in can come back to"));
         }
         let endpoints = self.endpoints().await?;
@@ -182,7 +205,7 @@ impl OpenAi {
         };
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
         let mut fields = vec![
-            ("ext_agent_host_id", host),
+            ("ext_agent_host_id", &*self.0.host),
             ("response_type", "code"),
             ("redirect_uri", &attempt.redirect),
             ("scope", SCOPE),
@@ -311,7 +334,7 @@ impl OpenAi {
     }
 
     async fn post(&self, url: &str, body: String) -> Result<reqwest::Response> {
-        let post = self.http.post(url).body(body);
+        let post = self.0.http.post(url).body(body);
         let post = post.header("content-type", "application/x-www-form-urlencoded");
         post.send().await.map_err(|_| Error::Unreachable)
     }

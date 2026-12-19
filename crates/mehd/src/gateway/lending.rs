@@ -1,4 +1,4 @@
-use super::{Core, Keep, Result, base::secrets::Given, chatgpt::Session, save::While};
+use super::{Core, components::agents};
 use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, project_secrets};
 use meh_link::{
     api::{Lent, order},
@@ -10,8 +10,6 @@ use meh_proto::{
     profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(super) const BY_YOU: Option<Given> = Some(Given::ByYou);
 
 impl Core {
     pub(super) fn lend(&mut self) {
@@ -30,13 +28,6 @@ impl Core {
         }
     }
 
-    pub(super) fn renewed(&mut self, name: &str, value: String) -> Result<()> {
-        self.save(While::ItMoves, Keep::ForSure, |step| {
-            step.secrets().renew(name, value);
-            Ok(())
-        })
-    }
-
     fn has_a_use_for(&self, worker: DeviceId) -> Lent {
         let index = &self.index;
         let profiles = index.state.profiles.iter();
@@ -51,11 +42,11 @@ impl Core {
             .filter(|(id, _)| place::can_have(index, worker, **id).is_ok())
             .flat_map(|(id, project)| project_secrets(*id, project));
         let held = |name: String| {
-            let mut kept = self.secret_to_lend(&name)?;
-            if is_chatgpt(&name) {
-                kept = Session::read(&kept)?.access()?.to_owned();
-            }
-            Some((name, kept))
+            let kept = match is_chatgpt(&name) {
+                true => agents::token_to_lend(&self.parts.agents, &self.secrets, &name),
+                false => self.secret_to_lend(&name),
+            };
+            Some((name, kept?))
         };
         let connectors = self.connectors_for(worker);
         let all = keys.chain(servers).chain(connectors);

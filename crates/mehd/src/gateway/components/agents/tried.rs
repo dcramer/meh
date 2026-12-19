@@ -1,9 +1,9 @@
-use super::State;
+use super::{State, profiles::secret_of};
 use crate::gateway::{
     Result, Step,
     base::secrets::{Given, Secret, SecretId},
 };
-use meh_link::shared::Profile;
+use meh_link::{place::could_use, shared::Profile};
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::{Account, Harness},
@@ -18,25 +18,46 @@ const BY_YOU: Option<Given> = Some(Given::ByYou);
 pub(super) struct Tried {
     by: DeviceId,
     harness: Harness,
-    key: Secret,
+    account: Account,
+    secret: Secret,
     at_ms: u64,
 }
 
-pub fn key_works(step: &mut Step, by: DeviceId, harness: Harness, key: String) -> Result<()> {
+pub fn key_works(
+    step: &mut Step,
+    by: DeviceId,
+    on: DeviceId,
+    harness: Harness,
+    key: String,
+) -> Result<()> {
     let account = Account::key(&key);
-    let profiles = step.settings().profiles.iter();
-    let its = profiles.filter(|(_, it)| it.harness == harness && it.account.is(&account));
+    let state = step.settings();
+    let is_alike = |it: &Profile| it.harness == harness && it.account.is(&account);
+    let its = state.profiles.iter();
+    let its = its.filter(|(id, it)| is_alike(it) && could_use(state, on, **id));
     for profile in its.map(|(id, _)| *id).collect::<Vec<_>>() {
         let id = SecretId::Key { profile };
         if step.secrets().get(&id).is_none() {
             step.secrets().set(&id, key.clone(), BY_YOU)?;
         }
     }
+    works(step, by, harness, account, Secret::new(key));
+    Ok(())
+}
+
+pub(super) fn works(
+    step: &mut Step,
+    by: DeviceId,
+    harness: Harness,
+    account: Account,
+    secret: Secret,
+) {
     let at_ms = step.now_ms();
     let tried = Tried {
         by,
         harness,
-        key: Secret::new(key),
+        account,
+        secret,
         at_ms,
     };
     step.change(move |state: &mut State| {
@@ -46,7 +67,6 @@ pub fn key_works(step: &mut Step, by: DeviceId, harness: Harness, key: String) -
         state.tried.drain(..over);
         state.tried.push(tried);
     });
-    Ok(())
 }
 
 pub(super) fn waits<'a>(
@@ -58,35 +78,42 @@ pub(super) fn waits<'a>(
     let longest = WAITS.as_millis() as u64;
     let its = step.mine::<State>().tried.iter().rev().find(|it| {
         let is_known = step.now_ms().saturating_sub(it.at_ms) < longest;
-        let its = Account::key(it.key.reveal());
-        is_known && it.by == by && it.harness == harness && its.is(account)
+        is_known && it.by == by && it.harness == harness && it.account.is(account)
     });
-    its.map(|it| &it.key)
+    its.map(|it| &it.secret)
 }
 
-pub(super) fn gives(step: &mut Step, profile: ProfileId, key: &Secret) -> Result<()> {
-    let id = SecretId::Key { profile };
-    step.secrets().set(&id, key.reveal().to_owned(), BY_YOU)?;
-    let key = key.clone();
-    step.change(move |state: &mut State| state.tried.retain(|it| it.key != key));
-    Ok(())
+pub(super) fn is_taken(step: &mut Step, secret: Secret) {
+    if step
+        .mine::<State>()
+        .tried
+        .iter()
+        .any(|it| it.secret == secret)
+    {
+        step.change(move |state: &mut State| state.tried.retain(|it| it.secret != secret));
+    }
 }
 
-pub fn takes_the_key_that_works(step: &mut Step, by: DeviceId, profile: ProfileId) -> Result<()> {
+pub fn takes_what_works(step: &mut Step, by: DeviceId, profile: ProfileId) -> Result<()> {
     let Some(its) = step.settings().profiles.get(&profile) else {
         return Ok(());
     };
     let its = its.clone();
     let account = its.account.clone();
-    let key = waits(step, by, its.harness, &account).cloned();
-    let Some(key) = key.or_else(|| shares(step, profile, &its)) else {
+    let works = waits(step, by, its.harness, &account).cloned();
+    let secret = works.or_else(|| shares(step, profile, &its));
+    let Some((id, secret)) = secret_of(profile, &account).zip(secret) else {
         return Ok(());
     };
-    let held = step.secrets().get(&SecretId::Key { profile });
-    match held.is_some_and(|held| Account::key(held.reveal()).is(&account)) {
-        true => Ok(()),
-        false => gives(step, profile, &key),
+    let held = step.secrets().get(&id);
+    let has_its_key = |held: &Secret| Account::key(held.reveal()).is(&account);
+    if held.is_some_and(has_its_key) {
+        return Ok(());
     }
+    step.secrets()
+        .set(&id, secret.reveal().to_owned(), BY_YOU)?;
+    is_taken(step, secret);
+    Ok(())
 }
 
 fn shares(step: &mut Step, profile: ProfileId, its: &Profile) -> Option<Secret> {

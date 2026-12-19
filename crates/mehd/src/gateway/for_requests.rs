@@ -30,7 +30,7 @@ impl Gateway {
     }
 
     pub async fn works(self) {
-        work::works(self).await;
+        work::works(self, Core::lend).await;
     }
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {

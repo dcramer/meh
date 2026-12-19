@@ -414,6 +414,19 @@ fn one_can_be_put_off_to_a_time_before_it_ever_ran() {
 }
 
 #[test]
+fn one_can_be_brought_forward_and_never_put_off_that_way() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    office.work.no_later_than(&key("a"), START + 9 * MINUTE);
+    assert_eq!(office.begins(), ["a"], "it's due at once, as before");
+    office.ends("a", Ok(Next::At(START + 20 * MINUTE)));
+    office.work.no_later_than(&key("a"), START + 5 * MINUTE);
+    office.work.no_later_than(&key("a"), START + 30 * MINUTE);
+    office.now_ms = START + 5 * MINUTE;
+    assert_eq!(office.begins(), ["a"]);
+}
+
+#[test]
 fn one_that_failed_for_good_goes() {
     let mut office = Office::new();
     office.wants("a", None);

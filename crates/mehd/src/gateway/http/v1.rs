@@ -26,8 +26,8 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, GitHubRepository, Hidden, Index, News, Scope, SetSecret, SkillsThere,
-        WantSkills,
+        AddProfiles, ChatGptStarted, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index,
+        News, Scope, SetSecret, SkillsThere, StartChatGpt, WantSkills,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -85,6 +85,8 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
         .route("/v1/profiles", post(add_profiles))
+        .route("/v1/chatgpt", post(begin_chatgpt))
+        .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/projects", post(add_project))
         .route("/v1/projects/{project}/secrets", post(set_secret))
@@ -307,6 +309,26 @@ async fn add_profiles(
         })
     });
     added.map(Json)
+}
+
+async fn begin_chatgpt(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<StartChatGpt>,
+) -> Result<Json<ChatGptStarted>> {
+    agents::start_chatgpt(gateway, caller, asked)
+        .await
+        .map(Json)
+}
+
+async fn finish_chatgpt(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<FinishChatGpt>,
+) -> Result<Json<FoundAccount>> {
+    agents::finish_chatgpt(gateway, caller, asked)
+        .await
+        .map(Json)
 }
 
 #[derive(Deserialize)]

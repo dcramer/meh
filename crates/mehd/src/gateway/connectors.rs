@@ -4,7 +4,7 @@ pub(super) mod tools;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::secrets::{Given, SecretId},
-    components::connectors,
+    components::{agents, connectors},
     shared::access::Caller,
 };
 use crate::{now_ms, secrets::connector_secrets};
@@ -186,6 +186,7 @@ impl Gateway {
     }
 
     pub async fn renew_sign_ins(&self) {
+        agents::renew_now(self).await;
         connectors::renew_now(self).await;
     }
 }

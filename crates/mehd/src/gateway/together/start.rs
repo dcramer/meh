@@ -2,15 +2,22 @@ use crate::gateway::{
     Components, Result, View,
     base::Tx,
     components::{
-        agents, connectors, connectors::icons::Web, extensions, github, members, projects, skills,
-        usage,
+        agents::{self, OpenAi},
+        connectors::{self, icons::Web},
+        extensions, github, members, projects, skills, usage,
     },
 };
 use std::path::Path;
 
-pub fn load(tx: &Tx, usage: usage::Book, home: &Path, icons: Web) -> Result<Components> {
+pub fn load(
+    tx: &Tx,
+    usage: usage::Book,
+    home: &Path,
+    icons: Web,
+    openai: OpenAi,
+) -> Result<Components> {
     Ok(Components {
-        agents: agents::load(tx)?,
+        agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, icons)?,
         extensions: extensions::load(tx)?,
         github: github::load(tx)?,

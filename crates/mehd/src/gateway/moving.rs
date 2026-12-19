@@ -1,7 +1,7 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::{connectors, github},
+    components::{agents, connectors, github},
     random,
     save::While,
     shared::devices::another_name,
@@ -219,11 +219,7 @@ impl Gateway {
 
     pub async fn stops_within(&self, limit: Duration) -> Still {
         let mut still = self.begins_nothing();
-        let finishes = async {
-            still.waits().await;
-            drop(self.0.renewing.lock().await);
-        };
-        let finished = tokio::time::timeout(limit, finishes).await;
+        let finished = tokio::time::timeout(limit, still.waits()).await;
         log_error("sign-ins took too long to finish", finished);
         log_error(
             "couldn't save sign-ins before stopping",
@@ -232,15 +228,19 @@ impl Gateway {
         still
     }
 
-    pub async fn stands_still(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Still)> {
-        let still = self.begins_nothing();
-        let stands = (self.0.renewing.lock().await, still.stands().await);
+    pub async fn stands_still(&self) -> Result<Still> {
+        let still = self.begins_nothing().stands().await;
         self.keeps_unsaved()?;
-        Ok(stands)
+        Ok(still)
     }
 
     fn keeps_unsaved(&self) -> Result<()> {
-        connectors::keep_unsaved(self).and(github::keep_unsaved(self))
+        let saved = [
+            agents::keep_unsaved(self),
+            connectors::keep_unsaved(self),
+            github::keep_unsaved(self),
+        ];
+        saved.into_iter().collect()
     }
 
     pub fn holds_what_cant_go_back(&self) -> Still {

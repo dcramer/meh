@@ -109,7 +109,7 @@ fn put(step: &mut Step, dates: &mut Dates, Change { stamp, op }: Change) -> Resu
         Ok(())
     })?;
     if let Some(profile) = profile {
-        agents::takes_the_key_that_works(step, stamp.device, profile)?;
+        agents::takes_what_works(step, stamp.device, profile)?;
     }
     if *step.settings() != before {
         step.log(what);

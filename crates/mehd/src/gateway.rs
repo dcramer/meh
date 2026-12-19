@@ -6,8 +6,6 @@ mod base;
 mod bench;
 mod builds;
 pub mod changes;
-mod chatgpt;
-mod chatgpt_accounts;
 mod commands;
 mod components;
 mod connectors;
@@ -43,7 +41,7 @@ use crate::{
 use ages::Ages;
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use builds::Builds;
-use components::members;
+use components::{agents::OpenAi, members};
 use following::Watched;
 use links::Links;
 use meh_link::{
@@ -118,7 +116,7 @@ pub enum GatewayError {
     #[error(transparent)]
     Worker(#[from] Failure),
     #[error(transparent)]
-    ChatGpt(#[from] chatgpt::Error),
+    ChatGpt(#[from] components::agents::ChatGptError),
     #[error(transparent)]
     SignIn(#[from] components::connectors::SignInError),
     #[error("the gateway couldn't save that: {0}")]
@@ -156,11 +154,9 @@ struct Inner {
     updates: OnceLock<Updates>,
     arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
     builds_changed: Notify,
-    openai: chatgpt::OpenAi,
     github: github::GitHub,
     newest_agents: agents::Newest,
     agents_wanted: Notify,
-    renewing: tokio::sync::Mutex<()>,
 }
 
 struct Core {
@@ -184,7 +180,6 @@ struct Core {
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
-    chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     access: Access,
     expecting: Option<Expecting>,
     is_proven: bool,
@@ -204,7 +199,7 @@ pub struct Elsewhere {
 impl Elsewhere {
     fn usual() -> Self {
         Self {
-            openai: chatgpt::OpenAi::address(),
+            openai: OpenAi::address(),
             github: github::Places::usual(),
             agents: Sources::default(),
             icons: icons::Web::usual(),
@@ -244,10 +239,11 @@ impl Gateway {
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
         let github = github::GitHub::new(github);
+        let openai = OpenAi::new(openai, key.public().thumbprint());
         let rows = notifications::Rows::open(&store)?;
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
-            let parts = together::start::load(&tx, book, dir, icons)?;
+            let parts = together::start::load(&tx, book, dir, icons, openai)?;
             let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
@@ -308,7 +304,6 @@ impl Gateway {
             secrets,
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
-            chatgpts: HashMap::new(),
             access: Access::new(identity, Challenges::new()?),
             expecting: None,
             is_proven: false,
@@ -332,11 +327,9 @@ impl Gateway {
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),
             builds_changed: Notify::new(),
-            openai: chatgpt::OpenAi::new(openai),
             newest_agents: agents::Makers::at(agents),
             agents_wanted: Notify::new(),
             github,
-            renewing: Default::default(),
         });
         let gateway = Self(inner);
         if !is_known {

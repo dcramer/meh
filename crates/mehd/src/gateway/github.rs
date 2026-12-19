@@ -1,5 +1,5 @@
 use super::{
-    Gateway, Result,
+    Gateway, Keep, Result, While,
     base::secrets::SecretId,
     components::github::{self, for_device, get},
     shared::github::Session,
@@ -55,7 +55,11 @@ impl Gateway {
         let kept = core.secrets.get(&SecretId::GitHub);
         if let Some(mut session) = kept.and_then(|kept| Session::read(kept.reveal())) {
             session.end_soon();
-            let _ = core.renewed(&SecretId::GitHub.to_string(), session.kept());
+            let _ = core.save(While::ItMoves, Keep::ForSure, |step| {
+                let secrets = step.secrets();
+                secrets.renew(&SecretId::GitHub.to_string(), session.kept());
+                Ok(())
+            });
         }
     }
 

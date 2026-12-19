@@ -1,9 +1,8 @@
 use super::{
     Core, Gateway, Result,
     ages::Ages,
-    base::{db::keep, secrets},
+    base::db::keep,
     builds::{self, Builds},
-    chatgpt,
     connectors::tools::Asking,
     copies::Copies,
     restarting::show_if_held,
@@ -15,7 +14,7 @@ use super::{
     },
     store,
 };
-use crate::{log_error, secrets::is_chatgpt};
+use crate::log_error;
 use meh_link::api::{Index, Listed, News};
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 
@@ -117,7 +116,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
         core.copies.went(device);
         core.builds.went(device);
         core.ages.went(device);
-        core.chatgpts.remove(&device);
         core.asking_for_tools.went(device);
         for worker in beside {
             gateway.end_link(core, worker);
@@ -130,22 +128,16 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
 pub(super) struct Went {
     are_new_settings: bool,
     profiles: Vec<ProfileId>,
-    forgotten: Vec<(String, secrets::Secret)>,
 }
 
 impl Went {
-    pub(super) fn from(
-        core: &Core,
-        settings: Option<&settings::Changed>,
-        forgotten: Vec<(String, secrets::Secret)>,
-    ) -> Self {
+    pub(super) fn from(core: &Core, settings: Option<&settings::Changed>) -> Self {
         let before = core.settings.state();
         let next = settings.map_or(before, |changed| &changed.state);
         let profiles = went(&before.profiles, &next.profiles);
         Self {
             are_new_settings: settings.is_some(),
             profiles,
-            forgotten,
         }
     }
 
@@ -167,12 +159,5 @@ impl Gateway {
             self.0.agents_wanted.notify_one();
         }
         core.lend();
-        for (name, kept) in went.forgotten {
-            if is_chatgpt(&name)
-                && let Some(session) = chatgpt::Session::read(kept.reveal())
-            {
-                self.revoke(session);
-            }
-        }
     }
 }

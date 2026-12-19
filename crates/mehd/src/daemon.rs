@@ -195,9 +195,6 @@ impl Daemon {
                         }
                         is_kept.proven().await;
                         drop(still.lock().unwrap().take());
-                        keep("renewing sign-ins", move || {
-                            http::renew_sign_ins(hosting.clone())
-                        });
                     }
                 });
                 let looking = updates.clone();

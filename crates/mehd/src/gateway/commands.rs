@@ -251,7 +251,7 @@ impl Gateway {
         if let Some((harness, key)) = key {
             let mut core = self.changing()?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                key_works(step, device, harness, key)
+                key_works(step, device, worker, harness, key)
             })?;
         }
         Ok(reply)

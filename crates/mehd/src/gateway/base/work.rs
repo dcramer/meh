@@ -320,6 +320,14 @@ impl<G: Clone + 'static> Work<G> {
         }
     }
 
+    pub fn no_later_than(&mut self, key: &Key, at_ms: u64) {
+        let is_later = |its: &&mut Slot<G>| its.at_ms.is_some_and(|its| its > at_ms);
+        if let Some(slot) = self.slots.get_mut(key).filter(is_later) {
+            slot.at_ms = Some(at_ms);
+            self.news_of(key.clone());
+        }
+    }
+
     pub fn stop(&mut self, key: &Key) {
         let Some(slot) = self.slots.get_mut(key) else {
             return;

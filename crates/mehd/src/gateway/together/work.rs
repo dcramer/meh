@@ -1,13 +1,13 @@
 use crate::{
     gateway::{
-        Gateway, View,
+        Core, Gateway, View,
         base::work::{Begun, End, Failed},
         components::skills,
         together::follow,
     },
     now_ms,
 };
-use meh_link::answer::Failure;
+use meh_link::{answer::Failure, api::work::Kind};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 use tracing::Instrument;
@@ -15,10 +15,12 @@ use tracing::Instrument;
 const TOO_SLOW: &str = "that took too long, so meh gave up";
 const BROKE: &str = "something in meh broke while it did that";
 
-pub async fn works(gateway: Gateway) {
+pub type Lends = fn(&mut Core);
+
+pub async fn works(gateway: Gateway, lends: Lends) {
     let wakes = gateway.with(|core| core.view().work(|work| work.wakes()));
     loop {
-        let rests = gateway.with(|core| begin(&gateway, &mut core.view()));
+        let rests = gateway.with(|core| begin(&gateway, &mut core.view(), lends));
         tokio::select! {
             () = wakes.notified() => {}
             () = sleep(rests.unwrap_or_default()), if rests.is_some() => {}
@@ -26,13 +28,13 @@ pub async fn works(gateway: Gateway) {
     }
 }
 
-fn begin(gateway: &Gateway, view: &mut View) -> Option<Duration> {
+fn begin(gateway: &Gateway, view: &mut View, lends: Lends) -> Option<Duration> {
     if !view.is_the_gateway() {
         return None;
     }
     let now = now_ms();
     for begun in view.work(|work| work.begin(gateway, now)) {
-        run(gateway.clone(), view, begun);
+        run(gateway.clone(), view, begun, lends);
     }
     view.work(|work| work.rests(now))
 }
@@ -41,7 +43,7 @@ fn broke(why: &str) -> Failed {
     Failure::from(why).into()
 }
 
-fn run(gateway: Gateway, view: &mut View, begun: Begun) {
+fn run(gateway: Gateway, view: &mut View, begun: Begun, lends: Lends) {
     let Begun { key, limit, runs } = begun;
     let running = tokio::spawn(timeout(limit, runs).in_current_span());
     let stops = running.abort_handle();
@@ -61,6 +63,9 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
             view.work(|work| work.ended(&key, end, now_ms()));
             follow::github(&mut view);
             skills::tell_older_apps(&mut view);
+            if key.of == Kind::SignIns {
+                lends(core);
+            }
         });
     };
     tokio::spawn(ends.in_current_span());
@@ -73,7 +78,7 @@ mod tests {
         base::work::{Did, Every, Job},
         bench::Bench,
     };
-    use meh_link::api::work::{Key, Kind};
+    use meh_link::api::work::Key;
 
     async fn breaks(_: Gateway, which: String) -> Did {
         assert_ne!(which, "breaks");

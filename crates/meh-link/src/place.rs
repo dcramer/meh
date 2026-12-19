@@ -110,9 +110,14 @@ pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), Strin
 }
 
 pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
-    let both = state.devices.get(&id).zip(state.profiles.get(&profile));
-    both.is_some_and(|(device, profile)| {
-        device.may_have_keys() && (device.group.is_none() || shares(&device.group, &profile.group))
+    let profile = state.profiles.get(&profile);
+    profile.is_some_and(|profile| could_use_one_in(state, id, &profile.group))
+}
+
+pub fn could_use_one_in(state: &State, id: DeviceId, group: &Option<String>) -> bool {
+    let device = state.devices.get(&id);
+    device.is_some_and(|device| {
+        device.may_have_keys() && (device.group.is_none() || shares(&device.group, group))
     })
 }
 

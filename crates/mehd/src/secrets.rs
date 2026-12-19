@@ -53,7 +53,11 @@ pub fn chatgpt_name(id: &str) -> String {
 }
 
 pub fn is_chatgpt(name: &str) -> bool {
-    name.starts_with(&chatgpt())
+    chatgpt_account(name).is_some()
+}
+
+pub fn chatgpt_account(name: &str) -> Option<String> {
+    name.strip_prefix(&chatgpt()).map(str::to_owned)
 }
 
 pub fn may_be_a_profiles(name: &str) -> bool {
@@ -130,6 +134,8 @@ mod tests {
         assert_eq!(key_name(Harness::ClaudeCode, "4f2a"), "claude-key-4f2a");
         assert_eq!(chatgpt_name("oaiapp_1"), "codex-chatgpt-oaiapp_1");
         assert!(is_chatgpt("codex-chatgpt-oaiapp_1") && !is_chatgpt("codex-key-4f2a"));
+        let account = chatgpt_account("codex-chatgpt-oaiapp_1");
+        assert_eq!(account.as_deref(), Some("oaiapp_1"));
         let cloud = Cloud {
             project: "acme-1".into(),
             location: "global".into(),

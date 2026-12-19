@@ -1,3 +1,4 @@
+mod chatgpt;
 mod leftover;
 mod profiles;
 mod requests;
@@ -6,6 +7,10 @@ mod store;
 mod tests;
 mod tried;
 
+pub use chatgpt::{
+    Error as ChatGptError, OpenAi, finish as finish_chatgpt, keep_unsaved, renew_now,
+    start as start_chatgpt, token_to_lend,
+};
 pub use leftover::sets_up;
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
@@ -30,10 +35,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+use chatgpt::ChatGpt;
 use leftover::Leftover;
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 use tried::Tried;
-pub use tried::{key_works, takes_the_key_that_works};
+pub use tried::{key_works, takes_what_works};
 
 const MOST_MODELS: usize = 100;
 const MOST_EFFORTS: usize = 20;
@@ -41,11 +47,12 @@ const LONGEST_ID: usize = 200;
 const LONGEST_NAME: usize = 80;
 const LONGEST_DESCRIPTION: usize = 300;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
     tried: Vec<Tried>,
+    chatgpt: ChatGpt,
 }
 
 type SaidBy = BTreeMap<DeviceId, Said>;
@@ -62,11 +69,12 @@ struct Change {
     said: Option<Said>,
 }
 
-pub fn load(tx: &Tx) -> Result<State> {
+pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
     Ok(State {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
         tried: vec![],
+        chatgpt: ChatGpt::at(openai),
     })
 }
 
@@ -76,10 +84,12 @@ pub fn show(view: &mut View) {
     for (profile, models) in all {
         view.show(News::Models { profile, models });
     }
+    chatgpt::follow(view);
 }
 
 pub fn follow(view: &mut View) {
     leftover::follow(view);
+    chatgpt::follow(view);
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
@@ -101,12 +111,14 @@ pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     leftover::replace_device(step, old, new)?;
     tried::forget(step, &[old]);
+    chatgpt::forget(step, &[old]);
     models_forgotten(step, &[old], &[])
 }
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     leftover::forget(step, devices, profiles)?;
     tried::forget(step, devices);
+    chatgpt::forget(step, devices);
     models_forgotten(step, devices, profiles)
 }
 

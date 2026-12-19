@@ -3,8 +3,8 @@ use super::{
     db::{Stored, Tx},
 };
 use crate::secrets::{
-    GITHUB, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt, is_sign_in, profile_key,
-    secret_name,
+    GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt,
+    is_sign_in, profile_key, secret_name,
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId, ProjectId};
 use rusqlite::{Connection, params};
@@ -185,10 +185,8 @@ impl Secrets {
         self.nobodys.contains_key(name)
     }
 
-    pub fn chatgpts(&self) -> Vec<(String, Secret)> {
-        let its = self.held.iter().filter(|(name, _)| is_chatgpt(name));
-        its.map(|(name, kept)| (name.clone(), kept.value.clone()))
-            .collect()
+    pub fn chatgpts(&self) -> impl Iterator<Item = String> {
+        self.held.keys().filter_map(|name| chatgpt_account(name))
     }
 
     pub fn take(&mut self, changed: Changed) {
@@ -211,7 +209,6 @@ pub struct Changed {
     held: Changes,
     nobodys: Changes,
     ending: Changes<EndingId, Ending>,
-    pub forgotten: Vec<(String, Secret)>,
     takes_away: bool,
 }
 
@@ -227,7 +224,6 @@ pub struct StagedSecrets<'a> {
     held: Changes,
     nobodys: Changes,
     ending: Changes<EndingId, Ending>,
-    forgotten: Vec<(String, Secret)>,
 }
 
 impl<'a> StagedSecrets<'a> {
@@ -238,7 +234,6 @@ impl<'a> StagedSecrets<'a> {
             held: Changes::new(),
             nobodys: Changes::new(),
             ending: Changes::new(),
-            forgotten: vec![],
         }
     }
 
@@ -267,7 +262,8 @@ impl<'a> StagedSecrets<'a> {
     }
 
     fn is_no_longer(&mut self, name: &str, instead: Option<&Secret>) -> Option<EndingId> {
-        let before = self.called(name).filter(|_| is_sign_in(name));
+        let has_to_end = is_sign_in(name) || (is_chatgpt(name) && instead.is_none());
+        let before = self.called(name).filter(|_| has_to_end);
         let before = before.filter(|before| Some(*before) != instead)?.clone();
         Some(self.ends(name.to_owned(), before))
     }
@@ -359,9 +355,6 @@ impl<'a> StagedSecrets<'a> {
         let unused = names.filter(|name| !is_named(name)).cloned();
         for name in unused.collect::<BTreeSet<_>>() {
             self.is_no_longer(&name, None);
-            if let Some(kept) = self.held(&name).filter(|_| !is_sign_in(&name)).cloned() {
-                self.forgotten.push((name.clone(), kept.value));
-            }
             self.held.insert(name, None);
         }
     }
@@ -404,7 +397,6 @@ impl<'a> StagedSecrets<'a> {
             held: self.held,
             nobodys: self.nobodys,
             ending: self.ending,
-            forgotten: self.forgotten,
             takes_away,
         })
     }

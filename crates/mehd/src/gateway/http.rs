@@ -31,11 +31,11 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, ConnectorUse, ErrorCode,
-        Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked, MoveGateway, Moved,
-        NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report, SetSecret, Settle,
-        SignInStarted, SignedOut, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
-        TurnPage, UpdateDevices, WhichAgent, WorkerCommand, tools::ConnectorTools,
+        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ConnectorUse, ErrorCode, Expect,
+        Expected, FinishSignIn, ForThread, Linked, MoveGateway, Moved, NewestAgent, OLDEST_API,
+        OfferBuilds, Offered, Problem, Report, SetSecret, Settle, SignInStarted, SignedOut,
+        StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices, WhichAgent,
+        WorkerCommand, tools::ConnectorTools,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     notification::ForNotifications,
@@ -237,8 +237,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/gateway/expect", post(expect))
         .route("/v1/gateway/worker", post(become_worker))
         .route("/v1/gateway/settle", post(settle))
-        .route("/v1/chatgpt", post(begin_chatgpt))
-        .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
@@ -595,22 +593,6 @@ async fn connector_tools(
     gateway.tools_of(connector).map(Json)
 }
 
-async fn begin_chatgpt(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(start): Json<StartChatGpt>,
-) -> Result<Json<ChatGptStarted>> {
-    gateway.begin_chatgpt(device, start).await.map(Json)
-}
-
-async fn finish_chatgpt(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(finish): Json<FinishChatGpt>,
-) -> Result<Json<Value>> {
-    gateway.finish_chatgpt(device, finish).await.map(Json)
-}
-
 async fn carries(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -870,13 +852,6 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
         tokio::spawn(async move { axum::serve(encrypted, router).await });
     }
     Ok(listening)
-}
-
-pub async fn renew_sign_ins(gateway: Gateway) {
-    loop {
-        gateway.renew_chatgpts().await;
-        tokio::time::sleep(Duration::from_secs(60)).await;
-    }
 }
 
 #[cfg(test)]

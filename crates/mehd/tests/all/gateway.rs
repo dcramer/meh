@@ -2253,6 +2253,7 @@ mod openai {
         pub forged: bool,
         pub without_plan: bool,
         pub over: bool,
+        pub lasts: u32,
         pub refresh: Option<String>,
         pub issued: u32,
         pub revoked: Vec<String>,
@@ -2270,6 +2271,7 @@ mod openai {
             let key = || Arc::new(KeyPair::generate(KeySize::Rsa2048).unwrap());
             let how = How {
                 subject: "person-1".into(),
+                lasts: 600,
                 ..How::default()
             };
             let openai = Self {
@@ -2371,12 +2373,11 @@ mod openai {
         } else {
             "openid email chatgpt.tokens.use.direct"
         };
-        let lasts = if number == 1 { 600 } else { 3600 };
         let id_token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature));
         (
             StatusCode::OK,
             Json(
-                json!({"access_token": format!("access-{number}"), "expires_in": lasts,
+                json!({"access_token": format!("access-{number}"), "expires_in": how.lasts,
                 "refresh_token": format!("refresh-{number}"), "id_token": id_token,
                 "token_type": "Bearer", "scope": scope}),
             ),
@@ -2393,6 +2394,7 @@ mod openai {
 async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let openai = openai::OpenAi::start().await;
     let remote = remote_in(Net::with_openai(openai.at.clone()).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app) = (&remote.net.gateway, &remote.app);
     let redirect = "http://127.0.0.1:5000/auth/callback";
@@ -2453,7 +2455,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
         harness,
         account,
     };
-    gateway.set(op).unwrap();
+    change(app, [op]).await;
     let own = remote.net.own_desk();
     let has = |worker: DeviceId, wanted: bool| {
         move |index: &Index| {
@@ -2472,11 +2474,10 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
             meh_testing::until(its, |its| its.as_deref() == token).await;
         }
     };
-    lent(Some("access-1")).await;
-    gateway.renew_chatgpts().await;
     lent(Some("access-2")).await;
-    gateway.renew_chatgpts().await;
-    lent(Some("access-2")).await;
+    gateway.renew_sign_ins().await;
+    let newest = openai.how.lock().unwrap().issued;
+    lent(Some(&format!("access-{newest}"))).await;
     for computer in ["gpu-01", "own"] {
         let written = Command::new("grep")
             .args(["-rlaE", "access-[0-9]|refresh-[0-9]"])
@@ -2487,13 +2488,15 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     }
 
     let atlas = remote.net.dir.join("atlas");
-    assert!(keeps(&atlas, "refresh-2") && !keeps(&atlas, "refresh-1"));
+    assert!(keeps(&atlas, &format!("refresh-{newest}")) && !keeps(&atlas, "refresh-1"));
     openai.how.lock().unwrap().over = true;
-    gateway.end_chatgpts_soon();
-    gateway.renew_chatgpts().await;
+    gateway.renew_sign_ins().await;
     until(&mut news, &mut index, both(false)).await;
     lent(None).await;
-    openai.how.lock().unwrap().over = false;
+    {
+        let mut how = openai.how.lock().unwrap();
+        (how.over, how.lasts) = (false, 3600);
+    }
 
     let sign_in_as = async |subject: &str| {
         let url = begin(Some(id)).await;

@@ -537,8 +537,7 @@ impl Core {
             newest,
         } = kept;
         let known = self.index.newest;
-        let forgotten = secrets.forgotten.clone();
-        let went = differs.then(|| Went::from(self, settings.as_ref(), forgotten));
+        let went = differs.then(|| Went::from(self, settings.as_ref()));
         later.into_iter().for_each(|change| change(&mut self.parts));
         if secrets.took_any_away() {
             self.store.empty_log();
@@ -952,7 +951,11 @@ mod tests {
         })
         .unwrap();
         let long = "x".repeat(17 * 1024);
-        core.renewed(&github.to_string(), long.clone()).unwrap();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.secrets().renew(&github.to_string(), long.clone());
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(core.secrets.get(&github).unwrap().reveal(), long);
     }
 

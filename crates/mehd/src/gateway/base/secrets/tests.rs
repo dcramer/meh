@@ -30,7 +30,6 @@ impl Kept {
             held: changed.held.clone(),
             nobodys: changed.nobodys.clone(),
             ending: changed.ending.clone(),
-            forgotten: vec![],
             takes_away: changed.takes_away,
         };
         held.take(changed);
@@ -152,9 +151,6 @@ fn one_nobody_names_waits_in_memory_and_goes_once_nothing_names_it() {
     let changed = staged.write(&tx).unwrap();
     tx.commit().unwrap();
     assert!(changed.took_any_away());
-    let forgotten = changed.forgotten.iter();
-    let forgotten: Vec<_> = forgotten.map(|(name, it)| (&**name, it.reveal())).collect();
-    assert_eq!(forgotten, [(&*name, "it")]);
     held.take(changed);
     assert_eq!(held, Secrets::load(&kept.db).unwrap());
 }
@@ -232,7 +228,7 @@ fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
         assert_eq!(staged.remove(&id), None);
         staged.must_end(&id, "four".into());
     });
-    assert!(changed.took_any_away() && changed.forgotten.is_empty());
+    assert!(changed.took_any_away());
     assert_eq!(to_end(&held), its(&["two", "three", "four"]));
 
     kept.save(&mut held, |staged| {
@@ -251,4 +247,25 @@ fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
     assert_eq!(to_end(&held), its(&["three", "four", "five"]));
     let printed = format!("{held:?}");
     assert!(!printed.contains("three"), "{printed}");
+}
+
+#[test]
+fn a_chatgpt_sign_in_ends_once_its_gone_but_not_when_you_sign_in_again() {
+    let kept = Kept::new();
+    let mut held = Secrets::default();
+    let id = SecretId::ChatGpt {
+        account: "one".into(),
+    };
+    for value in ["one", "two"] {
+        kept.save(&mut held, |staged| {
+            staged.set(&id, value.into(), None).unwrap();
+        });
+    }
+    assert!(held.to_end().is_empty(), "it's the same sign-in");
+    kept.save(&mut held, |staged| staged.keep_only(|_| false));
+    let to_end: Vec<_> = held.to_end().values().collect();
+    let [its] = to_end[..] else {
+        panic!("{to_end:?}")
+    };
+    assert_eq!((&*its.name, its.value.reveal()), (&*id.to_string(), "two"));
 }

@@ -45,6 +45,7 @@ pub(super) struct Bench {
     pub(super) gateway: Gateway,
     signed: Option<Stamp>,
     github: Places,
+    openai: String,
 }
 
 impl Gateway {
@@ -77,16 +78,25 @@ impl Bench {
         })
     }
 
+    pub(super) fn with_openai(at: &str) -> Self {
+        Self::in_a(Elsewhere {
+            openai: at.to_owned(),
+            icons: Web::nowhere(),
+            ..Elsewhere::usual()
+        })
+    }
+
     fn in_a(world: Elsewhere) -> Self {
         let folder = meh_testing::Folder::new();
         let own = DeviceId::made_at(1);
-        let github = world.github.clone();
+        let (github, openai) = (world.github.clone(), world.openai.clone());
         let gateway = opened(&folder, own, DeviceKey::generate(), world);
         Self {
             _folder: folder,
             gateway,
             signed: None,
             github,
+            openai,
         }
     }
 
@@ -94,6 +104,7 @@ impl Bench {
         let (own, key) = (self.gateway.id(), self.gateway.key().clone());
         let world = Elsewhere {
             github: self.github.clone(),
+            openai: self.openai.clone(),
             icons: Web::nowhere(),
             ..Elsewhere::usual()
         };
@@ -232,9 +243,10 @@ impl Bench {
     }
 
     pub(super) fn tries(&self, by: DeviceId, harness: Harness, key: &str) -> super::Result<()> {
+        let own = self.gateway.id();
         let mut core = self.gateway.core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            agents::key_works(step, by, harness, key.to_owned())
+            agents::key_works(step, by, own, harness, key.to_owned())
         })
     }
 
