@@ -2005,8 +2005,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert_eq!(refused.text, "gpu-01 is offline");
     assert_eq!(refused.exit, Exit::Unreachable);
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
-    let unknown = "on gpu-01. Models:\n  Unknown: every device it's signed in on is offline";
-    assert!(profiles.contains(unknown), "{profiles}");
+    let known = "on gpu-01. Models:\n  big-1 \"Big\" (default)";
+    assert!(profiles.contains(known), "{profiles}");
     tokio::spawn(link::stay_linked(
         remote.client.clone(),
         there.clone(),

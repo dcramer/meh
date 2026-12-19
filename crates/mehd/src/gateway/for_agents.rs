@@ -2,13 +2,15 @@ use super::{Gateway, GatewayError};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
-        Ask, Listed, UsableProfile, What,
+        Ask, Index, Listed, UsableProfile, What,
+        agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         ask::{self, KnownComputer, KnownThread},
-        for_worker, order,
+        order,
     },
     pairing::DeviceKind,
     place::{self, Computer},
     search::Searched,
+    shared::Where,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -16,7 +18,36 @@ use meh_proto::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
-const MODELS_LIMIT: Duration = Duration::from_secs(30);
+fn usable_models(
+    index: &Index,
+    asker: DeviceId,
+    project: ProjectId,
+    profile: ProfileId,
+) -> Vec<Model> {
+    let offered = agents::offered(index, project, profile, &Where::Anywhere);
+    if offered.is_empty() {
+        return vec![whatever_the_agent_picks()];
+    }
+    let is_there = |its: &Offered| has(index, asker, profile, &its.model.id) != Has::No;
+    let first = agents::first_choice(&offered, is_there).map(|its| its.model.id.clone());
+    let marked = |its: Offered| Model {
+        is_default: first.as_ref() == Some(&its.model.id),
+        ..its.model
+    };
+    offered.into_iter().map(marked).collect()
+}
+
+fn whatever_the_agent_picks() -> Model {
+    Model {
+        id: EVERY_DEVICE_TAKES.to_owned(),
+        name: EVERY_DEVICE_TAKES.to_owned(),
+        description: String::new(),
+        efforts: vec![],
+        default_effort: None,
+        is_default: true,
+        is_older: false,
+    }
+}
 
 impl Gateway {
     pub(super) async fn answer(&self, worker: DeviceId, what: Ask) -> Answer {
@@ -25,12 +56,9 @@ impl Gateway {
             Ask::Computers(computers) => {
                 answer_now(computers, |its| fine(self.known_computers(its.project)))
             }
-            Ask::Profiles(profiles) => {
-                answer(profiles, async |its| {
-                    fine(self.profiles(worker, its.project, its.only).await)
-                })
-                .await
-            }
+            Ask::Profiles(profiles) => answer_now(profiles, |its| {
+                fine(self.profiles(worker, its.project, its.only))
+            }),
             Ask::Threads(threads) => {
                 answer_now(threads, |its| fine(self.known_threads(its.project)))
             }
@@ -87,60 +115,31 @@ impl Gateway {
         }
     }
 
-    async fn profiles(
+    fn profiles(
         &self,
         asker: DeviceId,
         project: ProjectId,
         only: Option<ProfileId>,
     ) -> Vec<UsableProfile> {
-        let asked: Vec<_> = {
-            let core = self.core();
-            let all = place::profiles(&core.index, project).into_iter();
-            let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
-            all.map(|(id, devices)| {
-                let profile = &core.index.state.profiles[&id];
-                let usable = UsableProfile {
-                    id,
-                    name: profile.name.clone(),
-                    harness: profile.harness,
-                    devices: devices.iter().map(|its| core.device_name(*its)).collect(),
-                    models: vec![],
-                    no_models_because: None,
-                };
-                let is_online = |its: &&DeviceId| core.index.workers[*its].online;
-                let mut online = devices.iter().filter(is_online).copied();
-                let first = online.clone().next();
-                (usable, online.find(|its| *its == asker).or(first))
-            })
-            .collect()
+        let core = self.core();
+        let all = place::profiles(&core.index, project).into_iter();
+        let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
+        let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
+            let profile = &core.index.state.profiles[&id];
+            let models = usable_models(&core.index, asker, project, id);
+            let nobody_said = "no device it's signed in on has listed its models yet";
+            let has_said = core.index.models.contains_key(&id);
+            let no_models_because = (!has_said).then(|| nobody_said.to_owned());
+            UsableProfile {
+                id,
+                name: profile.name.clone(),
+                harness: profile.harness,
+                devices: devices.iter().map(|its| core.device_name(*its)).collect(),
+                no_models_because,
+                models,
+            }
         };
-        let reading = asked.into_iter().map(|(mut usable, on)| {
-            let gateway = self.clone();
-            tokio::spawn(async move {
-                match gateway.models(on, usable.id).await {
-                    Ok(models) => usable.models = models,
-                    Err(why) => usable.no_models_because = Some(why),
-                }
-                usable
-            })
-        });
-        let mut all = vec![];
-        for one in reading.collect::<Vec<_>>() {
-            all.extend(one.await);
-        }
-        all
-    }
-
-    async fn models(
-        &self,
-        on: Option<DeviceId>,
-        profile: ProfileId,
-    ) -> std::result::Result<Vec<Model>, String> {
-        let on = on.ok_or("every device it's signed in on is offline")?;
-        let asked = self.ask_worker(None, on, for_worker::Models { profile });
-        let asked = tokio::time::timeout(MODELS_LIMIT, asked).await;
-        let slow = |_| GatewayError::TooSlow(self.core().device_name(on)).to_string();
-        asked.map_err(slow)?.map_err(|error| error.to_string())
+        all.map(usable).collect()
     }
 
     async fn pass_on_news(&self, news: order::Finished) -> Answer {
@@ -194,5 +193,41 @@ impl Gateway {
             (*id, KnownThread { listed, branch })
         };
         its.map(known).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::agents::ModelsOf;
+
+    #[test]
+    fn an_agents_default_is_a_model_that_its_own_device_has() {
+        let mut index = Index::default();
+        let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
+        let [laptop, gpu, older] = [1, 2, 3].map(DeviceId::made_at);
+        let defaults = |index: &Index, asker| {
+            let models = usable_models(index, asker, project, profile);
+            let defaults = models.into_iter().filter(|its| its.is_default);
+            defaults.map(|its| its.id).collect::<Vec<_>>()
+        };
+        assert_eq!(defaults(&index, gpu), ["default"], "nobody said any");
+        let model = |id: &str, only_on| Offered {
+            model: Model {
+                id: id.into(),
+                is_default: id == "big-2",
+                ..whatever_the_agent_picks()
+            },
+            only_on,
+        };
+        let newest = model("big-2", Some([laptop].into()));
+        let models = ModelsOf {
+            said_by: [laptop, gpu].into(),
+            all: vec![newest, model("big-1", None)],
+        };
+        index.models.insert(profile, models);
+        assert_eq!(defaults(&index, laptop), ["big-2"]);
+        assert_eq!(defaults(&index, gpu), ["big-1"]);
+        assert_eq!(defaults(&index, older), ["big-2"], "it may have it");
     }
 }
