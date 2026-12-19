@@ -1,5 +1,5 @@
 ---
-title: Phone app
+title: iPhone app
 description: Answer an agent from wherever you are.
 ---
 
@@ -7,32 +7,42 @@ import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
 import Steps from "../../../drawings/Steps.astro";
 
-<Status is="planned" />
+<Status is="partial">It can't ring a locked iPhone, and it isn't in the App Store.</Status>
 
 <Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
 
-A question often takes you ten seconds, and keeps an agent waiting for an hour. The phone app is for those ten seconds: see
-what needs you, read the conversation, answer.
+A question often takes you ten seconds, and keeps an agent waiting for an hour. The iPhone app is for those ten seconds. It
+runs on an iPad too.
 
-It's a client like the desktop app. You pair it by scanning a code, and it shows the same conversations. Away from home it
-reaches your gateway [through Tailscale](/docs/gateway/#away-from-home).
+It's a [client](/docs/#the-words) like the [desktop app](/docs/desktop/), and shows the same threads. To pair it, choose
+**Settings > Devices > Add device** on your computer, and scan the square code with the iPhone. Away from home it reaches
+your gateway [through Tailscale](/docs/gateway/#away-from-home).
 
-| On the phone | Only on a computer |
+## What it's for
+
+You read, answer and start threads, and you can [talk](/docs/speech/#on-a-phone) instead of typing. It doesn't manage
+anything.
+
+| On the iPhone | Only on a computer |
 | --- | --- |
-| Read, start and answer threads | [The panel](/docs/desktop/#the-panel): changes, files, a terminal |
-| Pin, rename, archive and restore them | Delete them |
-| Attach photos and files, or [talk](/docs/speech/#on-a-phone) | Add devices, projects you already have, and connectors |
-| [The bell](/docs/desktop/#the-bell), and what's left of your limits | Change keys and settings |
+| Reading, answering and starting threads | Deleting them |
+| Pinning, renaming and archiving them | [Changes, files and a terminal](/docs/desktop/#the-panel) |
+| Seeing what's left of your limits | Changing devices, keys, connectors and [shared settings](/docs/gateway/#shared-settings) |
+
+It keeps no conversations, so you read them while it can reach your gateway.
 
 ## If you lose it
 
-A phone gets lost more easily than a computer, so your gateway refuses it everything in the right column. It can still tell an
-agent what to do, so [remove it](/docs/pairing/#removing-a-device) in the desktop app as soon as you miss it.
+A phone gets lost more easily than a computer, so your gateway refuses it everything in the right column. It can still tell
+an agent what to do, so [remove it](/docs/pairing/#removing-a-device) in the desktop app as soon as you miss it.
 
 ## Waking it up
 
-Today an iPhone only rings while the app is open. Only Apple can wake one, and Apple only listens to the app's maker. So your
-gateway would have to send its notifications through a relay of ours:
+An iPhone rings while the app is open. When a thread needs you, you can answer from the notification. Locked, or with the
+app closed, it stays silent until you open it.
+
+Only Apple can wake it, and Apple only listens to the app's maker. So your gateway would have to send its notifications
+through a relay of ours:
 
 <Steps
   steps={[
