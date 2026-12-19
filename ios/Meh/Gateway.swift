@@ -319,6 +319,10 @@ final class Gateway {
             && drafts[key, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    func canSend(_ key: String) -> Bool {
+        speech.talks(in: key) ? speech.talk?.sends == nil : !isEmpty(key)
+    }
+
     func keepDrafts() {
         saving?.cancel()
         saving = nil

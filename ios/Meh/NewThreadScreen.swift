@@ -102,10 +102,10 @@ struct NewThreadScreen: View {
     }
 
     private var send: some View {
-        SendButton(
-            isOff: chosen == nil || gateway.isEmpty(Gateway.newThread) || starting
-                || gateway.speech.talks(in: Gateway.newThread),
-            action: start)
+        SendButton(isOff: chosen == nil || !gateway.canSend(Gateway.newThread) || starting) {
+            guard let project = chosen?.id else { return }
+            gateway.speech.send(Gateway.newThread) { start(in: project) }
+        }
     }
 
     private var projects: some View {
@@ -185,8 +185,7 @@ struct NewThreadScreen: View {
             ?? gateway.projects.first
     }
 
-    private func start() {
-        guard let project = chosen?.id else { return }
+    private func start(in project: String) {
         starting = true
         trouble = nil
         gateway.keepDrafts()
