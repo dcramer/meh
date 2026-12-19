@@ -25,8 +25,6 @@ final class ThreadTests: XCTestCase {
     func testAModelIsPickedForANewThreadAndForOneThatRuns() {
         let phone = Phone(paired: true)
         phone.tap("New thread")
-        phone.tap("Profile")
-        phone.tap("Claude")
         phone.tap("Model")
         phone.see(phone.named("More models"), "that there are more")
         phone.shoot("models")
