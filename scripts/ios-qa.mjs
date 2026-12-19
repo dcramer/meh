@@ -88,6 +88,11 @@ const looks = (text) => ask({ do: 'look', text, within: 5 });
 const OVERLOADED = 'Deploy the docs, failed, unread, Overloaded';
 let columns = false;
 const showSidebar = () => (columns ? see('Jump to anything') : tap('Show the sidebar'));
+const openBell = async () => {
+  await showSidebar();
+  const { tree } = await ask({ do: 'tree' });
+  await tap(tree.find((one) => one.name.startsWith('Notifications')).name);
+};
 
 async function step(name, body) {
   const started = Date.now();
@@ -149,10 +154,11 @@ async function flow() {
     await tap('Show all');
     await tap('Clear all');
     await ask({ do: 'gone', text: OVERLOADED });
+    await gone('Clear all');
     await seeText('needs you, Should I fix');
-    await tap('Back');
   });
   await step('bell-seen', async () => {
+    await tap('Back');
     const { tree } = await ask({ do: 'tree' });
     if (!tree.some((one) => one.name === 'Hide the sidebar')) await tap('Show the sidebar');
     await see('Notifications');
@@ -246,9 +252,29 @@ async function flow() {
     await tap('Add a subtract function');
     await page('Write it again');
   });
+  await step('light-bell', async () => {
+    await openBell();
+    await see('Show all');
+    await seeText('needs you, Should I fix');
+  });
+  await step('light-bell-all', async () => {
+    await tap('Show all');
+    await seeText('Today');
+  });
+  await step('light-bell-empty', async () => {
+    await tapText('needs you, Should I fix');
+    await pageTap('Fix it in place');
+    await page('adds now');
+    await openBell();
+    await tap('Show all');
+    await tap('Clear all');
+    await seeText('No notifications.');
+    await gone('Clear all');
+  });
   await step('back-to-dark', async () => {
     simctl('ui', udid, 'appearance', 'dark');
     await looks('dark');
+    await tap('Back');
     await showSidebar();
     await tap('Settings');
     await see('Add device');

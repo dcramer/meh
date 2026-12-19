@@ -217,7 +217,7 @@ private struct NotificationRow: View {
         .buttonStyle(Press())
         .accessibilityLabel(line.aloud)
         .named(line.title)
-        .swipeActions(edge: .trailing) { actions }
+        .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
         .contextMenu { actions }
         .modifier(InList())
     }

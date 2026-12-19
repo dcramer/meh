@@ -92,6 +92,8 @@ struct Look: Sendable {
         focus: Color(hex: 0x1b5e80)
     )
 
+    var underWhite: Color { isDark ? raise3 : text }
+
     static func of(_ scheme: ColorScheme) -> Look {
         scheme == .dark ? dark : light
     }
