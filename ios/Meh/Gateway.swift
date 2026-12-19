@@ -225,6 +225,7 @@ final class Gateway {
     var goTo: String?
     var startOver: String?
     var usage: Usage?
+    private(set) var skillsHeard = 0
     let speech: Speech
 
     @ObservationIgnored var runPage: ((String) -> Void)?
@@ -410,6 +411,7 @@ final class Gateway {
             attached[key] = back + attached[key, default: []]
         case "trouble":
             trouble = said["text"] as? String
+        case "skills": skillsHeard += 1
         case "speech_model": speech.hear(model: said)
         case "speech": speech.hear(said)
         case "answered":

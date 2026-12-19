@@ -8,7 +8,7 @@ use axum::{
     routing::get,
 };
 use flate2::{Compression, write::GzEncoder};
-use meh_link::api::{KnownSkills, UpdateSkills, for_worker};
+use meh_link::api::{KnownSkills, SkillsThere, UpdateSkills, WantSkills, Whose};
 use meh_proto::skills::Picked;
 use std::{
     path::Path,
@@ -217,7 +217,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_asks_which_skills_an_agent_has_in_a_thread_or_a_project() {
+async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     let (_repository, at) = Repository::start().await;
     let remote = remote_in(Net::with_github(&at).await).await;
     remote.ready().await;
@@ -226,23 +226,56 @@ async fn an_app_asks_which_skills_an_agent_has_in_a_thread_or_a_project() {
     change(&remote.app, [skills("acme/skills", Some(only("ship")))]).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
 
-    let path = format!("/v1/workers/{}", remote.worker);
-    let ask = async |thread| {
-        let asks = WorkerCommand::from(for_worker::Skills {
-            profile: remote.profile,
-            project: remote.project,
-            thread,
-        });
-        let all: Vec<Skill> = remote.app.post(&path, &asks).await.unwrap();
-        assert!(all.iter().all(|its| its.about.len() < 1000), "{all:?}");
-        all.into_iter().map(|its| its.name).collect::<Vec<_>>()
+    let phone = access::phone(&remote.net, &remote.app).await;
+    let names = |there: SkillsThere| {
+        assert!(there.skills.iter().all(|its| its.about.len() < 1000));
+        let names = there.skills.into_iter().map(|its| its.name);
+        names.collect::<Vec<_>>()
+    };
+    let ask = async |by: &Client, of: &Whose, wait| {
+        let want = WantSkills {
+            of: of.clone(),
+            wait,
+        };
+        by.post::<SkillsThere>("/v1/skills", &want).await
+    };
+    let new = Whose::New {
+        project: remote.project,
+        profile: remote.profile,
+        on: Where::Computer { id: remote.worker },
+    };
+    let anywhere = Whose::New {
+        project: remote.project,
+        profile: remote.profile,
+        on: Where::Anywhere,
     };
     let checkout = remote.net.repository();
     let checkout = checkout.file_name().unwrap().to_str().unwrap();
-    assert_eq!(ask(None).await, [checkout, "ship"]);
-    let in_its_worktree = ask(Some(thread)).await;
-    assert_ne!(in_its_worktree[0], checkout);
-    assert_eq!(in_its_worktree[1..], ["ship"]);
+    for by in [&remote.app, &phone] {
+        let there = ask(by, &new, true).await.unwrap();
+        assert!(there.is_all && !there.is_looking);
+        assert_eq!(names(there), [checkout, "ship"]);
+        let there = ask(by, &anywhere, true).await.unwrap();
+        assert!(!there.is_all, "it may start on another device");
+        assert_eq!(names(there), [checkout, "ship"]);
+        let its = Whose::Thread { thread };
+        let in_its_worktree = names(ask(by, &its, true).await.unwrap());
+        assert_ne!(in_its_worktree[0], checkout);
+        assert_eq!(in_its_worktree[1..], ["ship"]);
+    }
+    let by_worker = ask(&remote.client, &new, false).await.unwrap_err();
+    assert!(by_worker.to_string().contains("only a client can"));
+    let thread = ThreadId::made_at(9);
+    let nowhere = ask(&phone, &Whose::Thread { thread }, false).await;
+    let nowhere = nowhere.unwrap_err().to_string();
+    assert!(nowhere.contains("no such thread"), "{nowhere}");
+
+    remote.link.abort();
+    let is_off = async || !remote.net.gateway.index().workers[&remote.worker].online;
+    meh_testing::until(is_off, |is_off| *is_off).await;
+    let there = ask(&phone, &new, true).await.unwrap();
+    assert!(!there.is_all && !there.is_looking);
+    assert_eq!(names(there), ["acme-skills:ship"], "what you picked");
     watching.abort();
 }
 

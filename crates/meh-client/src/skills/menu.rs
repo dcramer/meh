@@ -1,9 +1,6 @@
 use crate::find::score;
-use meh_link::api::Index;
-use meh_proto::{
-    id::ProjectId,
-    skills::{Skill, being_named, pack_name, short, shortest},
-};
+use meh_link::api::SkillsThere;
+use meh_proto::skills::{Skill, being_named, short, shortest};
 use std::{cmp::Reverse, ops::Range};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,20 +35,8 @@ impl Choice {
 }
 
 impl Menu {
-    pub fn read(text: &str, cursor: usize, all: &[Skill]) -> Option<Self> {
-        Self::written_by(text, cursor, all, |choice| &choice.shortest)
-    }
-
-    pub fn of_given(text: &str, cursor: usize, given: &[Skill]) -> Option<Self> {
-        Self::written_by(text, cursor, given, |choice| &choice.full)
-    }
-
-    fn written_by(
-        text: &str,
-        cursor: usize,
-        all: &[Skill],
-        name: impl Fn(&Choice) -> &str,
-    ) -> Option<Self> {
+    pub fn read(text: &str, cursor: usize, there: &SkillsThere) -> Option<Self> {
+        let all = &there.skills;
         let (place, typed) = being_named(text, cursor)?;
         let sign = text[place.start..].chars().next()?;
         let space = if text.len() == cursor { " " } else { "" };
@@ -66,7 +51,11 @@ impl Menu {
                 full: skill.name.clone(),
                 shortest: shortest(skill, all).to_owned(),
             };
-            choice.written = format!("{sign}{}{space}", name(&choice));
+            let name = match there.is_all {
+                true => &choice.shortest,
+                false => &choice.full,
+            };
+            choice.written = format!("{sign}{name}{space}");
             Some((score, choice))
         };
         let mut found: Vec<_> = all.iter().filter_map(read).collect();
@@ -101,30 +90,19 @@ fn from(name: &str) -> &str {
     name.rsplit_once(':').map_or("", |(from, _)| from)
 }
 
-pub fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
-    let repositories = index.state.skills_for(project);
-    let given = repositories.flat_map(|(repository, picked)| {
-        let known = index.skills.get(repository);
-        let its = known.into_iter().flat_map(|known| &known.skills);
-        its.filter(|skill| picked.has(&skill.name))
-            .map(|skill| Skill {
-                name: format!("{}:{}", pack_name(repository), skill.name),
-                about: skill.about.clone(),
-            })
-    });
-    given.collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::{KnownSkill, KnownSkills},
-        shared::{Op, Project},
-    };
-    use meh_proto::skills::Picked;
 
-    fn all() -> Vec<Skill> {
+    fn there(skills: impl Into<Vec<Skill>>) -> SkillsThere {
+        SkillsThere {
+            skills: skills.into(),
+            is_all: true,
+            is_looking: false,
+        }
+    }
+
+    fn all() -> SkillsThere {
         let names = [
             "look",
             "acme-skills:ship-it",
@@ -135,7 +113,7 @@ mod tests {
             name: name.to_owned(),
             about: String::new(),
         };
-        names.map(skill).into()
+        there(names.map(skill))
     }
 
     fn written(text: &str) -> Vec<String> {
@@ -192,7 +170,11 @@ mod tests {
             name: "acme-skills:ship".to_owned(),
             about: String::new(),
         }];
-        let menu = Menu::of_given("/ship", 5, &given).unwrap();
+        let given = SkillsThere {
+            is_all: false,
+            ..there(given)
+        };
+        let menu = Menu::read("/ship", 5, &given).unwrap();
         assert_eq!(menu.choices[0].written, "/acme-skills:ship ");
         assert!(menu.is_typed(&menu.choices[0]), "the agent knows which");
     }
@@ -204,35 +186,8 @@ mod tests {
             about: String::new(),
         };
         let all = ["apps/web:deploy", "apps/api:deploy"].map(skill);
-        let menu = Menu::read("$apps/w", 7, &all).unwrap();
+        let menu = Menu::read("$apps/w", 7, &there(all)).unwrap();
         let written: Vec<_> = menu.choices.iter().map(|its| &*its.written).collect();
         assert_eq!(written, ["$apps/web:deploy "]);
-    }
-
-    #[test]
-    fn meh_gives_what_you_picked_in_the_repositories_a_project_shares() {
-        let mut index = Index::default();
-        let project = ProjectId::made_at(1);
-        let picked = Picked::Only(["ship".to_owned()].into());
-        index.state.projects.insert(project, Project::default());
-        index.state.apply(Op::Skills {
-            repository: "acme/skills".to_owned(),
-            picked: Some(picked),
-        });
-        let skill = |name: &str| KnownSkill {
-            name: name.to_owned(),
-            about: String::new(),
-        };
-        let known = KnownSkills {
-            skills: vec![skill("ship"), skill("test")],
-            ..KnownSkills::default()
-        };
-        index.skills.insert("acme/skills".to_owned(), known);
-        let names: Vec<_> = given(&index, project)
-            .into_iter()
-            .map(|its| its.name)
-            .collect();
-        assert_eq!(names, ["acme-skills:ship"]);
-        assert_eq!(given(&index, ProjectId::made_at(2)), []);
     }
 }

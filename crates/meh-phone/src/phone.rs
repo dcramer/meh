@@ -24,12 +24,13 @@ use meh_client::{
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef},
     sidebar,
+    skills::Offers,
     tells::{Host, Platform, Theme},
     usage::{Asked as AskedUsage, Statistics},
     words::sentence,
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, usage::UsageKept},
+    api::{News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, usage::UsageKept},
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     notification::{ForNotifications, Notification},
@@ -179,7 +180,10 @@ enum Ask {
         text: String,
     },
     Skills {
-        project: ProjectId,
+        #[serde(default)]
+        thread: Option<ThreadId>,
+        #[serde(default)]
+        project: Option<ProjectId>,
         text: String,
         cursor: usize,
     },
@@ -197,6 +201,7 @@ enum Done {
     Forgot(Option<u64>),
     Used(AskedUsage, Result<UsageKept, String>),
     History(Result<Vec<Notification>, ClientError>),
+    Skills(WantSkills, Result<SkillsThere, String>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -238,6 +243,7 @@ impl Phone {
             starting: Starting::default(),
             usage: Statistics::default(),
             shows_usage: false,
+            offers: Offers::default(),
             standing: Standing::Unpaired,
             news: None,
             page,
@@ -354,6 +360,7 @@ struct Actor {
     starting: Starting,
     usage: Statistics,
     shows_usage: bool,
+    offers: Offers,
     standing: Standing,
     news: Option<Following<Told>>,
     page: Conversation<ToSwift>,
@@ -870,6 +877,19 @@ impl Actor {
                 self.usage.answered(asked, answer);
                 self.dirty = true;
             }
+            Done::Skills(asked, Ok(there)) => {
+                let rest = self.offers.hear(asked, there);
+                if let (Some(rest), Some(link)) = (rest, &self.board.link) {
+                    self.look_for_skills(link, rest);
+                }
+                self.tell(json!({"heard": "skills"}));
+            }
+            Done::Skills(asked, Err(error)) => {
+                self.offers.fail(&asked);
+                tracing::warn!(
+                    "exception.message" = %error, "the gateway didn't say which skills there are"
+                );
+            }
             Done::Forgot(id) => {
                 self.news = None;
                 self.board.forgets();
@@ -879,6 +899,7 @@ impl Actor {
                 self.copies.forget();
                 self.drafts = Drafts::default();
                 self.outside.clear();
+                self.offers = Offers::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
@@ -890,6 +911,14 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
         }
+    }
+
+    fn look_for_skills(&self, link: &Link, want: WantSkills) {
+        let (asked, done) = (link.skills_there(want.clone()), self.done.clone());
+        self.runtime.spawn(async move {
+            let there = asked.await.map_err(|error| words(&error));
+            let _ = done.send(Done::Skills(want, there));
+        });
     }
 
     fn asking<T: serde::Serialize + Send + 'static>(
@@ -1094,12 +1123,22 @@ impl Actor {
                 self.reply(id, Ok(Value::Array(found)));
             }
             Ask::Skills {
+                thread,
                 project,
                 text,
                 cursor,
             } => {
-                let menu = skills::read(&self.board.index, project, &text, cursor);
+                let new = |project| {
+                    let start = self.starting.in_project(&self.board.index, project);
+                    start.whose_skills(project)
+                };
+                let thread = thread.map(|thread| Whose::Thread { thread });
+                let of = thread.or_else(|| project.and_then(new));
+                let (menu, want) = skills::read(&mut self.offers, of, &text, cursor);
                 self.reply(id, Ok(menu));
+                if let Some(want) = want {
+                    self.look_for_skills(&link, want);
+                }
             }
             Ask::Usage { on } => {
                 (self.shows_usage, self.dirty) = (on, true);
@@ -1583,6 +1622,7 @@ mod tests {
             starting: Starting::default(),
             usage: Statistics::default(),
             shows_usage: false,
+            offers: Offers::default(),
             standing: Standing::Online,
             news: None,
             page,
@@ -1881,23 +1921,37 @@ mod tests {
     }
 
     #[test]
-    fn skills_you_picked_are_offered_without_asking_anyone() {
+    fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         let mut bench = bench();
         let project = bench.can_start();
-        bench.actor.board.index.beneath(|index| {
-            let picked = Some(meh_proto::skills::Picked::All);
-            let repository = "acme/skills".to_owned();
-            index.state.apply(Op::Skills { repository, picked });
-            let known = json!({"skills": [{"name": "ship", "about": "Ships it."}]});
-            let known = serde_json::from_value(known).expect("skills");
-            index.skills.insert("acme/skills".into(), known);
-        });
-        bench.ask(json!({"ask": "skills", "project": project, "text": "$sh", "cursor": 3}));
-        let heard = bench.heard();
-        let menu = &heard.last().expect("a reply")["ok"];
-        assert_eq!(menu["choices"][0]["written"], "$acme-skills:ship ");
-        bench.ask(json!({"ask": "skills", "project": project, "text": "ship", "cursor": 4}));
-        assert_eq!(bench.heard()[0]["ok"], Value::Null);
+        let thread = bench.thread(None);
+        let starting = &bench.actor.starting;
+        let new = starting.in_project(&bench.actor.board.index, project);
+        let new = new.whose_skills(project).expect("a place and an account");
+        for (of, whose) in [
+            (json!({"project": project}), new),
+            (json!({"thread": thread}), Whose::Thread { thread }),
+        ] {
+            let mut ask = of.clone();
+            ask["ask"] = json!("skills");
+            (ask["text"], ask["cursor"]) = (json!("$sh"), json!(3));
+            bench.ask(ask.clone());
+            let menu = &bench.heard()[0]["ok"];
+            assert_eq!(menu["choices"], json!([]), "nobody has said yet");
+            let asked = WantSkills {
+                of: whose,
+                wait: false,
+            };
+            let there = json!({"skills": [{"name": "acme-skills:ship"}], "is_all": true});
+            let there = serde_json::from_value(there).expect("skills");
+            bench.actor.finished(Done::Skills(asked, Ok(there)));
+            assert!(bench.heard().contains(&json!({"heard": "skills"})), "{of}");
+            bench.ask(ask.clone());
+            assert_eq!(bench.heard()[0]["ok"]["choices"][0]["written"], "$ship ");
+            (ask["text"], ask["cursor"]) = (json!("ship"), json!(4));
+            bench.ask(ask);
+            assert_eq!(bench.heard()[0]["ok"], Value::Null);
+        }
     }
 
     #[test]

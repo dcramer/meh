@@ -8,7 +8,7 @@ in [the docs](../web/site/src/content/docs/docs/index.mdx). This is about where 
 
 | | Decides | Such as |
 | --- | --- | --- |
-| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, what's known of each device, statistics, notifications, which device rings |
+| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, what's known of each device, which skills a message can name, statistics, notifications, which device rings |
 | **Worker** | Everything about its own threads | What a message does, when a turn starts and ends, folders, when a thread is archived |
 | **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, showing the notifications it was sent, its microphone, its window |
 

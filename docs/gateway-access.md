@@ -27,9 +27,9 @@ it. A new way to lock a device out needs its row here, with the way back.
 
 A phone is easier to lose than a computer, so it manages nothing. It can start a new project just as the desktop app
 does, with a path and files to commit too, and look at what's at that path first. An agent it writes to could do as much
-already. It can't add a repository that's already there, or ask a worker anything else. It can't say whether a device is
-yours either, and doesn't count as another client when your only app is in doubt. Someone with only a phone does the rest
-at the gateway, with `meh setup code` and `meh device`.
+already. It can't add a repository that's already there, or ask a worker anything else. Which skills there are, it asks the
+gateway, which asks the agent. It can't say whether a device is yours either, and doesn't count as another client when
+your only app is in doubt. Someone with only a phone does the rest at the gateway, with `meh setup code` and `meh device`.
 
 The table is `gateway/access.rs`, and it's checked before anything runs: requests in `http.rs`, changes to the shared
 settings by who signed them, and what's sent to a thread or a worker. It lists what phones and workers may do, so a new

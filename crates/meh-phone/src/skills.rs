@@ -1,13 +1,28 @@
-use meh_client::skills::{Menu, given};
-use meh_link::api::Index;
-use meh_proto::{id::ProjectId, skills::being_named};
+use meh_client::skills::{Menu, Offers};
+use meh_link::api::{WantSkills, Whose};
+use meh_proto::skills::being_named;
 use serde_json::{Value, json};
+use std::ops::Range;
 
-pub fn read(index: &Index, project: ProjectId, text: &str, cursor: usize) -> Value {
-    let Some((place, _)) = being_named(text, cursor) else {
-        return Value::Null;
-    };
-    let menu = Menu::of_given(text, cursor, &given(index, project));
+pub fn read(
+    offers: &mut Offers,
+    of: Option<Whose>,
+    text: &str,
+    cursor: usize,
+) -> (Value, Option<WantSkills>) {
+    let named = being_named(text, cursor).zip(of);
+    let naming = named
+        .as_ref()
+        .map(|((place, _), of)| (of.clone(), place.start));
+    let want = offers.follow(naming);
+    let menu = named.map(|((place, _), of)| {
+        let menu = offers.menu(&of, text, cursor);
+        shown(place, menu.as_ref())
+    });
+    (menu.unwrap_or_default(), want)
+}
+
+fn shown(place: Range<usize>, menu: Option<&Menu>) -> Value {
     let choices = menu.iter().flat_map(|menu| {
         menu.choices.iter().map(|choice| {
             json!({
@@ -24,37 +39,39 @@ pub fn read(index: &Index, project: ProjectId, text: &str, cursor: usize) -> Val
         "start": place.start,
         "end": place.end,
         "choices": choices,
-        "likely": menu.as_ref().and_then(Menu::likely),
+        "likely": menu.and_then(Menu::likely),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::{KnownSkill, KnownSkills},
-        shared::{Op, Project},
-    };
-    use meh_proto::skills::Picked;
+    use meh_link::api::SkillsThere;
+    use meh_proto::{id::ThreadId, skills::Skill};
 
-    fn index() -> (Index, ProjectId) {
-        let (mut index, project) = (Index::default(), ProjectId::made_at(1));
-        index.state.projects.insert(project, Project::default());
-        let on = ["ship", "ship-it"].map(str::to_owned);
-        index.state.apply(Op::Skills {
-            repository: "acme/skills".into(),
-            picked: Some(Picked::Only(on.into())),
-        });
-        let skill = |name: &str| KnownSkill {
-            name: name.into(),
+    fn whose() -> Whose {
+        let thread = ThreadId::made_at(1);
+        Whose::Thread { thread }
+    }
+
+    fn offers(of: &Whose) -> Offers {
+        let mut offers = Offers::default();
+        let asked = offers.follow(Some((of.clone(), 0))).expect("a question");
+        let skill = |name: &str| Skill {
+            name: format!("acme-skills:{name}"),
             about: format!("What {name} is for."),
         };
-        let known = KnownSkills {
-            skills: ["ship", "ship-it", "shelved"].map(skill).into(),
-            ..KnownSkills::default()
+        let there = SkillsThere {
+            skills: ["ship", "ship-it"].map(skill).into(),
+            ..SkillsThere::default()
         };
-        index.skills.insert("acme/skills".into(), known);
-        (index, project)
+        offers.hear(asked, there);
+        offers
+    }
+
+    fn read_at(text: &str, cursor: usize) -> Value {
+        let of = whose();
+        read(&mut offers(&of), Some(of), text, cursor).0
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -64,9 +81,8 @@ mod tests {
     }
 
     #[test]
-    fn a_name_you_type_offers_what_you_picked_in_meh_and_where_it_goes() {
-        let (index, project) = index();
-        let menu = read(&index, project, "Then $ship-", 11);
+    fn a_name_you_type_offers_skills_and_says_where_theyre_written() {
+        let menu = read_at("Then $ship-", 11);
         let choice = json!({
             "name": "ship-it", "about": "What ship-it is for.", "from": "acme-skills",
             "written": "$acme-skills:ship-it ", "is_typed": false,
@@ -75,43 +91,42 @@ mod tests {
             menu,
             json!({"start": 5, "end": 11, "choices": [choice], "likely": 0})
         );
-        let menu = read(&index, project, "/sh", 3);
-        assert_eq!(names(&menu), ["ship", "ship-it"], "one is switched off");
-        let menu = read(&index, project, "/ship", 5);
+        let menu = read_at("/sh", 3);
+        assert_eq!(names(&menu), ["ship", "ship-it"]);
+        let menu = read_at("/ship", 5);
         let typed = [0, 1].map(|at| menu["choices"][at]["is_typed"].clone());
         assert_eq!(typed, [json!(true), json!(false)]);
     }
 
     #[test]
     fn places_count_bytes_so_they_hold_after_any_letter() {
-        let (index, project) = index();
         let text = "Ça va 🙂 /ship-";
-        let menu = read(&index, project, text, text.len());
+        let menu = read_at(text, text.len());
         assert_eq!((&menu["start"], &menu["end"]), (&json!(12), &json!(18)));
-        assert_eq!(read(&index, project, text, 1), Value::Null, "inside Ç");
-        assert_eq!(read(&index, project, text, 99), Value::Null);
+        assert_eq!(read_at(text, 1), Value::Null, "inside Ç");
+        assert_eq!(read_at(text, 99), Value::Null);
     }
 
     #[test]
     fn enter_picks_only_what_starts_with_what_you_typed() {
-        let (index, project) = index();
-        let likely = |text: &str| read(&index, project, text, text.len())["likely"].clone();
+        let likely = |text: &str| read_at(text, text.len())["likely"].clone();
         for text in ["$", "/shi", "/Ship-", "use $acme-sk"] {
             assert_eq!(likely(text), json!(0), "{text}");
         }
-        let menu = read(&index, project, "Add a route for /it", 19);
+        let menu = read_at("Add a route for /it", 19);
         assert_eq!(names(&menu), ["ship-it"]);
         assert_eq!(menu["likely"], Value::Null);
     }
 
     #[test]
     fn a_name_nothing_matches_is_still_being_typed() {
-        let (index, project) = index();
-        let menu = read(&index, project, "/nope", 5);
+        let menu = read_at("/nope", 5);
         let nothing = json!({"start": 0, "end": 5, "choices": [], "likely": null});
         assert_eq!(menu, nothing);
-        assert_eq!(read(&index, project, "/ship it", 8), Value::Null);
-        let elsewhere = read(&index, ProjectId::made_at(2), "/", 1);
+        assert_eq!(read_at("/ship it", 8), Value::Null);
+        let (one, another) = (whose(), whose());
+        let (elsewhere, want) = read(&mut offers(&one), Some(another.clone()), "/", 1);
         assert_eq!(names(&elsewhere), [""; 0]);
+        assert_eq!(want.expect("a question").of, another);
     }
 }

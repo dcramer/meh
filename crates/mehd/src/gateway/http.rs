@@ -23,8 +23,8 @@ use meh_link::{
         ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, GitHubRepository,
         Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API, OfferBuilds, Offered,
         PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
-        StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices,
-        UpdateSkills, WantCode, WhichAgent, WorkerCommand,
+        SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
+        UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand,
         usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
@@ -259,6 +259,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
+        .route("/v1/skills", post(skills_there))
         .route("/v1/skills/update", post(update_skills))
         .route("/v1/icons", post(look_for_icons))
         .route("/v1/icons/{sum}", get(icon))
@@ -761,6 +762,13 @@ async fn carry(
         body,
     };
     gateway.carry(device, errand).await
+}
+
+async fn skills_there(
+    State(gateway): State<Gateway>,
+    Json(want): Json<WantSkills>,
+) -> Result<Json<SkillsThere>> {
+    gateway.skills_there(want).await.map(Json)
 }
 
 async fn update_skills(

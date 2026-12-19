@@ -101,11 +101,11 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
   conversation's do. `Column.swift` and the page's `column.css` are both written from `meh-client/src/column.rs`,
   by `./dev types`.
-- **`$` or `/` lists skills above the composer,** in the desktop's popup, with rows of 44 points. `Menu` and `given` in
-  [`skills/menu.rs`](../crates/meh-client/src/skills/menu.rs) find, order and write them. `skills.rs` in `meh-phone` hands
-  that to `Skills.swift`, which draws it. A phone may not ask a worker, so it lists only what you picked in meh. The list
-  goes no higher than the top bar, and the rest scrolls. With a keyboard attached, the arrows, Enter and Tab work as on
-  the desktop, except that Enter never sends: it starts a new line. Esc should close it, but no test can press it.
+- **`$` or `/` lists skills above the composer,** in the desktop's popup, with rows of 44 points. The gateway says which
+  there are. `Offers` and `Menu` in [`meh-client/src/skills`](../crates/meh-client/src/skills) ask it, and find, order and
+  write them. `skills.rs` in `meh-phone` hands that to `Skills.swift`, which draws it. The list goes no higher than the top
+  bar, and the rest scrolls. With a keyboard attached, the arrows, Enter and Tab work as on the desktop, except that Enter
+  never sends: it starts a new line. Esc should close it, but no test can press it.
 - **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page can't see a touch
   inside a frame, so the app listens for the drag beside WebKit's own gestures. The keyboard can't follow the
   finger, as it does in Messages.
@@ -189,7 +189,6 @@ Only these differ, on purpose:
 | **An agent is working** | A grey outline flashes | Light runs through the thread's title and the last line. A small empty circle looks like something to tick |
 | **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
 | **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
-| **Skills after `$` or `/`** | What the agent has in that project | What you picked in meh |
 | **Keys and where you were in a thread** | Yes | No. A thread opens at its end |
 | **Traces** | Yes | [None](telemetry.md#the-iphone-app) |
 

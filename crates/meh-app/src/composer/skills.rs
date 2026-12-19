@@ -3,74 +3,43 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::{
-    compose,
-    skills::{Choice, Menu, given},
-};
-use meh_link::api::for_worker;
-use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    skills::{Skill, being_named},
-};
-use std::{
-    collections::BTreeMap,
-    ops::Range,
-    time::{Duration, Instant},
-};
-
-const AGAIN_AFTER: Duration = Duration::from_secs(60);
-const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
+use meh_client::skills::{Choice, Menu, Offers};
+use meh_link::api::{SkillsThere, WantSkills, Whose};
+use meh_proto::skills::being_named;
+use std::ops::Range;
 
 #[derive(Default)]
 pub struct Skills {
-    known: BTreeMap<Of, Known>,
+    offers: Offers,
     left: Option<Left>,
 }
 
-type Of = (DeviceId, ProfileId, ProjectId, Option<ThreadId>);
-type Left = (Of, usize);
-
-struct Known {
-    asked: Instant,
-    given: Vec<Skill>,
-    skills: Option<Vec<Skill>>,
-}
+type Left = (Whose, usize);
 
 impl Shell {
     pub fn is_offering_skills(&self) -> bool {
         matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Skills))
     }
 
-    fn whose_skills(&self, cx: &App) -> Option<Of> {
-        let project = match self.at {
-            At::Thread(thread) => self.hub.read(cx).index.threads.get(&thread)?.project,
-            At::New(project) => project?,
-            _ => return None,
-        };
-        Some((
-            self.worker(cx)?,
-            self.profile(cx)?,
-            project,
-            self.at.thread(),
-        ))
+    fn whose_skills(&self) -> Option<Whose> {
+        match self.at {
+            At::Thread(thread) => Some(Whose::Thread { thread }),
+            At::New(project) => self.composer.start.whose_skills(project?),
+            _ => None,
+        }
     }
 
     fn being_typed(&self, cx: &App) -> Option<Left> {
         let field = self.composer.field.read(cx);
         let text = field.value();
         let (place, _) = being_named(&text, field.cursor())?;
-        Some((self.whose_skills(cx)?, place.start))
+        Some((self.whose_skills()?, place.start))
     }
 
     fn skill_menu(&self, cx: &App) -> Option<Menu> {
-        let of = self.whose_skills(cx)?;
         let field = self.composer.field.read(cx);
-        let (text, cursor) = (field.value(), field.cursor());
-        let known = self.composer.skills.known.get(&of);
-        match known.and_then(|known| known.skills.as_ref()) {
-            Some(skills) => Menu::read(&text, cursor, skills),
-            None => Menu::of_given(&text, cursor, &given(&self.hub.read(cx).index, of.2)),
-        }
+        let offers = &self.composer.skills.offers;
+        offers.menu(&self.whose_skills()?, &field.value(), field.cursor())
     }
 
     pub fn skill_lines(&self, cx: &App) -> Vec<Line> {
@@ -135,7 +104,7 @@ impl Shell {
         if self.composer.skills.left.is_some() {
             let typed = self.being_typed(cx);
             let left = &mut self.composer.skills.left;
-            left.take_if(|left| Some(*left) != typed);
+            left.take_if(|left| Some(&*left) != typed.as_ref());
         }
         if self.is_offering_skills() && self.skill_menu(cx).is_none() {
             self.over = None;
@@ -144,8 +113,9 @@ impl Shell {
     }
 
     pub fn offer_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.being_typed(cx).is_some() {
-            self.ask_for_skills(window, cx);
+        let naming = self.being_typed(cx);
+        if let Some(want) = self.composer.skills.offers.follow(naming) {
+            self.ask_for_skills(want, window, cx);
         }
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);
@@ -175,50 +145,34 @@ impl Shell {
         }
     }
 
-    fn ask_for_skills(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (Some(link), Some(of)) = (self.link(cx), self.whose_skills(cx)) else {
+    fn ask_for_skills(&mut self, want: WantSkills, window: &Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else {
             return;
         };
-        let (worker, profile, project, thread) = of;
-        let hub = self.hub.read(cx);
-        let info = hub.index.workers.get(&worker);
-        let is_ready = hub.cut_off().is_none()
-            && info.is_some_and(|info| info.online)
-            && compose::is_signed_in(&hub.index, worker, profile);
-        let given = given(&hub.index, project);
-        let is_fresh = |known: &Known| known.asked.elapsed() < AGAIN_AFTER && known.given == given;
-        if !is_ready || self.composer.skills.known.get(&of).is_some_and(is_fresh) {
-            return;
-        }
-        let all = &mut self.composer.skills.known;
-        all.retain(|_, known| known.asked.elapsed() < FORGOTTEN_AFTER);
-        let skills = all.remove(&of);
-        let known = Known {
-            asked: Instant::now(),
-            given,
-            skills: skills.and_then(|known| known.skills),
-        };
-        self.composer.skills.known.insert(of, known);
-        let asks = for_worker::Skills {
-            profile,
-            project,
-            thread,
-        };
-        let asked = link.ask_worker(worker, asks);
+        let asked = link.skills_there(want.clone());
         self.ask_either(
             asked,
             window,
             cx,
-            move |shell, skills, window, cx| match skills {
-                Ok(skills) => shell.know_skills(of, skills, window, cx),
-                Err(error) => tracing::warn!(
-                    "exception.message" = %error, "an agent didn't say which skills it has"
-                ),
+            move |shell, there, window, cx| match there {
+                Ok(there) => shell.know_skills(want, there, window, cx),
+            Err(error) => {
+                shell.composer.skills.offers.fail(&want);
+                tracing::warn!(
+                    "exception.message" = %error, "the gateway didn't say which skills there are"
+                );
+            }
             },
         );
     }
 
-    fn know_skills(&mut self, of: Of, skills: Vec<Skill>, window: &Window, cx: &mut Context<Self>) {
+    fn know_skills(
+        &mut self,
+        asked: WantSkills,
+        there: SkillsThere,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let likely = self.likely_skill(cx);
         let picked = match &self.over {
             Some(Over::List(list)) if self.is_offering_skills() && list.chosen != likely => {
@@ -226,8 +180,8 @@ impl Shell {
             }
             _ => None,
         };
-        if let Some(known) = self.composer.skills.known.get_mut(&of) {
-            known.skills = Some(skills);
+        if let Some(rest) = self.composer.skills.offers.hear(asked, there) {
+            self.ask_for_skills(rest, window, cx);
         }
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);

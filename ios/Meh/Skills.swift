@@ -55,8 +55,9 @@ final class SkillPicker {
         let draft: String
         let text: String
         let cursor: Int
-        let project: String
+        let project: String?
         let isOnline: Bool
+        let heard: Int
     }
 
     var keys: [SkillKey] {
@@ -70,14 +71,19 @@ final class SkillPicker {
             (menu, left) = (nil, nil)
             return
         }
-        let asked: [String: Any] = [
-            "ask": "skills", "project": typing.project, "text": typing.text, "cursor": typing.cursor,
-        ]
+        var asked: [String: Any] = ["ask": "skills", "text": typing.text, "cursor": typing.cursor]
+        if typing.draft == Gateway.newThread {
+            asked["project"] = typing.project
+        } else {
+            asked["thread"] = typing.draft
+        }
         let answer = try? await gateway.ask(asked)
         guard !Task.isCancelled else { return }
         let read = answer.flatMap { Gateway.read(SkillMenu.self, from: $0) }
         if left != read.map({ Name(draft: typing.draft, start: $0.start) }) { left = nil }
-        (self.typing, chosen) = (typing, read?.likely)
+        let kept = self.typing?.text == typing.text ? chosenByKey : nil
+        let place = kept.flatMap { kept in read?.choices.firstIndex { $0.name == kept.name && $0.from == kept.from } }
+        (self.typing, chosen) = (typing, place ?? read?.likely)
         menu = left == nil && read?.choices.isEmpty == false ? read : nil
     }
 
@@ -108,6 +114,11 @@ final class SkillPicker {
         case .leave: leave()
         case .enter, .tab: if let chosen { pick(menu.choices[chosen]) }
         }
+    }
+
+    private var chosenByKey: SkillChoice? {
+        guard let menu, let chosen, chosen != menu.likely else { return nil }
+        return menu.choices[chosen]
     }
 
     private func leave() {
@@ -205,8 +216,11 @@ private struct OffersSkills: ViewModifier {
 
     private var typing: SkillPicker.Typing? {
         let text = gateway.drafts[draft, default: ""]
-        guard picker.isTyping, let project, let cursor = picker.cursor, cursor <= text.utf8.count else { return nil }
-        return .init(draft: draft, text: text, cursor: cursor, project: project, isOnline: gateway.standing == .online)
+        guard picker.isTyping, let cursor = picker.cursor, cursor <= text.utf8.count else { return nil }
+        return .init(
+            draft: draft, text: text, cursor: cursor, project: project,
+            isOnline: gateway.standing == .online, heard: gateway.skillsHeard
+        )
     }
 
     func body(content: Content) -> some View {
@@ -228,7 +242,7 @@ private struct OffersSkills: ViewModifier {
 }
 
 extension View {
-    func offersSkills(_ picker: SkillPicker, in draft: String, of project: String?) -> some View {
+    func offersSkills(_ picker: SkillPicker, in draft: String, of project: String? = nil) -> some View {
         modifier(OffersSkills(picker: picker, draft: draft, project: project))
     }
 

@@ -36,7 +36,7 @@ struct ThreadScreen: View {
                 }
                 .frame(maxWidth: Column.reading + column.margin * 2)
             }
-            .offersSkills(skills, in: thread, of: info?.project)
+            .offersSkills(skills, in: thread)
         }
         .background(look.ink)
         .onAppear { host.setGround(look) }

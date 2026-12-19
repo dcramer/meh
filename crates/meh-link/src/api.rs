@@ -34,6 +34,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
+    skills::Skill,
     thread::{HeldBy, Summary, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
@@ -222,6 +223,35 @@ pub struct KnownSkill {
 pub struct UpdateSkills {
     pub repository: String,
     pub to: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "whose", rename_all = "snake_case")]
+pub enum Whose {
+    Thread {
+        thread: ThreadId,
+    },
+    New {
+        project: ProjectId,
+        profile: ProfileId,
+        on: Where,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantSkills {
+    #[serde(flatten)]
+    pub of: Whose,
+    #[serde(default)]
+    pub wait: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillsThere {
+    pub skills: Vec<Skill>,
+    pub is_all: bool,
+    pub is_looking: bool,
 }
 
 pub type Handouts = BTreeMap<DeviceId, Handout>;

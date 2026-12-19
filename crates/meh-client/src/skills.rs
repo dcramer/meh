@@ -1,6 +1,8 @@
 mod menu;
+mod offers;
 
-pub use menu::{Choice, Menu, given};
+pub use menu::{Choice, Menu};
+pub use offers::Offers;
 
 use crate::words::count;
 use meh_link::{

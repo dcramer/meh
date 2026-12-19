@@ -176,6 +176,7 @@ struct Inner {
     newest_agents: agents::Newest,
     packs: skills::Repositories,
     fetching_skills: tokio::sync::Mutex<()>,
+    listed_skills: skills::Lists,
     skills_wanted: Notify,
     agents_wanted: Notify,
     icons: icons::Icons,
@@ -429,6 +430,7 @@ impl Gateway {
             packs,
             newest_agents: agents::Makers::at(agents),
             fetching_skills: Default::default(),
+            listed_skills: skills::Lists::default(),
             skills_wanted: Notify::new(),
             agents_wanted: Notify::new(),
             icons: icons::Icons::new(icons, held_icons, gateway),
@@ -451,6 +453,7 @@ impl Gateway {
             || self.0.github.is_broken()
             || self.0.repositories.is_broken()
             || self.0.skills.is_broken()
+            || self.0.listed_skills.is_broken()
             || self.0.newest_agents.is_broken()
             || self.0.icons.is_broken()
     }

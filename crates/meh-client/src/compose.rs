@@ -1,6 +1,6 @@
 use crate::words::Room;
 use meh_link::{
-    api::{Index, WorkerInfo},
+    api::{Index, Whose, WorkerInfo},
     place::{self, Presence, presence},
     recent,
     shared::{State, Where},
@@ -131,6 +131,14 @@ impl Start {
                 .workers
                 .values()
                 .any(|info| info.online && has_it(info))
+    }
+
+    pub fn whose_skills(&self, project: ProjectId) -> Option<Whose> {
+        Some(Whose::New {
+            project,
+            profile: self.profile?,
+            on: self.on.clone()?,
+        })
     }
 
     pub fn worker(&self, index: &Index, project: ProjectId) -> Option<DeviceId> {

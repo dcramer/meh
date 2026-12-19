@@ -37,6 +37,7 @@ impl Access {
                     | ("POST", "/v1/here")
                     | ("POST", "/v1/changes")
                     | ("POST", "/v1/projects")
+                    | ("POST", "/v1/skills")
                     | ("POST", "/v1/workers/{worker}")
                     | ("POST", "/v1/threads")
                     | ("POST", "/v1/threads/{thread}")

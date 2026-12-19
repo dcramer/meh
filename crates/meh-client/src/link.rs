@@ -6,9 +6,9 @@ use meh_link::{
         ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount,
         GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode, NewestAgent, News,
         OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight, SignInStarted,
-        StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
-        ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode, WhichAgent,
-        WorkerCommand, for_thread, for_worker, order, usage,
+        SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
+        WantSkills, WhichAgent, WorkerCommand, for_thread, for_worker, order, usage,
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -856,6 +856,10 @@ impl Link {
 
     pub fn finish_github(&self, back: String) -> Asked<()> {
         self.post("/v1/github/finish".into(), FinishSignIn { back })
+    }
+
+    pub fn skills_there(&self, want: WantSkills) -> Asked<SkillsThere> {
+        self.post_or_name_it("/v1/skills", want)
     }
 
     pub fn update_skills(&self, repository: String, to: String) -> Asked<()> {
