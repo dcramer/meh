@@ -10,6 +10,7 @@ export default defineConfig({
   site: "https://meh.tools",
   redirects: {
     "/docs/plugins": "/docs/extensions/",
+    "/docs/phone": "/docs/mobile/",
     "/docs/drawing": "/docs/conversation/",
     "/docs/look": "/docs/threads/#the-marks",
     "/docs/shared-settings": "/docs/gateway/#shared-settings",
@@ -32,7 +33,7 @@ export default defineConfig({
         { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp", "skills"].map(page) },
         { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "moving", "security"].map(page) },
         { label: "The programs", items: ["desktop", "extensions", "mehd", "updates", "speech"].map(page) },
-        { label: "Not built yet", items: ["phone", "sandbox", "localhost"].map(page) },
+        { label: "Not built yet", items: ["mobile", "sandbox", "localhost"].map(page) },
         { label: "Reference", items: ["command", "api", "extension-spec", "logs", "trouble"].map(page) },
         { label: "The fine print", items: ["privacy", "terms", "support"] },
       ],

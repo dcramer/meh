@@ -1,0 +1,58 @@
+---
+title: Mobile app
+description: A thin client. It reads, answers and starts threads, and manages nothing.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+<Status is="partial">It can't ring a locked phone, and it isn't in the App Store.</Status>
+
+<Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
+
+A question often takes you ten seconds, and keeps an agent waiting for an hour. The mobile app is for those ten seconds. It
+runs on iPhone and iPad. There's none for Android.
+
+## A thin client
+
+It's a [client](/docs/#the-words) like the [desktop app](/docs/desktop/): it shows what the gateway says, and sends what
+you want. It runs no threads and never talks to a worker. Away from home it reaches the gateway
+[through Tailscale](/docs/gateway/#away-from-home).
+
+The desktop app manages everything. The mobile app reads, answers and starts threads. It has no
+[panel](/docs/desktop/#the-panel), and leaves devices, keys, connectors and shared settings to a computer.
+
+The gateway enforces that, by the kind of device it let in, whatever the app says. A phone gets lost more easily than a
+computer, so it can't let a device in, lock you out or delete a thread. It can still tell an agent what to do, so
+[remove it](/docs/pairing/#removing-a-device) as soon as you miss it.
+
+It keeps its key, where your gateway is and what you haven't sent yet. It keeps no conversations: those stay on the
+[workers](/docs/worker/).
+
+## Shared with the desktop
+
+The screens are SwiftUI. What's beneath them is the [same Rust](https://github.com/dcramer/meh/tree/main/crates/meh-client)
+as the desktop app's, and a thread is drawn by the [same page](https://github.com/dcramer/meh/tree/main/web/conversation) in
+both. So the two differ only on purpose, and [each difference is written down](https://github.com/dcramer/meh/blob/main/docs/ios.md).
+
+[Speech to text](/docs/speech/#on-a-phone) runs on the phone itself.
+
+## Waking it up
+
+The gateway notifies the app while it's open, and you can answer a question from the notification. Locked, or with the app
+closed, the phone stays silent until you open it.
+
+Only Apple can wake an iPhone, and Apple only listens to the app's maker. So your gateway would have to send its
+notifications through a relay of ours:
+
+<Steps
+  steps={[
+    ["Your gateway", "Encrypts it for your phone"],
+    ["Our relay", "Can't read it, and passes it on"],
+    ["Apple", "Can't read it, and passes it on"],
+    ["Your iPhone", "“Commit the query data?”"],
+  ]}
+/>
+
+It would be the only server of ours that anything of yours passes through, so whether to run it isn't decided.
