@@ -140,7 +140,7 @@ impl Gateway {
         core.secrets.keep(next.state(), &core.new_secrets)?;
         core.save(Keep::ForSure, |step| {
             put_changes(step.tx(), &newer, &gone)?;
-            removal::forget(step, &gone.devices, &gone.profiles)
+            removal::forget(step, &gone.devices, &gone.profiles, next.state())
         })?;
         let were_suspended = suspended(core.shared.state());
         let had_agents = core.agents_of(&gone.profiles);

@@ -334,6 +334,19 @@ fn an_index_from_an_older_gateway_has_no_models() {
 }
 
 #[test]
+fn a_connectors_tools_are_sent_as_other_releases_read_them() {
+    same::<News>(&json!({"news": "connector_tools", "connector": T, "sum": "a"}));
+    same::<News>(&json!({"news": "connector_tools", "connector": T, "sum": null}));
+    let takes = json!({"name": "at", "kind": "yes_or_no", "about": "When", "is_optional": true, "choices": ["now"]});
+    let tool = json!({"name": "find", "about": "Finds", "takes": [takes], "claims": "only_adds", "is_shortened": true});
+    let mut its = json!({"sum": "a", "tools": [tool]});
+    same::<ConnectorTools>(&its);
+    its["tools"][0]["claims"] = json!("destructive");
+    its["left_out"] = json!(7);
+    same::<ConnectorTools>(&its);
+}
+
+#[test]
 fn a_connectors_tools_are_read_from_a_newer_meh() {
     let sent = json!({"sum": "a", "later": 1, "tools": [{
         "name": "find",

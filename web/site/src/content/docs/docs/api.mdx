@@ -178,7 +178,7 @@ nothing for 40. After it:
 | `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
 | `skills_checked` | `checked_ms`: for each repository that was checked again, when |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
-| `connector_tools` | `connector_tools`: for each connector, the `sum` of [what its tools do](#a-connectors-tools). It replaces the ones you had |
+| `connector_tools` | `connector`, and the `sum` of [what its tools do](#a-connectors-tools). Without a `sum`, the gateway no longer knows |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
 | `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
@@ -559,15 +559,18 @@ clones.
 ## A connector's tools
 
 `GET /v1/connectors/{connector}/tools` is what the tools of a connector do: `{"sum", "tools": [{"name", "about", "takes",
-"claims", "is_shortened"}]}`. Ask again when its `sum` in `connector_tools` changes. For clients only.
+"claims", "is_shortened"}], "left_out"}`. Ask again when its `sum` in `connector_tools` changes. For clients only.
 
-- `claims` is what the server says: `only_reads`, `can_change`, `can_delete` or `nothing`. Nobody checked it.
+- `claims` is what the server says: `only_reads`, `only_adds`, `destructive` or `nothing`. Nobody checked it. As in MCP, a tool that
+  isn't said to only read is `destructive` unless the server says it isn't.
 - `takes` has the `name`, `kind`, `about`, `is_optional` and `choices` of each thing the tool takes. `kind` is `text`, `number`,
   `yes_or_no`, `list`, `object` or `unsaid`.
 - `is_shortened` means that some of it was left out, as there was too much.
+- `left_out` is how many more tools there are than are listed. It's only there if there are any.
 
 All of it is the server's own text, so show it as plain text. In `worker` news, `described` is the `sum` of what that device was
-told last, under `connectors`. The gateway may not have that one yet.
+told last, under `connectors`. The gateway may not have that one yet, or have it from another device: the one that looked last, out of
+those that get the connector.
 
 ## Icons
 

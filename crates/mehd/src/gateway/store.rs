@@ -6,7 +6,7 @@ use super::{
         Keep, Tx,
         db::{begin, json, parse},
     },
-    components::agents,
+    components::{agents, connectors},
     notifications::Row,
     usage,
 };
@@ -25,13 +25,13 @@ use meh_proto::{
     quota::Reading,
 };
 use meh_telemetry::Uuid;
-use rusqlite::{Connection, OptionalExtension, Params, Statement, params};
+use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -87,6 +87,7 @@ const STEPS: [Step; 11] = [
     Step::Sql(usage::EACH_TURN_ONCE),
     Step::Sql(measured::TABLES),
     Step::Sql(agents::MODELS),
+    Step::Sql(connectors::TOOLS),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -405,19 +406,6 @@ impl Store {
         Ok(found)
     }
 
-    pub fn kept_one<V: DeserializeOwned>(
-        &self,
-        kind: &str,
-        id: &impl ToString,
-    ) -> Result<Option<V>> {
-        let mut query = self
-            .fast
-            .prepare("SELECT held FROM kept WHERE kind = ?1 AND id = ?2")?;
-        let id = id.to_string();
-        let held = query.query_row([kind, &id], |row| row.get::<_, String>(0));
-        held.optional()?.map(|held| parse(&held)).transpose()
-    }
-
     pub fn keep(
         &self,
         kind: &str,
@@ -531,7 +519,7 @@ mod tests {
         notification::{Happened, Notification},
         shared::{Change, Op, Shared},
     };
-    use meh_proto::{extension::Package, hlc::Clock};
+    use meh_proto::{extension::Package, hlc::Clock, id::ConnectorId};
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
@@ -539,7 +527,7 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0"
+                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -592,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_from_before_models_were_kept_goes_on_with_what_it_had() {
+    fn a_gateway_from_before_models_and_tools_were_kept_goes_on_with_what_it_had() {
         let folder = meh_testing::Folder::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
@@ -605,6 +593,9 @@ mod tests {
         let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
         let row = params![device.to_string(), profile.to_string(), "1.0.0", 7, "[]"];
         let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
+        store.durable.0.execute(add, row).unwrap();
+        let row = params![ConnectorId::made_at(1).to_string(), "a", "b", "{}"];
+        let add = "INSERT INTO connector_tools VALUES (?1, ?2, ?3, ?4)";
         store.durable.0.execute(add, row).unwrap();
     }
 

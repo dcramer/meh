@@ -8,6 +8,7 @@ use meh_link::{
 pub struct Tools {
     sum: String,
     pub all: Vec<Tool>,
+    pub left_out: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,11 +52,24 @@ impl Tools {
         Self {
             sum: String::new(),
             all: all.collect(),
+            left_out: 0,
         }
     }
 
     pub fn are_of(&self, row: &Row) -> bool {
-        !row.described.is_empty() && self.sum == row.described
+        match row.described.is_empty() {
+            false => self.sum == row.described,
+            true => !self.sum.is_empty() && self.are_named_as(&row.tools),
+        }
+    }
+
+    fn are_named_as(&self, names: &[String]) -> bool {
+        let names = names.iter().map(|name| seen::on_one_line(name));
+        self.left_out == 0 && self.all.iter().map(|tool| tool.name.clone()).eq(names)
+    }
+
+    pub fn count(&self) -> usize {
+        self.all.len() + self.left_out
     }
 
     pub fn is_called(&self, sum: &str) -> bool {
@@ -83,6 +97,7 @@ impl From<ConnectorTools> for Tools {
         Self {
             sum: its.sum,
             all: its.tools.into_iter().map(Tool::from).collect(),
+            left_out: its.left_out,
         }
     }
 }
@@ -134,15 +149,15 @@ impl Tool {
         match only {
             Only::All => true,
             Only::Reads => claims == Some(Claim::OnlyReads),
-            Only::Changes => matches!(claims, Some(Claim::CanChange | Claim::CanDelete)),
+            Only::Changes => matches!(claims, Some(Claim::OnlyAdds | Claim::Destructive)),
             Only::Unsaid => claims == Some(Claim::Nothing),
         }
     }
 
     pub fn tag(&self) -> Option<&'static str> {
         match self.details.as_ref()?.claims {
-            Claim::CanChange => Some("Changes"),
-            Claim::CanDelete => Some("Deletes"),
+            Claim::OnlyAdds => Some("Adds"),
+            Claim::Destructive => Some("Destructive"),
             Claim::OnlyReads | Claim::Nothing => None,
         }
     }
@@ -152,8 +167,8 @@ impl Details {
     pub fn says(&self, server: &str) -> String {
         match self.claims {
             Claim::OnlyReads => format!("{server} says it only reads."),
-            Claim::CanChange => format!("{server} says it can change things."),
-            Claim::CanDelete => format!("{server} says it can change and delete things."),
+            Claim::OnlyAdds => format!("{server} says it only adds."),
+            Claim::Destructive => format!("{server} says it can overwrite or delete."),
             Claim::Nothing => format!("{server} doesn't say if it changes anything."),
         }
     }
@@ -184,7 +199,13 @@ mod tests {
 
     fn tools(tools: Vec<ConnectorTool>) -> Tools {
         let sum = "a".into();
-        ConnectorTools { sum, tools }.into()
+        let left_out = 0;
+        ConnectorTools {
+            sum,
+            tools,
+            left_out,
+        }
+        .into()
     }
 
     #[test]
@@ -224,13 +245,16 @@ mod tests {
         assert_eq!(tools(vec![reads(), reads()]).kinds(), []);
         let mixed = tools(vec![
             reads(),
-            tool("b", Claim::CanChange),
-            tool("c", Claim::CanDelete),
+            tool("b", Claim::OnlyAdds),
+            tool("c", Claim::Destructive),
         ]);
         assert_eq!(mixed.kinds(), [Only::All, Only::Reads, Only::Changes]);
         assert_eq!(mixed.that_can_change(), 2);
         let tags: Vec<_> = mixed.all.iter().map(Tool::tag).collect();
-        assert_eq!(tags, [None, Some("Changes"), Some("Deletes")]);
+        assert_eq!(tags, [None, Some("Adds"), Some("Destructive")]);
+        let says = |at: usize| mixed.all[at].details.as_ref().unwrap().says("Sentry");
+        assert_eq!(says(1), "Sentry says it only adds.");
+        assert_eq!(says(2), "Sentry says it can overwrite or delete.");
     }
 
     #[test]
@@ -241,5 +265,25 @@ mod tests {
         };
         assert!(named.is(Only::All) && !named.is(Only::Unsaid));
         assert_eq!(named.tag(), None);
+    }
+    #[test]
+    fn an_older_meh_that_looked_last_doesnt_hide_what_the_gateway_knows() {
+        let row = |described: &str, names: &[&str]| {
+            let names = names.iter().map(ToString::to_string).collect();
+            super::super::tests::a_row_with(described, names)
+        };
+        let mut its = tools(vec![tool("a", Claim::OnlyReads), tool("b", Claim::Nothing)]);
+        assert!(its.are_of(&row("a", &["a", "b"])));
+        assert!(its.are_of(&row("", &["a", "b"])));
+        assert!(!its.are_of(&row("", &["a"])) && !its.are_of(&row("", &["a", "c"])));
+        assert!(
+            !its.are_of(&row("b", &["a", "b"])),
+            "it was told something else"
+        );
+        let named = Tools::named(&row("", &["a"]));
+        assert!(!named.are_of(&row("", &["a"])));
+        its.left_out = 3;
+        assert_eq!(its.count(), 5);
+        assert!(!its.are_of(&row("", &["a", "b"])));
     }
 }

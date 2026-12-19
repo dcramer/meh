@@ -145,6 +145,7 @@ impl Gateway {
 
     fn set_info(&self, core: &mut Core, worker: DeviceId, mut info: WorkerInfo) -> Result<()> {
         (info.online, info.gone_ms) = (true, None);
+        core.nobody_looked_in_the_future(worker, &mut info, now_ms());
         core.store.put_worker(worker, &info)?;
         core.follow_its_sign_ins(worker, &info);
         core.index.index_mut().workers.insert(worker, info.clone());

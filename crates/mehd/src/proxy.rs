@@ -260,7 +260,8 @@ impl Proxy {
             .running(&setup, thread)
             .is_some_and(|server| server.client.tools_changed());
         let never_changes = matches!(setup.serving.source, Source::Extension { .. });
-        let is_current = !changed && (never_changes || !learned.is_old());
+        let is_old = learned.is_old() || desk.connectors().has_to_describe(&setup.serving);
+        let is_current = !changed && (never_changes || !is_old);
         Some((learned, is_current))
     }
 
@@ -707,7 +708,9 @@ impl Server {
         let listed = listed.unwrap_or_else(too_long);
         let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
         let hello = self.client.hello();
-        let learned = desk.connectors().learn(&self.serving, hello, listed);
+        let learned = desk
+            .connectors()
+            .learn(&self.serving, hello, listed, self.words.hidden());
         desk.tell_connectors();
         Ok(learned)
     }

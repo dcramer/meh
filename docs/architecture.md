@@ -154,6 +154,13 @@ thread, `offered_on` for one that's on a device, `usual` and `has`. When `has` d
 a thread may still go there. `Menu` in `meh-client/src/models.rs` makes the menu that both apps draw. With an older
 gateway they say that nothing is listed yet, and start with the last choice or the default.
 
+### What a connector's tools do
+
+A worker describes the tools when a server lists them, without the connector's keys and never longer than its limits, and
+reports only a `sum` of that. The gateway asks for the rest once, from the device that `place::looked_at_its_tools` names,
+and keeps it until the connector goes or its address changes. `gateway/connectors/tools.rs` asks, and
+`components/connectors.rs` keeps. An app shows it with the same `looked_at_its_tools`.
+
 ## What's true of one agent
 
 Claude Code, Codex and Antigravity differ in where they come from, how you sign in, what they call things and how they

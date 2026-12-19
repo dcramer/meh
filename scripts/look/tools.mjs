@@ -41,4 +41,6 @@ const long = [
   tool('says_nothing', {}),
 ];
 
-export const MODES = { '--many': many, '--none': [], '--long': long };
+const lots = Array.from({ length: 1007 }, (_, at) => ({ ...many[at % many.length], name: `${many[at % many.length].name}_${at + 1}` }));
+
+export const MODES = { '--many': many, '--lots': lots, '--none': [], '--long': long };

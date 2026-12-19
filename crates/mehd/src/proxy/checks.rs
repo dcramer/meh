@@ -118,7 +118,8 @@ async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
         let why = Refusal::took_too_long(run.words.so_far());
         Err(didnt_work(desk, &setup.serving, why))
     });
-    Ok(looked?.into())
+    looked?;
+    Ok(desk.connectors().use_of(&setup.serving))
 }
 
 #[cfg(test)]

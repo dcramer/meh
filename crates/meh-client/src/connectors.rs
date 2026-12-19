@@ -11,6 +11,7 @@ use crate::{
 pub use devices::{How, OnADevice, Tries, devices};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
+    place,
     popular::{self, GITHUB, Needs, Popular, Site},
     shared::{Connector, McpServer},
 };
@@ -79,11 +80,8 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         .iter()
         .filter_map(|(worker, info)| Some((*worker, info.connectors.get(&id)?)))
         .collect();
-    let newest = uses
-        .iter()
-        .map(|(_, its)| *its)
-        .filter(|its| its.looked_ms > 0)
-        .max_by_key(|its| its.looked_ms);
+    let looked = place::looked_at_its_tools(index, id);
+    let newest = looked.first().map(|(_, its)| *its);
     let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
     let is_refused = uses.iter().any(|(_, its)| its.was_refused);
     let wants_sign_in = wants_sign_in(index, id, connector, is_refused);
@@ -514,6 +512,35 @@ mod tests {
             problem: problem.map(str::to_owned),
             ..ConnectorUse::default()
         }
+    }
+
+    pub(super) fn a_row_with(described: &str, tools: Vec<String>) -> Row {
+        let (index, id) = with(remote(false));
+        Row {
+            tools,
+            described: described.into(),
+            ..row(&index, id, &index.state.connectors[&id])
+        }
+    }
+
+    #[test]
+    fn a_connector_that_moved_doesnt_show_its_old_tools() {
+        let (mut index, id) = with(remote(false));
+        let mut its = uses(&["find"], 1, None);
+        its.server = remote(true).mark();
+        on_a_computer(&mut index, id, its.clone());
+        assert_eq!(rows(&index)[0].tools, ["find"], "signing in is no move");
+        let url = "https://mcp.linear.app/before".into();
+        its.server = McpServer::Http {
+            url,
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        }
+        .mark();
+        index.workers.clear();
+        on_a_computer(&mut index, id, its);
+        let row = &rows(&index)[0];
+        assert!(row.tools.is_empty() && !row.has_answered);
     }
 
     fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {

@@ -1,6 +1,9 @@
-use crate::gateway::{Core, Keep, Result, components::agents};
-use meh_link::api::agents::ModelsSaid;
-use meh_proto::id::{DeviceId, ProfileId};
+use crate::gateway::{
+    Core, Keep, Result,
+    components::{agents, connectors},
+};
+use meh_link::api::{agents::ModelsSaid, tools::ConnectorTools};
+use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
 use std::collections::BTreeMap;
 
 pub fn models(
@@ -11,5 +14,16 @@ pub fn models(
 ) -> Result<()> {
     core.save(Keep::Soon, |step| {
         agents::models_said(step, device, said, now_ms)
+    })
+}
+
+pub fn tools(
+    core: &mut Core,
+    connector: ConnectorId,
+    server: String,
+    tools: &ConnectorTools,
+) -> Result<()> {
+    core.save(Keep::Soon, |step| {
+        connectors::tools_described(step, connector, server, tools)
     })
 }

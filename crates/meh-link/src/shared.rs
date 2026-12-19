@@ -1,5 +1,6 @@
 use crate::{
     concern::{Concern, Suspended},
+    icons::sum_of,
     keys::{DeviceKey, PublicKey, Purpose},
     known::known,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
@@ -15,6 +16,8 @@ use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "set", rename_all = "snake_case")]
@@ -356,6 +359,18 @@ pub enum McpServer {
         #[serde(default)]
         sign_in: bool,
     },
+}
+
+impl McpServer {
+    pub fn mark(&self) -> String {
+        let leads_to = match self {
+            Self::Command { command, args, .. } => serde_json::to_vec(&(command, args)),
+            Self::Http { url, .. } => serde_json::to_vec(url),
+        };
+        let mut sum = sum_of(&leads_to.unwrap_or_default());
+        sum.truncate(LONG_ENOUGH_TO_DIFFER);
+        sum
+    }
 }
 
 impl Op {

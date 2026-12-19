@@ -14,6 +14,12 @@ const LONGEST_WAY_TO_WRITE_ONE: usize = 12;
 #[derive(Clone, Default)]
 pub struct Hidden(Arc<Mutex<Known>>);
 
+pub struct Start {
+    pub text: String,
+    pub read: usize,
+    pub is_cut: bool,
+}
+
 #[derive(Default)]
 struct Known {
     secrets: Vec<String>,
@@ -50,6 +56,22 @@ impl Hidden {
 
     pub fn out_of(&self, text: &str) -> String {
         self.0.lock().unwrap().out_of(&seen::lines(text))
+    }
+
+    pub fn out_of_at_most(&self, text: &str, most: usize) -> Start {
+        let known = self.0.lock().unwrap();
+        let reaches = text.char_indices().nth(most + known.longest);
+        let read = reaches.map_or(text.len(), |(end, _)| end);
+        let said = known.out_of(&seen::lines(&text[..read]));
+        let length = said.chars().count();
+        let is_cut = reaches.is_some() || length > most;
+        let may_be_half_of_one = reaches.map_or(0, |_| known.longest);
+        let kept = most.min(length.saturating_sub(may_be_half_of_one));
+        let text = match is_cut {
+            true => format!("{}…", said.chars().take(kept).collect::<String>()),
+            false => said,
+        };
+        Start { text, read, is_cut }
     }
 
     pub fn out_of_the_start_of(&self, longer: &str) -> String {
@@ -254,5 +276,21 @@ mod tests {
             assert!(said.starts_with("xxxx"));
         }
         assert_eq!(hidden(&[]).out_of_the_start_of("abc"), "abc…");
+    }
+    #[test]
+    fn one_across_the_end_of_whats_kept_is_gone() {
+        let secret = "ntn-secret/one";
+        for before in 0..=60 {
+            let text = format!("{}{secret} {}", "x".repeat(before), "y".repeat(before));
+            let its = hidden(&[secret]).out_of_at_most(&text, 40);
+            assert!(!its.text.contains('n'), "{before}: {}", its.text);
+            assert!(its.text.chars().count() <= 41);
+            assert_eq!(its.is_cut, its.text.ends_with('…'));
+        }
+        let short = hidden(&[secret]).out_of_at_most(&format!("no {secret}"), 40);
+        assert_eq!((&*short.text, short.is_cut), ("no •••", false));
+        let long = hidden(&[secret]).out_of_at_most(&"x".repeat(1_000_000), 40);
+        assert!(long.read < 300);
+        assert_eq!(hidden(&[]).out_of_at_most("abcd", 3).text, "abc…");
     }
 }

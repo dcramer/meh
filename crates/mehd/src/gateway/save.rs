@@ -1,7 +1,7 @@
 use super::{
     Core, Result,
     base::{Board, Keep, Tx},
-    components::agents,
+    components::{agents, connectors},
 };
 use crate::aside::aside;
 use meh_link::{
@@ -11,6 +11,7 @@ use meh_link::{
 
 pub struct Components {
     pub(super) agents: agents::State,
+    pub(super) connectors: connectors::State,
 }
 
 pub trait Part: Sized + 'static {
@@ -25,6 +26,16 @@ impl Part for agents::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.agents
+    }
+}
+
+impl Part for connectors::State {
+    fn of(all: &Components) -> &Self {
+        &all.connectors
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.connectors
     }
 }
 
@@ -262,7 +273,7 @@ mod tests {
         let removes = || {
             let mut core = office.gateway().core();
             core.save(Keep::ForSure, |step| {
-                removal::forget(step, &[other], &[gone])
+                removal::forget(step, &[other], &[gone], &step.index().state)
             })
         };
         assert_eq!(office.refused_at_each_write(removes), 2);

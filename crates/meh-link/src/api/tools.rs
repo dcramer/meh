@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct ConnectorTools {
     pub sum: String,
     pub tools: Vec<ConnectorTool>,
+    #[serde(skip_serializing_if = "is_none_of_them")]
+    pub left_out: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,8 +27,8 @@ pub struct ConnectorTool {
 #[serde(rename_all = "snake_case")]
 pub enum Claim {
     OnlyReads,
-    CanChange,
-    CanDelete,
+    OnlyAdds,
+    Destructive,
     #[default]
     #[serde(other)]
     Nothing,
@@ -56,6 +58,10 @@ pub enum Kind {
     #[default]
     #[serde(other)]
     Unsaid,
+}
+
+fn is_none_of_them(count: &usize) -> bool {
+    *count == 0
 }
 
 pub fn path(connector: ConnectorId) -> String {

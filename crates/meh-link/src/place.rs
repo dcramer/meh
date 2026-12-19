@@ -1,7 +1,7 @@
 use crate::{
     answer::{Failure, FailureKind},
     api::{
-        Index, WorkerInfo,
+        ConnectorUse, Index, WorkerInfo,
         agents::{self, Has, has},
     },
     load::Load,
@@ -14,6 +14,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
@@ -150,6 +151,26 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
             && runs(index, id, *project).is_ok()
             && can_have(index, id, *project).is_ok()
     })
+}
+
+pub fn looked_at_its_tools(
+    index: &Index,
+    connector: ConnectorId,
+) -> Vec<(DeviceId, &ConnectorUse)> {
+    let Some(its) = index.state.connectors.get(&connector) else {
+        return vec![];
+    };
+    let server = its.server.mark();
+    let uses = index.workers.iter().filter_map(|(worker, info)| {
+        let its = info.connectors.get(&connector)?;
+        let is_of_this_server = its.server.is_empty() || its.server == server;
+        (its.looked_ms > 0 && is_of_this_server).then_some((*worker, its))
+    });
+    let (get_it, others): (Vec<_>, Vec<_>) =
+        uses.partition(|(worker, _)| gets_connector(index, *worker, connector));
+    let mut looked = if get_it.is_empty() { others } else { get_it };
+    looked.sort_by_key(|(worker, its)| (Reverse(its.looked_ms), *worker));
+    looked
 }
 
 fn fits(index: &Index, on: &Where, id: DeviceId) -> bool {
@@ -560,7 +581,7 @@ mod tests {
             agents::{ModelsOf, Offered},
         },
         keys::DeviceKey,
-        shared::Profile,
+        shared::{Connector, McpServer, Profile},
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
@@ -1170,5 +1191,54 @@ mod tests {
         for bad in ["", "two words", "a/b", "anywhere", &"x".repeat(30)] {
             assert!(tag(bad).is_err(), "{bad}");
         }
+    }
+    #[test]
+    fn devices_that_get_a_connector_say_what_its_tools_are() {
+        let mut bench = Bench::new();
+        let connector = ConnectorId::made_at(1);
+        let (first, second) = (bench.computer("atlas", &[]), bench.computer("forge", &[]));
+        let other = bench.computer("gpu", &[]);
+        bench
+            .index
+            .state
+            .devices
+            .get_mut(&other)
+            .unwrap()
+            .no_threads = true;
+        let at = |url: &str| McpServer::Http {
+            url: url.into(),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        };
+        let now = at("https://mcp.sentry.dev/mcp");
+        let its = Connector {
+            name: "Sentry".into(),
+            server: now.clone(),
+            group: None,
+        };
+        bench.index.state.connectors.insert(connector, its);
+        let project = bench.index.state.projects.get_mut(&bench.project);
+        project.unwrap().connectors.insert(connector);
+        let mut looks = |worker: DeviceId, looked_ms: u64, server: String| {
+            let its = ConnectorUse {
+                looked_ms,
+                server,
+                ..ConnectorUse::default()
+            };
+            let info = bench.index.workers.get_mut(&worker).unwrap();
+            info.connectors.insert(connector, its);
+            let looked = looked_at_its_tools(&bench.index, connector).into_iter();
+            looked.map(|(worker, _)| worker).collect::<Vec<_>>()
+        };
+        assert_eq!(looks(first, 0, String::new()), []);
+        assert_eq!(looks(other, 90, now.mark()), [other], "nobody else has");
+        assert_eq!(looks(first, 5, now.mark()), [first]);
+        assert_eq!(
+            looks(second, 7, String::new()),
+            [second, first],
+            "an older meh"
+        );
+        let before = at("https://mcp.sentry.dev/old").mark();
+        assert_eq!(looks(second, 8, before), [first]);
     }
 }

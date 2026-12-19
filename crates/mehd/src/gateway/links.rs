@@ -18,7 +18,7 @@ const WORKER_SILENCE: Duration = Duration::from_secs(45);
 pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Link {
-    id: u64,
+    pub(super) id: u64,
     orders: mpsc::UnboundedSender<Order>,
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,

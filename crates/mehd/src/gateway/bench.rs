@@ -1,4 +1,9 @@
-use super::{Components, Elsewhere, Gateway, components::agents, icons::Web, store::Store};
+use super::{
+    Components, Elsewhere, Gateway,
+    components::{agents, connectors},
+    icons::Web,
+    store::Store,
+};
 use meh_link::{
     api::{Index, Listed, Report, WorkerInfo},
     keys::DeviceKey,
@@ -84,7 +89,7 @@ impl Bench {
 
     pub(super) fn everything(&self) -> Everything {
         let core = self.gateway.core();
-        let Components { agents } = &core.parts;
+        let Components { agents, connectors } = &core.parts;
         let database = Connection::open(self.database()).unwrap();
         let rows = |table: String| {
             let mut all = database.prepare(&format!("SELECT * FROM {table}")).unwrap();
@@ -98,6 +103,7 @@ impl Bench {
         Everything {
             index: core.index.clone(),
             agents: agents.clone(),
+            connectors: connectors.clone(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
     }
@@ -124,6 +130,7 @@ impl Bench {
 pub(super) struct Everything {
     pub(super) index: Index,
     agents: agents::State,
+    connectors: connectors::State,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
 
@@ -141,6 +148,37 @@ fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
         ..Elsewhere::usual()
     };
     Gateway::open_with(folder, own, key, "atlas", elsewhere).unwrap()
+}
+
+pub(super) struct Laptop {
+    pub(super) id: DeviceId,
+    key: DeviceKey,
+    clock: Clock,
+}
+
+impl Laptop {
+    pub(super) fn joins(gateway: &Gateway) -> Self {
+        let (id, key) = (DeviceId::made_at(9), DeviceKey::generate());
+        let device = Introduction {
+            id,
+            key: key.public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        gateway.set(Op::Device { device }).unwrap();
+        let clock = Clock::new(id);
+        Self { id, key, clock }
+    }
+
+    pub(super) fn signs(&mut self, op: Op) -> Signed {
+        let stamp = self.clock.tick(crate::now_ms());
+        Signed::new(&Change { stamp, op }, &self.key)
+    }
+
+    pub(super) fn changes(&mut self, gateway: &Gateway, op: Op) {
+        let signed = self.signs(op);
+        gateway.change(self.id, &[signed]).unwrap();
+    }
 }
 
 pub(super) fn allow(database: &Connection) {

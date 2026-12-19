@@ -604,6 +604,8 @@ pub struct ConnectorUse {
     pub printed: String,
     #[serde(default)]
     pub described: String,
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -740,7 +742,10 @@ impl Index {
                 None => drop(self.models.remove(&profile)),
             },
             News::Icons { icons } => self.icons = icons,
-            News::ConnectorTools { connector_tools } => self.connector_tools = connector_tools,
+            News::ConnectorTools { connector, sum } => match sum {
+                Some(sum) => drop(self.connector_tools.insert(connector, sum)),
+                None => drop(self.connector_tools.remove(&connector)),
+            },
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -818,7 +823,8 @@ pub enum News {
         icons: BTreeMap<String, Icon>,
     },
     ConnectorTools {
-        connector_tools: BTreeMap<ConnectorId, String>,
+        connector: ConnectorId,
+        sum: Option<String>,
     },
     Pr {
         pr: PrId,

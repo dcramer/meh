@@ -26,9 +26,16 @@ const LINE: f32 = 1.45;
 #[derive(Default)]
 pub(super) struct Seen {
     known: Option<(ConnectorId, Rc<Tools>)>,
-    asking: Option<(ConnectorId, String, Task<()>)>,
-    opened: Option<String>,
+    asking: Option<Asking>,
+    opened: Option<usize>,
     only: Only,
+}
+
+struct Asking {
+    connector: Connector,
+    sum: String,
+    has_failed: bool,
+    _task: Task<()>,
 }
 
 impl Seen {
@@ -45,11 +52,16 @@ impl Seen {
         known.map_or_else(|| Rc::new(Tools::named(it)), |(_, its)| its.clone())
     }
 
-    fn has(&self, id: ConnectorId, sum: &str) -> bool {
+    fn knows(&self, id: ConnectorId, sum: &str) -> bool {
         let known = self.known.as_ref();
-        let asking = self.asking.as_ref();
         known.is_some_and(|(its, tools)| *its == id && tools.is_called(sum))
-            || asking.is_some_and(|(its, asked, _)| *its == id && asked == sum)
+    }
+
+    fn asked_for(&self, it: &Connector, sum: &str) -> bool {
+        self.asking.as_ref().is_some_and(|asked| {
+            let is_same = asked.connector.id == it.id && asked.sum == sum;
+            is_same && (!asked.has_failed || asked.connector == *it)
+        })
     }
 }
 
@@ -58,24 +70,44 @@ impl Shell {
         let (At::Connector(id) | At::ConnectorTools(id)) = self.at else {
             return;
         };
-        let sum = self.hub.read(cx).index.connector_tools.get(&id).cloned();
+        let index = &self.hub.read(cx).index;
+        let sum = index.connector_tools.get(&id).cloned();
         let seen = &self.fields.connectors.tools;
-        let Some(sum) = sum.filter(|sum| !seen.has(id, sum)) else {
+        let Some(sum) = sum.filter(|sum| !seen.knows(id, sum)) else {
             return;
         };
-        let Some(link) = self.link(cx) else { return };
-        let asking = cx.spawn(async move |shell, cx| {
-            let Ok(its) = link.tools_of(id).await else {
-                return;
-            };
+        let Some(connector) = index.state.connectors.get(&id) else {
+            return;
+        };
+        let connector = connectors::row(index, id, connector);
+        if seen.asked_for(&connector, &sum) {
+            return;
+        }
+        let Some(link) = self.link(cx) else {
+            self.fields.connectors.tools.asking = None;
+            return;
+        };
+        let task = cx.spawn(async move |shell, cx| {
+            let its = link.tools_of(id).await;
             let _ = shell.update(cx, |shell, cx| {
                 let seen = &mut shell.fields.connectors.tools;
-                seen.known = Some((id, Rc::new(its.into())));
-                seen.asking = None;
-                cx.notify();
+                match (its, &mut seen.asking) {
+                    (Ok(its), _) => {
+                        seen.known = Some((id, Rc::new(its.into())));
+                        (seen.asking, seen.opened) = (None, None);
+                        cx.notify();
+                    }
+                    (Err(_), Some(asking)) => asking.has_failed = true,
+                    (Err(_), None) => {}
+                }
             });
         });
-        self.fields.connectors.tools.asking = Some((id, sum, asking));
+        self.fields.connectors.tools.asking = Some(Asking {
+            connector,
+            sum,
+            has_failed: false,
+            _task: task,
+        });
     }
 
     pub(super) fn what_it_brings(
@@ -88,7 +120,7 @@ impl Shell {
         }
         let tools = self.fields.connectors.tools.of(it);
         let called = it.used.clone();
-        Some(match tools.all.len() {
+        Some(match tools.count() {
             0 => section("What it brings", [Row::new("No tools").render(cx)]),
             count if is_many(count) => {
                 let can_change = match tools.that_can_change() {
@@ -135,7 +167,7 @@ impl Shell {
         let kinds = tools.kinds();
         let only = Some(self.fields.connectors.tools.only);
         let only = only.filter(|only| kinds.contains(only)).unwrap_or_default();
-        let search = self.search_for(SEARCH, "Search tools", tools.all.len(), window, cx);
+        let search = self.search_for(SEARCH, "Search tools", tools.count(), window, cx);
         let found = tools.all.iter().enumerate().filter(|(_, tool)| {
             let about = tool.details.as_ref().map(|its| &*its.about);
             tool.is(only) && search.finds(&tool.name, &[about])
@@ -183,6 +215,12 @@ impl Shell {
             true => Search::nothing(cx),
             false => group(rows),
         });
+        if tools.left_out > 0 {
+            let left_out = words::count(tools.left_out as u64, "more tool");
+            let left_out = format!("And {left_out}");
+            let line = ui::quiet(left_out, cx).px(px(16.));
+            content.push(line.into_any_element());
+        }
         content
     }
 
@@ -194,9 +232,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let opened = self.fields.connectors.tools.opened.as_ref();
         let details = tool.details.as_ref();
-        let is_open = details.is_some() && opened == Some(&tool.name);
+        let is_open = details.is_some() && self.fields.connectors.tools.opened == Some(at);
         let name = mono(tool.name.clone()).font_weight(FontWeight::SEMIBOLD);
         let brief = (!is_open && !tool.in_brief.is_empty()).then(|| {
             let brief = ui::quiet(tool.in_brief.clone(), cx);
@@ -231,10 +268,9 @@ impl Shell {
         } else {
             "chevron-right"
         };
-        let named = tool.name.clone();
         let turn = move |shell: &mut Self, cx: &mut Context<Self>| {
             let opened = &mut shell.fields.connectors.tools.opened;
-            *opened = (!is_open).then(|| named.clone());
+            *opened = (!is_open).then_some(at);
             cx.notify();
         };
         let head = head
@@ -247,10 +283,7 @@ impl Shell {
             .rounded(px(10.))
             .ring(look.focus)
             .child(ui::icon(chevron).text_color(look.faint))
-            .on_action(cx.listener({
-                let turn = turn.clone();
-                move |shell, _: &Confirm, _, cx| turn(shell, cx)
-            }))
+            .on_action(cx.listener(move |shell, _: &Confirm, _, cx| turn(shell, cx)))
             .on_click(cx.listener(move |shell, _, _, cx| turn(shell, cx)));
         row.when(!is_open, |row| row.hover(|style| style.bg(look.raise_2)))
             .child(head)
@@ -293,8 +326,8 @@ fn render_details(its: &Details, server: &str, cx: &App) -> Div {
         .px(px(16.))
         .pt(px(4.))
         .pb(px(14.))
-        .children(about)
         .child(ui::quiet(its.says(server), cx))
+        .children(about)
         .children(takes)
         .children(is_shortened)
 }

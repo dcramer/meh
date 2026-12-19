@@ -4,12 +4,12 @@ mod tried;
 use crate::{
     desk::extensions::has_a_fine_name,
     log_error,
-    mcp::{Era, Listed, Refusal},
+    mcp::{Era, Hidden, Listed, Refusal},
     now_ms,
     proxy::plain_name,
     worker::Worker,
 };
-use described::described;
+use described::Described;
 use meh_link::{
     api::{ConnectorUse, tools::ConnectorTools},
     shared::{Connector, McpServer, State},
@@ -149,8 +149,6 @@ pub struct Learned {
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
-    #[serde(skip)]
-    described: String,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -179,22 +177,11 @@ impl Learned {
     }
 }
 
-impl From<Learned> for ConnectorUse {
-    fn from(learned: Learned) -> Self {
-        Self {
-            tools: learned.names(),
-            tokens: learned.tokens(),
-            looked_ms: learned.looked_ms,
-            described: learned.described,
-            ..Self::default()
-        }
-    }
-}
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     learned: BTreeMap<String, Learned>,
+    described: BTreeMap<String, Described>,
     spoke: BTreeMap<String, Spoke>,
     calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
 }
@@ -222,9 +209,7 @@ impl Connectors {
     pub fn new(worker: Worker) -> Self {
         let kept = log_error("couldn't read what connectors can do", worker.setting(KEPT));
         let mut kept: Kept = kept.unwrap_or_default();
-        for learned in kept.learned.values_mut() {
-            learned.described = described(&learned.tools).sum;
-        }
+        kept.described.retain(|_, its| its.is_current());
         Self {
             tried: AllTried::new(worker.clone()),
             worker,
@@ -239,7 +224,14 @@ impl Connectors {
 
     pub fn described(&self, serving: &Serving) -> Option<ConnectorTools> {
         let kept = self.kept.lock().unwrap();
-        Some(described(&kept.learned.get(&serving.key())?.tools))
+        let its = kept.described.get(&serving.key())?;
+        Some(its.is.clone())
+    }
+
+    pub fn has_to_describe(&self, serving: &Serving) -> bool {
+        let kept = self.kept.lock().unwrap();
+        let is_described = kept.described.contains_key(&serving.key());
+        matches!(serving.source, Source::Connector(_)) && !is_described
     }
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
@@ -258,18 +250,27 @@ impl Connectors {
         self.save(&kept);
     }
 
-    pub fn learn(&self, serving: &Serving, hello: &Value, listed: Listed) -> Learned {
+    pub fn learn(
+        &self,
+        serving: &Serving,
+        hello: &Value,
+        listed: Listed,
+        hidden: &Hidden,
+    ) -> Learned {
         self.tried.listed_its_tools(serving);
-        let described = described(&listed.tools).sum;
+        let is_a_connector = matches!(serving.source, Source::Connector(_));
+        let described = is_a_connector.then(|| Described::new(&listed.tools, hidden));
         let mut kept = self.kept.lock().unwrap();
         let learned = Learned {
             hello: hello.clone(),
             tools: listed.tools,
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
-            described,
         };
         kept.learned.insert(serving.key(), learned.clone());
+        if let Some(described) = described {
+            kept.described.insert(serving.key(), described);
+        }
         self.save(&kept);
         learned
     }
@@ -302,6 +303,7 @@ impl Connectors {
         let sizes = |kept: &Kept| (kept.learned.len(), kept.spoke.len(), kept.calls.len());
         let before = sizes(&kept);
         kept.learned.retain(|key, _| keys.contains(key));
+        kept.described.retain(|key, _| keys.contains(key));
         kept.spoke.retain(|key, _| keys.contains(key));
         kept.calls.retain(|id, _| is_there(id));
         if sizes(&kept) != before {
@@ -311,24 +313,34 @@ impl Connectors {
     }
 
     pub fn used(&self, there: &[Serving]) -> BTreeMap<ConnectorId, ConnectorUse> {
-        let kept = self.kept.lock().unwrap();
         let one = |serving: &Serving| {
             let Source::Connector(id) = serving.source else {
                 return None;
             };
-            let learned = kept.learned.get(&serving.key());
-            let mut used = ConnectorUse {
-                tools: learned.map(Learned::names).unwrap_or_default(),
-                tokens: learned.map(Learned::tokens).unwrap_or_default(),
-                looked_ms: learned.map(|it| it.looked_ms).unwrap_or_default(),
-                calls_this_week: kept.calls_this_week(id),
-                described: learned.map(|it| it.described.clone()).unwrap_or_default(),
-                ..ConnectorUse::default()
-            };
-            self.tried.tell(serving, &mut used);
+            let used = self.use_of(serving);
             (used != ConnectorUse::default()).then_some((id, used))
         };
         there.iter().filter_map(one).collect()
+    }
+
+    pub fn use_of(&self, serving: &Serving) -> ConnectorUse {
+        let kept = self.kept.lock().unwrap();
+        let mut used = ConnectorUse::default();
+        if let Source::Connector(id) = serving.source {
+            used.calls_this_week = kept.calls_this_week(id);
+        }
+        if let Some(learned) = kept.learned.get(&serving.key()) {
+            used.tools = learned.names();
+            used.tokens = learned.tokens();
+            used.looked_ms = learned.looked_ms;
+            used.server = serving.server.mark();
+        }
+        if let Some(described) = kept.described.get(&serving.key()) {
+            used.tools = described.names();
+            used.described.clone_from(&described.is.sum);
+        }
+        self.tried.tell(serving, &mut used);
+        used
     }
 
     fn save(&self, kept: &Kept) {
@@ -377,7 +389,7 @@ mod tests {
             spoke.asked_ms = now_ms() - ago;
         };
         let is_used = || {
-            connectors.learn(&serving, &json!({}), listed());
+            connectors.learn(&serving, &json!({}), listed(), &Hidden::default());
             connectors.speaks(&serving, Era::Handshake);
         };
         asked(DAY_MS - 60_000);
@@ -389,7 +401,7 @@ mod tests {
         let asked_ms = again.kept.lock().unwrap().spoke[&serving.key()].asked_ms;
         assert!(now_ms() - asked_ms > DAY_MS / 2, "using it isn't asking");
         asked(DAY_MS);
-        connectors.learn(&serving, &json!({}), listed());
+        connectors.learn(&serving, &json!({}), listed(), &Hidden::default());
         assert_eq!(connectors.era(&serving), None);
         connectors.speaks(&serving, Era::Stateless);
         assert_eq!(connectors.era(&serving), Some(Era::Stateless));
@@ -409,7 +421,7 @@ mod tests {
         assert!(!connectors.worked(&serving), "that's no news");
         let before = again().worked_ms;
         let listed_again = async || {
-            connectors.learn(&serving, &json!({}), listed());
+            connectors.learn(&serving, &json!({}), listed(), &Hidden::default());
             again().worked_ms
         };
         meh_testing::until(listed_again, |at| *at > before).await;
@@ -460,12 +472,59 @@ mod tests {
             worker.set_setting(KEPT, &old).unwrap();
             let connectors = Connectors::new(worker.clone());
             assert_eq!(connectors.era(&serving), None, "it's asked");
+            assert!(connectors.has_to_describe(&serving));
+            assert_eq!(connectors.use_of(&serving).tools, ["find"]);
             connectors.learned(&serving).unwrap()
         };
         let learned = saved(now_ms());
         assert_eq!(learned.names(), ["find"]);
-        assert_eq!(learned.described, described(&listed().tools).sum);
         assert!(!learned.is_old());
         assert!(saved(now_ms() - DAY_MS).is_old());
+    }
+
+    #[tokio::test]
+    async fn what_tools_do_is_worked_out_when_theyre_listed_and_not_at_every_start() {
+        let (worker, serving) = (worker(), a_command());
+        let connectors = Connectors::new(worker.clone());
+        let hidden = Hidden::new([&"ntn-secret-1".to_owned()], None);
+        let tools = vec![json!({"name": "find_ntn-secret-1", "description": "As ntn-secret-1"})];
+        let fresh_for_ms = None;
+        let listed = Listed {
+            tools,
+            fresh_for_ms,
+        };
+        connectors.learn(&serving, &json!({}), listed, &hidden);
+        let described = connectors.described(&serving).unwrap();
+        assert_eq!(described.tools[0].about, "As •••");
+        let used = connectors.use_of(&serving);
+        assert_eq!(used.tools, ["find_•••"], "the real name stays here");
+        assert_eq!(
+            connectors.learned(&serving).unwrap().names(),
+            ["find_ntn-secret-1"]
+        );
+        assert_eq!(
+            (&used.described, &used.server),
+            (&described.sum, &serving.server.mark())
+        );
+
+        let set = |way: u32| {
+            let mut kept = worker.setting::<Value>(KEPT).unwrap();
+            let its = &mut kept["described"][serving.key()];
+            (its["way"], its["tools"][0]["about"]) = (json!(way), json!("as saved"));
+            worker.set_setting(KEPT, &kept).unwrap();
+            Connectors::new(worker.clone())
+        };
+        let again = set(1);
+        assert_eq!(
+            again.described(&serving).unwrap().tools[0].about,
+            "as saved"
+        );
+        assert!(!again.has_to_describe(&serving));
+        let newer = set(0);
+        assert_eq!(newer.described(&serving), None);
+        assert!(
+            newer.has_to_describe(&serving),
+            "it's looked at again when it's used"
+        );
     }
 }

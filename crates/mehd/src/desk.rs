@@ -21,13 +21,11 @@ mod waits;
 
 use crate::{
     adapter::{Cloud, Launcher},
-    connectors::{self, Connectors, Serving, Source, described},
+    connectors::{self, Connectors, Serving, Source},
     doctor,
     harness::on_device,
     home::Home,
-    log_error, machine,
-    mcp::Hidden,
-    moving,
+    log_error, machine, moving,
     panels::{self, preview},
     passage::Way,
     pc,
@@ -1428,11 +1426,7 @@ impl Desk {
         let connector = found.ok_or("that connector was removed")?;
         let serving = Serving::connector(id, &connector);
         let described = self.connectors().described(&serving);
-        let mut described = described.ok_or("nobody has looked at its tools here")?;
-        let (secrets, token) = secrets_for(&serving, &self.0.lent.lock().unwrap())?;
-        let hidden = Hidden::new(secrets.values(), token.as_ref());
-        described::hide(&mut described, &hidden);
-        Ok(described)
+        described.ok_or_else(|| "nobody has looked at its tools here".into())
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
