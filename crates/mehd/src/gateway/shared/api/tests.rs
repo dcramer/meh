@@ -12,18 +12,14 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::{Value, json};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::{Duration, Instant},
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
 use tower_service::Service;
 
 const TOKEN: &str = "its-token";
-const AN_HOUR: Duration = Duration::from_secs(60 * 60);
 const MOST: usize = 16 * 1024;
 
 fn joins(bench: &Bench, kind: DeviceKind) -> DeviceId {
@@ -36,8 +32,7 @@ fn joins(bench: &Bench, kind: DeviceKind) -> DeviceId {
     };
     bench.gateway.set(Op::Device { device }).unwrap();
     let mut core = bench.gateway.core();
-    core.tokens
-        .insert(TOKEN.into(), (id, Instant::now() + AN_HOUR));
+    core.access.gives(id, TOKEN.into());
     id
 }
 

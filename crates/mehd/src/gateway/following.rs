@@ -102,7 +102,7 @@ impl Gateway {
         }
     }
 
-    fn watch(&self, thread: ThreadId) -> Result<Watching> {
+    pub(super) fn watch(&self, thread: ThreadId) -> Result<Watching> {
         let mut core = self.core();
         let worker = core
             .index
@@ -252,7 +252,7 @@ fn catching_up(asked_by: Option<&str>) -> Span {
     )
 }
 
-struct Watching {
+pub(super) struct Watching {
     gateway: Gateway,
     thread: ThreadId,
     worker: DeviceId,
@@ -268,11 +268,13 @@ impl Drop for Watching {
         watched.apps -= 1;
         if watched.apps == 0 {
             core.watches.remove(&self.thread);
+            let listed = core.index.threads.get(&self.thread);
+            let worker = listed.map_or(self.worker, |listed| listed.worker);
             let what = order::Watch {
                 thread: self.thread,
                 watch: false,
             };
-            let _ = core.send(self.worker, None, what);
+            let _ = core.send(worker, None, what);
         }
     }
 }

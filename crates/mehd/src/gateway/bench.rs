@@ -1,5 +1,6 @@
 use super::{
     Components, Elsewhere, Gateway, Keep,
+    agents::leftover::Leftover,
     base::secrets::{SecretId, Secrets},
     changes::{Change, Op, Signed, after},
     components::{agents, connectors, skills},
@@ -9,8 +10,9 @@ use super::{
     store::Store,
 };
 use meh_link::{
-    api::{Index, Listed, Order, Report, What, WorkerInfo},
+    api::{Index, Listed, Order, Report, Threads, What, WorkerInfo, agents::Models},
     keys::DeviceKey,
+    notification::Notifications,
     pairing::{DeviceKind, Introduction},
     shared::State,
 };
@@ -23,7 +25,7 @@ use meh_proto::{
 use rusqlite::{Connection, types::Value};
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -146,8 +148,42 @@ impl Bench {
             agents: agents.clone(),
             connectors: connectors.clone(),
             skills: skills.clone(),
+            leftover: core.leftover.clone(),
+            made_on: core.made_on.clone(),
+            brought_by: core.brought_by.clone(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
+    }
+
+    pub(super) fn leaves_nothing(
+        &self,
+        before: &Everything,
+        does: impl FnOnce() -> super::Result<()>,
+    ) -> bool {
+        let (_, mut news) = self.gateway.core().index.follow();
+        if does().is_ok() {
+            return false;
+        }
+        assert_eq!(self.everything(), *before);
+        assert!(news.try_recv().is_err(), "nobody hears of it");
+        true
+    }
+
+    pub(super) fn refused_at_each_write(&self, does: impl Fn() -> super::Result<()>) -> usize {
+        let (before, was_kept) = (self.everything(), Kept::by(&self.gateway));
+        let refused = (1..).take_while(|number| {
+            let database = self.refuse_write(*number);
+            let is_refused = self.leaves_nothing(&before, &does);
+            allow_writes(&database);
+            if is_refused {
+                assert_eq!(Kept::by(&self.opened_again()), was_kept);
+            }
+            is_refused
+        });
+        let refused = refused.count();
+        assert_ne!(self.everything(), before);
+        assert_eq!(Kept::by(&self.opened_again()), Kept::by(&self.gateway));
+        refused
     }
 
     pub(super) fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
@@ -200,7 +236,43 @@ pub(super) struct Everything {
     agents: agents::State,
     connectors: connectors::State,
     skills: skills::State,
+    leftover: Leftover,
+    made_on: BTreeMap<ProjectId, DeviceId>,
+    brought_by: BTreeMap<ProjectId, DeviceId>,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Kept {
+    state: State,
+    threads: Threads,
+    models: Models,
+    notifications: Notifications,
+    workers: BTreeSet<DeviceId>,
+    settings: Settings,
+    secrets: Secrets,
+    leftover: Leftover,
+    made_on: BTreeMap<ProjectId, DeviceId>,
+    brought_by: BTreeMap<ProjectId, DeviceId>,
+}
+
+impl Kept {
+    fn by(gateway: &Gateway) -> Self {
+        let core = gateway.core();
+        let index = &core.index;
+        Self {
+            state: index.state.clone(),
+            threads: index.threads.clone(),
+            models: index.models.clone(),
+            notifications: index.notifications.clone(),
+            workers: index.workers.keys().copied().collect(),
+            settings: core.settings.clone(),
+            secrets: core.secrets.clone(),
+            leftover: core.leftover.clone(),
+            made_on: core.made_on.clone(),
+            brought_by: core.brought_by.clone(),
+        }
+    }
 }
 
 fn tables(database: &Connection) -> Vec<String> {

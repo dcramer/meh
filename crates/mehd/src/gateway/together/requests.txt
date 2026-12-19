@@ -6,6 +6,7 @@ GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls
 PUT    /v2/connectors/{connector}/server admin    ChangeConnector
 DELETE /v2/devices/{device}             admin    RemoveDevice
 POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
+POST   /v2/devices/{device}/replace     admin    ReplaceDevice
 POST   /v2/devices/{device}/resume      admin    ResumeDevice
 POST   /v2/devices/{device}/suspend     admin    SuspendDevice
 POST   /v2/extensions                   admin    KeepExtension

@@ -1,10 +1,18 @@
 use super::removal;
-use crate::gateway::{Result, Step, components::skills, shared::settings::went};
+use crate::gateway::{
+    Result, Step,
+    components::{connectors, skills},
+    shared::settings::went,
+};
 
 pub fn fit(step: &mut Step) -> Result<()> {
     let (before, now) = (&step.index().state, step.settings());
     let devices = went(&before.devices, &now.devices);
     let profiles = went(&before.profiles, &now.profiles);
-    removal::forget(step, &devices, &profiles)?;
+    match step.replaced() {
+        Some(replaced) => removal::replace_device(step, replaced.old)?,
+        None => removal::forget(step, &devices, &profiles)?,
+    }
+    connectors::forget(step)?;
     skills::fit(step)
 }

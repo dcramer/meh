@@ -11,10 +11,7 @@ use meh_link::{
     pairing::Bytes,
 };
 use meh_proto::id::DeviceId;
-use std::time::{Duration, Instant};
 use tokio::sync::watch;
-
-const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 
 impl Gateway {
     pub fn challenge(&self) -> Challenge {
@@ -42,13 +39,11 @@ impl Gateway {
             return Err(GatewayError::SignedOut);
         }
         let receipt = self.receipt_for(&mut core, sign_in)?;
-        core.tokens.retain(|_, (_, until)| *until > Instant::now());
         let token = secret();
-        core.tokens
-            .insert(token.clone(), (sign_in.device, Instant::now() + TOKEN_LIFE));
+        let lasts = core.access.gives(sign_in.device, token.clone());
         Ok(Token {
             token,
-            expires_in_ms: TOKEN_LIFE.as_millis() as u64,
+            expires_in_ms: lasts.as_millis() as u64,
             receipt,
         })
     }
@@ -84,20 +79,7 @@ impl Gateway {
         Ok(checked.receipt)
     }
 
-    pub(super) fn forget_receipt(&self, core: &mut Core, device: DeviceId) {
-        if let Err(error) = core.receipts.forget(&core.store, device) {
-            meh_telemetry::report!(&error, "couldn't forget a device's receipt");
-        }
-    }
-
     pub(super) fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
-        let mut core = self.core();
-        let (device, until) = *core.tokens.get(token).ok_or(GatewayError::SignedOut)?;
-        if until <= Instant::now() {
-            return Err(GatewayError::SignedOut);
-        }
-        let session = core.sessions.entry(device);
-        let session = session.or_insert_with(|| watch::channel(()).0);
-        Ok((device, session.subscribe()))
+        self.core().access.who_has(token)
     }
 }

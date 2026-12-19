@@ -9,7 +9,7 @@ it. A new way to lock a device out needs its row here, with the way back.
 1. **Whoever is at the gateway is you.** A code made on the gateway's own computer (`meh setup code`, or the app when the
    gateway runs beside it) always gets a new app in. It's the last way back, so nothing may depend on having a client.
 2. **A device in doubt can't clear itself,** or anyone else, and lets nobody in or out: it makes no codes, and suspends,
-   resumes and removes no other device. It can always leave.
+   resumes, removes and replaces no other device. It can always leave.
 3. **Being away isn't suspicious.** Keys, receipts and the gateway's certificate don't run out after a week or a year.
 4. **A guess never locks anyone out. Proof may.** A key in two places is proof. A new network is a guess, so it may only
    ask.
@@ -61,9 +61,9 @@ What also depends on how things stand is a function in `gateway/shared/access.rs
 
 | | Asked before |
 | --- | --- |
-| **`beyond_doubt`:** there's no question about who asks | Answering one, making or taking a code, and suspending, resuming or removing another device |
+| **`beyond_doubt`:** there's no question about who asks | Answering one, making or taking a code, and suspending, resuming, removing or replacing another device |
 | **`not_itself`:** it's about another device | Answering a question, suspending and resuming |
-| **`not_the_gateway`:** it isn't about the gateway's own | Suspending, resuming and removing |
+| **`not_the_gateway`:** it isn't about the gateway's own | Suspending, resuming, removing and replacing |
 
 Whoever is at the gateway is you, so its own device is never in doubt. It can set keys and answer questions too.
 
@@ -99,6 +99,11 @@ A worker brings its history when it joins, and reports what it has. What that gi
 | **A new project's repository** | If the worker brought it when it first linked, before it had a group. Any other project is listed without a repository, and a client has to add that. `brought_by` has those |
 | **The repository of a project without one** | Once, if the project is for it. Never for chats, or one that the gateway knows only other groups' projects have |
 
+Which computer it's on is only a hint. It makes the app ask whether a new device is one you had, and a client beyond doubt
+has to say so with `ReplaceDevice`. The gateway refuses that unless both are on the same computer and the old one is off.
+The new one gets the old one's group in the same save as its threads, so it's never in between. `brought_by` stays with
+the computer: the new one has it from then on, and it's kept when a device is removed.
+
 A worker that's updated or comes back reports all of it again, but by then the gateway has it. The gateway's own device can
 bring its history at any time.
 
@@ -108,6 +113,7 @@ bring its history at any time.
 | --- | --- | --- |
 | **A laptop was closed for a week,** and the gateway is on another computer | It finds the gateway where it last was, checks its certificate, signs in with its own key and catches up. Nobody is asked anything | `a_gateway_that_moved…`, `whatever_shares_a_key_file…` |
 | **The gateway got another address meanwhile** | With Tailscale, nothing changes. Without: **Change address** in the app, `meh setup join <address>` on a worker. Only the gateway it paired with is accepted there | `a_gateway_that_moved_is_found_at_the_address_someone_types`, `joining_again_brings_a_device_back…` |
+| **A worker was set up again,** and has a new key | It joins as a new device, and the app asks if it's the old one. If you say so, it takes its place with all its threads. The old key no longer works, so if that comes back after all, it's let in only as another new device, with the threads the first lacks | `components/members/tests/replacing.rs` |
 | **A worker was off for a month** | It connects, and has an hour to update by itself. If it hasn't by then, it takes no new threads or messages until it has, and the app says so | `a_device_that_was_off_gets_an_hour…` |
 | **Its app was off for a month** | It connects and updates like any app. There's no limit for apps, phones or scripts | |
 | **The closed laptop is the gateway** | Threads elsewhere carry on, but no client can see or start any. The gateway belongs on what stays on | |
@@ -138,7 +144,8 @@ When something may be wrong with a device, there's one way to say it and one way
 | --- | --- | --- |
 | **`Concern`** | `meh-link/src/concern.rs` | Names what there is to ask about a device |
 | **`Gateway::raise`** | `gateway/concerns.rs` | Keeps it in the shared settings until it's answered, and logs it. Only the gateway raises one |
-| **`Suspended`** | `gateway/suspending.rs` | Cuts a device off until it's resumed, and settles its questions. It doesn't know who asked, or care why |
+| **`Suspended`** | `meh-link/src/shared.rs` | A setting, which also settles the device's questions. It doesn't know who asked, or care why |
+| **Being out** | `gateway/together/follow.rs` | After every save, ends the tokens, streams and link of each device that isn't there or is suspended. Whatever did that can't forget it |
 | **Words and answers** | `meh-client/src/asks.rs` | The line, the detail, the notification, and what to choose from |
 
 What notices something reports a fact, and neither asks nor suspends by itself. `gateway/receipts.rs` notices a copied

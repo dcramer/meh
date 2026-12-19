@@ -1,4 +1,7 @@
-use super::store::{Store, StoreError};
+use super::{
+    base::{Tx, db::keep},
+    store::{Store, StoreError},
+};
 use aws_lc_rs::hmac;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_proto::id::DeviceId;
@@ -111,11 +114,8 @@ impl Receipts {
         self.held.get(&device).map_or(0, |held| held.odd_in_a_row)
     }
 
-    pub fn forget(&mut self, store: &Store, device: DeviceId) -> Result<(), StoreError> {
-        match self.held.remove(&device) {
-            Some(_) => store.keep(KIND, &device, None::<&Held>),
-            None => Ok(()),
-        }
+    pub fn went(&mut self, device: DeviceId) {
+        self.held.remove(&device);
     }
 
     fn odd(&self, device: DeviceId, before: &Held, shown: &str) -> Option<Odd> {
@@ -150,9 +150,14 @@ impl Receipts {
     }
 }
 
+pub fn forget(tx: &Tx, device: DeviceId) -> Result<(), StoreError> {
+    keep(tx, KIND, &device, None::<&Held>)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::Keep;
 
     struct Bench {
         folder: meh_testing::Folder,
@@ -271,7 +276,9 @@ mod tests {
     fn a_removed_device_leaves_nothing() {
         let mut bench = Bench::new();
         bench.right("");
-        bench.receipts.forget(&bench.store, bench.device).unwrap();
+        let tx = bench.store.begin(Keep::ForSure).unwrap();
+        forget(&tx, bench.device).unwrap();
+        tx.commit().unwrap();
         let again = Receipts::open(&bench.store).unwrap();
         assert!(again.held.is_empty());
     }

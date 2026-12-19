@@ -1,8 +1,9 @@
 use super::endpoint::endpoint;
 use crate::{
     concern::Concern,
+    pairing::DeviceKind,
     shared::{
-        State,
+        Device, State,
         setting::{CantSet, Setting, there},
     },
 };
@@ -133,6 +134,52 @@ impl Setting for RemoveDevice {
 
     fn describe(&self, state: &State) -> String {
         format!("removed {}", state.device_name(self.device))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplaceDevice {
+    pub device: DeviceId,
+    pub old: DeviceId,
+}
+
+endpoint!(ReplaceDevice: POST "/v2/devices/{device}/replace" (device), Admin => ());
+
+impl Setting for ReplaceDevice {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        let device = there(&mut state.devices, &self.device, "device")?.clone();
+        let Some(old) = state.devices.get(&self.old).cloned() else {
+            return Ok(());
+        };
+        if self.device == self.old {
+            return Err(CantSet::because("a device can't take its own place"));
+        }
+        if [device.kind, old.kind] != [DeviceKind::Computer; 2] {
+            let why = "only a device that runs threads can take the place of another";
+            return Err(CantSet::because(why));
+        }
+        let mut concerns = device.concerns;
+        concerns.remove(&Concern::Joined);
+        let device = Device {
+            kind: device.kind,
+            key: device.key,
+            gateway: device.gateway,
+            suspended: device.suspended,
+            concerns,
+            name: old.name,
+            group: old.group,
+            tags: old.tags,
+            no_threads: old.no_threads,
+            most_turns: old.most_turns,
+        };
+        state.remove_device(self.old);
+        state.devices.insert(self.device, device);
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let (device, old) = (state.device_name(self.device), state.device_name(self.old));
+        format!("put {device} in the place of {old}")
     }
 }
 

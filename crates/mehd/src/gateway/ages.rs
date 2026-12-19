@@ -62,6 +62,10 @@ impl Ages {
         newer.any(|(_, at)| since(*at, now) >= ms(MAY_BE_BEHIND))
     }
 
+    pub fn went(&mut self, device: DeviceId) {
+        self.behind.remove(&device);
+    }
+
     fn had_time(&mut self, device: DeviceId, now: u64) -> bool {
         let first = *self.behind.entry(device).or_insert(now);
         since(first, now) >= ms(TO_CATCH_UP)

@@ -1,21 +1,176 @@
 use super::{
-    Core, Gateway, Result,
-    base::secrets,
-    chatgpt,
-    save::Step,
-    shared::settings,
-    sign_in,
-    store::{self, Gone},
+    Core, Gateway, Result, adding,
+    agents::leftover::{self, Leftover},
+    base::{db::keep, secrets},
+    builds, chatgpt, new_projects, receipts,
+    restarting::show_if_held,
+    save::{Replaced, Step},
+    shared::{
+        devices::others_on_its_computer,
+        settings::{self, went},
+    },
+    sign_in, store,
     suspending::suspended,
 };
 use crate::secrets::{is_chatgpt, is_sign_in};
-use meh_link::shared::State;
-use meh_proto::{id::DeviceId, profile::Harness};
-use std::collections::BTreeSet;
+use meh_link::{
+    api::{Index, Listed, News},
+    shared::State,
+};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::Harness,
+};
+use std::collections::BTreeMap;
+
+pub(super) type After = Box<dyn FnOnce(&Gateway, &mut Core)>;
+
+type By = BTreeMap<ProjectId, DeviceId>;
+
+#[derive(Clone, Copy)]
+pub(super) struct NotRedone<'a> {
+    pub(super) leftover: &'a Leftover,
+    pub(super) made_on: &'a By,
+    pub(super) brought_by: &'a By,
+}
 
 pub(super) fn fit(step: &mut Step) -> Result<()> {
-    let gone = Gone::of(step.index(), step.settings());
-    Ok(store::forget(step.tx(), &gone)?)
+    let (before, now) = (&step.index().state, step.settings());
+    let devices = went(&before.devices, &now.devices);
+    let profiles = went(&before.profiles, &now.profiles);
+    let (were_out, are_out) = (suspended(before), suspended(now));
+    for profile in profiles {
+        store::forget_profile(step.tx(), profile)?;
+    }
+    match step.replaced() {
+        Some(replaced) => replace_device(step, replaced)?,
+        None => {
+            for device in &devices {
+                forget_device(step, *device)?;
+            }
+        }
+    }
+    let is_there = |id: &&DeviceId| !devices.contains(id);
+    for device in were_out.difference(&are_out).filter(is_there) {
+        forget_receipt(step, *device)?;
+    }
+    if !devices.is_empty() || are_out.difference(&were_out).next().is_some() {
+        step.after(|_, core| {
+            core.offer = None;
+            core.attempts.clear();
+        });
+    }
+    Ok(())
+}
+
+fn forget_receipt(step: &mut Step, device: DeviceId) -> Result<()> {
+    receipts::forget(step.tx(), device)?;
+    step.after(move |_, core| core.receipts.went(device));
+    Ok(())
+}
+
+fn threads_of(index: &Index, worker: DeviceId) -> Vec<(ThreadId, Listed)> {
+    let threads = index.threads.iter();
+    let its = threads.filter(|(_, listed)| listed.worker == worker);
+    its.map(|(id, listed)| (*id, listed.clone())).collect()
+}
+
+fn projects_of(all: &By, device: DeviceId) -> Vec<ProjectId> {
+    let its = all.iter().filter(|(_, by)| **by == device);
+    its.map(|(project, _)| *project).collect()
+}
+
+fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
+    let NotRedone {
+        leftover: _,
+        made_on,
+        brought_by: _,
+    } = step.not_redone();
+    let threads = threads_of(step.index(), device);
+    for (thread, _) in &threads {
+        store::forget_thread(step.tx(), *thread).map_err(store::StoreError::from)?;
+    }
+    store::forget_deletions(step.tx(), device)?;
+    keep(step.tx(), leftover::KIND, &device, None::<&()>)?;
+    for project in projects_of(made_on, device) {
+        keep(step.tx(), new_projects::MADE_ON, &project, None::<&()>)?;
+    }
+    is_out_for_good(step, device)?;
+    step.after(move |gateway, core| {
+        core.leftover.remove(&device);
+        core.made_on.retain(|_, on| *on != device);
+        core.placed.retain(|_, on| *on != device);
+        for (thread, _) in threads {
+            gateway.unlist(core, thread);
+        }
+    });
+    Ok(())
+}
+
+fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()> {
+    let NotRedone {
+        leftover,
+        made_on,
+        brought_by,
+    } = step.not_redone();
+    for (thread, mut listed) in threads_of(step.index(), old) {
+        listed.worker = new;
+        show_if_held(step.index(), thread, &mut listed);
+        store::put_thread(step.tx(), thread, &listed).map_err(store::StoreError::from)?;
+        let listed = Box::new(listed);
+        step.show(News::Thread { thread, listed });
+    }
+    store::hand_over_deletions(step.tx(), old, new)?;
+    for (kind, all) in [
+        (new_projects::MADE_ON, made_on),
+        (adding::BROUGHT_BY, brought_by),
+    ] {
+        for project in projects_of(all, old) {
+            keep(step.tx(), kind, &project, Some(&new))?;
+        }
+    }
+    let agents = leftover::handed_over(leftover, old, new);
+    keep(step.tx(), leftover::KIND, &old, None::<&()>)?;
+    if agents.as_ref() != leftover.get(&new) {
+        keep(step.tx(), leftover::KIND, &new, agents.as_ref())?;
+    }
+    is_out_for_good(step, old)?;
+    step.after(move |_, core| {
+        core.leftover.remove(&old);
+        core.leftover.extend(agents.map(|agents| (new, agents)));
+        let made_on = core.made_on.values_mut();
+        let all = made_on.chain(core.brought_by.values_mut());
+        let all = all.chain(core.placed.values_mut());
+        all.filter(|on| **on == old).for_each(|on| *on = new);
+    });
+    Ok(())
+}
+
+fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
+    store::forget_device(step.tx(), device)?;
+    builds::forget_handed(step.tx(), device)?;
+    forget_receipt(step, device)?;
+    let beside = others_on_its_computer(step.index(), device);
+    step.after(move |gateway, core| {
+        let index = core.index.index_mut();
+        index.workers.remove(&device);
+        index.loads.remove(&device);
+        index.apps.remove(&device);
+        core.used.remove(&device);
+        core.adding.remove(&device);
+        core.builds.went(device);
+        core.ages.went(device);
+        core.chatgpts.remove(&device);
+        core.githubs.remove(&device);
+        core.signing_in.went(device);
+        core.asking_for_tools.went(device);
+        for worker in beside {
+            gateway.end_link(core, worker);
+        }
+        gateway.0.restarted.send_replace(());
+        gateway.0.builds_changed.notify_one();
+    });
+    Ok(())
 }
 
 fn has_new_connectors(before: &State, now: &State) -> bool {
@@ -27,9 +182,8 @@ fn has_new_connectors(before: &State, now: &State) -> bool {
 pub(super) struct Went {
     are_new_settings: bool,
     has_new_connectors: bool,
-    gone: Gone,
+    profiles: Vec<ProfileId>,
     had_agents: Vec<(DeviceId, Harness)>,
-    were_suspended: BTreeSet<DeviceId>,
     forgotten: Vec<(String, secrets::Secret)>,
 }
 
@@ -41,13 +195,12 @@ impl Went {
     ) -> Self {
         let before = core.settings.state();
         let next = settings.map_or(before, |changed| &changed.state);
-        let gone = Gone::of(&core.index, next);
+        let profiles = went(&before.profiles, &next.profiles);
         Self {
             are_new_settings: settings.is_some(),
             has_new_connectors: has_new_connectors(before, next),
-            had_agents: core.agents_of(&gone.profiles),
-            gone,
-            were_suspended: suspended(before),
+            had_agents: core.agents_of(&profiles),
+            profiles,
             forgotten,
         }
     }
@@ -58,21 +211,11 @@ impl Went {
 }
 
 impl Gateway {
-    pub(super) fn shut_out_who_went(&self, core: &mut Core, went: &Went) {
-        if !went.are_new_settings {
-            return;
-        }
+    pub(super) fn forget_profiles_that_went(&self, core: &mut Core, went: &Went) {
         core.note_leftover(went.had_agents.clone());
-        for profile in &went.gone.profiles {
+        for profile in &went.profiles {
             core.index.index_mut().quotas.remove(profile);
         }
-        for device in &went.gone.devices {
-            self.cut_off(core, *device);
-        }
-        for thread in &went.gone.threads {
-            self.unlist(core, *thread);
-        }
-        self.follow_suspensions(core, &went.were_suspended);
     }
 
     pub(super) fn follow_whats_not_redone(&self, core: &mut Core, went: Went) {

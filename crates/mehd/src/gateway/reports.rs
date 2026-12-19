@@ -1,6 +1,6 @@
 use super::{
     Core, Gateway, Keep, Result, components::connectors, following::Wake, save::While,
-    together::reports,
+    shared::devices::others_on_its_computer, together::reports,
 };
 use crate::{log_error, now_ms};
 use meh_link::api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order};
@@ -8,6 +8,18 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
 };
+use std::collections::BTreeSet;
+
+impl Core {
+    fn deleted_on_its_computer(&self, worker: DeviceId) -> Result<BTreeSet<ThreadId>> {
+        let mut deleted = BTreeSet::new();
+        for one in others_on_its_computer(&self.index, worker) {
+            deleted.extend(self.store.deletions(one)?);
+        }
+        deleted.extend(self.store.deletions(worker)?);
+        Ok(deleted)
+    }
+}
 
 impl Gateway {
     pub(super) fn take(&self, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
@@ -32,12 +44,18 @@ impl Gateway {
                     core.index.threads.iter().filter(|(id, listed)| {
                         listed.worker == worker && !threads.contains_key(id)
                     });
-                for thread in gone.map(|(id, _)| *id).collect::<Vec<_>>() {
-                    self.forget(core, thread)?;
+                let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
+                for thread in &gone {
+                    self.forget(core, *thread)?;
                 }
-                let deletions = core.store.deletions(worker)?;
+                if !gone.is_empty() {
+                    for beside in others_on_its_computer(&core.index, worker) {
+                        self.end_link(core, beside);
+                    }
+                }
+                let deleted = core.deleted_on_its_computer(worker)?;
                 for (thread, (project, summary)) in threads {
-                    if owns(core, thread) && !deletions.contains(&thread) {
+                    if owns(core, thread) && !deleted.contains(&thread) {
                         self.list(
                             core,
                             thread,
@@ -49,7 +67,7 @@ impl Gateway {
                         )?;
                     }
                 }
-                for thread in deletions {
+                for thread in core.store.deletions(worker)? {
                     let what = order::Thread {
                         thread,
                         command: ThreadCommand::Delete.into(),
@@ -95,6 +113,10 @@ impl Gateway {
                 project,
                 summary,
             } if owns(core, thread) => {
+                let is_new = !core.index.threads.contains_key(&thread);
+                if is_new && core.deleted_on_its_computer(worker)?.contains(&thread) {
+                    return Ok(());
+                }
                 self.list(
                     core,
                     thread,
@@ -231,7 +253,6 @@ impl Gateway {
     }
 
     pub(super) fn unlist(&self, core: &mut Core, thread: ThreadId) {
-        core.index.index_mut().threads.remove(&thread);
         self.forget_notifications(core, thread);
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));

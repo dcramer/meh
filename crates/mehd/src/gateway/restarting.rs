@@ -1,6 +1,6 @@
 use super::{Core, Gateway, Result};
 use crate::update::trial::REACHES_WITHIN;
-use meh_link::api::{Listed, News, What, WorkerInfo};
+use meh_link::api::{Index, Listed, News, What, WorkerInfo};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::HeldBy,
@@ -17,21 +17,26 @@ impl Core {
     }
 
     pub(super) fn show_if_held(&self, thread: ThreadId, listed: &mut Listed) {
-        let held = self.held(listed.worker, thread);
-        listed.summary.store_held(held);
+        show_if_held(&self.index, thread, listed);
     }
+}
 
-    fn held(&self, worker: DeviceId, thread: ThreadId) -> Option<HeldBy> {
-        self.index.workers.get(&worker)?.holds(thread)
-    }
+pub(super) fn show_if_held(index: &Index, thread: ThreadId, listed: &mut Listed) {
+    let held = held(index, listed.worker, thread);
+    listed.summary.store_held(held);
+}
+
+fn held(index: &Index, worker: DeviceId, thread: ThreadId) -> Option<HeldBy> {
+    index.workers.get(&worker)?.holds(thread)
 }
 
 impl Gateway {
     pub(super) fn show_whats_held(&self, core: &mut Core, worker: DeviceId) -> Result<()> {
         let there = core.index.threads.iter();
         let there = there.filter(|(_, listed)| listed.worker == worker);
-        let changed =
-            there.filter(|(id, listed)| listed.summary.as_stored().held != core.held(worker, **id));
+        let changed = there.filter(|(id, listed)| {
+            listed.summary.as_stored().held != held(&core.index, worker, **id)
+        });
         let changed: Vec<_> = changed.map(|(id, listed)| (*id, listed.clone())).collect();
         for (thread, listed) in changed {
             self.list(core, thread, listed)?;

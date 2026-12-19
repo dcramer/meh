@@ -353,9 +353,6 @@ impl Gateway {
     pub(super) fn forget_notifications(&self, core: &mut Core, thread: ThreadId) {
         core.rows.put_back.remove(&thread);
         core.rows.unread.remove(&thread);
-        if let Err(error) = core.store.remove_notifications_of(thread) {
-            meh_telemetry::report!(error, "couldn't forget a thread's notifications");
-        }
         self.show(core, thread, now_ms());
     }
 

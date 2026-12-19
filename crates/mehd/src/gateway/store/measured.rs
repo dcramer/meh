@@ -119,7 +119,7 @@ fn whole(count: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Gone, STEPS, open};
+    use super::super::{STEPS, forget_device, open};
     use super::*;
     use crate::migrate::migrate;
     use meh_link::{
@@ -243,11 +243,7 @@ mod tests {
 
         let store = folder.store();
         assert_eq!(store.measured(worker).unwrap().unwrap().load, sent.load);
-        let gone = Gone {
-            devices: vec![worker],
-            ..Gone::default()
-        };
-        super::super::forget(&store.durable.0, &gone).unwrap();
+        forget_device(&store.durable.0, worker).unwrap();
         assert_eq!(store.measured(worker).unwrap(), None);
         assert_eq!(store.moments(worker, NOW).unwrap(), []);
     }

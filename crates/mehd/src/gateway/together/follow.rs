@@ -1,5 +1,13 @@
-use crate::gateway::{Components, View, components::skills};
+use crate::gateway::{Components, View, components::skills, shared::access::is_in};
 use meh_link::api::order;
+use meh_proto::id::DeviceId;
+
+pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
+    view.ends_for_who_is_out();
+    let mut linked = view.linked();
+    linked.retain(|worker| !is_in(&view.index().state, *worker));
+    linked
+}
 
 pub fn follow(view: &mut View) {
     let Components {

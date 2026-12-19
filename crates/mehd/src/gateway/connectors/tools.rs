@@ -15,6 +15,12 @@ pub(in crate::gateway) struct Asking {
     ahead: BTreeMap<DeviceId, BTreeMap<ConnectorId, u64>>,
 }
 
+impl Asking {
+    pub(in crate::gateway) fn went(&mut self, worker: DeviceId) {
+        self.ahead.remove(&worker);
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct New {
     connector: ConnectorId,

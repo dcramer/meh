@@ -154,20 +154,29 @@ impl Gateway {
 
     async fn tell_thread(
         &self,
-        worker: DeviceId,
+        mut worker: DeviceId,
         device: DeviceId,
         thread: ThreadId,
         command: ForThread,
     ) -> Result<Value> {
         let deleting = command == ThreadCommand::Delete.into();
-        match self.pass_to_thread(worker, device, thread, command).await {
-            Err(GatewayError::Offline(_)) if deleting => {
-                let mut core = self.core();
-                core.store.delete_later(thread, worker)?;
-                self.unlist(&mut core, thread);
-                Ok(Value::Null)
+        loop {
+            let asked = self.pass_to_thread(worker, device, thread, command.clone());
+            match asked.await {
+                Err(GatewayError::Offline(_)) if deleting => {}
+                result => return result,
             }
-            result => result,
+            let mut core = self.core();
+            let its = core.index.threads.get(&thread).map(|listed| listed.worker);
+            match its {
+                Some(now) if now != worker => worker = now,
+                Some(_) => {
+                    core.store.delete_later(thread, worker)?;
+                    self.unlist(&mut core, thread);
+                    return Ok(Value::Null);
+                }
+                None => return Ok(Value::Null),
+            }
         }
     }
 

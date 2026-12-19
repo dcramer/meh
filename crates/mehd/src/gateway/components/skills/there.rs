@@ -77,6 +77,10 @@ impl Lists {
         })
     }
 
+    pub fn forget(&mut self, gone: &[DeviceId]) {
+        self.0.retain(|of, _| !gone.contains(&of.worker));
+    }
+
     fn asks(&mut self, of: Of, given: &[Skill], now_ms: u64) {
         let is_kept = |list: &List| is_within(list.asked_ms, FORGOTTEN_AFTER, now_ms);
         self.0.retain(|_, list| is_kept(list));

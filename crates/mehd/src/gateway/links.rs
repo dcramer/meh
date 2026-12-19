@@ -1,5 +1,6 @@
 use super::{
-    Core, Gateway, GatewayError, Result, components::connectors, following::Wake, together::devices,
+    Core, Gateway, GatewayError, Result, components::connectors, following::Wake,
+    shared::access::is_in, together::devices,
 };
 use crate::now_ms;
 use meh_link::{
@@ -108,6 +109,9 @@ impl Gateway {
         let mut core = self.core();
         let id = core.links.next();
         let (orders, received) = mpsc::unbounded_channel();
+        if !is_in(core.settings.state(), worker) {
+            return (id, received);
+        }
         let link = Link {
             id,
             orders,
@@ -152,7 +156,8 @@ impl Gateway {
                 gone_ms: Some(now_ms()),
                 ..info.clone()
             };
-            if let Err(error) = core.store.put_worker(worker, &info) {
+            let is_there = core.settings.state().devices.contains_key(&worker);
+            if is_there && let Err(error) = core.store.put_worker(worker, &info) {
                 meh_telemetry::report!(error, "couldn't save when a device left");
             }
             core.index.show(News::Worker {

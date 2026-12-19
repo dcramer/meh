@@ -7,9 +7,9 @@ use super::{
     changes,
     components::{agents, connectors, skills, usage},
     links::Links,
-    not_redone::{self, Went},
+    not_redone::{self, After, NotRedone, Went},
     shared::{
-        access::{Access, Caller, not_suspended},
+        access::{Access, Caller, is_in, not_suspended},
         github::GitHub,
         settings::{self, Id, StagedSettings},
     },
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{aside::aside, now_ms};
 use meh_link::{
-    api::{Index, News, Scope, What},
+    api::{Index, News, Scope, What, members::ReplaceDevice},
     shared::{self, setting::Setting},
 };
 use meh_proto::{hlc::Stamp, id::DeviceId};
@@ -77,6 +77,12 @@ impl Part for usage::Book {
 
 type Later = Box<dyn FnOnce(&mut Components)>;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Replaced {
+    pub old: DeviceId,
+    pub new: DeviceId,
+}
+
 pub struct Step<'a> {
     index: &'a Index,
     parts: &'a Components,
@@ -85,7 +91,11 @@ pub struct Step<'a> {
     settings: StagedSettings<'a>,
     secrets: StagedSecrets<'a>,
     access: &'a Access,
+    links: &'a Links,
+    not_redone: NotRedone<'a>,
+    replaced: Option<Replaced>,
     later: Vec<Later>,
+    after: Vec<After>,
     news: Vec<News>,
     lines: Vec<String>,
     newest: Option<Stamp>,
@@ -131,8 +141,31 @@ impl<'a> Step<'a> {
         Ok(())
     }
 
+    pub fn replace(&mut self, asked: &ReplaceDevice) -> Result<()> {
+        self.set(asked)?;
+        let ReplaceDevice { device: new, old } = *asked;
+        self.replaced = Some(Replaced { old, new });
+        Ok(())
+    }
+
+    pub fn replaced(&self) -> Option<Replaced> {
+        self.replaced
+    }
+
     pub fn access(&self) -> &'a Access {
         self.access
+    }
+
+    pub fn is_linked(&self, worker: DeviceId) -> bool {
+        self.links.contains_key(&worker)
+    }
+
+    pub(super) fn not_redone(&self) -> NotRedone<'a> {
+        self.not_redone
+    }
+
+    pub(super) fn after(&mut self, does: impl FnOnce(&Gateway, &mut Core) + 'static) {
+        self.after.push(Box::new(does));
     }
 
     pub fn beyond_doubt(&self, caller: &Caller) -> Result<()> {
@@ -191,6 +224,7 @@ impl<'a> Step<'a> {
             settings,
             secrets,
             later: self.later,
+            after: self.after,
             news: self.news,
             newest: self.newest,
         })
@@ -202,6 +236,7 @@ struct Kept {
     settings: Option<settings::Changed>,
     secrets: secrets::Changed,
     later: Vec<Later>,
+    after: Vec<After>,
     news: Vec<News>,
     newest: Option<Stamp>,
 }
@@ -212,7 +247,7 @@ pub struct View<'a> {
     links: &'a mut Links,
     work: &'a mut Work<Gateway>,
     github: &'a GitHub,
-    access: &'a Access,
+    access: &'a mut Access,
 }
 
 impl View<'_> {
@@ -238,6 +273,10 @@ impl View<'_> {
 
     pub fn is_the_gateway(&self) -> bool {
         self.access.is_the_gateway().is_ok()
+    }
+
+    pub fn ends_for_who_is_out(&mut self) {
+        self.access.ends_for_who_is_out(&self.board.state);
     }
 
     pub fn work<T>(&mut self, change: impl FnOnce(&mut Work<Gateway>) -> T) -> T {
@@ -290,7 +329,9 @@ impl Core {
         not_suspended(settings, device)?;
         self.access.may(settings, device, &[Scope::Member])?;
         let answer = self.save_by(Some(device), While::ItsTheGateway, keep, work)?;
-        self.used.insert(device, now_ms());
+        if is_in(self.settings.state(), device) {
+            self.used.insert(device, now_ms());
+        }
         Ok(answer)
     }
 
@@ -311,6 +352,10 @@ impl Core {
             settings,
             secrets,
             access,
+            links,
+            leftover,
+            made_on,
+            brought_by,
             ..
         } = self;
         let now_ms = now_ms();
@@ -325,7 +370,15 @@ impl Core {
                 settings: StagedSettings::new(settings),
                 secrets: StagedSecrets::new(secrets, now_ms),
                 access,
+                links,
+                not_redone: NotRedone {
+                    leftover,
+                    made_on,
+                    brought_by,
+                },
+                replaced: None,
                 later: vec![],
+                after: vec![],
                 news: vec![],
                 lines: vec![],
                 newest: None,
@@ -343,6 +396,7 @@ impl Core {
             settings,
             secrets,
             later,
+            after,
             news,
             newest,
         } = kept;
@@ -361,6 +415,12 @@ impl Core {
         let newest = changes::newest(known.max(newest), &self.index.state);
         if newest != known {
             self.index.index_mut().newest = newest;
+        }
+        if let Some(gateway) = self.within.upgrade().map(Gateway) {
+            for device in follow::who_is_out(&mut self.view()) {
+                gateway.end_link(self, device);
+            }
+            after.into_iter().for_each(|does| does(&gateway, self));
         }
         news.into_iter().for_each(|news| self.index.show(news));
         let are_shown = went.as_ref().is_some_and(Went::are_new_settings);
@@ -381,7 +441,7 @@ impl Core {
     fn follow(&mut self, went: Went) {
         let gateway = self.within.upgrade().map(Gateway);
         if let Some(gateway) = &gateway {
-            gateway.shut_out_who_went(self, &went);
+            gateway.forget_profiles_that_went(self, &went);
         }
         if went.are_new_settings() {
             self.show_settings();
@@ -399,7 +459,7 @@ impl Core {
             links: &mut self.links,
             work: &mut self.work,
             github: &self.github,
-            access: &self.access,
+            access: &mut self.access,
         }
     }
 }
@@ -411,7 +471,7 @@ mod tests {
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
-        bench::{self, Bench, Everything, allow_writes},
+        bench::{self, Bench},
         shared::access::Moving,
         together::{removal, reports},
     };
@@ -506,31 +566,6 @@ mod tests {
             let said = profiles.iter().map(|id| (*id, only(model)));
             reports::models(&mut self.gateway().core(), worker, said.collect(), 5)
         }
-
-        fn leaves_nothing(&self, before: &Everything, does: impl FnOnce() -> Result<()>) -> bool {
-            let (_, mut news) = self.gateway().core().index.follow();
-            if does().is_ok() {
-                return false;
-            }
-            assert_eq!(self.bench.everything(), *before);
-            assert!(news.try_recv().is_err(), "nobody hears of it");
-            true
-        }
-
-        fn refused_at_each_write(&self, does: impl Fn() -> Result<()>) -> usize {
-            let before = self.bench.everything();
-            let refused = (1..).take_while(|number| {
-                let database = self.bench.refuse_write(*number);
-                let is_refused = self.leaves_nothing(&before, &does);
-                allow_writes(&database);
-                is_refused
-            });
-            let refused = refused.count();
-            assert_ne!(self.bench.everything(), before);
-            let again = self.bench.opened_again().index().models;
-            assert_eq!(again, self.gateway().index().models);
-            refused
-        }
     }
 
     #[test]
@@ -549,7 +584,7 @@ mod tests {
                     Ok(())
                 })
         };
-        assert_eq!(office.refused_at_each_write(both), 3);
+        assert_eq!(office.bench.refused_at_each_write(both), 3);
         let models = office.gateway().index().models;
         assert!(!models[&gone].said_by.contains(&worker));
 
@@ -559,7 +594,7 @@ mod tests {
                 removal::forget(step, &[other], &[gone])
             })
         };
-        assert_eq!(office.refused_at_each_write(removes), 2);
+        assert_eq!(office.bench.refused_at_each_write(removes), 2);
         let models = office.gateway().index().models;
         assert_eq!(models.keys().collect::<Vec<_>>(), [&profile]);
         assert_eq!(models[&profile].said_by, [worker].into());
@@ -583,7 +618,7 @@ mod tests {
             Moving::To("desk".into()),
         ] {
             moves(moving);
-            assert!(office.leaves_nothing(&before, asked_for));
+            assert!(office.bench.leaves_nothing(&before, asked_for));
             assert!(matches!(asked_for(), Err(GatewayError::Moving(_))));
         }
         office.says(worker, "new", &office.profiles).unwrap();
@@ -614,7 +649,7 @@ mod tests {
         let lists = office.workers.len() * office.profiles.len();
         let each = ["its settings", "that it's gone", "a line in the log"].len();
         let writes = lists + gone.len() * each;
-        assert_eq!(office.refused_at_each_write(removes), writes);
+        assert_eq!(office.bench.refused_at_each_write(removes), writes);
         assert!(office.gateway().index().models.is_empty());
     }
 
@@ -676,14 +711,14 @@ mod tests {
                 Ok(())
             })
         };
-        assert!(office.leaves_nothing(&before, never_kept));
+        assert!(office.bench.leaves_nothing(&before, never_kept));
         let changed_its_mind = || {
             act(&|step| {
                 swaps(step)?;
                 Err(Failure::from("no").into())
             })
         };
-        assert!(office.leaves_nothing(&before, changed_its_mind));
+        assert!(office.bench.leaves_nothing(&before, changed_its_mind));
 
         let writes = [
             "the new one",
@@ -693,7 +728,10 @@ mod tests {
             "the new key",
             "a line in the log",
         ];
-        assert_eq!(office.refused_at_each_write(|| act(&swaps)), writes.len());
+        assert_eq!(
+            office.bench.refused_at_each_write(|| act(&swaps)),
+            writes.len()
+        );
         let left = office.gateway().index().state.connectors;
         assert_eq!(left.keys().collect::<Vec<_>>(), [&new]);
         assert_eq!(bench.holds(&theirs), None);
@@ -828,7 +866,7 @@ mod tests {
                 })
         };
         let changed_its_mind = || then(|_| Err(Failure::from("no").into()));
-        assert!(office.leaves_nothing(&before, changed_its_mind));
+        assert!(office.bench.leaves_nothing(&before, changed_its_mind));
         let never_kept = || {
             then(|step| {
                 cant_be_kept(step);
@@ -837,7 +875,7 @@ mod tests {
         };
         let refused = |error: &GatewayError| error.to_string().contains("FOREIGN KEY");
         let mut why = None;
-        assert!(office.leaves_nothing(&before, || {
+        assert!(office.bench.leaves_nothing(&before, || {
             never_kept().inspect_err(|error| why = Some(refused(error)))
         }));
         assert_eq!(why, Some(true));

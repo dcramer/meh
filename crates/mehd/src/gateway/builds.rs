@@ -1,5 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Result,
+    base::{Tx, db::keep},
     handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, TurnedDown, is_whole},
     store::Store,
 };
@@ -86,6 +87,10 @@ where
 }
 
 impl Builds {
+    pub fn went(&mut self, device: DeviceId) {
+        self.handed.remove(&device);
+    }
+
     pub fn open(home: &Path, store: &Store) -> Result<Self> {
         let folder = folder(home);
         arriving::clear(&folder);
@@ -166,6 +171,9 @@ impl Core {
     }
 
     fn write_down(&mut self, device: DeviceId, change: impl FnOnce(&mut Handed)) {
+        if !self.settings.state().devices.contains_key(&device) {
+            return;
+        }
         let before = self.builds.handed.get(&device);
         let mut handed = before.cloned().unwrap_or_default();
         change(&mut handed);
@@ -181,13 +189,10 @@ impl Core {
     pub(super) fn heard_of_builds(&mut self, worker: DeviceId, info: &WorkerInfo) {
         self.write_down(worker, |handed| handed.heard(info, now_ms()));
     }
+}
 
-    pub(super) fn forget_handed(&mut self, device: DeviceId) {
-        self.builds.handed.remove(&device);
-        if let Err(error) = self.store.keep(HANDED, &device, None::<&Handed>) {
-            meh_telemetry::report!(error, "couldn't forget how a device's updates went");
-        }
-    }
+pub(super) fn forget_handed(tx: &Tx, device: DeviceId) -> Result<()> {
+    Ok(keep(tx, HANDED, &device, None::<&Handed>)?)
 }
 
 fn say(error: impl ToString) -> GatewayError {

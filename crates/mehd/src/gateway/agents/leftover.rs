@@ -31,6 +31,16 @@ impl Note {
     }
 }
 
+pub fn handed_over(
+    all: &Leftover,
+    from: DeviceId,
+    to: DeviceId,
+) -> Option<BTreeMap<Harness, Note>> {
+    let agents = all.get(&from).into_iter().chain(all.get(&to)).flatten();
+    let agents: BTreeMap<_, _> = agents.map(|(of, note)| (*of, *note)).collect();
+    (!agents.is_empty()).then_some(agents)
+}
+
 fn has_a_copy_of_mehs_own(info: &WorkerInfo, of: Harness) -> bool {
     let version = info.versions.get(of.name());
     presence(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
@@ -117,7 +127,9 @@ impl Core {
     }
 
     pub(in crate::gateway) fn note_leftover(&mut self, agents: Vec<(DeviceId, Harness)>) {
-        for (worker, of) in agents {
+        let is_there = |id: &DeviceId| self.index.state.devices.contains_key(id);
+        let there = agents.into_iter().filter(|(worker, _)| is_there(worker));
+        for (worker, of) in there.collect::<Vec<_>>() {
             let notes = self.leftover.entry(worker).or_default();
             if notes.contains_key(&of) {
                 continue;
@@ -126,12 +138,6 @@ impl Core {
             let info = self.index.workers.get(&worker);
             note.follow(info.and_then(|info| own_sign_in(info, of)));
             notes.insert(of, note);
-            self.save_leftover(worker);
-        }
-    }
-
-    pub(in crate::gateway) fn forget_leftover(&mut self, worker: DeviceId) {
-        if self.leftover.remove(&worker).is_some() {
             self.save_leftover(worker);
         }
     }

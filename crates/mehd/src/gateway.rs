@@ -89,7 +89,6 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, MutexGuard, OnceLock, Weak},
-    time::Instant,
 };
 use store::Store;
 use tokio::sync::{Notify, broadcast, watch};
@@ -199,8 +198,6 @@ struct Core {
     used_challenges: Used,
     receipts: Receipts,
     ages: Ages,
-    tokens: HashMap<String, (DeviceId, Instant)>,
-    sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: Links,
     open_apps: HashMap<DeviceId, usize>,
     watches: HashMap<ThreadId, Watched>,
@@ -358,8 +355,6 @@ impl Gateway {
             used_challenges: Used::default(),
             receipts,
             ages,
-            tokens: HashMap::new(),
-            sessions: HashMap::new(),
             links: Links::default(),
             open_apps: HashMap::new(),
             watches: HashMap::new(),

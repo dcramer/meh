@@ -4,7 +4,7 @@ use meh_link::{
     api::{
         AgentVersion, ErrorCode, FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway,
         StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand,
-        for_worker,
+        WorkerInfo, for_worker, members::ReplaceDevice,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -2760,6 +2760,74 @@ async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
     let joined = client::pair_machine(address, &code, false, introduction, machine).await;
     let (_, name) = joined.unwrap();
     assert_eq!(name.as_deref(), Some("gpu-01 2"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_thats_set_up_again_goes_on_with_its_threads() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let threads = [remote.start("one").await, remote.start("two").await];
+    let machine = Some("the same one".to_owned());
+    let says = |info: &mut WorkerInfo| info.machine.clone_from(&machine);
+    remote.desk.set_info(says);
+    until(&mut news, &mut index, |index| {
+        index.workers[&remote.worker].machine == machine
+    })
+    .await;
+    remote.link.abort();
+    until(&mut news, &mut index, |index| {
+        !index.workers[&remote.worker].online
+    })
+    .await;
+
+    let again = remote.net.join("gpu-01", DeviceKind::Computer).await;
+    let (old, new) = (remote.worker, again.paired().device);
+    let replaces = ReplaceDevice { device: new, old };
+    let refused = remote.app.ask(replaces).await.unwrap_err();
+    let refused = refused.to_string();
+    assert!(refused.contains("isn't the same computer"), "{refused}");
+    let linked = link::stay_linked(
+        again.clone(),
+        remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    );
+    remote.link = tokio::spawn(linked);
+    until(&mut news, &mut index, |index| {
+        let its = index.workers.get(&new);
+        its.is_some_and(|its| its.online && its.machine == machine)
+    })
+    .await;
+    assert!(threads.iter().all(|id| index.threads[id].worker == old));
+
+    let refused = remote.client.ask(replaces).await.unwrap_err();
+    assert!(refused.to_string().contains("only a client"), "{refused}");
+    for _ in 0..2 {
+        remote.app.ask(replaces).await.unwrap();
+    }
+    until(&mut news, &mut index, |index| {
+        assert!(threads.iter().all(|id| index.threads.contains_key(id)));
+        let is_back = index.workers.get(&new).is_some_and(|its| its.online);
+        is_back && !index.state.devices.contains_key(&old)
+    })
+    .await;
+    assert!(threads.iter().all(|id| index.threads[id].worker == new));
+    assert_eq!(index.state.devices[&new].name, "gpu-01");
+    let out = remote.client.get::<Index>("/v1/index").await.unwrap_err();
+    let is_out = matches!(
+        &out,
+        ClientError::Refused {
+            code: ErrorCode::NotPaired,
+            ..
+        }
+    );
+    assert!(is_out, "{out:?}");
+
+    let gateway = remote.net.gateway.clone();
+    let is_linked = async || gateway.is_linked(new);
+    meh_testing::until(is_linked, |is_linked| *is_linked).await;
+    remote.send(threads[0], "Go on").await.unwrap();
+    assert_eq!(gateway.index().threads.len(), threads.len());
 }
 
 #[tokio::test(flavor = "multi_thread")]

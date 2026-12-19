@@ -147,12 +147,34 @@ kind of `News`, and a line in `Index::apply`.
 3. If either changed, the save ends with what follows from that: `State::settle` puts the settings right by themselves,
    `together/fit.rs` lets components drop what's about something gone, and secrets that nothing names go.
 4. If anything fails, also at the end, nothing changed on disk or in memory, and nobody heard.
-5. Once it's saved, memory changes, then clients hear it, and `together/follow.rs` tells workers. That only sends.
+5. Once it's saved, memory changes. Then whoever is out by the settings loses its tokens, streams and link, clients hear
+   the news, and `together/follow.rs` tells workers. That only sends.
 
 `Core::act` is a save that somebody asked for: `log` in its `Step` says what they did, and is saved with it. When nothing
 changed, nothing is logged.
 
-`gateway/not_redone.rs` has what else has to happen then, until its component is redone.
+`gateway/not_redone.rs` has what else has to happen then, until its component is redone. Its part of the save is `fit`,
+which writes with the same `tx()` and says with `after` what follows in memory.
+
+### Removing and replacing
+
+A device goes in one save, whatever removed it: a request, `meh`, or an older app. `together/removal.rs` takes the
+components apart by name for it, once for a device that's removed and once for one whose place another takes. So a new
+component says what both mean to it. `not_redone.rs` has the same two functions for the rest.
+
+| | Removed | Another takes its place |
+| --- | --- | --- |
+| **Threads,** and those to delete once it's back | Leave the list | Are the new one's |
+| **Notifications** | Go with their threads | Stay |
+| **Agents it still has to remove** | Forgotten | The new one has to: it's the same computer |
+| **Which projects were made on it** | Forgotten | They were made on the new one |
+| **Which projects it brought without a repository** | Stays, or any device could say the repository | The new one brought them |
+| **What it said and was asked:** its info, load, models, skills, receipt, how its updates went, sign-ins it began | Forgotten | Forgotten. The new one has its own |
+| **What was used** | Stays | Stays, and a turn that the new one reports again counts once |
+
+Both end the link of the other devices on that computer, so they say again what they have. That's how a thread gets back in
+the list when another device there has it too. After a replacement, a thread that the new one lacks goes only once it has
+said so: until then all of them stay, however long it's off.
 
 With `While::ItsTheGateway` it's refused once the gateway moves, before the work runs. That's for all that people ask for.
 `While::ItMoves` is for what a device reports, which would be lost otherwise, and for what moving itself writes.

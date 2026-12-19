@@ -8,6 +8,13 @@ use meh_link::{
     shared::{State, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -63,12 +70,41 @@ pub struct Access {
     own: DeviceId,
     name: String,
     moving: Moving,
+    tokens: HashMap<String, (DeviceId, Instant)>,
+    sessions: HashMap<DeviceId, watch::Sender<()>>,
 }
 
 impl Access {
     pub fn new(own: DeviceId, name: String) -> Self {
-        let moving = Moving::No;
-        Self { own, name, moving }
+        Self {
+            own,
+            name,
+            moving: Moving::No,
+            tokens: HashMap::new(),
+            sessions: HashMap::new(),
+        }
+    }
+
+    pub fn gives(&mut self, device: DeviceId, token: String) -> Duration {
+        let now = Instant::now();
+        self.tokens.retain(|_, (_, until)| *until > now);
+        self.tokens.insert(token, (device, now + TOKEN_LIFE));
+        TOKEN_LIFE
+    }
+
+    pub fn who_has(&mut self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+        let its = self.tokens.get(token);
+        let its = its.filter(|(_, until)| *until > Instant::now());
+        let (device, _) = *its.ok_or(GatewayError::SignedOut)?;
+        let session = self.sessions.entry(device);
+        let session = session.or_insert_with(|| watch::channel(()).0);
+        Ok((device, session.subscribe()))
+    }
+
+    pub fn ends_for_who_is_out(&mut self, settings: &State) {
+        self.tokens
+            .retain(|_, (device, _)| is_in(settings, *device));
+        self.sessions.retain(|device, _| is_in(settings, *device));
     }
 
     pub fn moving(&self) -> &Moving {
@@ -151,6 +187,11 @@ pub fn not_suspended(settings: &State, device: DeviceId) -> Result<()> {
         true => Err(GatewayError::Suspended),
         false => Ok(()),
     }
+}
+
+pub fn is_in(settings: &State, device: DeviceId) -> bool {
+    let its = settings.devices.get(&device);
+    its.is_some_and(|its| its.suspended.is_none())
 }
 
 pub fn is_for(settings: &State, device: DeviceId, project: ProjectId) -> bool {

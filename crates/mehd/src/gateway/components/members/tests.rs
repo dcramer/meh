@@ -1,3 +1,7 @@
+mod home;
+mod removing;
+mod replacing;
+
 use super::requests::{leave, remove_device, resume_device, settle_question, suspend_device};
 use crate::gateway::{
     Gateway, GatewayError, Result,

@@ -52,6 +52,10 @@ impl SigningIn {
         *self.sign_outs.entry(connector).or_default() += 1;
     }
 
+    pub(super) fn went(&mut self, device: DeviceId) {
+        self.open.retain(|(by, _), _| *by != device);
+    }
+
     fn exchanges(&mut self, connector: ConnectorId) -> u64 {
         self.last_exchange += 1;
         let left = None;

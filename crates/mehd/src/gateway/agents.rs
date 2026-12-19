@@ -211,12 +211,13 @@ impl Core {
 mod tests {
     use super::*;
     use crate::{
-        gateway::{Elsewhere, github::Places, icons::Web},
+        gateway::{Elsewhere, changes::Op, github::Places, icons::Web},
         install::tests::Npm,
     };
     use meh_link::{
         api::{AgentVersion, WorkerCommand, WorkerInfo, order::Order, order::What},
         keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
     };
     use std::sync::Arc;
     use tokio::sync::mpsc::UnboundedReceiver;
@@ -267,6 +268,13 @@ mod tests {
                 ..WorkerInfo::default()
             };
             let id = DeviceId::made_at(id);
+            let device = Introduction {
+                id,
+                key: DeviceKey::generate().public(),
+                name: format!("gpu-{id}"),
+                kind: DeviceKind::Computer,
+            };
+            self.gateway.set(Op::Device { device }).unwrap();
             self.gateway
                 .core()
                 .index

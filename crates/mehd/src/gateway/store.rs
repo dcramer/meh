@@ -11,7 +11,7 @@ use super::{
     },
     components::{agents, connectors, skills, usage},
     notifications::Row,
-    shared::settings::{Settings, StagedSettings, went},
+    shared::settings::{Settings, StagedSettings},
 };
 use crate::{
     aside::aside,
@@ -20,10 +20,7 @@ use crate::{
     moving, now_ms, private,
     update::trial,
 };
-use meh_link::{
-    api::{AppInfo, Index, Listed, WorkerInfo},
-    shared::State,
-};
+use meh_link::api::{AppInfo, Listed, WorkerInfo};
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
@@ -112,26 +109,6 @@ pub struct Store {
     has_old_secrets: Cell<bool>,
 }
 
-#[derive(Default)]
-pub struct Gone {
-    pub devices: Vec<DeviceId>,
-    pub profiles: Vec<ProfileId>,
-    pub threads: Vec<ThreadId>,
-}
-
-impl Gone {
-    pub fn of(index: &Index, next: &State) -> Self {
-        let devices = went(&index.state.devices, &next.devices);
-        let threads = index.threads.iter();
-        let threads = threads.filter(|(_, listed)| devices.contains(&listed.worker));
-        Self {
-            profiles: went(&index.state.profiles, &next.profiles),
-            threads: threads.map(|(id, _)| *id).collect(),
-            devices,
-        }
-    }
-}
-
 struct Database(Connection);
 
 impl Database {
@@ -155,23 +132,45 @@ impl Database {
     }
 }
 
-pub(super) fn forget(db: &Connection, gone: &Gone) -> Result<()> {
-    for profile in &gone.profiles {
-        let id = profile.to_string();
-        db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
-    }
-    for device in &gone.devices {
-        let id = device.to_string();
-        db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
-        db.execute("DELETE FROM deletions WHERE worker = ?1", [&id])?;
-        db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
-        measured::forget(db, &id)?;
-    }
-    for thread in &gone.threads {
-        let id = thread.to_string();
-        db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
-        db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
-    }
+pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> {
+    let id = profile.to_string();
+    db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
+    Ok(())
+}
+
+pub(super) fn forget_device(db: &Connection, device: DeviceId) -> Result<()> {
+    let id = device.to_string();
+    db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
+    db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
+    Ok(measured::forget(db, &id)?)
+}
+
+pub(super) fn forget_thread(db: &Connection, thread: ThreadId) -> rusqlite::Result<()> {
+    let id = thread.to_string();
+    db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
+    db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
+    Ok(())
+}
+
+pub(super) fn put_thread(
+    db: &Connection,
+    thread: ThreadId,
+    listed: &Listed,
+) -> rusqlite::Result<()> {
+    let put = "INSERT OR REPLACE INTO threads (id, listed) VALUES (?1, ?2)";
+    db.execute(put, params![thread.to_string(), json(listed)])?;
+    Ok(())
+}
+
+pub(super) fn forget_deletions(db: &Connection, worker: DeviceId) -> Result<()> {
+    let forget = "DELETE FROM deletions WHERE worker = ?1";
+    db.execute(forget, [worker.to_string()])?;
+    Ok(())
+}
+
+pub(super) fn hand_over_deletions(db: &Connection, from: DeviceId, to: DeviceId) -> Result<()> {
+    let hand_over = "UPDATE deletions SET worker = ?2 WHERE worker = ?1";
+    db.execute(hand_over, [from.to_string(), to.to_string()])?;
     Ok(())
 }
 
@@ -331,17 +330,11 @@ impl Store {
     }
 
     pub fn put_thread(&self, thread: ThreadId, listed: &Listed) -> Result<()> {
-        self.fast.execute(
-            "INSERT OR REPLACE INTO threads (id, listed) VALUES (?1, ?2)",
-            params![thread.to_string(), json(listed)],
-        )?;
-        Ok(())
+        Ok(aside(|| put_thread(&self.fast.0, thread, listed))?)
     }
 
     pub fn remove_thread(&self, thread: ThreadId) -> Result<()> {
-        self.fast
-            .execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
-        Ok(())
+        Ok(self.fast.all_or_nothing(|db| forget_thread(db, thread))?)
     }
 
     pub fn unread_notifications(&self) -> Result<Vec<Row>> {
@@ -399,14 +392,6 @@ impl Store {
     pub fn remove_notification(&self, id: &str) -> Result<()> {
         self.fast
             .execute("DELETE FROM notifications WHERE id = ?1", [id])?;
-        Ok(())
-    }
-
-    pub fn remove_notifications_of(&self, thread: ThreadId) -> Result<()> {
-        self.fast.execute(
-            "DELETE FROM notifications WHERE thread = ?1",
-            [thread.to_string()],
-        )?;
         Ok(())
     }
 
@@ -518,14 +503,12 @@ impl Store {
     }
 
     pub fn delete_later(&self, thread: ThreadId, worker: DeviceId) -> Result<()> {
-        let id = thread.to_string();
         self.durable.all_or_nothing(|db| {
             db.execute(
                 "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)",
-                params![id, worker.to_string()],
+                [thread.to_string(), worker.to_string()],
             )?;
-            db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
-            Ok(())
+            forget_thread(db, thread)
         })?;
         Ok(())
     }
@@ -657,11 +640,7 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(store.audited(10).unwrap()[0].what, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
-        let gone = Gone {
-            profiles: vec![profile],
-            ..Gone::default()
-        };
-        forget(&store.durable.0, &gone).unwrap();
+        forget_profile(&store.durable.0, profile).unwrap();
         assert!(store.quotas().unwrap().is_empty());
         assert!(store.unread_notifications().unwrap().is_empty());
         let thread = ThreadId::made_at(1);
