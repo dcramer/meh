@@ -18,13 +18,13 @@ async fn until_moments(remote: &Remote, expected: &[u64]) -> LoadReport {
     meh_testing::until(report, |report| at(report) == expected).await
 }
 
-async fn leaves(remote: &Remote, news: &mut Stream<News>, index: &mut Index) {
+pub async fn leaves(remote: &Remote, news: &mut Stream<News>, index: &mut Index) {
     remote.link.abort();
     let is_off = |index: &Index| !index.workers[&remote.worker].online;
     until(news, index, is_off).await;
 }
 
-fn comes_back(remote: &mut Remote) {
+pub fn comes_back(remote: &mut Remote) {
     let (client, desk) = (remote.client.clone(), remote.desk.clone());
     let linked = link::stay_linked(client, desk, Default::default(), |_| {});
     remote.link = tokio::spawn(linked);

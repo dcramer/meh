@@ -29,6 +29,8 @@ pub(super) struct Place {
     pub(super) account: Option<Account>,
     pub(super) models: Vec<Model>,
     #[serde(default)]
+    pub(super) agent: String,
+    #[serde(default)]
     pub(super) refused: bool,
     #[serde(default)]
     pub(super) as_it_is: bool,
@@ -41,6 +43,7 @@ impl Place {
             folder,
             account: None,
             models: vec![],
+            agent: String::new(),
             refused: false,
             as_it_is: false,
         }
@@ -114,17 +117,23 @@ impl Desk {
         Some(all.map(|of| (of.name().to_owned(), about(*of))).collect())
     }
 
+    pub(super) fn may_ask(&self, held: &Held, of: Harness) -> bool {
+        let agents = self.0.launcher.agents();
+        agents.is_none_or(|agents| agents.installed.contains(&of))
+            && held.chosen.get(&of) != Some(&false)
+    }
+
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
-        let mut places = {
+        let places = {
             let held = self.0.held.lock().unwrap();
-            let here = self.0.launcher.agents().map(|agents| agents.installed);
-            let asks = |place: &&Place| {
-                here.as_ref()
-                    .is_none_or(|here| here.contains(&place.harness))
-                    && held.chosen.get(&place.harness) != Some(&false)
-            };
-            held.places.iter().filter(asks).cloned().collect::<Vec<_>>()
+            let all = held.places.iter();
+            let asks = all.filter(|place| self.may_ask(&held, place.harness));
+            asks.cloned().collect()
         };
+        self.look_at(places).await
+    }
+
+    pub(super) async fn look_at(&self, mut places: Vec<Place>) -> Vec<FoundAccount> {
         let mut asked = BTreeSet::new();
         for place in &mut places {
             match self
@@ -135,6 +144,7 @@ impl Desk {
             {
                 Ok((account, models)) => {
                     (place.account, place.models) = (account, models);
+                    place.agent = self.version_of(place.harness);
                     asked.insert(place.harness);
                 }
                 Err(error) => tracing::warn!(
@@ -145,7 +155,7 @@ impl Desk {
             }
         }
         let mut held = self.0.held.lock().unwrap();
-        let signed_in = self.take_finished_sign_ins(&mut held);
+        let signed_in = self.take_finished_sign_ins(&mut held, &places);
         held.asked.get_or_insert_default().extend(asked);
         for place in &mut places {
             let same = |held: &&mut Place| held.is_same(place);
@@ -267,7 +277,7 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    fn sign_in(&self, places: &[Place], profile: &Profile) -> Option<SignIn> {
+    pub(super) fn sign_in(&self, places: &[Place], profile: &Profile) -> Option<SignIn> {
         if let Some(name) = key_of(profile) {
             let lent = self.0.lent.lock().unwrap().0.get(&name)?.clone();
             let (api_key, plan) = if is_chatgpt(&name) {
@@ -286,7 +296,7 @@ impl Desk {
         Some(place.sign_in())
     }
 
-    fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
+    pub(super) fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
         match key_of(profile) {
             Some(name) => held.refused_keys.contains_key(&name),
             None => {
@@ -315,10 +325,18 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    fn take_finished_sign_ins(&self, held: &mut Held) -> Vec<(Harness, Option<PathBuf>)> {
+    fn take_finished_sign_ins(
+        &self,
+        held: &mut Held,
+        looked_at: &[Place],
+    ) -> Vec<(Harness, Option<PathBuf>)> {
         let terminals = self.terminals();
         let mut done = vec![];
         held.signing_in.retain(|(id, harness, folder)| {
+            let is_its = |place: &Place| place.harness == *harness && place.folder == *folder;
+            if !looked_at.iter().any(is_its) {
+                return true;
+            }
             if terminals.take_success(id) {
                 done.push((*harness, folder.clone()));
                 return false;
@@ -407,6 +425,7 @@ impl Desk {
         if !back.is_empty() {
             self.0.worker.signed_in(back);
         }
+        self.say_models(held);
     }
 
     pub fn forget_lent(&self) {
@@ -484,6 +503,7 @@ impl Desk {
             folder: sign_in.home,
             account: Some(account.clone()),
             models: models.clone(),
+            agent: self.version_of(harness),
             ..Place::new(harness, None)
         });
         let saved = self.0.worker.set_setting("places", &held.places);

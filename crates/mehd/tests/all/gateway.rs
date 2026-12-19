@@ -68,6 +68,7 @@ mod github;
 mod guarded;
 mod icons;
 mod load;
+mod models;
 mod new_projects;
 mod news;
 mod notifications;
@@ -2865,6 +2866,8 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
         |is_open| !is_open,
     )
     .await;
+    let other = ProfileId::made_at(9);
+    desk.look_for_models_of(&[other].into()).await;
     assert_eq!(desk.look_for_accounts().await.len(), 1);
     until(&mut news, &mut index, is_here).await;
 }

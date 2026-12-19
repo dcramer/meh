@@ -9,6 +9,7 @@ mod guarded;
 mod janitor;
 mod known_folders;
 mod load;
+pub mod models;
 mod new_projects;
 mod offers;
 mod prs;
@@ -151,6 +152,8 @@ struct Held {
     listed_profiles: BTreeSet<ProfileId>,
     places: Vec<Place>,
     asked: Option<BTreeSet<Harness>>,
+    lent_models: models::Models,
+    models: Option<models::Models>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
     refused_keys: BTreeMap<String, String>,
@@ -247,6 +250,8 @@ impl Desk {
             listed_profiles: BTreeSet::new(),
             places,
             asked: None,
+            lent_models: worker.setting(models::LENT)?,
+            models: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],
             refused_keys: BTreeMap::new(),
@@ -520,9 +525,14 @@ impl Desk {
         let mut say_hello = true;
         loop {
             if std::mem::take(&mut say_hello) {
-                let load = self.0.held.lock().unwrap().load.clone();
+                let hello = self.hello()?;
+                let (load, models) = {
+                    let held = self.0.held.lock().unwrap();
+                    (held.load.clone(), held.models.clone())
+                };
                 let load = load.map(|load| Report::Load { load });
-                for report in std::iter::once(self.hello()?).chain(load) {
+                let models = models.map(|models| Report::Models { models });
+                for report in std::iter::once(hello).chain(load).chain(models) {
                     if out.send(report).await.is_err() {
                         return Ok(());
                     }

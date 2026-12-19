@@ -1,7 +1,7 @@
 use crate::{
     adapter::agents::Agents,
     config::{Config, Hosted, Role},
-    desk::Desk,
+    desk::{Desk, models::Retries},
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
@@ -44,7 +44,7 @@ use tokio::task::JoinSet;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
-const ACCOUNTS: Duration = Duration::from_secs(30 * 60);
+const ACCOUNTS: Duration = Retries::LAST;
 const GLANCE: Duration = Duration::from_secs(5);
 const TRY_AGAIN: Duration = Duration::from_secs(10);
 const ASK_THE_SHELL_AGAIN: Duration = Duration::from_secs(60);
@@ -402,6 +402,7 @@ async fn look_for_programs(desk: Desk) {
 async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
+    let mut retries = Retries::new(Instant::now());
     loop {
         let used = desk.used_agents();
         let signs = desk.signs_of_sign_ins();
@@ -432,7 +433,9 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             let updated = installer.update(of, is_automatic, is_idle).await;
             log_error("couldn't update an agent", updated);
         }
-        let here = installer.now().installed;
+        let now = installer.now();
+        let version = |of: &Harness| now.versions.get(of).map(|its| its.version.clone());
+        let here: Vec<_> = now.installed.iter().map(|of| (*of, version(of))).collect();
         if looked
             .as_ref()
             .is_none_or(|(at, them, its): &(Instant, _, _)| {
@@ -440,10 +443,18 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             })
         {
             desk.look_for_accounts().await;
+            desk.look_for_lent_models(|_| true).await;
+            retries.tried(desk.without_current_models(), Instant::now());
             desk.set_trouble(doctor::problems().await);
             looked = Some((Instant::now(), here, signs.clone()));
         }
+        let lacking = retries.due(desk.without_current_models(), Instant::now());
+        if !lacking.is_empty() {
+            desk.look_for_models_of(&lacking).await;
+            retries.tried(desk.without_current_models(), Instant::now());
+        }
         let rest = if ready { ACCOUNTS } else { wait };
+        let rest = rest.min(retries.rest(&desk.without_current_models(), Instant::now()));
         wait = if ready {
             TRY_AGAIN
         } else {
@@ -456,7 +467,8 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
                 () = &mut sleep => break,
                 () = installer.has_news() => break,
                 () = desk.agents_changed() => {
-                    if desk.used_agents() != used {
+                    let lacking = retries.due(desk.without_current_models(), Instant::now());
+                    if desk.used_agents() != used || !lacking.is_empty() {
                         break;
                     }
                 }
