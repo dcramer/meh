@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::harness::{Ends, Site, about};
-use meh_link::api::for_worker;
+use meh_link::api::profiles::StartAgentSignIn;
 use meh_proto::{id::DeviceId, profile::Harness};
 
 fn owns(site: &Site, link: &str) -> bool {
@@ -71,11 +71,14 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
         let site = &about(harness).site;
-        let command = for_worker::SignIn { harness, profile };
-        let asked = link.ask_worker(worker, command);
-        self.ask_either(asked, window, cx, move |shell, id, window, cx| {
-            let terminal = match id {
-                Ok(id) => cx.new(|cx| Terminal::new(link, worker, id, cx)),
+        let asked = link.ask(StartAgentSignIn {
+            device: worker,
+            harness,
+            profile,
+        });
+        self.ask_either(asked, window, cx, move |shell, started, window, cx| {
+            let terminal = match started {
+                Ok(its) => cx.new(|cx| Terminal::new(link, worker, its.terminal, cx)),
                 Err(error) => return keep(shell, Err(error), cx),
             };
             let mut over = false;

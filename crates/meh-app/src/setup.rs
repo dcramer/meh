@@ -40,10 +40,10 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        CloneFolders, ErrorCode, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
-        WorkerInfo,
+        CloneFolders, ErrorCode, FoundRepository, GitHub, GitHubRepository, Index, WorkerInfo,
         devices::GetIndex,
         for_worker,
+        profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
     },
     client::{self, Client, ClientError, Paired},
@@ -53,7 +53,7 @@ use meh_link::{
     problem::Reason,
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId},
+    id::{DeviceId, ProfileId, ProjectId},
     known::Known,
     profile::Harness,
 };
@@ -149,8 +149,19 @@ impl OnGitHub {
 
 #[derive(Default)]
 pub struct Agents {
-    found: Option<Vec<FoundAccount>>,
+    found: Option<Vec<SignedInAccount>>,
     asked: Option<Vec<String>>,
+}
+
+fn added(found: SignedInAccount) -> AddProfile {
+    let SignedInAccount {
+        harness, account, ..
+    } = found;
+    AddProfile {
+        id: ProfileId::made_at(now_ms()),
+        group: None,
+        from: ProfileSource::Found { harness, account },
+    }
 }
 
 impl Agents {
@@ -568,7 +579,7 @@ impl Shell {
         let there = self
             .new_agents(worker)
             .and_then(|agents| agents.asked.clone());
-        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
+        let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
                 shell.failed("Couldn't look for your accounts", &error, cx);
@@ -580,11 +591,13 @@ impl Shell {
             }
             let known = agents.and_then(|agents| agents.found.replace(accounts.clone()));
             let known = known.unwrap_or_default();
-            let state = &shell.hub.read(cx).index.state;
-            let new: Vec<_> = accounts
-                .into_iter()
-                .filter(|account| !known.contains(account) && profile::is_new(account, state))
-                .collect();
+            let is_known = |its: &SignedInAccount| {
+                let mut known = known.iter();
+                known.any(|it| it.harness == its.harness && it.account.is(&its.account))
+            };
+            let new = accounts.into_iter();
+            let new = new.filter(|its| its.profiles.is_empty() && !is_known(its));
+            let new: Vec<_> = new.map(added).collect();
             if !new.is_empty() {
                 shell.add_accounts(new, window, cx);
             }
@@ -592,14 +605,9 @@ impl Shell {
         });
     }
 
-    fn add_accounts(
-        &mut self,
-        new: Vec<FoundAccount>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn add_accounts(&mut self, new: Vec<AddProfile>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let asked = link.add_profiles(&new, None);
+        let asked = link.ask_each(new.clone());
         self.ask_either(asked, window, cx, |shell, added, _, cx| {
             if let Err(error) = added {
                 shell.settling = None;
@@ -950,10 +958,7 @@ impl Shell {
         let Some(last) = addresses.last().filter(|address| !address.is_empty()) else {
             return self.setup_failed("That isn't a device or a link.".into(), cx);
         };
-        let (device, key) = (
-            DeviceId::made_at(meh_client::now_ms()),
-            DeviceKey::generate(),
-        );
+        let (device, key) = (DeviceId::made_at(now_ms()), DeviceKey::generate());
         let new_key = key.clone();
         let is_leaving = self.is_connected(cx);
         let id = self.setup.as_ref().map(|setup| setup.id);

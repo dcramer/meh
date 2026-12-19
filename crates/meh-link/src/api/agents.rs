@@ -1,4 +1,7 @@
-use super::Index;
+use super::{
+    Index,
+    endpoint::{Means, endpoint},
+};
 use crate::{
     place::{self, Why},
     recent,
@@ -7,12 +10,24 @@ use crate::{
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
-    profile::Model,
+    profile::{Harness, Model},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const EVERY_DEVICE_TAKES: &str = "default";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallAgent {
+    pub device: DeviceId,
+    pub harness: Harness,
+}
+
+endpoint!(
+    InstallAgent: POST "/v2/devices/{device}/agents/{harness}" (device, harness), Admin => () {
+        const MEANS: Means = Means::Begun;
+    }
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

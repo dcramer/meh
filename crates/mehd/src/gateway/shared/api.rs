@@ -5,7 +5,7 @@ mod tests;
 mod unread;
 
 pub use live::{Goes, Listener, Software, event, listens, stream};
-pub use relay::{DeviceRelay, Relay, ThreadRelay, Words, relayed, words_for};
+pub use relay::{DeviceRelay, Relay, ThreadRelay, Words, asks, relayed, words_for};
 pub use unread::hears_the_answer_while_sending;
 
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};

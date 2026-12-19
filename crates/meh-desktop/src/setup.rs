@@ -331,9 +331,9 @@ fn on_one_line(complaint: &str) -> String {
     lines.join(". ")
 }
 
-pub fn is_first_chatgpt(account: &Account, state: &State) -> bool {
+pub fn uses_chatgpt(state: &State) -> bool {
     let is_chatgpt = |account: &Account| matches!(account, Account::ChatGpt { .. });
-    is_chatgpt(account) && !state.profiles.values().any(|it| is_chatgpt(&it.account))
+    state.profiles.values().any(|it| is_chatgpt(&it.account))
 }
 
 pub fn read_repository(typed: &str) -> Option<(String, String)> {
@@ -494,22 +494,22 @@ mod tests {
 
     #[test]
     fn only_the_first_chatgpt_plan_needs_explaining() {
-        let plan = |id: &str| Account::ChatGpt {
-            id: id.into(),
+        let plan = Account::ChatGpt {
+            id: "one".into(),
             email: None,
         };
         let mut state = State::default();
-        assert!(is_first_chatgpt(&plan("one"), &state));
-        assert!(!is_first_chatgpt(&Account::on_device("apiKey"), &state));
-
-        let first = Profile {
-            name: "Codex".into(),
-            harness: Harness::Codex,
-            account: plan("one"),
-            group: None,
-        };
-        state.profiles.insert(ProfileId::made_at(1), first);
-        assert!(!is_first_chatgpt(&plan("two"), &state));
+        assert!(!uses_chatgpt(&state));
+        for (at, account, uses) in [(1, Account::on_device("apiKey"), false), (2, plan, true)] {
+            let profile = Profile {
+                name: "Codex".into(),
+                harness: Harness::Codex,
+                account,
+                group: None,
+            };
+            state.profiles.insert(ProfileId::made_at(at), profile);
+            assert_eq!(uses_chatgpt(&state), uses);
+        }
     }
 
     #[test]

@@ -1,11 +1,10 @@
-use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
+use crate::{copies::TURNS_AT_FIRST, notifications::PAGE};
 use meh_link::{
     answer::Request,
     api::{
-        AddProfiles, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, Endpoint,
-        ErrorCode, Expect, Expected, FinishChatGpt, ForThread, FoundAccount, GitHubRepository,
-        Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewestAgent, News, OfferBuilds,
-        Offered, Open, PutAway, Sight, SkillsThere, StartChatGpt, StartThread, TerminalChunk,
+        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, Endpoint, ErrorCode, Expect, Expected,
+        ForThread, GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewestAgent, News,
+        OfferBuilds, Offered, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantSkills, WhichAgent,
         Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
@@ -17,7 +16,6 @@ use meh_link::{
         },
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
-        order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
         tools::{self, ConnectorTools},
@@ -34,7 +32,7 @@ use meh_proto::{
     event::{Event, EventKind, Step},
     extension::{Package, Tried},
     folder::{Look, Seen, Watched},
-    id::{BlobId, ConnectorId, DeviceId, ProfileId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ThreadId},
     known::Known,
     outline::Turn,
     profile::Harness,
@@ -563,18 +561,17 @@ impl Link {
         self.ask_again(asked)
     }
 
-    pub fn add_profiles(
-        &self,
-        accounts: &[FoundAccount],
-        group: Option<String>,
-    ) -> Asked<Vec<ProfileId>> {
-        let new = |found: &FoundAccount| NewAccount {
-            id: ProfileId::made_at(now_ms()),
-            harness: found.harness,
-            account: found.account.clone(),
-        };
-        let accounts = accounts.iter().map(new).collect();
-        self.post_or_name_it("/v1/profiles", AddProfiles { accounts, group })
+    pub fn ask_each<E: Endpoint>(&self, all: Vec<E>) -> Asked<Vec<E::Answer>> {
+        let client = self.client.clone();
+        self.run(async move {
+            let mut answers = vec![];
+            for asked in all {
+                let answer = client.ask(asked).await;
+                let answer = answer.map_err(|error| name_an_older_gateway(error, client.paired()));
+                answers.push(answer?);
+            }
+            Ok(answers)
+        })
     }
 
     fn post_or_name_it<T: DeserializeOwned + Send + 'static>(
@@ -881,23 +878,6 @@ impl Link {
             let package = package.filter(|package: &Package| package.mark() == mark);
             package.ok_or_else(|| ClientError::Unreadable("another extension".into()))
         })
-    }
-
-    pub fn begin_chatgpt(
-        &self,
-        redirect: String,
-        again: Option<ProfileId>,
-    ) -> Asked<ChatGptStarted> {
-        self.post("/v1/chatgpt".into(), StartChatGpt { redirect, again })
-    }
-
-    pub fn finish_chatgpt(
-        &self,
-        back: String,
-        worker: DeviceId,
-    ) -> Asked<<order::TryChatGpt as Request>::Reply> {
-        let finish = FinishChatGpt { back, worker };
-        self.post("/v1/chatgpt/finish".into(), finish)
     }
 
     async fn ask_worker_now<R: Request + Into<WorkerCommand>>(

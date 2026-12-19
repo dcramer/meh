@@ -26,8 +26,8 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, ChatGptStarted, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index,
-        News, Scope, SetSecret, SkillsThere, StartChatGpt, WantSkills,
+        AddProfiles, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index, News, Scope,
+        SetSecret, SkillsThere, StartChatGpt, WantSkills,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -38,6 +38,7 @@ use meh_link::{
         members::{
             FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
         },
+        profiles::{ChatGptSignInStarted, StartChatGptSignIn},
         projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
         skills::{CheckSkills, UpdateSkills},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -314,8 +315,12 @@ async fn add_profiles(
 async fn begin_chatgpt(
     State(gateway): State<Gateway>,
     Admits(caller): Admits,
-    Json(asked): Json<StartChatGpt>,
-) -> Result<Json<ChatGptStarted>> {
+    Json(StartChatGpt { redirect, again }): Json<StartChatGpt>,
+) -> Result<Json<ChatGptSignInStarted>> {
+    let asked = StartChatGptSignIn {
+        redirect,
+        profile: again,
+    };
     agents::start_chatgpt(gateway, caller, asked)
         .await
         .map(Json)
@@ -326,7 +331,7 @@ async fn finish_chatgpt(
     Admits(caller): Admits,
     Json(asked): Json<FinishChatGpt>,
 ) -> Result<Json<FoundAccount>> {
-    agents::finish_chatgpt(gateway, caller, asked)
+    agents::finish_before_v2(gateway, caller, asked)
         .await
         .map(Json)
 }

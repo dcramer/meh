@@ -1,4 +1,6 @@
 POST   /v2/challenges                   anyone   MakeChallenge
+POST   /v2/chatgpt/sign-in              admin    StartChatGptSignIn
+POST   /v2/chatgpt/sign-in/finish       admin    FinishChatGptSignIn
 POST   /v2/codes                        admin    MakeCode
 POST   /v2/codes/typed                  admin    TypeCode
 POST   /v2/connectors                   admin    AddConnector
@@ -15,6 +17,8 @@ POST   /v2/connectors/{connector}/sign-out admin    SignOut
 POST   /v2/connectors/{connector}/try   admin    TryConnector
 GET    /v2/debug-report                 admin    GetDebugReport
 DELETE /v2/devices/{device}             admin    RemoveDevice
+GET    /v2/devices/{device}/accounts    admin    GetAccounts
+POST   /v2/devices/{device}/agents/{harness} admin    InstallAgent
 PUT    /v2/devices/{device}/clone-folder admin    UseCloneFolder
 GET    /v2/devices/{device}/clone-folders admin    GetCloneFolders
 GET    /v2/devices/{device}/load        admin    GetLoad
@@ -22,6 +26,8 @@ POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice
 GET    /v2/devices/{device}/report      admin    GetReport
 POST   /v2/devices/{device}/resume      admin    ResumeDevice
+POST   /v2/devices/{device}/sign-ins    admin    StartAgentSignIn
+POST   /v2/devices/{device}/sign-ins/finish admin    FinishAgentSignIn
 POST   /v2/devices/{device}/suspend     admin    SuspendDevice
 POST   /v2/extensions                   admin    AddExtension
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
@@ -38,6 +44,7 @@ GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
 POST   /v2/pairings                     anyone   StartPairing
 POST   /v2/pairings/{pairing}/finish    anyone   FinishPairing
+POST   /v2/profiles                     admin    AddProfile
 DELETE /v2/profiles/{profile}           admin    RemoveProfile
 POST   /v2/projects                     admin    AddProject
 GET    /v2/projects/new                 operate  GetUnstarted

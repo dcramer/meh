@@ -1239,12 +1239,12 @@ impl Desk {
                 .await
             }
             WorkerCommand::UseAgent(agent) => answer_now(agent, |its| {
-                if its.on || !self.is_signing_in(its.harness) {
-                    self.use_agent(its.harness, its.on);
-                }
                 if its.on {
+                    self.use_agent(its.harness, true);
                     let desk = self.clone();
                     tokio::spawn(async move { desk.0.launcher.install(its.harness).await });
+                } else {
+                    self.lets_go_of(its.harness);
                 }
                 fine(())
             }),

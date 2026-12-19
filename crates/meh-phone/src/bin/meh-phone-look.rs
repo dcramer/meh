@@ -6,9 +6,10 @@
 use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
     api::{
-        FoundAccount, FoundRepository, Index, StartThread,
+        FoundRepository, Index, StartThread,
         connectors::{AddConnector, AddFrom},
         for_worker,
+        profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject},
         settings::{Change, ChangeSettings},
     },
@@ -20,7 +21,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::Notes,
-    id::{ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     skills::Picked,
 };
 use serde_json::json;
@@ -75,10 +76,19 @@ async fn main() -> Result<()> {
         .find(|(_, device)| device.gateway.is_some())
         .map(|(id, _)| *id)
         .ok_or("the gateway isn't among the devices")?;
-    let accounts: Vec<FoundAccount> = link
-        .ask_worker(gateway, for_worker::FindAccounts {})
+    for found in link.ask(GetAccounts { device: gateway }).await? {
+        let SignedInAccount {
+            harness, account, ..
+        } = found;
+        let from = ProfileSource::Found { harness, account };
+        let id = ProfileId::made_at(now_ms());
+        link.ask(AddProfile {
+            id,
+            group: None,
+            from,
+        })
         .await?;
-    link.add_profiles(&accounts, None).await?;
+    }
     let project = add_calc(&link, gateway).await?;
     let tickets = AddConnector {
         connector: ConnectorId::made_at(now_ms()),

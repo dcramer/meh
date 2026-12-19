@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +55,26 @@ const ANTIGRAVITY: Named = Named {
     other_ways: &[],
     plan_token: None,
 };
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("not an agent meh knows")]
+pub struct UnknownHarness;
+
+impl fmt::Display for Harness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.slug())
+    }
+}
+
+impl FromStr for Harness {
+    type Err = UnknownHarness;
+
+    fn from_str(slug: &str) -> Result<Self, UnknownHarness> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|harness| harness.slug() == slug)
+            .ok_or(UnknownHarness)
+    }
+}
 
 impl Harness {
     pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];

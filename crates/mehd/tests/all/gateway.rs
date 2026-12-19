@@ -3804,25 +3804,21 @@ async fn a_device_where_someone_signs_in_keeps_its_agent() {
     has_codex(&remote);
     let path = format!("/v1/workers/{}", remote.worker);
     let ask = async |command: Value| remote.app.post::<Value>(&path, &command).await.unwrap();
-    let off = json!({"do": "use_agent", "harness": "codex", "on": false});
+    let is_let_go = || {
+        remote.desk.lets_go_of(Harness::Codex);
+        !remote.desk.used_agents().contains(&Harness::Codex)
+    };
     ask(json!({"do": "sign_in", "harness": "codex"})).await;
-    ask(off.clone()).await;
-    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    assert!(!is_let_go());
     let is_over = async || {
         ask(json!({"do": "find_accounts"})).await;
-        ask(off.clone()).await;
-        remote.desk.used_agents()
+        is_let_go()
     };
-    meh_testing::until(is_over, |used| !used.contains(&Harness::Codex)).await;
+    meh_testing::until(is_over, |gone| *gone).await;
 
     *remote.net.echoes.sign_in.lock().unwrap() = Some("cat");
     let terminal = ask(json!({"do": "sign_in", "harness": "codex"})).await;
-    ask(off.clone()).await;
-    assert!(remote.desk.used_agents().contains(&Harness::Codex));
+    assert!(!is_let_go());
     ask(json!({"do": "terminal", "terminal": terminal, "action": {"action": "close"}})).await;
-    let given_up = async || {
-        ask(off.clone()).await;
-        remote.desk.used_agents()
-    };
-    meh_testing::until(given_up, |used| !used.contains(&Harness::Codex)).await;
+    meh_testing::until(async || is_let_go(), |gone| *gone).await;
 }

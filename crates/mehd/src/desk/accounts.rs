@@ -239,7 +239,13 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
-    pub(super) fn is_signing_in(&self, harness: Harness) -> bool {
+    pub fn lets_go_of(&self, harness: Harness) {
+        if !self.is_signing_in(harness) {
+            self.use_agent(harness, false);
+        }
+    }
+
+    fn is_signing_in(&self, harness: Harness) -> bool {
         let (terminals, held) = (self.terminals(), self.0.held.lock().unwrap());
         let mut its = held.signing_in.iter().filter(|(_, its, _)| *its == harness);
         its.any(|(id, ..)| terminals.is_open(id) || terminals.has_succeeded(id))

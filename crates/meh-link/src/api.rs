@@ -919,11 +919,6 @@ pub struct StartChatGpt {
     pub again: Option<ProfileId>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ChatGptStarted {
-    pub url: String,
-}
-
 #[derive(Serialize, Deserialize)]
 pub struct FinishChatGpt {
     pub back: String,

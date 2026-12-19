@@ -237,12 +237,24 @@ impl Office {
 
     async fn starts(&self, profile: Option<ProfileId>, new: &str) -> String {
         let redirect = REDIRECT.to_owned();
-        let asked = StartChatGpt {
-            redirect,
-            again: profile,
-        };
+        let asked = StartChatGptSignIn { redirect, profile };
         let started = start(self.bench.gateway.clone(), self.caller(), asked).await;
         self.openai.approves(&started.unwrap().url, new)
+    }
+
+    fn finishes(
+        &self,
+        back: &str,
+        profile: ProfileId,
+        group: Option<&str>,
+    ) -> JoinHandle<Result<ProfileId>> {
+        let asked = FinishChatGptSignIn {
+            back: Hidden(back.to_owned()),
+            device: self.atlas.id,
+            profile,
+            group: group.map(str::to_owned),
+        };
+        tokio::spawn(finish(self.bench.gateway.clone(), self.caller(), asked))
     }
 
     async fn it_works(&mut self) {
@@ -256,6 +268,13 @@ impl Office {
             models: vec![],
         };
         self.atlas.answers(&self.bench.gateway, order, &found);
+    }
+
+    async fn signs_in(&mut self, profile: ProfileId, new: &str) -> ProfileId {
+        let back = self.starts(None, new).await;
+        let finishes = self.finishes(&back, profile, None);
+        self.it_works().await;
+        meh_testing::soon(finishes).await.unwrap().unwrap()
     }
 
     fn uses(&self, session: &Session) -> ProfileId {
@@ -287,6 +306,13 @@ impl Office {
         self.uses(&self.openai.session("oaiapp_one", 0, now_ms() + 60_000))
     }
 
+    fn is_in(&self, group: &str) {
+        let group = Some(group.to_owned());
+        let id = self.atlas.id;
+        let gateway = &self.bench.gateway;
+        gateway.set(Op::DeviceGroup { id, group }).unwrap();
+    }
+
     fn lent(&self, client: &str) -> Option<String> {
         lent_by(&self.bench.gateway, client)
     }
@@ -305,6 +331,167 @@ impl Office {
 }
 
 #[tokio::test]
+async fn a_new_account_becomes_a_profile_once_however_often_its_finished() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let id = ProfileId::made_at(1);
+    let back = office.starts(None, "oaiapp_one").await;
+    let both = [(); 2].map(|()| office.finishes(&back, id, None));
+    office.it_works().await;
+    for finished in both {
+        let is = meh_testing::soon(finished).await.unwrap().unwrap();
+        assert_eq!(is, id);
+    }
+    let again = office.finishes(&back, id, None).await.unwrap().unwrap();
+    assert_eq!(again, id);
+    assert_eq!(office.openai.seen.lock().unwrap().codes, 1);
+    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-1"));
+    assert_eq!(
+        office.profiles()[&id].account,
+        Account::ChatGpt {
+            id: "oaiapp_one".into(),
+            email: Some("person-1@acme.dev".into()),
+        }
+    );
+    let refused = office.finishes("else", id, None).await.unwrap();
+    assert!(refused.unwrap_err().to_string().contains("isn't open"));
+
+    let shown = office.bench.gateway.with(|core| {
+        let view = core.view();
+        let index = serde_json::to_string(view.index()).unwrap();
+        format!("{index} {:?} {:?}", view.mine::<State>(), view.secrets())
+    });
+    let shown = format!("{shown} {:?}", office.bench.audited());
+    assert!(shown.contains("person-1@acme.dev"), "it shows something");
+    for hidden in ["access-", "refresh-", "c0de"] {
+        assert!(!shown.contains(hidden), "{hidden}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_account_under_a_new_id_is_still_its_profile() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let first = office.signs_in(ProfileId::made_at(1), "oaiapp_one").await;
+    office.is_in("Work");
+    let into_home = |state: &mut meh_link::shared::State| {
+        let its = state.profiles.get_mut(&first);
+        its.unwrap().group = Some("Home".into());
+    };
+    office.bench.edits(into_home).unwrap();
+    let before = office.profiles();
+    let back = office.starts(None, "oaiapp_one").await;
+    let again = office.finishes(&back, ProfileId::made_at(2), Some("Work"));
+    let again = meh_testing::soon(again).await.unwrap().unwrap();
+    assert_eq!(again, first);
+    assert_eq!(office.profiles(), before);
+    assert!(office.atlas.wasnt_asked(asks_to_try), "it isn't in Home");
+    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-2"));
+}
+
+#[tokio::test]
+async fn a_profile_isnt_there_without_its_sign_in_and_nobody_keeps_that() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts(None, "oaiapp_one").await;
+    let before = office.bench.shown();
+    let database = office.bench.refuse("INSERT ON secrets");
+    let finishes = office.finishes(&back, ProfileId::made_at(1), None);
+    office.it_works().await;
+    meh_testing::soon(finishes).await.unwrap().unwrap_err();
+    allow(&database);
+    assert_eq!(office.bench.shown(), before);
+    assert_eq!(office.lent("oaiapp_one"), None);
+    office.openai.until_revoked(&["refresh-1"]).await;
+}
+
+#[tokio::test]
+async fn one_that_doesnt_work_there_isnt_kept() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts(None, "oaiapp_one").await;
+    let finishes = office.finishes(&back, ProfileId::made_at(1), None);
+    office.atlas.is_asked(asks_to_try).await;
+    office
+        .bench
+        .gateway
+        .unlink(office.atlas.id, office.atlas.link);
+    meh_testing::soon(finishes).await.unwrap().unwrap_err();
+    assert!(office.profiles().is_empty());
+    office.openai.until_revoked(&["refresh-1"]).await;
+}
+
+#[tokio::test]
+async fn signing_in_again_is_only_for_the_account_it_had() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let id = office.uses(&office.openai.session("oaiapp_one", 0, now_ms() + HOUR));
+    office.openai.set(|seen| seen.subject = "person-2".into());
+    let back = office.starts(Some(id), "").await;
+    let refused = office.finishes(&back, id, None).await.unwrap();
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("different ChatGPT account"), "{refused}");
+    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-0"));
+
+    let back = office.starts(None, "oaiapp_two").await;
+    let refused = office.finishes(&back, id, None).await.unwrap();
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("isn't person-1@acme.dev"), "{refused}");
+    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-0"));
+    assert!(office.atlas.wasnt_asked(asks_to_try));
+    office.openai.until_revoked(&["refresh-2"]).await;
+
+    office.openai.set(|seen| seen.subject = "person-1".into());
+    let back = office.starts(Some(id), "").await;
+    let other = office.finishes(&back, ProfileId::made_at(7), None).await;
+    other.unwrap().unwrap_err();
+    let finishes = office.finishes(&back, id, None);
+    assert_eq!(meh_testing::soon(finishes).await.unwrap().unwrap(), id);
+    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-3"));
+}
+
+#[tokio::test]
+async fn a_profile_that_lost_its_sign_in_gets_one_and_can_do_that_again() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let ends_ms = now_ms() + HOUR;
+    let id = office.uses(&office.openai.session("oaiapp_one", 0, ends_ms));
+    let loses_it = office
+        .bench
+        .gateway
+        .core()
+        .save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.secrets().remove(&its("oaiapp_one"));
+            Ok(())
+        });
+    loses_it.unwrap();
+    for token in ["access-1", "access-2"] {
+        let back = office.starts(Some(id), "oaiapp_two").await;
+        let finishes = office.finishes(&back, id, None);
+        assert_eq!(meh_testing::soon(finishes).await.unwrap().unwrap(), id);
+        assert_eq!(office.lent("oaiapp_one").as_deref(), Some(token));
+    }
+}
+
+#[tokio::test]
+async fn a_device_of_another_group_isnt_given_one_to_try() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    office.is_in("Home");
+    let back = office.starts(None, "oaiapp_one").await;
+    let id = ProfileId::made_at(1);
+    let refused = office.finishes(&back, id, Some("Work")).await.unwrap();
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("isn't in the group Work"), "{refused}");
+    assert_eq!(office.openai.seen.lock().unwrap().codes, 0);
+    assert!(office.atlas.wasnt_asked(asks_to_try));
+
+    let finishes = office.finishes(&back, id, Some("Home"));
+    office.it_works().await;
+    meh_testing::soon(finishes).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn what_an_older_app_signs_in_to_waits_for_its_profile() {
     let mut office = Office::new().await;
     let _works = office.works();
@@ -314,7 +501,7 @@ async fn what_an_older_app_signs_in_to_waits_for_its_profile() {
         worker: office.atlas.id,
     };
     let gateway = office.bench.gateway.clone();
-    let finishes = finish(gateway.clone(), office.caller(), asked);
+    let finishes = finish_before_v2(gateway.clone(), office.caller(), asked);
     let finishes = tokio::spawn(finishes);
     office.it_works().await;
     let found = meh_testing::soon(finishes).await.unwrap().unwrap();

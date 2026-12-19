@@ -228,6 +228,9 @@ impl Gateway {
         worker: DeviceId,
         command: WorkerCommand,
     ) -> Result<Value> {
+        if matches!(&command, WorkerCommand::UseAgent(its) if !its.on) {
+            return Ok(Value::Null);
+        }
         if let Some(of) = sets_up(&command) {
             let mut core = self.core();
             core.save(While::ItMoves, Keep::ForSure, |step| {
@@ -262,9 +265,25 @@ impl Gateway {
 mod tests {
     use super::*;
     use crate::gateway::{
-        bench::{Bench, allow, with_a_thread},
+        bench::{Bench, Laptop, Worker, allow, with_a_thread},
         store::Store,
     };
+    use meh_link::api::What;
+    use meh_proto::profile::Harness;
+
+    #[tokio::test]
+    async fn only_the_gateway_decides_that_a_device_lets_an_agent_go() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let laptop = Laptop::joins(gateway);
+        let mut atlas = Worker::joins(gateway, 2);
+        let harness = Harness::Codex;
+        let off = for_worker::UseAgent { harness, on: false };
+        let told = gateway.command_worker(laptop.id, atlas.id, off.into());
+        assert_eq!(told.await.unwrap(), Value::Null);
+        assert!(atlas.wasnt_asked(|what| matches!(what, What::Worker(_))));
+        assert!(bench.audited().iter().all(|did| !did.contains("Codex")));
+    }
 
     #[tokio::test]
     async fn a_thread_that_couldnt_be_deleted_isnt_deleted_later() {

@@ -1,7 +1,10 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller};
 use meh_link::{
     answer::{Request as Asks, read},
-    api::{Endpoint, ForThread, Index, Listed, PutAway, What, for_worker::WorkerCommand, order},
+    api::{
+        Endpoint, ForThread, Index, Listed, PutAway, What, for_worker::WorkerCommand, order,
+        profiles::AgentSignInStarted,
+    },
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::Value;
@@ -39,6 +42,12 @@ impl<T> Says<T> for T {
 
 impl Says<()> for Option<PutAway> {
     fn says(self) {}
+}
+
+impl Says<AgentSignInStarted> for String {
+    fn says(self) -> AgentSignInStarted {
+        AgentSignInStarted { terminal: self }
+    }
 }
 
 pub trait ThreadRelay: Endpoint {
@@ -111,13 +120,16 @@ impl<R: DeviceRelay> Relay<ToDevice> for R {
     }
 
     fn words(&self, index: &Index) -> Option<Words> {
-        let command: WorkerCommand = self.command().into();
-        let name = index.state.device_name(DeviceRelay::device(self));
-        Some(Words {
-            did: format!("{} on {name}", command.describe()?),
-            goes_on: command.is_ongoing(),
-        })
+        words_on(index, DeviceRelay::device(self), &self.command().into())
     }
+}
+
+fn words_on(index: &Index, device: DeviceId, command: &WorkerCommand) -> Option<Words> {
+    let name = index.state.device_name(device);
+    Some(Words {
+        did: format!("{} on {name}", command.describe()?),
+        goes_on: command.is_ongoing(),
+    })
 }
 
 pub fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option<Words> {
@@ -141,4 +153,21 @@ where
     })?;
     let told = gateway.ask_device(&caller, device, words, asked.what(), R::WAITS);
     R::answer(told.await?)
+}
+
+pub async fn asks<R>(
+    gateway: &Gateway,
+    caller: &Caller,
+    device: DeviceId,
+    request: R,
+    within: Duration,
+) -> Result<R::Reply>
+where
+    R: Asks + Into<WorkerCommand>,
+{
+    let command = request.into();
+    let words = gateway.with(|core| words_on(core.view().index(), device, &command));
+    let what = order::Worker { command }.into();
+    let told = gateway.ask_device(caller, device, words, what, within);
+    Ok(read::<R>(told.await?)?)
 }

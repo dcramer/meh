@@ -11,13 +11,20 @@ use meh_client::{
     compose,
     harness::{By, CHATGPT, about},
     link::Asked,
-    words,
+    now_ms, words,
 };
 use meh_desktop::{browser::Door, setup};
 use meh_link::{
-    api::{FoundAccount, Hidden, for_worker},
+    api::{
+        Hidden,
+        agents::InstallAgent,
+        profiles::{
+            AddProfile, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts, ProfileSource,
+            SignedInAccount, StartChatGptSignIn,
+        },
+    },
     place::{self, Presence, presence},
-    shared::{Profile, State},
+    shared::Profile,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -31,7 +38,8 @@ pub struct Adding {
     worker: DeviceId,
     harness: Harness,
     how: How,
-    here: Vec<FoundAccount>,
+    here: Vec<SignedInAccount>,
+    new: ProfileId,
     again: Option<ProfileId>,
     stage: Stage,
 }
@@ -100,14 +108,15 @@ impl Adding {
             harness,
             how: How::Signing(By::Subscription),
             here: vec![],
+            new: ProfileId::made_at(now_ms()),
             again: None,
             stage: Stage::Kind,
         }
     }
-}
 
-pub fn is_new(found: &FoundAccount, state: &State) -> bool {
-    state.profile_of(found.harness, &found.account).is_none()
+    fn profile(&self) -> ProfileId {
+        self.again.unwrap_or(self.new)
+    }
 }
 
 impl Shell {
@@ -173,11 +182,10 @@ impl Shell {
         self.focus.focus(window, cx);
         cx.notify();
         let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
+        let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let mut found = found.unwrap_or_default();
-            let state = &shell.hub.read(cx).index.state;
-            found.retain(|account| is_new(account, state));
+            found.retain(|account| account.profiles.is_empty());
             if let Some(adding) = shell.adding()
                 && adding.worker == worker
             {
@@ -223,7 +231,7 @@ impl Shell {
             return;
         };
         let Some(how) = By::of(&shared.account) else {
-            return self.look_on_device(worker, shared, window, cx);
+            return self.look_on_device(worker, (profile, shared), window, cx);
         };
         self.add_profile_on(worker, window, cx);
         if let Some(adding) = self.adding() {
@@ -236,19 +244,16 @@ impl Shell {
     fn look_on_device(
         &mut self,
         worker: DeviceId,
-        profile: Profile,
+        (id, profile): (ProfileId, Profile),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
         let on = self.hub.read(cx).device_name(worker);
-        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
+        let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
-            let is_it = |found: &FoundAccount| {
-                found.harness == profile.harness && found.account.is(&profile.account)
-            };
             let why = match found {
-                Ok(found) if found.iter().any(is_it) => {
+                Ok(found) if found.iter().any(|its| its.profiles.contains(&id)) => {
                     return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
                 }
                 Ok(_) => {
@@ -347,40 +352,40 @@ impl Shell {
         cx.notify();
     }
 
-    fn try_account(
+    fn asks_for_profile(
         &mut self,
-        asked: Asked<FoundAccount>,
+        asked: Asked<ProfileId>,
         back: Stage,
-        another: &'static str,
+        complaint: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let again = self.adding().and_then(|adding| adding.again);
-        if let Some(setup) = &mut self.setup {
-            setup.waiting = true;
-        }
         self.ask_either(
             asked,
             window,
             cx,
-            move |shell, account, window, cx| match (account, again) {
-                (Err(error), _) => shell.profile_failed(back, error, cx),
-                (Ok(account), Some(id)) => {
-                    let profile = shell.hub.read(cx).index.state.profiles.get(&id).cloned();
-                    let right = profile
-                        .as_ref()
-                        .is_some_and(|p| p.account.is(&account.account));
-                    let name = profile.map(|profile| profile.name).unwrap_or_default();
-                    if right {
-                        shell.use_profile(Some(id), window, cx);
-                    } else {
-                        let error = format!("That's another {another}, not the one {name} uses.");
-                        shell.profile_failed(back, error, cx);
-                    }
-                }
-                (Ok(account), None) => shell.found_account(account, window, cx),
+            move |shell, profile, window, cx| match profile {
+                Ok(id) => shell.use_profile(id, window, cx),
+                Err(error) => shell.profile_failed(back, complaint.unwrap_or(error), cx),
             },
         );
+        cx.notify();
+    }
+
+    fn tries(
+        &mut self,
+        from: ProfileSource,
+        back: Stage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let Some(id) = self.adding().map(|adding| adding.profile()) else {
+            return;
+        };
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
+        let asked = link.ask(AddProfile { id, group, from });
+        self.asks_for_profile(asked, back, None, window, cx);
     }
 
     fn install_agent(&mut self, cx: &mut Context<Self>) {
@@ -388,7 +393,10 @@ impl Shell {
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Installing;
         let (worker, harness) = (adding.worker, adding.harness);
-        let asked = link.ask_worker(worker, for_worker::UseAgent { harness, on: true });
+        let asked = link.ask(InstallAgent {
+            device: worker,
+            harness,
+        });
         self.hub.update(cx, |hub, cx| {
             hub.report(asked, format!("Couldn't install {}", harness.name()), cx)
         });
@@ -403,20 +411,16 @@ impl Shell {
         if adding.how != How::Signing(By::Subscription) {
             return self.begin(window, cx);
         }
-        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
+        let asked = link.ask(GetAccounts { device: worker });
         self.ask_either(asked, window, cx, move |shell, found, window, cx| {
             let mut found = found.unwrap_or_default();
-            let state = &shell.hub.read(cx).index.state;
-            if let Some(profile) = again.and_then(|id| state.profiles.get(&id)) {
-                let is_it = |found: &FoundAccount| {
-                    found.harness == harness && found.account.is(&profile.account)
-                };
-                if found.iter().any(is_it) {
-                    return shell.use_profile(again, window, cx);
+            if let Some(id) = again {
+                if found.iter().any(|its| its.profiles.contains(&id)) {
+                    return shell.use_profile(id, window, cx);
                 }
                 return shell.begin(window, cx);
             }
-            found.retain(|account| is_new(account, state));
+            found.retain(|account| account.profiles.is_empty());
             let Some(adding) = shell.adding() else { return };
             let own = found.iter().find(|account| account.harness == harness);
             let own = own.cloned();
@@ -439,7 +443,11 @@ impl Shell {
             let work = async {
                 let door = link.run(async { Ok(Door::open().await) }).await;
                 let door = door.map_err(say)?.map_err(lost)?;
-                let started = link.begin_chatgpt(door.redirect(), again).await;
+                let started = link.ask(StartChatGptSignIn {
+                    redirect: door.redirect(),
+                    profile: again,
+                });
+                let started = started.await;
                 let page = started.map_err(say)?.url;
                 let _ = shell.update_in(cx, |shell, _, cx| {
                     cx.open_url(&page);
@@ -475,20 +483,28 @@ impl Shell {
 
     fn back_from_chatgpt(&mut self, back: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
+        let is_first = !setup::uses_chatgpt(&self.hub.read(cx).index.state);
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Checking;
-        let (worker, again) = (adding.worker, adding.again);
-        let asked = link.finish_chatgpt(back, worker);
+        let asked = link.ask(FinishChatGptSignIn {
+            back: Hidden(back),
+            device: adding.worker,
+            profile: adding.profile(),
+            group,
+        });
         self.ask_either(
             asked,
             window,
             cx,
-            move |shell, account, window, cx| match (account, again) {
-                (Err(error), _) => shell.profile_failed(Stage::Kind, error, cx),
-                (Ok(_), Some(id)) => {
-                    shell.use_profile(Some(id), window, cx);
+            move |shell, profile, window, cx| match profile {
+                Ok(id) => {
+                    shell.use_profile(id, window, cx);
+                    if is_first {
+                        shell.say_chatgpt_pays(window, cx);
+                    }
                 }
-                (Ok(account), None) => shell.found_account(account, window, cx),
+                Err(error) => shell.profile_failed(Stage::Kind, error, cx),
             },
         );
         cx.notify();
@@ -506,6 +522,7 @@ impl Shell {
 
     fn look_who(&mut self, complaint: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let Some(adding) = self.adding() else { return };
         let was_refused = adding
             .handoff()
@@ -514,7 +531,13 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|words| words.contains("code"));
         adding.stage = Stage::Checking;
-        let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
+        let harness = adding.harness;
+        let finish = FinishAgentSignIn {
+            device: adding.worker,
+            harness,
+            profile: adding.profile(),
+            group,
+        };
         if was_refused {
             self.begin(window, cx);
             if let Some(setup) = &mut self.setup {
@@ -525,65 +548,24 @@ impl Shell {
             }
             return;
         }
-        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
-        self.ask_either(asked, window, cx, move |shell, found, window, cx| {
-            let found = match found {
-                Ok(found) => found,
-                Err(error) => return shell.profile_failed(Stage::Kind, error, cx),
-            };
-            let state = &shell.hub.read(cx).index.state;
-            let mut mine = found.into_iter().filter(|account| account.harness == harness);
-            if let Some(profile) = again.and_then(|id| state.profiles.get(&id)) {
-                let (wanted, name) = (profile.account.clone(), profile.name.clone());
-                return if mine.any(|account| account.account.is(&wanted)) {
-                    shell.use_profile(again, window, cx);
-                } else if let Some(complaint) = complaint {
-                    shell.profile_failed(Stage::Kind, complaint, cx);
-                } else {
-                    let who = words::account(harness, &wanted);
-                    shell.profile_failed(Stage::Kind, format!("That didn't sign in as {who}, which is the account {name} uses."), cx);
-                };
-            }
-            match mine.find(|account| is_new(account, state)) {
-                Some(account) => shell.found_account(account, window, cx),
-                None => shell.profile_failed(
-                    Stage::Kind,
-                    complaint.unwrap_or_else(|| "No new account signed in. If it was one you already have, there's a profile for it.".into()),
-                    cx,
-                ),
-            }
-        });
-        cx.notify();
+        let asked = link.ask(finish);
+        self.asks_for_profile(asked, Stage::Kind, complaint, window, cx);
     }
 
     fn found_account(
         &mut self,
-        account: FoundAccount,
+        found: SignedInAccount,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
-        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
-        let state = &self.hub.read(cx).index.state;
-        let is_first_chatgpt = setup::is_first_chatgpt(&account.account, state);
         if let Some(adding) = self.adding() {
             adding.stage = Stage::Checking;
         }
-        let asked = link.add_profiles(std::slice::from_ref(&account), group);
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, added, window, cx| match added {
-                Ok(ids) => {
-                    shell.use_profile(ids.first().copied(), window, cx);
-                    if is_first_chatgpt {
-                        shell.say_chatgpt_pays(window, cx);
-                    }
-                }
-                Err(error) => shell.profile_failed(Stage::Kind, error, cx),
-            },
-        );
+        let SignedInAccount {
+            harness, account, ..
+        } = found;
+        let from = ProfileSource::Found { harness, account };
+        self.tries(from, Stage::Kind, window, cx);
     }
 
     fn say_chatgpt_pays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -609,7 +591,9 @@ impl Shell {
             .as_ref()
             .map(|setup| setup.field.read(cx).value().trim().to_owned())
             .unwrap_or_default();
-        let Some(link) = self.link(cx) else { return };
+        if self.link(cx).is_none() {
+            return;
+        }
         let Some(adding) = self.adding() else { return };
         match &adding.stage {
             Stage::Kind if adding.again.is_none() => {}
@@ -617,26 +601,26 @@ impl Shell {
             Stage::Browser { .. } if !typed.is_empty() => self.back_from_chatgpt(typed, window, cx),
             Stage::Key if typed.is_empty() => {}
             Stage::Key => {
-                let (worker, harness) = (adding.worker, adding.harness);
-                let key = for_worker::SetKey {
-                    harness,
+                let from = ProfileSource::Key {
+                    device: adding.worker,
+                    harness: adding.harness,
                     key: Hidden(typed),
                 };
-                let asked = link.ask_worker(worker, key);
-                self.try_account(asked, Stage::Key, "key", window, cx);
+                self.waits_for_an_answer();
+                self.tries(from, Stage::Key, window, cx);
             }
             Stage::AgentPlatform { .. } if typed.is_empty() => {}
             Stage::AgentPlatform { location } => {
                 let (worker, location) = (adding.worker, location.clone());
                 let place = location.read(cx).value().trim().to_owned();
                 let place = Some(place).filter(|place| !place.is_empty());
-                let cloud = for_worker::UseAgentPlatform {
+                let from = ProfileSource::Cloud {
+                    device: worker,
                     project: typed,
                     location: place.unwrap_or_else(|| EVERYWHERE.to_owned()),
                 };
-                let asked = link.ask_worker(worker, cloud);
-                let back = Stage::AgentPlatform { location };
-                self.try_account(asked, back, "project", window, cx);
+                self.waits_for_an_answer();
+                self.tries(from, Stage::AgentPlatform { location }, window, cx);
             }
             Stage::Handoff(_) => self.send_code(&typed, cx),
             Stage::Browser { .. } | Stage::Checking | Stage::Installing => {}
@@ -644,12 +628,18 @@ impl Shell {
         cx.notify();
     }
 
-    fn use_profile(&mut self, id: Option<ProfileId>, window: &mut Window, cx: &mut Context<Self>) {
+    fn waits_for_an_answer(&mut self) {
+        if let Some(setup) = &mut self.setup {
+            setup.waiting = true;
+        }
+    }
+
+    fn use_profile(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let is_new = self.adding().is_some_and(|adding| adding.again.is_none());
         self.close_setup(window, cx);
-        match (self.at, id) {
-            (At::New(_), Some(id)) => self.pick_profile(id, window, cx),
-            (at, Some(id)) if is_new && at.page().is_some() => {
+        match self.at {
+            At::New(_) => self.pick_profile(id, window, cx),
+            at if is_new && at.page().is_some() => {
                 self.go(At::Profile(id), window, cx);
             }
             _ => {}

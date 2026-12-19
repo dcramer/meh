@@ -1,3 +1,4 @@
+mod adding;
 mod chatgpt;
 mod leftover;
 mod profiles;
@@ -8,7 +9,7 @@ mod tests;
 mod tried;
 
 pub use chatgpt::{
-    Error as ChatGptError, OpenAi, finish as finish_chatgpt, keep_unsaved, renew_now,
+    Error as ChatGptError, OpenAi, finish_before_v2, keep_unsaved, renew_now,
     start as start_chatgpt, token_to_lend,
 };
 pub use leftover::sets_up;
