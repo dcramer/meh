@@ -184,7 +184,6 @@ struct DevicesScreen: View {
     let showSidebar: () -> Void
     let back: () -> Void
     let openDevice: (String) -> Void
-    @State private var addingDevice = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -199,9 +198,7 @@ struct DevicesScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Devices", back: back, showSidebar: showSidebar) {
-                IconButton(icon: "plus", name: "Add device") { addingDevice = true }
-            }
+            TopBar(title: "Devices", back: back, showSidebar: showSidebar) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if !computers.isEmpty {
@@ -218,7 +215,6 @@ struct DevicesScreen: View {
                             }
                         }
                     }
-                    if let trouble = gateway.trouble { FailedLine(words: trouble) }
                 }
                 .padding(.horizontal, column.margin)
                 .padding(.vertical, Layout.margin)
@@ -227,7 +223,6 @@ struct DevicesScreen: View {
             }
         }
         .background(look.ink)
-        .sheet(isPresented: $addingDevice) { AddDeviceSheet() }
     }
 }
 
@@ -235,7 +230,6 @@ struct DeviceScreen: View {
     let id: String
     let showSidebar: () -> Void
     let back: () -> Void
-    @State private var removing = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -269,32 +263,6 @@ struct DeviceScreen: View {
                                 }
                                 ForEach(device.installingAgents, id: \.self) { agent in
                                     FactRow(label: agent, value: "Installing")
-                                }
-                            }
-                        }
-                        if !device.you && !device.gateway {
-                            Button { removing = true } label: {
-                                Panel {
-                                    HStack(spacing: 14) {
-                                        Text("Remove \(device.name)")
-                                            .font(.sans(Size.control, .semibold))
-                                            .foregroundStyle(look.failed)
-                                        Spacer(minLength: 0)
-                                    }
-                                }
-                            }
-                            .buttonStyle(Press())
-                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                            .named("Remove \(device.name)")
-                            .confirmationDialog(
-                                "Remove \(device.name)? It's cut off at once and for good. To let it back in, pair it again.",
-                                isPresented: $removing,
-                                titleVisibility: .visible
-                            ) {
-                                Button("Remove \(device.name)", role: .destructive) {
-                                    gateway.trouble = nil
-                                    gateway.tell(["ask": "remove_device", "device": device.id])
-                                    back()
                                 }
                             }
                         }
@@ -589,87 +557,5 @@ private struct DeviceRow: View {
     private var detail: String {
         if device.you { return "This \(Platform.device)" }
         return device.gateway ? "Gateway, \(device.state.lowercased())" : device.state
-    }
-}
-
-private struct AddDeviceSheet: View {
-    @State private var code: [String: Any]?
-    @State private var trouble: String?
-    @State private var copied = false
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Add device")
-                    .font(.heading)
-                    .foregroundStyle(look.text)
-                Spacer(minLength: 0)
-                IconButton(icon: "x", name: "Close") { dismiss() }
-            }
-            .padding(.horizontal, 16)
-            .frame(height: Size.bar)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let code {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(code["code"] as? String ?? "")
-                                .font(.mono(28, .semibold))
-                                .kerning(4)
-                                .foregroundStyle(look.text)
-                                .textSelection(.enabled)
-                                .named("Code")
-                            Text("Type it on the other device, or paste the link. It works once, for 10 minutes.")
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let link = code["link"] as? String {
-                                HStack {
-                                    Text(link)
-                                        .font(.code)
-                                        .foregroundStyle(look.code)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 8)
-                                    PlainButton(words: copied ? "Copied" : "Copy link") {
-                                        UIPasteboard.general.string = link
-                                        copied = true
-                                    }
-                                }
-                            }
-                        }
-                        .padding(16)
-                        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
-                    } else if let trouble {
-                        FailedLine(words: trouble)
-                        PlainButton(words: "Try again") { Task { await makeCode() } }
-                    } else {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Making a code…")
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
-                        }
-                        .padding(.vertical, 12)
-                    }
-                }
-                .padding(16)
-            }
-        }
-        .background(look.ink.ignoresSafeArea())
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
-        .task { await makeCode() }
-    }
-
-    private func makeCode() async {
-        trouble = nil
-        do {
-            code = try await gateway.askObject(["ask": "new_code"])
-        } catch {
-            trouble = error.localizedDescription
-        }
     }
 }

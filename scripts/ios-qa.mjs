@@ -289,11 +289,7 @@ async function flow() {
     await tap('Back');
     await showSidebar();
     await tap('Settings');
-    await see('Add device');
-  });
-  await step('add-device', async () => {
-    await tap('Add device');
-    await see('Code');
+    await see('Devices');
   });
   await step('unpair-asks', async () => {
     await tap(`Unpair this ${device}`);

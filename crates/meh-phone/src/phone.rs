@@ -39,7 +39,6 @@ use meh_link::{
     api::{
         Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
-        members,
         notifications::{NotificationPage, SayHere},
         profiles::{
             AddProfile, CancelAgentSignIn, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts,
@@ -224,10 +223,6 @@ enum Ask {
     },
     Usage {
         on: bool,
-    },
-    NewCode,
-    RemoveDevice {
-        device: DeviceId,
     },
     RenameProfile {
         profile: ProfileId,
@@ -1472,18 +1467,6 @@ impl Actor {
             }
             Ask::OlderHistory => {
                 self.load_history();
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::NewCode => {
-                let asked = link.new_code();
-                self.asking(id, async move {
-                    let code = asked.await?;
-                    let invitation = client::invitation(&code.addresses, &code.code.0);
-                    Ok(json!({"code": code.code, "expires_ms": code.expires_ms, "link": invitation}))
-                });
-            }
-            Ask::RemoveDevice { device } => {
-                self.board.change(members::RemoveDevice { device });
                 self.reply(id, Ok(Value::Null));
             }
             Ask::RenameProfile { profile, name } => {
@@ -2966,28 +2949,6 @@ mod tests {
         assert_eq!(view["unread"], json!([]));
         assert_eq!(view["history"]["days"], json!([]));
         assert_eq!(view["history"]["can_clear"], false);
-    }
-
-    #[test]
-    fn a_device_you_remove_is_gone_at_once_and_goes_when_the_gateway_is_back() {
-        let mut bench = bench();
-        let laptop = DeviceId::made_at(7);
-        let device =
-            json!({"name": "laptop", "kind": "computer", "key": DeviceKey::generate().public()});
-        let device = serde_json::from_value(device).expect("a device");
-        let index = &mut bench.actor.board.index;
-        index.beneath(|index| index.state.devices.insert(laptop, device));
-        bench.ask(json!({"ask": "remove_device", "device": laptop}));
-        let is_there = |bench: &Bench| {
-            let devices = &bench.actor.board.index.state.devices;
-            devices.contains_key(&laptop)
-        };
-        assert!(!is_there(&bench));
-        let index = bench.actor.board.index.beneath(|index| index.clone());
-        assert!(index.state.devices.contains_key(&laptop), "it's not saved");
-        let index = Box::new(index);
-        bench.actor.told(Told::News(News::All { index }));
-        assert!(!is_there(&bench), "it's on its way");
     }
 
     #[test]
