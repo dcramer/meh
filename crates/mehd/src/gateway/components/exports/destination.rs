@@ -1,0 +1,153 @@
+use super::{
+    State,
+    wire::{Dialect, Response},
+};
+use crate::{
+    gateway::{
+        View,
+        base::{
+            secrets::SecretId,
+            work::{Failed, Next},
+        },
+    },
+    now_ms,
+};
+use meh_link::{
+    api::exports::{Destination, key_as_sent},
+    shared::ExportTo,
+};
+use prost::Message;
+use reqwest::{
+    StatusCode,
+    header::{CONTENT_TYPE, RETRY_AFTER},
+};
+
+const LONGEST_REASON: usize = 200;
+
+pub(super) struct Sender {
+    http: reqwest::Client,
+    to: Destination,
+    key: Option<String>,
+    host: String,
+    pub(super) dialect: Dialect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Trouble {
+    ForNow { why: String, until_ms: Option<u64> },
+    WithThis(String),
+}
+
+impl From<Trouble> for Failed {
+    fn from(trouble: Trouble) -> Self {
+        let (why, next) = match trouble {
+            Trouble::ForNow { why, until_ms } => (why, until_ms.map(Next::At)),
+            Trouble::WithThis(why) => (why, Some(Next::Usual)),
+        };
+        Self {
+            why: why.into(),
+            next,
+        }
+    }
+}
+
+fn for_now(why: String) -> Trouble {
+    let until_ms = None;
+    Trouble::ForNow { why, until_ms }
+}
+
+impl Sender {
+    pub(super) fn now(view: &View) -> Option<Result<Self, Trouble>> {
+        let export = view.index().state.export.as_ref()?;
+        Some(Self::to(view, &export.to))
+    }
+
+    fn to(view: &View, to: &ExportTo) -> Result<Self, Trouble> {
+        let its = to
+            .destination()
+            .map_err(|error| for_now(error.to_string()))?;
+        let key = match &its.key_in {
+            None => None,
+            Some(name) => {
+                let held = view.secrets().get(&SecretId::Export);
+                let held = held.ok_or_else(|| for_now(format!("{name} needs its key again")))?;
+                Some(key_as_sent(name, held.reveal()))
+            }
+        };
+        Ok(Self {
+            http: view.mine::<State>().http.clone(),
+            host: its.address.host_str().unwrap_or_default().to_owned(),
+            to: its,
+            key,
+            dialect: match to {
+                ExportTo::Sentry { .. } => Dialect::Sentry,
+                ExportTo::OpenTelemetry { .. } | ExportTo::Unknown => Dialect::Standard,
+            },
+        })
+    }
+
+    pub(super) async fn post(&self, body: Vec<u8>) -> Result<(), Trouble> {
+        let mut asks = self.http.post(self.to.address.clone());
+        for (name, value) in &self.to.headers {
+            asks = asks.header(name, value);
+        }
+        if let Some((name, key)) = self.to.key_in.as_ref().zip(self.key.as_ref()) {
+            asks = asks.header(name, key);
+        }
+        let asks = asks
+            .header(CONTENT_TYPE, "application/x-protobuf")
+            .body(body);
+        let host = &self.host;
+        let said = asks.send().await.map_err(|error| {
+            tracing::warn!("exception.message" = %error.without_url(), "couldn't send a trace");
+            for_now(format!("couldn't reach {host}"))
+        })?;
+        let status = said.status();
+        if status.is_success() {
+            self.took(&said.bytes().await.unwrap_or_default());
+            return Ok(());
+        }
+        let wait = said.headers().get(RETRY_AFTER).and_then(|wait| {
+            let seconds: u64 = wait.to_str().ok()?.trim().parse().ok()?;
+            Some(now_ms() + seconds * 1000)
+        });
+        Err(match status {
+            StatusCode::TOO_MANY_REQUESTS => Trouble::ForNow {
+                why: format!("{host} is rate limiting meh"),
+                until_ms: wait,
+            },
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                for_now(format!("{host} didn't accept the key"))
+            }
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+                for_now(format!("{host} takes no traces at that address"))
+            }
+            StatusCode::REQUEST_TIMEOUT => for_now(format!("{host} took too long")),
+            _ if status.is_server_error() || status.is_redirection() => Trouble::ForNow {
+                why: format!("{host} said {}", status.as_u16()),
+                until_ms: wait,
+            },
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                Trouble::WithThis(format!("some of a turn was too large for {host}"))
+            }
+            _ => {
+                let why = said.text().await.unwrap_or_default();
+                let why = why.lines().next().unwrap_or_default().trim();
+                let why = &why[..why.floor_char_boundary(LONGEST_REASON)];
+                let said = format!("{host} refused a turn: {} {why}", status.as_u16());
+                Trouble::WithThis(said.trim_end().to_owned())
+            }
+        })
+    }
+
+    fn took(&self, said: &[u8]) {
+        let partly = Response::decode(said).ok().and_then(|said| said.partly);
+        if let Some(partly) = partly.filter(|partly| partly.rejected > 0) {
+            tracing::warn!(
+                rejected = partly.rejected,
+                "exception.message" = partly.why,
+                "some spans weren't taken"
+            );
+        }
+    }
+}

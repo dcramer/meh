@@ -1,0 +1,339 @@
+use super::{
+    sending::send,
+    store,
+    turn::tests::used,
+    wire::{Any, Request as Traces, WireSpan},
+};
+use crate::gateway::{
+    GatewayError,
+    base::{
+        secrets::SecretId,
+        work::{Failed, Next},
+    },
+    bench::{Bench, Worker, at_once, project, summary},
+    together::for_agents::turns_ended,
+};
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State as Shared,
+    http::{HeaderMap, StatusCode, Uri},
+};
+use meh_link::{
+    api::{
+        Hidden, Report, Scope, What, WorkerInfo, ask,
+        exports::{RemoveExport, SetExport, TryExport},
+        usage::{Ended, TurnUsed},
+    },
+    shared::ExportTo,
+};
+use meh_proto::{
+    content::Block,
+    event::{Event, EventKind, TurnEnd, Usage},
+    id::{MessageId, ProfileId, ThreadId},
+    outline::Turn,
+};
+use prost::Message;
+use std::sync::{Arc, LazyLock, Mutex};
+use tokio::net::TcpListener;
+
+static NOW: LazyLock<u64> = LazyLock::new(crate::now_ms);
+
+#[derive(Default)]
+struct Took {
+    says: Option<(StatusCode, &'static str)>,
+    asked: Vec<(String, HeaderMap, Vec<WireSpan>)>,
+}
+
+#[derive(Clone, Default)]
+struct Receiver(Arc<Mutex<Took>>);
+
+impl Receiver {
+    async fn starts() -> (Self, String) {
+        let receiver = Self::default();
+        let router = Router::new().fallback(takes).with_state(receiver.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        (receiver, at)
+    }
+
+    fn says(&self, says: Option<(StatusCode, &'static str)>) {
+        self.0.lock().unwrap().says = says;
+    }
+
+    fn took(&self) -> Vec<(String, HeaderMap, Vec<WireSpan>)> {
+        std::mem::take(&mut self.0.lock().unwrap().asked)
+    }
+}
+
+async fn takes(
+    Shared(receiver): Shared<Receiver>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> (StatusCode, [(&'static str, &'static str); 1], String) {
+    let mut its = receiver.0.lock().unwrap();
+    let traces = Traces::decode(body).unwrap();
+    let scopes = traces.resources.into_iter().flat_map(|its| its.scopes);
+    let spans = scopes.flat_map(|its| its.spans).collect();
+    its.asked.push((uri.path().to_owned(), headers, spans));
+    let (status, wait) = its.says.unwrap_or((StatusCode::OK, "0"));
+    (status, [("retry-after", wait)], String::new())
+}
+
+struct Office {
+    bench: Bench,
+    worker: Worker,
+    thread: ThreadId,
+    turn: Vec<Event>,
+}
+
+impl Office {
+    fn opens() -> Self {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let worker = Worker::joins(gateway, 2);
+        let TurnUsed {
+            thread,
+            project: shop,
+            ..
+        } = a_turn();
+        gateway.set(project(shop, "shop")).unwrap();
+        let hello = Report::Hello {
+            info: WorkerInfo::default(),
+            threads: [(thread, (shop, summary(ProfileId::made_at(1))))].into(),
+            projects: [].into(),
+            profiles: [].into(),
+        };
+        worker.reports(gateway, hello);
+        let id = MessageId::made_at(1);
+        let content = |text: &str| vec![Block::text(text)];
+        let kinds = [
+            EventKind::UserMessage {
+                id,
+                content: content("my key is sk-ant-1234567890"),
+                device: None,
+                queued: false,
+                from: None,
+            },
+            EventKind::TurnStarted,
+            EventKind::AgentMessage {
+                id,
+                content: content("Done"),
+            },
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default().into(),
+            },
+        ];
+        let at = |(seq, kind)| Event {
+            seq,
+            at_ms: 1000 * seq,
+            kind,
+        };
+        Self {
+            bench,
+            worker,
+            thread,
+            turn: (1..).zip(kinds).map(at).collect(),
+        }
+    }
+
+    fn sets(&self, to: ExportTo, key: Option<&str>) -> Result<(), GatewayError> {
+        let gateway = &self.bench.gateway;
+        let you = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
+        let key = key.map(|key| Hidden(key.into()));
+        at_once(super::requests::set_export(
+            gateway.clone(),
+            you,
+            SetExport { to, key },
+        ))?;
+        self.bench.edits(|state| {
+            if let Some(export) = &mut state.export {
+                export.since_ms = *NOW - 100;
+            }
+        })
+    }
+
+    fn ends(&self, turn: TurnUsed) {
+        let gateway = &self.bench.gateway;
+        let turns = vec![TurnUsed {
+            number: turn.seq,
+            ..turn
+        }];
+        let ledger = "ledger".to_owned();
+        let used = ask::TurnsUsed { ledger, turns };
+        turns_ended(gateway, self.worker.id, &used).unwrap();
+    }
+
+    fn waiting(&self) -> usize {
+        let waiting = self.bench.gateway.with(|core| core.view().read(store::all));
+        waiting.unwrap().len()
+    }
+
+    async fn sends(&mut self) -> Result<Next, Failed> {
+        let gateway = self.bench.gateway.clone();
+        let sending = tokio::spawn(send(gateway.clone()));
+        let order = self.worker.is_asked(|it| matches!(it, What::Turn(_)));
+        let order = order.await;
+        let turn = Turn {
+            first: 1,
+            last: 4,
+            events: vec![],
+        };
+        self.worker.answers(&gateway, order, &Some(turn));
+        let read = self.worker.is_asked(|it| match it {
+            What::Read(read) => !read.brief && read.after == 0,
+            _ => false,
+        });
+        let order = read.await;
+        self.worker.answers(&gateway, order, &self.turn);
+        meh_testing::soon(sending).await.unwrap()
+    }
+}
+
+fn a_turn() -> TurnUsed {
+    TurnUsed {
+        seq: 4,
+        ended_ms: *NOW,
+        ..used(Ended::Finished, &[])
+    }
+}
+
+fn collector(at: &str, header: Option<&str>) -> ExportTo {
+    ExportTo::OpenTelemetry {
+        address: format!("http://{at}"),
+        header: header.map(Into::into),
+    }
+}
+
+#[tokio::test]
+async fn a_finished_turn_goes_to_sentry_once_and_in_its_own_words() {
+    let (receiver, at) = Receiver::starts().await;
+    let mut office = Office::opens();
+    office.ends(TurnUsed {
+        ended_ms: *NOW - 500,
+        seq: 1,
+        ..a_turn()
+    });
+    let dsn = format!("http://public@{at}/42");
+    office.sets(ExportTo::Sentry { dsn }, None).unwrap();
+    office.ends(TurnUsed {
+        ended_ms: *NOW - 101,
+        seq: 2,
+        ..a_turn()
+    });
+    assert_eq!(office.waiting(), 0, "those ended before it was on");
+    office.ends(a_turn());
+    office.ends(a_turn());
+    assert_eq!(office.waiting(), 1);
+    assert_eq!(office.sends().await, Ok(Next::Usual));
+    assert_eq!(office.waiting(), 0);
+    office.ends(a_turn());
+    assert_eq!(office.waiting(), 0, "it was sent before");
+
+    let took = receiver.took();
+    let [(path, headers, spans)] = &took[..] else {
+        panic!("{took:?}")
+    };
+    assert_eq!(path, "/api/42/integration/otlp/v1/traces");
+    assert_eq!(headers["x-sentry-auth"], "sentry sentry_key=public");
+    assert_eq!(headers["content-type"], "application/x-protobuf");
+    let root = spans.iter().find(|span| span.parent.is_empty()).unwrap();
+    let said = |name: &str| {
+        let its = root.attributes.iter().find(|its| its.key == name);
+        match its.and_then(|its| its.value.clone()?.is) {
+            Some(Any::Text(text)) => text,
+            other => panic!("{name} is {other:?}"),
+        }
+    };
+    assert_eq!(said("gen_ai.conversation.id"), office.thread.to_string());
+    assert_eq!(said("meh.project"), "shop");
+    let asked = said("gen_ai.input.messages");
+    assert!(asked.contains("sk-ant-1234567890"), "nothing is taken out");
+}
+
+#[tokio::test]
+async fn a_turn_that_couldnt_be_sent_waits_and_one_thats_refused_doesnt() {
+    let (receiver, at) = Receiver::starts().await;
+    let mut office = Office::opens();
+    let to = collector(&at, Some("authorization"));
+    assert!(office.sets(to.clone(), None).is_err(), "it needs the key");
+    office.sets(to.clone(), Some("hush")).unwrap();
+    office.sets(to, None).unwrap();
+    office.ends(a_turn());
+    receiver.says(Some((StatusCode::TOO_MANY_REQUESTS, "60")));
+    let failed = office.sends().await.unwrap_err();
+    assert!(matches!(failed.next, Some(Next::At(_))), "{failed:?}");
+    for (says, why, waits) in [
+        (StatusCode::UNAUTHORIZED, "didn't accept the key", 1),
+        (StatusCode::NOT_FOUND, "takes no traces", 1),
+        (StatusCode::BAD_GATEWAY, "said 502", 1),
+        (StatusCode::BAD_REQUEST, "refused a turn", 0),
+    ] {
+        receiver.says(Some((says, "x")));
+        let failed = office.sends().await.unwrap_err();
+        assert!(failed.why.words.contains(why), "{failed:?}");
+        assert_eq!(office.waiting(), waits, "{says}");
+        assert_eq!(failed.next.is_none(), waits == 1);
+    }
+    let took = receiver.took();
+    let is_sent_with =
+        |(_, headers, _): &(_, HeaderMap, _)| headers["authorization"] == "Bearer hush";
+    assert!(took.len() == 5 && took.iter().all(is_sent_with));
+
+    office.bench.edits(|state| state.export = None).unwrap();
+    office.sets(collector(&at, None), None).unwrap();
+    assert_eq!(office.bench.holds(&SecretId::Export), None);
+}
+
+#[tokio::test]
+async fn a_device_thats_off_keeps_its_turns_until_its_back_and_a_deleted_thread_doesnt() {
+    let (receiver, at) = Receiver::starts().await;
+    let mut office = Office::opens();
+    office.sets(collector(&at, None), None).unwrap();
+    office.ends(a_turn());
+    let gateway = office.bench.gateway.clone();
+    gateway.unlink(office.worker.id, office.worker.link);
+    assert_eq!(send(gateway.clone()).await, Ok(Next::Usual));
+    assert_eq!((office.waiting(), receiver.took().len()), (1, 0));
+    office.worker.comes_back(&gateway);
+    let sending = tokio::spawn(send(gateway.clone()));
+    office
+        .worker
+        .is_asked(|it| matches!(it, What::Turn(_)))
+        .await;
+    gateway.unlink(office.worker.id, office.worker.link);
+    let did = meh_testing::soon(sending).await.unwrap();
+    assert!(matches!(did, Ok(Next::At(_))), "{did:?}");
+    assert_eq!(office.waiting(), 1);
+    let database = rusqlite::Connection::open(office.bench.database()).unwrap();
+    database.execute("DELETE FROM threads", []).unwrap();
+    assert_eq!(office.waiting(), 0);
+}
+
+#[tokio::test]
+async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
+    let (receiver, at) = Receiver::starts().await;
+    let office = Office::opens();
+    let gateway = &office.bench.gateway;
+    let you = || gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
+    let tries = async || {
+        let tried = super::requests::try_export(gateway.clone(), you(), TryExport {});
+        tried.await.map_err(|error| error.to_string())
+    };
+    assert_eq!(tries().await.unwrap_err(), "Say where threads go first.");
+    office.sets(collector(&at, None), None).unwrap();
+    tries().await.unwrap();
+    let took = receiver.took();
+    assert_eq!((took[0].0.as_str(), took[0].2.len()), ("/v1/traces", 2));
+    receiver.says(Some((StatusCode::FORBIDDEN, "x")));
+    assert_eq!(
+        tries().await.unwrap_err(),
+        "127.0.0.1 didn't accept the key"
+    );
+    let set = |asked| crate::gateway::shared::settings::set(gateway.clone(), you(), asked);
+    at_once(set(RemoveExport {})).unwrap();
+    assert_eq!(gateway.index().state.export, None);
+}

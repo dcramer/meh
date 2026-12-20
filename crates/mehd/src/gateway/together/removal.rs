@@ -13,6 +13,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     let Components {
         agents: _,
         connectors: _,
+        exports: _,
         extensions: _,
         github: _,
         members: _,
@@ -43,6 +44,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     let Components {
         agents: _,
         connectors: _,
+        exports: _,
         extensions: _,
         github: _,
         members: _,

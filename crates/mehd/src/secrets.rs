@@ -10,6 +10,7 @@ use meh_proto::{
 use std::collections::BTreeMap;
 
 pub const GITHUB: &str = "github";
+pub const EXPORT_KEY: &str = "export/";
 
 fn chatgpt() -> String {
     format!("{}-chatgpt-", one_that_takes(AlsoTakes::ChatGptPlan).slug())

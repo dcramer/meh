@@ -41,6 +41,7 @@ use std::{
 pub struct Fields {
     held: BTreeMap<String, Held>,
     pub diagnostics: general::UnsharedDiagnostics,
+    pub your_threads: general::Unsent,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,

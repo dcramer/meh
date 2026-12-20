@@ -143,6 +143,20 @@ impl Book {
         })
     }
 
+    pub fn not_yet(&self, mut turns: Vec<TurnUsed>) -> Kept<Vec<TurnUsed>> {
+        self.reads.with(|db| {
+            let mut query =
+                db.prepare_cached("SELECT 1 FROM used WHERE thread = ?1 AND seq = ?2 LIMIT 1")?;
+            let mut known = vec![];
+            for turn in &turns {
+                known.push(query.exists(params![turn.thread.to_string(), capped(turn.seq)])?);
+            }
+            let mut known = known.into_iter();
+            turns.retain(|_| known.next() == Some(false));
+            Ok(turns)
+        })
+    }
+
     pub fn used(&self, starts: &[u64]) -> Kept<Vec<Used>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(

@@ -69,7 +69,7 @@ pub struct Step {
     pub result: Vec<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<Brief>,

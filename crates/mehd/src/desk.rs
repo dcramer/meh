@@ -1895,11 +1895,10 @@ impl Session {
             What::Worker(order::Worker { command }) => desk.own_command(command).await,
             What::ShowScreen(show) => answer_now(show, |its| desk.show_screen(its.screen, its.to)),
             What::Read(read) => answer_now(read, |its| {
-                if its.limit == 1 && !its.brief {
-                    let opened = worker.opened(its.thread, its.after)?;
-                    return fine(opened.into_iter().collect());
+                if its.brief {
+                    return fine(worker.after(its.thread, its.after, its.limit)?);
                 }
-                fine(worker.after(its.thread, its.after, its.limit)?)
+                fine(worker.opened_after(its.thread, its.after, its.limit)?)
             }),
             What::Turns(turns) => answer_now(turns, |its| {
                 worker.turn_page(its.thread, its.before, its.limit)

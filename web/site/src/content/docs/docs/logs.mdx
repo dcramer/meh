@@ -4,7 +4,6 @@ description: Nothing is sent until you say yes. Here's what goes then, and what 
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Status from "../../../drawings/Status.astro";
 
 <Plate name="bottle" alt="A letter in a bottle, on the sea. The cork is still in, and a moon watches." />
 
@@ -39,10 +38,10 @@ look at, and use `http://meh@localhost:8969/1` as the address.
 
 ## Your threads in your own tools
 
-<Status is="planned">Today, traces only go to Sentry: ours or your own.</Status>
+Under **Settings > General > Your threads**, choose Sentry or anything else that takes [OpenTelemetry](https://opentelemetry.io). Your
+gateway then sends each turn there once it's done, as one trace: what was asked and answered, each tool, the model and its tokens.
 
-You'll be able to send your threads to anything that takes [OpenTelemetry](https://opentelemetry.io): each turn, its model and tokens,
-and what the agent did. It's for you, so it's separate from what you share with us.
+It's for you, so it's separate from what you share with us, and **nothing is taken out**. A key that a command printed goes along.
 
 ## The log on your device
 

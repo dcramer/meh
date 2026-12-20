@@ -34,7 +34,8 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::TriedConnectors
         | Kind::PullRequests
         | Kind::Repositories
-        | Kind::ConnectorTools => None,
+        | Kind::ConnectorTools
+        | Kind::Exports => None,
     }
 }
 

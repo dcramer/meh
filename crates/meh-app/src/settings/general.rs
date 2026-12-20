@@ -1,3 +1,5 @@
+mod your_threads;
+
 use crate::{
     names,
     rows::{Head, Row, section, segment, segments},
@@ -13,6 +15,8 @@ use meh_link::{
     release::{VERSION, name_and_commit},
     shared::Diagnostics,
 };
+
+pub use your_threads::Unsent;
 
 const DEBUG_REPORT: &str = "debug-report";
 
@@ -68,6 +72,7 @@ impl Shell {
         vec![
             Head::new("General").render(),
             self.render_this_app(cx),
+            self.render_your_threads(window, cx),
             self.render_diagnostics(window, cx),
             self.render_about(cx),
         ]

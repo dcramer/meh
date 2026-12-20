@@ -43,6 +43,9 @@ DELETE /v2/devices/{device}/terminals/{terminal} admin    CloseTerminal
 GET    /v2/devices/{device}/terminals/{terminal} admin    FollowTerminal
 POST   /v2/devices/{device}/terminals/{terminal}/input admin    TypeInTerminal
 PUT    /v2/devices/{device}/terminals/{terminal}/size admin    ResizeTerminal
+DELETE /v2/export                       admin    RemoveExport
+PUT    /v2/export                       admin    SetExport
+POST   /v2/export/try                   admin    TryExport
 POST   /v2/extensions                   admin    AddExtension
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage

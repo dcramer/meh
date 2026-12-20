@@ -3,8 +3,8 @@ use super::{
     db::{Stored, Tx},
 };
 use crate::secrets::{
-    GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt,
-    is_sign_in, profile_key,
+    EXPORT_KEY, GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in,
+    is_chatgpt, is_sign_in, profile_key,
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
 use rusqlite::{Connection, params};
@@ -55,6 +55,7 @@ impl fmt::Debug for Secret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretId {
     GitHub,
+    Export,
     Key {
         profile: ProfileId,
     },
@@ -74,6 +75,7 @@ impl fmt::Display for SecretId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
             Self::GitHub => GITHUB.to_owned(),
+            Self::Export => EXPORT_KEY.to_owned(),
             Self::Key { profile } => profile_key(*profile),
             Self::ChatGpt { account } => chatgpt_name(account),
             Self::Connector { connector, name } => connector_secret(*connector, name),

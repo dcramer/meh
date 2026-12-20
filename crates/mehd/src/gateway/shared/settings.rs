@@ -12,7 +12,9 @@ use crate::{
             db::{Stored, json, parse},
         },
     },
-    secrets::{GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles},
+    secrets::{
+        EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles,
+    },
 };
 use meh_link::shared::{Device, Diagnostics, Project, State};
 use meh_proto::{
@@ -51,6 +53,7 @@ const SKILLS: &str = "skills";
 const EXTENSION: &str = "extension";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
+const EXPORT: &str = "export";
 const THE_ONLY_ONE: &str = "";
 const WORKED_OUT: [&str; 5] = ["connectors", "servers", "allowed", "rules", "archiving"];
 
@@ -252,6 +255,10 @@ impl Settings {
                 state.diagnostics = parse(json).ok()?;
                 Some(())
             }
+            EXPORT => {
+                state.export = Some(parse(json).ok()?);
+                Some(())
+            }
             UPDATES => {
                 state.no_updates = parse::<Updates>(json).ok()?.off;
                 Some(())
@@ -434,6 +441,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let updates = off.then(|| only(UPDATES, json(&Updates { off })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
+    let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));
     of(DEVICE, &state.devices, json)
         .chain(of(PROJECT, &state.projects, project))
         .chain(of(PROFILE, &state.profiles, json))
@@ -442,6 +450,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(EXTENSION, &extensions(state), json))
         .chain(updates)
         .chain(diagnostics)
+        .chain(export)
         .collect()
 }
 
@@ -478,6 +487,8 @@ pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let connectors = state.connectors.iter();
     let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
     let github = std::iter::once(GITHUB.to_owned());
-    let used = keys.chain(connectors).chain(github);
+    let export = state.export.as_ref().and_then(|export| export.to.header());
+    let export = export.map(|_| EXPORT_KEY.to_owned());
+    let used = keys.chain(connectors).chain(github).chain(export);
     used.collect()
 }

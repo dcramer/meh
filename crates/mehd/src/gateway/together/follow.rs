@@ -1,7 +1,7 @@
 use super::lending;
 use crate::gateway::{
     Components, View,
-    components::{agents, connectors, extensions, github, skills, threads, updates},
+    components::{agents, connectors, exports, extensions, github, skills, threads, updates},
     shared::{access::is_in, devices::was_before},
 };
 use meh_link::api::{News, WorkerInfo, order};
@@ -52,6 +52,7 @@ pub fn follow(view: &mut View) {
     let Components {
         agents: _,
         connectors: _,
+        exports: _,
         extensions: _,
         github: _,
         members: _,
@@ -64,6 +65,7 @@ pub fn follow(view: &mut View) {
     } = view.parts();
     agents::follow(view);
     connectors::follow(view);
+    exports::follow(view);
     extensions::follow(view);
     github(view);
     threads::follow(view);

@@ -147,6 +147,27 @@ impl Diagnostics {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Export {
+    pub to: ExportTo,
+    pub since_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ExportTo {
+    Sentry {
+        dsn: String,
+    },
+    OpenTelemetry {
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        header: Option<String>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Where {
     Anywhere,
@@ -373,6 +394,8 @@ pub struct State {
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]
     pub diagnostics: Diagnostics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<Export>,
     #[serde(default)]
     pub no_updates: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

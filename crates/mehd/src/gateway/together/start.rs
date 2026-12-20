@@ -5,7 +5,8 @@ use crate::{
         components::{
             agents::{self, OpenAi},
             connectors::{self, icons::Web},
-            extensions, github, members, notifications, projects, skills, threads, updates, usage,
+            exports, extensions, github, members, notifications, projects, skills, threads,
+            updates, usage,
         },
     },
     install::Sources,
@@ -24,6 +25,7 @@ pub fn load(
     Ok(Components {
         agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, icons)?,
+        exports: exports::load()?,
         extensions: extensions::load(tx)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
@@ -40,6 +42,7 @@ pub fn show(view: &mut View) {
     let Components {
         agents: _,
         connectors: _,
+        exports: _,
         extensions: _,
         github: _,
         members: _,
@@ -52,6 +55,7 @@ pub fn show(view: &mut View) {
     } = view.parts();
     agents::show(view);
     connectors::show(view);
+    exports::follow(view);
     extensions::follow(view);
     github::show(view);
     notifications::show(view, now_ms());

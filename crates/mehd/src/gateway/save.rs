@@ -8,8 +8,8 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     components::{
-        agents, connectors, extensions, github, members, notifications, projects, skills, threads,
-        updates, usage,
+        agents, connectors, exports, extensions, github, members, notifications, projects, skills,
+        threads, updates, usage,
     },
     links::Links,
     shared::{
@@ -39,6 +39,7 @@ use tokio::sync::broadcast::Receiver;
 pub struct Components {
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
+    pub(super) exports: exports::State,
     pub(super) extensions: extensions::State,
     pub(super) github: github::State,
     pub(super) members: members::State,
@@ -72,6 +73,16 @@ impl Part for connectors::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.connectors
+    }
+}
+
+impl Part for exports::State {
+    fn of(all: &Components) -> &Self {
+        &all.exports
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.exports
     }
 }
 

@@ -78,6 +78,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         profiles,
         connectors,
         diagnostics,
+        export,
         no_updates,
         extensions_off,
         extensions,
@@ -87,6 +88,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     } = &state;
     assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
     assert_eq!((connectors.len(), skills.len()), (4, 2));
+    assert_eq!(*export, None);
     assert!(diagnostics.is_on() && *no_updates && install.is_some());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);

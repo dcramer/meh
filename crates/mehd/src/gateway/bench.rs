@@ -232,6 +232,7 @@ impl Bench {
         let Components {
             agents,
             connectors,
+            exports: _,
             extensions,
             github,
             members,

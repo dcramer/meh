@@ -9,7 +9,7 @@ use super::{
         log,
         secrets::{self, Secrets},
     },
-    components::{agents, connectors, devices, extensions, members, skills, usage},
+    components::{agents, connectors, devices, exports, extensions, members, skills, usage},
     shared::settings::{Settings, StagedSettings},
 };
 use crate::{
@@ -31,7 +31,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 23] = [
+const STEPS: [Step; 24] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -108,6 +108,7 @@ const STEPS: [Step; 23] = [
     Step::Sql(connectors::SERVICES),
     Step::Code(connectors::own_servers_are_connectors_for_one_project),
     Step::Sql("DELETE FROM kept WHERE kind IN ('said_its_repository', 'an_app_asks');"),
+    Step::Sql(exports::TABLES),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -357,7 +358,7 @@ mod tests {
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
-                "2be21c49", "2be21c49"
+                "2be21c49", "2be21c49", "b6a7d7d5"
             ],
             "add a step instead of changing one, and its shape here"
         );

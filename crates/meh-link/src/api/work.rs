@@ -17,6 +17,7 @@ pub enum Kind {
     Repositories,
     ConnectorTools,
     NewestAgents,
+    Exports,
     Unknown,
 }
 
@@ -36,6 +37,7 @@ impl Kind {
             Self::Repositories => "repositories",
             Self::ConnectorTools => "connector_tools",
             Self::NewestAgents => "newest_agents",
+            Self::Exports => "exports",
             Self::Unknown => "",
         }
     }

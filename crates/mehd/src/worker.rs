@@ -681,9 +681,9 @@ impl Worker {
             .with(|store| store.after(thread, after, limit))?)
     }
 
-    pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {
+    pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
         let store = &self.shared.store;
-        Ok(store.with(|store| store.opened(thread, after))?)
+        Ok(store.with(|store| store.opened_after(thread, after, limit))?)
     }
 
     pub fn turn_page(

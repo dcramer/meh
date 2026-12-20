@@ -87,6 +87,7 @@ futures-core = "0.3"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 portable-pty = "0.9"
 shlex = "2"
 jiff = "1"

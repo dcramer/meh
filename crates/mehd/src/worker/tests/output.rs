@@ -66,7 +66,7 @@ async fn old_output_moves_while_an_agent_works_and_threads_are_small_once_it_res
     }
     assert!(pieces > 50, "{pieces}");
     assert!(size() >= full, "an agent works, so it has to wait");
-    let opened = worker.opened(thread, 200).unwrap().unwrap();
+    let opened = worker.opened_after(thread, 200, 1).unwrap().remove(0);
     let EventKind::Step(step) = opened.kind else {
         panic!("{opened:?}");
     };
@@ -144,7 +144,7 @@ async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
     assert!(worker.settle_output().await.unwrap());
     let tidies = || async { while worker.keep_some_output_apart().await.unwrap() == Did::Some {} };
     let is_gone = |at: u64| {
-        let opened = worker.opened(thread, at).unwrap().unwrap();
+        let opened = worker.opened_after(thread, at, 1).unwrap().remove(0);
         let EventKind::Step(step) = opened.kind else {
             panic!("{opened:?}");
         };

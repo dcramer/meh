@@ -172,6 +172,15 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
         opened
     });
     let whole: Vec<_> = whole.collect();
+    let mut paged: Vec<Event> = vec![];
+    loop {
+        let after = paged.last().map_or(0, |last| last.seq);
+        match store.opened_after(thread, after, 100).unwrap() {
+            page if page.is_empty() => break,
+            page => paged.extend(page),
+        }
+    }
+    assert!(paged == whole);
     let files = whole.iter().flat_map(blobs);
     let files = files.map(|id| store.blob(id, thread).unwrap().expect("it's there"));
     let files = files.collect();

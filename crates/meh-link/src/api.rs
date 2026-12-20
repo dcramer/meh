@@ -5,6 +5,7 @@ pub mod connectors;
 pub mod devices;
 pub mod endpoint;
 pub mod error;
+pub mod exports;
 pub mod extensions;
 pub mod for_thread;
 pub mod for_worker;

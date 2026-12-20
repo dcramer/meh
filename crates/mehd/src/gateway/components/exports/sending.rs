@@ -1,0 +1,296 @@
+use super::{
+    destination::{Sender, Trouble},
+    store,
+    turn::{About, Queued, Turn},
+    wire::{From, Packer},
+};
+use crate::{
+    gateway::{
+        Gateway, Keep, View, While,
+        base::work::{Did, Failed, Next},
+        shared::api::Reached,
+    },
+    now_ms,
+};
+use meh_link::{
+    answer::{Failure, FailureKind, Request, read},
+    api::{What, order, usage::TurnUsed},
+    release::VERSION,
+};
+use meh_proto::{
+    content::{Block, Data},
+    event::{Event, EventKind},
+    id::{BlobId, DeviceId},
+};
+use std::{collections::BTreeSet, time::Duration};
+
+const AT_ONCE: usize = 50;
+const EVENTS: usize = 500;
+const OLDER_TURNS: usize = 5;
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const ASKS_AGAIN_AFTER_MS: u64 = 10 * 60 * 1000;
+const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+enum Unread {
+    Silent,
+    Gone,
+}
+
+enum Unsent {
+    Unread(Unread),
+    Trouble(Trouble),
+}
+
+impl std::convert::From<Unread> for Unsent {
+    fn from(why: Unread) -> Self {
+        Self::Unread(why)
+    }
+}
+
+impl std::convert::From<Trouble> for Unsent {
+    fn from(trouble: Trouble) -> Self {
+        Self::Trouble(trouble)
+    }
+}
+
+struct Ready {
+    worker: DeviceId,
+    device: String,
+    about: About,
+    sender: Result<Sender, Trouble>,
+}
+
+pub(super) async fn send(gateway: Gateway) -> Did {
+    let turns = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            let before = step.now_ms().saturating_sub(KEPT_MS);
+            let forgotten = store::forget_before(step.tx(), before)?;
+            if forgotten > 0 {
+                tracing::warn!(forgotten, "some turns were never sent");
+            }
+            Ok(())
+        })?;
+        core.view().read(store::all)
+    })?;
+    let mut silent = BTreeSet::new();
+    let mut refused = None;
+    let mut sent = 0;
+    for used in turns {
+        if sent == AT_ONCE {
+            return Ok(Next::At(now_ms()));
+        }
+        let ready = gateway.with(|core| ready(&core.view(), &used));
+        let Some(ready) = ready.filter(|its| !silent.contains(&its.worker)) else {
+            continue;
+        };
+        match send_one(&gateway, &ready).await {
+            Ok(()) => {}
+            Err(Unsent::Unread(Unread::Gone)) => {}
+            Err(Unsent::Unread(Unread::Silent)) => {
+                silent.insert(ready.worker);
+                continue;
+            }
+            Err(Unsent::Trouble(trouble @ Trouble::WithThis(_))) => refused = Some(trouble),
+            Err(Unsent::Trouble(trouble)) => return Err(trouble.into()),
+        }
+        sent += 1;
+        gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                Ok(store::is_done(step.tx(), used.thread, used.seq)?)
+            })
+        })?;
+    }
+    match (refused, silent.is_empty()) {
+        (Some(refused), _) => Err(Failed::from(refused)),
+        (None, false) => Ok(Next::At(now_ms() + ASKS_AGAIN_AFTER_MS)),
+        (None, true) => Ok(Next::Usual),
+    }
+}
+
+fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
+    let index = view.index();
+    let export = index.state.export.as_ref()?;
+    if used.ended_ms < export.since_ms {
+        return None;
+    }
+    let listed = index.threads.get(&used.thread)?;
+    let worker = listed.worker;
+    if !view.is_linked(worker) {
+        return None;
+    }
+    let state = &index.state;
+    let profile = state.profiles.get(&used.profile);
+    let harness = profile.map(|profile| profile.harness);
+    let project = state.projects.get(&used.project);
+    Some(Ready {
+        worker,
+        device: state.device_name(worker),
+        about: About {
+            used: used.clone(),
+            agent: harness.map_or("", |harness| harness.name()),
+            provider: harness.map_or("", |harness| harness.provider()),
+            project: project.map(|project| project.name.clone()),
+            title: listed.summary.title.clone(),
+        },
+        sender: Sender::now(view)?,
+    })
+}
+
+struct Reader<'a> {
+    gateway: &'a Gateway,
+    worker: DeviceId,
+}
+
+impl Reader<'_> {
+    async fn asks<R: Request + Into<What>>(&self, what: R) -> Result<R::Reply, Unread> {
+        let reached = self
+            .gateway
+            .reaches(None, self.worker, what.into(), ANSWERS_WITHIN);
+        let answer = match reached.await {
+            Reached::Not | Reached::Lost => return Err(Unread::Silent),
+            Reached::Answered(answer) => answer.map_err(Failure::from),
+        };
+        answer
+            .and_then(read::<R>)
+            .map_err(|failure| match failure.kind {
+                FailureKind::NoThread | FailureKind::Gone => Unread::Gone,
+                _ => {
+                    tracing::warn!("exception.message" = %failure, "couldn't read a turn to send");
+                    Unread::Silent
+                }
+            })
+    }
+
+    async fn whole(&self, used: &TurnUsed, event: &mut Event) -> Result<(), Unread> {
+        let (EventKind::UserMessage { content, .. }
+        | EventKind::MessageEdited { content, .. }
+        | EventKind::AgentMessage { content, .. }
+        | EventKind::Replied { content, .. }
+        | EventKind::Shown { content, .. }) = &mut event.kind
+        else {
+            let EventKind::Step(step) = &mut event.kind else {
+                return Ok(());
+            };
+            return self.texts(used, &mut step.result).await;
+        };
+        self.texts(used, content).await
+    }
+
+    async fn texts(&self, used: &TurnUsed, content: &mut [Block]) -> Result<(), Unread> {
+        for block in content {
+            let Block::Resource { data, .. } = block else {
+                continue;
+            };
+            if let Data::Blob { id, text: true, .. } = data {
+                *data = Data::Text(self.text(used, *id).await?);
+            }
+        }
+        Ok(())
+    }
+
+    async fn text(&self, used: &TurnUsed, blob: BlobId) -> Result<String, Unread> {
+        let thread = used.thread;
+        match self.asks(order::Blob { thread, blob }).await {
+            Ok(file) => Ok(String::from_utf8_lossy(&file.bytes.0).into_owned()),
+            Err(Unread::Gone) => Ok(String::new()),
+            Err(Unread::Silent) => Err(Unread::Silent),
+        }
+    }
+
+    async fn older(&self, used: &TurnUsed, first: u64) -> Result<Queued, Unread> {
+        let (thread, mut first) = (used.thread, first);
+        let mut queued = Queued::default();
+        for _ in 0..OLDER_TURNS {
+            let at = first.saturating_sub(1);
+            if at == 0 {
+                break;
+            }
+            let Some(turn) = self.asks(order::Turn { thread, at }).await? else {
+                break;
+            };
+            let mut older = Queued::default();
+            for mut event in turn.events {
+                self.whole(used, &mut event).await?;
+                older.hears(&event);
+            }
+            queued.is_older(older);
+            first = turn.first;
+        }
+        Ok(queued)
+    }
+}
+
+async fn send_one(gateway: &Gateway, ready: &Ready) -> Result<(), Unsent> {
+    let Ready {
+        worker,
+        device,
+        about,
+        sender,
+    } = ready;
+    let sender = match sender {
+        Ok(sender) => sender,
+        Err(trouble) => return Err(trouble.clone().into()),
+    };
+    let reader = Reader {
+        gateway,
+        worker: *worker,
+    };
+    let used = &about.used;
+    let (thread, at) = (used.thread, used.seq);
+    let turn = reader.asks(order::Turn { thread, at }).await?;
+    let first = turn.ok_or(Unread::Gone)?.first;
+    let from = From {
+        version: VERSION,
+        device,
+    };
+    let mut packer = Packer::new(sender.dialect, &from);
+    let mut turn = Turn::new(about.clone(), first);
+    let mut has_looked_back = false;
+    let mut after = first - 1;
+    let mut refused = None;
+    while after < used.seq {
+        let page = order::Read {
+            thread,
+            after,
+            limit: EVENTS,
+            brief: false,
+        };
+        let page = reader.asks(page).await?;
+        let Some(last) = page.last().map(|event| event.seq) else {
+            break;
+        };
+        after = last;
+        for mut event in page.into_iter().filter(|event| event.seq <= used.seq) {
+            if !has_looked_back && turn.queued().lacks(&event) {
+                has_looked_back = true;
+                let older = reader.older(used, first).await?;
+                turn.queued().is_older(older);
+            }
+            reader.whole(used, &mut event).await?;
+            turn.saw(&event);
+        }
+        for pack in packer.takes(turn.done()) {
+            post(sender, pack, &mut refused).await?;
+        }
+    }
+    let packs = packer.takes(turn.ends()).into_iter();
+    for pack in packs.chain(packer.packs()) {
+        post(sender, pack, &mut refused).await?;
+    }
+    refused.map_or(Ok(()), |trouble| Err(Unsent::Trouble(trouble)))
+}
+
+async fn post(
+    sender: &Sender,
+    pack: Vec<u8>,
+    refused: &mut Option<Trouble>,
+) -> Result<(), Trouble> {
+    match sender.post(pack).await {
+        Err(trouble @ Trouble::WithThis(_)) => {
+            tracing::warn!(?trouble, "a part of a turn was refused");
+            *refused = Some(trouble);
+            Ok(())
+        }
+        did => did,
+    }
+}

@@ -199,6 +199,7 @@ export type Step = {
   files?: Array<FileChange>;
   result?: Array<Block>;
   helper?: string;
+  tool?: string;
   brief?: Brief;
 };
 

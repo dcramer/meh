@@ -43,6 +43,7 @@ use std::{
 
 const DELETED: &str = "deleted";
 const APART: &str = "apart";
+const WHOLE_AT_ONCE: usize = 4 * 1024 * 1024;
 const OUTPUT_APART: &str = "output-apart";
 const MAY_START_AGAIN_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -488,6 +489,19 @@ impl Store {
             .map(|body| Ok(serde_json::from_str(&body?)?))
             .collect::<Result<_>>()?;
         Ok(meh_thread::too_late(&since, writer, open))
+    }
+
+    pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
+        let (mut events, mut bytes, mut last) = (vec![], 0, after);
+        while events.len() < limit
+            && bytes < WHOLE_AT_ONCE
+            && let Some(event) = self.opened(thread, last)?
+        {
+            last = event.seq;
+            bytes += serde_json::to_string(&event)?.len();
+            events.push(event);
+        }
+        Ok(events)
     }
 
     pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {

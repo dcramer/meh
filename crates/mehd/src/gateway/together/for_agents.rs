@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Result, View,
-        components::{github, usage},
+        Gateway, Keep, Result, View, While,
+        components::{exports, github, usage},
         shared::api::where_it_runs,
     },
     log_error, now_ms,
@@ -135,15 +135,31 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             .await
         }
         Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
-        Ask::TurnsUsed(used) => answer_now(used, |its| {
-            let book = gateway.with(|core| core.view().mine::<usage::Book>().clone());
-            let had = book.take(device, &its.ledger, &its.turns);
-            had.map_err(GatewayError::from)
-        }),
+        Ask::TurnsUsed(used) => answer_now(used, |its| turns_ended(gateway, device, &its)),
         Ask::Measured(measured) => answer_now(measured, |its| {
             gateway.with(|core| reports::has_measured(core, device, &its))
         }),
     }
+}
+
+pub fn turns_ended(gateway: &Gateway, device: DeviceId, its: &ask::TurnsUsed) -> Result<u64> {
+    let (book, wanted) = gateway.with(|core| {
+        let view = core.view();
+        let wanted = its.turns.iter().filter(|turn| exports::wants(&view, turn));
+        let wanted: Vec<_> = wanted.cloned().collect();
+        (view.mine::<usage::Book>().clone(), wanted)
+    });
+    let new = book.not_yet(wanted)?;
+    if !new.is_empty() {
+        gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                exports::turns_ended(step, &new)
+            })?;
+            exports::there_is_more(&mut core.view());
+            Result::Ok(())
+        })?;
+    }
+    Ok(book.take(device, &its.ledger, &its.turns)?)
 }
 
 async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Result<DeviceId> {
