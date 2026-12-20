@@ -94,7 +94,7 @@ async function run(name, command) {
   if (stopping) throw new Failed(name);
   const began = Date.now();
   const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  running.add(child);
+  if (child.pid) running.add(child);
   let all = '';
   let said = '';
   child.stdout.setEncoding('utf8').on('data', (data) => {
