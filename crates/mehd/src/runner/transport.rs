@@ -38,6 +38,13 @@ impl Inner {
     fn send_frame(&self, frame: &Frame) -> Result<(), String> {
         let mut bytes = serde_json::to_vec(frame).map_err(|error| error.to_string())?;
         bytes.push(b'\n');
+        if bytes.len() > LARGEST {
+            tracing::error!(
+                size = bytes.len(),
+                "a runner's message is too large to send"
+            );
+            return Err("that's too much at once".to_owned());
+        }
         let writer = self.writer.lock().unwrap();
         let Some(tx) = writer.as_ref() else {
             return Err("runner connection closed".to_owned());
@@ -131,16 +138,18 @@ impl Connection {
                                 let handler = on_req.clone();
                                 let reply_inner = reader_inner.clone();
                                 let conn = Self(reader_inner.clone());
+                                let mut in_flight = reader_inner.in_flight.lock().unwrap();
                                 let task = tokio::spawn(async move {
                                     let reply = handler(conn, body).await;
                                     reply_inner.in_flight.lock().unwrap().remove(&id);
-                                    let _ = reply_inner.send_frame(&Frame::Res { id, body: reply });
+                                    let sent =
+                                        reply_inner.send_frame(&Frame::Res { id, body: reply });
+                                    if sent.is_err() {
+                                        let body = Value::Null;
+                                        let _ = reply_inner.send_frame(&Frame::Res { id, body });
+                                    }
                                 });
-                                reader_inner
-                                    .in_flight
-                                    .lock()
-                                    .unwrap()
-                                    .insert(id, task.abort_handle());
+                                in_flight.insert(id, task.abort_handle());
                             }
                             Frame::Res { id, body } => {
                                 if let Some(waiting) =
@@ -325,6 +334,34 @@ mod tests {
             meh_testing::soon(slow).await.unwrap(),
             json!({"echo": "slow"})
         );
+    }
+
+    #[tokio::test]
+    async fn a_message_too_large_to_send_loses_nothing_but_itself() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let (tell, mut told) = mpsc::unbounded_channel();
+        let conn_a = Connection::spawn(
+            a,
+            Arc::new(|_, _| Box::pin(async { Value::Null })),
+            Arc::new(move |body| tell.send(body).unwrap()),
+        );
+        let too_large = || json!("a".repeat(LARGEST));
+        let conn_b = Connection::spawn(
+            b,
+            Arc::new(move |_, body| {
+                let is_much = body == json!("much");
+                Box::pin(async move { if is_much { too_large() } else { body } })
+            }),
+            Arc::new(|_| {}),
+        );
+        assert!(!conn_b.send_push(&too_large()));
+        assert!(conn_b.send_push(&json!("small")));
+        assert_eq!(meh_testing::soon(told.recv()).await, Some(json!("small")));
+        assert!(conn_a.request_value(too_large()).await.is_err());
+        for (asked, answer) in [("much", Value::Null), ("little", json!("little"))] {
+            let reply = meh_testing::soon(conn_a.request_value(json!(asked))).await;
+            assert_eq!(reply, Ok(answer));
+        }
     }
 
     #[tokio::test]

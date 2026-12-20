@@ -36,9 +36,12 @@ use std::{
 use tokio::{
     sync::{Notify, mpsc, oneshot, watch},
     task::AbortHandle,
+    time::timeout,
 };
 
-const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
 
 struct AttachedLink {
     id: u64,
@@ -59,6 +62,24 @@ struct SessionState {
     next_seq: u64,
     acked: u64,
     unacked: VecDeque<NumberedOutput>,
+}
+
+impl SessionState {
+    fn of(session_id: String, capabilities: super::Capabilities) -> Self {
+        Self {
+            session_id,
+            capabilities,
+            in_turn: false,
+            ended: false,
+            dismissed: false,
+            pending_question: None,
+            in_flight: vec![],
+            sent: vec![],
+            next_seq: 0,
+            acked: 0,
+            unacked: VecDeque::new(),
+        }
+    }
 }
 
 struct SessionEntry {
@@ -126,14 +147,10 @@ struct CallDropGuard {
 
 impl Drop for CallDropGuard {
     fn drop(&mut self) {
-        if self.active
-            && let Some(call) = self
-                .engine
-                .pending_calls
-                .lock()
-                .unwrap()
-                .remove(&self.call_id)
-        {
+        if !self.active {
+            return;
+        }
+        if let Some(call) = self.engine.take_call(&self.call_id) {
             if let Some(abort) = call.in_flight {
                 abort.abort();
             }
@@ -295,6 +312,10 @@ impl Engine {
 
     pub fn shutdown_rx(&self) -> watch::Receiver<Option<Leaves>> {
         self.shutdown_tx.subscribe()
+    }
+
+    fn take_call(&self, call_id: &str) -> Option<PendingCall> {
+        self.pending_calls.lock().unwrap().remove(call_id)
     }
 
     fn is_attached_to(&self, conn_id: u64) -> bool {
@@ -576,6 +597,7 @@ impl Engine {
                     let engine = self.clone();
                     let conn = conn.clone();
                     let wid = watch_id.clone();
+                    let mut watches = self.screen_watches.lock().unwrap();
                     let task = tokio::spawn(async move {
                         let _sending = sending;
                         while let Some(line) = rx.recv().await {
@@ -592,12 +614,7 @@ impl Engine {
                             line: meh_link::pairing::Bytes(vec![]),
                         });
                     });
-                    if let Some(previous) = self
-                        .screen_watches
-                        .lock()
-                        .unwrap()
-                        .insert(watch_id, task.abort_handle())
-                    {
+                    if let Some(previous) = watches.insert(watch_id, task.abort_handle()) {
                         previous.abort();
                     }
                     RunnerReply::Ok
@@ -998,9 +1015,12 @@ impl Engine {
         let engine = self.clone();
         let id = call_id.clone();
         let task = tokio::spawn(async move {
-            if let Ok(reply) = conn.request::<HostRequest, HostReply>(&req).await
-                && let Some(pending) = engine.pending_calls.lock().unwrap().remove(&id)
-            {
+            let reply = match conn.request::<HostRequest, HostReply>(&req).await {
+                Ok(reply) => reply,
+                Err(_) if conn.is_closed() => return,
+                Err(message) => HostReply::Error { message },
+            };
+            if let Some(pending) = engine.take_call(&id) {
                 let thread = pending.info.thread;
                 let _ = pending.reply.send(reply);
                 let _ = conn.send_push(&RunnerPush::CallDone {
@@ -1080,7 +1100,7 @@ impl Engine {
                 let session_id = agent.session();
                 let capabilities = agent.capabilities();
                 let has_skills = agent.skills().is_some();
-                let entry = Arc::new(SessionEntry {
+                let entry = SessionEntry {
                     run_id: run_id.clone(),
                     thread,
                     harness,
@@ -1091,31 +1111,9 @@ impl Engine {
                     instructions,
                     has_skills,
                     agent: Arc::from(agent),
-                    state: Mutex::new(SessionState {
-                        session_id: session_id.clone(),
-                        capabilities,
-                        in_turn: false,
-                        ended: false,
-                        dismissed: false,
-                        pending_question: None,
-                        in_flight: vec![],
-                        sent: vec![],
-                        next_seq: 0,
-                        acked: 0,
-                        unacked: VecDeque::new(),
-                    }),
-                });
-                {
-                    let mut sessions = self.sessions.lock().unwrap();
-                    let mut doors = self.doors.lock().unwrap();
-                    sessions.insert(run_id.clone(), entry.clone());
-                    doors.insert(thread, run_id.clone());
-                }
-                self.push_using_paths();
-                let engine = self.clone();
-                tokio::spawn(async move {
-                    engine.forward_outputs(entry, outputs).await;
-                });
+                    state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
+                };
+                self.has_started(entry, outputs);
                 RunnerReply::StartSession(StartOutcome::Started {
                     run_id,
                     session: session_id,
@@ -1127,6 +1125,23 @@ impl Engine {
             LiveStart::SessionGone => RunnerReply::StartSession(StartOutcome::SessionGone),
             LiveStart::Failed(error) => RunnerReply::StartSession(StartOutcome::Failed(error)),
         }
+    }
+
+    fn has_started(
+        self: &Arc<Self>,
+        entry: SessionEntry,
+        outputs: mpsc::UnboundedReceiver<Output>,
+    ) {
+        let entry = Arc::new(entry);
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let mut doors = self.doors.lock().unwrap();
+            sessions.insert(entry.run_id.clone(), entry.clone());
+            doors.insert(entry.thread, entry.run_id.clone());
+        }
+        self.push_using_paths();
+        let engine = self.clone();
+        tokio::spawn(async move { engine.forward_outputs(entry, outputs).await });
     }
 
     async fn forward_outputs(
@@ -1258,7 +1273,9 @@ impl Engine {
             };
         };
         entry.state.lock().unwrap().in_flight.push(handover.clone());
-        let result = entry.agent.send(&handover, &content, &choice).await;
+        let taken = entry.agent.send(&handover, &content, &choice);
+        let taken = timeout(TAKES_A_MESSAGE_WITHIN, taken).await;
+        let result = taken.unwrap_or(Err(NotSent::Unsure));
         let emit_failure = {
             let attached = self.attached.lock().unwrap();
             let mut state = entry.state.lock().unwrap();
@@ -1302,7 +1319,11 @@ impl Engine {
             };
         };
         entry.state.lock().unwrap().in_flight.push(handover.clone());
-        let result = entry.agent.steer(&handover, &content).await;
+        let taken = timeout(
+            TAKES_A_MESSAGE_WITHIN,
+            entry.agent.steer(&handover, &content),
+        );
+        let result = taken.await.unwrap_or(Err(NotSent::Unsure));
         let emit_failure = {
             let attached = self.attached.lock().unwrap();
             let mut state = entry.state.lock().unwrap();
@@ -1382,9 +1403,10 @@ impl Engine {
                 outcome: InterruptOutcome::MustEnd,
             };
         }
-        let outcome = match entry.agent.interrupt().await {
-            Ok(()) => InterruptOutcome::Interrupted,
-            Err(error) => InterruptOutcome::Failed(error),
+        let outcome = match timeout(ANSWERS_WITHIN, entry.agent.interrupt()).await {
+            Ok(Ok(())) => InterruptOutcome::Interrupted,
+            Ok(Err(error)) => InterruptOutcome::Failed(error),
+            Err(_) => InterruptOutcome::MustEnd,
         };
         RunnerReply::Interrupt { outcome }
     }
@@ -1395,9 +1417,12 @@ impl Engine {
                 message: "that session isn't running".to_owned(),
             };
         };
-        match entry.agent.stop_task(task).await {
-            Ok(()) => RunnerReply::Ok,
-            Err(message) => RunnerReply::Error { message },
+        match timeout(ANSWERS_WITHIN, entry.agent.stop_task(task)).await {
+            Ok(Ok(())) => RunnerReply::Ok,
+            Ok(Err(message)) => RunnerReply::Error { message },
+            Err(_) => RunnerReply::Error {
+                message: "the agent doesn't answer".to_owned(),
+            },
         }
     }
 
@@ -1433,13 +1458,13 @@ impl Engine {
             };
         }
         processes::remember_whose_is_what().await;
-        let result = entry.agent.close().await;
+        let result = timeout(ENDS_WITHIN, entry.agent.close()).await;
         self.dismiss_session(run_id);
         match result {
-            Ok(()) => RunnerReply::Close {
+            Ok(Ok(())) | Err(_) => RunnerReply::Close {
                 outcome: CloseOutcome::Closed,
             },
-            Err(message) => RunnerReply::Error { message },
+            Ok(Err(message)) => RunnerReply::Error { message },
         }
     }
 
@@ -1456,9 +1481,9 @@ impl Engine {
         };
         processes::remember_whose_is_what().await;
         if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
-            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.interrupt()).await;
+            let _ = timeout(ENDS_WITHIN, entry.agent.interrupt()).await;
         }
-        let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.close()).await;
+        let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
         if stop_all {
             scripts::stop_processes(&[entry.thread], None).await;
         } else {
@@ -1522,6 +1547,7 @@ impl Engine {
         let thread = spec.thread;
         let kind = spec.kind;
         let script = spec.script.clone();
+        let mut scripts = self.scripts.lock().unwrap();
         let task = tokio::spawn(async move {
             let limit = Duration::from_millis(spec.limit_ms);
             let result = scripts::run_script(
@@ -1548,7 +1574,7 @@ impl Engine {
                 }
             }
         });
-        self.scripts.lock().unwrap().insert(
+        scripts.insert(
             script_id.clone(),
             ScriptEntry {
                 thread,
@@ -1583,7 +1609,7 @@ impl Engine {
         self.pending_calls.lock().unwrap().clear();
         for entry in &entries {
             threads.insert(entry.thread);
-            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.close()).await;
+            let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
         }
         let threads: Vec<_> = threads.into_iter().collect();
         scripts::stop_processes(&threads, None).await;
@@ -1606,5 +1632,188 @@ fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::{Reply, runs_nothing_in_the_background};
+    use meh_proto::{content::Block, event::ModelChoice};
+    use meh_testing::soon;
+    use std::future::pending;
+    use tokio::net::UnixStream;
+
+    struct NeverAnswers;
+
+    impl LiveAgent for NeverAnswers {
+        fn session(&self) -> String {
+            "session".to_owned()
+        }
+        fn capabilities(&self) -> super::super::Capabilities {
+            super::super::Capabilities::default()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [Block],
+            _: &'a ModelChoice,
+        ) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+            Box::pin(pending())
+        }
+        fn interrupt(&self) -> Reply<'_, ()> {
+            Box::pin(pending())
+        }
+        fn close(&self) -> Reply<'_, ()> {
+            Box::pin(pending())
+        }
+        fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+            match task {
+                "none" => runs_nothing_in_the_background(),
+                _ => Box::pin(pending()),
+            }
+        }
+        fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct Bench {
+        _folder: meh_testing::Folder,
+        engine: Arc<Engine>,
+        thread: ThreadId,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let folder = meh_testing::Folder::new();
+            let door = Door::new(&folder, "mehd".into());
+            let engine = Engine::new("r".into(), Version::own(), folder.join("run"), door);
+            Self {
+                _folder: folder,
+                engine,
+                thread: ThreadId::made_at(1),
+            }
+        }
+
+        fn runs(&self, run_id: &str) -> mpsc::UnboundedSender<Output> {
+            let (say, outputs) = mpsc::unbounded_channel();
+            let entry = SessionEntry {
+                run_id: run_id.to_owned(),
+                thread: self.thread,
+                harness: Harness::ClaudeCode,
+                program_version: None,
+                program_match: None,
+                using_paths: vec![],
+                tools: Value::Null,
+                instructions: String::new(),
+                has_skills: false,
+                agent: Arc::new(NeverAnswers),
+                state: Mutex::new(SessionState::of(
+                    "session".into(),
+                    super::super::Capabilities::default(),
+                )),
+            };
+            self.engine.has_started(entry, outputs);
+            say
+        }
+
+        fn is_attached(&self, answers: impl Fn() -> Value + Send + Sync + 'static) -> Connection {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            let connect = |stream, answers: Arc<dyn Fn() -> Value + Send + Sync>| {
+                Connection::spawn(
+                    stream,
+                    Arc::new(move |_, _| {
+                        let answer = answers();
+                        Box::pin(async move { answer })
+                    }),
+                    Arc::new(|_| {}),
+                )
+            };
+            let mehd = connect(theirs, Arc::new(answers));
+            let conn = connect(ours, Arc::new(|| Value::Null));
+            let request = AttachRequest {
+                protocol_version: super::super::PROTOCOL_VERSION,
+                mehd_version: Version::own(),
+            };
+            self.engine.attach(1, conn, request);
+            self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
+            mehd
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_that_never_answers_can_still_be_stopped_and_closed() {
+        let bench = Bench::new();
+        let _say = bench.runs("run");
+        let engine = &bench.engine;
+        let choice = ModelChoice {
+            model: "m".into(),
+            effort: None,
+        };
+        let unsure = |reply| {
+            matches!(
+                reply,
+                RunnerReply::SendResult {
+                    result: Err(NotSent::Unsure)
+                }
+            )
+        };
+        assert!(unsure(
+            engine.send(1, "run", "h-1".into(), vec![], choice).await
+        ));
+        assert!(unsure(engine.steer(1, "run", "h-2".into(), vec![]).await));
+        assert!(matches!(
+            engine.stop_task("run", "one").await,
+            RunnerReply::Error { .. }
+        ));
+        assert!(matches!(
+            engine.interrupt("run", false).await,
+            RunnerReply::Interrupt {
+                outcome: InterruptOutcome::MustEnd
+            }
+        ));
+        assert!(matches!(
+            engine.close_session("run", CloseWhen::Always).await,
+            RunnerReply::Close {
+                outcome: CloseOutcome::Closed
+            }
+        ));
+        assert!(engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_meh_cant_read_fails_the_call_instead_of_hanging_it() {
+        let bench = Bench::new();
+        let _mehd = bench.is_attached(|| json!({"kind": "from another version"}));
+        let asked = bench.engine.host_call(bench.thread, "t".into(), json!({}));
+        assert_eq!(soon(asked).await["isError"], true);
+        assert_eq!(bench.engine.pending_call_count(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn calls_that_are_given_up_never_hold_up_the_rest() {
+        let bench = Bench::new();
+        let _mehd = bench.is_attached(|| Value::Null);
+        let mut all = tokio::task::JoinSet::new();
+        for at in 0..8 {
+            let (engine, thread) = (bench.engine.clone(), bench.thread);
+            all.spawn(async move {
+                for round in 0..200 {
+                    let call = engine.host_call(thread, "t".into(), json!({}));
+                    let given_up = Duration::from_micros((at * 37 + round) % 90);
+                    tokio::select! {
+                        _ = call => {}
+                        () = meh_testing::pretend_it_takes(given_up) => {}
+                    }
+                    engine.begin(1, BTreeMap::new(), BTreeMap::new());
+                }
+            });
+        }
+        soon(all.join_all()).await;
+        assert_eq!(bench.engine.pending_call_count(), 0);
     }
 }

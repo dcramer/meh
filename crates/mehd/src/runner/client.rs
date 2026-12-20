@@ -2688,7 +2688,8 @@ mod tests {
             .unwrap();
         let hung_pid = hung_child.id();
         fs::write(&hung_pid_file, hung_pid.to_string()).unwrap();
-        meh_testing::until(async || hung_sock.exists(), |ok| *ok).await;
+        let listens = async || std::os::unix::net::UnixStream::connect(&hung_sock).is_ok();
+        meh_testing::until(listens, |ok| *ok).await;
 
         let runners = Runners::with_version(
             home,
