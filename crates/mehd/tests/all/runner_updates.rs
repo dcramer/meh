@@ -377,7 +377,7 @@ fn find_runner_socket(run_dir: &Path) -> Option<String> {
     sockets.into_iter().next()
 }
 
-fn pid_is_alive(pid: u32) -> bool {
+pub fn pid_is_alive(pid: u32) -> bool {
     let output = Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
@@ -386,7 +386,7 @@ fn pid_is_alive(pid: u32) -> bool {
     output.is_ok_and(|s| s.success())
 }
 
-fn parent_pid(pid: u32) -> u32 {
+pub fn parent_pid(pid: u32) -> u32 {
     let output = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
@@ -398,7 +398,7 @@ fn parent_pid(pid: u32) -> u32 {
         .unwrap()
 }
 
-fn zombie_children_of(parent: u32) -> Vec<String> {
+pub fn zombie_children_of(parent: u32) -> Vec<String> {
     let output = Command::new("ps")
         .args(["-e", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
         .output()

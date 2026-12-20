@@ -10,6 +10,7 @@ mod moving;
 mod news;
 mod place;
 mod real_github;
+mod runner_orphans;
 mod runner_updates;
 mod running;
 mod search_path;

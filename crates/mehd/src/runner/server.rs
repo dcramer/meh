@@ -3,14 +3,12 @@ use crate::{
     door::{self, Door},
     home::Home,
     log::Log,
-    processes,
 };
 use meh_link::release::Version;
 use std::{
     fs, io,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::Arc,
     time::Duration,
 };
@@ -23,7 +21,14 @@ pub struct RunnerArgs {
     pub home: PathBuf,
     pub id: String,
     pub program: PathBuf,
-    pub detach: bool,
+    pub part: Part,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Starts,
+    Collects,
+    Runs,
 }
 
 pub fn runner_socket(run_dir: &Path, id: &str) -> PathBuf {
@@ -36,23 +41,6 @@ pub fn runner_pid_file(run_dir: &Path, id: &str) -> PathBuf {
 
 pub fn agent_socket(run_dir: &Path, id: &str) -> PathBuf {
     run_dir.join(format!("a-{id}.sock"))
-}
-
-pub fn spawn_detached(args: &RunnerArgs) -> io::Result<u32> {
-    let mut command = Command::new(&args.program);
-    command
-        .args(["runner", "--home"])
-        .arg(&args.home)
-        .arg("--id")
-        .arg(&args.id)
-        .arg("--program")
-        .arg(&args.program)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .process_group(0);
-    let child = command.spawn()?;
-    Ok(child.id())
 }
 
 pub fn cleanup_files(run_dir: &Path, id: &str) {
@@ -70,7 +58,6 @@ pub fn cleanup_files(run_dir: &Path, id: &str) {
 }
 
 pub async fn run(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    processes::adopt_what_is_orphaned();
     let home = Home(args.home);
     let log = Log::follow(&home);
     let _telemetry = meh_telemetry::start_logging_to("mehd-runner", log);

@@ -6,7 +6,12 @@ use mehd::{
     home::is_because_another_runs,
     log::Log,
     moving::{self, moving_out},
-    ports, search_path, service,
+    ports,
+    runner::{
+        collector,
+        server::{self, Part, RunnerArgs},
+    },
+    search_path, service,
     update::{
         self,
         trial::{self, Trial},
@@ -21,30 +26,8 @@ fn main() -> ExitCode {
     let begin = cli::begin(std::env::args_os().collect());
     let asked = match begin {
         Begin::Service(asked) => asked,
-        Begin::Runner(args) if args.detach => {
-            return match mehd::runner::server::spawn_detached(&args) {
-                Ok(pid) => {
-                    println!("{pid}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("mehd runner: {error}");
-                    ExitCode::FAILURE
-                }
-            };
-        }
         Begin::Runner(args) => {
-            let runtime = match tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    eprintln!("mehd runner: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            return match runtime.block_on(mehd::runner::server::run(args)) {
+            return match run_a_runner(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("mehd runner: {error}");
@@ -54,6 +37,7 @@ fn main() -> ExitCode {
         }
         Begin::Done(code) => return code,
     };
+    collector::collect_what_has_ended();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -74,6 +58,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_a_runner(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match args.part {
+        Part::Starts => println!("{}", collector::start(&args)?),
+        Part::Collects => collector::collect(&args)?,
+        Part::Runs => {
+            let mut runtime = tokio::runtime::Builder::new_multi_thread();
+            runtime.enable_all().build()?.block_on(server::run(args))?;
+        }
+    }
+    Ok(())
 }
 
 async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

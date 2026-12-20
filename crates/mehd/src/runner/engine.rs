@@ -38,7 +38,7 @@ use tokio::{
 };
 
 const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+pub(super) const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 struct AttachedLink {
     id: u64,

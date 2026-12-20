@@ -1,4 +1,5 @@
 pub mod client;
+pub mod collector;
 pub mod engine;
 pub mod scripts;
 pub mod server;

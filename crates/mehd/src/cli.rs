@@ -16,7 +16,7 @@ pub use setup::join;
 
 use crate::{
     problem::{Problem, Result},
-    runner::server::RunnerArgs,
+    runner::server::{Part, RunnerArgs},
 };
 use clap::{Parser, error::ErrorKind};
 use out::Out;
@@ -69,14 +69,10 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
     let mut home = None;
     let mut id = None;
     let mut program = None;
-    let mut detach = false;
+    let mut part = Part::Runs;
     let mut i = 2;
     while i < args.len() {
         match args[i].to_str() {
-            Some("--detach") => {
-                detach = true;
-                i += 1;
-            }
             Some("--home") if i + 1 < args.len() => {
                 home = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -89,6 +85,14 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
                 program = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            Some("--detach") => {
+                part = Part::Starts;
+                i += 1;
+            }
+            Some("--collect") => {
+                part = Part::Collects;
+                i += 1;
+            }
             _ => return None,
         }
     }
@@ -96,7 +100,7 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
         home: home?,
         id: id?,
         program: program?,
-        detach,
+        part,
     })
 }
 

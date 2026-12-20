@@ -1,6 +1,7 @@
 use crate::{
     asks::{Asks, change},
     place::{Place, Said},
+    runner_updates::zombie_children_of,
 };
 use meh_link::{
     api::{Index, devices::GetIndex, settings::Change},
@@ -556,6 +557,27 @@ async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
     assert_eq!(std::fs::read(place.folder.join("bin/mehd")).unwrap(), newer);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_collects_what_ended_and_nobody_waited_for() {
+    let (mut place, _) = with_a_newer_one().await;
+    place.stop();
+    let mehd = place.folder.join("bin/mehd");
+    let starts = place.folder.join("bin/leaves-one");
+    let script = format!("#!/bin/sh\ntrue &\nexec '{}'\n", mehd.display());
+    std::fs::write(&starts, script).unwrap();
+    std::fs::set_permissions(&starts, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let running = place.command("leaves-one", &[]).spawn().unwrap();
+    let pid = running.id();
+    place.running = Some(running);
+
+    let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
+    place.until("meh update --from built --json", sent).await;
+    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
+    place.until("meh update --from built", runs_it).await;
+    assert_eq!(zombie_children_of(pid), Vec::<String>::new());
 }
 
 #[cfg(target_os = "linux")]
