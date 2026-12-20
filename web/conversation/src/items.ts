@@ -18,7 +18,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean | null }
-  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number }
+  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped"; workedMs: number }
   | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
@@ -66,6 +66,10 @@ export const textsOf = (content: Placed[]) => content.flatMap(({ block }) => (bl
 export type FileLink = Extract<Block, { type: "resource_link" }>;
 
 export const isFile = (block: Block): block is FileLink => block.type === "resource_link" && /^file:/i.test(block.uri);
+
+export type ShownPage = Extract<Block, { type: "resource" }> & { mime: `text/html${string}` | `application/xhtml${string}` };
+
+export const isPage = (block: Block): block is ShownPage => block.type === "resource" && /^(?:text\/html|application\/xhtml)/.test(block.mime);
 
 export function isPicture(block: Block): boolean {
   return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));

@@ -351,6 +351,15 @@ async function turn(run, words, handover) {
       await tool('show', { kind: 'html', title: 'A wide table', content: wide });
       return end();
     }
+    if (what === 'mocks') {
+      await tool('show', { kind: 'html', title: 'A slider', content: '<label>Sum <input type="range"></label>' });
+      const phone = '<div style="width:300px;height:460px;padding:24px;border-radius:26px;background:var(--ink)">Add two numbers</div>';
+      const mocks = `<button>A</button> <button>B</button><p>The answer goes under the numbers.</p><div style="display:flex;flex-wrap:wrap;gap:16px">${phone}${phone}</div>`;
+      await tool('show', { kind: 'html', title: 'Calculator on a phone', content: mocks });
+      await tool('ask_user', { question: 'Which one should I build?', choices: ['A. The answer on top', 'B. The answer below'], pick: 2 });
+      await say("I'd build B. Nothing is built yet.");
+      return end();
+    }
     if (what === 'browser') {
       if (/\bshut\b/.test(words)) {
         await server(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });

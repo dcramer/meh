@@ -24,6 +24,7 @@ export interface ViewContext {
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;
+  openWhole(block: Block, ref: BlockRef): void;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
 }
 

@@ -41,7 +41,7 @@ const unsent = [
 ].map((message) => ({ ...message, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false }));
 const send = `meh.hear({ tell: "sending", messages: ${JSON.stringify(unsent)} })`;
 
-const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
+const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean; platform?: "mobile" }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking" } })` },
   { name: "watching", scene: "running", height: 860, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append: half })} })` },
   { name: "delegated", scene: "delegated", height: 760 },
@@ -81,6 +81,10 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offered", scene: "offered", height: 640, inset: 96, joined: true },
   { name: "offer-settled", scene: "settled", height: 640 },
   { name: "answered", scene: "answered", height: 900, inset: 96 },
+  { name: "asks-about-page", scene: "asksAboutPage", height: 860, inset: 96, joined: true },
+  { name: "asks-about-page-top", scene: "asksAboutPage", height: 1500 },
+  { name: "asks-about-page-phone", scene: "asksAboutPage", height: 660, inset: 96, joined: true, platform: "mobile" },
+  { name: "whole-page", scene: "asksAboutPage", height: 660, inset: 96, joined: true, platform: "mobile", do: `document.querySelector(".asks-about").click()` },
   { name: "shown-page", scene: "shownPages", height: 900 },
   { name: "folded", scene: "folded", height: 760 },
   { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
@@ -128,10 +132,11 @@ async function shoot(tab: Tab, name: string) {
 
 const host = await start();
 try {
-  for (const { name, scene, height, do: act, inset, joined = false } of SHOTS) {
+  for (const { name, scene, height, do: act, inset, joined = false, platform } of SHOTS) {
     if (wanted && wanted !== name) continue;
     for (const [theme, width] of [["meh_dark", 1000], ["meh_light", 1000], ["meh_dark", 360], ["meh_light", 360]] as const) {
-      const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
+      if (platform === "mobile" && width > 360) continue;
+      const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width, ...(platform && { platform }) });
       if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);
       if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN", taken(open)));

@@ -734,7 +734,7 @@ test("pictures take their place before they arrive, and a click looks at them", 
   await tab.until("return [...document.querySelectorAll('.tile img')].every((image) => image.complete && image.naturalWidth)");
   await tab.run(atRest);
   assert.deepEqual(await heights(), before);
-  assert.ok(before.every((height) => height > 80 && height <= 240), `${before}`);
+  assert.ok(before.every((height) => height > 40 && height <= 120), `${before}`);
   assert.equal(await tab.run("return document.querySelector('.more-pictures').textContent"), "+4");
 
   await tab.run("window.tile = [...document.querySelectorAll('.tile')].at(-1); tile.focus(); tile.click()");

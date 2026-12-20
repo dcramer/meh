@@ -23,6 +23,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `pictures` * | Seven pictures in one turn. |
 | `links` * | Links to files: with a line, with a full path, and some that shouldn't open. |
 | `show` * | A table, a drawing and a page, for the side panel's tabs. |
+| `mocks` * | A small page, a tall one, and a question about it. |
 | `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. |
 | `connector 40` * | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. `connector 40 of linear` calls Linear's, and `of sentry` the extension's. |
 | `wide` * | A page wider than a phone, with a button that makes it taller. |

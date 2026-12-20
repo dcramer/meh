@@ -9,6 +9,7 @@ import { el, icon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
+import { isPage } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -16,7 +17,7 @@ import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
 import { redrawsWith, setThread, triesAgain } from "./missing.ts";
-import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { AppReply, Block, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -24,6 +25,7 @@ import { Tray } from "./tray.ts";
 import { type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
+import { WholePage } from "./whole-page.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName } from "./words.ts";
 import { wear } from "./wear.ts";
@@ -44,7 +46,6 @@ let look: Look = { isDark: true, colours: {} };
 let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "" };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
-let whole = false;
 let log = new Log();
 let turns = new Turns();
 let sending: Sending[] = [];
@@ -80,9 +81,6 @@ const frames = new AppFrames({
   get host() {
     return host;
   },
-  get whole() {
-    return whole;
-  },
   frameUrl: ({ seq, index }: BlockRef) => (thread ? `${host.frames}${thread}/${seq}/${index}` : null),
   callApp: (block, method, params) =>
     new Promise((resolve) => {
@@ -91,9 +89,19 @@ const frames = new AppFrames({
       send({ call: "app", id, block, method, params });
     }),
   openLink: (url) => send({ call: "openLink", url }),
-  openPanel: ({ seq, index }) => send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` }),
+  openWhole,
 });
 
+function openWhole(block: Block, ref: BlockRef) {
+  if (host.hasPanel) return send({ call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` });
+  if (block.type === "app" || isPage(block)) wholePage.open(block, ref);
+}
+
+const wholePage = new WholePage(send, frames, () => {
+  dock.overPage(wholePage.isOpen);
+  box.inert = tray.el.inert = wholePage.isOpen;
+  tellClosable();
+});
 const viewer = new Viewer(send, tellClosable);
 const menu = new MessageMenu(send, tellClosable);
 const opened = new Set<string>();
@@ -121,6 +129,7 @@ const context: ViewContext = {
   },
   keep: (node, change, isGrowing) => scroll.keep(node, change, isGrowing),
   reading: (node) => scroll.isReading(node),
+  openWhole,
   look: (pictures, at, from) => viewer.look(pictures, at, from),
 };
 const conversation = new Conversation(context);
@@ -139,16 +148,19 @@ const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), col
 box.tabIndex = -1;
 const root = document.documentElement;
 const answer = (call: Call) => {
-  if (call.call === "answer") scroll.toBottom();
+  if (call.call === "answer") {
+    wholePage.close();
+    scroll.toBottom();
+  }
   send(call);
 };
-const dock = new Dock(answer, (full, seen) => {
+const dock = new Dock(answer, ({ block, ref }) => openWhole(block, ref), (full, seen) => {
   scroll.resize(() => {
     root.style.setProperty("--dock", `${full}px`);
     root.style.setProperty("--dock-seen", `${seen}px`);
   });
 }, tellClosable);
-document.body.append(box, latest, tray.el, dock.el, menu.el, aloud.el);
+document.body.append(box, latest, tray.el, wholePage.el, dock.el, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
@@ -243,6 +255,7 @@ function drawAside() {
 function dismiss(): boolean {
   if (menu.isOpen) menu.close();
   else if (viewer.open) viewer.close();
+  else if (wholePage.isOpen && !dock.isWarning) wholePage.close();
   else if (dock.isWarning) dock.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
@@ -250,7 +263,7 @@ function dismiss(): boolean {
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || dock.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || wholePage.isOpen || dock.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -427,6 +440,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
+    wholePage.close();
     if (id !== thread) {
       opened.clear();
       wholeSteps.clear();
@@ -462,9 +476,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     const began = performance.now();
     thread = id;
     setThread(id);
-    whole = true;
     frames.clear();
-    document.body.replaceChildren(drawWhole(block, at, { send, frames, hasPanel: host.hasPanel }));
+    document.body.replaceChildren(drawWhole(block, at, { send, frames }));
     tellDrawn(began);
   },
   step({ seq, step }) {

@@ -1,6 +1,7 @@
-import { el } from "./dom.ts";
+import { nameOf } from "./cards.ts";
+import { el, icon } from "./dom.ts";
 import { standOut } from "./headline.ts";
-import type { ItemOf } from "./items.ts";
+import type { ItemOf, Placed } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
@@ -18,12 +19,13 @@ export class QuestionCard {
   #sent = el("p", { class: "hint", hidden: true }, "Sending your answer.");
   #warning = el("div", { class: "warning", hidden: true });
 
-  constructor(asked: ItemOf<"question">, agent: string, send: Send, changed: () => void) {
+  constructor(asked: ItemOf<"question">, agent: string, send: Send, open: (page: Placed) => void, changed: () => void) {
     this.id = asked.id;
     this.#send = send;
     this.#changed = changed;
     this.choices = asked.choices;
     this.#pick = asked.pick;
+    const { page } = asked;
 
     const question = new MarkdownView(send);
     question.update(asked.question);
@@ -45,6 +47,7 @@ export class QuestionCard {
         "div",
         { class: "asking" },
         el("div", { class: "context" }, el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el)),
+        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => open(page) }, el("span", {}, nameOf(page.block)), icon("expand")),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,

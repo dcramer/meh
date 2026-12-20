@@ -20,7 +20,7 @@ function measure() {
   if (isntLaidOutYet) return;
   const isNews = isNewHeight(last, now);
   last = now;
-  if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height } }, "*");
+  if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height, isUsed: navigator.userActivation?.hasBeenActive ?? false } }, "*");
 }
 
 wear(root, JSON.parse(decodeURIComponent(location.hash.slice(1))) as Look);

@@ -1,7 +1,8 @@
-import type { AppFrames } from "./app-frame.ts";
+import type { AppFrames, Shows } from "./app-frame.ts";
 import { drawChart, readChart } from "./chart.ts";
 import { type IconName, el, icon, iconButton } from "./dom.ts";
 import { whenIdle } from "./idle.ts";
+import { type ShownPage, isPage } from "./items.ts";
 import { target } from "./markdown.ts";
 import { blobUrl, bring, drawCleared, drawNotNow, isCleared, look, redraw } from "./missing.ts";
 import { MarkdownView, type Send, copyButton, diff } from "./markdown-view.ts";
@@ -16,19 +17,24 @@ export interface CardContext {
   send: Send;
   frames: AppFrames;
   readonly hasPanel: boolean;
+  keep(node: Element, change: () => void): void;
+  openWhole(block: Block, ref: BlockRef): void;
 }
+
+type Draws = Pick<CardContext, "send" | "frames">;
 
 export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, openItself?: () => void): HTMLElement {
   if (block.type === "app") return appCard(block, ref, context);
   const { send } = context;
   const name = nameOf(block);
   const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
-  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, send) : null;
+  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, context) : null;
   if (block.type === "resource_link" && opens) return cardThatOpens(opens, about);
   if (isGone(block)) return clearedCard(block);
-  const preview = drawPreview(block, ref, context, () => card.replaceWith(clearedCard(block)));
+  const more = el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => context.frames.unfold(ref)) });
+  const preview = drawPreview(block, ref, context, { more, cleared: () => card.replaceWith(clearedCard(block)) });
 
-  const actions: HTMLButtonElement[] = [];
+  const actions: HTMLButtonElement[] = isPage(block) ? [more] : [];
   if (opens) actions.push(iconButton(opens.icon, `Open ${name}`, opens.act));
   if (block.type !== "resource_link") {
     if (canCopy(block)) actions.push(copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`));
@@ -65,10 +71,17 @@ export function cardThatOpens({ icon: shows, act }: Opens, ...what: Node[]): HTM
   return el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
 }
 
-export function drawWhole(block: Block, ref: BlockRef, context: CardContext): HTMLElement {
+export function drawWholePage(block: ShownPage | Extract<Block, { type: "app" }>, ref: BlockRef, { frames }: Draws): HTMLElement {
+  const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
+  const all = el("div", { class: "whole", label: nameOf(block) }, frames.create(block, ref, { isWhole: true, cleared }));
+  return all;
+}
+
+export function drawWhole(block: Block, ref: BlockRef, context: Draws): HTMLElement {
+  if (block.type === "app" || isPage(block)) return drawWholePage(block, ref, context);
   most = WHOLE;
   const cleared = () => all.replaceChildren(el("div", { class: "still" }, clearedCard(block)));
-  const drawn = block.type === "app" ? context.frames.create(block, ref, cleared) : drawPreview(block, ref, context, cleared);
+  const drawn = drawPreview(block, ref, context, { cleared });
   const all = el(
     "div",
     { class: "whole", label: nameOf(block) },
@@ -86,33 +99,34 @@ function appCard(block: Extract<Block, { type: "app" }>, ref: BlockRef, context:
       "figcaption",
       {},
       el("span", { class: "about" }, el("span", { class: "name" }, nameOf(block)), el("span", {}, `App from ${block.server}`)),
-      canOpen(block, context) && el("span", { class: "actions" }, openButton(block, ref, context.send)),
+      canOpen(block, context) && el("span", { class: "actions" }, openButton(block, ref, context)),
     ),
-    context.frames.create(block, ref, () => card.replaceWith(clearedCard(block))),
+    context.frames.create(block, ref, { cleared: () => card.replaceWith(clearedCard(block)) }),
   );
   return card;
 }
 
 function canOpen(block: Block, context: CardContext): boolean {
-  if (context.hasPanel) return true;
+  if (context.hasPanel || block.type === "app" || isPage(block)) return true;
   const to = leadsTo(block);
   return to !== null && "url" in to;
 }
 
 const leadsTo = (block: Block) => (block.type === "resource_link" ? target(block.uri) : null);
 
-function openButton(block: Block, ref: BlockRef, send: Send): HTMLButtonElement {
-  const { icon, act } = openingOf(block, ref, send);
+function openButton(block: Block, ref: BlockRef, context: CardContext): HTMLButtonElement {
+  const { icon, act } = openingOf(block, ref, context);
   return iconButton(icon, `Open ${nameOf(block)}`, act);
 }
 
-function openingOf(block: Block, ref: BlockRef, send: Send): Opens {
+function openingOf(block: Block, ref: BlockRef, { send, openWhole }: CardContext): Opens {
   const to = leadsTo(block);
   if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
-  return { icon: block.type === "resource_link" ? "opens" : "expand", act: () => send(to ? { call: "openPanel", name: "file", detail: to.path } : { call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` }) };
+  if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
+  return { icon: block.type === "resource_link" ? "opens" : "expand", act: () => openWhole(block, ref) };
 }
 
-function drawPreview(block: Block, ref: BlockRef, context: CardContext, cleared: () => void): Node | null {
+function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows): Node | null {
   switch (block.type) {
     case "image": {
       const image = el("img");
@@ -124,7 +138,7 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext, cleared:
         box.replaceChildren(image);
         image.src = from;
       };
-      image.onerror = () => void look(from, (found) => (found === "cleared" ? cleared() : box.replaceChildren(el("p", { class: "still" }, ...drawNotNow(load)))));
+      image.onerror = () => void look(from, (found) => (found === "cleared" ? shows.cleared() : box.replaceChildren(el("p", { class: "still" }, ...drawNotNow(load)))));
       load();
       return box;
     }
@@ -133,17 +147,17 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext, cleared:
       audio.controls = true;
       audio.preload = "metadata";
       const from = address(block.mime, block.data);
-      audio.onerror = () => void look(from, (found) => found === "cleared" && cleared());
+      audio.onerror = () => void look(from, (found) => found === "cleared" && shows.cleared());
       audio.src = from;
       return el("div", { class: "preview" }, audio);
     }
     case "resource_link":
       return null;
     case "resource":
-      if (/^image\//.test(block.mime)) return drawPreview({ ...block, type: "image" }, ref, context, cleared);
-      if (/^text\/html|^application\/xhtml/.test(block.mime)) return context.frames.create(block, ref, cleared);
+      if (/^image\//.test(block.mime)) return drawPreview({ ...block, type: "image" }, ref, context, shows);
+      if (isPage(block)) return context.frames.create(block, ref, shows);
       if (!isText(block)) return null;
-      return later(block.data, (text) => drawText(text, block.mime, block.uri, context.send), cleared);
+      return later(block.data, (text) => drawText(text, block.mime, block.uri, context.send), shows.cleared);
     case "structured":
       return el("div", { class: "preview" }, drawValue(block.value));
     case "text": {
@@ -283,7 +297,7 @@ export function cut(text: string): string {
   return lines.length > most.lines ? `${lines.slice(0, most.lines).join("\n")}\n…` : text;
 }
 
-function nameOf(block: Block): string {
+export function nameOf(block: Block): string {
   switch (block.type) {
     case "image":
       return block.name ?? "Image";

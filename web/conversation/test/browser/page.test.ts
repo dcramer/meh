@@ -290,6 +290,7 @@ test("a page an agent made is as tall as what's in it, and grows with it", async
   const height = await tab.run<number>(`return ${stageHeight}`);
   await tab.clickInFrame("#more");
   await tab.until(`return ${stageHeight} > ${height + 200}`);
+  assert.equal(await tab.run("return document.querySelector('.cover').hidden"), true, "what you use isn't cut under your hands");
   assert.deepEqual(tab.errors, []);
 });
 
@@ -351,14 +352,42 @@ test("a heading in a page an agent made has the page's own colour", async () => 
   assert.equal(await tab.inFrame(heading), "rgb(1, 2, 3)");
 });
 
-test("a phone runs a page in the thread's width, and offers no panel it doesn't have", async () => {
-  const opens = "return document.querySelectorAll('figure button[aria-label^=\"Open \"]').length";
-  const { tab } = await host.open("shownPages", { width: 390, platform: "mobile" });
-  await tab.until(`return ${stageHeight} !== 240`);
-  assert.equal(await tab.run(opens), 0);
+const lays = `const card = [...document.querySelectorAll(".card")].at(-1), stage = card.querySelector(".stage"), frame = card.querySelector("iframe"), more = card.querySelector(".link");
+  return frame && { stage: stage.clientHeight, page: frame.clientHeight, inert: frame.inert, more: more.hidden ? "" : more.textContent }`;
+type Lays = { stage: number; page: number; inert: boolean; more: string };
+const isLaidOut = `return ${stageHeight} !== 240 && [...document.querySelectorAll("iframe")].at(-1)?.clientHeight > 400`;
+
+test("a small page works in the thread, and a tall one is cut until you ask for all of it", async () => {
+  const { tab } = await host.open("asksAboutPage", { height: 2000 });
+  await tab.until(isLaidOut);
+  await tab.run(atRest);
+  assert.deepEqual(await tab.run("const f = document.querySelector('iframe'); return [f.inert, f.clientHeight === f.closest('.stage').clientHeight, document.querySelector('.cover').hidden]"), [false, true, true]);
+  const cut = await tab.run<Lays>(lays);
+  assert.deepEqual([cut.stage, cut.inert, cut.more], [320, true, "Show all"]);
+  const show = () => tab.run(`[...document.querySelectorAll(".card .link")].at(-1).click(); ${atRest}`);
+  await show();
+  assert.deepEqual(await tab.run<Lays>(lays), { stage: cut.page, page: cut.page, inert: false, more: "Show less" });
+  await show();
+  assert.deepEqual(await tab.run<Lays>(lays), cut);
+  await tab.run("[...document.querySelectorAll('.cover')].at(-1).click(); document.querySelector('.asks-about').click()");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [["attachment", "7/0"], ["attachment", "7/0"]]);
+});
+
+test("a phone opens a page over the thread, with the question it's about below it", async () => {
+  const { tab } = await host.open("asksAboutPage", { width: 390, platform: "mobile" });
+  await tab.until(isLaidOut);
   assert.equal(await tab.run("return document.documentElement.scrollWidth"), 390);
-  const { tab: desktop } = await host.open("shownPages");
-  assert.ok((await desktop.run<number>(opens)) > 0);
+  const cut = await tab.run<Lays>(lays);
+  assert.deepEqual([cut.stage, cut.more], [240, ""]);
+  await tab.run("document.querySelector('.asks-about').click()");
+  await tab.until("return document.querySelector('.whole-page iframe')");
+  await tab.run(atRest);
+  const isOver = await tab.run("const { top, bottom } = document.querySelector('.whole-page .stage').getBoundingClientRect(); const line = document.querySelector('.dock-line'); return [top < 60, !line.hidden, bottom <= line.getBoundingClientRect().top, document.querySelector('.scroll').inert]");
+  assert.deepEqual(isOver, [true, true, true, true]);
+  await tab.run("document.querySelector('.dock-line').click(); document.querySelector('.option').click()");
+  assert.equal((await calls(tab)).filter((call) => call.call === "answer").length, 1);
+  assert.deepEqual(await tab.run("return [document.querySelector('.whole-page').hidden, document.querySelector('.scroll').inert, document.querySelectorAll('.whole-page iframe').length]"), [true, false, 0]);
 });
 
 test("a picture that can't be had says so", async () => {
@@ -572,7 +601,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   const { tab, server } = await host.open("hostile", {
     height: 3000,
     before: `window.tallest = new Map(); new MutationObserver((changes) => {
-      for (const { target } of changes) if (target.matches(".stage")) tallest.set(target, Math.max(tallest.get(target) ?? 0, parseInt(target.style.height)));
+      for (const { target } of changes) if (target.matches(".stage, .stage iframe")) tallest.set(target, Math.max(tallest.get(target) ?? 0, parseInt(target.style.height) || 0));
     }).observe(document, { subtree: true, attributeFilter: ["style"] })`,
   });
   const report = await tab.until<any>("return posted.find((m) => m.call === 'app' && m.params?.name === 'report')");
@@ -597,7 +626,8 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.equal(await tab.run("return window.wasPwned ?? false"), false);
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
   const tallest = await tab.run<number[]>("return [...document.querySelectorAll('.stage')].map((stage) => tallest.get(stage))");
-  assert.deepEqual(tallest, [640, 2000], "an app's, and a page's that was shown");
+  assert.deepEqual(tallest, [640, 320], "an app's, and a page's that was shown");
+  assert.equal(await tab.run("return Math.max(...[...tallest].filter(([node]) => node.matches('iframe')).map(([, height]) => height))"), 2000, "the page itself, behind what's cut");
 });
 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;

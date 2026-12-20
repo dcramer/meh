@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPicture, isRunning, isUnseen, needsFix, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -249,7 +249,8 @@ export class Turns {
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
-        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, state: "open", workedMs: 0 }, at);
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, page: null, state: "open", workedMs: 0 }, at);
+        asked.item.page = lastPage(asked.turn);
         this.#questions.set(id, asked);
         if (event.offer) this.#offers.add(id);
         this.#stopClock(asked.turn, at);
@@ -819,6 +820,11 @@ function withoutIntroduction(content: Block[], sender: Sender | undefined): Bloc
   const known = introduction(sender);
   const first = content.findIndex(({ type }) => type === "text");
   return content.map((block, i) => (i === first && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
+}
+
+function lastPage({ items }: Turn): Placed | null {
+  const pages = items.flatMap((item) => (item.is === "card" && isPage(item.placed.block) ? [item.placed] : []));
+  return pages.at(-1) ?? null;
 }
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));

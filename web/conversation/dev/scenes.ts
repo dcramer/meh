@@ -732,6 +732,17 @@ export function scenes(now: number): Record<string, Scene> {
       [6, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
+    asksAboutPage: scene("Fix the New thread page", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("The New thread page looks off on a closed Duo.") }],
+      [9, { kind: "turn_started" }],
+      [8, { kind: "agent_message", id: "m2", content: text("This is where it goes wrong.") }],
+      [8, { kind: "shown", by: "show", content: [page("Where it jumps", WIDGET)] }],
+      [7, { kind: "agent_message", id: "m3", content: text("I drew three designs. You can switch between them.") }],
+      [6, { kind: "shown", by: "show", content: [page("New thread, closed Duo", MOCKS)] }],
+      [6, { kind: "agent_message", id: "m4", content: text("I'd build C. Nothing is built yet.") }],
+      [5, { kind: "asked", id: "q1", question: "Which one should I build?", choices: ["A. One row of controls", "B. Controls down the side", "C. The page is the box"], pick: 2 }],
+    ], now),
+
     tallPage: scene("A page that wants the whole window", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Show me.") }],
       [9, { kind: "turn_started" }],
@@ -773,6 +784,11 @@ export function scenes(now: number): Record<string, Scene> {
 }
 
 const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
+
+const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4"></label>`;
+
+const MOCKS = `<style>nav{display:flex;gap:4px;margin-bottom:12px}main{display:flex;flex-wrap:wrap;gap:16px}main div{width:300px;height:460px;padding:24px 18px;border-radius:26px 26px 60px 26px;background:var(--ink)}</style>
+<nav><button>A</button><button>B</button><button>C</button></nav><b>C. The page is the box</b><p>You write from the top, with no box at all.</p><main><div>Good afternoon.</div><div>Threads jump to the top when I open them on my phone.</div></main>`;
 
 const DIAGRAM = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Burst</title><style>
   .lanes { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: center; }

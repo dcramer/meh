@@ -5,6 +5,8 @@ import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };
+const TALLEST_IN_THREAD = { desktop: 320, mobile: 240 };
+const HIDES_AT_LEAST = 80;
 const LINGER_MS = 1000;
 const READ_FIRST_MS = 500;
 const MOST_CALLS = 8;
@@ -12,14 +14,21 @@ const MOST_BYTES = 1024 * 1024;
 
 type AppMethod = Extract<Call, { call: "app" }>["method"];
 
+type Page = Extract<Block, { type: "app" | "resource" }>;
+
 export interface Around {
   readonly look: Look;
   readonly host: Host;
-  readonly whole: boolean;
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
-  openPanel(ref: BlockRef): void;
+  openWhole(block: Block, ref: BlockRef): void;
+}
+
+export interface Shows {
+  isWhole?: boolean;
+  more?: HTMLButtonElement;
+  cleared(): void;
 }
 
 type Message = { id?: unknown; method?: unknown; params?: unknown };
@@ -28,7 +37,7 @@ export class AppFrames {
   #around: Around;
   #frames = new Map<Element, AppFrame>();
   #seen: IntersectionObserver;
-  #heights = new Map<string, number>();
+  #sizes: Sizes = { heights: new Map(), unfolded: new Set() };
 
   constructor(around: Around) {
     this.#around = around;
@@ -45,11 +54,17 @@ export class AppFrames {
     });
   }
 
-  create(block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, cleared: () => void): HTMLElement {
-    const frame = new AppFrame(this.#around, block, ref, this.#heights, cleared);
+  create(block: Page, ref: BlockRef, shows: Shows): HTMLElement {
+    const frame = new AppFrame(this.#around, block, ref, this.#sizes, shows);
     this.#frames.set(frame.el, frame);
     this.#seen.observe(frame.el);
     return frame.el;
+  }
+
+  unfold(ref: BlockRef) {
+    const key = keyOf(ref);
+    if (!this.#sizes.unfolded.delete(key)) this.#sizes.unfolded.add(key);
+    for (const frame of this.#frames.values()) frame.fit();
   }
 
   release(from: Element) {
@@ -71,9 +86,12 @@ export class AppFrames {
       frame.stop();
     }
     this.#frames.clear();
-    this.#heights.clear();
+    this.#sizes.heights.clear();
+    this.#sizes.unfolded.clear();
   }
 }
+
+type Sizes = { heights: Map<string, number>; unfolded: Set<string> };
 
 class AppFrame {
   readonly el: HTMLElement;
@@ -81,28 +99,33 @@ class AppFrame {
   #app: Extract<Block, { type: "app" }> | null;
   #ref: BlockRef;
   #from: string | null;
-  #cleared: () => void;
-  #stage: HTMLElement;
+  #block: Page;
+  #shows: Shows;
+  #stage = el("div", { class: "stage" });
+  #cover: HTMLButtonElement;
   #ask = el("div", { class: "ask-app", hidden: true });
   #frame: HTMLIFrameElement | null = null;
   #leaving: ReturnType<typeof setTimeout> | undefined;
   #ready = false;
   #calls = 0;
   #isSeen = false;
-  #heights: Map<string, number>;
+  #sizes: Sizes;
 
-  constructor(around: Around, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>, cleared: () => void) {
+  constructor(around: Around, block: Page, ref: BlockRef, sizes: Sizes, shows: Shows) {
     this.#around = around;
-    this.#heights = heights;
+    this.#sizes = sizes;
+    this.#shows = shows;
     this.#app = block.type === "app" ? block : null;
     this.#ref = ref;
     const data = block.type === "app" ? block.html : block.data;
     this.#from = "blob" in data ? blobUrl(data) : null;
-    this.#cleared = cleared;
-    this.#stage = el("div", { class: "stage" });
-    if (!around.whole) this.#stage.style.height = `${heights.get(keyOf(ref)) ?? HEIGHT.first}px`;
-    this.el = el("div", { class: "frame" }, this.#stage, this.#ask);
+    this.#cover = el("button", { class: "cover", hidden: true, onclick: () => around.openWhole(block, ref) });
+    this.#cover.tabIndex = -1;
+    this.#cover.setAttribute("aria-hidden", "true");
+    this.el = el("div", { class: "frame" }, this.#stage, this.#cover, this.#ask);
+    this.#block = block;
     this.#still();
+    this.fit();
   }
 
   owns(source: MessageEventSource | null): boolean {
@@ -125,17 +148,39 @@ class AppFrame {
   }
 
   #show(url: string, found: Found) {
-    if (found === "cleared") return this.#cleared();
+    if (found === "cleared") return this.#shows.cleared();
     if (found === "not now") return this.#stage.replaceChildren(el("p", { class: "still" }, ...drawNotNow(() => this.#start())));
     if (this.#frame || !this.#isSeen) return;
     const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
     frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#around.look))}`;
-    if (!this.#app && !this.#around.whole) frame.style.height = `${HEIGHT.first}px`;
     this.#frame = frame;
     this.#ready = false;
     this.#stage.replaceChildren(frame);
+    this.fit();
+    if (!this.#app && !this.#shows.isWhole && !this.#sizes.heights.has(keyOf(this.#ref))) frame.style.height = `${HEIGHT.first}px`;
+  }
+
+  fit() {
+    if (this.#shows.isWhole) return;
+    const { platform, hasPanel } = this.#around.host;
+    const key = keyOf(this.#ref);
+    const tall = this.#sizes.heights.get(key) ?? HEIGHT.first;
+    const most = TALLEST_IN_THREAD[platform];
+    const isTall = !this.#app && tall >= most + HIDES_AT_LEAST;
+    const isCut = isTall && !this.#sizes.unfolded.has(key);
+    this.#stage.style.height = `${isCut ? most : tall}px`;
+    this.el.classList.toggle("cut", isCut);
+    this.#cover.hidden = !isCut;
+    if (this.#frame) {
+      this.#frame.inert = isCut;
+      this.#frame.style.height = isCut ? `${tall}px` : "";
+    }
+    const { more } = this.#shows;
+    if (!more) return;
+    more.hidden = !isTall || !hasPanel;
+    more.textContent = isCut ? "Show all" : "Show less";
   }
 
   #leave() {
@@ -170,14 +215,14 @@ class AppFrame {
       theme: this.#around.look.isDark ? "dark" : "light",
       ...(this.#app ? {} : { look: this.#around.look }),
       displayMode: this.#mode,
-      availableDisplayModes: this.#around.host.hasPanel ? ["inline", "fullscreen"] : ["inline"],
-      containerDimensions: this.#around.whole ? { width, height } : { width, maxHeight: HEIGHT.most },
+      availableDisplayModes: ["inline", "fullscreen"],
+      containerDimensions: this.#shows.isWhole ? { width, height } : { width, maxHeight: HEIGHT.most },
       platform: this.#around.host.platform,
     };
   }
 
   get #mode() {
-    return this.#around.whole ? "fullscreen" : "inline";
+    return this.#shows.isWhole ? "fullscreen" : "inline";
   }
 
   #post(message: object) {
@@ -207,12 +252,11 @@ class AppFrame {
   }
 
   #sized(params: unknown, most: number) {
-    const height = (params as { height?: unknown } | undefined)?.height;
-    if (typeof height !== "number" || !Number.isFinite(height) || this.#around.whole || this.#settle) return;
-    const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), most);
-    this.#stage.style.height = `${tall}px`;
-    this.#frame?.style.removeProperty("height");
-    this.#heights.set(keyOf(this.#ref), tall);
+    const { height, isUsed } = (params ?? {}) as { height?: unknown; isUsed?: unknown };
+    if (typeof height !== "number" || !Number.isFinite(height) || this.#shows.isWhole || this.#settle) return;
+    if (isUsed === true) this.#sizes.unfolded.add(keyOf(this.#ref));
+    this.#sizes.heights.set(keyOf(this.#ref), Math.min(Math.max(Math.ceil(height), HEIGHT.least), most));
+    this.fit();
   }
 
   #notified(method: string, params: unknown) {
@@ -254,7 +298,7 @@ class AppFrame {
       }
       case "ui/request-display-mode": {
         const mode = (params as { mode?: unknown } | undefined)?.mode;
-        if (mode === "fullscreen" && this.#around.host.hasPanel && !this.#around.whole && this.#clicked()) this.#around.openPanel(this.#ref);
+        if (mode === "fullscreen" && !this.#shows.isWhole && this.#clicked()) this.#around.openWhole(this.#block, this.#ref);
         return { result: { mode: this.#mode } };
       }
       case "ui/message": {

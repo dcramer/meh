@@ -6,7 +6,7 @@ import { type Found, drawCleared, drawNotNow, isCleared, look } from "./missing.
 import * as words from "./words.ts";
 
 const MOST_TILES = 4;
-const TALLEST_PX = 240;
+const TALLEST_PX = 120;
 const GAP_PX = 6;
 const NARROWEST = 0.45;
 const WIDEST = 3;
