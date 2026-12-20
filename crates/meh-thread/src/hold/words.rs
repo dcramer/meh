@@ -1,4 +1,3 @@
-use crate::MOST_WAKES;
 use meh_proto::{
     event::{EventKind, Sender},
     thread::WaitsForYou,
@@ -7,7 +6,7 @@ use meh_proto::{
 
 pub fn waits_for_you(why: WaitsForYou) -> String {
     let what = match why {
-        WaitsForYou::OutOfTurns => format!("It had {MOST_WAKES} turns without you"),
+        WaitsForYou::OutOfTurns => "It used up its turns without you".to_owned(),
         WaitsForYou::YouStoppedIt => "You stopped it".to_owned(),
         WaitsForYou::AThreadStoppedIt => "Another thread stopped it".to_owned(),
         WaitsForYou::Failed => "It couldn't go on before".to_owned(),

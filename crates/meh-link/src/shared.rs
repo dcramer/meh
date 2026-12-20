@@ -1,3 +1,4 @@
+pub mod advanced;
 pub mod setting;
 mod used_by;
 
@@ -398,6 +399,8 @@ pub struct State {
     pub export: Option<Export>,
     #[serde(default)]
     pub no_updates: bool,
+    #[serde(default)]
+    pub advanced: advanced::Advanced,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

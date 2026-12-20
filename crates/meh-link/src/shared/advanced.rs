@@ -1,0 +1,196 @@
+use crate::size::{GB, MB, words};
+use serde::{Deserialize, Serialize};
+use std::{fmt::Display, ops::RangeInclusive};
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+const WORKTREES: RangeInclusive<u64> = GB..=100_000 * GB;
+const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
+const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
+const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
+const TURNS_ALONE: RangeInclusive<u32> = 1..=100;
+const SUBTHREADS: RangeInclusive<u32> = 1..=50;
+const PARCEL: RangeInclusive<u64> = MB..=GB;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeLimit {
+    #[default]
+    Automatic,
+    Bytes(u64),
+    Unlimited,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Advanced {
+    pub worktrees: WorktreeLimit,
+    pub archived_days: Option<u32>,
+    pub archived_bytes: Option<u64>,
+    pub app_cache_bytes: u64,
+    pub turns_alone: u32,
+    pub subthreads: u32,
+    pub parcel_bytes: u64,
+}
+
+impl Default for Advanced {
+    fn default() -> Self {
+        Self::USUAL
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Limit {
+    Worktrees(WorktreeLimit),
+    ArchivedDays(Option<u32>),
+    ArchivedBytes(Option<u64>),
+    AppCacheBytes(u64),
+    TurnsAlone(u32),
+    Subthreads(u32),
+    ParcelBytes(u64),
+}
+
+impl Advanced {
+    pub const USUAL: Self = Self {
+        worktrees: WorktreeLimit::Automatic,
+        archived_days: Some(30),
+        archived_bytes: None,
+        app_cache_bytes: 200 * MB,
+        turns_alone: 8,
+        subthreads: 6,
+        parcel_bytes: 256 * MB,
+    };
+
+    pub fn archived_stays_ms(&self) -> Option<u64> {
+        self.archived_days.map(|days| u64::from(days) * DAY_MS)
+    }
+
+    pub fn set(&mut self, limit: Limit) -> Result<(), String> {
+        fn within<T: PartialOrd, W: Display>(
+            all: &RangeInclusive<T>,
+            it: &T,
+            words: impl Fn(&T) -> W,
+        ) -> Result<(), String> {
+            let (least, most) = (words(all.start()), words(all.end()));
+            let is_little = it < all.start();
+            let too = if is_little { "small" } else { "big" };
+            let why = || format!("{} is too {too}. It can be {least} to {most}.", words(it));
+            all.contains(it).then_some(()).ok_or_else(why)
+        }
+        let size = |bytes: &u64| words(*bytes);
+        let number = |number: &u32| *number;
+        match limit {
+            Limit::Worktrees(most) => {
+                if let WorktreeLimit::Bytes(bytes) = &most {
+                    within(&WORKTREES, bytes, size)?;
+                }
+                self.worktrees = most;
+            }
+            Limit::ArchivedDays(days) => {
+                if let Some(days) = &days {
+                    within(&ARCHIVED_DAYS, days, number)?;
+                }
+                self.archived_days = days;
+            }
+            Limit::ArchivedBytes(most) => {
+                if let Some(bytes) = &most {
+                    within(&ARCHIVED, bytes, size)?;
+                }
+                self.archived_bytes = most;
+            }
+            Limit::AppCacheBytes(bytes) => {
+                within(&APP_CACHE, &bytes, size)?;
+                self.app_cache_bytes = bytes;
+            }
+            Limit::TurnsAlone(most) => {
+                within(&TURNS_ALONE, &most, number)?;
+                self.turns_alone = most;
+            }
+            Limit::Subthreads(most) => {
+                within(&SUBTHREADS, &most, number)?;
+                self.subthreads = most;
+            }
+            Limit::ParcelBytes(bytes) => {
+                within(&PARCEL, &bytes, size)?;
+                self.parcel_bytes = bytes;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Limit {
+    pub fn describe(self) -> String {
+        match self {
+            Self::Worktrees(WorktreeLimit::Automatic) => {
+                "let worktrees be cleaned up when a disk is low".to_owned()
+            }
+            Self::Worktrees(WorktreeLimit::Bytes(bytes)) => {
+                format!("limited each device's worktrees to {}", words(bytes))
+            }
+            Self::Worktrees(WorktreeLimit::Unlimited) => {
+                "took the limit off how big worktrees can get".to_owned()
+            }
+            Self::ArchivedDays(Some(1)) => "kept archived work for 1 day".to_owned(),
+            Self::ArchivedDays(Some(days)) => format!("kept archived work for {days} days"),
+            Self::ArchivedDays(None) => "kept archived work forever".to_owned(),
+            Self::ArchivedBytes(Some(bytes)) => {
+                format!("limited each device's archived work to {}", words(bytes))
+            }
+            Self::ArchivedBytes(None) => {
+                "took the limit off how big archived work can get".to_owned()
+            }
+            Self::AppCacheBytes(bytes) => format!("limited the app's cache to {}", words(bytes)),
+            Self::TurnsAlone(most) => format!("let threads take {most} turns without you"),
+            Self::Subthreads(most) => format!("let a thread run {most} subthreads at once"),
+            Self::ParcelBytes(bytes) => {
+                format!("let agents send {} to another device at once", words(bytes))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_one_doesnt_say_is_as_it_was() {
+        let read = |json| serde_json::from_value::<Advanced>(json).unwrap();
+        assert_eq!(read(json!({})), Advanced::default());
+        let forever = read(json!({ "archived_days": null }));
+        assert_eq!(forever.archived_stays_ms(), None);
+        let some = read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7 }));
+        assert_eq!(some.worktrees, WorktreeLimit::Bytes(5));
+        assert_eq!(some.archived_stays_ms(), Some(7 * DAY_MS));
+        assert_eq!(some.turns_alone, 8);
+    }
+
+    #[test]
+    fn a_limit_changes_only_its_own_and_only_to_what_works() {
+        let mut advanced = Advanced::default();
+        let nothing = [
+            Limit::Worktrees(WorktreeLimit::Bytes(0)),
+            Limit::ArchivedDays(Some(0)),
+            Limit::ArchivedBytes(Some(MB)),
+            Limit::AppCacheBytes(0),
+            Limit::TurnsAlone(0),
+            Limit::Subthreads(0),
+            Limit::ParcelBytes(u64::MAX),
+        ];
+        for limit in nothing {
+            assert!(advanced.set(limit).is_err(), "{limit:?}");
+        }
+        assert_eq!(advanced, Advanced::default());
+        let tiny = advanced.set(Limit::AppCacheBytes(MB)).unwrap_err();
+        assert_eq!(tiny, "1 MB is too small. It can be 100 MB to 20 GB.");
+        advanced.set(Limit::ArchivedDays(None)).unwrap();
+        let wanted = Advanced {
+            archived_days: None,
+            ..Advanced::default()
+        };
+        assert_eq!(advanced, wanted);
+    }
+}

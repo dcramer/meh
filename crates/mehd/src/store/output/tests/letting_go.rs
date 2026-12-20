@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::Local;
-use meh_link::api::threads::SearchThreads;
+use meh_link::{api::threads::SearchThreads, shared::advanced::Advanced};
 use meh_proto::{
     event::Archived,
     id::{DeviceId, ProjectId},
@@ -364,4 +364,30 @@ fn it_goes_in_small_pieces_and_the_file_gets_smaller() {
     while store.give_room_back().unwrap() {}
     drop(store);
     assert!(size() < 100_000, "{} of {full}", size());
+}
+
+#[test]
+fn past_the_size_you_set_a_thread_goes_whole_even_if_its_cut_off_halfway() {
+    const NOW: u64 = ARCHIVED + DAY;
+    let (old, mut store) = archived();
+    let set = |store: &Store, most| {
+        let advanced = Advanced {
+            archived_bytes: most,
+            ..Advanced::USUAL
+        };
+        store.set_advanced(&advanced).unwrap();
+    };
+    assert_eq!(lets_go(&mut store, NOW), 0, "there's no limit");
+    set(&store, Some(u64::MAX));
+    assert_eq!(lets_go(&mut store, NOW), 0, "it fits");
+
+    set(&store, Some(1));
+    assert_eq!(looks(&mut store, NOW), Some(old.thread));
+    set(&store, None);
+    drop(store);
+    let mut store = old.open();
+    moves_all(&mut store);
+    assert_eq!(lets_go(&mut store, NOW), 1, "what began is finished");
+    assert_eq!(kept(&store), (0, 0));
+    assert!(finds(&store, START), "the conversation stays");
 }

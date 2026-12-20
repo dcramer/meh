@@ -13,7 +13,7 @@ type Sizes = BTreeMap<ThreadId, u64>;
 #[derive(Default)]
 pub(super) struct Measured {
     day: Day,
-    memory: Sizes,
+    memory: Option<Sizes>,
     folders: Option<Sizes>,
 }
 
@@ -45,25 +45,35 @@ impl Desk {
     pub fn has_measured(&self, now_ms: u64, load: &Load, memory: BTreeMap<ThreadId, u64>) {
         self.0.measured.send_modify(|measured| {
             measured.day.add(now_ms, load, memory.values().sum());
-            measured.memory = memory;
+            measured.memory = Some(memory);
         });
     }
 
     pub fn memory_of(&self, thread: ThreadId) -> u64 {
+        self.known_memory_of(thread).unwrap_or(0)
+    }
+
+    pub(super) fn known_memory_of(&self, thread: ThreadId) -> Option<u64> {
         let measured = self.0.measured.borrow();
-        measured.memory.get(&thread).copied().unwrap_or(0)
+        let memory = measured.memory.as_ref()?;
+        Some(memory.get(&thread).copied().unwrap_or(0))
     }
 
     pub fn has_stopped_all_of(&self, thread: ThreadId) {
-        self.0
-            .measured
-            .send_if_modified(|measured| measured.memory.remove(&thread).is_some());
+        self.0.measured.send_if_modified(|measured| {
+            let memory = measured.memory.as_mut();
+            memory.is_some_and(|memory| memory.remove(&thread).is_some())
+        });
     }
 
     pub fn has_measured_folders(&self, sizes: BTreeMap<ThreadId, u64>) {
         self.0
             .measured
             .send_modify(|measured| measured.folders = Some(sizes));
+    }
+
+    pub(super) fn folder_sizes(&self) -> Option<Sizes> {
+        self.0.measured.borrow().folders.clone()
     }
 
     pub(super) fn has_removed_the_folder_of(&self, thread: ThreadId) {
@@ -104,7 +114,7 @@ impl Desk {
             ask::Measured {
                 load,
                 moments: measured.day.moments().to_vec(),
-                memory: measured.memory.clone(),
+                memory: measured.memory.clone().unwrap_or_default(),
                 disk: folders.filter(|now| had.as_ref() != Some(now)).cloned(),
             }
         };

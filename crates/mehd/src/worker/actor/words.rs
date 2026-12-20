@@ -10,7 +10,7 @@ use meh_proto::{
     words,
 };
 
-const EMPTIED: &str = "This chat was archived more than 30 days ago, so meh deleted what was in \
+const EMPTIED: &str = "This chat was archived so long ago that meh deleted what was in \
 its folder. The folder is there again, but it's empty.";
 pub(super) const MAY_BE_KNOWN: &str =
     "(You may already have heard this. Look before you do it again.)";

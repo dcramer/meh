@@ -131,8 +131,8 @@ impl Desk {
     }
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
-        let tree = self.worker().local(thread).map_err(say)?.worktree;
-        meh_telemetry::blocking(move || worktree::pack(&tree))
+        let local = self.worker().local(thread).map_err(say)?;
+        meh_telemetry::blocking(move || worktree::pack(&local.repo, &local.worktree))
             .await
             .map_err(say)?
             .map_err(say)

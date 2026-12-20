@@ -1,7 +1,5 @@
 use meh_proto::thread::WaitsForYou;
 
-pub const MOST_WAKES: u32 = 8;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     pub state: State,
@@ -10,7 +8,7 @@ pub struct Thread {
     pub waiting: Vec<Item>,
     pub waits_for_you: Option<WaitsForYou>,
     pub next_turn_is_free: bool,
-    pub wakes: u32,
+    pub is_out_of_turns: bool,
     pub has_session: bool,
     pub has_place: bool,
     pub account: Account,
@@ -222,7 +220,7 @@ fn start(thread: &Thread) -> Next {
     let is_its_first = !thread.has_session && has_a_message;
     let counts = !is_asked && !is_its_first;
     if !has_begun {
-        if !is_asked && thread.wakes >= MOST_WAKES {
+        if !is_asked && thread.is_out_of_turns {
             let (why, items) = (WaitsForYou::OutOfTurns, ids(&items));
             return Next::Hold { why, items };
         }

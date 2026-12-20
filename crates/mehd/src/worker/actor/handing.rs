@@ -147,6 +147,7 @@ impl Actor {
     }
 
     pub(super) async fn start(&mut self, items: Vec<Item>, counts: bool) {
+        self.stop_cleaning().await;
         if self.local.removed {
             return self.unpack();
         }

@@ -53,6 +53,7 @@ use accounts::Place;
 use extensions::Here;
 use found_servers::{Found, Places};
 use guarded::Guard;
+pub use janitor::Stayed;
 use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
@@ -892,6 +893,8 @@ impl Desk {
             let set = self.0.worker.set_most_turns(own.most_turns);
             log_error("couldn't save how many turns run at once", set);
         }
+        let set = self.0.worker.set_advanced(state.advanced);
+        log_error("couldn't save the advanced settings", set);
         state.apply_to_reports();
         if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {
             let saved = meh_link::reporting::save(&self.0.home.0, &state);

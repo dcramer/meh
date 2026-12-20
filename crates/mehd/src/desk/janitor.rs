@@ -1,3 +1,5 @@
+mod making_room;
+
 use crate::{
     desk::Desk,
     log_error, now_ms,
@@ -5,13 +7,14 @@ use crate::{
     worker::{Cleanup, OnUnsaved, WorkerError},
     worktree,
 };
+pub use making_room::Stayed;
 use meh_link::{
     api::{Threads, family, root},
     shared::Archiving,
 };
 use meh_proto::{
     event::{Archived, PrState},
-    id::ThreadId,
+    id::{ProjectId, ThreadId},
     thread::{Doing, Later, Summary},
 };
 use meh_thread::Due;
@@ -87,11 +90,15 @@ impl Desk {
     }
 
     async fn tidy_folders(&self) {
-        let mut due = Due::default();
+        let (mut due, mut stayed) = (Due::default(), Stayed::default());
         loop {
             log_error(
                 "couldn't clean up old folders",
                 self.clean_folders(&mut due).await,
+            );
+            log_error(
+                "couldn't make room for worktrees",
+                self.make_room(&mut stayed, now_ms()).await,
             );
             log_error("couldn't clean up after chats", self.clean_chats().await);
             log_error("couldn't clean up old files", self.clean_files().await);
@@ -206,10 +213,10 @@ impl Desk {
 
     fn nothing_to_keep(&self, thread: ThreadId) -> Result<bool, WorkerError> {
         let local = self.worker().local(thread)?;
-        if local.removed {
-            return Ok(true);
-        }
         let tree = local.worktree;
+        if local.removed {
+            return Ok(worktree::has_nothing_saved(&local.repo, &tree)?);
+        }
         Ok(worktree::changes(&tree)?.is_empty() && !worktree::has_commits(&tree)?)
     }
 
@@ -250,16 +257,17 @@ impl Desk {
     }
 
     async fn clean_folders(&self, due: &mut Due) -> Result<(), WorkerError> {
-        let state = self.state();
         let mut archived = vec![];
         let all = self.worker().all()?;
+        let stays_ms = self.worker().advanced().archived_stays_ms();
         let summaries = all.iter().map(|(thread, (_, summary))| (*thread, summary));
-        let due = due.look(summaries, now_ms(), Instant::now());
+        let made_room = self.worker().threads_that_make_room()?;
+        let due = due.look(summaries, stays_ms, now_ms(), Instant::now());
         for (thread, (project, summary)) in all {
             let local = self.worker().local(thread)?;
             if local.removed {
                 if !local.forgotten
-                    && due.contains(&thread)
+                    && (due.contains(&thread) || made_room.contains(&thread))
                     && let Err(error) = self.worker().forget_folder(thread, now_ms()).await
                 {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
@@ -282,20 +290,14 @@ impl Desk {
             if on_unsaved == OnUnsaved::Keep && stays.contains(&thread) {
                 continue;
             }
-            let cleanup = state
-                .projects
-                .get(&project)
-                .and_then(|p| p.setup.cleanup.clone());
+            let cleanup = self.cleanup_of(project);
             let merged = self
                 .known_pr(thread)
                 .filter(|pr| pr.state == PrState::Merged);
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
             let cleaned = self.worker().clean(thread, cleanup, merged_at, on_unsaved);
             match cleaned.await {
-                Ok(Cleanup::Removed) => {
-                    self.has_removed_the_folder_of(thread);
-                    self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
-                }
+                Ok(Cleanup::Removed) => self.has_cleaned_up(thread),
                 Ok(_) => {}
                 Err(error) => {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
@@ -303,6 +305,16 @@ impl Desk {
             }
         }
         Ok(())
+    }
+
+    fn cleanup_of(&self, project: ProjectId) -> Option<String> {
+        let state = self.state();
+        state.projects.get(&project)?.setup.cleanup.clone()
+    }
+
+    fn has_cleaned_up(&self, thread: ThreadId) {
+        self.has_removed_the_folder_of(thread);
+        self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
     }
 }
 
@@ -374,11 +386,11 @@ mod tests {
     use meh_link::api::Listed;
     use meh_proto::{
         event::{Awaited, Checks, Event, EventKind, ModelChoice, PullRequest, Wait},
-        id::{DeviceId, ProfileId, ProjectId, WaitId},
+        id::{DeviceId, ProfileId, WaitId},
     };
     use meh_testing::Pretend as _;
 
-    const HOUR: u64 = 60 * 60 * 1000;
+    pub const HOUR: u64 = 60 * 60 * 1000;
 
     #[test]
     fn a_folder_counts_for_its_thread_and_a_file_linked_twice_counts_once() {
@@ -400,7 +412,7 @@ mod tests {
         assert!(about(each[&thread], 1_000_000), "{each:?}");
     }
 
-    fn a_wait() -> Wait {
+    pub fn a_wait() -> Wait {
         Wait {
             id: WaitId::made_at(1),
             what: Awaited::Checks,
@@ -409,7 +421,7 @@ mod tests {
         }
     }
 
-    fn thread(pr: Option<PrState>) -> Summary {
+    pub fn thread(pr: Option<PrState>) -> Summary {
         let choice = ModelChoice {
             model: "m".into(),
             effort: None,

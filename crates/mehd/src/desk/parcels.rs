@@ -10,11 +10,12 @@ use meh_link::{
     api::{
         ForThread, ThreadCommand,
         order::ParcelPart,
-        parcels::{Enclosed, MOST_BYTES, PART, Parcel},
+        parcels::{Enclosed, PART, Parcel},
     },
     build::sum_of,
     pairing::Bytes,
     problem::Problem,
+    size::{MB, words},
 };
 use meh_proto::{
     content::Block,
@@ -77,20 +78,19 @@ fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), Stri
     Ok(all)
 }
 
-fn fits(files: &[Found]) -> Result<(), String> {
+fn fits(files: &[Found], most: u64) -> Result<(), String> {
     let mut size = 0_u64;
     for Found { name, path } in files {
         let its = path.metadata();
         let its = its.map_err(|error| format!("couldn't read {name}: {error}"))?;
         size = size.saturating_add(its.len());
     }
-    let mb = |bytes: u64| bytes.div_ceil(1024 * 1024);
-    match size <= MOST_BYTES {
+    match size <= most {
         true => Ok(()),
         false => Err(format!(
-            "that's {} MB, and at most {} MB goes to another device",
-            mb(size),
-            mb(MOST_BYTES)
+            "that's {}, and at most {} goes to another device",
+            words(size.next_multiple_of(MB)),
+            words(most)
         )),
     }
 }
@@ -134,8 +134,9 @@ impl Desk {
     }
 
     pub async fn offer(&self, from: ThreadId, files: Vec<Found>) -> Result<Sending, String> {
+        let most = self.worker().advanced().parcel_bytes;
         let enclosed = meh_telemetry::blocking(move || {
-            fits(&files)?;
+            fits(&files, most)?;
             enclose(files)
         });
         let (enclosed, files) = enclosed.await.map_err(say)??;

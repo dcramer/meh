@@ -88,12 +88,22 @@ pub fn before_archiving(
         folders: label.map(|label| FoldersToo {
             label,
             text: match is_chat(index, thread) {
-                true => "Otherwise they're kept for 30 days.".to_owned(),
+                true => how_long_kept(index.state.advanced.archived_days),
                 false => what_goes(unsaved),
             },
             starts_ticked: !is_chat(index, thread),
         }),
     })
+}
+
+fn how_long_kept(days: Option<u32>) -> String {
+    match days {
+        Some(days) => {
+            let days = words::count(u64::from(days), "day");
+            format!("Otherwise they're kept for {days}.")
+        }
+        None => "Otherwise they're kept.".to_owned(),
+    }
 }
 
 pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {

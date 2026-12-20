@@ -1,5 +1,5 @@
 use super::Hold;
-use crate::{Account, Arrival, Item, MOST_WAKES, State, Thread, Told, What, arrives};
+use crate::{Account, Arrival, Item, State, Thread, Told, What, arrives};
 use Arrival::{Queues, Starts, Waits};
 use WaitsForYou::{AThreadStoppedIt, CutOff, Failed, NoRoom, OutOfTurns, Unknown, YouStoppedIt};
 use meh_proto::{event::Archived, thread::WaitsForYou};
@@ -186,12 +186,12 @@ fn what_arrives_starts_a_turn_or_shows_as_queued() {
         waiting: vec![],
         waits_for_you: None,
         next_turn_is_free: false,
-        wakes: 0,
+        is_out_of_turns: false,
         has_session: true,
         has_place: false,
         account: Account::Ready,
     };
-    let out_of_turns = Thread { wakes: MOST_WAKES, ..rests.clone() };
+    let out_of_turns = Thread { is_out_of_turns: true, ..rests.clone() };
     let works = State::Working { takes_more: true };
     for (case, thread, what, arrival) in [
         ("at rest", rests.clone(), YOURS, Starts),

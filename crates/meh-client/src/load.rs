@@ -12,7 +12,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 const WORTH_SAYING: u64 = 100_000_000;
 const HEAVIEST: usize = 5;
 const KEPT: &str = "load";
-const KEPT_BYTES: u64 = 1 << 20;
+pub(crate) const KEPT_BYTES: u64 = 1 << 20;
 
 pub struct Reports {
     shelf: Shelf,

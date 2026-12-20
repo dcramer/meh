@@ -1,4 +1,5 @@
 mod about;
+mod advanced;
 mod connectors;
 mod devices;
 mod extensions;
@@ -10,6 +11,7 @@ mod page;
 mod profiles;
 mod projects;
 mod search;
+mod size_row;
 mod skills;
 mod speech;
 pub mod themes;
@@ -31,6 +33,7 @@ use gpui_kit::{
 use meh_client::{settings::Wanted, sidebar::Page};
 use meh_proto::profile::Harness;
 use page::page;
+use size_row::Saves;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -53,6 +56,7 @@ pub struct Fields {
     pub asked_agent: Option<Harness>,
     pub checking_skills: BTreeSet<Option<String>>,
     pub turned: BTreeSet<String>,
+    refused_sizes: BTreeMap<&'static str, (String, String)>,
     searches: search::Searches,
     scroll: ScrollHandle,
 }
@@ -74,6 +78,25 @@ impl Fields {
             checking_skills: self.checking_skills,
             ..Self::default()
         }
+    }
+
+    fn shows_whats_shared(&mut self, key: &str, saves: Saves) {
+        if let Some(held) = self.held.get_mut(key) {
+            held.last_shared.clear();
+            held.just_saved.set(saves == Saves::Now);
+        }
+    }
+
+    fn has_saved(&self, key: &str) {
+        if let Some(held) = self.held.get(key) {
+            held.just_saved.set(true);
+        }
+    }
+
+    fn why_refused(&self, key: &str) -> Option<String> {
+        let (typed, why) = self.refused_sizes.get(key)?;
+        let is_still_there = *self.held.get(key)?.last_saved.borrow() == *typed;
+        is_still_there.then(|| why.clone())
     }
 
     pub fn standing(&self, key: &str, window: &Window, cx: &App) -> Option<Standing> {
@@ -151,7 +174,7 @@ impl Shell {
         &mut self,
         key: &str,
         value: &str,
-        placeholder: &'static str,
+        placeholder: impl Into<SharedString>,
         save: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -251,6 +274,7 @@ impl Shell {
             At::Settings(Page::Skills) => self.render_skills(window, cx),
             At::Skills(id) => self.render_skills_of(id, window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
+            At::Settings(Page::Advanced) => self.render_advanced(window, cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),
             At::Project(project) => self.render_project(project, window, cx),

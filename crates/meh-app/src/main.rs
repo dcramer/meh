@@ -207,6 +207,7 @@ fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
         "connectors" => Some(shell::At::Settings(Page::Connectors)),
         "skills" => Some(shell::At::Settings(Page::Skills)),
         "extensions" => Some(shell::At::Settings(Page::Extensions)),
+        "advanced" => Some(shell::At::Settings(Page::Advanced)),
         _ => None,
     });
     Some((

@@ -5,8 +5,9 @@ use super::{
 };
 use meh_link::api::{
     ask,
-    parcels::{Enclosed, MOST_BYTES, PART, Parcel},
+    parcels::{Enclosed, PART, Parcel},
 };
+use meh_link::shared::advanced::Advanced;
 use meh_proto::{
     content::Data,
     folder::{Found, Look},
@@ -143,7 +144,7 @@ async fn on_one_device_a_file_stays_where_it_is() {
     );
 
     let big = fs::File::options().write(true).open(&app).unwrap();
-    big.set_len(MOST_BYTES + 1).unwrap();
+    big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
     let tell = json!({"thread": child, "message": "Again", "files": ["app.bin"]});
     let sent = soon(office.uses("thread_send", tell)).await.unwrap();
     assert_eq!(sent.unwrap(), "Sent.");
@@ -165,7 +166,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     let own = folder_of(&office.own, office.parent);
     let child = child_of(&office, json!([])).await;
     let big = fs::File::create(own.join("big")).unwrap();
-    big.set_len(MOST_BYTES + 1).unwrap();
+    big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
     fs::create_dir_all(own.join("out")).unwrap();
     for (file, why) in [
         ("big", "at most 256 MB goes to another device"),

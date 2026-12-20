@@ -23,6 +23,7 @@ use meh_link::{
             AsksAThread as _, EditMessage, ListEvents, RemoveMessage, SendMessage, UsePanel,
         },
     },
+    size::MB,
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -34,6 +35,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 pub const GIVES_UP_AFTER: Duration = Duration::from_secs(15 * 60);
+const FITS_IN_THAT_BYTES: u64 = 256 * MB;
 const LINKS_AGAIN_WITHIN: Duration = Duration::from_secs(60);
 
 pub struct Passed {
@@ -75,19 +77,26 @@ async fn comes_back(gateway: &Gateway, within: Duration, is_away: impl Fn(&View)
     let _ = tokio::time::timeout(within, is_back).await;
 }
 
+pub fn long_enough_for(parcel: Option<&Parcel>) -> Duration {
+    let size = parcel.map_or(0, Parcel::size);
+    let more = size.div_ceil(FITS_IN_THAT_BYTES).max(1);
+    GIVES_UP_AFTER.saturating_mul(u32::try_from(more).unwrap_or(u32::MAX))
+}
+
 pub async fn passes_once_its_back(
     gateway: &Gateway,
     by: Option<&Caller>,
     device: DeviceId,
     what: What,
+    within: Duration,
     is_safe_twice: impl Fn(&View) -> bool,
 ) -> Passed {
-    let gives_up = Instant::now() + GIVES_UP_AFTER;
+    let gives_up = Instant::now() + within;
     let mut may_have_arrived = false;
     loop {
         let restarts = |view: &View| is_restarting(view, device);
         comes_back(gateway, COMES_BACK_WITHIN, restarts).await;
-        let reached = gateway.reaches(by, device, what.clone(), GIVES_UP_AFTER);
+        let reached = gateway.reaches(by, device, what.clone(), within);
         match reached.await {
             Reached::Not => {}
             Reached::Lost => {
@@ -200,6 +209,7 @@ pub async fn sends(
         return Ok(None);
     }
     let command = command.into();
+    let within = long_enough_for(parcel.as_ref());
     let what = order::Thread {
         thread,
         command,
@@ -216,7 +226,7 @@ pub async fn sends(
         })?;
     }
     let is_safe_twice = |view: &View| by.is_some() || hears_once(view, device);
-    let passed = passes_once_its_back(gateway, by, device, what, is_safe_twice);
+    let passed = passes_once_its_back(gateway, by, device, what, within, is_safe_twice);
     Ok(read::<ThreadCommand>(passed.await.answer?)?)
 }
 

@@ -1,4 +1,4 @@
-use super::sending::{Passed, may_get, passes_once_its_back};
+use super::sending::{Passed, long_enough_for, may_get, passes_once_its_back};
 use crate::{
     desk::extensions::wanted_by,
     gateway::{
@@ -111,13 +111,14 @@ pub async fn starts(
     })?;
     let device = placed.device;
     start.on = Where::Computer { id: device };
+    let within = long_enough_for(parcel.as_ref());
     let order = order::Start {
         start: Box::new(start),
         from,
         extension: placed.extension.take(),
         parcel,
     };
-    let passed = passes_once_its_back(gateway, by, device, order.into(), |_| true).await;
+    let passed = passes_once_its_back(gateway, by, device, order.into(), within, |_| true).await;
     gateway.with(|core| ended(core, thread, &placed, &passed));
     read::<order::Start>(passed.answer?)?;
     Ok(device)

@@ -149,7 +149,7 @@ function subthreadsIn(events: Event[]): Record<string, SubthreadNow> {
 }
 
 const ANALYSIS = "01JTHREADANALYSIS000000000";
-const YOUR_TURN: EventKind = { kind: "note", text: "It had 8 turns without you, so now it waits for you.", waits_for_you: true };
+const YOUR_TURN: EventKind = { kind: "note", text: "It used up its turns without you, so now it waits for you.", waits_for_you: true };
 const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
 const RELEASE = "01JTHREADRELEASE0000000000";
 

@@ -1,5 +1,5 @@
 use super::{
-    super::{Cleanup, OnUnsaved, Result},
+    super::{Cleaned, Cleanup, OnUnsaved, Result},
     Actor,
 };
 use crate::{
@@ -16,8 +16,8 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
+    thread::{Doing, OnItsDevice, Status},
 };
-use meh_thread::may_let_go;
 use std::{future::Future, path::Path, pin::Pin, time::Duration};
 use tokio::sync::oneshot;
 
@@ -38,15 +38,14 @@ pub(super) enum Unpacked {
 pub(super) struct Cleaning {
     script: Option<String>,
     pub(super) running: CleaningRun,
-    merged_at: Option<String>,
-    on_unsaved: OnUnsaved,
+    how: Cleaned,
     done: Option<oneshot::Sender<Result<Cleanup>>>,
 }
 
 impl Actor {
     pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
         let is_saved = self.local.removed && !self.local.forgotten;
-        if is_saved && self.unpacking.is_none() && may_let_go(&self.summary, now_ms) {
+        if is_saved && self.unpacking.is_none() && self.may_let_go(now_ms)? {
             let (shared, thread) = (self.shared.clone(), self.thread);
             let tree = self.local.worktree.clone();
             let forget = move || shared.in_repo(thread, |repo| worktree::forget(repo, &tree));
@@ -59,6 +58,11 @@ impl Actor {
             })?;
         }
         Ok(())
+    }
+
+    fn may_let_go(&self, now_ms: u64) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.may_go(self.thread, &self.summary, now_ms))?)
     }
 
     pub(super) async fn let_go_of_some(&mut self) -> Result<bool> {
@@ -85,8 +89,11 @@ impl Actor {
                 running.disarm();
                 (Some(script_id), done)
             }),
-            merged_at: None,
-            on_unsaved: OnUnsaved::Keep,
+            how: Cleaned {
+                merged_at: None,
+                on_unsaved: OnUnsaved::Keep,
+                also_if_open: true,
+            },
             done: None,
         });
     }
@@ -94,20 +101,18 @@ impl Actor {
     pub(super) async fn clean(
         &mut self,
         cleanup: Option<String>,
-        merged_at: Option<String>,
-        on_unsaved: OnUnsaved,
+        how: Cleaned,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
         if let Some(cleaning) = self.cleaning.as_mut()
             && cleaning.done.is_none()
         {
             cleaning.script = cleanup.or_else(|| cleaning.script.take());
-            cleaning.merged_at = merged_at;
-            cleaning.on_unsaved = on_unsaved;
+            cleaning.how = how;
             cleaning.done = Some(done);
             return;
         }
-        match self.can_clean(cleanup.as_deref(), on_unsaved).await {
+        match self.can_clean(cleanup.as_deref(), &how).await {
             Ok(None) => {}
             Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
             Err(error) => return drop(done.send(Err(error))),
@@ -115,7 +120,7 @@ impl Actor {
         self.halt().await;
         self.happened(self.what_it_leaves(None));
         let Some(script) = cleanup else {
-            return drop(done.send(self.remove_folder(merged_at, on_unsaved).await));
+            return drop(done.send(self.remove_folder(how).await));
         };
         let (folder, thread, port) = (
             self.local.worktree.path.clone(),
@@ -148,17 +153,12 @@ impl Actor {
                 running.disarm();
                 (id, done)
             }),
-            merged_at,
-            on_unsaved,
+            how,
             done: Some(done),
         });
     }
 
-    async fn can_clean(
-        &mut self,
-        cleanup: Option<&str>,
-        on_unsaved: OnUnsaved,
-    ) -> Result<Option<Cleanup>> {
+    async fn can_clean(&mut self, cleanup: Option<&str>, how: &Cleaned) -> Result<Option<Cleanup>> {
         let is_coming_back = self.unpacking.is_some();
         if self.local.removed && !is_coming_back {
             return Ok(Some(Cleanup::Removed));
@@ -167,14 +167,14 @@ impl Actor {
         let just_failed = failed.is_some_and(|(at_ms, script)| {
             cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
         });
-        let is_used = self.summary.archived.is_none() || self.summary.as_stored().running;
-        if just_failed || is_used || is_coming_back || self.cleaning.is_some() {
+        if just_failed || self.is_used(how) || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
         if self.is_dropped() {
             return Ok(None);
         }
         let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
+        let on_unsaved = how.on_unsaved;
         let can_go = meh_telemetry::blocking(move || {
             Ok::<_, worktree::GitError>(
                 nothing_lost(&worktree::unsaved(&tree)?, merged)
@@ -203,9 +203,10 @@ impl Actor {
             let mut local = self.next_local();
             local.cleanup_failed = None;
             self.keep(local);
-            let removed = self
-                .remove_folder(cleaning.merged_at, cleaning.on_unsaved)
-                .await;
+            let removed = match self.is_used(&cleaning.how) {
+                true => Ok(Cleanup::Kept),
+                false => self.remove_folder(cleaning.how).await,
+            };
             if let Some(done) = cleaning.done {
                 let _ = done.send(removed);
             }
@@ -269,11 +270,27 @@ impl Actor {
         pr.is_some_and(|pr| pr.state == PrState::Merged)
     }
 
-    async fn remove_folder(
-        &mut self,
-        merged_at: Option<String>,
-        on_unsaved: OnUnsaved,
-    ) -> Result<Cleanup> {
+    pub(super) fn is_over(&self) -> bool {
+        let status = Status::of(&self.summary, OnItsDevice::default());
+        self.summary.now().doing == Doing::Over
+            && !self.summary.pinned
+            && status.needs.is_none()
+            && self.setup.is_none()
+            && !self.process.is_starting()
+            && self.would_rest()
+    }
+
+    fn is_used(&self, how: &Cleaned) -> bool {
+        let is_archived = self.summary.archived.is_some();
+        self.summary.as_stored().running || !(is_archived || how.also_if_open && self.is_over())
+    }
+
+    async fn remove_folder(&mut self, how: Cleaned) -> Result<Cleanup> {
+        let Cleaned {
+            merged_at,
+            on_unsaved,
+            ..
+        } = how;
         let (shared, thread) = (self.shared.clone(), self.thread);
         let tree = self.local.worktree.clone();
         let (merged, dropped) = (self.is_merged(), self.is_dropped());
@@ -357,7 +374,7 @@ impl Actor {
             items.push(ItemChange::Put { item, shown_by });
         }
         (local.removed, local.forgotten) = (false, false);
-        local.setup.clone_from(&local.made_with);
+        local.setup = local.setup.take().or_else(|| local.made_with.clone());
         self.happened(Change {
             items,
             local: Some(local),

@@ -42,7 +42,7 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
   turns={[
     {
       from: 0, to: 1, name: "Not pushed yet", text: "It stays for a week",
-      then: { name: "In a snapshot", text: "For 30 days" },
+      then: { name: "In a snapshot", text: "For 30 days, or as long as you chose" },
       or: { is: "you", name: "A snapshot would miss some", text: "It stays until you choose Delete worktree" },
     },
   ]}
@@ -55,7 +55,9 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
 - **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep, or pin the
   thread.
 - **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come
-  back empty.
+  back empty. You can choose another time, or a size limit, under **Settings > Advanced**.
+- **It can go sooner, also from a finished thread you haven't archived,** when the device's disk is low or worktrees pass the limit
+  you set under **Advanced**. Your next message brings it back from a snapshot, without what git ignores.
 
 When you archive a thread with unsaved work, the app asks first. **Delete its worktree too** is ticked. That loses
 changes that aren't committed, and what only the worktree or its submodules have. Untick it if you aren't sure.
@@ -65,5 +67,5 @@ A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/).
 ## A chat's folder
 
 A thread [without a project](/docs/new-thread/#without-a-project) has a folder in `~/.meh/chats/`, which starts empty. It goes
-five minutes after you archive the chat if it's empty, and after a week if it has files. **Restore** brings the files back for 30
-days.
+five minutes after you archive the chat if it's empty, and after a week if it has files. **Restore** brings the files back for as
+long as archived work is kept.

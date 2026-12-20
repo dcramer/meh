@@ -162,7 +162,7 @@ impl Actor {
             .with(|store| store.pull_request(self.thread))?;
         let fact = match its.filter(|_| is_for_checks) {
             Some(its) => {
-                let outdated = outdated(self.local.worktree.clone(), &its.known).await?;
+                let outdated = outdated(self.local.repo.clone(), &its.known).await?;
                 let waits = vec![];
                 Some(Fact::Looked { waits, outdated })
             }

@@ -2,7 +2,9 @@ use super::*;
 use meh_link::{
     api::devices::GetLoad,
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
+    shared::advanced::{Limit, WorktreeLimit},
 };
+use mehd::desk::Stayed;
 
 const GIB: u64 = 1 << 30;
 
@@ -113,4 +115,51 @@ async fn only_an_app_can_ask_how_busy_a_device_was() {
             .await;
         assert!(refused.is_err(), "{refused:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let mut threads = vec![];
+    for text in ["Fix the race", "Write tests", "Try pnpm"] {
+        let thread = remote.start(text).await;
+        let finished = |index: &Index| {
+            let listed = index.threads.get(&thread);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+        };
+        until(&mut news, &mut index, finished).await;
+        threads.push(thread);
+    }
+    settled(worker).await;
+    const GB: u64 = 1_000_000_000;
+    desk.has_measured_folders(threads.iter().map(|it| (*it, 2 * GB)).collect());
+    desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
+    let hours_later = now_ms() + 2 * 60 * 60 * 1000;
+    let removed = async || {
+        let mut stayed = Stayed::default();
+        desk.make_room(&mut stayed, hours_later).await.unwrap();
+        let is_removed = |thread: &ThreadId| worker.local(*thread).unwrap().removed;
+        threads.iter().map(is_removed).collect::<Vec<_>>()
+    };
+    let limit = async |limit| {
+        let limit = Limit::Worktrees(limit);
+        change(&remote.app, [Asks::Set(Change::Advanced { limit })]).await;
+        let is_known = async || worker.advanced().worktrees;
+        let Limit::Worktrees(wanted) = limit else {
+            unreachable!()
+        };
+        meh_testing::until(is_known, |now| *now == wanted).await;
+    };
+    limit(WorktreeLimit::Unlimited).await;
+    assert_eq!(removed().await, [false; 3]);
+    limit(WorktreeLimit::Bytes(6 * GB)).await;
+    assert_eq!(removed().await, [false; 3], "they fit");
+    limit(WorktreeLimit::Bytes(5 * GB)).await;
+    assert_eq!(removed().await, [true, false, false], "one is enough");
+    limit(WorktreeLimit::Bytes(GB)).await;
+    assert_eq!(removed().await, [true; 3]);
+    let archived = threads.iter().map(|it| worker.summary(*it).unwrap());
+    assert!(archived.into_iter().all(|it| it.archived.is_none()));
 }

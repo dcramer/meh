@@ -44,6 +44,7 @@ pub mod search;
 pub mod sending;
 pub mod settings;
 pub mod sidebar;
+pub mod size_field;
 pub mod skills;
 pub mod sky;
 pub mod speech;

@@ -33,7 +33,7 @@ use meh_proto::{
     thread::{Doing, Mark},
 };
 use meh_testing::passes;
-use meh_thread::{MOST_WAKES, Other, PrNews};
+use meh_thread::{Other, PrNews};
 use std::{
     collections::BTreeMap, path::Path, process::Command as Process, sync::PoisonError,
     time::Duration,
@@ -58,6 +58,7 @@ fn waits_for_you() -> String {
     meh_thread::waits_for_you(WaitsForYou::OutOfTurns)
 }
 
+const MOST_WAKES: u32 = Advanced::USUAL.turns_alone;
 const TURNS_ALONE: usize = MOST_WAKES as usize;
 
 #[derive(Default)]

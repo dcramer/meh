@@ -468,10 +468,11 @@ pub enum Page {
     Connectors,
     Skills,
     Extensions,
+    Advanced,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Devices,
         Self::Profiles,
@@ -479,6 +480,7 @@ impl Page {
         Self::Connectors,
         Self::Skills,
         Self::Extensions,
+        Self::Advanced,
     ];
 
     pub fn name(self) -> &'static str {
@@ -490,6 +492,7 @@ impl Page {
             Self::Connectors => "Connectors",
             Self::Skills => "Skills",
             Self::Extensions => "Extensions",
+            Self::Advanced => "Advanced",
         }
     }
 }

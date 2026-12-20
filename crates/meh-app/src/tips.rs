@@ -30,7 +30,7 @@ const TIPS: &[&str] = &[
     "Ask for the tests on `linux` and `mac`. An agent can start a thread on each, side by side.",
     "Put your work account in a group, and your side projects can't use it up.",
     "A dev server on another device still opens right here. Ask the agent for a preview.",
-    "Big job? Ask the agent to split it up. It can have six threads going at once.",
+    "Big job? Ask the agent to split it up. It can have several threads going at once.",
     "Add a project once. Any device can work on it, and clones it the first time it has to.",
     "Out of usage? Send it anyway. It gets going when your limit resets.",
     "Commits from a thread on another device come back as a branch, ready for the agent to merge.",

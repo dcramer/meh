@@ -20,7 +20,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
-use meh_link::shared::Setup;
+use meh_link::shared::{Setup, advanced::Advanced};
 use meh_proto::{
     brief::in_brief,
     content::{Block, Data, INLINE_LIMIT, Size},
@@ -41,6 +41,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const ADVANCED: &str = "advanced";
 const DELETED: &str = "deleted";
 const APART: &str = "apart";
 const WHOLE_AT_ONCE: usize = 4 * 1024 * 1024;
@@ -709,6 +710,14 @@ impl Store {
             .map(|value| serde_json::from_str(&value))
             .transpose()?
             .unwrap_or_default())
+    }
+
+    pub fn advanced(&self) -> Result<Advanced> {
+        self.setting(ADVANCED)
+    }
+
+    pub fn set_advanced(&self, advanced: &Advanced) -> Result<()> {
+        self.set_setting(ADVANCED, advanced)
     }
 
     pub fn set_setting(&self, key: &str, value: &impl serde::Serialize) -> Result<()> {

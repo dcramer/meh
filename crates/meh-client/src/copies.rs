@@ -1,6 +1,7 @@
 use crate::{
     cache::{Cache, Key, Shelf, pack, unpack},
     link::{Asked, Link},
+    load, usage,
 };
 use meh_link::{
     api::{
@@ -30,8 +31,12 @@ const AT_ONCE: usize = 2;
 const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
+const EARLY: usize = 200;
 const ICON_BYTES: u64 = 1024 * 1024;
 const PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub const INDEX_BYTES: u64 = 8 * 1024 * 1024;
+const MOST_IN_MEMORY: u64 = 64 * 1024 * 1024;
+const THREADS_SHARE: u64 = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Copy {
@@ -155,11 +160,23 @@ impl Copy {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Limits {
     pub early: usize,
     pub bytes: usize,
     pub pictures: u64,
+}
+
+impl Limits {
+    pub fn within(all_bytes: u64) -> Self {
+        let fixed = ICON_BYTES + PACKAGE_BYTES + INDEX_BYTES + usage::KEPT_BYTES + load::KEPT_BYTES;
+        let threads = (all_bytes / THREADS_SHARE).min(MOST_IN_MEMORY);
+        Self {
+            early: EARLY,
+            bytes: threads as usize,
+            pictures: all_bytes.saturating_sub(fixed + threads),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -303,6 +320,19 @@ impl Copies {
             from_disk: Some(from_disk),
             ..Kept::default()
         })))
+    }
+
+    pub fn set_limits(&self, limits: Limits) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.limits == limits {
+            return;
+        }
+        kept.limits = limits;
+        if let Some(disk) = &kept.disk {
+            disk.threads.set_most(limits.bytes as u64);
+            disk.pictures.set_most(limits.pictures);
+        }
+        kept.make_room();
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
@@ -494,6 +524,10 @@ impl Kept {
     fn hold(&mut self, thread: ThreadId, packed: Packed) {
         self.uses += 1;
         self.copies.insert(thread, (packed, self.uses));
+        self.make_room();
+    }
+
+    fn make_room(&mut self) {
         while self.bytes() > self.limits.bytes {
             let oldest = self.copies.iter().min_by_key(|(_, (_, used))| *used);
             let Some(oldest) = oldest.map(|(thread, _)| *thread) else {
@@ -617,6 +651,39 @@ mod tests {
 
     fn seqs(copy: &Copy) -> Vec<u64> {
         copy.events.iter().map(|event| event.seq).collect()
+    }
+
+    #[test]
+    fn all_thats_kept_fits_in_what_you_choose() {
+        let mb = 1_000_000;
+        let all = [100, 200, 500, 2000].map(|all| Limits::within(all * mb));
+        let threads = all.map(|limits| limits.bytes as u64 / mb);
+        assert_eq!(threads, [8, 16, 41, 67], "these are also in memory");
+        let pictures = all.map(|limits| limits.pictures / mb);
+        assert_eq!(pictures, [60, 151, 426, 1901]);
+    }
+
+    #[test]
+    fn a_smaller_limit_applies_at_once_and_a_bigger_one_loses_nothing() {
+        let folder = Folder::new();
+        let cache = folder.cache();
+        let copies = Copies::on_disk(LIMITS, &cache);
+        let (one, two) = (BlobId::made_at(1), BlobId::made_at(2));
+        let disk = copies.disk().unwrap();
+        let pictures = |limit| {
+            copies.set_limits(Limits {
+                pictures: limit,
+                ..LIMITS
+            });
+            cache.flush();
+            [one, two].map(|blob| disk.picture(thread(1), blob).is_some())
+        };
+        disk.keep_picture(thread(1), one, "image/png", &[0; 400]);
+        disk.keep_picture(thread(1), two, "image/png", &[0; 400]);
+        assert_eq!(pictures(5000), [true, true]);
+        let left = pictures(500);
+        assert_eq!(left.iter().filter(|is_there| **is_there).count(), 1);
+        assert_eq!(pictures(100), [false, false]);
     }
 
     #[test]

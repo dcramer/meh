@@ -408,8 +408,16 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
     Ok(git(&tree.path, ["rev-parse", "HEAD"])? != tree.base)
 }
 
-pub fn has_pushed_since(tree: &Worktree, branch: &str, commit: &str) -> bool {
-    let dir = &tree.path;
+pub fn has_nothing_saved(repo: &Path, tree: &Worktree) -> Result<bool> {
+    let has_uncommitted = git(
+        repo,
+        ["rev-parse", "--verify", "--quiet", &uncommitted(tree)],
+    );
+    let ended_at = git(repo, ["rev-parse", "--verify", &kept(tree)])?;
+    Ok(has_uncommitted.is_err() && ended_at == tree.base)
+}
+
+pub fn has_pushed_since(dir: &Path, branch: &str, commit: &str) -> bool {
     let branch = format!("refs/remotes/origin/{branch}");
     let pushed = git(dir, ["rev-parse", "--verify", "--quiet", &branch]);
     pushed.is_ok_and(|pushed| {
@@ -684,7 +692,7 @@ fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
     }
     let kept = kept(tree);
     if git(repo, ["rev-parse", "--verify", "--quiet", &kept]).is_err() {
-        let why = "its folder was cleaned up more than 30 days ago, so it can't go on";
+        let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
         return Err(GitError::Git(why.to_owned()));
     }
     let args: [&OsStr; 7] = [
@@ -699,20 +707,20 @@ fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, args).map(drop)
 }
 
-pub fn pack(tree: &Worktree) -> Result<Commits> {
+pub fn pack(repo: &Path, tree: &Worktree) -> Result<Commits> {
     let branch = tree.branch.clone();
     let own = format!("refs/heads/{branch}");
     let commit = git(
-        &tree.path,
+        repo,
         ["rev-parse", "--verify", &format!("{own}^{{commit}}")],
     )?;
     let theirs = "--remotes=origin";
-    let new = git(&tree.path, ["rev-list", "--count", &own, "--not", theirs])?;
+    let new = git(repo, ["rev-list", "--count", &own, "--not", theirs])?;
     let bundle = if new == "0" {
         vec![]
     } else {
         git_bytes(
-            &tree.path,
+            repo,
             ["bundle", "create", "--quiet", "-", &own, "--not", theirs],
         )?
     };
@@ -996,7 +1004,7 @@ mod tests {
             let to = format!("HEAD:refs/heads/{}", tree.branch);
             git(&tree.path, ["push", "--quiet", more, "origin", &to]).unwrap();
         };
-        let is_replaced = |commit: &str| has_pushed_since(&tree, &tree.branch, commit);
+        let is_replaced = |commit: &str| has_pushed_since(&repo.repo(), &tree.branch, commit);
         commit(&tree.path, "one");
         let first = head();
         assert!(!is_replaced(&first));
@@ -1180,12 +1188,12 @@ gpgsign = false
         clone(here.dir.join("remote.git").to_str().unwrap(), &there, None).unwrap();
         give_identity(&there);
         let parent = here.thread("Parent");
-        let nothing = pack(&parent).unwrap();
+        let nothing = pack(&here.repo(), &parent).unwrap();
         assert!(nothing.bundle.0.is_empty());
         receive(&there, &nothing, None, None).unwrap();
 
         commit(&parent.path, "from-parent");
-        let sent = pack(&parent).unwrap();
+        let sent = pack(&here.repo(), &parent).unwrap();
         receive(&there, &sent, None, None).unwrap();
         let trees = here.dir.join("trees-there");
         let child = create(&there, &trees, "Child", &sent.commit).unwrap();
@@ -1193,7 +1201,13 @@ gpgsign = false
 
         commit(&child.path, "from-child");
         let name = format!("{DEVICES}/gpu-01/child");
-        receive(&here.repo(), &pack(&child).unwrap(), Some(&name), None).unwrap();
+        receive(
+            &here.repo(),
+            &pack(&there, &child).unwrap(),
+            Some(&name),
+            None,
+        )
+        .unwrap();
         git(&parent.path, ["merge", "--quiet", &name]).unwrap();
         assert!(parent.path.join("from-child").exists());
         assert_eq!(
@@ -1355,7 +1369,7 @@ gpgsign = false
         go();
         forget(&repo.repo(), &tree).unwrap();
         let error = restore(&repo.repo(), &tree).unwrap_err().to_string();
-        assert!(error.contains("more than 30 days ago"), "{error}");
+        assert!(error.contains("its branch is gone"), "{error}");
     }
 
     #[test]

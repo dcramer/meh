@@ -1,3 +1,4 @@
+pub mod advanced;
 #[cfg(test)]
 mod tests;
 

@@ -16,7 +16,7 @@ use crate::{
         EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles,
     },
 };
-use meh_link::shared::{Device, Diagnostics, Project, State};
+use meh_link::shared::{Device, Diagnostics, Project, State, advanced::Advanced};
 use meh_proto::{
     extension::Kept,
     hlc::Stamp,
@@ -54,6 +54,7 @@ const EXTENSION: &str = "extension";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const EXPORT: &str = "export";
+const ADVANCED: &str = "advanced";
 const THE_ONLY_ONE: &str = "";
 const WORKED_OUT: [&str; 5] = ["connectors", "servers", "allowed", "rules", "archiving"];
 
@@ -263,6 +264,10 @@ impl Settings {
                 state.no_updates = parse::<Updates>(json).ok()?.off;
                 Some(())
             }
+            ADVANCED => {
+                state.advanced = parse(json).ok()?;
+                Some(())
+            }
             _ => None,
         }
     }
@@ -442,6 +447,8 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));
+    let is_set = state.advanced != Advanced::default();
+    let advanced = is_set.then(|| only(ADVANCED, json(&state.advanced)));
     of(DEVICE, &state.devices, json)
         .chain(of(PROJECT, &state.projects, project))
         .chain(of(PROFILE, &state.profiles, json))
@@ -451,6 +458,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(updates)
         .chain(diagnostics)
         .chain(export)
+        .chain(advanced)
         .collect()
 }
 

@@ -3,12 +3,19 @@ use crate::{
     log_error,
     store::{APART, Result, Store, StoreError, read_summary, search},
 };
-use meh_proto::id::{BlobId, ThreadId};
-use meh_thread::{Due, may_let_go};
+use meh_proto::{
+    id::{BlobId, ThreadId},
+    thread::Summary,
+};
+use meh_thread::{Due, makes_room, may_let_go, may_make_room};
 use rusqlite::{CachedStatement, OptionalExtension, TransactionBehavior, params};
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 const WITH_ITS_MESSAGE: i64 = -1;
+const MAKES_ROOM: &str = "makes_room";
 
 const MOST_STEPS: usize = 200;
 const MOST_FILES: usize = 10;
@@ -42,6 +49,23 @@ impl Output {
         )?;
         let its = params![thread.to_string(), WITH_ITS_MESSAGE];
         Ok(query.query_row(its, |row| row.get(0))?)
+    }
+
+    fn sizes(&self) -> Outcome<BTreeMap<ThreadId, u64>> {
+        let mut query = self.db()?.prepare_cached(
+            "SELECT thread, sum(bytes) FROM (
+                 SELECT thread, length(packed) AS bytes FROM printed
+                 UNION ALL SELECT thread, length(bytes) FROM files WHERE seq > ?1
+             ) GROUP BY thread",
+        )?;
+        let sizes = query.query_map([WITH_ITS_MESSAGE], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let sizes = sizes.collect::<rusqlite::Result<Vec<_>>>()?;
+        let sizes = sizes.into_iter();
+        let read =
+            |(thread, bytes): (String, i64)| Some((thread.parse().ok()?, bytes.cast_unsigned()));
+        Ok(sizes.filter_map(read).collect())
     }
 
     pub fn some_of(&self, thread: ThreadId, but: Option<&BTreeSet<BlobId>>) -> Outcome<Part> {
@@ -129,9 +153,15 @@ impl Store {
         let looked = self.letting_go.looked;
         let looks = looked.is_none_or(|last| at.saturating_duration_since(last) >= Due::STAYS_FOR);
         if self.letting_go.threads.is_empty() && looks {
-            let all = self.all()?;
-            let all = all.iter().map(|(thread, (_, summary))| (*thread, summary));
-            let mut due = self.letting_go.due.look(all, now_ms, at);
+            let threads = self.all()?;
+            let makes_room = self.plan_room(now_ms)?;
+            let all = threads
+                .iter()
+                .map(|(thread, (_, summary))| (*thread, summary));
+            let stays_ms = self.advanced()?.archived_stays_ms();
+            let mut due = self.letting_go.due.look(all, stays_ms, now_ms, at);
+            due.retain(|thread| !makes_room.contains(thread));
+            due.splice(0..0, makes_room.into_iter().rev());
             due.retain(|thread| {
                 let any = self.output.has_any(*thread);
                 log_error("couldn't look for what a thread printed", any) == Some(true)
@@ -142,13 +172,48 @@ impl Store {
         Ok(self.letting_go.threads.last().copied())
     }
 
+    fn plan_room(&mut self, now_ms: u64) -> Result<Vec<ThreadId>> {
+        let most = self.advanced()?.archived_bytes;
+        let mut begun: Vec<ThreadId> = self.setting(MAKES_ROOM)?;
+        if most.is_none() && begun.is_empty() {
+            return Ok(begun);
+        }
+        let sizes = log_error("couldn't measure what threads printed", self.output.sizes());
+        let Some(sizes) = sizes else {
+            return Ok(vec![]);
+        };
+        let threads = self.all()?;
+        let size = |thread: &ThreadId| sizes.get(thread).copied().unwrap_or(0);
+        begun.retain(|thread| {
+            let its = threads.get(thread);
+            size(thread) > 0 && its.is_some_and(|(_, summary)| may_make_room(summary, now_ms))
+        });
+        let others = threads.iter().filter(|(thread, _)| !begun.contains(thread));
+        let others = others.map(|(thread, (_, summary))| (*thread, summary, size(thread)));
+        let more = most.map(|most| makes_room(others, most, now_ms));
+        begun.extend(more.into_iter().flatten());
+        self.set_setting(MAKES_ROOM, &begun)?;
+        Ok(begun)
+    }
+
+    pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {
+        self.setting(MAKES_ROOM)
+    }
+
+    pub fn may_go(&self, thread: ThreadId, summary: &Summary, now_ms: u64) -> Result<bool> {
+        let stays_ms = self.advanced()?.archived_stays_ms();
+        let is_over = may_let_go(summary, stays_ms, now_ms);
+        Ok(is_over
+            || (may_make_room(summary, now_ms) && self.threads_that_make_room()?.contains(&thread)))
+    }
+
     pub fn has_let_go(&mut self, thread: ThreadId) {
         self.letting_go.threads.retain(|its| *its != thread);
     }
 
     pub fn let_go_of_some(&mut self, thread: ThreadId, now_ms: u64) -> Result<bool> {
         let summary = read_summary(&self.db, thread)?.ok_or(StoreError::NoThread)?;
-        if !self.is_settled || !may_let_go(&summary, now_ms) {
+        if !self.is_settled || !self.may_go(thread, &summary, now_ms)? {
             return Ok(false);
         }
         let not_heard = self.files_not_heard(thread)?;

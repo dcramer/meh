@@ -10,7 +10,7 @@ use meh_client::{
     cache::{Cache, Shelf, pack, unpack},
     changes::Change,
     compose,
-    copies::{Copies, Limits},
+    copies::{Copies, INDEX_BYTES, Limits},
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
@@ -43,6 +43,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     release::VERSION,
+    shared::advanced::Advanced,
 };
 use meh_proto::id::{DeviceId, MessageId, QuestionId, ThreadId};
 use std::{
@@ -74,12 +75,6 @@ pub enum HubEvent {
 
 const APPROVE: &str = "approve";
 pub const NOT_MINE: &str = "not mine";
-const COPIES: Limits = Limits {
-    early: 200,
-    bytes: 16 << 20,
-    pictures: 128 << 20,
-};
-const INDEX_BYTES: u64 = 8 << 20;
 const INDEX_KEPT_EVERY: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +187,7 @@ impl Hub {
             network,
             board,
             hearing: None,
-            copies: Copies::on_disk(COPIES, &cache),
+            copies: Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache),
             usage: Statistics::on_disk(&cache),
             loads: Reports::on_disk(&cache),
             icons: Icons::default(),
@@ -278,7 +273,7 @@ impl Hub {
             network,
             board,
             hearing: None,
-            copies: Copies::on_disk(COPIES, &cache),
+            copies: Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache),
             usage: Statistics::on_disk(&cache),
             loads: Reports::on_disk(&cache),
             icons: Icons::default(),
@@ -363,7 +358,7 @@ impl Hub {
         prefs.window = window;
         prefs.welcomed = true;
         self.prefs = prefs;
-        self.copies = Copies::on_disk(COPIES, &cache);
+        self.copies = Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache);
         self.usage = Statistics::on_disk(&cache);
         self.loads = Reports::on_disk(&cache);
         self.kept_index = cache.shelf("index", INDEX_BYTES);
@@ -625,6 +620,7 @@ impl Hub {
                     self.bring_packages(cx);
                 }
                 if settings {
+                    self.limit_copies();
                     self.follow_settings(cx);
                     self.follow_asks(cx);
                 }
@@ -671,6 +667,11 @@ impl Hub {
             }
         }
         cx.notify();
+    }
+
+    fn limit_copies(&self) {
+        let most = self.board.index.state.advanced.app_cache_bytes;
+        self.copies.set_limits(Limits::within(most));
     }
 
     fn keep_copies(&self, is_back: bool) {
@@ -731,6 +732,7 @@ impl Hub {
         let kept = self.kept_index.get("index");
         if let Some(kept) = kept.and_then(|kept| unpack(&kept)) {
             self.board.index.beneath(|index| *index = kept);
+            self.limit_copies();
         }
     }
 

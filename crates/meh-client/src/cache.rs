@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, SystemTime},
@@ -90,12 +91,12 @@ pub struct Shelf(ShelfStore);
 enum ShelfStore {
     Disk {
         folder: PathBuf,
-        most: u64,
+        most: Arc<AtomicU64>,
         jobs: Sender<Job>,
     },
     Memory {
         name: &'static str,
-        most: u64,
+        most: Arc<AtomicU64>,
         memory: Arc<Mutex<Memory>>,
     },
 }
@@ -104,6 +105,10 @@ enum Job {
     Put {
         path: PathBuf,
         bytes: Vec<u8>,
+        shelf: PathBuf,
+        most: u64,
+    },
+    MakeRoom {
         shelf: PathBuf,
         most: u64,
     },
@@ -138,6 +143,7 @@ impl Cache {
 
     #[must_use]
     pub fn shelf(&self, name: &'static str, most: u64) -> Shelf {
+        let most = Arc::new(AtomicU64::new(most));
         match &self.0 {
             CacheStore::Disk { folder, jobs } => Shelf(ShelfStore::Disk {
                 folder: folder.join(name),
@@ -177,6 +183,19 @@ impl Cache {
 }
 
 impl Shelf {
+    pub fn set_most(&self, bytes: u64) {
+        let (ShelfStore::Disk { most, .. } | ShelfStore::Memory { most, .. }) = &self.0;
+        if most.swap(bytes, Ordering::Relaxed) <= bytes {
+            return;
+        }
+        if let ShelfStore::Disk { folder, jobs, .. } = &self.0 {
+            let _ = jobs.send(Job::MakeRoom {
+                shelf: folder.clone(),
+                most: bytes,
+            });
+        }
+    }
+
     pub fn get(&self, key: impl Into<Key>) -> Option<Vec<u8>> {
         let key = key.into();
         match &self.0 {
@@ -237,23 +256,24 @@ impl Shelf {
                     path: folder.join(key.0),
                     bytes,
                     shelf: folder.clone(),
-                    most: *most,
+                    most: most.load(Ordering::Relaxed),
                 });
             }
             ShelfStore::Memory { name, most, memory } => {
+                let most = most.load(Ordering::Relaxed);
                 let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
                 let tick = memory.tick();
                 let shelf = memory.shelves.entry(name).or_default();
                 shelf.insert(key, (tick, bytes));
                 let mut total: u64 = shelf.values().map(|(_, b)| b.len() as u64).sum();
-                if total > *most {
+                if total > most {
                     let mut oldest: Vec<_> = shelf
                         .iter()
                         .map(|(k, (used, b))| (*used, k.clone(), b.len() as u64))
                         .collect();
                     oldest.sort_by_key(|(used, _, _)| *used);
                     for (_, key, size) in oldest {
-                        if total <= *most {
+                        if total <= most {
                             break;
                         }
                         shelf.remove(&key);
@@ -370,7 +390,11 @@ impl Writer {
                 most,
             } => {
                 write(&path, &bytes)?;
-                self.make_room(shelf, most, bytes.len() as u64)
+                self.fills_up(shelf, most, bytes.len() as u64)
+            }
+            Job::MakeRoom { shelf, most } => {
+                self.unswept.remove(&shelf);
+                make_room(&shelf, most)
             }
             Job::Used(path) => unless_gone(touch(&path)),
             Job::Remove(path) => remove(&path),
@@ -388,25 +412,29 @@ impl Writer {
         }
     }
 
-    fn make_room(&mut self, shelf: PathBuf, most: u64, new: u64) -> io::Result<()> {
+    fn fills_up(&mut self, shelf: PathBuf, most: u64, new: u64) -> io::Result<()> {
         let unswept = self.unswept.entry(shelf.clone()).or_insert(most);
         *unswept += new;
         if *unswept < most / SWEEPS_PER_LIMIT {
             return Ok(());
         }
         *unswept = 0;
-        let mut kept = files(&shelf);
-        kept.sort_by_key(|file| file.used);
-        let mut bytes: u64 = kept.iter().map(|file| file.bytes).sum();
-        for file in kept {
-            if bytes <= most {
-                break;
-            }
-            remove(&file.path)?;
-            bytes -= file.bytes;
-        }
-        Ok(())
+        make_room(&shelf, most)
     }
+}
+
+fn make_room(shelf: &Path, most: u64) -> io::Result<()> {
+    let mut kept = files(shelf);
+    kept.sort_by_key(|file| file.used);
+    let mut bytes: u64 = kept.iter().map(|file| file.bytes).sum();
+    for file in kept {
+        if bytes <= most {
+            break;
+        }
+        remove(&file.path)?;
+        bytes -= file.bytes;
+    }
+    Ok(())
 }
 
 fn unless_gone(done: io::Result<()>) -> io::Result<()> {

@@ -192,6 +192,7 @@ fn of_page(index: &Index, page: Page) -> Preview {
     let list: Vec<_> = match page {
         Page::General => return says("The theme, notifications and diagnostics."),
         Page::Extensions => return says("Panels beside a thread, yours and meh's."),
+        Page::Advanced => return says("How much is kept on disk, and how far agents go."),
         Page::Devices => {
             let devices = index.workers.keys();
             let devices = devices.filter_map(|id| Some((*id, state.devices.get(id)?)));

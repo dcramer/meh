@@ -27,7 +27,7 @@ use meh_link::{
     },
     load::usual_turns,
     search::Hit,
-    shared::Setup,
+    shared::{Setup, advanced::Advanced},
 };
 use meh_proto::{
     content::Block,
@@ -112,9 +112,9 @@ impl From<StoreError> for WorkerError {
     }
 }
 
-async fn outdated(tree: Worktree, pr: &PrDetail) -> Result<Option<String>> {
+async fn outdated(repo: PathBuf, pr: &PrDetail) -> Result<Option<String>> {
     let (branch, head) = (pr.branch.clone(), pr.head.clone());
-    let find = move || worktree::has_pushed_since(&tree, &branch, &head).then_some(head);
+    let find = move || worktree::has_pushed_since(&repo, &branch, &head).then_some(head);
     Ok(meh_telemetry::blocking(find).await?)
 }
 
@@ -220,6 +220,12 @@ pub enum OnUnsaved {
     Save,
 }
 
+struct Cleaned {
+    merged_at: Option<String>,
+    on_unsaved: OnUnsaved,
+    also_if_open: bool,
+}
+
 enum Command {
     Send {
         id: Option<MessageId>,
@@ -292,8 +298,7 @@ enum Command {
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
-        merged_at: Option<String>,
-        on_unsaved: OnUnsaved,
+        how: Cleaned,
         done: oneshot::Sender<Result<Cleanup>>,
     },
     DropFolder,
@@ -314,6 +319,7 @@ struct Shared {
     store: Aside<Store>,
     slots: Slots,
     rests_after: Duration,
+    advanced: Mutex<Advanced>,
     name: Mutex<String>,
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
@@ -340,6 +346,10 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner);
         let repo = self.store.with(|store| store.local(thread))?.repo;
         Ok(work(&repo))
+    }
+
+    fn advanced(&self) -> Advanced {
+        *self.advanced.lock().unwrap()
     }
 
     fn tool_done_counted(&self, thread: ThreadId) {
@@ -461,11 +471,13 @@ impl Worker {
     ) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
+        let advanced = store.advanced()?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             store: Aside::new(store),
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
+            advanced: Mutex::new(advanced),
             name: Mutex::new("this device".to_owned()),
             catalog,
             runtime: runtime.clone(),
@@ -549,6 +561,20 @@ impl Worker {
             self.set_setting(MOST_TURNS, &most)?;
         }
         self.shared.slots.set_most(turns_here(most));
+        Ok(())
+    }
+
+    pub fn advanced(&self) -> Advanced {
+        self.shared.advanced()
+    }
+
+    pub fn set_advanced(&self, advanced: Advanced) -> Result<()> {
+        if self.advanced() != advanced {
+            self.shared
+                .store
+                .with(|store| store.set_advanced(&advanced))?;
+            *self.shared.advanced.lock().unwrap() = advanced;
+        }
         Ok(())
     }
 
@@ -1049,7 +1075,7 @@ impl Worker {
     }
 
     pub(crate) async fn outdated(&self, thread: ThreadId, pr: &PrDetail) -> Result<Option<String>> {
-        outdated(self.local(thread)?.worktree, pr).await
+        outdated(self.local(thread)?.repo, pr).await
     }
 
     pub async fn know(&self, thread: ThreadId, fact: Fact) -> Result<()> {
@@ -1282,13 +1308,31 @@ impl Worker {
         merged_at: Option<String>,
         on_unsaved: OnUnsaved,
     ) -> Result<Cleanup> {
-        let (done, result) = oneshot::channel();
-        let clean = Command::Clean {
-            cleanup,
+        let how = Cleaned {
             merged_at,
             on_unsaved,
-            done,
+            also_if_open: false,
         };
+        self.cleans(thread, cleanup, how).await
+    }
+
+    pub async fn make_room(&self, thread: ThreadId, cleanup: Option<String>) -> Result<Cleanup> {
+        let how = Cleaned {
+            merged_at: None,
+            on_unsaved: OnUnsaved::Save,
+            also_if_open: true,
+        };
+        self.cleans(thread, cleanup, how).await
+    }
+
+    async fn cleans(
+        &self,
+        thread: ThreadId,
+        cleanup: Option<String>,
+        how: Cleaned,
+    ) -> Result<Cleanup> {
+        let (done, result) = oneshot::channel();
+        let clean = Command::Clean { cleanup, how, done };
         self.ask(thread, clean).await?;
         result.await.map_err(|_| WorkerError::Gone)?
     }
@@ -1317,6 +1361,11 @@ impl Worker {
             uncommitted: unsaved.uncommitted,
             unpushed: if merged { 0 } else { unsaved.unpushed },
         }))
+    }
+
+    pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.threads_that_make_room())?)
     }
 
     pub async fn forget_folder(&self, thread: ThreadId, now_ms: u64) -> Result<()> {

@@ -564,18 +564,17 @@ impl Shell {
         let name = row.name.clone();
         let input = input.aria_label(name.clone());
         let input = if is_code { input.code() } else { input };
-        let note = key
-            .and_then(|key| self.fields.standing(key, window, cx))
-            .map(|standing| {
-                if standing == Standing::Saved {
-                    done("Saved", cx)
-                } else {
-                    ui::quiet("Press Enter to save", cx).into_any_element()
-                }
-            });
+        let note = key.and_then(|key| self.field_note(key, window, cx));
         let field = names::field(name, input).w(FIELD).max_w_full();
-        row.show_some(note.map(|note| div().flex_none().text_size(ui::CONTROL).child(note)))
-            .control(field)
+        row.show_some(note).control(field)
+    }
+
+    pub fn field_note(&self, key: &str, window: &Window, cx: &App) -> Option<Div> {
+        let note = match self.fields.standing(key, window, cx)? {
+            Standing::Saved => done("Saved", cx),
+            Standing::Unsaved => ui::quiet("Press Enter to save", cx).into_any_element(),
+        };
+        Some(div().flex_none().text_size(ui::CONTROL).child(note))
     }
 }
 

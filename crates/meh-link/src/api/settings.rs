@@ -5,6 +5,7 @@ use crate::{
     seen::on_one_line,
     shared::{
         Diagnostics, For, Setup, State,
+        advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
     },
 };
@@ -113,6 +114,9 @@ pub enum Change {
     },
     AutomaticUpdates {
         on: bool,
+    },
+    Advanced {
+        limit: Limit,
     },
 }
 
@@ -238,6 +242,9 @@ impl Setting for Change {
             }
             Self::Diagnostics { diagnostics } => state.diagnostics = diagnostics.clone(),
             Self::AutomaticUpdates { on } => state.no_updates = !on,
+            Self::Advanced { limit } => {
+                state.advanced.set(*limit).map_err(CantSet::Refused)?;
+            }
         }
         Ok(())
     }
@@ -323,6 +330,7 @@ impl Setting for Change {
                 let did = if *on { "on" } else { "off" };
                 format!("turned automatic updates {did}")
             }
+            Self::Advanced { limit } => limit.describe(),
         }
     }
 }

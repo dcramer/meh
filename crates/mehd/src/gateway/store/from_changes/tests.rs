@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::migrate::migrate;
-use meh_link::shared::State;
+use meh_link::shared::{State, advanced::Advanced};
 use meh_proto::id::{DeviceId, ProjectId};
 use rusqlite::Connection;
 use serde_json::json;
@@ -80,6 +80,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         diagnostics,
         export,
         no_updates,
+        advanced,
         extensions_off,
         extensions,
         extensions_gone,
@@ -90,6 +91,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!((connectors.len(), skills.len()), (4, 2));
     assert_eq!(*export, None);
     assert!(diagnostics.is_on() && *no_updates && install.is_some());
+    assert_eq!(*advanced, Advanced::USUAL);
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();

@@ -71,7 +71,7 @@ impl Actor {
             waiting: self.known_as(waiting.as_deref().unwrap_or_default()),
             waits_for_you: local.hold.why(),
             next_turn_is_free: local.hold.next_turn_is_free,
-            wakes: local.wakes,
+            is_out_of_turns: local.wakes >= self.shared.advanced().turns_alone,
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
             account: self.account(),

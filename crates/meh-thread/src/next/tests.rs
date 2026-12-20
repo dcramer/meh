@@ -1,6 +1,6 @@
 use super::{
     Account::{self, SignedOut as NobodySignedIn, Unknown},
-    Coming, Item, MOST_WAKES,
+    Coming, Item,
     Next::{self, AskItsSession, AskToSignIn, EndTurn, LineUp, Rest, Wait},
     State::{self, Archived, InLine, Paused, Prepared, Preparing, Resting, SignedOut, Stopping},
     Thread,
@@ -33,7 +33,7 @@ fn with<const N: usize>(items: [Item; N]) -> Thread {
         waiting: items.into(),
         waits_for_you: None,
         next_turn_is_free: false,
-        wakes: 0,
+        is_out_of_turns: false,
         has_session: true,
         has_place: true,
         account: Account::Ready,
@@ -151,7 +151,7 @@ fn a_turn_needs_a_place_and_an_account() {
         ("its turn ended and something waits", with([a_threads()]), start_counted(["a thread's"])),
         ("its turn ended and nothing starts", with([note()]), Rest),
         ("its turn ended and it's stopped", Thread { waits_for_you: Some(YouStoppedIt), ..with([ended_wait()]) }, Rest),
-        ("its turn ended and it's out of turns", Thread { wakes: MOST_WAKES, ..with([ended_wait()]) }, hold(["ended wait"])),
+        ("its turn ended and it's out of turns", Thread { is_out_of_turns: true, ..with([ended_wait()]) }, hold(["ended wait"])),
         ("its turn ended at a limit", Thread { state: Paused, ..with([yours()]) }, Rest),
         ("its turn ended signed out", Thread { state: SignedOut, ..with([yours()]) }, Rest),
         ("its turn ended archived", Thread { state: Archived, ..with([yours()]) }, Rest),
@@ -161,18 +161,17 @@ fn a_turn_needs_a_place_and_an_account() {
 #[test]
 #[rustfmt::skip]
 fn turns_without_a_person_end() {
-    let last = MOST_WAKES - 1;
     check([
-        ("one is left", Thread { wakes: last, ..with([ended_wait()]) }, start_counted(["ended wait"])),
-        ("none for news", Thread { wakes: MOST_WAKES, ..with([ended_wait(), note()]) }, hold(["ended wait", "note"])),
-        ("none for a thread", Thread { wakes: MOST_WAKES, has_place: false, ..with([a_threads()]) }, hold(["a thread's"])),
-        ("in line", Thread { wakes: MOST_WAKES, state: InLine, ..with([a_threads()]) }, hold(["a thread's"])),
-        ("nothing starts", Thread { wakes: MOST_WAKES, ..with([note()]) }, Rest),
-        ("your message goes", Thread { wakes: MOST_WAKES, ..with([ended_wait(), yours()]) }, start(["ended wait", "yours"])),
-        ("your answer goes", Thread { wakes: MOST_WAKES, ..with([answer()]) }, start(["answer"])),
-        ("the last turn goes on", Thread { wakes: MOST_WAKES, next_turn_is_free: true, ..with([go_on()]) }, start(["go on"])),
-        ("a turn has begun", Thread { wakes: MOST_WAKES, state: Prepared, ..with([ended_wait()]) }, start_counted(["ended wait"])),
-        ("news mid-turn", Thread { wakes: MOST_WAKES, state: LISTENING, ..with([ended_wait()]) }, steer(["ended wait"])),
+        ("one is left", with([ended_wait()]), start_counted(["ended wait"])),
+        ("none for news", Thread { is_out_of_turns: true, ..with([ended_wait(), note()]) }, hold(["ended wait", "note"])),
+        ("none for a thread", Thread { is_out_of_turns: true, has_place: false, ..with([a_threads()]) }, hold(["a thread's"])),
+        ("in line", Thread { is_out_of_turns: true, state: InLine, ..with([a_threads()]) }, hold(["a thread's"])),
+        ("nothing starts", Thread { is_out_of_turns: true, ..with([note()]) }, Rest),
+        ("your message goes", Thread { is_out_of_turns: true, ..with([ended_wait(), yours()]) }, start(["ended wait", "yours"])),
+        ("your answer goes", Thread { is_out_of_turns: true, ..with([answer()]) }, start(["answer"])),
+        ("the last turn goes on", Thread { is_out_of_turns: true, next_turn_is_free: true, ..with([go_on()]) }, start(["go on"])),
+        ("a turn has begun", Thread { is_out_of_turns: true, state: Prepared, ..with([ended_wait()]) }, start_counted(["ended wait"])),
+        ("news mid-turn", Thread { is_out_of_turns: true, state: LISTENING, ..with([ended_wait()]) }, steer(["ended wait"])),
     ]);
 }
 
@@ -205,7 +204,7 @@ fn a_thread_gets_ready_before_it_starts() {
         ("its agent starts", Thread { state: STARTING, ..with([yours()]) }, Wait),
         ("its agent starts for a thread", Thread { state: STARTING, ..with([a_threads()]) }, Wait),
         ("its agent starts for what you took back", Thread { state: STARTING, ..with([note()]) }, Rest),
-        ("its agent starts and only a thread's is left", Thread { state: STARTING, wakes: MOST_WAKES, ..with([a_threads()]) }, hold(["a thread's"])),
+        ("its agent starts and only a thread's is left", Thread { state: STARTING, is_out_of_turns: true, ..with([a_threads()]) }, hold(["a thread's"])),
         ("its agent starts and it's held", Thread { state: STARTING, waits_for_you: Some(YouStoppedIt), ..with([yours()]) }, Rest),
         ("its agent starts after setup", Thread { state: STARTING_IN_A_TURN, ..with([yours()]) }, Wait),
         ("its agent starts after setup for what you took back", Thread { state: STARTING_IN_A_TURN, ..with([]) }, EndTurn),

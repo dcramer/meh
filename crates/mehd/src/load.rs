@@ -4,7 +4,7 @@ pub use day::Day;
 
 use crate::{desk::Desk, log_error, now_ms, pc::is_wsl};
 use meh_link::{
-    load::{Load, Room},
+    load::{Load, Room, Short},
     pretend,
 };
 use std::{
@@ -94,6 +94,14 @@ impl Meter {
             most_turns: 0,
         }
     }
+}
+
+pub fn is_disk_low(folder: &Path) -> bool {
+    let load = Load {
+        disk: disk(folder),
+        ..Load::default()
+    };
+    load.short_of().contains(&Short::Disk)
 }
 
 fn disk(folder: &Path) -> Room {

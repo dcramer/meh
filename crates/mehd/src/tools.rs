@@ -922,7 +922,6 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: F
     })
 }
 
-const MOST_AT_ONCE: usize = 6;
 const DEEPEST: usize = 2;
 
 fn going_below(all: &Threads, parent: ThreadId) -> usize {
@@ -955,8 +954,9 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
     let all = desk.project_threads(id).await?;
-    if !all.contains_key(&new_id) && going_below(&all, parent) >= MOST_AT_ONCE {
-        let why = format!("you already have {MOST_AT_ONCE} threads running, the most there can be");
+    let most = worker.advanced().subthreads as usize;
+    if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
+        let why = format!("you already have {most} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
     let depth = std::iter::successors(own.parent, |id| all.get(id)?.summary.parent).count();
@@ -1130,13 +1130,16 @@ fn described(
         .map(|(_, said)| said.as_str())
         .collect();
     let wanted = wanted.join("\n\n");
-    let tree = worker.local(thread).map_err(say)?.worktree;
+    let local = worker.local(thread).map_err(say)?;
+    let (tree, is_cleaned_up) = (local.worktree, local.removed);
     let changes = crate::worktree::changes(&tree).unwrap_or_default();
     let changes = changes
         .iter()
         .map(|f| format!("  {} +{} -{}", f.path, f.added, f.removed));
     let changes = changes.collect::<Vec<_>>().join("\n");
-    let changes = if changes.is_empty() {
+    let changes = if is_cleaned_up {
+        "  its worktree was cleaned up. What it committed is on its branch".to_owned()
+    } else if changes.is_empty() {
         "  none".to_owned()
     } else {
         changes

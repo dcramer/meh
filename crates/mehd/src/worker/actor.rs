@@ -631,12 +631,7 @@ impl Actor {
             }
             Command::Archive(why) => self.archive(why).await?,
             Command::Restore(done) => self.restore(done),
-            Command::Clean {
-                cleanup,
-                merged_at,
-                on_unsaved,
-                done,
-            } => self.clean(cleanup, merged_at, on_unsaved, done).await,
+            Command::Clean { cleanup, how, done } => self.clean(cleanup, how, done).await,
             Command::DropFolder => self.drop_folder(),
             Command::Forget { now_ms } => self.forget_folder(now_ms).await?,
             Command::LetGo(done) => {
@@ -1171,7 +1166,7 @@ impl Actor {
     }
 
     pub(super) fn can_attach_cleanup(&self) -> bool {
-        self.summary.archived.is_some() && !self.local.removed
+        !self.local.removed && (self.summary.archived.is_some() || self.is_over())
     }
 }
 

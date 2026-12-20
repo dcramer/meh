@@ -15,7 +15,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 pub const DAYS_SHOWN: u64 = 14;
 const DAYS_KEPT: u64 = 31;
 const MOST_NAMED: usize = 3;
-const KEPT_BYTES: u64 = 4 << 20;
+pub(crate) const KEPT_BYTES: u64 = 4 << 20;
 const KEPT: &str = "usage";
 
 #[derive(Default)]

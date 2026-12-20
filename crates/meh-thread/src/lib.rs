@@ -9,10 +9,9 @@ mod waits;
 pub use facts::{Decided, Fact, Known, decides};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use late::{TooLate, too_late};
-pub use letting_go::{Due, may_let_go};
+pub use letting_go::{Due, makes_room, may_let_go, may_make_room};
 pub use next::{
-    Account, Arrival, Coming, Item, MOST_WAKES, Next, State, Thread, Told, What, arrives, coming,
-    next,
+    Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming, next,
 };
 pub use pull_request::{ItsPullRequest, PrNews, gave_up};
 pub use waits::{

@@ -11,7 +11,10 @@ use crate::{
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device, Diagnostics, For, McpServer, Profile, Project, Setup},
+    shared::{
+        Device, Diagnostics, For, McpServer, Profile, Project, Setup,
+        advanced::{Limit, WorktreeLimit},
+    },
 };
 use meh_proto::{
     extension::Package,
@@ -240,6 +243,18 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         (
             Change::AutomaticUpdates { on: false },
             "turned automatic updates off",
+        ),
+        (
+            Change::Advanced {
+                limit: Limit::ArchivedDays(None),
+            },
+            "kept archived work forever",
+        ),
+        (
+            Change::Advanced {
+                limit: Limit::Worktrees(WorktreeLimit::Bytes(100_000_000_000)),
+            },
+            "limited each device's worktrees to 100 GB",
         ),
     ] {
         assert_eq!(all.does(&change), words);
