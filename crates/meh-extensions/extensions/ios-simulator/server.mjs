@@ -22,6 +22,7 @@ const MENU_WITHIN_MS = 1_000;
 const HOLDS_FOR_S = 0.8;
 const COPIES_WITHIN_MS = 200;
 const FINGER_RESTS_AFTER_MS = 120;
+const TURNS_WITHIN_MS = 300;
 const MEMORY_FOR_EACH = 8 * 1024 ** 3;
 const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
@@ -454,11 +455,15 @@ const turns = (isWide) => {
   [phone.width, phone.height] = [phone.height, phone.width];
 };
 const SIZE_OF_JPEG = Buffer.from([0xff, 0xc0]);
+const isWidePicture = (picture) => {
+  const size = picture.indexOf(SIZE_OF_JPEG);
+  return size < 0 ? undefined : picture.readUInt16BE(size + 7) > picture.readUInt16BE(size + 5);
+};
 const sends = () => {
   const { picture, sent } = phone;
   if (!phone.wantsNext || !picture || (sent && picture.equals(sent))) return;
-  const size = picture.indexOf(SIZE_OF_JPEG);
-  if (size > 0) turns(picture.readUInt16BE(size + 7) > picture.readUInt16BE(size + 5));
+  const isWide = isWidePicture(picture);
+  if (isWide !== undefined) turns(isWide);
   const { width, height } = phone;
   phone.sent = picture;
   phone.wantsNext = false;
@@ -470,18 +475,23 @@ const START_OF_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
 const pictures = (its) => {
   let waiting = Buffer.alloc(0);
   its.wantsNext = true;
+  its.picture = undefined;
   its.sent = undefined;
   return (more) => {
+    const all = [];
     waiting = Buffer.concat([waiting, more]);
     for (;;) {
       const start = waiting.indexOf(START_OF_JPEG);
       const end = start < 0 ? -1 : waiting.indexOf(END_OF_JPEG, start);
-      if (end < 0) break;
-      its.picture = waiting.subarray(start, end + 2);
+      if (end < 0) return all;
+      all.push(waiting.subarray(start, end + 2));
       waiting = waiting.subarray(end + 2);
     }
-    sends();
   };
+};
+const showsPicture = (its, picture) => {
+  its.picture = picture;
+  sends();
 };
 
 const START_CODE = Buffer.from([0, 0, 0, 1]);
@@ -510,31 +520,46 @@ const isWideIn = (sequence) => {
   at += 1;
   return number() > number();
 };
-const video = (its) => (more) => {
+const isWideFilm = (more) => {
   const isWhole = more.indexOf(START_CODE) === 0 && (more[4] & 31) === SEQUENCE;
-  if (isWhole) turns(isWideIn(more.subarray(4, more.indexOf(START_CODE, 4))));
+  return isWhole ? isWideIn(more.subarray(4, more.indexOf(START_CODE, 4))) : undefined;
+};
+const film = () => (more) => [more];
+const showsFilm = (its, more) => {
+  const isWide = isWideFilm(more);
+  const isWhole = isWide !== undefined;
+  if (isWhole) turns(isWide);
   const { id, width, height } = its;
   show({ screen: id, video: more.toString("base64"), whole: isWhole, width, height });
 };
 
 const SHOWS = {
-  pictures: { starts: message(1, whole(2, 30), whole(3, 2), double(4, 0.7), double(5, 0.5)), reads: pictures },
-  video: { starts: message(1, double(5, 0.5)), reads: video },
+  pictures: { starts: message(1, whole(3, 2), double(4, 0.7), double(5, 0.5)), reads: pictures, isWide: isWidePicture, shows: showsPicture },
+  video: { starts: message(1, double(5, 0.66)), reads: film, isWide: isWideFilm, shows: showsFilm },
 };
 const ends = (stream) => {
   stream?.send(message(2));
   stream?.end();
 };
 const watches = (its, kind) => {
-  const { starts, reads } = SHOWS[kind];
-  const takes = reads(its);
+  const { starts, reads, isWide, shows } = SHOWS[kind];
+  const framesIn = reads(its);
+  let uprightFirst = its.width > its.height ? [] : undefined;
   const before = its.streams[kind];
+  const isCurrent = () => phone === its && its.streams[kind] === stream;
+  const begins = (...all) => {
+    uprightFirst = undefined;
+    stream.hasBegun = true;
+    all.forEach((frame) => shows(its, frame));
+  };
+  const takes = (frame) => {
+    if (!uprightFirst || isWide(frame)) return begins(frame);
+    if (uprightFirst.push(frame) === 1) setTimeout(() => uprightFirst && isCurrent() && begins(...uprightFirst), TURNS_WITHIN_MS);
+  };
   const stream = asks(its.link, "video_stream", (told) => {
     const { 2: payload } = fieldsOf(told);
     const { 2: more } = payload ? fieldsOf(payload) : {};
-    if (!more || phone !== its || its.streams[kind] !== stream) return;
-    stream.hasBegun = true;
-    takes(more);
+    if (more && isCurrent()) framesIn(more).forEach(takes);
   });
   its.streams[kind] = stream;
   stream.send(starts);

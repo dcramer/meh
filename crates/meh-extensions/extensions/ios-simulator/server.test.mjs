@@ -104,6 +104,7 @@ const double = (field, value) => {
   return its;
 };
 const WIDE = Buffer.from("ffc0001108025c0520", "hex");
+const TALL = Buffer.from("ffc00011080520025c", "hex");
 const isWide = () => existsSync(join(FOLDER, "wide"));
 const jpeg = (text) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text), Buffer.from([0xff, 0xd9])]);
 const FILM = {
@@ -244,11 +245,11 @@ const pretendIdb = (...args) => {
         const starts = method === "video_stream" && decode(its)[1];
         if (starts && !decode(starts)[3]) {
           notes({ film: "on" });
-          for (const part of [isWide() ? FILM.wide : FILM.tall, FILM.more]) says(bytes(2, bytes(2, part)));
+          for (const part of [FILM.tall, ...(isWide() ? [FILM.wide] : []), FILM.more]) says(bytes(2, bytes(2, part)));
           stream.isFilm = true;
         } else if (starts) {
-          notes({ video: "on" });
-          const [one, two] = isWide() ? [jpeg(WIDE), jpeg(WIDE)] : [jpeg("one"), jpeg("two")];
+          notes({ video: "on", fps: decode(starts)[2] });
+          const [one, two] = isWide() ? [jpeg(TALL), jpeg(WIDE)] : [jpeg("one"), jpeg("two")];
           for (const part of [one, one, two.subarray(0, 4), two.subarray(4)]) says(bytes(2, bytes(2, part)));
         } else if (method === "video_stream") notes({ [stream.isFilm ? "film" : "video"]: "off" });
       }
@@ -578,6 +579,17 @@ const tests = () => {
     tell({ do: "unwatch" });
     await until(() => log().some(({ video }) => video === "off"));
     assert.equal(pictures().length, 2);
+    assert.deepEqual(log().filter(({ video }) => video === "on"), [{ video: "on" }]);
+  });
+
+  test("somebody who looks again never sees the picture from last time", async () => {
+    const pictures = () => said.filter(({ picture }) => picture).map(({ picture }) => Buffer.from(picture, "base64").subarray(3, -2).toString());
+    const already = pictures().length;
+    tell({ do: "watch" });
+    tell({ do: "next" });
+    await until(() => pictures().length > already);
+    assert.equal(pictures()[already], "one");
+    tell({ do: "unwatch" });
   });
 
   test("video is only sent while somebody watches, and starts over with a whole picture", async () => {
@@ -595,23 +607,34 @@ const tests = () => {
     await until(() => streams().filter((it) => it === "off").length === 1);
     writeFileSync(join(folder, "wide"), "");
     tell({ do: "whole" });
-    await until(() => film().length === 6);
-    assert.deepEqual([film()[4].width, film()[5].height], [874, 402]);
+    await until(() => film().length === 7);
+    assert.deepEqual(film().slice(4).map(({ width }) => width), [402, 874, 874]);
+    tell({ do: "whole" });
+    await until(() => film().length === 9);
+    assert.deepEqual(film().slice(7).map(({ whole, width }) => [whole, width]), [[true, 874], [false, 874]]);
     rmSync(join(folder, "wide"));
     tell({ do: "whole" });
-    await until(() => film().length === 8);
-    assert.equal(film()[7].width, 402);
+    await until(() => film().length === 11);
+    assert.deepEqual(film().slice(9).map(({ whole, width }) => [whole, width]), [[true, 402], [false, 402]]);
     tell({ do: "unwatch", video: true });
-    await until(() => streams().filter((it) => it === "off").length === 4);
+    await until(() => streams().filter((it) => it === "off").length === 5);
     tell({ do: "whole" });
     await new Promise((done) => setTimeout(done, 50));
-    assert.equal(film().length, 8);
+    assert.equal(film().length, 11);
   });
 
   test("places follow a screen that turns", async () => {
     writeFileSync(join(folder, "wide"), "");
+    const already = said.length;
+    const widths = () => said.slice(already).map(({ width }) => width);
     tell({ do: "watch" });
-    await until(() => said.findLast(({ picture }) => picture).width === 874);
+    await until(() => widths().length === 1);
+    tell({ do: "next" });
+    await until(() => widths().length === 2);
+    tell({ do: "unwatch" });
+    tell({ do: "watch" });
+    await until(() => widths().length === 3);
+    assert.deepEqual(widths(), [402, 874, 874]);
     tell({ do: "unwatch" });
     await works("tap", { x: 800, y: 100 });
     rmSync(join(folder, "wide"));
