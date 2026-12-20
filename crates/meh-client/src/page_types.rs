@@ -15,8 +15,8 @@ use crate::{
 use meh_proto::{
     content::{Block, Data},
     event::{
-        Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PrStatus, PullRequest,
-        Step, StepKind, StepStatus, TurnEnd, Usage,
+        Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState,
+        PrStatus, PullRequest, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
@@ -207,6 +207,22 @@ fn on_page() -> Vec<OnPage> {
     };
     let mut has_pr = summary("Fix the race");
     has_pr.pr = asked_for_changes();
+    has_pr.background = vec![BackgroundTask {
+        id: "text".into(),
+        subject: "text".into(),
+        since_ms: Some(1),
+    }];
+    has_pr.waits = vec![Wait {
+        id: id(1),
+        what: Awaited::Checks,
+        text: "text".into(),
+        until_ms: 1,
+    }];
+    has_pr.wake_ups = vec![WakeUp {
+        id: "text".into(),
+        text: "text".into(),
+        at_ms: Some(1),
+    }];
     vec![
         OnPage::new(&has_pr, None),
         OnPage::new(&summary("Compare phones"), Some(1)),

@@ -3,8 +3,7 @@ import { el, icon, iconButton } from "../dom.ts";
 import type { ViewContext } from "../item-view.ts";
 import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
-import type { Live } from "../proto.ts";
-import type { Task } from "../turns.ts";
+import type { BackgroundTask, Live } from "../proto.ts";
 import { initial, lastOutput, latestLine, running, silence, withoutColours } from "../words.ts";
 
 export type Heard = Extract<Live, { live: "background" }>;
@@ -15,7 +14,7 @@ const STOPS_WITHIN_MS = 10_000;
 export class TaskRow {
   readonly el: HTMLElement;
   #context: ViewContext;
-  #task: Task;
+  #task: BackgroundTask;
   #heard: Heard | null = null;
   #time = el("span", { class: "took" });
   #title: HTMLButtonElement;
@@ -23,7 +22,7 @@ export class TaskRow {
   #when = el("p");
   #output = el("div", { class: "output", hidden: true });
 
-  constructor(task: Task, context: ViewContext) {
+  constructor(task: BackgroundTask, context: ViewContext) {
     this.#task = task;
     this.#context = context;
     const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
@@ -45,7 +44,8 @@ export class TaskRow {
   }
 
   tick(now: number) {
-    this.#time.textContent = running(now - this.#task.since);
+    const { since_ms: since } = this.#task;
+    this.#time.textContent = since === undefined ? "" : running(now - since);
     const isOpen = !this.#output.hidden;
     const last = this.#heard?.last_output_ms ?? null;
     const silent = last === null ? "" : silence(last, now);

@@ -6,7 +6,7 @@ import type { Going } from "./items.ts";
 import { slide } from "./motion.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
-import type { Task } from "./turns.ts";
+import type { BackgroundTask } from "./proto.ts";
 import { beside, running } from "./words.ts";
 
 const IS_OPEN = "going";
@@ -29,7 +29,7 @@ export class GoingBox {
     this.#context = context;
   }
 
-  update(going: readonly Going[], tasks: readonly Task[]) {
+  update(going: readonly Going[], tasks: readonly BackgroundTask[]) {
     this.#going = going;
     drop(this.#subthreads, going.map(({ thread }) => thread));
     drop(this.#tasks, tasks.map(({ id }) => id));

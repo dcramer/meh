@@ -123,7 +123,26 @@ const text = (words: string): Block[] => [{ type: "text", text: words }];
 export const idle: Summary = {
   seq: 0, title: "", profile: PROFILE, pr: null,
   away_since_ms: null,
+  background: [], waits: [], wake_ups: [],
 };
+
+export function summaryAfter(before: Summary, event: Event): Summary {
+  const now = { ...before, seq: event.seq };
+  switch (event.kind) {
+    case "background": {
+      const since = (id: string) => before.background.find((task) => task.id === id)?.since_ms ?? event.at_ms;
+      return { ...now, background: event.tasks.map((task) => ({ since_ms: since(task.id), ...task })) };
+    }
+    case "waiting":
+      return { ...now, waits: [...before.waits, event] };
+    case "wait_over":
+      return { ...now, waits: before.waits.filter(({ id }) => id !== event.id) };
+    case "wake_ups":
+      return { ...now, wake_ups: event.wake_ups };
+    default:
+      return now;
+  }
+}
 
 type Line = [minutesAgo: number, kind: EventKind];
 
@@ -132,7 +151,7 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
   const all: Line[] = [[first, { kind: "created", title, profile: PROFILE, choice }], ...lines];
   const events = all.map(([ago, kind], i): Event => ({ seq: i + 1, at_ms: now - ago * MINUTE, ...kind }));
   const summary: Summary = {
-    ...idle, seq: events.length, title, ...more,
+    ...events.reduce(summaryAfter, idle), title, ...more,
   };
   const thread = `01JTHREAD${title.replace(/[^A-Za-z]/g, "").toUpperCase().padEnd(17, "0").slice(0, 17)}`;
   return { thread, summary, events, subthreads: subthreadsIn(events), ...(live && { live }) };

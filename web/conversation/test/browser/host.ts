@@ -4,7 +4,7 @@ import { looks } from "../../dev/looks.ts";
 import type { Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
 import { appOn } from "../../dev/apps.ts";
 import { inBrief } from "../../dev/brief.ts";
-import { type Scene, names, scenes } from "../../dev/scenes.ts";
+import { type Scene, names, scenes, summaryAfter } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
 import { type Tab, launch } from "./chrome.ts";
 import { WATCH } from "./rest.ts";
@@ -82,7 +82,10 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";
 
 export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
-  let seq = scene.events.length;
-  return (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) =>
-    tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: Date.now() + laterMs, ...kind })}, summary: ${JSON.stringify({ ...scene.summary, ...change, seq })} }); ${frame}`);
+  let summary = { ...scene.summary, seq: scene.events.length };
+  return (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) => {
+    const event: Event = { seq: summary.seq + 1, at_ms: Date.now() + laterMs, ...kind };
+    summary = summaryAfter(summary, event);
+    return tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...summary, ...change })} }); ${frame}`);
+  };
 }

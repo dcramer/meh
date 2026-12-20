@@ -1081,6 +1081,51 @@ mod tests {
     }
 
     #[test]
+    fn what_runs_in_the_background_has_run_since_it_was_first_heard_of() {
+        let mut log = Log::new();
+        let tasks = |ids: &[&str]| EventKind::Background {
+            tasks: ids
+                .iter()
+                .map(|id| BackgroundTask {
+                    id: (*id).into(),
+                    subject: (*id).into(),
+                    since_ms: None,
+                })
+                .collect(),
+        };
+        log.push(EventKind::TurnStarted);
+        log.push(tasks(&["tests"]));
+        let first = log.0.background[0].since_ms;
+        log.push(tasks(&["tests", "build"]));
+        let since: Vec<_> = log.0.background.iter().map(|it| it.since_ms).collect();
+        assert_eq!(since[0], first);
+        assert!(since[1] > first);
+    }
+
+    #[test]
+    fn archiving_ends_what_it_waits_for_and_plans() {
+        let mut log = Log::new();
+        log.push(EventKind::Waiting(Wait {
+            id: WaitId::made_at(1),
+            what: Awaited::Checks,
+            text: "checks".into(),
+            until_ms: 9,
+        }));
+        let wake_ups = vec![WakeUp {
+            id: "one".into(),
+            text: String::new(),
+            at_ms: None,
+        }];
+        log.push(EventKind::WakeUps {
+            wake_ups: wake_ups.clone(),
+        });
+        assert_eq!((log.0.waits.len(), &log.0.wake_ups), (1, &wake_ups));
+        let why = Archived::ByHand;
+        log.push(EventKind::Archived { why });
+        assert!(log.0.waits.is_empty() && log.0.wake_ups.is_empty());
+    }
+
+    #[test]
     fn what_goes_on_by_itself_and_what_waits_for_someone_or_is_done() {
         let (wait, question) = (WaitId::made_at(1), QuestionId::made_at(1));
         let message = || EventKind::UserMessage {

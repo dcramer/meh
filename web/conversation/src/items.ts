@@ -1,4 +1,4 @@
-import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
+import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
@@ -76,6 +76,11 @@ export function isPicture(block: Block): boolean {
 }
 
 export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
+
+export function awaited(waits: readonly Wait[], going: readonly Going[]): Wait[] {
+  const isGoing = (thread: Id) => going.some((one) => one.thread === thread);
+  return waits.filter((wait) => wait.for.what !== "threads" || !wait.for.threads.every(isGoing));
+}
 
 export const shownResults = ({ results }: ItemOf<"subthreads">) => results.filter(({ asks, isLatest, now }) => !(asks && isLatest && now?.state === "needs_you"));
 

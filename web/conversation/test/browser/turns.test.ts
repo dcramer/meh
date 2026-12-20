@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Scene } from "../../dev/scenes.ts";
+import { type Scene, summaryAfter } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
@@ -609,6 +609,14 @@ test("what still runs in the background is shown under the conversation until it
   assert.deepEqual(await behind(tab), []);
 });
 
+test("what still runs and what it waits for is there before the turns they began in are", async () => {
+  const newest = (scene: Scene) => void (scene.events = scene.events.slice(-1));
+  const background = await host.open("background", { edit: newest });
+  assert.deepEqual(await behind(background.tab), ["Run the whole test suite 8m"]);
+  const waiting = await host.open("waiting", { edit: newest });
+  assert.match(await waiting.tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482/);
+});
+
 test("several things in the background share a card, also while the agent works", async () => {
   const { tab, scene } = await host.open("backgroundBeside");
   const [first, second, ...more] = await behind(tab);
@@ -1050,7 +1058,7 @@ test("what a finished thread waits for keeps its distance from what came last", 
           const end = scene.events.pop()!;
           for (const event of [...events, ...more]) scene.events.push({ ...event, seq: scene.events.length + 1, at_ms: end.at_ms } as Event);
           scene.events.push({ ...end, seq: scene.events.length + 1 });
-          scene.summary.seq = scene.events.length;
+          scene.summary = scene.events.reduce(summaryAfter, { ...scene.summary, background: [], waits: [], wake_ups: [] });
         },
       });
       await tab.run(atRest);

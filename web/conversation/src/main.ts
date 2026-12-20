@@ -9,7 +9,7 @@ import { el, icon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
-import { isPage } from "./items.ts";
+import { awaited, isPage } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -243,15 +243,16 @@ function dropWhatLanded() {
 let drawnAside = "";
 function drawAside() {
   const { last, queue, asideRev } = turns;
-  const agent = agentName(names, summary!.profile);
+  const { profile, background, waits: waitsFor, wake_ups: wakeUps } = summary!;
+  const agent = agentName(names, profile);
   const running = last?.state === "running";
   const late = sending.filter(goesInTray).map(inTray);
-  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))}`;
+  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))} ${JSON.stringify([background, waitsFor, wakeUps])}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, running, last?.state === "paused");
-  waits.update(running ? [] : turns.awaited, running ? [] : turns.wakeUps);
-  going.update(turns.going, turns.background);
+  waits.update(running ? [] : awaited(waitsFor, turns.going), running ? [] : wakeUps);
+  going.update(turns.going, background);
 }
 
 function dismiss(): boolean {
@@ -275,7 +276,7 @@ let ticking: ReturnType<typeof setTimeout> | undefined;
 function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
-  const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null);
+  const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? summary?.background[0]?.since_ms ?? null);
   if (document.hidden || (since === null && !turns.going.length && !saidHeld)) return;
   ticking = setTimeout(() => {
     tick();

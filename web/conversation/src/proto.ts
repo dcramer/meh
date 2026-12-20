@@ -254,7 +254,16 @@ export type Suggestion = { id: Id, title: string, why: string, prompt: string };
 
 export type SuggestionAct = "start" | "here" | "dismiss";
 
-export type Summary = { seq: number, title: string, profile: Id, pr: PullRequest | null, away_since_ms: number | null };
+export type Summary = {
+  seq: number;
+  title: string;
+  profile: Id;
+  pr: PullRequest | null;
+  away_since_ms: number | null;
+  background: Array<BackgroundTask>;
+  waits: Array<Wait>;
+  wake_ups: Array<WakeUp>;
+};
 
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }

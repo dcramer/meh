@@ -2,7 +2,7 @@ import type { Posted } from "../src/bridge.ts";
 import type { Block, Event } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
-import { type Scene, names, scenes, usage } from "./scenes.ts";
+import { type Scene, names, scenes, summaryAfter, usage } from "./scenes.ts";
 import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
@@ -62,7 +62,7 @@ function play() {
 function push(kind: object, skip = false) {
   const event = { seq: scene.events.length + 1, at_ms: Date.now(), ...kind } as Event;
   scene.events.push(event);
-  scene.summary.seq = event.seq;
+  scene.summary = summaryAfter(scene.summary, event);
   if (!skip) page.meh.hear({ tell: "append", event: inBrief(event), summary: scene.summary });
 }
 

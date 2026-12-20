@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
-import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
+import { type Item, type ItemOf, type Turn, awaited, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
+import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
@@ -203,10 +203,12 @@ test("what's still going is what the gateway says, with what needs you first and
 });
 
 test("a wait for subthreads that are still going isn't said again", () => {
-  const turns = turnsOf(you("a"), started, begin("s"), waitFor("s"), said("m"), finished);
-  assert.equal(turns.awaited.length, 1);
+  const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
+  const waits: Wait[] = [{ id: "w", for: { what: "threads", threads: ["s"] }, text: "them", until_ms: 0 }, { id: "c", for: { what: "checks" }, text: "checks", until_ms: 0 }];
+  const left = () => awaited(waits, turns.going).map(({ id }) => id);
+  assert.deepEqual(left(), ["w", "c"]);
   turns.showSubthreads({ s: now("working") });
-  assert.deepEqual([turns.awaited.length, turns.waits.length], [0, 1]);
+  assert.deepEqual(left(), ["c"]);
 });
 
 test("a result of a subthread that began in a turn that isn't here has its name and time", () => {
@@ -618,39 +620,12 @@ test("a change that isn't news updates the pull request and adds no line", () =>
   assert.equal(canAct(turnsOf(...before, silent({ status: "changes_requested" }))), true);
 });
 
-test("what it waits for is known between turns, and a wait that's over starts its own turn", () => {
+test("a wait that's over starts its own turn", () => {
   const wait: EventKind = { kind: "waiting", id: "w", for: { what: "checks" }, text: "checks on #1", until_ms: 0 } as EventKind;
   const before: EventKind[] = [you("a"), started, said("m"), wait, finished];
-  assert.deepEqual(turnsOf(...before).waits.map((one) => one.text), ["checks on #1"]);
   const turns = turnsOf(...before, { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." }, started, finished);
-  assert.deepEqual(turns.waits, []);
   assert.equal(turns.all.length, 2);
   assert.equal(turns.all[1]!.sinceLastMs, 2 * MINUTE);
-});
-
-test("what runs in the background is known after the turn ends, and isn't part of it", () => {
-  const tasks = (...subjects: string[]): EventKind => ({ kind: "background", tasks: subjects.map((subject) => ({ id: subject, subject })) });
-  const turns = turnsOf(you("a"), started, tasks("Run the tests"), said("m"), finished);
-  assert.deepEqual(turns.background.map((task) => task.subject), ["Run the tests"]);
-  assert.deepEqual(is(shown(turns.last!)), ["message", "said"]);
-  assert.deepEqual(turnsOf(you("a"), started, tasks("Run the tests"), finished, tasks()).background, []);
-});
-
-test("something in the background has run since it was first heard of", () => {
-  const tasks = (...subjects: string[]): EventKind => ({ kind: "background", tasks: subjects.map((subject) => ({ id: subject, subject })) });
-  const turns = turnsOf(you("a"), started, tasks("Tests"), said("m"), tasks("Tests", "Build"));
-  const [tests, build] = turns.background;
-  assert.ok(tests!.since < build!.since);
-  assert.equal(turnsOf(you("a"), started, tasks("Tests")).background[0]!.since, tests!.since);
-});
-
-test("what it goes on with by itself is what it said last, until it's archived", () => {
-  const plans = (...ids: string[]): EventKind => ({ kind: "wake_ups", wake_ups: ids.map((id) => ({ id })) });
-  const before: EventKind[] = [you("a"), started, said("m"), plans("one", "two"), finished];
-  const left = (...events: EventKind[]) => turnsOf(...before, ...events).wakeUps.map(({ id }) => id);
-  assert.deepEqual(left(), ["one", "two"]);
-  assert.deepEqual(left(started, plans("two"), finished), ["two"]);
-  assert.deepEqual(left({ kind: "archived", why: "by_hand" } as EventKind), []);
 });
 
 test("a turn with nothing for you is only its line, and says no word", () => {

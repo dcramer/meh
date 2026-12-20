@@ -1,4 +1,4 @@
-import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
@@ -45,21 +45,16 @@ const ARCHIVED: Record<string, string> = {
   with_parent: ", along with the thread that started it",
 };
 
-export type Task = BackgroundTask & { since: number };
-
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
 type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev"> : never) : never;
 
 export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
-  readonly waits: Wait[] = [];
-  wakeUps: readonly WakeUp[] = [];
   readonly #heard = new Map<Id, { text: string; at: number; isYours: boolean }>();
   readonly #sent = new Set<Id>();
   readonly #arrivedAs = new Map<Id, Id>();
   #isTold = false;
-  background: Task[] = [];
   going: Going[] = [];
   asideRev = 0;
   news = 0;
@@ -75,6 +70,7 @@ export class Turns {
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
   #yourTurn: Of<"yourTurn"> | null = null;
+  #waits = new Map<Id, Wait>();
   #awaited: { wait: Wait; line: Of<"waited"> } | null = null;
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
@@ -229,22 +225,11 @@ export class Turns {
         this.#endStepGroups();
         break;
       case "waiting":
-        this.waits.push({ id: event.id, for: event.for, text: event.text, until_ms: event.until_ms });
-        this.asideRev++;
-        break;
-      case "wake_ups":
-        this.wakeUps = event.wake_ups;
-        this.asideRev++;
-        break;
-      case "background":
-        this.background = event.tasks.map((task) => ({ ...task, since: this.background.find((one) => one.id === task.id)?.since ?? at }));
-        this.asideRev++;
+        this.#waits.set(event.id, event);
         break;
       case "wait_over": {
-        const wait = this.waits.find((one) => one.id === event.id);
-        const isTold = this.#hasResultsOf(wait);
-        this.#stopWaiting((one) => one === wait);
-        if (!event.note || isTold) break;
+        const wait = this.#waits.get(event.id);
+        if (!event.note || this.#hasResultsOf(wait)) break;
         const line = this.#say({ key, is: "waited", text: event.note, isTimer: wait?.for.what === "time" }, at, this.#between(seq));
         this.#awaited = wait ? { wait, line } : null;
         break;
@@ -368,8 +353,6 @@ export class Turns {
       case "archived":
         this.#dropQuestions();
         this.#takeBack();
-        this.#stopWaiting(() => true);
-        this.wakeUps = [];
         this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.`, isDone: event.why === "merged" }, at, this.#between(seq));
         break;
       case "restored":
@@ -383,6 +366,8 @@ export class Turns {
       case "unread":
       case "trying":
       case "noted":
+      case "wake_ups":
+      case "background":
       case "unknown":
         break;
       default:
@@ -520,13 +505,6 @@ export class Turns {
     this.asideRev++;
     this.queue.splice(0, this.queue.length, ...this.queue.filter((message) => !taken.includes(message)));
     return taken;
-  }
-
-  #stopWaiting(is: (wait: Wait) => boolean) {
-    const left = this.waits.filter((wait) => !is(wait));
-    if (left.length === this.waits.length) return;
-    this.waits.splice(0, this.waits.length, ...left);
-    this.asideRev++;
   }
 
   #start(at: number, seq: number) {
@@ -779,11 +757,6 @@ export class Turns {
         this.#touch(turn, item);
       }
     }
-  }
-
-  get awaited(): Wait[] {
-    const isGoing = (thread: Id) => this.going.some((one) => one.thread === thread);
-    return this.waits.filter((wait) => wait.for.what !== "threads" || !wait.for.threads.every(isGoing));
   }
 
   #givePr(turn: Turn, pr: PullRequest) {

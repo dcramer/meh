@@ -1,7 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab } from "./chrome.ts";
-import { type Scene, card } from "../../dev/scenes.ts";
+import { type Scene, card, summaryAfter } from "../../dev/scenes.ts";
+import type { Event, EventKind, PlanItem } from "../../src/proto.ts";
 import { start } from "./host.ts";
 import { atRest } from "./rest.ts";
 
@@ -25,15 +26,15 @@ const taken = ({ events, summary }: Scene) => {
   return JSON.stringify({ tell: "append", event, summary: { ...summary, seq } });
 };
 
-const TWELVE = Array.from({ length: 12 }, (_, i) => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
-const HAPPENS: Record<string, object> = {
+const TWELVE = Array.from({ length: 12 }, (_, i): PlanItem => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
+const HAPPENS: Record<string, EventKind> = {
   PLANNED: { kind: "plan", items: TWELVE },
   PAUSED: { kind: "paused", window: "5-hour", until_ms: Date.now() + 90 * 60_000, auto_resume: true, tries_again: false },
   BACKGROUND: { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] },
 };
 const happens = ({ events, summary }: Scene, what: string) => {
-  const seq = events.length + 1;
-  return `meh.hear({ tell: "append", event: ${JSON.stringify({ seq, at_ms: Date.now(), ...HAPPENS[what] })}, summary: ${JSON.stringify({ ...summary, seq })} })`;
+  const event: Event = { seq: events.length + 1, at_ms: Date.now(), ...HAPPENS[what]! };
+  return `meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify(summaryAfter(summary, event))} })`;
 };
 const unsent = [
   { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits: "Waiting for atlas", not_sent: null },
