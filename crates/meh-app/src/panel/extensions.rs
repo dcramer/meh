@@ -1,13 +1,16 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::link::Link;
+use meh_client::{
+    extensions::{threads_below, threads_in},
+    link::Link,
+};
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, GitHub, Say, ours};
+use meh_extensions::{Ask, Call, Extension, GitHub, Project, Say, ThreadInList, ours};
 use meh_link::api::threads::LookInFolder;
 use meh_proto::{
     extension::{API, Kept, Needs, Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
-    id::ThreadId,
+    id::{ProjectId, ThreadId},
     pr::github_repository,
     ui::{Glance, Tab as Plugin, View},
 };
@@ -31,16 +34,18 @@ struct Trail {
 struct Host {
     link: Link,
     thread: ThreadId,
+    listed: Vec<ThreadInList>,
     trail: Arc<Mutex<Trail>>,
 }
 
 type Answering = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
 impl Host {
-    fn new(link: Link, thread: ThreadId) -> Self {
+    fn new(link: Link, thread: ThreadId, listed: Vec<ThreadInList>) -> Self {
         Self {
             link,
             thread,
+            listed,
             trail: Arc::default(),
         }
     }
@@ -71,6 +76,7 @@ impl Host {
                         }
                     }
                 }
+                Ask::List(_) => Ok(json!(host.listed)),
                 Ask::Say(say) => {
                     host.trail.lock().unwrap().said.push(say);
                     Ok(Value::Null)
@@ -115,10 +121,37 @@ fn opening(written: String, found: Option<Found>) -> Result<Value, String> {
     })
 }
 
-pub async fn draw(link: Link, it: &Extension, thread: Known, call: Call) -> Drawn {
-    let host = Host::new(link, thread.id);
+pub async fn draw(
+    link: Link,
+    it: &Extension,
+    thread: Known,
+    listed: Vec<ThreadInList>,
+    call: Call,
+) -> Drawn {
+    let host = Host::new(link, thread.id, listed);
     let drawn = it.panel(&thread, &call, |ask| host.answer(ask)).await;
     settle(drawn, host.left())
+}
+
+pub async fn draw_page(
+    it: &Extension,
+    project: &Project,
+    listed: &[ThreadInList],
+    at: Value,
+) -> Result<meh_extensions::Drawn, String> {
+    let answer = |ask| async move {
+        match ask {
+            Ask::List(_) => Ok(json!(listed)),
+            Ask::Look(_) | Ask::Say(_) => Err("a page can't ask for that".to_owned()),
+        }
+    };
+    it.page(project, at, answer).await
+}
+
+impl Drawn {
+    pub fn page(drawn: Result<meh_extensions::Drawn, String>) -> Self {
+        settle(drawn, Trail::default())
+    }
 }
 
 fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
@@ -156,7 +189,7 @@ pub async fn glances(
     let mut watched = vec![];
     let has_tab = |it: &Arc<Extension>| it.is.panel.is_some() || it.is_tried;
     for it in all.into_iter().filter(has_tab) {
-        let host = Host::new(link.clone(), thread.id);
+        let host = Host::new(link.clone(), thread.id, vec![]);
         let glance = it.glance(&thread, |ask| host.answer(ask)).await;
         let glance = glance.unwrap_or_else(|why| {
             tracing::warn!(meh.panel = it.id, "couldn't glance: {why}");
@@ -188,14 +221,40 @@ pub struct Rehearsed {
     pub watched: Vec<Watched>,
 }
 
-pub async fn rehearse(link: Link, it: &Extension, thread: Known) -> Rehearsed {
-    let host = Host::new(link.clone(), thread.id);
+#[derive(Clone)]
+pub struct Lists {
+    pub below: Vec<ThreadInList>,
+    pub project: Project,
+    pub threads: Vec<ThreadInList>,
+}
+
+pub async fn rehearse(link: Link, it: &Extension, thread: Known, lists: Lists) -> Rehearsed {
+    let host = Host::new(link.clone(), thread.id, vec![]);
     let glance = it.glance(&thread, |ask| host.answer(ask)).await;
     let call = Call::Panel { at: Value::Null };
-    let drawn = draw(link, it, thread, call).await;
+    let drawn = draw(link, it, thread, lists.below, call).await;
+    let page = match it.is.page {
+        Some(_) => {
+            let page = draw_page(it, &lists.project, &lists.threads, Value::Null).await;
+            Some(page.map(|page| page.view).map_err(|why| match it.is.panel {
+                Some(_) => format!("page: {why}"),
+                None => why,
+            }))
+        }
+        None => None,
+    };
     let drew = glance
         .map_err(|why| format!("glance: {why}"))
-        .and_then(|glance| Ok(json!({"overview": glance, "panel": drawn.view?}).to_string()));
+        .and_then(|glance| {
+            let panel = drawn.view?;
+            let page = page.transpose()?;
+            Ok(match (&it.is.panel, page) {
+                (Some(_), Some(page)) => json!({"overview": glance, "panel": panel, "page": page}),
+                (None, Some(page)) => json!({ "page": page }),
+                (_, None) => json!({"overview": glance, "panel": panel}),
+            }
+            .to_string())
+        });
     let mut watched = host.left().watched;
     let more = drawn.watched.into_iter();
     watched.extend(
@@ -232,7 +291,10 @@ pub fn to_let_run(it: &Extension) -> (String, Vec<(String, String)>) {
 }
 
 pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
-    let everywhere = "You'll have it in every thread.";
+    let everywhere = match it.is_only_a_page() {
+        true => "You'll have it for every project. Search for it to open it.",
+        false => "You'll have it in every thread.",
+    };
     let text = match it.program {
         Some(_) => format!("{everywhere} {}", trust("keep it")),
         None => everywhere.to_owned(),
@@ -274,7 +336,9 @@ impl Listed {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
         let says = |what: &str| {
-            let mut all = ["panel", "screens"].iter().map(|it| &its[*it][what]);
+            let mut all = ["panel", "page", "screens"]
+                .iter()
+                .map(|it| &its[*it][what]);
             all.find_map(|it| it.as_str().filter(|it| !it.trim().is_empty()))
         };
         let is_newer = its["api"].as_u64() > Some(API.into());
@@ -389,14 +453,64 @@ impl Shell {
         self.all_extensions(cx).into_iter().find(|it| it.id == id)
     }
 
-    pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
+    pub fn those_on(&self, cx: &App) -> Vec<Arc<Extension>> {
         let off = &self.hub.read(cx).index.state.extensions_off;
-        let tried = self.side.trial.it.clone();
         let mut all = self.all_extensions(cx);
-        all.retain(|it| {
-            !off.contains(&it.id) && tried.as_ref().is_none_or(|tried| tried.id != it.id)
-        });
+        all.retain(|it| !off.contains(&it.id));
+        all
+    }
+
+    pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
+        let tried = self.side.trial.it.clone();
+        let mut all = self.those_on(cx);
+        all.retain(|it| tried.as_ref().is_none_or(|tried| tried.id != it.id));
         all.into_iter().chain(tried).collect()
+    }
+
+    fn in_list(&self, threads: Vec<ThreadId>, cx: &App) -> Vec<ThreadInList> {
+        let index = &self.hub.read(cx).index;
+        let known = threads.into_iter().filter_map(|id| {
+            let listed = index.threads.get(&id)?;
+            Some(ThreadInList {
+                id,
+                title: listed.summary.title.clone(),
+                parent: listed.summary.parent,
+                state: listed.status.is,
+            })
+        });
+        known.collect()
+    }
+
+    pub fn threads_for(&self, it: &Extension, project: ProjectId, cx: &App) -> Vec<ThreadInList> {
+        match it.is.scopes.threads {
+            true => self.in_list(threads_in(&self.hub.read(cx).index, project), cx),
+            false => vec![],
+        }
+    }
+
+    pub fn subthreads_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Vec<ThreadInList> {
+        match it.is.scopes.threads {
+            true => self.in_list(threads_below(&self.hub.read(cx).index, thread), cx),
+            false => vec![],
+        }
+    }
+
+    pub fn lists(&self, thread: ThreadId, cx: &App) -> Option<Lists> {
+        let index = &self.hub.read(cx).index;
+        let project = index.threads.get(&thread)?.project;
+        Some(Lists {
+            below: self.in_list(threads_below(index, thread), cx),
+            project: self.known_project(project, cx)?,
+            threads: self.in_list(threads_in(index, project), cx),
+        })
+    }
+
+    pub fn known_project(&self, id: ProjectId, cx: &App) -> Option<Project> {
+        let its = self.hub.read(cx).index.state.projects.get(&id)?;
+        Some(Project {
+            id,
+            name: its.name.clone(),
+        })
     }
 
     pub fn known(&self, thread: ThreadId, cx: &App) -> Option<Known> {
@@ -475,6 +589,20 @@ mod tests {
         let (text, same_commands) = to_let_run(&it);
         assert!(text.contains("only let it if you trust"), "{text}");
         assert_eq!(same_commands, commands);
+    }
+
+    #[test]
+    fn one_with_only_a_page_says_where_it_will_be_and_is_listed_by_its_name() {
+        let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+            "api": 1, "page": {"name": "States", "icon": "columns-3"},
+        }}});
+        let code = "export default { page: () => null };";
+        let package = Package::new(manifest.to_string(), code);
+        let (text, _) = to_agree_to(&Extension::own(&package).unwrap());
+        assert!(text.contains("for every project"), "{text}");
+        let mut its = Office::default();
+        its.keeps("own:toy", &package);
+        assert_eq!(its.listed(), [("States".to_owned(), Stands::Works)]);
     }
 
     #[test]

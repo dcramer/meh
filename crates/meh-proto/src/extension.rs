@@ -100,13 +100,22 @@ impl Reads {
 pub struct Scopes {
     pub read: Reads,
     pub changes: bool,
+    pub threads: bool,
     pub say: bool,
 }
 
 impl Scopes {
     pub fn is_within(&self, had: &Self) -> bool {
-        let Self { read, changes, say } = self;
-        read.is_within(&had.read) && (!changes || had.changes) && (!say || had.say)
+        let Self {
+            read,
+            changes,
+            threads,
+            say,
+        } = self;
+        read.is_within(&had.read)
+            && (!changes || had.changes)
+            && (!threads || had.threads)
+            && (!say || had.say)
     }
 
     pub fn looks(&self, look: &Look) -> bool {
@@ -155,6 +164,8 @@ pub struct Ours {
     #[serde(default)]
     pub panel: Option<Panel>,
     #[serde(default)]
+    pub page: Option<Panel>,
+    #[serde(default)]
     pub screens: Option<Panel>,
     #[serde(default)]
     pub opens: Option<String>,
@@ -170,9 +181,9 @@ pub struct Ours {
 
 impl Ours {
     pub fn shown_as(&self) -> &Panel {
-        static NEITHER: LazyLock<Panel> = LazyLock::new(Panel::default);
-        let either = self.panel.as_ref().or(self.screens.as_ref());
-        either.unwrap_or(&NEITHER)
+        static NONE: LazyLock<Panel> = LazyLock::new(Panel::default);
+        let first = self.panel.as_ref().or(self.page.as_ref());
+        first.or(self.screens.as_ref()).unwrap_or(&NONE)
     }
 
     fn is_all_known(&self) -> Result<(), String> {
@@ -404,11 +415,12 @@ impl Kept {
     }
 }
 
-fn has_panel(manifest: &str) -> bool {
+fn has_code(manifest: &str) -> bool {
     let read: Result<Value, _> = serde_json::from_str(manifest);
     read.is_ok_and(|it| {
         let its = &it["extensions"]["tools.meh"];
-        !its["panel"].is_null() || its["screens"].is_null()
+        let draws = ["panel", "page"].iter().any(|it| !its[*it].is_null());
+        draws || its["screens"].is_null()
     })
 }
 
@@ -469,7 +481,7 @@ impl InFolder {
         }
         let main = manifest.and_then(|manifest| {
             let code = match code {
-                Err(_) if !has_panel(&manifest) => Arc::default(),
+                Err(_) if !has_code(&manifest) => Arc::default(),
                 code => code?,
             };
             Ok((manifest, code))
@@ -550,7 +562,7 @@ mod tests {
     #[test]
     fn what_wants_nothing_more_is_within_what_it_had() {
         let scopes = |scopes: Value| serde_json::from_value::<Scopes>(scopes).unwrap();
-        let all = scopes(json!({"read": true, "changes": true, "say": true}));
+        let all = scopes(json!({"read": true, "changes": true, "threads": true, "say": true}));
         let some = scopes(json!({"read": ["coverage"]}));
         let nothing = Scopes::default();
         for (new, had, is_within) in [
@@ -564,6 +576,7 @@ mod tests {
             (&some, &nothing, false),
             (&scopes(json!({"say": true})), &some, false),
             (&scopes(json!({"changes": true})), &nothing, false),
+            (&scopes(json!({"threads": true})), &nothing, false),
         ] {
             assert_eq!(new.is_within(had), is_within, "{new:?} in {had:?}");
         }

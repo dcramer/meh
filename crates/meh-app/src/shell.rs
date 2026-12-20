@@ -18,7 +18,7 @@ use crate::{
     names,
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{Loaded, Region, Side},
+    panel::{InProjects, Loaded, Region, Side},
     peek::Peek,
     places::Places,
     settings::Fields,
@@ -37,7 +37,8 @@ use meh_client::{
     board::Problem,
     compose,
     conversation::{Around, Waiting, Wants},
-    frames,
+    extensions, frames,
+    graph::Folds,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -54,7 +55,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -75,6 +76,7 @@ pub enum At {
     Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
+    Extension(ProjectId, extensions::Id),
     Notifications,
     Credits,
     Licenses,
@@ -119,9 +121,10 @@ impl At {
         let state = &index.state;
         match self {
             Self::Thread(thread) => index.threads.contains_key(&thread),
-            Self::New(Some(id)) | Self::Project(id) | Self::AddConnector(id) => {
-                state.projects.contains_key(&id)
-            }
+            Self::New(Some(id))
+            | Self::Project(id)
+            | Self::AddConnector(id)
+            | Self::Extension(id, _) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::Connector(id) | Self::ConnectorTools(id) | Self::ConnectorCalls(id) => {
                 state.connectors.contains_key(&id)
@@ -158,6 +161,8 @@ pub struct Shell {
     pub toasts: Toasts,
     pub letting_in: Option<LettingIn>,
     pub side: Side,
+    pub in_projects: InProjects,
+    pub folds: BTreeMap<String, Folds>,
     pub loaded: Loaded,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
@@ -383,6 +388,8 @@ impl Shell {
             toasts: Toasts::default(),
             letting_in: None,
             side: Side::default(),
+            in_projects: InProjects::default(),
+            folds: BTreeMap::new(),
             loaded: Loaded::default(),
             held: None,
             setup: None,
@@ -601,6 +608,7 @@ impl Shell {
         self.tell_pages_whats_around(cx);
         self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
+        self.page_changed(window, cx);
         cx.notify();
     }
 
@@ -670,11 +678,13 @@ impl Shell {
     }
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pages = self.pages(cx);
         let hub = self.hub.read(cx);
         let exists = |project| hub.index.state.projects.contains_key(&project);
         let there = self.back.iter().rev().copied().find(|at| match at {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
             At::New(project) => project.is_none_or(exists),
+            At::Extension(project, id) => exists(*project) && pages.get(*id).is_some(),
             _ => false,
         });
         match there {
@@ -684,13 +694,18 @@ impl Shell {
     }
 
     fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pages = self.pages(cx);
+        let is_on = |at: &At| match at {
+            At::Extension(_, id) => pages.get(*id).is_some(),
+            _ => true,
+        };
         let (from, to) = if back {
             (&mut self.back, &mut self.forward)
         } else {
             (&mut self.forward, &mut self.back)
         };
         let index = &self.hub.read(cx).index;
-        let next = std::iter::from_fn(|| from.pop()).find(|at| at.is_in(index));
+        let next = std::iter::from_fn(|| from.pop()).find(|at| at.is_in(index) && is_on(at));
         if let Some(at) = next {
             to.push(self.at);
             self.arrive(at, window, cx);
@@ -774,12 +789,17 @@ impl Shell {
         self.arrive_at_settings(window, cx);
         self.read_shown(cx);
         self.side_opened(window, cx);
+        self.page_changed(window, cx);
+        if self.at != at {
+            return;
+        }
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
         let title = match at {
             At::Thread(thread) => {
                 meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
             }
+            At::Extension(_, id) => self.pages(cx).get(id).map(|page| page.name.clone()),
             _ => None,
         };
         window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -1190,12 +1210,18 @@ impl Shell {
             At::Thread(thread) if !self.shows_trouble => Some(thread),
             _ => None,
         };
-        if thread.is_none() && !hidden && !titlebar::is_ours(window) {
+        let page = match self.at {
+            At::Extension(project, id) if !self.shows_trouble => Some((project, id)),
+            _ => None,
+        };
+        if thread.is_none() && page.is_none() && !hidden && !titlebar::is_ours(window) {
             return None;
         }
         let index = &self.hub.read(cx).index;
         let title = thread.and_then(|thread| index.threads.get(&thread));
         let title = title.map(|listed| listed.summary.title.clone());
+        let name = |(_, id)| self.pages(cx).get(id).map(|page| page.name.clone());
+        let title = title.or_else(|| page.and_then(name));
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1259,7 +1285,8 @@ impl Shell {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .children(title),
                         )
-                        .children(thread.and_then(|thread| self.render_place(thread, cx))),
+                        .children(thread.and_then(|thread| self.render_place(thread, cx)))
+                        .children(page.map(|(project, _)| self.render_whose_page(project, cx))),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
                     ui::button("trouble", words, Weight::Quiet, cx)
@@ -1550,6 +1577,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
+            At::Extension(project, id) => (self.render_in_project(project, id, window, cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

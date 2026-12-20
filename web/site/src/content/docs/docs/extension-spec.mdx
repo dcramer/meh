@@ -50,6 +50,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `api` | `1`. A meh that's older than the number says so, and doesn't load it |
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
+| `page` | A `name` and `icon`, for [a page about a project](#a-page) |
 | `screens` | A `name` and `icon`, for one whose program [opens panels](#a-live-screen) |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
 | `needs` | `"mac"`, if it only works there. Its program then never starts on another system |
@@ -99,6 +100,31 @@ export default extension<At>({
 - **It may be started anew at any time,** so a variable can be gone by the next call. Use `thread.keep` for what should
   last.
 
+## A page
+
+A `panel` is beside a thread. A `page` is about a project, and you open it from **Jump to anything**, by its name. An
+extension can have either or both. A page has no thread, so it's drawn by a function of its own:
+
+```tsx
+export default extension({
+  async page(project) {
+    const threads = await project.threads();
+    return ui.graph(threads.map((it) => ({ thread: it.id, below: it.parent })));
+  },
+});
+```
+
+| | Needs | |
+| --- | --- | --- |
+| `project.id`, `project.name` | | |
+| `project.threads()` | `threads` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if another thread started it |
+
+`state` is what its mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet`. When a thread starts, ends or
+gets another state, the page is drawn again.
+
+A page can't send, start or keep anything, so its buttons can only be links. If you try an extension that has both, you see
+its panel, and the agent sees what both drew.
+
 ## The thread
 
 What a panel knows about the thread beside it. It needs no scope for these, and can use them however it likes:
@@ -118,6 +144,7 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 
 | Call | Needs | It does |
 | --- | --- | --- |
+| `thread.subthreads()` | `threads`, and a panel | [Lists](#a-page) the threads it started, and those they started. Archived ones only if it's archived itself |
 | `thread.changes()` | `changes` | Lists the changed files, each with `path`, `added` and `removed` |
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
@@ -144,6 +171,7 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"changes": true` | See what a thread changed | |
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
+| `"threads": true` | See the threads in a project | Their titles, what state they're in and which started which. Not what's said in them |
 | `"say": true` | Send messages and start threads | |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program
@@ -294,6 +322,7 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 | `ui.markdown(text)` | Markdown, without what you couldn't see. Pictures become links |
 | `ui.facts({ Branch: "main" })` | Names and values |
 | `ui.rows(rows, { find })` | A list. `find` puts a search box above it, with that as its hint |
+| `ui.graph(boxes)` | [Boxes](#boxes) with lines between them |
 | `ui.diff(path, text)`, `ui.code(path, text, { line })` | A diff or a file, in colour. With `line`, the file opens at that line and marks it. An older meh opens it at the start |
 | `ui.meter(label, percent)` | A bar, from 0 to 100 |
 | `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
@@ -302,6 +331,21 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 
 A row has a `title`, and can have an `icon`, `mono`, `detail`, `counts`, `body`, `indent`, `open` and `buttons`. The icons are
 `folder`, `file`, `passed`, `failed`, `running`, `skipped` and `person`.
+
+### Boxes
+
+Each box in `ui.graph` is a thread, or something of your own:
+
+```tsx
+{ thread: it.id, below: it.parent }
+{ id: "docs", title: "Docs", detail: "3 pages", open: { page: "docs" }, below: "site" }
+```
+
+- **A thread** is drawn as everywhere: its title, mark and pull request, and what it asks or does. It stays current by
+  itself, and a click opens it. A `detail` replaces what it asks or does.
+- **`below`** is the ID of the box it comes from. If that isn't there, the box starts a tree of its own.
+- **meh decides where boxes go,** from left to right if there's room, else as a list. What has only quiet threads below it
+  starts folded, unless it's the only tree.
 
 There's no HTML, and no colours of your own.
 

@@ -41,12 +41,18 @@ enum Permission {
     ReadAll,
     ReadSome(Vec<String>),
     Changes,
+    Threads,
     Say,
 }
 
 impl Permission {
     fn all(Wants { scopes, runs }: Wants) -> Vec<Self> {
-        let Scopes { read, changes, say } = &scopes;
+        let Scopes {
+            read,
+            changes,
+            threads,
+            say,
+        } = &scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
             Reads::Under(places) if read.is_any() => Some(Self::ReadSome(places.clone())),
@@ -56,6 +62,7 @@ impl Permission {
         all.extend(runs.map(Self::Program));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
+        all.extend(threads.then_some(Self::Threads));
         all.extend(say.then_some(Self::Say));
         all
     }
@@ -65,6 +72,7 @@ impl Permission {
             Self::Program(_) => "square-terminal",
             Self::ReadAll | Self::ReadSome(_) => "file-text",
             Self::Changes => "diff",
+            Self::Threads => "network",
             Self::Say => "message-square",
         }
     }
@@ -79,6 +87,7 @@ impl Permission {
                 Some(places.join(", ")),
             ),
             Self::Changes => only("See what a thread changed"),
+            Self::Threads => only("See the threads in a project"),
             Self::Say => only("Send messages and start threads"),
         }
     }
@@ -180,6 +189,7 @@ mod tests {
         let all = Scopes {
             read: Reads::All(true),
             changes: true,
+            threads: true,
             say: true,
         };
         assert_eq!(
@@ -188,6 +198,7 @@ mod tests {
                 "Run a program that gives your agents tools",
                 "Read any file in a thread's worktree",
                 "See what a thread changed",
+                "See the threads in a project",
                 "Send messages and start threads",
             ]
         );

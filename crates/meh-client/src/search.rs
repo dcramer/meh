@@ -58,7 +58,9 @@ impl Typed {
         }
         self.project.is_none_or(|only| match place {
             Place::Thread(thread) => index.threads[&thread].project == only,
-            Place::Project(project) | Place::ProjectSettings(project) => project == only,
+            Place::Project(project)
+            | Place::ProjectSettings(project)
+            | Place::Extension(project, _) => project == only,
             _ => false,
         })
     }

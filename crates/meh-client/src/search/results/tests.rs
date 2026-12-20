@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    extensions,
     search::tests::{found, hit},
     sidebar::tests::Bench,
 };
@@ -23,12 +24,21 @@ fn it_finds_threads_projects_and_settings() {
     let race = bench.thread("Fix token refresh race", |s| s.last_active_ms = 5);
     bench.thread("Refactor", |s| s.last_active_ms = 9);
     let places = |typed: &str| -> Vec<Place> {
-        let groups = groups(&bench.index, typed, &Looking::default(), NOW);
+        let groups = groups(
+            &bench.index,
+            typed,
+            &Looking::default(),
+            &Pages::default(),
+            NOW,
+        );
         let found = groups.into_iter().flat_map(|group| group.found);
         found.map(|found| found.place).collect()
     };
     assert_eq!(places("race tok"), [Place::Thread(race)]);
-    assert_eq!(places("devices")[0], Place::Settings(Page::Devices));
+    assert_eq!(
+        places("devices")[0],
+        Place::Settings(sidebar::Page::Devices)
+    );
     let settings = Place::ProjectSettings(bench.project);
     assert_eq!(places("api-server settings")[0], settings);
     assert_eq!(places("usage"), []);
@@ -47,7 +57,13 @@ fn before_you_type_its_what_you_used_last_and_where_you_can_go() {
     bench.thread("Over", |s| {
         (s.last_active_ms, s.archived) = (3, Some(Archived::Merged));
     });
-    let groups = groups(&bench.index, " ", &Looking::default(), NOW);
+    let groups = groups(
+        &bench.index,
+        " ",
+        &Looking::default(),
+        &Pages::default(),
+        NOW,
+    );
     let go_to = [
         "New thread",
         "Notifications",
@@ -66,7 +82,7 @@ fn the_best_match_is_first_and_what_was_said_is_last() {
     bench.thread("Pair two devices", |_| {});
     let said = bench.thread("Fix the login", |_| {});
     let looking = found(vec![hit(said, By::You, "on both devices")]);
-    let groups_for = |typed| groups(&bench.index, typed, &looking, NOW);
+    let groups_for = |typed| groups(&bench.index, typed, &looking, &Pages::default(), NOW);
     let threads = ("Threads", vec!["Pair two devices"]);
     let go_to = ("Go to", vec!["Devices settings"]);
     let in_the_conversation = ("In the conversation", vec!["Fix the login"]);
@@ -82,7 +98,7 @@ fn a_thread_is_in_the_list_once() {
     let mut bench = Bench::new();
     let named = bench.thread("Fix the token", |_| {});
     let looking = found(vec![hit(named, By::You, "Fix the token, then test it")]);
-    let groups = groups(&bench.index, "token", &looking, NOW);
+    let groups = groups(&bench.index, "token", &looking, &Pages::default(), NOW);
     assert_eq!(titles(&groups), [("Threads", vec!["Fix the token"])]);
 }
 
@@ -97,7 +113,13 @@ fn an_archived_thread_says_so_and_still_how_old_it_is() {
         ("token", vec!["Rotate the token", "Fix the token"]),
         ("archived", vec!["Fix the token"]),
     ] {
-        let groups = groups(&bench.index, typed, &Looking::default(), NOW);
+        let groups = groups(
+            &bench.index,
+            typed,
+            &Looking::default(),
+            &Pages::default(),
+            NOW,
+        );
         assert_eq!(titles(&groups), [("Threads", expected)]);
         let last = groups[0].found.last().unwrap();
         assert_eq!(last.icon, Some("archive"));
@@ -117,7 +139,7 @@ fn what_was_said_is_by_the_thread_that_was_busy_last() {
         hit(old, By::You, "sqlx"),
         hit(new, By::Ran, "add sqlx"),
     ]);
-    let groups = groups(&bench.index, "sqlx", &looking, NOW);
+    let groups = groups(&bench.index, "sqlx", &looking, &Pages::default(), NOW);
     assert_eq!(
         titles(&groups),
         [("In the conversation", vec!["New", "Old"])]
@@ -138,9 +160,46 @@ fn a_subthread_names_its_parent_and_is_still_found_by_its_project() {
     let mut bench = Bench::new();
     let top = bench.thread("Clear the backlog", |_| {});
     bench.thread("Fix the token", |s| s.parent = Some(top));
-    let groups = groups(&bench.index, "api token", &Looking::default(), NOW);
+    let groups = groups(
+        &bench.index,
+        "api token",
+        &Looking::default(),
+        &Pages::default(),
+        NOW,
+    );
     let Is::Thread(its) = &groups[0].found[0].is else {
         unreachable!()
     };
     assert_eq!(its.within, "Clear the backlog");
+}
+
+#[test]
+fn a_page_is_found_once_for_each_project_and_yours_is_first() {
+    let mut bench = Bench::new();
+    let (api, web) = (bench.project, bench.another_project("web"));
+    bench.chats_in(None);
+    bench.thread("Fix the race", |s| s.last_active_ms = NOW);
+    let graph = Page {
+        id: extensions::Id::of("graph"),
+        name: "Graph".into(),
+        icon: "network",
+    };
+    let place = |project| Place::Extension(project, graph.id);
+    let found = |typed: &str, here| -> Vec<Place> {
+        let all = vec![graph.clone()];
+        let pages = Pages { all, here };
+        let groups = groups(&bench.index, typed, &Looking::default(), &pages, NOW);
+        let go_to = groups.into_iter().filter(|group| group.name == "Go to");
+        let found = go_to.flat_map(|group| group.found);
+        let found = found.map(|found| found.place);
+        found
+            .filter(|it| matches!(it, Place::Extension(..)))
+            .collect()
+    };
+    assert_eq!(found("graph", None), [place(api), place(web)], "used last");
+    assert_eq!(found("graph", Some(web)), [place(web), place(api)]);
+    assert_eq!(found("graph web", Some(api)), [place(web)]);
+    assert_eq!(found("graph in:web", Some(api)), [place(web)]);
+    assert_eq!(found("", Some(web)), [place(web)]);
+    assert_eq!(found("", None), []);
 }

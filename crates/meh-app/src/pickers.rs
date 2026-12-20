@@ -8,8 +8,8 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose::{self, Place},
-    harness, limits,
+    compose::{self, Place, ProjectChoice},
+    extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     usage, words,
 };
@@ -17,10 +17,26 @@ use meh_link::{
     api::{agents, profiles::Room, threads::ChooseModel},
     shared::Where,
 };
-use meh_proto::event::ModelChoice;
+use meh_proto::{event::ModelChoice, id::ProjectId};
 
 impl Shell {
+    fn projects_of_a_page(&self, chosen: ProjectId, id: extensions::Id, cx: &App) -> Vec<Line> {
+        let projects = compose::projects(&self.hub.read(cx).index).into_iter();
+        let line = |project: ProjectChoice| Line {
+            icon: Some("folder"),
+            detail: project.on.join(", "),
+            on: project.id == chosen,
+            ..Line::new(project.name, move |shell, window, cx| {
+                shell.go(At::Extension(project.id, id), window, cx);
+            })
+        };
+        projects.map(line).collect()
+    }
+
     pub fn project_lines(&self, cx: &App) -> Vec<Line> {
+        if let At::Extension(project, id) = self.at {
+            return self.projects_of_a_page(project, id, cx);
+        }
         let At::New(chosen) = self.at else {
             return vec![];
         };

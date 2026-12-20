@@ -50,7 +50,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .collect()
 }
 
-fn asks(listed: &Listed) -> Option<String> {
+pub(crate) fn asks(listed: &Listed) -> Option<String> {
     let summary = &listed.summary;
     match listed.status.needs? {
         Needs::Answer => summary.said.clone(),

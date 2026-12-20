@@ -41,6 +41,7 @@ export const ui = {
   markdown: (text) => view("markdown")({ text: visible(text) }),
   facts: (facts) => view("facts")({ rows: Object.entries(facts) }),
   rows: (rows, { find } = {}) => view("rows")({ rows, find }),
+  graph: (boxes) => view("graph")({ boxes }),
   diff: (path, text) => view("diff")({ path, text }),
   code: (path, text, { line } = {}) => view("code")({ path, text, line }),
   meter: (label, percent) => view("meter")({ label, percent }),

@@ -49,7 +49,7 @@ impl Offer {
         let manifest: Value = serde_json::from_str(&self.package.manifest).unwrap_or_default();
         let text = |it: &Value| it.as_str().map(str::to_owned);
         let its = &manifest["extensions"]["tools.meh"];
-        let panel = [&its["panel"], &its["screens"]];
+        let panel = [&its["panel"], &its["page"], &its["screens"]];
         let panel = panel.into_iter().find(|it| !it.is_null());
         let panel = panel.unwrap_or(&Value::Null);
         let program = self.package.program().ok().flatten();

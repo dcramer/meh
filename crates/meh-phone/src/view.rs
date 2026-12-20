@@ -1,6 +1,7 @@
 use crate::profiles;
 use meh_client::{
     devices,
+    extensions::Pages,
     notifications::{self, History},
     now_ms,
     pleasantries::{Moment, say},
@@ -48,7 +49,13 @@ pub fn place_icon(index: &Index, on: &Where) -> &'static str {
 }
 
 pub fn found(index: &Index, typed: &str, now: u64) -> Value {
-    let groups = search::groups(index, typed, &search::Looking::default(), now);
+    let groups = search::groups(
+        index,
+        typed,
+        &search::Looking::default(),
+        &Pages::default(),
+        now,
+    );
     let groups = groups.into_iter().map(|group| {
         let found = group.found.into_iter().map(one_found);
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
@@ -336,7 +343,13 @@ mod tests {
     #[test]
     fn the_phone_has_every_icon_it_is_told_to_draw() {
         let index = Index::default();
-        let groups = search::groups(&index, "e", &search::Looking::default(), 0);
+        let groups = search::groups(
+            &index,
+            "e",
+            &search::Looking::default(),
+            &Pages::default(),
+            0,
+        );
         let found = groups.iter().flat_map(|group| &group.found);
         let places = found.filter_map(|found| found.icon);
         let systems = System::ALL.map(System::icon);

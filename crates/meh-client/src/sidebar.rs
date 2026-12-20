@@ -1,7 +1,7 @@
 use crate::{
-    project_name,
+    extensions, project_name,
     pull_request::Drawn,
-    skills,
+    skills, subthreads,
     system::{System, device_icon},
     words,
 };
@@ -294,6 +294,20 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     }
 }
 
+pub fn in_a_box(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Row> {
+    let listed = index.threads.get(&thread)?;
+    let its = row(index, showing, thread);
+    let step = || listed.summary.step.clone().filter(|_| its.is_working);
+    let detail = subthreads::asks(listed)
+        .or_else(|| more_urgent_than_its_pr(&listed.status).filter(|it| !it.is_empty()))
+        .or_else(step);
+    Some(Row {
+        detail: detail.unwrap_or_default(),
+        pr: listed.summary.pr.as_ref().map(Drawn::from),
+        ..its
+    })
+}
+
 fn says(status: &Status) -> &'static str {
     match (status.is, status.does, status.went) {
         (State::NeedsYou, ..) if status.works() && !status.is_away => "needs you, still running",
@@ -421,12 +435,13 @@ pub enum Place {
     Skills(skills::Id),
     Device(DeviceId),
     ProjectSettings(ProjectId),
+    Extension(ProjectId, extensions::Id),
 }
 
 impl Place {
     pub fn icon(self, index: &Index) -> Option<&'static str> {
         Some(match self {
-            Self::Thread(_) => return None,
+            Self::Thread(_) | Self::Extension(..) => return None,
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",
@@ -606,6 +621,35 @@ pub(crate) mod tests {
             assert_eq!((row.state, row.says), (State::Failed, "message not sent"));
         }
         assert_eq!(rows(&showing).len(), 2);
+    }
+
+    #[test]
+    fn a_box_says_what_a_thread_asks_else_what_it_does_and_keeps_its_pull_request() {
+        let mut bench = Bench::new();
+        let asks = bench.thread("Cart page", |summary| {
+            summary.question = Some(QuestionId::made_at(1));
+            summary.said = Some("Which empty state?".into());
+            summary.pr = Some(pr(7));
+        });
+        let works = bench.thread("Cart API", |summary| {
+            summary.pretend("running", true);
+            summary.said = Some("Looking.".into());
+            summary.step = Some("Editing prices.ts".into());
+        });
+        let is_over = bench.thread("Footer", |summary| {
+            summary.said = Some("Done.".into());
+            summary.step = Some("Editing footer.ts".into());
+        });
+        let showing = Showing::default();
+        let its = |thread| in_a_box(&bench.index, &showing, thread).unwrap();
+        assert_eq!(its(asks).detail, "Which empty state?");
+        assert_eq!(its(asks).pr.unwrap().number, 7);
+        assert_eq!(its(works).detail, "Editing prices.ts");
+        assert_eq!(its(is_over).detail, "");
+        assert_eq!(
+            in_a_box(&bench.index, &showing, ThreadId::made_at(99)),
+            None
+        );
     }
 
     #[test]

@@ -44,6 +44,11 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()
         },
+        Place::Extension(id, _) => Preview {
+            near_is: "Latest threads",
+            near: latest(index, |its| its.project == id, now),
+            ..Preview::default()
+        },
         Place::ProjectSettings(id) => {
             let remote = state.projects.get(&id).and_then(|its| its.remote.clone());
             Preview {

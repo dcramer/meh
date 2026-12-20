@@ -1,13 +1,20 @@
 use super::{Looking, Quoted, Typed};
 use crate::{
+    extensions::{Page, Pages},
     find::score,
     project_name,
-    sidebar::{Page, Place},
+    sidebar::{self, Place},
     skills, words,
 };
 use meh_link::api::{Index, Listed};
-use meh_proto::{id::ThreadId, thread::State};
-use std::{cmp::Reverse, collections::BTreeSet};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::State,
+};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 const MOST_THREADS: usize = 8;
 const MOST_PLACES: usize = 5;
@@ -30,7 +37,7 @@ pub struct Found {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Is {
     Thread(Thread),
-    Elsewhere { kind: &'static str },
+    Elsewhere { kind: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,9 +55,15 @@ struct Match {
     found: Found,
 }
 
-pub fn groups(index: &Index, typed: &str, looking: &Looking, now: u64) -> Vec<Group> {
+pub fn groups(
+    index: &Index,
+    typed: &str,
+    looking: &Looking,
+    pages: &Pages,
+    now: u64,
+) -> Vec<Group> {
     if typed.trim().is_empty() {
-        return before_you_type(index, now);
+        return before_you_type(index, pages, now);
     }
     let read = Typed::read(index, typed);
     let most = match read.words.is_empty() {
@@ -58,7 +71,7 @@ pub fn groups(index: &Index, typed: &str, looking: &Looking, now: u64) -> Vec<Gr
         false => MOST_THREADS,
     };
     let threads = best(threads_named(index, &read, now), most);
-    let places = best(places_named(index, &read), MOST_PLACES);
+    let places = best(places_named(index, &read, pages), MOST_PLACES);
     let listed: BTreeSet<_> = threads
         .iter()
         .filter_map(|its| thread(&its.found))
@@ -81,7 +94,7 @@ pub fn groups(index: &Index, typed: &str, looking: &Looking, now: u64) -> Vec<Gr
     all.filter(|group| !group.found.is_empty()).collect()
 }
 
-fn before_you_type(index: &Index, now: u64) -> Vec<Group> {
+fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
     let open = index.threads.iter();
     let mut open: Vec<_> = open
         .filter(|(_, listed)| listed.summary.archived.is_none())
@@ -98,6 +111,12 @@ fn before_you_type(index: &Index, now: u64) -> Vec<Group> {
         Some(Place::Keys),
     ];
     let places = places.into_iter().flatten();
+    let places = places.map(|place| elsewhere(index, place, ""));
+    let here = pages.here.filter(|id| !index.state.is_for_chats(*id));
+    let here = here.into_iter().flat_map(|project| {
+        let pages = pages.all.iter();
+        pages.map(move |page| of_a_project(index, project, page))
+    });
     let groups = [
         Group {
             name: "Recent",
@@ -105,7 +124,7 @@ fn before_you_type(index: &Index, now: u64) -> Vec<Group> {
         },
         Group {
             name: "Go to",
-            found: places.map(|place| elsewhere(index, place, "")).collect(),
+            found: here.chain(places).collect(),
         },
     ];
     let groups = groups.into_iter();
@@ -172,16 +191,52 @@ fn thread(found: &Found) -> Option<ThreadId> {
     }
 }
 
-fn elsewhere(index: &Index, place: Place, kind: &'static str) -> Found {
+fn elsewhere(index: &Index, place: Place, kind: &str) -> Found {
     Found {
         place,
         title: name(index, place),
         icon: place.icon(index),
-        is: Is::Elsewhere { kind },
+        is: Is::Elsewhere { kind: kind.into() },
     }
 }
 
-fn places_named(index: &Index, read: &Typed) -> Vec<Match> {
+fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
+    Found {
+        place: Place::Extension(project, page.id),
+        title: page.name.clone(),
+        icon: Some(page.icon),
+        is: Is::Elsewhere {
+            kind: project_name(index, project),
+        },
+    }
+}
+
+fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
+    let mut last_active = BTreeMap::<_, u64>::new();
+    for listed in index.threads.values().filter(|_| !pages.all.is_empty()) {
+        let its = last_active.entry(listed.project).or_default();
+        *its = (*its).max(listed.summary.last_active_ms);
+    }
+    let of_each = index.state.real_projects().flat_map(|(&project, shared)| {
+        let is_here = pages.here == Some(project);
+        let recent = (
+            is_here,
+            last_active.get(&project).copied().unwrap_or_default(),
+        );
+        pages.all.iter().filter_map(move |page| {
+            let found = of_a_project(index, project, page);
+            let is_listed = read.can_list(index, found.place);
+            Some(Match {
+                score: score(&read.words, &found.title, &shared.name).filter(|_| is_listed)?,
+                recent,
+                found,
+            })
+        })
+    });
+    of_each.collect()
+}
+
+fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let state = &index.state;
     let plain = |place| (place, "", "");
     let chat = state.chats().next().map(|_| Place::NewChat);
@@ -208,7 +263,7 @@ fn places_named(index: &Index, read: &Typed) -> Vec<Match> {
     let all = all.chain(devices).chain(connectors).chain(skills);
     let all = all
         .chain(profiles)
-        .chain(Page::ALL.map(Place::Settings).map(plain));
+        .chain(sidebar::Page::ALL.map(Place::Settings).map(plain));
     let listed = all.filter(|(place, ..)| read.can_list(index, *place));
     let matches = listed.filter_map(|(place, kind, also)| {
         let found = elsewhere(index, place, kind);
@@ -218,7 +273,7 @@ fn places_named(index: &Index, read: &Typed) -> Vec<Match> {
             found,
         })
     });
-    matches.collect()
+    matches.chain(pages_named(index, read, pages)).collect()
 }
 
 pub(super) fn name(index: &Index, place: Place) -> String {
@@ -241,6 +296,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::Device(id) => named(state.devices.get(&id).map(|its| &its.name)),
         Place::Connector(id) => named(state.connectors.get(&id).map(|its| &its.name)),
         Place::Profile(id) => named(state.profiles.get(&id).map(|its| &its.name)),
+        Place::Extension(project, _) => project_name(index, project),
         Place::Skills(id) => named(skills::repository(index, id).map(|its| its.name).as_ref()),
     }
 }

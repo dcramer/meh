@@ -17,8 +17,9 @@ pub use meh_client::words::sentence;
 use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     rc::Rc,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -138,6 +139,20 @@ pub fn has_icon(name: &str) -> bool {
             logos::Assets.load(&format!("icons/{name}.svg")),
             Ok(Some(_))
         )
+}
+
+pub fn known_icon(name: &str) -> &'static str {
+    static KNOWN: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    if !has_icon(name) {
+        return "puzzle";
+    }
+    let mut known = KNOWN.lock().unwrap();
+    if let Some(icon) = known.get(name) {
+        return icon;
+    }
+    let icon: &'static str = Box::leak(name.into());
+    known.insert(icon);
+    icon
 }
 
 pub fn icon(name: &str) -> Svg {

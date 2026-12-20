@@ -1,5 +1,5 @@
 use super::{
-    extensions::{Known, Rehearsed, rehearse, to_agree_to, to_let_run},
+    extensions::{Known, Lists, Rehearsed, rehearse, to_agree_to, to_let_run},
     permissions::Permissions,
 };
 use crate::{
@@ -63,6 +63,7 @@ async fn go(
     link: Link,
     folder: String,
     thread: Known,
+    lists: Lists,
     before: Before,
 ) -> Result<Went, ClientError> {
     let mut found = InFolder::look(&folder, |look| {
@@ -79,7 +80,7 @@ async fn go(
     let package = package.ok();
     Ok(match loaded {
         Ok(it) => {
-            let Rehearsed { drew, watched } = rehearse(link, &it, thread).await;
+            let Rehearsed { drew, watched } = rehearse(link, &it, thread, lists).await;
             Went {
                 files,
                 package,
@@ -138,13 +139,13 @@ impl Shell {
         else {
             return;
         };
-        let Some(known) = self.known(thread, cx) else {
+        let (Some(known), Some(lists)) = (self.known(thread, cx), self.lists(thread, cx)) else {
             return;
         };
         let trial = &self.side.trial;
         let before = trial.package.clone().zip(trial.it.clone());
         let before = before.filter(|_| trial.trouble.is_none());
-        let going = go(link.clone(), of.folder.clone(), known, before);
+        let going = go(link.clone(), of.folder.clone(), known, lists, before);
         let asked = link.run(going);
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
             let now = shell.side.trial.of.as_ref();

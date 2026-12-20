@@ -3,12 +3,13 @@ use crate::{
     logos,
     look::look,
     names::Named as _,
+    over::Kind,
     panel::PULL_REQUEST,
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
 use meh_client::pull_request::Drawn;
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ProjectId, ThreadId};
 use serde_json::Value;
 
 const AROUND: f32 = 4.;
@@ -87,6 +88,31 @@ impl Shell {
             .children(device)
             .children(pr);
         Some(line)
+    }
+
+    pub(super) fn render_whose_page(
+        &self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let small = |name| ui::icon(name).size(px(12.)).text_color(look.faint);
+        let name = meh_client::project_name(&self.hub.read(cx).index, project);
+        let aloud = format!("Project: {name}");
+        let whose = part("project", small("folder"), name, aloud)
+            .relative()
+            .child(small("chevron-down"))
+            .child(self.spots.record("project".into()));
+        let whose = self.lead(whose, cx).role(Role::Button).on_click(
+            cx.listener(|shell, _, window, cx| shell.open_picker(Kind::Projects, window, cx)),
+        );
+        div()
+            .flex()
+            .mx(px(-AROUND - 1.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(look.quiet)
+            .child(whose)
     }
 
     fn lead(&self, part: Stateful<Div>, cx: &App) -> Stateful<Div> {

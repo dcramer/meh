@@ -21,6 +21,7 @@
     github: github ?? undefined,
     kept: kept ?? undefined,
     chosen: chosen ?? undefined,
+    subthreads: () => wants("subthreads"),
     branch: () => wants("branch"),
     changes: () => wants("changes"),
     diff: (path) => wants("diff", { path }),
@@ -38,11 +39,20 @@
     },
   });
 
+  const projectOf = (known) => ({ ...known, threads: () => wants("threads") });
+
+  const draws = (what) => {
+    if (typeof it[what] !== "function") throw new Error(`plugin.json has a ${what}, and main.ts has none`);
+    return it[what].bind(it);
+  };
+
   globalThis.__load = (extension) => {
-    if (typeof extension?.panel !== "function") throw new Error("main.ts has to export default extension({ panel })");
+    if (![extension?.panel, extension?.page].some((it) => typeof it === "function"))
+      throw new Error("main.ts has to export default extension({ panel }), or one with a page");
     it = extension;
   };
-  const run = async ({ call, thread: known, at, does, about }) => {
+  const run = async ({ call, project, thread: known, at, does, about }) => {
+    if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
     const thread = threadOf(known);
     if (call === "glance") return it.glance?.(thread);
     if (call === "act") {
@@ -50,7 +60,7 @@
       if (!action) throw new Error(`there's no action called ${does}`);
       await action(thread, about);
     }
-    return it.panel(thread, at ?? undefined);
+    return draws("panel")(thread, at ?? undefined);
   };
 
   globalThis.__call = (asked) => {

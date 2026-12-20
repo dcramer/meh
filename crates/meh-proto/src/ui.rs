@@ -1,3 +1,4 @@
+use crate::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -28,6 +29,9 @@ pub enum View {
         rows: Vec<Row>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         find: Option<String>,
+    },
+    Graph {
+        boxes: Vec<GraphBox>,
     },
     Diff {
         path: String,
@@ -99,6 +103,28 @@ pub struct Row {
     pub buttons: Vec<Button>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphBox {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub below: Option<String>,
+    pub title: String,
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<Value>,
+}
+
+impl GraphBox {
+    pub fn id(&self) -> Option<String> {
+        let thread = self.thread.map(|thread| thread.to_string());
+        thread.or_else(|| self.id.clone())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Button {
     pub label: String,
@@ -122,6 +148,17 @@ impl View {
         match self {
             Self::Page { .. } | Self::Terminal { .. } => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
+            _ => false,
+        }
+    }
+
+    pub fn has_actions(&self) -> bool {
+        let acts = |button: &Button| matches!(button.does, Does::Action(_));
+        match self {
+            Self::Column { children } => children.iter().any(Self::has_actions),
+            Self::Buttons { buttons } => buttons.iter().any(acts),
+            Self::Rows { rows, .. } => rows.iter().any(|row| row.buttons.iter().any(acts)),
+            Self::Input { .. } => true,
             _ => false,
         }
     }

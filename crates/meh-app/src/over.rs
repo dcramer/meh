@@ -8,7 +8,7 @@ use crate::{
     panel::Permissions,
     settings::themes,
     setup::Setup,
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -1173,6 +1173,11 @@ impl Shell {
                         _ => "speech",
                     }) + point(ui::MENU, px(0.)),
                 )
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
+            Kind::Projects if matches!(self.at, At::Extension(..)) => anchored()
+                .position(self.spots.menu_from_the_left("project"))
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),

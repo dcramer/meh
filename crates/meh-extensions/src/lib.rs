@@ -6,7 +6,8 @@ use meh_proto::{
     event::PullRequest,
     extension::{self, API, CODE, Notes, Ours, Package, Program, Scopes},
     folder::Look,
-    id::ThreadId,
+    id::{ProjectId, ThreadId},
+    thread::State,
     ui::View,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -36,7 +37,24 @@ struct Manifest {
 #[serde(untagged)]
 pub enum Ask {
     Look(Look),
+    List(List),
     Say(Say),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum List {
+    Threads,
+    Subthreads,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ThreadInList {
+    pub id: ThreadId,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ThreadId>,
+    pub state: State,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -69,6 +87,7 @@ impl Ask {
     fn is_allowed(&self, scopes: &Scopes) -> bool {
         match self {
             Self::Look(look) => scopes.looks(look),
+            Self::List(_) => scopes.threads,
             Self::Say(Say::Send { .. } | Say::Start { .. }) => scopes.say,
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
         }
@@ -90,6 +109,12 @@ pub struct Thread {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GitHub {
     pub repository: String,
 }
@@ -99,6 +124,9 @@ pub struct GitHub {
 pub enum Call {
     Glance,
     Panel {
+        at: Value,
+    },
+    Page {
         at: Value,
     },
     Act {
@@ -134,7 +162,15 @@ pub struct Drawn {
 struct Asked<'a> {
     #[serde(flatten)]
     call: &'a Call,
-    thread: Its<'a>,
+    #[serde(flatten)]
+    of: Of<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Of<'a> {
+    Thread(Its<'a>),
+    Project(&'a Project),
 }
 
 #[derive(Serialize)]
@@ -188,15 +224,19 @@ impl Extension {
                 "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
             );
         }
-        let both = [("panel", &it.is.panel), ("screens", &it.is.screens)];
-        if let Some((what, _)) = both
+        let all = [
+            ("panel", &it.is.panel),
+            ("page", &it.is.page),
+            ("screens", &it.is.screens),
+        ];
+        if let Some((what, _)) = all
             .iter()
             .find(|(_, its)| its.as_ref().is_some_and(|its| its.name.trim().is_empty()))
         {
             return Err(format!("plugin.json: {what} needs a name"));
         }
-        if it.is.panel.is_none() && it.is.screens.is_none() {
-            return Err("plugin.json: it needs a panel, or screens".to_owned());
+        if all.iter().all(|(_, its)| its.is_none()) {
+            return Err("plugin.json: it needs a panel, a page or screens".to_owned());
         }
         if it.is.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
@@ -215,6 +255,10 @@ impl Extension {
         })
     }
 
+    pub fn is_only_a_page(&self) -> bool {
+        self.is.panel.is_none() && self.is.page.is_some()
+    }
+
     pub async fn glance<F>(
         &self,
         thread: &Thread,
@@ -226,7 +270,8 @@ impl Extension {
         if self.is.panel.is_none() {
             return Ok(None);
         }
-        self.run(thread, &Call::Glance, host).await
+        let of = Of::Thread(self.its(thread));
+        self.run(of, &Call::Glance, host).await
     }
 
     pub async fn panel<F>(
@@ -247,16 +292,54 @@ impl Extension {
                 up: Value::Null,
             });
         }
-        let drawn: Drawn = self.run(thread, call, host).await?;
+        let of = Of::Thread(self.its(thread));
+        self.draw(of, call, host).await
+    }
+
+    pub async fn page<F>(
+        &self,
+        project: &Project,
+        at: Value,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Drawn, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        let of = Of::Project(project);
+        let drawn = self.draw(of, &Call::Page { at }, host).await?;
+        if drawn.view.has_actions() {
+            return Err("a page can't have buttons with an action, only a panel can".to_owned());
+        }
+        Ok(drawn)
+    }
+
+    async fn draw<F>(
+        &self,
+        of: Of<'_>,
+        call: &Call,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Drawn, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        let drawn: Drawn = self.run(of, call, host).await?;
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
         }
         Ok(drawn)
     }
 
+    fn its<'a>(&self, thread: &'a Thread) -> Its<'a> {
+        Its {
+            thread,
+            kept: thread.notes.get(&self.id),
+            chosen: thread.choices.get(&self.id),
+        }
+    }
+
     async fn run<T: DeserializeOwned, F>(
         &self,
-        thread: &Thread,
+        of: Of<'_>,
         call: &Call,
         host: impl Fn(Ask) -> F,
     ) -> Result<T, String>
@@ -268,12 +351,7 @@ impl Extension {
             Some(wall) => wall,
             None => Wall::around(&self.code)?,
         };
-        let thread = Its {
-            thread,
-            kept: thread.notes.get(&self.id),
-            chosen: thread.choices.get(&self.id),
-        };
-        let asked = Asked { call, thread };
+        let asked = Asked { call, of };
         let mut now = wall.call(&asked)?;
         let mut so_far = SoFar::default();
         loop {
@@ -326,6 +404,14 @@ impl Extension {
                 self.id
             ));
         }
+        let is_about_it = match ask {
+            Ask::List(List::Threads) => matches!(call, Call::Page { .. }),
+            Ask::List(List::Subthreads) => matches!(call, Call::Panel { .. } | Call::Act { .. }),
+            Ask::Look(_) | Ask::Say(_) => !matches!(call, Call::Page { .. }),
+        };
+        if !is_about_it {
+            return Err("it can't ask for that here".to_owned());
+        }
         let is_clicked = matches!(call, Call::Act { .. });
         if matches!(ask, Ask::Say(_)) && !is_clicked {
             return Err("only a click can do that".to_owned());
@@ -359,7 +445,8 @@ pub fn ours() -> &'static [Arc<Extension>] {
         let read = |package: Package| Extension::read(&package).map(Arc::new);
         let all = packages![
             "extensions/changes"["tools.meh/main.ts"],
-            "extensions/files"["tools.meh/main.ts"]
+            "extensions/files"["tools.meh/main.ts"],
+            "extensions/graph"["tools.meh/main.ts"]
         ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")

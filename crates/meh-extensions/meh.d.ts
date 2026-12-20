@@ -15,6 +15,7 @@ declare module "meh" {
     readonly github?: { readonly repository: string };
     readonly kept?: Json;
     readonly chosen?: Json;
+    subthreads(): Promise<Listed[]>;
     branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
@@ -24,6 +25,15 @@ declare module "meh" {
     start(it: { title: string; text: string; keep?: Json }): Promise<void>;
     keep(what: Json | undefined): Promise<void>;
     choose(what: Json | undefined): Promise<void>;
+  }
+
+  export type State = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
+  export type Listed = { id: string; title: string; parent?: string; state: State };
+
+  export interface Project {
+    readonly id: string;
+    readonly name: string;
+    threads(): Promise<Listed[]>;
   }
 
   export type View = { readonly view: string };
@@ -40,13 +50,23 @@ declare module "meh" {
     open?: At;
     buttons?: Button[];
   };
+  export type Box<At = Json> = { below?: string } & (
+    | { thread: string; detail?: string }
+    | { id?: string; title: string; detail?: string; open?: At }
+  );
   export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; failed?: boolean };
 
-  export interface Extension<At = Json> {
+  export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
     panel(thread: Thread, at?: At): Promise<View> | View;
     actions?: Record<string, (thread: Thread, about?: Json) => Promise<void> | void>;
   }
+
+  export interface Page<At = Json> {
+    page(project: Project, at?: At): Promise<View> | View;
+  }
+
+  export type Extension<At = Json> = Panel<At> | Page<At> | (Panel<At> & Page<At>);
 
   export function extension<At = Json>(it: Extension<At>): Extension<At>;
 
@@ -62,6 +82,7 @@ declare module "meh" {
     markdown(text: string | null | undefined): View;
     facts(facts: Record<string, string>): View;
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
+    graph<At>(boxes: Box<At>[]): View;
     diff(path: string, text: string): View;
     code(path: string, text: string, more?: { line?: number }): View;
     meter(label: string, percent: number): View;

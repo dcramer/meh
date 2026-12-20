@@ -148,6 +148,7 @@ impl Shell {
             Place::Device(id) => self.go(At::Device(id), window, cx),
             Place::Settings(page) => self.go(At::Settings(page), window, cx),
             Place::ProjectSettings(project) => self.go(At::Project(project), window, cx),
+            Place::Extension(project, id) => self.go(At::Extension(project, id), window, cx),
         }
     }
 
@@ -163,7 +164,7 @@ impl Shell {
         let search = self.looking();
         let nothing = Looking::default();
         let looking = search.map_or(&nothing, |search| &search.looking);
-        let groups = groups(index, typed, looking, meh_client::now_ms());
+        let groups = groups(index, typed, looking, &self.pages(cx), meh_client::now_ms());
         let lines = groups.into_iter().flat_map(|group| {
             let found = group.found.into_iter();
             let found = found.map(|found| self.found_line(found, cx));
@@ -191,7 +192,7 @@ impl Shell {
         };
         let its = match found.is {
             Is::Elsewhere { kind } => {
-                let right = shortcut(place).unwrap_or_else(|| kind.to_owned());
+                let right = shortcut(place).unwrap_or(kind);
                 return Line { right, ..line };
             }
             Is::Thread(its) => its,

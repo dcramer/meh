@@ -397,6 +397,139 @@ async fn files_shows_folders_first_and_what_was_edited() {
     assert!(matches!(view, View::Code { line: Some(7), .. }), "{view:?}");
 }
 
+fn listed(id: ThreadId, parent: Option<ThreadId>, state: State) -> ThreadInList {
+    ThreadInList {
+        id,
+        title: "Fix it".into(),
+        parent,
+        state,
+    }
+}
+
+fn project() -> Project {
+    Project {
+        id: ProjectId::made_at(1),
+        name: "calc".into(),
+    }
+}
+
+fn boxes(view: View) -> Vec<(ThreadId, Option<String>)> {
+    let View::Graph { boxes } = view else {
+        panic!("{view:?}")
+    };
+    let boxes = boxes.into_iter();
+    boxes.map(|it| (it.thread.unwrap(), it.below)).collect()
+}
+
+#[tokio::test]
+async fn graph_shows_whole_families_where_something_goes_on() {
+    let it = ours_called("graph");
+    let draw = async |all: Vec<ThreadInList>| {
+        let all = async |ask| match ask {
+            Ask::List(List::Threads) => Ok(serde_json::to_value(&all).unwrap()),
+            other => panic!("{other:?}"),
+        };
+        it.page(&project(), Value::Null, all).await.unwrap().view
+    };
+    let [checkout, cart, load_test, footer, orphan, archived] =
+        [1, 2, 3, 4, 5, 6].map(ThreadId::made_at);
+    let all = vec![
+        listed(checkout, None, State::Quiet),
+        listed(cart, Some(checkout), State::Quiet),
+        listed(load_test, Some(cart), State::Working),
+        listed(footer, None, State::Quiet),
+        listed(orphan, Some(archived), State::NeedsYou),
+    ];
+    let below = |id: ThreadId| Some(id.to_string());
+    assert_eq!(
+        boxes(draw(all).await),
+        [
+            (checkout, None),
+            (cart, below(checkout)),
+            (load_test, below(cart)),
+            (orphan, below(archived)),
+        ]
+    );
+    let quiet = vec![listed(footer, None, State::Quiet)];
+    for nothing in [quiet, vec![]] {
+        let view = draw(nothing).await;
+        assert!(matches!(view, View::Nothing { title, .. } if title == "Nothing going on"));
+    }
+}
+
+#[tokio::test]
+async fn beside_a_thread_graph_shows_it_and_what_it_started() {
+    let (it, thread) = (ours_called("graph"), thread());
+    let draw = async |all: Vec<ThreadInList>| {
+        let all = async |ask| match ask {
+            Ask::List(List::Subthreads) => Ok(serde_json::to_value(&all).unwrap()),
+            other => panic!("{other:?}"),
+        };
+        let call = Call::Panel { at: Value::Null };
+        it.panel(&thread, &call, all).await.unwrap().view
+    };
+    let [it_itself, cart] = [thread.id, ThreadId::made_at(2)];
+    let its = vec![listed(cart, Some(it_itself), State::Quiet)];
+    let below = Some(it_itself.to_string());
+    assert_eq!(boxes(draw(its).await), [(it_itself, None), (cart, below)]);
+    assert!(matches!(draw(vec![]).await, View::Nothing { .. }));
+}
+
+fn with_a_page(scopes: &Value, code: &str) -> Extension {
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        "api": 1, "page": {"name": "Toy", "icon": "box"}, "scopes": scopes,
+    }}});
+    let code = format!(
+        "import {{ extension, ui }} from \"meh\";\nexport default extension({{ {code} }});"
+    );
+    Extension::own(&Package::new(manifest.to_string(), code)).unwrap()
+}
+
+#[tokio::test]
+async fn a_page_knows_its_project_and_lists_threads_only_if_it_may() {
+    let draw = async |scopes: Value, code: &str| {
+        let none = async |_| Ok(json!([]));
+        let it = with_a_page(&scopes, code);
+        it.page(&project(), json!("b"), none)
+            .await
+            .map(|it| it.view)
+    };
+    let name = "page: (project, at) => ui.text(`${project.name}, ${at}`)";
+    assert_eq!(draw(json!({}), name).await, Ok(text("calc, b")));
+    let lists = "page: async (project) => ui.text(`${(await project.threads()).length}`)";
+    assert_eq!(draw(json!({"threads": true}), lists).await, Ok(text("0")));
+    let why = draw(json!({}), lists).await.unwrap_err();
+    assert!(why.contains("didn't say in plugin.json"), "{why}");
+}
+
+#[tokio::test]
+async fn a_page_has_no_actions_and_has_to_be_there() {
+    let draw = async |code: &str| {
+        let it = with_a_page(&json!({}), code);
+        let drawn = it.page(&project(), Value::Null, nothing).await;
+        drawn.map(|it| it.view).unwrap_err()
+    };
+    let acts = draw("page: () => ui.column(ui.buttons(ui.button(\"Go\", \"go\")))").await;
+    assert!(acts.contains("only a panel can"), "{acts}");
+    let missing = draw("panel: () => ui.text(\"\")").await;
+    assert!(
+        missing.contains("has a page, and main.ts has none"),
+        "{missing}"
+    );
+}
+
+#[tokio::test]
+async fn a_glance_lists_no_threads() {
+    let code = "import { extension, ui } from \"meh\";
+export default extension({
+  glance: async (thread) => ({ more: `${(await thread.subthreads()).length}` }),
+  panel: () => ui.text(\"\"),
+});";
+    let it = made(&json!({"threads": true}), code);
+    let why = it.glance(&thread(), nothing).await.unwrap_err();
+    assert!(why.contains("can't ask for that here"), "{why}");
+}
+
 #[tokio::test]
 #[ignore = "a measurement"]
 async fn how_fast() {
@@ -736,7 +869,11 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let thread = members(types, "export interface Thread {\n");
     let ui = members(types, "export const ui: {\n");
     assert!(thread.len() > 10 && ui.len() > 12, "{thread:?} {ui:?}");
+    let project = members(types, "export interface Project {\n");
+    assert_eq!(project, ["id", "name", "threads"]);
+    let project = project.iter().map(|name| format!("`project.{name}"));
     let thread = thread.iter().map(|name| format!("`thread.{name}"));
+    let thread = thread.chain(project);
     let ui = ui.iter().map(|name| format!("`ui.{name}("));
     let missing: Vec<_> = thread.chain(ui).filter(|it| !SPEC.contains(it)).collect();
     assert!(missing.is_empty(), "{missing:?}");
@@ -759,7 +896,7 @@ async fn one_that_only_opens_screens_needs_no_code_but_a_server() {
     let why = |package: &Package| Extension::own(package).err().unwrap();
     let mut only_screens = with(json!({"api": 1, "screens": named}));
     assert!(why(&only_screens).contains("mcp.json"));
-    assert!(why(&with(json!({"api": 1}))).contains("a panel, or screens"));
+    assert!(why(&with(json!({"api": 1}))).contains("a panel, a page or screens"));
 
     let servers = r#"{"mcpServers": {"toy": {"command": "toy"}}}"#;
     only_screens
@@ -807,6 +944,7 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:changes",
             "own:coverage",
             "own:files",
+            "own:graph",
             "own:ios-simulator",
             "own:leftovers"
         ]

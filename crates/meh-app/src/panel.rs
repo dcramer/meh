@@ -1,4 +1,6 @@
 mod extensions;
+mod graph;
+mod in_project;
 mod line;
 mod live;
 mod overview;
@@ -9,15 +11,16 @@ mod trial;
 
 pub use overview::PULL_REQUEST;
 
-pub use self::{
-    extensions::{Listed, Loaded, Stands, in_words},
-    permissions::{Permissions, Wants},
-};
 use self::{
-    extensions::{draw, glances, in_order, is_an_extension, place_of},
+    extensions::{Drawn, draw, draw_page, glances, in_order, is_an_extension, place_of},
     line::Line,
     remembered::Remembered,
     trial::Trial,
+};
+pub use self::{
+    extensions::{Listed, Loaded, Stands, in_words},
+    in_project::InProjects,
+    permissions::{Permissions, Wants},
 };
 use crate::{
     edge::Edge,
@@ -55,7 +58,7 @@ use meh_client::{
     tabs::{Key, Tab, Tabs, Things, local_port, read_url},
     words,
 };
-use meh_extensions::{Call, Extension, Say, ours};
+use meh_extensions::{Call, Extension, Say, ThreadInList, ours};
 use meh_link::api::{
     OnScreen,
     settings::Change,
@@ -80,6 +83,7 @@ use std::{
 };
 
 const TERMINAL: &str = "terminal";
+const AROUND: f32 = 16.;
 const WAITS_TO_HEAR: Duration = Duration::from_millis(600);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -122,6 +126,7 @@ pub struct Side {
     glanced: Vec<Watched>,
     watching: Option<(Vec<Watched>, Task<()>)>,
     drawn_for: Option<DrawnFor>,
+    listed: Vec<ThreadInList>,
     pub trial: Trial,
     seen: u64,
     working: Option<thread::Does>,
@@ -555,6 +560,8 @@ impl Shell {
             && Some(was) != now.as_ref()
         {
             self.draw_extensions_again(window, cx);
+        } else if self.lists_something_else(cx) {
+            self.show_tool(self.side.looking.clone(), window, cx);
         }
         let Some(listed) = self.hub.read(cx).index.threads.get(&thread) else {
             return;
@@ -592,6 +599,23 @@ impl Shell {
                 shell.side_changed(window, cx);
             });
         }));
+    }
+
+    fn listed_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Vec<ThreadInList> {
+        let threads = &self.hub.read(cx).index.threads;
+        match threads.get(&thread).filter(|_| it.is_only_a_page()) {
+            Some(its) => self.threads_for(it, its.project, cx),
+            None => self.subthreads_for(it, thread, cx),
+        }
+    }
+
+    fn lists_something_else(&self, cx: &App) -> bool {
+        let shown = self.side.tool().filter(|_| self.is_side_open());
+        let shown = shown.and_then(|id| self.extensions(cx).into_iter().find(|it| it.id == id));
+        let (Some(it), Some(thread)) = (shown, self.side.thread) else {
+            return false;
+        };
+        !self.shows_the_last_good_one() && self.listed_for(&it, thread, cx) != self.side.listed
     }
 
     pub fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1072,6 +1096,11 @@ impl Shell {
             },
             None => Call::Panel { at: action },
         };
+        let listed = self.listed_for(&it, thread, cx);
+        self.side.listed.clone_from(&listed);
+        let project = self.hub.read(cx).index.threads.get(&thread);
+        let project = project.and_then(|its| self.known_project(its.project, cx));
+        let project = project.filter(|_| it.is_only_a_page());
         let host = link.clone();
         let id = it.id.clone();
         let clicked = self.side.clicked.clone();
@@ -1085,7 +1114,12 @@ impl Shell {
                     },
                     None => call,
                 };
-                let drawn = draw(host, &it, known, call.clone()).await;
+                let drawn = match (&project, &call) {
+                    (Some(project), Call::Panel { at }) => {
+                        Drawn::page(draw_page(&it, project, &listed, at.clone()).await)
+                    }
+                    _ => draw(host, &it, known, listed, call.clone()).await,
+                };
                 Ok(Ok((call, drawn)))
             })
         });
@@ -1303,7 +1337,7 @@ impl Shell {
                 .overflow_y_scroll()
                 .track_scroll(&self.side.scroll)
                 .vertical_scrollbar(&self.side.scroll)
-                .px(px(16.))
+                .px(px(AROUND))
                 .pb(px(20.))
                 .child(self.render_view(&view, key, window, cx))
                 .into_any_element(),
@@ -1448,6 +1482,7 @@ impl Shell {
                     .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
                     .into_any_element()
             }
+            View::Graph { boxes } => self.render_graph(boxes, &key, window, cx),
             View::Diff { path, text } => render_diff(path, text, &key, &look),
             View::Code { path, text, line } => {
                 let line = line.map(|line| {
@@ -1716,7 +1751,7 @@ impl Shell {
                 .hover(|style| style.bg(look.raise_2))
                 .ring(look.focus)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.show_tool(open.clone(), window, cx)
+                    shell.look_at(open.clone(), window, cx);
                 }))
                 .into_any_element(),
             None => line.into_any_element(),

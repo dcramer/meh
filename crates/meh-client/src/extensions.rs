@@ -1,7 +1,67 @@
 use crate::words;
-use meh_link::api::{Index, extensions::ExtensionOn};
-use meh_proto::id::DeviceId;
-use std::collections::BTreeMap;
+use meh_link::api::{Index, extensions::ExtensionOn, family};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Id(u64);
+
+impl Id {
+    pub fn of(extension: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        extension.hash(&mut hasher);
+        Self(hasher.finish())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub id: Id,
+    pub name: String,
+    pub icon: &'static str,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Pages {
+    pub all: Vec<Page>,
+    pub here: Option<ProjectId>,
+}
+
+impl Pages {
+    pub fn get(&self, id: Id) -> Option<&Page> {
+        self.all.iter().find(|page| page.id == id)
+    }
+}
+
+pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
+    let all = index.threads.iter();
+    let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
+    let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
+    let above = |id: &ThreadId| {
+        index.threads[id]
+            .summary
+            .parent
+            .filter(|it| open.contains(it))
+    };
+    let top = |id: ThreadId| std::iter::successors(Some(id), above).last();
+    let mut open: Vec<_> = open.iter().copied().collect();
+    open.sort_by_cached_key(|id| (Reverse(top(*id)), *id));
+    open
+}
+
+pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
+    let is_archived = |id: &ThreadId| {
+        let listed = index.threads.get(id);
+        listed.is_some_and(|listed| listed.summary.archived.is_some())
+    };
+    let mut below = family(&index.threads, thread);
+    below.retain(|id| is_archived(id) == is_archived(&thread));
+    below
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OnDevices {
@@ -60,6 +120,7 @@ pub fn alert(index: &Index, name: impl Fn(&str) -> String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::tests::Bench;
     use meh_link::{
         api::{
             WorkerInfo,
@@ -69,7 +130,10 @@ mod tests {
         pairing::DeviceKind,
         shared::Device,
     };
-    use meh_proto::extension::{Kept, Package, Works};
+    use meh_proto::{
+        event::Archived,
+        extension::{Kept, Package, Works},
+    };
 
     const PHONE: &str = "own:phone";
 
@@ -155,5 +219,26 @@ mod tests {
     fn said_when_ready(lacks: &impl Fn(&[(&str, Works, Check)]) -> Index) -> Option<String> {
         let index = lacks(&[("mini", Works::Ready, Check::Over)]);
         alert(&index, str::to_owned)
+    }
+
+    #[test]
+    fn a_projects_threads_are_whole_families_with_the_newest_first() {
+        let mut bench = Bench::new();
+        let old = bench.thread("Checkout", |_| {});
+        let new = bench.thread("Footer", |_| {});
+        let cart = bench.thread("Cart", |its| its.parent = Some(old));
+        let load = bench.thread("Load test", |its| its.parent = Some(cart));
+        let over = bench.thread("Over", |its| its.archived = Some(Archived::Merged));
+        let left = bench.thread("Left by it", |its| its.parent = Some(over));
+        let chats = bench.chats_in(None);
+        bench.chat(chats, "Elsewhere");
+        let index = &bench.index;
+        assert_eq!(
+            threads_in(index, bench.project),
+            [left, new, old, cart, load]
+        );
+        assert_eq!(threads_below(index, old), [cart, load]);
+        assert_eq!(threads_below(index, over), [], "it isn't archived");
+        assert_eq!(threads_below(index, new), []);
     }
 }

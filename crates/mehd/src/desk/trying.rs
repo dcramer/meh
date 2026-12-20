@@ -32,8 +32,10 @@ const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 
 const HOW: &str = "\
 - `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
-- `tools.meh/main.ts` is the panel. `plugin.json` has its name, a Lucide icon, and in `scopes` what it \
-needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, and \
+- `tools.meh/main.ts` is the panel. It's about this thread. For something about the whole project, \
+write `page` in place of `panel`, or both, in it and in `plugin.json`.
+- `plugin.json` has its name, a Lucide icon, and in `scopes` what it \
+needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, `\"threads\": true` to list threads, and \
 `\"say\": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
 - It knows the thread's project, repository, pull request and branch without asking for anything.
 - It's drawn again when you save, and when something it read is different.
@@ -43,10 +45,10 @@ There's no network, and no programs, timers, Node or npm.
 {\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \
 like that, and give npx packages an exact version. It runs as them, so nothing of it starts before they agree \
 beside this thread, and again each time you change it.
-- Once kept it's in every thread, also of other projects. Reading a file that isn't there throws: \
+- Once kept it's in every thread, also of other projects, and a page is for every project. Reading a file that isn't there throws: \
 catch that, and say what's missing with ui.nothing.
 - Call extension_try again after each change, to see what it drew or what's wrong.
-- When they like it, they click Keep it beside this thread. Then it's in every thread, and this \
+- When they like it, they click Keep it beside this thread. Then this \
 folder isn't needed. Don't commit it unless they ask you to.";
 
 struct Agreed {
