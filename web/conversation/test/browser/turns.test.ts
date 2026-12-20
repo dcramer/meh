@@ -750,6 +750,43 @@ test("a step by itself has its time beside it, and steps in a list have theirs i
   assert.ok(gap > 0 && gap < 12, `${gap}`);
 });
 
+test("what a finished thread waits for keeps its distance from what came last", async () => {
+  const table: EventKind = { kind: "shown", by: "show", content: [{ type: "resource", uri: "file:///bench.csv", mime: "text/csv", data: { text: "host,p50\natlas,1.02\n" } }] };
+  const task: EventKind = { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] };
+  const lasts: Record<string, EventKind[]> = { step: [], card: [table], message: [said("m9", "I'll merge it then.")] };
+  const gaps: Record<string, number> = {};
+  for (const [last, events] of Object.entries(lasts)) {
+    for (const [next, more] of [[".waits", []], [".background", [task]]] as const) {
+      const { tab } = await host.open("waiting", {
+        edit: (scene) => {
+          const end = scene.events.pop()!;
+          for (const event of [...events, ...more]) scene.events.push({ ...event, seq: scene.events.length + 1, at_ms: end.at_ms } as Event);
+          scene.events.push({ ...end, seq: scene.events.length + 1 });
+          scene.summary.seq = scene.events.length;
+        },
+      });
+      await tab.run(atRest);
+      gaps[`${last} ${next}`] = await tab.run<number>(`
+        const last = document.querySelector(".turn:last-child > .entry:last-child");
+        const shown = last.querySelector(":scope > .what") ?? last.firstElementChild;
+        return Math.round(document.querySelector("${next}").getBoundingClientRect().top - shown.getBoundingClientRect().bottom)`);
+    }
+  }
+  assert.deepEqual(gaps, { "step .waits": 14, "step .background": 14, "card .waits": 14, "card .background": 14, "message .waits": 22, "message .background": 22 });
+});
+
+test("why a thread hasn't started keeps its distance from the task it was given", async () => {
+  const { tab } = await host.open("task", {
+    edit: (scene) => {
+      scene.events = scene.events.slice(0, scene.events.findIndex(({ kind }) => kind === "user_message") + 1);
+      scene.summary.seq = scene.events.at(-1)!.seq;
+      scene.held = { by: "updating", device: "linux-02" };
+    },
+  });
+  await tab.run(atRest);
+  assert.equal(await tab.run(`return Math.round(document.querySelector(".held").getBoundingClientRect().top - document.querySelector(".turn:last-child > .task > .what").getBoundingClientRect().bottom)`), 24);
+});
+
 test("a message has its own copy button, with the keyboard too, and a long one of yours is cut", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {
@@ -1110,9 +1147,12 @@ test("what's beside a question and a queued message lines up with it, and never 
 });
 
 test("turns that say one quiet thing stay together", async () => {
-  const { tab } = await host.open("waiting");
+  const { tab, scene } = await host.open("quiet");
+  const tell = teller(tab, scene);
+  await tell({ kind: "user_message", id: "m9", device: "01JDEVICE00000000000000001", content: [{ type: "text", text: "Now merge it." }] } as EventKind);
+  await tell({ kind: "turn_started" });
   const [answered, quiet] = await tab.run<number[]>(`
-    return [...document.querySelectorAll(".turn")].slice(-2).map((turn) => turn.getBoundingClientRect().bottom - turn.lastElementChild.getBoundingClientRect().bottom)`);
+    return [...document.querySelectorAll(".log > .turn")].slice(-3, -1).map((turn) => turn.getBoundingClientRect().bottom - turn.lastElementChild.getBoundingClientRect().bottom)`);
   assert.ok(quiet! < answered! / 2, `${answered} after an answer, ${quiet} after a quiet turn`);
 });
 

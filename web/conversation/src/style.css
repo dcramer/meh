@@ -77,7 +77,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .turn:empty { padding-bottom: 0; }
 .turn:has(> :only-child:is(.line, .fold)) { padding-bottom: 10px; }
 main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
-main:has(> .sending[hidden]) > .log > .turn:last-child > .entry:last-child { padding-bottom: 0; }
+.log:not(:has(~ :not([hidden]))) > .turn:last-child > .entry:last-child { padding-bottom: 0; }
 .entry { position: relative; padding-bottom: 14px; }
 :is(.agent, .did, .line) + .you { margin-top: 10px; }
 :is(.agent, .did, .line) + :is(.did, .line) { margin-top: -6px; }
@@ -91,6 +91,7 @@ main:has(> .sending[hidden]) > .log > .turn:last-child > .entry:last-child { pad
 .you > .stamp, .from > .stamp { flex-direction: row-reverse; margin-left: auto; }
 .from > .stamp { margin-block: 0; }
 .agent:not(.aside):last-child { margin-bottom: -14px; }
+main:has(> .sending[hidden]) > .log > .turn:last-child > .agent:not(.aside):last-child { margin-bottom: -6px; }
 .agent:not(.aside) + :is(.did, .line) { margin-top: 0; }
 .what { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -140,7 +141,6 @@ main:has(> .sending[hidden]) > .log > .turn:last-child > .entry:last-child { pad
 .act code, .step-line code { font-size: 12px; color: inherit; }
 .background { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0 calc(-1 * var(--bleed)) 14px; padding: 10px var(--bleed); border-radius: 8px; background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .background[hidden] { display: none; }
-main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden]) > .background { margin-top: 10px; }
 .background li { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; gap: 0 calc(var(--indent) - var(--mark)); }
 .background .mark { display: flex; padding-top: 3px; }
 .background .said { color: var(--text); font-weight: 600; }
