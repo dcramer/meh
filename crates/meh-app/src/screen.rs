@@ -4,7 +4,7 @@ use gpui_kit::{
     *,
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
-use meh_client::link::Link;
+use meh_client::{inputs::Inputs, link::Link};
 use meh_link::api::{
     self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
 };
@@ -18,7 +18,6 @@ use std::{
 const LOOKS_IF_ITS_DRAWN: Duration = Duration::from_secs(5);
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 const LINE: Pixels = px(20.);
-const MOST_WAITING: usize = 200;
 
 struct Shown {
     image: Arc<RenderImage>,
@@ -33,8 +32,7 @@ pub struct Screen {
     name: SharedString,
     shown: Option<Shown>,
     bounds: Bounds<Pixels>,
-    waiting: Vec<Input>,
-    is_sending: bool,
+    inputs: Inputs,
     was_drawn: bool,
     pressed: Option<MouseButton>,
     focus: FocusHandle,
@@ -126,38 +124,6 @@ fn pressed(keystroke: &Keystroke) -> Input {
     }
 }
 
-fn add(waiting: &mut Vec<Input>, input: Input) {
-    let is_a_move = |input: &Input| {
-        matches!(
-            input,
-            Input::Mouse {
-                is: MouseIs::Moved,
-                ..
-            }
-        )
-    };
-    let has_room = waiting.len() < MOST_WAITING;
-    match (waiting.last_mut(), input) {
-        (Some(last), input) if is_a_move(last) && is_a_move(&input) => *last = input,
-        (
-            Some(Input::Wheel {
-                dx, dy, held: was, ..
-            }),
-            Input::Wheel {
-                dx: more_x,
-                dy: more_y,
-                held,
-                ..
-            },
-        ) if *was == held => {
-            *dx += more_x;
-            *dy += more_y;
-        }
-        (_, input) if has_room => waiting.push(input),
-        _ => {}
-    }
-}
-
 impl Screen {
     pub fn new(
         link: Link,
@@ -181,8 +147,7 @@ impl Screen {
             name: name.into(),
             shown: None,
             bounds: Bounds::default(),
-            waiting: vec![],
-            is_sending: false,
+            inputs: Inputs::default(),
             was_drawn: true,
             pressed: None,
             focus: cx.focus_handle(),
@@ -322,16 +287,14 @@ impl Screen {
     }
 
     fn does(&mut self, input: Input, cx: &mut Context<Self>) {
-        add(&mut self.waiting, input);
+        self.inputs.add(input);
         self.send(cx);
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.is_sending || self.waiting.is_empty() {
+        let Some(inputs) = self.inputs.next_to_send() else {
             return;
-        }
-        self.is_sending = true;
-        let inputs = std::mem::take(&mut self.waiting);
+        };
         let (by, id) = (self.by.clone(), self.id.clone());
         let sent = self.link.ask(UseScreen {
             thread: self.thread,
@@ -342,7 +305,7 @@ impl Screen {
         cx.spawn(async move |screen, cx| {
             let sent = sent.await;
             let _ = screen.update(cx, |screen, cx| {
-                screen.is_sending = false;
+                screen.inputs.arrived(sent.is_ok());
                 match sent {
                     Ok(copied) => {
                         if let Some(text) = copied {
@@ -354,10 +317,7 @@ impl Screen {
                         }
                         screen.send(cx);
                     }
-                    Err(why) => {
-                        screen.waiting.clear();
-                        tracing::warn!("couldn't use a screen: {why}");
-                    }
+                    Err(why) => tracing::warn!("couldn't use a screen: {why}"),
                 }
             });
         })
@@ -567,17 +527,6 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    fn moved(x: f32) -> Input {
-        Input::Mouse {
-            is: MouseIs::Moved,
-            x,
-            y: 0.,
-            button: None,
-            clicks: 0,
-            held: Held::default(),
-        }
-    }
-
     #[test]
     fn a_click_lands_where_it_was_made() {
         let its = size(px(1280.), px(800.));
@@ -620,29 +569,5 @@ mod tests {
         assert_eq!(press("left"), ("ArrowLeft".into(), None, false, false));
         assert_eq!(press("shift-tab"), ("Tab".into(), None, false, true));
         assert_eq!(press("ctrl-a"), ("a".into(), None, true, false));
-    }
-
-    #[test]
-    fn what_a_slow_line_has_not_sent_is_put_together() {
-        let wheel = |dy: f32| Input::Wheel {
-            x: 1.,
-            y: 1.,
-            dx: 0.,
-            dy,
-            held: Held::default(),
-        };
-        let key = pressed(&Keystroke::parse("a").unwrap());
-        let mut waiting = vec![];
-        for input in [
-            moved(1.),
-            moved(2.),
-            key.clone(),
-            wheel(3.),
-            wheel(4.),
-            moved(5.),
-        ] {
-            add(&mut waiting, input);
-        }
-        assert_eq!(waiting, [moved(2.), key, wheel(7.), moved(5.)]);
     }
 }

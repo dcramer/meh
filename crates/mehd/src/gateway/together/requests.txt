@@ -114,9 +114,9 @@ PUT    /v2/threads/{thread}/pinned      operate  PinThread
 POST   /v2/threads/{thread}/questions/{question}/answer operate  AnswerQuestion
 POST   /v2/threads/{thread}/read        operate  ReadThread
 POST   /v2/threads/{thread}/restore     operate  RestoreThread
-GET    /v2/threads/{thread}/screens     admin    ListScreens
-GET    /v2/threads/{thread}/screens/{by}/{id} admin    FollowScreen
-POST   /v2/threads/{thread}/screens/{by}/{id}/input admin    UseScreen
+GET    /v2/threads/{thread}/screens     read     ListScreens
+GET    /v2/threads/{thread}/screens/{by}/{id} read     FollowScreen
+POST   /v2/threads/{thread}/screens/{by}/{id}/input operate  UseScreen
 GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 POST   /v2/threads/{thread}/stop        operate  StopThread
 POST   /v2/threads/{thread}/suggestions/{suggestion} operate  ActOnSuggestion

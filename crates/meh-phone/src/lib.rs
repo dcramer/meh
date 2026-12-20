@@ -4,6 +4,7 @@ mod naming;
 mod panel;
 mod phone;
 mod profiles;
+mod screens;
 mod skills;
 mod speech;
 mod starting;
@@ -11,8 +12,10 @@ mod usage;
 mod view;
 
 pub use phone::{Ear, Phone};
+pub use screens::Eye;
 pub use speech::Speech;
 
+use meh_link::api::Picture;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
@@ -36,6 +39,19 @@ impl Caller {
     }
 }
 
+#[repr(C)]
+pub struct Seen {
+    watching: u64,
+    bytes: *const u8,
+    count: usize,
+    is_video: bool,
+    is_whole: bool,
+    width: u32,
+    height: u32,
+}
+
+pub type See = extern "C" fn(*mut c_void, *const Seen);
+
 fn text(pointer: *const c_char) -> Option<String> {
     if pointer.is_null() {
         return None;
@@ -52,6 +68,7 @@ fn text(pointer: *const c_char) -> Option<String> {
 pub unsafe extern "C" fn meh_phone_start(
     home: *const c_char,
     hear: Hear,
+    see: See,
     context: *mut c_void,
 ) -> *mut Phone {
     let Some(home) = text(home) else {
@@ -63,7 +80,19 @@ pub unsafe extern "C" fn meh_phone_start(
         context: context as usize,
     };
     let ear: Ear = Arc::new(move |said| caller.tell(said));
-    match Phone::start(PathBuf::from(home), ear) {
+    let eye: Eye = Arc::new(move |watching, frame| {
+        let seen = Seen {
+            watching,
+            bytes: frame.bytes.0.as_ptr(),
+            count: frame.bytes.0.len(),
+            is_video: frame.picture == Picture::H264,
+            is_whole: frame.is_whole,
+            width: frame.width,
+            height: frame.height,
+        };
+        see(caller.context as *mut c_void, &raw const seen);
+    });
+    match Phone::start(PathBuf::from(home), ear, eye) {
         Ok(phone) => Box::into_raw(Box::new(phone)),
         Err(error) => {
             meh_telemetry::report!(error, "couldn't start");

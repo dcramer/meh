@@ -315,6 +315,29 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_phone_sees_and_uses_what_an_agent_has_open() {
+    let mut remote = remote().await;
+    remote.ready().await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    remote.app = remote.net.join("phone", DeviceKind::Phone).await;
+    let show = json!({"jpeg": "one", "title": "To-dos"});
+    remote.calls(thread, "show", show).await.unwrap();
+
+    let (_screen, first) = remote.sees_a_page(thread).await;
+    assert_eq!(first.bytes.0, b"one");
+    let text = "hi".to_owned();
+    remote.uses(thread, vec![Input::Text { text }]).await;
+    let heard = remote.calls(thread, "heard", json!({"what": "text"})).await;
+    assert!(heard.unwrap().contains(r#""text":"hi""#));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
     let remote = remote().await;
     remote.ready().await;

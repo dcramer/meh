@@ -1,8 +1,8 @@
 use crate::copies::TURNS_AT_FIRST;
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Frame, Hidden, Index, News, SkillsThere, ThreadNews, WantSkills,
-        Whose,
+        Endpoint, ErrorCode, Frame, Hidden, Index, News, OnScreen, SkillsThere, ThreadNews,
+        WantSkills, Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::GetExtensionPackage,
@@ -15,7 +15,7 @@ use meh_link::{
         screen::FollowScreen,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         terminals::{FollowTerminal, TerminalNews},
-        threads::{FollowThread, SearchThreads},
+        threads::{FollowThread, ListScreens, SearchThreads},
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -39,6 +39,7 @@ use tracing::{Instrument, Span, field::Empty};
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 const OLDER_GATEWAY_LOOK: Duration = Duration::from_secs(5);
 const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const LISTS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const FRAMES_WAITING: usize = 2;
 
 mod absence;
@@ -590,6 +591,29 @@ impl Link {
     pub fn accept_code(&self, code: String, device: Option<DeviceId>) -> Asked<()> {
         let code = Hidden(code);
         self.ask(TypeCode { code, device })
+    }
+
+    pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
+        let (link, (out, news)) = (self.clone(), unbounded_channel());
+        let follow = async move {
+            let mut after = 0;
+            loop {
+                match link.ask(ListScreens { thread, after }).await {
+                    Ok(open) if open.at == after => {}
+                    Ok(open) => {
+                        after = open.at;
+                        if out.send(open.all).is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => tokio::time::sleep(LISTS_AGAIN_AFTER).await,
+                }
+            }
+        };
+        Following {
+            news,
+            task: self.runtime.spawn(follow).abort_handle(),
+        }
     }
 
     pub fn follow_screen(&self, asked: FollowScreen) -> Frames {

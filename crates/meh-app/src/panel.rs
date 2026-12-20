@@ -57,7 +57,7 @@ use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::api::{
     OnScreen,
     settings::Change,
-    threads::{KeepNote, ListPanels, ListScreens, UsePanel, WatchFolder},
+    threads::{KeepNote, ListPanels, UsePanel, WatchFolder},
     usage::{GetThreadUsage, ThreadUsed},
 };
 use meh_proto::{
@@ -78,7 +78,6 @@ use std::{
 };
 
 const TERMINAL: &str = "terminal";
-const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const WAITS_TO_HEAR: Duration = Duration::from_millis(600);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -291,19 +290,10 @@ impl Shell {
             return;
         }
         self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
-            let mut after = 0;
-            loop {
-                let Ok(open) = link.ask(ListScreens { thread, after }).await else {
-                    let timer = cx.background_executor().timer(ASKS_AGAIN_AFTER);
-                    timer.await;
-                    continue;
-                };
-                if after == open.at {
-                    continue;
-                }
-                after = open.at;
+            let mut screens = link.follow_screens(thread);
+            while let Some(all) = screens.news.recv().await {
                 let seen = shell.update_in(cx, |shell, window, cx| {
-                    shell.see_screens(&open.all, window, cx);
+                    shell.see_screens(&all, window, cx);
                 });
                 if seen.is_err() {
                     return;

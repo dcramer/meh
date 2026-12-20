@@ -49,7 +49,7 @@ pub struct FollowScreen {
     pub takes_video: bool,
 }
 
-endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Admin => Live<Frame>);
+endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Read => Live<Frame>);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

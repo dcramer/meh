@@ -2,7 +2,9 @@ use crate::{
     drafts::{self, Drafts},
     models::Models,
     naming::name_to_pair_with,
-    panel, profiles, skills,
+    panel, profiles,
+    screens::{Eye, Screens, Which},
+    skills,
     speech::Speech,
     starting::Starting,
     usage, view,
@@ -25,7 +27,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
-    said::{self, BlockRef, Opens},
+    said::{self, BlockRef, Opens, ScreenRef},
     sidebar,
     skills::Offers,
     tells::{Host, Platform},
@@ -35,7 +37,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, News, SkillsThere, StartThread, WantSkills, Whose,
+        Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
         members,
         notifications::{NotificationPage, SayHere},
@@ -44,9 +46,10 @@ use meh_link::{
             GetAgentSignIn, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
             SendAgentSignInCode, StartAgentSignIn, StartChatGptSignIn,
         },
+        screen::FollowScreen,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, ListTurns, MarkUnread, PinThread,
-            RenameThread, RestoreThread,
+            RenameThread, RestoreThread, UseScreen,
         },
         usage::UsageKept,
     },
@@ -315,6 +318,20 @@ enum Ask {
         #[serde(default)]
         at: Option<Value>,
     },
+    Watch {
+        watching: u64,
+        thread: ThreadId,
+        screen: ScreenRef,
+        takes_video: bool,
+    },
+    Unwatch {
+        watching: u64,
+    },
+    UseScreen {
+        thread: ThreadId,
+        screen: ScreenRef,
+        inputs: Vec<Input>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,6 +364,7 @@ enum Done {
     Used(AskedUsage, Result<UsageKept, String>),
     History(Result<NotificationPage, ClientError>),
     Skills(WantSkills, Result<SkillsThere, String>),
+    UsedScreen(Which, Result<Option<String>, ClientError>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -360,7 +378,7 @@ enum Standing {
 }
 
 impl Phone {
-    pub fn start(home: PathBuf, ear: Ear) -> io::Result<Self> {
+    pub fn start(home: PathBuf, ear: Ear, eye: Eye) -> io::Result<Self> {
         std::fs::create_dir_all(&home)?;
         reporting::resume(&home);
         let network = Network::start()?;
@@ -384,6 +402,8 @@ impl Phone {
             home,
             mock: None,
             ear: ear.clone(),
+            eye,
+            screens: Screens::default(),
             runtime: network.handle(),
             board,
             starting: Starting::default(),
@@ -502,6 +522,8 @@ struct Actor {
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
+    eye: Eye,
+    screens: Screens,
     runtime: Handle,
     board: Board,
     starting: Starting,
@@ -810,6 +832,7 @@ impl Actor {
                 Some(finished) = done.recv() => self.finished(finished),
                 Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
+                (thread, open) = self.screens.news() => self.has_open(thread, &open),
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.say_its_used(),
@@ -818,8 +841,48 @@ impl Actor {
         }
     }
 
+    fn has_open(&mut self, thread: ThreadId, open: &[OnScreen]) {
+        let refs = open.iter().map(|it| ScreenRef {
+            by: it.by.clone(),
+            id: it.id.clone(),
+        });
+        self.page.has_open(thread, refs.collect());
+        self.tell(json!({"heard": "screens", "thread": thread, "open": open}));
+    }
+
+    fn follow_screens(&mut self) {
+        let has_some =
+            |thread: &ThreadId| self.screens.of() == Some(*thread) || self.page.shows_a_screen();
+        let sees = self
+            .page
+            .thread()
+            .filter(|_| self.in_front)
+            .filter(has_some);
+        if sees != self.screens.of() {
+            self.screens.follow(sees.zip(self.board.link.as_ref()));
+        }
+    }
+
+    fn use_screen(&self, which: Which, inputs: Option<Vec<Input>>) {
+        let (Some(inputs), Some(link)) = (inputs, &self.board.link) else {
+            return;
+        };
+        let (thread, by, id) = which.clone();
+        let sent = link.ask(UseScreen {
+            thread,
+            by,
+            id,
+            inputs,
+        });
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let _ = done.send(Done::UsedScreen(which, sent.await));
+        });
+    }
+
     fn settle(&mut self) {
         self.dirty |= self.board.has_changed();
+        self.follow_screens();
         let Some(thread) = self.page.thread() else {
             self.waiting = None;
             return;
@@ -1089,6 +1152,16 @@ impl Actor {
 
     fn finished(&mut self, done: Done) {
         match done {
+            Done::UsedScreen(which, answer) => {
+                if let Err(error) = &answer {
+                    tracing::warn!("couldn't use a screen: {error}");
+                }
+                let more = self.screens.arrived(&which, answer.is_ok());
+                self.use_screen(which, more);
+                if let Ok(Some(text)) = answer {
+                    self.tell(json!({"heard": "copy", "text": text}));
+                }
+            }
             Done::History(page) => {
                 self.loads_history = false;
                 match (page, &mut self.history) {
@@ -1211,6 +1284,7 @@ impl Actor {
         }
         if let Ask::InBack = ask {
             self.in_front = false;
+            self.screens.looks_away();
             return self.reply(id, Ok(Value::Null));
         }
         if let Ask::FallsAsleep = ask {
@@ -1614,6 +1688,37 @@ impl Actor {
                 let link = link.clone();
                 self.asking(id, panel::open(link, thread, panel, at));
             }
+            Ask::Watch {
+                watching,
+                thread,
+                screen: ScreenRef { by, id: its },
+                takes_video,
+            } => {
+                let eye = self.eye.clone();
+                let screen = FollowScreen {
+                    thread,
+                    by,
+                    id: its,
+                    takes_video,
+                };
+                self.screens
+                    .watch(&self.runtime, &link, watching, screen, eye);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::Unwatch { watching } => {
+                self.screens.unwatch(watching);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::UseScreen {
+                thread,
+                screen: ScreenRef { by, id: its },
+                inputs,
+            } => {
+                let which = (thread, by, its);
+                let inputs = self.screens.uses(&which, inputs);
+                self.use_screen(which, inputs);
+                self.reply(id, Ok(Value::Null));
+            }
         }
     }
 
@@ -1689,9 +1794,15 @@ impl Actor {
                     self.open_attachment(thread, BlockRef { seq, index });
                 }
             }
-            Wants::Panel(..) | Wants::Screen(_) => {
-                self.is_elsewhere("Open that in meh on your computer")
+            Wants::Screen(ScreenRef { by, id }) => {
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "panel": "screen",
+                    "at": {"by": by, "id": id},
+                }));
             }
+            Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
             Wants::SignIn => {
                 if let Some(listed) = self.board.index.threads.get(&thread) {
                     self.tell(json!({
@@ -1936,6 +2047,7 @@ mod tests {
         let phone = Phone::start(
             home.clone(),
             Arc::new(move |said| drop(ear.lock().map(|ear| ear.send(said)))),
+            Arc::new(|_, _| {}),
         )
         .expect("the phone starts");
         Trial { phone, heard, home }
@@ -2087,6 +2199,8 @@ mod tests {
             home: home.clone(),
             mock: None,
             ear: ear.clone(),
+            eye: Arc::new(|_, _| {}),
+            screens: Screens::default(),
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
@@ -2902,6 +3016,66 @@ mod tests {
         assert_eq!(waits(Waiting::Offline, true), "away", "what was read stays");
         assert_eq!(waits(Waiting::Loading, false), "loading");
         assert_eq!(waits(Waiting::Loading, true), "no");
+    }
+
+    #[test]
+    fn what_an_agent_has_open_is_followed_while_you_see_its_card() {
+        let mut bench = bench();
+        showing(&mut bench, &json!([]));
+        bench.actor.in_front = true;
+        bench.actor.settle();
+        assert_eq!(bench.actor.screens.of(), None);
+
+        let thread = bench.thread(None);
+        let summary = bench.actor.board.index.threads[&thread].summary.clone();
+        let mut copy = meh_client::copies::Copy::starting(summary);
+        let used = json!({
+            "seq": 1, "at_ms": 1, "kind": "screen_used",
+            "by": "browser", "id": "a", "title": "To-dos", "content": [],
+        });
+        copy.events
+            .push(serde_json::from_value(used).expect("an event"));
+        bench.actor.copies.keep(thread, &copy);
+        bench.actor.page.open(&bench.actor.board, thread, None);
+        bench.is_ready();
+        bench.actor.settle();
+        assert_eq!(bench.actor.screens.of(), Some(thread));
+
+        let open = OnScreen {
+            by: "browser".into(),
+            id: "a".into(),
+            title: "To-dos".into(),
+            ..OnScreen::default()
+        };
+        bench.heard();
+        bench.actor.has_open(thread, std::slice::from_ref(&open));
+        let heard = bench.heard();
+        let told = json!({"heard": "screens", "thread": thread, "open": [open]});
+        assert!(heard.contains(&told), "{heard:?}");
+
+        let screen = json!({"by": "browser", "id": "a"});
+        says(
+            &mut bench,
+            thread,
+            json!({"call": "openScreen", "screen": screen}),
+        );
+        let opens =
+            json!({"heard": "open_panel", "thread": thread, "panel": "screen", "at": screen});
+        assert_eq!(bench.heard(), [opens]);
+
+        bench.ask(json!({
+            "ask": "watch", "id": 4, "watching": 7, "thread": thread, "screen": screen, "takes_video": true,
+        }));
+        bench.ask(json!({
+            "ask": "use_screen", "id": 5, "thread": thread, "screen": screen, "inputs": [{"do": "text", "text": "hi"}],
+        }));
+        for said in bench.heard() {
+            assert!(said["error"].is_null(), "{said}");
+        }
+
+        bench.ask(json!({"ask": "in_back"}));
+        bench.actor.settle();
+        assert_eq!(bench.actor.screens.of(), None);
     }
 
     #[test]

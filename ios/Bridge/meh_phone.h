@@ -1,12 +1,25 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 typedef struct Phone Phone;
 typedef void (*MehHear)(void *context, const char *said);
 
-Phone *meh_phone_start(const char *home, MehHear hear, void *context);
+typedef struct {
+    uint64_t watching;
+    const uint8_t *bytes;
+    size_t count;
+    bool is_video;
+    bool is_whole;
+    uint32_t width;
+    uint32_t height;
+} MehSeen;
+
+typedef void (*MehSee)(void *context, const MehSeen *seen);
+
+Phone *meh_phone_start(const char *home, MehHear hear, MehSee see, void *context);
 void meh_phone_ask(const Phone *phone, const char *asked);
 uint16_t meh_phone_raise_fence(const Phone *phone);
 void meh_phone_speech(const Phone *phone, const char *asked);

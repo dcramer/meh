@@ -27,10 +27,10 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 
 | Scope | For |
 | --- | --- |
-| **`read`** | Threads and the files in their folders, the index, what was used |
-| **`operate`** | Starting and answering threads, and a new project. Nothing that loses work for good |
+| **`read`** | Threads and the files in their folders, the index, what was used, what an agent has open |
+| **`operate`** | Starting and answering threads, using what an agent has open, and a new project. Nothing that loses work for good |
 | **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles |
-| **`admin`** | Everything else: devices, keys, settings, files, screens |
+| **`admin`** | Everything else: devices, keys, settings, files |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`app`** | Choosing the gateway, and letting an extension's program run. Only for somebody who sees the desktop app |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |

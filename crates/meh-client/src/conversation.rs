@@ -556,6 +556,12 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    pub fn shows_a_screen(&self) -> bool {
+        let is_one = |event: &Event| matches!(event.kind, EventKind::ScreenUsed { .. });
+        self.read(|copy| copy.events.iter().any(is_one))
+            .unwrap_or(false)
+    }
+
     fn tell_screens(&self) {
         if let Some((thread, open)) = &self.screens {
             let thread = *thread;

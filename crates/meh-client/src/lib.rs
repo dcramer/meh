@@ -21,6 +21,7 @@ pub mod folders;
 pub mod frames;
 pub mod harness;
 pub mod holds;
+pub mod inputs;
 pub mod limits;
 pub mod link;
 pub mod load;

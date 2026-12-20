@@ -629,7 +629,7 @@ pub struct ListScreens {
 }
 
 asks_a_thread!(
-    ListScreens: GET "/v2/threads/{thread}/screens" (thread), Admin => Open,
+    ListScreens: GET "/v2/threads/{thread}/screens" (thread), Read => Open,
     for_thread::SeeScreens: |it| for_thread::SeeScreens { after: it.after }
 );
 
@@ -642,7 +642,7 @@ pub struct UseScreen {
 }
 
 asks_a_thread!(
-    UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Admin => Option<String>,
+    UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Operate => Option<String>,
     for_thread::UseScreen: |it| {
         let (by, id, inputs) = (it.by, it.id, it.inputs);
         for_thread::UseScreen { by, id, inputs }
