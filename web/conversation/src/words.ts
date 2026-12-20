@@ -1,5 +1,5 @@
-import type { Held, ModelChoice, Names, PullRequest, Sender, Step, StepKind, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, isRunning, stateOf } from "./items.ts";
+import type { Held, ModelChoice, Names, PlanItem, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -393,16 +393,24 @@ export function withoutColours(output: string): string {
   return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 }
 
-export function took({ began, ended }: Subthread, now: number): string {
-  const ms = Math.max(0, (ended ?? now) - began);
-  if (ms >= 60_000) return brief(ms);
-  return ended === null ? "" : spent(ms);
+export function nextInPlan(items: PlanItem[], most: number): PlanItem[] {
+  const are = (status: PlanItem["status"]) => items.filter((item) => item.status === status);
+  const near = [...are("doing"), ...are("pending"), ...are("done").reverse()].slice(0, most);
+  return items.filter((item) => near.includes(item));
 }
 
-export function facts(subthread: Subthread, now: number): string {
-  const { device, pr, is_away } = subthread.now ?? {};
-  const time = is_away ? "offline" : stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
-  return [device, pr && `#${pr.number}`, time].filter(Boolean).join(", ");
+export function restOfPlan(items: PlanItem[], shown: PlanItem[]): string {
+  const rest = items.filter((item) => !shown.includes(item));
+  const done = rest.filter(({ status }) => status === "done").length;
+  return [done && `${done} done`, rest.length - done && `${rest.length - done} more`].filter(Boolean).join(", ");
+}
+
+export const running = (ms: number) => (ms >= 60_000 ? brief(ms) : "");
+
+export const took = (ms: number | null) => (ms === null ? "" : running(ms) || spent(ms));
+
+export function beside(now: SubthreadNow | null, time: string): string {
+  return [now?.device, now?.pr && `#${now.pr.number}`, time].filter(Boolean).join(", ");
 }
 
 const SILENT_MS = 5 * 60_000;

@@ -1,5 +1,5 @@
-import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isFile, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
+import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -60,13 +60,15 @@ export class Turns {
   readonly #arrivedAs = new Map<Id, Id>();
   #isTold = false;
   background: Task[] = [];
+  going: Going[] = [];
   asideRev = 0;
   news = 0;
   #changed = new Set<Turn>();
   #groups = new Map<string | null, ItemOf<"steps">>();
   #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
   #questions = new Map<Id, Of<"question">>();
-  #subthreads = new Map<Id, { is: Subthread; shown: Of<"subthreads">[] }>();
+  #began = new Map<Id, { title: string; at: number }>();
+  #results = new Map<Id, (Of<"subthreads"> & { result: Result })[]>();
   #suggestions = new Map<Id, Of<"suggestions">>();
   #offers = new Set<Id>();
   #pause: Of<"pause"> | null = null;
@@ -110,10 +112,6 @@ export class Turns {
       return true;
     }
     return false;
-  }
-
-  get hasRunningSubthread(): boolean {
-    return [...this.#subthreads.values()].some(({ is }) => !hasEnded(is));
   }
 
   spot(event: Event): Spot | null {
@@ -293,19 +291,13 @@ export class Turns {
         break;
       case "subthread_started": {
         const { thread, title } = event;
-        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
-        this.#subthreads.set(thread, subthread);
-        this.#showSubthread(subthread, this.#working(), key, at);
-        const files = (event.files ?? []).filter(isFile);
-        if (files.length) this.#say({ key: `${key} files`, is: "contact", did: "gave", thread, title, message: "", files }, at);
+        this.#began.set(thread, { title, at });
+        this.#say({ key, is: "contact", did: "began", thread, title, message: "", files: (event.files ?? []).filter(isFile) }, at);
         break;
       }
       case "subthread_finished": {
-        const subthread = this.#subthreads.get(event.thread);
-        if (!subthread) break;
-        Object.assign(subthread.is, { ended: at, end: event.end, said: event.summary });
-        for (const { turn, item } of subthread.shown) this.#touch(turn, item);
-        if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
+        const isBetween = this.last?.state === "done" || this.last?.state === "ahead";
+        this.#showResult(event, isBetween ? this.#between(seq) : this.#working(), key, at);
         this.#leaveOutWhatResultsSay();
         break;
       }
@@ -425,16 +417,28 @@ export class Turns {
     return this.last ?? this.#open("0");
   }
 
-  #showSubthread({ is, shown }: { is: Subthread; shown: Of<"subthreads">[] }, turn: Turn, key: string, at: number) {
+  #showResult({ thread, title, summary, end, waits_for_you }: Extract<EventKind, { kind: "subthread_finished" }>, turn: Turn, key: string, at: number) {
+    const now = this.#now[thread] ?? null;
+    const known = this.#began.get(thread);
+    const began = known?.at ?? now?.began_ms;
+    const result: Result = {
+      thread, title: known?.title ?? (title || now?.title || "Subthread"), tookMs: began === undefined ? null : Math.max(0, at - began),
+      end, said: summary, asks: waits_for_you ?? false, isLatest: true, now,
+    };
+    const before = this.#results.get(thread) ?? [];
+    for (const one of before) {
+      if (!one.result.isLatest) continue;
+      one.result.isLatest = false;
+      this.#touch(one.turn, one.item);
+    }
     const last = turn.items.length > turn.leadCount ? this.#latest(turn) : null;
-    is.shownIn = last?.is === "subthreads" ? last.key : key;
     if (last?.is !== "subthreads") {
-      shown.push(this.#say({ key, is: "subthreads", threads: [is] }, at, turn));
+      this.#results.set(thread, [...before, { ...this.#say({ key, is: "subthreads", results: [result] }, at, turn), result }]);
       return;
     }
-    if (last.threads.includes(is)) return;
-    last.threads.push(is);
-    shown.push({ turn, item: last });
+    const same = last.results.findIndex((one) => one.thread === thread);
+    last.results.splice(same < 0 ? last.results.length : same, 1, result);
+    this.#results.set(thread, [...before.filter(({ item }) => item !== last), { turn, item: last, result }]);
     this.#touch(turn, last);
   }
 
@@ -453,9 +457,8 @@ export class Turns {
 
   #hasResultsOf(wait: Wait | undefined): boolean {
     if (wait?.for.what !== "threads" || this.last?.state !== "ahead") return false;
-    const all = wait.for.threads.map((thread) => this.#subthreads.get(thread));
-    const isHere = ({ turn }: Of<"subthreads">) => turn === this.last;
-    return all.every((one) => one && hasEnded(one.is)) && all.some((one) => one!.shown.some(isHere));
+    const all = wait.for.threads.map((thread) => this.#results.get(thread)?.at(-1));
+    return all.every((one) => one) && all.some((one) => one!.turn === this.last);
   }
 
   #between(seq: number): Turn {
@@ -757,12 +760,23 @@ export class Turns {
 
   showSubthreads(now: Record<Id, SubthreadNow>) {
     this.#now = now;
-    for (const [thread, { is, shown }] of this.#subthreads) {
+    const going = Object.entries(now).filter(([, one]) => isGoing(one)).map(([thread, one]) => ({ ...one, thread }));
+    const needsYou = ({ state }: Going) => Number(state === "needs_you");
+    this.going = going.sort((a, b) => needsYou(b) - needsYou(a) || a.began_ms - b.began_ms);
+    this.asideRev++;
+    for (const [thread, shown] of this.#results) {
       const next = now[thread] ?? null;
-      if (JSON.stringify(is.now) === JSON.stringify(next)) continue;
-      is.now = next;
-      for (const { turn, item } of shown) this.#touch(turn, item);
+      for (const { turn, item, result } of shown) {
+        if (JSON.stringify(result.now) === JSON.stringify(next)) continue;
+        result.now = next;
+        this.#touch(turn, item);
+      }
     }
+  }
+
+  get awaited(): Wait[] {
+    const isGoing = (thread: Id) => this.going.some((one) => one.thread === thread);
+    return this.waits.filter((wait) => wait.for.what !== "threads" || !wait.for.threads.every(isGoing));
   }
 
   #givePr(turn: Turn, pr: PullRequest) {

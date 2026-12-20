@@ -59,7 +59,7 @@ test("two hundred steps move nothing you're reading in the opened work, and swap
         turn.querySelector(".fold .act").click();
         known.clear();
         ${atRest}
-        box.scrollTop = box.scrollHeight - box.clientHeight - 1500;
+        box.scrollTop = box.scrollHeight - box.clientHeight - 1474;
         ${atRest}
         reading = [...document.querySelectorAll(".turn .entry[data-key]")].map((node) => ({ node, ...node.getBoundingClientRect().toJSON() })).filter((at) => at.bottom > 0 && at.top < 450);
       }

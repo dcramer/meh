@@ -210,6 +210,8 @@ export type StepStatus = "running" | "done" | "failed";
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 
 export type SubthreadNow = {
+  title: string;
+  began_ms: number;
   state: SubthreadState;
   is_working: boolean;
   is_away: boolean;

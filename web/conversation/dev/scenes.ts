@@ -135,7 +135,17 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
     ...idle, seq: events.length, title, ...more,
   };
   const thread = `01JTHREAD${title.replace(/[^A-Za-z]/g, "").toUpperCase().padEnd(17, "0").slice(0, 17)}`;
-  return { thread, summary, events, ...(live && { live }) };
+  return { thread, summary, events, subthreads: subthreadsIn(events), ...(live && { live }) };
+}
+
+function subthreadsIn(events: Event[]): Record<string, SubthreadNow> {
+  const all: Record<string, SubthreadNow> = {};
+  for (const event of events) {
+    if (event.kind === "subthread_started") all[event.thread] = { title: event.title, began_ms: event.at_ms, state: "working", is_working: true, is_away: false, asks: null, device: null, pr: null };
+    const over = event.kind === "subthread_finished" && all[event.thread];
+    if (over) Object.assign(over, { state: "quiet", is_working: false });
+  }
+  return all;
 }
 
 const ANALYSIS = "01JTHREADANALYSIS000000000";
@@ -164,6 +174,27 @@ export const card: PrCard = {
 };
 
 const DOCS_ARE_LIVE = 'until curl -sL https://example.com/docs/threads/ | grep -q "under the thread that started them, in the order they started"; do sleep 10; done';
+
+const PACKAGES = ["api", "auth", "billing", "cache", "cli", "db", "docs", "email", "events", "jobs", "logs", "metrics", "mobile", "payments", "queue", "search", "storage", "sync", "ui", "web"];
+
+const moving = (name: string, i: number) => ({ thread: `01JTHREADPACKAGE${String(i).padStart(10, "0")}`, title: `Move ${name} to the new client` });
+
+function crowded(now: number): Scene {
+  const threads = PACKAGES.map(moving);
+  const made = scene("Move to the new client", [
+    [30, { kind: "user_message", id: "m1", device: DESK, content: text("Move every package to the new client.") }],
+    [30, { kind: "turn_started" }],
+    [29, { kind: "plan", items: PACKAGES.map((name, i) => ({ text: `Review and merge \`${name}\``, status: i < 12 ? "done" : i === 12 ? "doing" : "pending" })) }],
+    ...threads.map((one, i): Line => [28 - i, { kind: "subthread_started", ...one }]),
+    [6, { kind: "background", tasks: [{ id: "b1", subject: "npm run dev" }] }],
+    [2, { kind: "agent_message", id: "m2", content: text("Twelve are merged. I'm reading what `mobile` changed.") }],
+    [0.4, { kind: "step", id: "s1", action: "run", subject: "npm test -w mobile", status: "running" }],
+    [0.2, { kind: "user_message", id: "m3", device: DESK, queued: true, content: text("Leave payments for last.") }],
+  ], now);
+  const asks = made.subthreads![threads[13]!.thread]!;
+  Object.assign(asks, { state: "needs_you", is_working: false, asks: "The old client retries a payment twice. Should the new one?" });
+  return made;
+}
 
 export function scenes(now: number): Record<string, Scene> {
   const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false } as const;
@@ -348,11 +379,21 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
-        [INSTALLS.linux]: { state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
-        [INSTALLS.macos]: { state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
+        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
+        [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
+        [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },
     },
+
+    crowded: crowded(now),
+    manyResults: scene("Move to the new client", [
+      [30, { kind: "user_message", id: "m1", device: DESK, content: text("Move every package to the new client.") }],
+      [30, { kind: "turn_started" }],
+      ...PACKAGES.map((name, i): Line => [28, { kind: "subthread_started", ...moving(name, i) }]),
+      [27, { kind: "agent_message", id: "m2", content: text("Each package has a subthread now.") }],
+      [27, { kind: "turn_finished", outcome: "finished", usage }],
+      ...PACKAGES.map((name, i): Line => [22 - i, { kind: "subthread_finished", ...moving(name, i), ...(name === "billing" ? { summary: "Failed: No space left on device", end: "failed" } : { summary: `\`${name}\` uses the new client, and its tests pass.`, end: "finished" }) }]),
+    ], now),
 
     yourTurn: scene("Release 2.5", [...handedOut,
       [9, { kind: "waiting", id: "w1", for: { what: "threads", threads: [INSTALLS.linux] }, text: "\"Install on Linux\"", until_ms: now + 56 * MINUTE }],

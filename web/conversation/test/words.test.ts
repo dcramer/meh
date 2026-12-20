@@ -4,7 +4,7 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type ItemOf, type Turn, needsFix, stretches, toneOf } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { tones } from "./from-rust.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
@@ -163,9 +163,8 @@ test("under a reply is what changed, and the pull request with its checks", () =
 });
 
 test("a subthread's time is in minutes, or seconds once it's done", () => {
-  const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, said: "", now: null, shownIn: "" };
-  const times = [[null, 40_000], [null, 4.5 * MINUTE], [40_000, 0], [72 * MINUTE, 0]] as const;
-  assert.deepEqual(times.map(([ended, now]) => took({ ...thread, ended }, now)), ["", "4m", "40s", "1h 12m"]);
+  assert.deepEqual([40_000, 4.5 * MINUTE].map(running), ["", "4m"]);
+  assert.deepEqual([null, 40_000, 72 * MINUTE].map(took), ["", "40s", "1h 12m"]);
 });
 
 test("what it told another thread is quoted, up to a line", () => {

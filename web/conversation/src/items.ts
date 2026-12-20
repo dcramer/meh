@@ -3,8 +3,8 @@ import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRe
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number };
-export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string; now: SubthreadNow | null; shownIn: string };
-export type SubthreadState = "needs-you" | "running" | "later" | SubthreadEnd;
+export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null };
+export type Going = SubthreadNow & { thread: Id };
 export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
 
@@ -18,7 +18,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean | null }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number }
-  | { is: "subthreads"; threads: Subthread[] }
+  | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
@@ -26,7 +26,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "note"; text: string; isDone?: boolean }
   | { is: "quiet"; text: string; isDone?: boolean }
   | { is: "yourTurn"; text: string }
-  | { is: "contact"; did: "told" | "gave" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
+  | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
   | { is: "away"; seq: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
@@ -68,18 +68,11 @@ export function isPicture(block: Block): boolean {
   return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
 }
 
-export const hasEnded = ({ ended }: Subthread) => ended !== null;
+export const isGoing = ({ state }: SubthreadNow) => state === "needs_you" || state === "working" || state === "later";
 
-export function stateOf({ ended, end, now }: Subthread): SubthreadState {
-  if (now?.state === "needs_you") return "needs-you";
-  if (now?.state === "later") return "later";
-  if (ended === null || now?.state === "working") return "running";
-  return end;
-}
+export const shownResults = ({ results }: ItemOf<"subthreads">) => results.filter(({ asks, isLatest, now }) => !(asks && isLatest && now?.state === "needs_you"));
 
-export const stillIn = ({ key, threads }: ItemOf<"subthreads">) => threads.filter(({ shownIn }) => shownIn === key);
-
-const hasMoved = (item: Item) => item.is === "subthreads" && !stillIn(item).length;
+const isEmpty = (item: Item) => item.is === "subthreads" && !shownResults(item).length;
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
@@ -128,7 +121,7 @@ export interface Stretch {
 export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";
 
 export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
-  const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !hasMoved(item));
+  const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !isEmpty(item));
   return begun && quiet ? here.filter((item) => !isNews(item) || item.is === "subthreads") : here;
 }
 
@@ -144,7 +137,7 @@ export function stretches(turn: Turn): Stretch[] {
     items = [];
   };
   for (const item of turn.items.slice(turn.leadCount)) {
-    if (hasMoved(item)) continue;
+    if (isEmpty(item)) continue;
     items.push(item);
     const ends = item.is === "question" ? item : answersOf(item);
     if (ends) end(true, ends);

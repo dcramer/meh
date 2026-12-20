@@ -7,6 +7,7 @@ import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
+import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { clockOn } from "./time.ts";
 import * as words from "./words.ts";
 
@@ -120,7 +121,7 @@ export class LineView implements ItemView {
         const open = drawThread(item, send);
         const files = item.files.length ? [drawFiles(item.files, this.#context)] : [];
         if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send), ...files];
-        if (item.did === "gave") return ["told", "Gave ", open, ...files];
+        if (item.did === "began") return ["told", "Started ", open, ...files];
         if (item.did === "started") return ["told", "Started ", open, " in its own thread"];
         return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
       }
@@ -177,23 +178,47 @@ const PLAN = { pending: "pending", doing: "doing", done: "done" } as const;
 export class PlanView implements ItemView {
   readonly el: HTMLElement;
   #list = el("ol", { class: "plan", label: "Plan" });
-  #send: Send;
+  #lines: HTMLElement[] = [];
+  #context: ViewContext;
+  #item: ItemOf<"plan">;
+  #rest = new Rest(() => this.#toggle());
 
-  constructor(item: ItemOf<"plan">, { send }: ViewContext) {
-    this.#send = send;
+  constructor(item: ItemOf<"plan">, context: ViewContext) {
+    this.#context = context;
+    this.#item = item;
     this.el = row(item, this.#list);
     this.update(item);
   }
 
   update(item: Item) {
-    const { items } = item as ItemOf<"plan">;
-    items.forEach(({ text, status }, i) => {
-      let line = this.#list.children[i];
-      if (!line) this.#list.append((line = el("li", {}, el("span", { class: "mark" }), el("span"))));
+    this.#item = item as ItemOf<"plan">;
+    const { items } = this.#item;
+    const isOpen = this.#context.opened.has(this.#key);
+    const shown = isMany(items.length) && !isOpen ? words.nextInPlan(items, ARE_SHOWN) : items;
+    shown.forEach(({ text, status }, i) => {
+      const line = (this.#lines[i] ??= el("li", {}, el("span", { class: "mark" }), el("span")));
       line.className = status;
       setIcon(line.firstElementChild!, PLAN[status]);
-      patch(line.lastElementChild!, drawSaid(text, this.#send));
+      patch(line.lastElementChild!, drawSaid(text, this.#context.send));
+      if (this.#list.children[i] !== line) this.#list.insertBefore(line, this.#list.children[i] ?? null);
     });
-    while (this.#list.children.length > items.length) this.#list.lastElementChild!.remove();
+    for (const line of this.#lines.splice(shown.length)) line.remove();
+    this.#rest.el.remove();
+    if (!isMany(items.length)) return;
+    this.#rest.show(words.restOfPlan(items, shown), isOpen);
+    this.#list.append(this.#rest.el);
+  }
+
+  get #key(): string {
+    return `plan ${this.#item.key}`;
+  }
+
+  #toggle() {
+    const { opened, keep } = this.#context;
+    keep(this.#list, () => {
+      if (!opened.delete(this.#key)) opened.add(this.#key);
+      this.update(this.#item);
+    });
+    this.#rest.focus();
   }
 }

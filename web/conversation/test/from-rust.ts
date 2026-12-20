@@ -185,8 +185,8 @@ export const tones: [PullRequest, Tone][] = [
 ];
 
 export const subthreads: SubthreadNow[] = [
-  {"state":"needs_you","is_working":false,"is_away":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}},
-  {"state":"working","is_working":true,"is_away":true,"asks":null,"device":null,"pr":null},
+  {"title":"text","began_ms":1,"state":"needs_you","is_working":false,"is_away":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}},
+  {"title":"text","began_ms":1,"state":"working","is_working":true,"is_away":true,"asks":null,"device":null,"pr":null},
 ];
 
 export const hosts: Host[] = [
@@ -211,7 +211,7 @@ export const tells: Tell[] = [
   {"tell":"summary","summary":{"seq":1,"title":"Compare phones","profile":"00000000000000000000000001","pr":null,"away_since_ms":1}},
   {"tell":"sending","messages":[{"id":"00000000000000000000000001","at_ms":1,"queued":false,"starts":false,"goes_back":true,"busy":false,"waits":null,"not_sent":"text","content":[{"type":"text","text":"text"}]}]},
   {"tell":"pullRequest","thread":"00000000000000000000000001","card":{"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":{"files":1,"added":2,"removed":3},"trouble":"text"}},
-  {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"state":"needs_you","is_working":false,"is_away":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}}}},
+  {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"title":"text","began_ms":1,"state":"needs_you","is_working":false,"is_away":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}}}},
   {"tell":"held","thread":"00000000000000000000000001","held":{"by":"away","device":"desk"}},
   {"tell":"look","look":{"isDark":true,"colours":{"ink":"#191a1d","rail":"#0c0d0e","panel":"#222326","hover":"#1a1b1c","pick":"#313233","raise":"#28292c","raise_2":"#36373a","raise_3":"#3f4043","key":"#494a4e","pop":"#26272a","bar":"#5c5d61","branch":"#525357","line":"#3c3d40","underline":"#4b4c4f","deep":"#111215","text":"#f1efeb","thread":"#dddcd8","yours":"#c3c2c0","quiet":"#acabaa","faint":"#a2a1a0","ring":"#8e8e8e","code":"#d0cfcc","needs_you":"#f0b341","news":"#7cc4dc","failed":"#ef7b62","added":"#7fb2ee","removed":"#f09855","open":"#7fc08a","merged":"#b69cf2","added_row":"#242a32","added_text":"#b3ceee","removed_row":"#2f2825","removed_text":"#f3c09c","focus":"#bbdbe4"}}},
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work"}},"models":{"00000000000000000000000001":{"opus":"Opus"}}}},

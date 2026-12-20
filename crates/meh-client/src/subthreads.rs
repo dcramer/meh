@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadNow"))]
 pub struct Now {
+    pub title: String,
+    pub began_ms: u64,
     pub state: State,
     pub is_working: bool,
     pub is_away: bool,
@@ -34,6 +36,8 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .map(|(id, listed)| {
             let summary = &listed.summary;
             let now = Now {
+                title: summary.title.clone(),
+                began_ms: id.created_ms(),
                 state: listed.status.is,
                 is_working: listed.status.moves(),
                 is_away: listed.status.is_away,
@@ -112,11 +116,11 @@ mod tests {
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
-            json!({"state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "pr": null})
+            json!({"title": "Linux", "began_ms": here.created_ms(), "state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "pr": null})
         );
         assert_eq!(
             told(there),
-            json!({"state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
+            json!({"title": "macOS", "began_ms": there.created_ms(), "state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
         assert_eq!(told(both)["asks"], "Sign in to Codex again");

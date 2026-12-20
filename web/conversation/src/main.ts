@@ -1,12 +1,12 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
 import { Asks, WholeSteps } from "./asks.ts";
-import { Background } from "./background.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
+import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
@@ -125,12 +125,12 @@ const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
 const heldLine = new HeldLine(send);
-const background = new Background(context);
+const going = new GoingBox(context);
 const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const column = el("main", {}, earlier, conversation.el, onItsWay.el, background.el, waits.el, heldLine.el, catchingUp);
+const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -233,8 +233,8 @@ function drawAside() {
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, running, last?.state === "paused");
-  waits.update(running ? [] : turns.waits, running ? [] : turns.wakeUps);
-  background.update(turns.background);
+  waits.update(running ? [] : turns.awaited, running ? [] : turns.wakeUps);
+  going.update(turns.going, turns.background);
 }
 
 function dismiss(): boolean {
@@ -257,7 +257,7 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null);
-  if (document.hidden || (since === null && !turns.hasRunningSubthread && !saidHeld)) return;
+  if (document.hidden || (since === null && !turns.going.length && !saidHeld)) return;
   ticking = setTimeout(() => {
     tick();
     keepTime();
@@ -266,7 +266,7 @@ function keepTime() {
 function tick() {
   drawHeld();
   conversation.tick(clock());
-  background.tick(clock());
+  going.tick(clock());
 }
 document.addEventListener("visibilitychange", () => {
   tick();
@@ -496,7 +496,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (!thread) return;
     if (next.live === "trouble") return setTrouble(next.text);
     if (next.live === "thinking") return setTrouble();
-    if (next.live === "background") return background.hear(next);
+    if (next.live === "background") return going.hear(next);
     if (next.live !== "text") return;
     setTrouble();
     turns.hear(next, Date.now());

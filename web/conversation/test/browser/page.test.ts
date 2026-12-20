@@ -181,7 +181,7 @@ test("cards, the queue and a question end where the composer does, beside a scro
 });
 
 test("every mark is on the edge everything starts on, and its words are as far in", async () => {
-  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".subthreads"], heard: [".from"], waiting: [".waits"], background: [".background"], paused: [".log > .turn > .line"] };
+  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".subthreads", ".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
   for (const [scene, places] of Object.entries(marks)) {
     for (const width of [1000, 360]) {
       const { tab } = await host.open(scene, { width, height: 900 });
@@ -409,7 +409,7 @@ test("a turn on a device that went offline stands still until it's back", async 
   const { tab, scene } = await host.open("running");
   const looks = () => tab.run<{ said: string; moves: number }>(`return {
     said: document.querySelector(".log").innerText,
-    moves: document.getAnimations().filter((one) => one.animationName === "flash" && !one.effect.target.closest(".subthreads")).length,
+    moves: document.getAnimations().filter((one) => one.animationName === "flash" && !one.effect.target.closest(".subthread")).length,
   }`);
   const goes = (away_since_ms: number | null) => tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms })} }); ${frame}`);
   assert.ok((await looks()).moves > 0);

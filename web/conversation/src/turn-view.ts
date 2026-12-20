@@ -9,7 +9,7 @@ import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawPr, prIcon } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
-import { SubthreadsView } from "./subthreads-view.ts";
+import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { spent } from "./time.ts";
@@ -248,7 +248,7 @@ export class TurnView {
       case "plan":
         return new PlanView(item, context);
       case "subthreads":
-        return new SubthreadsView(item, context);
+        return new ResultsView(item, context);
       case "suggestions":
         return new SuggestionsView(item, context);
       default:

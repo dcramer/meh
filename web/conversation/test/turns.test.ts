@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, lead, stateOf, stillIn, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type Turn, lead, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
-import { made, worked } from "../src/words.ts";
+import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
 import { events, outlined, told } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
@@ -183,29 +183,52 @@ const begin = (thread: string): EventKind => ({ kind: "subthread_started", threa
 const end = (thread: string, summary = "Done.", how: SubthreadEnd = "finished"): EventKind => ({ kind: "subthread_finished", thread, title: `Title ${thread}`, summary, end: how });
 const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
-const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [stillIn(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
+const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [shownResults(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
 
-test("a subthread shows while it runs, and with its result once it's done", () => {
-  const of = (...kinds: EventKind[]) => rows(shown(turnsOf(you("a"), started, begin("t"), ...kinds).last!));
-  assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [["t Done."]], [["t"]], [["t Done."]]]);
+const now = (state: SubthreadNow["state"], more: Partial<SubthreadNow> = {}): SubthreadNow => ({ title: "Title", began_ms: 0, state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null, ...more });
+
+test("a subthread is in the conversation once it has a result, and a line in the work where it began", () => {
+  const of = (...kinds: EventKind[]) => turnsOf(you("a"), started, begin("t"), ...kinds).last!;
+  assert.deepEqual([rows(shown(of())), rows(shown(of(end("t")))), rows(shown(of(said("m"), finished)))], [[], [["t Done."]], []]);
+  assert.deepEqual(only(of().items, "contact").did, "began");
+  assert.deepEqual(is(shown(of(said("m"), finished))), ["message", "said"]);
+});
+
+test("what's still going is what the gateway says, with what needs you first and then the oldest", () => {
+  const turns = turnsOf(you("a"), started, begin("s"), said("m"), finished);
+  turns.showSubthreads({ a: now("working", { began_ms: 2 }), b: now("working", { began_ms: 1 }), c: now("needs_you", { began_ms: 3 }), d: now("later", { began_ms: 0 }), e: now("quiet"), f: now("unread"), g: now("failed") });
+  assert.deepEqual(turns.going.map(({ thread }) => thread), ["c", "d", "b", "a"]);
+  turns.showSubthreads({});
+  assert.deepEqual(turns.going, []);
+});
+
+test("a wait for subthreads that are still going isn't said again", () => {
+  const turns = turnsOf(you("a"), started, begin("s"), waitFor("s"), said("m"), finished);
+  assert.equal(turns.awaited.length, 1);
+  turns.showSubthreads({ s: now("working") });
+  assert.deepEqual([turns.awaited.length, turns.waits.length], [0, 1]);
+});
+
+test("a result of a subthread that began in a turn that isn't here has its name and time", () => {
+  const turns = new Turns();
+  turns.showSubthreads({ t: now("quiet", { title: "Long ago", began_ms: 0 }) });
+  for (const event of log(note("x"), { kind: "subthread_finished", thread: "t", title: "", summary: "Done.", end: "finished" })) turns.apply(event);
+  const [result] = only(turns.last!.items, "subthreads").results;
+  assert.deepEqual([result!.title, result!.tookMs], ["Long ago", MINUTE]);
 });
 
 test("a subthread that's over stays in sight, however it ended", () => {
-  const after = (how?: SubthreadEnd) => {
-    const { all, hasRunningSubthread } = turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished);
-    return [rows(shown(all[0]!)), hasRunningSubthread];
-  };
-  assert.deepEqual([after(), after("stopped"), after("failed")], Array(3).fill([[["t So."]], false]));
+  const after = (how?: SubthreadEnd) => rows(shown(turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished).all[0]!));
+  assert.deepEqual([after(), after("stopped"), after("failed")], Array(3).fill([["t So."]]));
 });
 
-test("whether a subthread needs you is what the gateway says, not what it said when it ended", () => {
-  const waits: EventKind = { ...end("t", "Which?"), waits_for_you: true } as EventKind;
+test("what a subthread ended on isn't shown while it's asked below", () => {
   const says = (state: SubthreadNow["state"]) => {
-    const turns = turnsOf(you("a"), started, begin("t"), waits, finished);
-    turns.showSubthreads({ t: { state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null } });
-    return turns.last!.items.flatMap((item) => (item.is === "subthreads" ? item.threads : [])).map(stateOf);
+    const turns = turnsOf(you("a"), started, begin("t"), { ...end("t", "Which?"), waits_for_you: true } as EventKind, finished);
+    turns.showSubthreads({ t: now(state) });
+    return rows(shown(turns.last!));
   };
-  assert.deepEqual((["needs_you", "quiet", "unread", "working", "later"] as const).map(says), [["needs-you"], ["finished"], ["finished"], ["running"], ["later"]]);
+  assert.deepEqual((["needs_you", "quiet", "working"] as const).map(says), [[], [["t Which?"]], [["t Which?"]]]);
 });
 
 test("what it told, read or stopped is a line in the work, and reading again adds none", () => {
@@ -231,28 +254,28 @@ test("files sent with a message are kept with it, also those a subthread began w
   const heard = only(items({ kind: "user_message", id: "a", device: null, from, content: [file, { type: "text", text: 'From the thread "T", not the person:\n\nTry it.' }] }), "message");
   assert.deepEqual(heard.content.map(({ block }) => block), [file, { type: "text", text: "Try it." }]);
   const turn = turnsOf(you("a"), started, { kind: "subthread_started", thread: "s", title: "S", files: [file] }, begin("u"), { kind: "thread_told", thread: "s", title: "S", message: "And this.", files: [file] }).last!;
-  assert.deepEqual(turn.items.flatMap((item) => (item.is === "contact" ? [[item.did, item.files]] : [])), [["gave", [file]], ["told", [file]]]);
+  assert.deepEqual(turn.items.flatMap((item) => (item.is === "contact" ? [[item.did, item.files]] : [])), [["began", [file]], ["began", []], ["told", [file]]]);
 });
 
-test("subthreads started together are one card, and stay until the last one is done", () => {
-  assert.deepEqual(rows(items(you("a"), started, begin("s"), begin("t"), step("1", "read", "a"), begin("u"))), [["s", "t"], ["u"]]);
-  const one = turnsOf(you("a"), started, begin("s"), begin("t"), end("s"), said("m"), finished).last!;
-  assert.deepEqual(rows(shown(one)), [["s Done.", "t"]]);
+test("results that come together are one card", () => {
+  assert.deepEqual(rows(items(you("a"), started, begin("s"), begin("t"), begin("u"), end("s"), end("t"), step("1", "read", "a"), end("u"))), [["s Done.", "t Done."], ["u Done."]]);
 });
 
-test("a result moves to where the thread is once it isn't working, and shows only there", () => {
+test("a result is where it came in, and a newer one right after it takes its place", () => {
   const before = [you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s", "First.")];
-  assert.deepEqual(turnsOf(...before).all.map((turn) => rows(shown(turn))), [[["t"]], [["s First."]]]);
+  assert.deepEqual(turnsOf(...before).all.map((turn) => rows(shown(turn))), [[], [["s First."]]]);
   const { all } = turnsOf(...before, end("t", "Second.", "failed"), end("t", "Again.", "failed"));
   assert.deepEqual(all.map((turn) => rows(shown(turn))), [[], [["s First.", "t Again."]]]);
   assert.deepEqual(made(all[0]!), []);
+  const later = turnsOf(...before, started, said("n"), finished, end("s", "Better."));
+  assert.deepEqual(later.all.map((turn) => rows(shown(turn))), [[], [["s First."]], [["s Better."]]]);
 });
 
 test("a result that ends a wait is what the next turn starts with, and says it all", () => {
   const before = [you("a"), started, begin("s"), begin("t"), waitFor("s", "t"), said("m"), finished];
   const woken = turnsOf(...before, end("s"), end("t"), waitOver, started, begin("u"), said("n"), finished).last!;
   assert.deepEqual(is(lead(woken)), ["subthreads"]);
-  assert.deepEqual(rows(woken.items), [["s Done.", "t Done."], ["u"]]);
+  assert.deepEqual(rows(woken.items), [["s Done.", "t Done."]]);
   const nothing = turnsOf(...before, end("s"), end("t"), waitOver, started, said("n", "Nothing for you."), finished).last!;
   assert.deepEqual([nothing.quiet, is(shown(nothing))], [true, ["subthreads"]]);
   assert.deepEqual(is(turnsOf(...before, end("s"), waitOver).last!.items), ["subthreads", "quiet"]);
@@ -265,7 +288,7 @@ test("what a wait was for is said once, whichever is heard first", () => {
     assert.deepEqual([is(last!.items), rows(last!.items)], [["subthreads", "yourTurn"], [["s Done."]]]);
   }
   const asks = turnsOf(...before, waitOver, end("u"), yourTurn).last!;
-  assert.deepEqual(is(asks.items), ["quiet", "yourTurn"]);
+  assert.deepEqual(is(asks.items), ["quiet", "subthreads", "yourTurn"]);
 });
 
 test("a thread that waits for you says so once, below all that came since", () => {
@@ -284,16 +307,6 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
   const isDone = (why: Archived) => turnsOf(...before, { kind: "archived", why }).last!.items.some((item) => item.is === "note" && item.isDone);
   assert.deepEqual([isDone("merged"), isDone("closed"), isDone("by_hand")], [true, false, false]);
-});
-
-test("a card whose subthreads all moved on isn't there", () => {
-  const before = [you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s"), note("Look."), end("t")];
-  assert.deepEqual(rows(shown(turnsOf(...before).last!)), [["s Done."], ["t Done."]]);
-  assert.deepEqual(is(shown(turnsOf(...before, end("s")).last!)), ["note", "subthreads"]);
-  const { all } = turnsOf(...before, end("s"), started, said("n"), finished);
-  assert.deepEqual(is(shown(all.at(-1)!)), ["note", "subthreads", "said"]);
-  const failedOnce = turnsOf(you("a"), started, begin("s"), end("s", "No.", "failed"), said("m"), finished, end("s", "No.", "failed"));
-  assert.deepEqual(failedOnce.all.map((turn) => is(shown(turn))), [["message", "said"], ["subthreads"]]);
 });
 
 test("a failure always shows, and so does a pull request that needs fixing", () => {
@@ -351,7 +364,7 @@ test("what you need is never in the work: questions, failures, news to act on, m
     { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [file], by: "show" }, news("Checks failed."),
     note("Something to know."), said("m"), failed,
   ).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "pr", "note", "said", "subthreads", "card", "failed"]);
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "pr", "note", "said", "card", "failed"]);
 });
 
 test("a message for a busy agent waits outside of the conversation until it's taken", () => {
@@ -557,11 +570,16 @@ test("a thread that's stopped before its turn began says so, and can go on", () 
   assert.equal(woken.last!.items.at(-1)!.is, "stopped");
 });
 
-test("a subthread's end joins the row that started it", () => {
-  const [group, note_] = items(you("a"), started, begin("t"), note("x"), end("t")).slice(1);
-  assert.deepEqual([group!.is, note_!.is], ["subthreads", "note"]);
-  const [thread] = only([group!], "subthreads").threads;
-  assert.deepEqual([thread!.said, thread!.ended! - thread!.began], ["Done.", 2 * MINUTE]);
+test("a long plan is what's being done and what's next, in its order", () => {
+  const item = (...status: ("pending" | "doing" | "done")[]) => only(turnsOf(you("a"), started, plan(...status)).last!.items, "plan").items;
+  const near = (...status: ("pending" | "doing" | "done")[]) => {
+    const all = item(...status);
+    const first = nextInPlan(all, 4);
+    return [first.map(({ text }) => text.slice(5)).join(""), restOfPlan(all, first)];
+  };
+  assert.deepEqual(near("done", "done", "doing", "pending", "pending", "pending", "pending"), ["3456", "2 done, 1 more"]);
+  assert.deepEqual(near("done", "pending", "done", "pending", "doing", "doing", "pending"), ["2456", "2 done, 1 more"]);
+  assert.deepEqual(near("done", "done", "done", "done", "done", "doing"), ["3456", "2 done"]);
 });
 
 test("only the latest pull request event can be acted on, until somebody starts on it", () => {

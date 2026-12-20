@@ -1,54 +1,19 @@
-import { clock } from "./clock.ts";
-import { el, icon } from "./dom.ts";
-import type { ViewContext } from "./item-view.ts";
-import { codeBlock } from "./markdown-view.ts";
-import { open as opens } from "./motion.ts";
-import type { Live } from "./proto.ts";
-import { spent } from "./time.ts";
-import type { Task } from "./turns.ts";
-import { initial, lastOutput, latestLine, silence, withoutColours } from "./words.ts";
+import { clock } from "../clock.ts";
+import { el, icon } from "../dom.ts";
+import type { ViewContext } from "../item-view.ts";
+import { codeBlock } from "../markdown-view.ts";
+import { open as opens } from "../motion.ts";
+import type { Live } from "../proto.ts";
+import { spent } from "../time.ts";
+import type { Task } from "../turns.ts";
+import { initial, lastOutput, latestLine, silence, withoutColours } from "../words.ts";
 
-type Heard = Extract<Live, { live: "background" }>;
+export type Heard = Extract<Live, { live: "background" }>;
 
 const LINES = 20;
 const STOPS_WITHIN_MS = 10_000;
 
-export class Background {
-  readonly el = el("ul", { class: "background", label: "Running in the background", hidden: true });
-  #context: ViewContext;
-  #rows = new Map<string, Row>();
-
-  constructor(context: ViewContext) {
-    this.#context = context;
-  }
-
-  update(tasks: readonly Task[]) {
-    const ids = new Set(tasks.map((task) => task.id));
-    for (const [id, row] of this.#rows) {
-      if (ids.has(id)) continue;
-      row.el.remove();
-      this.#rows.delete(id);
-    }
-    for (const task of tasks) {
-      if (this.#rows.has(task.id)) continue;
-      const row = new Row(task, this.#context);
-      this.#rows.set(task.id, row);
-      this.el.append(row.el);
-    }
-    this.el.hidden = !tasks.length;
-    this.tick(clock());
-  }
-
-  hear(heard: Heard) {
-    this.#rows.get(heard.task)?.hear(heard);
-  }
-
-  tick(now: number) {
-    for (const row of this.#rows.values()) row.tick(now);
-  }
-}
-
-class Row {
+export class TaskRow {
   readonly el: HTMLElement;
   #context: ViewContext;
   #task: Task;
@@ -70,7 +35,7 @@ class Row {
       stop.disabled = true;
       setTimeout(() => (stop.disabled = false), STOPS_WITHIN_MS);
     } }, "Stop");
-    this.el = el("li", {}, mark, this.#button, this.#time, stop, this.#latest, this.#output);
+    this.el = el("li", { class: "task" }, mark, this.#button, this.#time, stop, this.#latest, this.#output);
   }
 
   hear(heard: Heard) {

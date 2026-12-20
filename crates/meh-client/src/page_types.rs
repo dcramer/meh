@@ -248,6 +248,8 @@ fn cards() -> Vec<PrCard> {
 
 fn subthreads_now() -> Vec<subthreads::Now> {
     let full = subthreads::Now {
+        title: "text".into(),
+        began_ms: 1,
         state: State::NeedsYou,
         is_working: false,
         is_away: false,
@@ -256,6 +258,8 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         pr: asked_for_changes(),
     };
     let little = subthreads::Now {
+        title: "text".into(),
+        began_ms: 1,
         state: State::Working,
         is_working: true,
         is_away: true,
