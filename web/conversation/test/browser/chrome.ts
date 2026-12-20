@@ -191,6 +191,15 @@ export class Tab {
     await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
+  async tapTwice(on: string, heldMs = 50) {
+    const at = await this.#middle(on);
+    const began = Date.now();
+    for (const pressed of [began, began + heldMs + 100]) {
+      await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at], timestamp: pressed / 1000 });
+      await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: (pressed + heldMs) / 1000 });
+    }
+  }
+
   async rightClick(on: string) {
     const at = await this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + 20, y: r.y + 12 }`);
     for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });

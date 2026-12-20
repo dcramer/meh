@@ -10,6 +10,7 @@ import * as words from "./words.ts";
 
 const ZOOM_STEP = 1.5;
 const MOST_ZOOM = 8;
+const NEARLY_WHOLE = 1.01;
 const MIDDLE: Point = { x: 0, y: 0 };
 const MOST_WHEEL_PX = 120;
 const ZOOM_PER_WHEEL_PX = 0.002;
@@ -22,6 +23,7 @@ export class Viewer {
   #pictures: Picture[] = [];
   #at = 0;
   #zoom = WHOLE;
+  #pinched = WHOLE;
   #cells = new Map<number, HTMLElement>();
   #track = el("div", { class: "viewer-track" });
   #before = again("left", "Previous image", () => this.#go(this.#at - 1));
@@ -57,7 +59,8 @@ export class Viewer {
       },
       pressTwice: (on, at) => on instanceof HTMLImageElement && this.#closer(at),
       move: (by) => this.#see({ ...this.#zoom, x: this.#zoom.x + by.x, y: this.#zoom.y + by.y }, false),
-      pinch: (by, at) => this.#scale(by, at, false),
+      pinchBegins: () => (this.#pinched = this.#zoom),
+      pinch: (by, around, moved) => this.#pinch(by, around, moved),
       swipe: (across) => this.#slide(false, this.#pictures[this.#at - Math.sign(across)] ? across : across * PULLS_BACK),
       pull: (down) => this.#pull(down),
       letGo: ({ go, closes }) => {
@@ -194,8 +197,15 @@ export class Viewer {
   #scale(by: number, at = MIDDLE, eases = true) {
     if (!this.#image) return;
     const to = Math.min(MOST_ZOOM / this.#whole, this.#zoom.by * by);
-    const isBack = by < 1 && to < 1.01;
+    const isBack = by < 1 && to < NEARLY_WHOLE;
     this.#see(!isBack ? zoomed(this.#zoom, to, at) : WHOLE, eases);
+  }
+
+  #pinch(by: number, around: Point, moved: Point) {
+    if (!this.#image) return;
+    const { by: to, x, y } = zoomed(this.#pinched, Math.min(MOST_ZOOM / this.#whole, this.#pinched.by * by), around);
+    this.#pinched = { by: to, x: x + moved.x, y: y + moved.y };
+    this.#see(to < NEARLY_WHOLE ? WHOLE : this.#pinched, false);
   }
 
   #see(zoom: Zoom, eases = true) {

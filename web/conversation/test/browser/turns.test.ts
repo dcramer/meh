@@ -842,12 +842,37 @@ test("a finger swipes to the next picture, two zoom, and pulling down closes", a
   assert.ok(Math.abs((await place(tab)).width / whole.width - 3) < 0.1);
   await tab.fingers(picture, [at(60)], [at(-60)]);
   assert.equal((await seen(tab)).name, "settings-1.png", "a finger moves what's zoomed");
-  for (const _ of [1, 2]) await tab.fingers(".viewer-stage", [at(0)], [at(0)]);
+  await tab.tapTwice(".viewer-stage");
   await tab.run(atRest);
   assert.deepEqual(await place(tab), whole);
 
   await tab.fingers(picture, [at(0, -20)], [at(0, 180)]);
   assert.equal((await seen(tab)).open, false);
+});
+
+test("what two fingers hold stays under them, also away from the middle", async () => {
+  const tab = await looksAt(1, { platform: "mobile", width: 390, height: 760 });
+  const whole = await place(tab);
+  const around = { x: -70, y: -50 };
+  const apart = (px: number) => [{ x: around.x - px, y: around.y - px }, { x: around.x + px, y: around.y + px }];
+  const held = (box: typeof whole) => ({ x: (whole.x + whole.width / 2 + around.x - box.x) / box.width, y: (whole.y + whole.height / 2 + around.y - box.y) / box.height });
+  await tab.fingers(picture, apart(15), apart(75));
+  const closer = await place(tab);
+  assert.ok(Math.abs(closer.width / whole.width - 5) < 0.1);
+  assert.ok(Math.abs(held(closer).x - held(whole).x) < 0.01 && Math.abs(held(closer).y - held(whole).y) < 0.01, JSON.stringify([held(whole), held(closer)]));
+});
+
+test("a slow double tap zooms, and only its second tap is kept from the system", async () => {
+  const tab = await looksAt(1, { platform: "mobile", width: 390, height: 760 });
+  await tab.run("window.kept = []; document.addEventListener('touchstart', (event) => kept.push(event.defaultPrevented))");
+  for (const isZoomed of [true, false]) {
+    await tab.tapTwice(picture, 320);
+    assert.equal((await seen(tab)).isZoomed, isZoomed);
+    await tab.run(atRest);
+  }
+  await tab.fingers(picture, [{ x: 100, y: 0 }], [{ x: -100, y: 0 }]);
+  assert.equal((await seen(tab)).name, "settings-3.png");
+  assert.deepEqual(await tab.run("return kept"), [false, true, false, true, false]);
 });
 
 test("only someone using the keyboard sees what has the focus", async () => {

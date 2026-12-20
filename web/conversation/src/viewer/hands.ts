@@ -1,7 +1,7 @@
 import type { Point } from "./zoom.ts";
 
 const STILL_A_TAP_PX = 6;
-const SECOND_TAP_MS = 300;
+const SECOND_TAP_MS = 350;
 const SECOND_TAP_PX = 30;
 const JUST_NOW_MS = 80;
 const FLICK_PX_PER_MS = 0.4;
@@ -13,7 +13,8 @@ export type Does = {
   press(on: Element, at: Point): void;
   pressTwice(on: Element, at: Point): void;
   move(by: Point): void;
-  pinch(by: number, at: Point): void;
+  pinchBegins(): void;
+  pinch(by: number, around: Point, moved: Point): void;
   swipe(across: number): void;
   pull(down: number): void;
   letGo(then: { go?: -1 | 1; closes?: boolean }): void;
@@ -28,6 +29,7 @@ export class Hands {
   #down = new Map<number, Point>();
   #doing: Doing = "nothing";
   #from: Point = { x: 0, y: 0 };
+  #pressedMs = 0;
   #on: Element;
   #lately: Seen[] = [];
   #tapped: Seen | null = null;
@@ -39,6 +41,7 @@ export class Hands {
     stage.addEventListener("pointermove", (event) => this.#moved(event));
     stage.addEventListener("pointerup", (event) => this.#lifted(event));
     stage.addEventListener("pointercancel", (event) => this.#lost(event));
+    stage.addEventListener("touchstart", (event) => this.#isSoonAfterATap(event) && event.preventDefault(), { passive: false });
   }
 
   get areDown(): boolean {
@@ -56,6 +59,10 @@ export class Hands {
     return { x: clientX - x - width / 2, y: clientY - y - height / 2 };
   }
 
+  #isSoonAfterATap({ target, timeStamp }: Event): boolean {
+    return !!this.#tapped && timeStamp - this.#tapped.ms < SECOND_TAP_MS && !(target as Element).closest("button");
+  }
+
   #pressed(event: PointerEvent) {
     const on = event.target as Element;
     if (event.button || on.closest("button")) return;
@@ -65,11 +72,13 @@ export class Hands {
     if (this.#down.size > 1) {
       if (this.#doing === "swipe" || this.#doing === "pull") this.#does.letGo({});
       this.#doing = "pinch";
+      this.#does.pinchBegins();
       return;
     }
     this.#doing = "tap";
     this.#on = on;
     this.#from = at;
+    this.#pressedMs = event.timeStamp;
     this.#lately = [];
   }
 
@@ -103,8 +112,7 @@ export class Hands {
     const [other, ...more] = [...this.#down].filter(([one]) => one !== id).map(([, place]) => place);
     if (!other || more.length) return;
     const apart = (one: Point) => Math.max(1, Math.hypot(one.x - other.x, one.y - other.y));
-    this.#does.pinch(apart(at) / apart(before), { x: (at.x + other.x) / 2, y: (at.y + other.y) / 2 });
-    this.#does.move({ x: moved.x / 2, y: moved.y / 2 });
+    this.#does.pinch(apart(at) / apart(before), { x: (before.x + other.x) / 2, y: (before.y + other.y) / 2 }, { x: moved.x / 2, y: moved.y / 2 });
   }
 
   #lifted(event: PointerEvent) {
@@ -133,7 +141,7 @@ export class Hands {
   #tap(at: Point, { pointerType, timeStamp: ms }: PointerEvent) {
     if (pointerType === "mouse") return this.#does.press(this.#on, at);
     const first = this.#tapped;
-    const isSecond = first && ms - first.ms < SECOND_TAP_MS && Math.hypot(at.x - first.x, at.y - first.y) < SECOND_TAP_PX;
+    const isSecond = first && this.#pressedMs - first.ms < SECOND_TAP_MS && Math.hypot(at.x - first.x, at.y - first.y) < SECOND_TAP_PX;
     this.#tapped = isSecond ? null : { ...at, ms };
     if (isSecond) this.#does.pressTwice(this.#on, at);
   }
