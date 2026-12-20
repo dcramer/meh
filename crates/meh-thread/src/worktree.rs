@@ -8,7 +8,6 @@ const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 pub struct Worktree {
     pub is_for_a_chat: bool,
     pub has_unsaved: bool,
-    pub is_dropped: bool,
     pub worked_in_ms: Option<u64>,
 }
 
@@ -38,9 +37,6 @@ impl Goes {
 #[must_use]
 pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<u64>) -> Goes {
     let may_make_room = |at_ms: u64| (!its.is_for_a_chat).then_some(at_ms);
-    if summary.pinned && !its.is_dropped {
-        return Goes::NEVER;
-    }
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
         let stays_ms = match its.has_unsaved {
             true => STAYS_UNSAVED_MS,
@@ -51,7 +47,7 @@ pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<
             for_room_at_ms: may_make_room(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS)),
         };
     }
-    if its.is_for_a_chat || !is_finished(summary) {
+    if its.is_for_a_chat || summary.pinned || !is_finished(summary) {
         return Goes::NEVER;
     }
     let used_ms = summary.last_active_ms.max(its.worked_in_ms.unwrap_or(0));
@@ -115,7 +111,6 @@ mod tests {
     const CLEAN: Worktree = Worktree {
         is_for_a_chat: false,
         has_unsaved: false,
-        is_dropped: false,
         worked_in_ms: None,
     };
     const UNSAVED: Worktree = Worktree {
@@ -150,18 +145,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_one_stays_also_once_archived_unless_you_drop_it() {
-        let mut pinned = archived_at(DAY);
-        pinned.pinned = true;
-        assert_eq!(goes(&pinned, CLEAN), (None, None));
-        let dropped = Worktree {
-            is_dropped: true,
-            ..CLEAN
-        };
-        assert_eq!(goes(&pinned, dropped).0, Some(DAY + 5 * MINUTE));
+    fn a_pinned_one_stays_until_its_archived_and_then_goes_like_any_other() {
         let mut pinned = finished_at(DAY);
         pinned.pinned = true;
         assert_eq!(goes(&pinned, CLEAN), (None, None));
+        let mut pinned = archived_at(DAY);
+        pinned.pinned = true;
+        for its in [CLEAN, UNSAVED] {
+            assert_eq!(goes(&pinned, its), goes(&archived_at(DAY), its));
+        }
     }
 
     #[test]

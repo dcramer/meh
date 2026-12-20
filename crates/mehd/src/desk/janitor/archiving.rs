@@ -52,10 +52,11 @@ fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
 fn keeps_its_family(summary: &Summary) -> bool {
     let now = summary.now();
     let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
-    now.is_running() || wakes_up || summary.goes_on_by_itself()
+    let is_kept = summary.pinned && summary.archived.is_none();
+    is_kept || now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
 
-pub fn has_family_that_goes_on(all: &Threads, thread: ThreadId) -> bool {
+pub fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
     let below = family(all, thread);
     below.iter().any(|id| keeps_its_family(&all[id].summary))
 }
@@ -345,11 +346,16 @@ pub mod tests {
                 let listed = Listed::new(worker, project, summary);
                 all.insert(id, listed);
             }
-            [root, child, grandchild].map(|id| has_family_that_goes_on(&all, id))
+            [root, child, grandchild].map(|id| has_family_to_stay_for(&all, id))
         };
         assert_eq!(below(|_| {}), [false; 3]);
         assert_eq!(below(|s| s.pretend("due", true)), [true, true, false]);
         assert_eq!(below(|s| s.waits = vec![a_wait()]), [true, true, false]);
+        assert_eq!(below(|s| s.pinned = true), [true, true, false]);
+        let put_away = |s: &mut Summary| {
+            (s.pinned, s.archived) = (true, Some(Archived::ByHand));
+        };
+        assert_eq!(below(put_away), [false; 3]);
     }
 
     #[test]

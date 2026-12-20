@@ -9,7 +9,7 @@ pub fn may_let_go(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool
     let archived_at_ms = summary.archived.and(summary.archived_at_ms);
     let since_ms = archived_at_ms.map(|at| at.max(summary.last_active_ms));
     let is_over = |(at, stays)| now_ms.saturating_sub(at) >= stays;
-    !summary.pinned && since_ms.zip(stays_ms).is_some_and(is_over)
+    since_ms.zip(stays_ms).is_some_and(is_over)
 }
 
 #[must_use]
@@ -125,22 +125,20 @@ mod tests {
 
     #[test]
     fn the_least_recently_used_make_room_whole_and_no_more_than_needed() {
-        let [old, newer, newest, pinned, open] = [1, 2, 3, 4, 5].map(ThreadId::made_at);
-        let pin = (2 * DAY, EventKind::Pinned { pinned: true });
+        let [old, newer, newest, open] = [1, 2, 3, 4].map(ThreadId::made_at);
         let all = [
             (newest, after([archived(9 * DAY)])),
             (old, after([archived(3 * DAY)])),
             (newer, after([archived(5 * DAY)])),
-            (pinned, after([archived(DAY), pin])),
             (open, after([])),
         ];
         let goes = |most, now_ms| {
             let all = all.iter().map(|(thread, summary)| (*thread, summary, 10));
             makes_room(all, most, now_ms)
         };
-        assert_eq!(goes(40, 20 * DAY), []);
-        assert_eq!(goes(39, 20 * DAY), [old]);
-        assert_eq!(goes(25, 20 * DAY), [old, newer]);
+        assert_eq!(goes(30, 20 * DAY), []);
+        assert_eq!(goes(29, 20 * DAY), [old]);
+        assert_eq!(goes(15, 20 * DAY), [old, newer]);
         assert_eq!(goes(0, 20 * DAY), [old, newer, newest]);
         assert_eq!(goes(0, 9 * DAY), [old, newer], "that was archived just now");
     }
@@ -170,11 +168,10 @@ mod tests {
     }
 
     #[test]
-    fn what_someone_pinned_stays_until_they_unpin_it() {
-        let pinned = |pinned| (2 * DAY, EventKind::Pinned { pinned });
-        let summary = after([archived(DAY), pinned(true)]);
-        assert!(!may_let_go(&summary, MONTH, 1000 * DAY));
-        let summary = after([archived(DAY), pinned(true), pinned(false)]);
+    fn a_pinned_one_goes_like_any_other_once_archived() {
+        let pinned = (0, EventKind::Pinned { pinned: true });
+        let summary = after([pinned, archived(DAY)]);
+        assert!(!may_let_go(&summary, MONTH, 31 * DAY - 1));
         assert!(may_let_go(&summary, MONTH, 31 * DAY));
     }
 

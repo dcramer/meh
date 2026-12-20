@@ -52,8 +52,8 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
   conflicts, or work in a submodule.
 - **If the script fails,** or something was written meanwhile that isn't safe, the worktree stays. meh tries a failed script again
   once a day.
-- **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep, or pin the
-  thread.
+- **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep. A pinned
+  thread keeps its worktree until you archive it.
 - **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come
   back empty. You can choose another time, or a size limit, under **Settings > Advanced**.
 - **A finished thread's worktree goes too,** once nobody has used it for a while. The [janitor](/docs/janitor/) sees to that.

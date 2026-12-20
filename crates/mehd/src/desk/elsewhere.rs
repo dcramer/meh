@@ -1,5 +1,5 @@
 use crate::{
-    desk::{Desk, janitor::has_family_that_goes_on},
+    desk::{Desk, janitor::has_family_to_stay_for},
     words::say,
     worktree::{self, Toward},
 };
@@ -168,6 +168,6 @@ impl Desk {
             return Ok(true);
         };
         let all = self.with_own(project, elsewhere)?;
-        Ok(has_family_that_goes_on(&all, thread))
+        Ok(has_family_to_stay_for(&all, thread))
     }
 }

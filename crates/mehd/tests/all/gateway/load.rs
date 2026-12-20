@@ -227,7 +227,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_archived_threads_worktree_stays_while_its_pinned() {
+async fn a_pinned_threads_worktree_stays_until_its_archived() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let (worker, desk) = (remote.desk.worker(), &remote.desk);
@@ -238,7 +238,8 @@ async fn an_archived_threads_worktree_stays_while_its_pinned() {
     };
     until(&mut news, &mut index, finished).await;
     settled(worker).await;
-    let pins = async |pinned| remote.app.ask(PinThread { thread, pinned }).await.unwrap();
+    let pinned = true;
+    remote.app.ask(PinThread { thread, pinned }).await.unwrap();
     let is_removed = async || {
         let later = now_ms() + 30 * 24 * 60 * 60 * 1000;
         desk.clean_worktrees(&mut Tried::default(), later)
@@ -246,9 +247,7 @@ async fn an_archived_threads_worktree_stays_while_its_pinned() {
             .unwrap();
         worker.local(thread).unwrap().removed
     };
-    pins(true).await;
-    remote.app.ask(ArchiveThread { thread }).await.unwrap();
     assert!(!is_removed().await);
-    pins(false).await;
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
     assert!(is_removed().await);
 }

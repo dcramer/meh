@@ -163,11 +163,8 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     let archived_at = worker.summary(chat).unwrap().archived_at_ms.unwrap();
     let forget = async |now_ms| worker.forget_folder(chat, now_ms).await.unwrap();
     forget(archived_at + month - 1).await;
-    worker.pin(chat, true).await.unwrap();
-    forget(archived_at + month).await;
     c.remote.desk.clean_chats().await.unwrap();
-    assert!(repository.exists(), "too early, and then it was pinned");
-    worker.pin(chat, false).await.unwrap();
+    assert!(repository.exists(), "too early");
     forget(archived_at + month).await;
     c.remote.desk.clean_chats().await.unwrap();
     assert!(!repository.exists());

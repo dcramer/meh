@@ -133,11 +133,9 @@ fn of_old_threads_only_one_archived_for_longer_than_a_month_loses_anything() {
         }
         thread
     };
-    let pinned = EventKind::Pinned { pinned: true };
     let keeps = [
         archived_on(11, 71, None),
         archived_on(12, 10, Some(EventKind::Restored)),
-        archived_on(13, 10, Some(pinned)),
         old.thread,
     ];
     let goes = archived_on(14, 69, None);
@@ -149,7 +147,7 @@ fn of_old_threads_only_one_archived_for_longer_than_a_month_loses_anything() {
     moves_all(&mut store);
     lets_go(&mut store, NOW);
     assert_eq!(keeps.map(|thread| reads(&mut store, thread)), before);
-    assert_eq!(kept(&store), (4 * 8, 4 * 3));
+    assert_eq!(kept(&store), (3 * 8, 3 * 3));
     assert_eq!(store.reads().after(goes, 0, 1000).unwrap(), its.short);
     for whole in &its.whole {
         let now = store.opened(goes, whole.seq - 1).unwrap().unwrap();
@@ -158,10 +156,9 @@ fn of_old_threads_only_one_archived_for_longer_than_a_month_loses_anything() {
 }
 
 #[test]
-fn whats_pinned_or_isnt_archived_keeps_everything() {
-    let pinned = EventKind::Pinned { pinned: true };
+fn what_isnt_archived_any_more_keeps_everything() {
     let said = a_message(vec![Block::text("Again?")]);
-    for keeps in [pinned, EventKind::Restored, said] {
+    for keeps in [EventKind::Restored, said] {
         let (old, mut store) = archived();
         store.append(old.thread, GOES - 1, keeps.clone()).unwrap();
         assert_eq!(lets_go(&mut store, 1000 * DAY), 0, "{keeps:?}");

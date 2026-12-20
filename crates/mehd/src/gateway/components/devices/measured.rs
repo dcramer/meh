@@ -67,7 +67,6 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         let its = Worktree {
             is_for_a_chat: view.index().state.is_for_chats(listed.project),
             has_unsaved: listed.there.unsaved.is_some(),
-            is_dropped: false,
             worked_in_ms: taken.worked_in_ms,
         };
         when_it_goes(&listed.summary, its, stays_ms).at_ms

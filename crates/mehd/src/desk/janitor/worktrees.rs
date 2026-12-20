@@ -124,7 +124,6 @@ impl Desk {
             let its = Worktree {
                 is_for_a_chat: local.is_chat,
                 has_unsaved: have_unsaved.contains(&thread),
-                is_dropped: local.is_dropped(&summary),
                 worked_in_ms: None,
             };
             Folder {
