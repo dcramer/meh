@@ -5,6 +5,8 @@ struct ThreadScreen: View {
     let host: PageHost
     let showSidebar: () -> Void
     let go: (String) -> Void
+    let openPanel: (String) -> Void
+    let panelIsOpen: Bool
     @State private var sending = false
     @State private var skills = SkillPicker()
     @Environment(Gateway.self) private var gateway
@@ -78,19 +80,24 @@ struct ThreadScreen: View {
     @ViewBuilder
     private var menu: some View {
         if info != nil {
-            Menu {
-                ThreadMenu(thread: thread)
-            } label: {
-                Icon(name: "ellipsis")
-                    .foregroundStyle(look.quiet)
-                    .frame(width: Size.row, height: Size.row)
-                    .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                IconButton(icon: "file", name: "Changes and files", isOn: panelIsOpen) {
+                    openPanel("changes")
+                }
+                Menu {
+                    ThreadMenu(thread: thread)
+                } label: {
+                    Icon(name: "ellipsis")
+                        .foregroundStyle(look.quiet)
+                        .frame(width: Size.row, height: Size.row)
+                        .contentShape(Rectangle())
+                }
+                .menuIndicator(.hidden)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel("More")
+                .named("More")
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("More")
-            .named("More")
         }
     }
 

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
-final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
+final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate {
     private(set) var webView: WKWebView!
     private let gateway: Gateway
     private var stopped: Set<ObjectIdentifier> = []
@@ -56,6 +56,11 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         webView.uiDelegate = self
         webView.isOpaque = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.delegate = self
+        webView.scrollView.minimumZoomScale = 1
+        webView.scrollView.maximumZoomScale = 1
+        webView.scrollView.bouncesZoom = false
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.allowsLinkPreview = false
         webView.accessibilityIdentifier = "Conversation"
         Drive.page = webView
@@ -104,6 +109,14 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         true
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        nil
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        scrollView.pinchGestureRecognizer?.isEnabled = false
     }
 
     private func does(_ ask: PageAsk) {

@@ -2,7 +2,7 @@ use crate::{
     drafts::{self, Drafts},
     models::Models,
     naming::name_to_pair_with,
-    profiles, skills,
+    panel, profiles, skills,
     speech::Speech,
     starting::Starting,
     usage, view,
@@ -24,7 +24,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
-    said::{self, BlockRef},
+    said::{self, BlockRef, Opens},
     sidebar,
     skills::Offers,
     tells::{Host, Platform},
@@ -293,6 +293,12 @@ enum Ask {
         profile: Option<ProfileId>,
         #[serde(default)]
         group: Option<String>,
+    },
+    Panel {
+        thread: ThreadId,
+        panel: String,
+        #[serde(default)]
+        at: Option<Value>,
     },
 }
 
@@ -563,6 +569,31 @@ fn copied(block: &Block, bytes: Vec<u8>) -> Value {
 
 fn saved(block: &Block, bytes: Vec<u8>) -> Value {
     json!({"heard": "save", "name": frames::file_name(block), "bytes": STANDARD.encode(bytes)})
+}
+
+fn attachment_panel(thread: ThreadId, block: &Block, bytes: Vec<u8>) -> Value {
+    let name = frames::file_name(block);
+    match blocks::clip(block, bytes) {
+        Clip::Picture { mime, bytes } => json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "panel": "attachment",
+            "title": name,
+            "image": STANDARD.encode(bytes),
+            "mime": mime,
+        }),
+        Clip::Text(text) => json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "panel": "attachment",
+            "title": name,
+            "view": meh_proto::ui::View::Code {
+                path: name,
+                text,
+                line: None,
+            },
+        }),
+    }
 }
 
 impl Actor {
@@ -1456,6 +1487,10 @@ impl Actor {
                     Ok(json!({"profile": profile}))
                 });
             }
+            Ask::Panel { thread, panel, at } => {
+                let link = link.clone();
+                self.asking(id, panel::open(link, thread, panel, at));
+            }
         }
     }
 
@@ -1499,6 +1534,31 @@ impl Actor {
             Wants::Link(url) => {
                 if said::opens_outside(&url) {
                     self.tell(json!({"heard": "open_link", "url": url}));
+                }
+            }
+            Wants::Panel(Opens::Changes, detail) => {
+                let at = (!detail.is_empty()).then(|| json!({"change": detail}));
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "panel": "changes",
+                    "at": at,
+                }));
+            }
+            Wants::Panel(Opens::File, detail) => {
+                self.tell(json!({
+                    "heard": "open_panel",
+                    "thread": thread,
+                    "panel": "files",
+                    "at": {"link": detail},
+                }));
+            }
+            Wants::Panel(Opens::Attachment, detail) => {
+                let at = detail
+                    .split_once('/')
+                    .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
+                if let Some((seq, index)) = at {
+                    self.open_attachment(thread, BlockRef { seq, index });
                 }
             }
             Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
@@ -1549,6 +1609,20 @@ impl Actor {
         self.runtime.spawn(async move {
             let said = match asked.await {
                 Ok(bytes) => then(&block, bytes),
+                Err(error) => json!({"heard": "trouble", "text": words(&error)}),
+            };
+            ear(said.to_string());
+        });
+    }
+
+    fn open_attachment(&self, thread: ThreadId, at: BlockRef) {
+        let Some((block, asked)) = self.page.bytes(at) else {
+            return;
+        };
+        let ear = self.ear.clone();
+        self.runtime.spawn(async move {
+            let said = match asked.await {
+                Ok(bytes) => attachment_panel(thread, &block, bytes),
                 Err(error) => json!({"heard": "trouble", "text": words(&error)}),
             };
             ear(said.to_string());
@@ -2543,9 +2617,25 @@ mod tests {
         let subthread = json!({"call": "openPanel", "name": "thread", "detail": other});
         assert_eq!(opens(subthread), [goes]);
         let file = json!({"call": "openPanel", "name": "file", "detail": "./src/a.rs:4"});
+        let file_panel = json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "panel": "files",
+            "at": {"link": "./src/a.rs:4"},
+        });
+        assert_eq!(opens(file), [file_panel]);
+        let changes = json!({"call": "openPanel", "name": "changes", "detail": ""});
+        let changes_panel = json!({
+            "heard": "open_panel",
+            "thread": thread,
+            "panel": "changes",
+            "at": null,
+        });
+        assert_eq!(opens(changes), [changes_panel]);
+        let page = json!({"call": "openPanel", "name": "page", "detail": "http://127.0.0.1:3000"});
         let elsewhere = "Open that in meh on your computer";
         let trouble = json!({"heard": "trouble", "text": elsewhere});
-        assert_eq!(opens(file), [trouble]);
+        assert_eq!(opens(page), [trouble]);
         let gone = ThreadId::made_at(9);
         assert_eq!(opens(link(meh_client::link_to(gone))), [] as [Value; 0]);
     }

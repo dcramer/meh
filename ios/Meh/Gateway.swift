@@ -282,6 +282,7 @@ final class Gateway {
     var agentChoices: [AgentChoice] = []
     var signInPrompt: SignInPrompt?
     var chatGptCallback: String?
+    var panelOpen: OpenPanel?
     private(set) var start: StartChoices?
     private(set) var models: [String: Models] = [:]
     private(set) var news: RowState?
@@ -468,6 +469,31 @@ final class Gateway {
         case "chatgpt_callback":
             if let back = said["back"] as? String {
                 chatGptCallback = back
+            }
+        case "open_panel":
+            if let thread = said["thread"] as? String, let name = said["panel"] as? String {
+                let atJSON: String? = said["at"].flatMap { value -> String? in
+                    guard !(value is NSNull),
+                          JSONSerialization.isValidJSONObject(value),
+                          let raw = try? JSONSerialization.data(withJSONObject: value)
+                    else { return nil }
+                    return String(data: raw, encoding: .utf8)
+                }
+                let viewJSON: String? = said["view"].flatMap { value -> String? in
+                    guard JSONSerialization.isValidJSONObject(value),
+                          let raw = try? JSONSerialization.data(withJSONObject: value)
+                    else { return nil }
+                    return String(data: raw, encoding: .utf8)
+                }
+                let image = (said["image"] as? String).flatMap { Data(base64Encoded: $0) }
+                panelOpen = OpenPanel(
+                    thread: thread,
+                    panel: name,
+                    atJSON: atJSON,
+                    inlineTitle: said["title"] as? String,
+                    inlineImage: image,
+                    inlineViewJSON: viewJSON
+                )
             }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }

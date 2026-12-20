@@ -1,6 +1,7 @@
 mod drafts;
 mod models;
 mod naming;
+mod panel;
 mod phone;
 mod profiles;
 mod skills;

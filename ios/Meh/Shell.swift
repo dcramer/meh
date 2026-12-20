@@ -25,6 +25,7 @@ struct Layout {
     let seam: Seam?
 
     var hasColumns: Bool { size.width >= Self.sidebar.lowerBound + Self.readable }
+    var canFitThreeColumns: Bool { seam == nil && size.width >= 1080 }
 
     var room: EdgeInsets {
         let beside = hasColumns ? Self.gap : 0
@@ -43,8 +44,13 @@ struct Layout {
     }
     var between: CGFloat { Self.gap + (seam.map { $0.to - $0.from + Self.gap } ?? 0) }
 
-    func sheetWidth(sidebarOut: Bool) -> CGFloat {
-        size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + between : 0)
+    func sheetWidth(sidebarOut: Bool, hasPanel: Bool = false) -> CGFloat {
+        if hasPanel {
+            if let seam { return max(seam.from - Self.gap - room.leading, Self.readable) }
+            let rest = size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + Self.gap : 0)
+            return max((rest - Self.gap) / 2, Self.readable)
+        }
+        return size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + between : 0)
     }
 }
 
@@ -62,6 +68,9 @@ struct Shell: View {
     @Binding var place: Place
     @State private var profileReturn: Place = .settings
     @State private var promptedSignIn: SignInPrompt?
+    @State private var panel: OpenPanel?
+    @State private var panelWide = false
+    @State private var sidebarBeforePanel: Bool?
     @GestureState private var pulled: CGFloat = 0
     @State private var reserved: EdgeInsets?
     @Environment(Gateway.self) private var gateway
@@ -84,6 +93,32 @@ struct Shell: View {
                         .safeAreaPadding(.top, layout.room.top)
                         .safeAreaPadding(.bottom, layout.bottom)
                         .background(look.ink.ignoresSafeArea())
+                        .sheet(
+                            isPresented: Binding(
+                                get: { panel != nil && !layout.hasColumns },
+                                set: { if !$0 { closePanel() } }
+                            )
+                        ) {
+                            if let active = panelBinding {
+                                PanelPane(panel: active, canExpand: false, isWide: $panelWide) {
+                                    closePanel()
+                                }
+                                .presentationDetents([.large])
+                                .presentationDragIndicator(.visible)
+                            }
+                        }
+                }
+            }
+            .onChange(of: gateway.panelOpen) { _, incoming in
+                if let incoming {
+                    gateway.panelOpen = nil
+                    presentPanel(incoming, layout: layout)
+                }
+            }
+            .onChange(of: layout.hasColumns) { _, hasColumns in
+                if hasColumns, panel != nil, !layout.canFitThreeColumns, sidebarOut {
+                    sidebarBeforePanel = true
+                    sidebarOut = false
                 }
             }
             .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
@@ -122,11 +157,14 @@ struct Shell: View {
             }
         }
         .animation(Motion.usual, value: sidebarOut)
+        .animation(Motion.usual, value: panel != nil)
         .onChange(of: place) { _, now in
             if case .thread(let thread) = now {
+                if panel?.thread != thread { closePanel() }
                 gateway.open = thread
                 gateway.tell(["ask": "open", "thread": thread])
             } else {
+                closePanel()
                 gateway.open = nil
                 gateway.tell(["ask": "close"])
             }
@@ -166,10 +204,40 @@ struct Shell: View {
         .onChange(of: sidebarOut, initial: true) { gateway.tell(["ask": "covered", "on": sidebarOut]) }
     }
 
+    private var panelBinding: Binding<OpenPanel>? {
+        guard panel != nil else { return nil }
+        return Binding(
+            get: { panel ?? OpenPanel(thread: "", panel: "changes") },
+            set: { panel = $0 }
+        )
+    }
+
+    private func presentPanel(_ next: OpenPanel, layout: Layout) {
+        Keyboard.dismiss()
+        if panel == nil && layout.hasColumns && !layout.canFitThreeColumns && sidebarOut {
+            sidebarBeforePanel = true
+            sidebarOut = false
+        }
+        panelWide = false
+        panel = next
+    }
+
+    private func closePanel() {
+        panel = nil
+        panelWide = false
+        if let wasOpen = sidebarBeforePanel {
+            sidebarBeforePanel = nil
+            sidebarOut = wasOpen
+        }
+    }
+
     private func columns(_ layout: Layout) -> some View {
         let room = layout.room
+        let showingPanel = panelBinding != nil
+        let showSidebarCol = sidebarOut && (!showingPanel || layout.canFitThreeColumns)
+        let showMainCol = !(showingPanel && panelWide && layout.seam == nil)
         return HStack(spacing: 0) {
-            if sidebarOut {
+            if showSidebarCol {
                 Sidebar(place: place, hide: { slide(out: false) }) { chosen in place = chosen }
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
@@ -178,15 +246,37 @@ struct Shell: View {
                     .ignoresSafeArea(.keyboard, edges: .bottom)
                     .transition(.move(edge: .leading))
             }
-            main { slide(out: true) }
+            if showMainCol {
+                main {
+                    if showingPanel && !layout.canFitThreeColumns {
+                        closePanel()
+                    }
+                    slide(out: true)
+                }
                 .environment(\.isSheet, true)
-                .environment(\.sidebarIsBeside, sidebarOut)
-                .environment(\.column, .within(layout.sheetWidth(sidebarOut: sidebarOut)))
+                .environment(\.sidebarIsBeside, showSidebarCol)
+                .environment(\.column, .within(layout.sheetWidth(sidebarOut: showSidebarCol, hasPanel: showingPanel)))
+                .frame(width: showingPanel && layout.seam != nil ? layout.sidebarWidth : nil)
                 .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                .padding(.leading, sidebarOut ? layout.between : room.leading)
+                .padding(.leading, showSidebarCol ? layout.between : room.leading)
+                .padding(.top, room.top)
+                .padding(.trailing, showingPanel ? 0 : room.trailing)
+                .padding(.bottom, layout.bottom)
+            }
+            if let active = panelBinding {
+                PanelPane(
+                    panel: active,
+                    canExpand: layout.seam == nil,
+                    isWide: $panelWide
+                ) {
+                    closePanel()
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                .padding(.leading, showMainCol ? (layout.seam != nil ? layout.between : Layout.gap) : (showSidebarCol ? Layout.gap : room.leading))
                 .padding(.top, room.top)
                 .padding(.trailing, room.trailing)
                 .padding(.bottom, layout.bottom)
+            }
         }
         .onAppear { gateway.tell(["ask": "covered", "on": false]) }
     }
@@ -207,7 +297,16 @@ struct Shell: View {
                 ThreadScreen(
                     thread: thread, host: host,
                     showSidebar: showSidebar,
-                    go: { place = .thread($0) })
+                    go: { place = .thread($0) },
+                    openPanel: { kind in
+                        if panel?.thread == thread && panel?.panel == kind {
+                            closePanel()
+                        } else {
+                            gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
+                        }
+                    },
+                    panelIsOpen: panel?.thread == thread
+                )
             case .newThread:
                 NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
             case .usage:

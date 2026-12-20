@@ -42,10 +42,10 @@ fn scope_of_command(command: &ForThread) -> Scope {
     let command = match command {
         ForThread::ThreadCommand(command) => command,
         ForThread::App(_) => return Scope::Operate,
+        ForThread::LookInFolder(_) => return Scope::Read,
         ForThread::Panels(_)
         | ForThread::Panel(_)
         | ForThread::Fetch(_)
-        | ForThread::LookInFolder(_)
         | ForThread::WatchFolder(_)
         | ForThread::SeeScreens(_)
         | ForThread::UseScreen(_)
