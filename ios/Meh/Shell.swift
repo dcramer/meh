@@ -44,6 +44,22 @@ extension EnvironmentValues {
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
+    @Entry var topLine = Size.bar / 2
+}
+
+private struct OnTopLine: ViewModifier {
+    let height: CGFloat
+    @Environment(\.topLine) private var topLine
+
+    func body(content: Content) -> some View {
+        content.frame(height: height).padding(.top, topLine - height / 2)
+    }
+}
+
+extension View {
+    func onTopLine(height: CGFloat) -> some View {
+        modifier(OnTopLine(height: height))
+    }
 }
 
 struct Shell: View {
@@ -224,22 +240,21 @@ struct Shell: View {
 
     private func besideButtons(_ layout: Layout, on edge: HorizontalEdge, keyboard: CGFloat) -> some View {
         let side = SideLayout(
-            width: layout.size.width, edge: edge, isOpen: layout.hasColumns, crease: layout.crease, trail: trail,
-            listHidden: listHidden)
+            width: layout.size.width, safeTop: layout.reserved.top, edge: edge, isOpen: layout.hasColumns,
+            crease: layout.crease, trail: trail, listHidden: listHidden)
         let isList = side.shown == [.threads]
-        let top = max(SideLayout.margin - layout.reserved.top, 0)
         return ZStack(alignment: .topLeading) {
-            SidePane(step: .threads, side: side, top: top, isTyping: layout.isTyping) {
+            SidePane(step: .threads, side: side, isTyping: layout.isTyping) {
                 Sidebar(
                     place: isList ? .nothing : trail.place, form: side.isOpen ? .beside : .page, isLooking: $isLooking,
                     choose: go)
             }
-            SidePane(step: .place, side: side, top: top, isTyping: layout.isTyping) {
+            SidePane(step: .place, side: side, isTyping: layout.isTyping) {
                 main {}
                     .environment(\.isCovered, !side.shown.contains(.place))
             }
             if trail.panel != nil {
-                SidePane(step: .panel, side: side, top: top, isTyping: layout.isTyping) {
+                SidePane(step: .panel, side: side, isTyping: layout.isTyping) {
                     panel(canExpand: false, coversMessage: !side.isOpen)
                 }
             }
@@ -400,7 +415,6 @@ struct Shell: View {
                         showSidebar: showSidebar,
                         go: { trail.go(to: .thread($0)) },
                         openPanel: turnPanel,
-                        panelIsOpen: trail.panel != nil,
                         showsFiles: trail.showsFiles
                     )
                 case .newThread:
@@ -525,7 +539,6 @@ struct TopBar<Trailing: View>: View {
     @Environment(\.sidebarIsBeside) private var sidebarIsBeside
     @Environment(\.column) private var column
     @Environment(\.hasSideButtons) private var hasSideButtons
-    @Environment(\.isSheet) private var isSheet
 
     var body: some View {
         if hasSideButtons { oneLine } else { bar }
@@ -539,10 +552,11 @@ struct TopBar<Trailing: View>: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title)
-                    .font(.heading)
+                    .font(.barTitle)
                     .foregroundStyle(look.text)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
+                    .named("Heading")
                 Group {
                     if let parent {
                         Button(action: parent.open) {
@@ -551,6 +565,7 @@ struct TopBar<Trailing: View>: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(Press())
+                        .frame(height: Size.besideTitle)
                         .accessibilityLabel("In \(parent.title)")
                         .accessibilityHint("Opens \(parent.title)")
                         .named("Back to \(parent.title)")
@@ -558,17 +573,15 @@ struct TopBar<Trailing: View>: View {
                         Text(note).lineLimit(1)
                     }
                     if let device { DeviceWords(device: device).fixedSize() }
-                    if let pr { PullRequestNumber(pr: pr) }
                 }
-                .font(.note)
+                .font(.besideTitle)
                 .foregroundStyle(look.quiet)
             }
             Spacer(minLength: 0)
             trailing
         }
         .padding(.horizontal, column.margin)
-        .frame(height: Size.row)
-        .padding(.top, isSheet ? 1 : 6)
+        .onTopLine(height: Size.row)
     }
 
     private var bar: some View {
@@ -596,13 +609,13 @@ struct TopBar<Trailing: View>: View {
         }
         .padding(.leading, back != nil || !sidebarIsBeside ? column.margin - IconButton.around : column.margin)
         .padding(.trailing, column.margin - IconButton.around)
-        .frame(height: Size.bar)
+        .onTopLine(height: Size.bar)
     }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
-                .font(.heading)
+                .font(.barTitle)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
             if note != nil || parent != nil {
@@ -620,7 +633,7 @@ struct TopBar<Trailing: View>: View {
                     }
                     if let pr { PullRequestNumber(pr: pr) }
                 }
-                .font(.note)
+                .font(.besideTitle)
                 .foregroundStyle(look.quiet)
             }
         }

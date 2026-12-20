@@ -6,7 +6,6 @@ struct ThreadScreen: View {
     let showSidebar: () -> Void
     let go: (String) -> Void
     let openPanel: (String) -> Void
-    let panelIsOpen: Bool
     let showsFiles: Bool
     @State private var sending = false
     @State private var justSent = false
@@ -24,7 +23,7 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                device: device, pr: hasSideButtons && panelIsOpen ? nil : info?.pr, showSidebar: showSidebar
+                device: device, pr: info?.pr, showSidebar: showSidebar
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {

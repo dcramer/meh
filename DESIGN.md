@@ -103,7 +103,7 @@ system's own menus and keyboard are up to each app.
 - **Change one, change them all,** in the same commit. If you can't, file an issue that says what's missing where.
 - **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
   [`meh-client`](crates/meh-client).
-- **A finger needs 44 points,** from space around the drawing, not bigger type. Threads in the sidebar are 36, subthreads 34.
+- **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 42.
 - **Compare before calling it done:** the same screen of both apps, light and dark.
 
 | | Desktop | iPhone |
@@ -131,7 +131,8 @@ system's own menus and keyboard are up to each app.
 
 - **Besley** is for the name, a greeting and the site's headings. **Geist** is for people, **Geist Mono** for machines.
 - 22 for a page's title, 18 for a heading in a conversation, 15 for what you read and what an agent asks, 14 for
-  controls, 12 for what's beside them.
+  controls, 12 for what's beside them. On a phone or tablet, 17 for the title on top, 16 for threads and 13 for what's
+  beside either.
 - **In the sidebar, bold means something's there for you.** What's open has a ground, not weight.
 
 ## Layout

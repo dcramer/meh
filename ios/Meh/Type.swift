@@ -5,13 +5,15 @@ enum Size {
     static let body: CGFloat = 15
     static let control: CGFloat = 14
     static let note: CGFloat = 12
-    static let name: CGFloat = 18
+    static let name: CGFloat = 20
+    static let barTitle: CGFloat = 17
+    static let threadTitle: CGFloat = 16
+    static let besideTitle: CGFloat = 13
     static let greeting: CGFloat = 32
     static let row: CGFloat = 44
-    static let thread: CGFloat = 36
-    static let subthread: CGFloat = 34
-    static let line: CGFloat = 38
-    static let project: CGFloat = 26
+    static let thread: CGFloat = 44
+    static let subthread: CGFloat = 42
+    static let project: CGFloat = 30
     static let betweenThreads: CGFloat = 1
     static let aboveProject: CGFloat = 14
     static let abovePins: CGFloat = 16
@@ -21,6 +23,7 @@ enum Size {
 
 enum Rounded {
     static let control: CGFloat = 6
+    static let thread: CGFloat = 8
     static let card: CGFloat = 8
     static let popup: CGFloat = 10
     static let frame: CGFloat = 12
@@ -43,6 +46,9 @@ extension Font {
 
     static let pageTitle = sans(Size.title, .semibold)
     static let heading = sans(Size.body, .semibold)
+    static let barTitle = sans(Size.barTitle, .semibold)
+    static let threadTitle = sans(Size.threadTitle)
+    static let besideTitle = sans(Size.besideTitle)
     static let reading = sans(Size.body)
     static let control = sans(Size.control)
     static let note = sans(Size.note)

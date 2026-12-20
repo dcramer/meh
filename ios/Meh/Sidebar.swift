@@ -42,13 +42,14 @@ struct Sidebar: View {
     @State private var found: [FoundGroup] = []
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.topLine) private var topLine
 
     private var gutter: EdgeInsets {
         switch form {
         case .drawer: EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
         case .column: EdgeInsets()
-        case .beside: EdgeInsets(top: 18, leading: 20, bottom: 0, trailing: 8)
-        case .page: EdgeInsets(top: isLooking ? 8 : 14, leading: 14, bottom: 0, trailing: 8)
+        case .beside: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 8)
+        case .page: EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8)
         }
     }
     private var hide: (() -> Void)? {
@@ -84,20 +85,20 @@ struct Sidebar: View {
                         if gateway.hasView && gateway.sections.isEmpty {
                             if gateway.isSynced {
                                 Text("No threads yet. Start one, and it shows up here.")
-                                    .font(.control)
+                                    .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
                                     .padding(Self.toWords)
                             } else if gateway.standing == .connecting {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.small)
                                     Text("Loading threads…")
-                                        .font(.control)
+                                        .font(.threadTitle)
                                         .foregroundStyle(look.quiet)
                                 }
                                 .padding(Self.toWords)
                             } else {
                                 Text("Threads will show up once \(gateway.gatewayName ?? "your gateway") is back.")
-                                    .font(.control)
+                                    .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
                                     .padding(Self.toWords)
                             }
@@ -106,7 +107,7 @@ struct Sidebar: View {
                         ForEach(found) { rows(of: $0) }
                         if found.isEmpty {
                             Text("No matches.")
-                                .font(.control)
+                                .font(.threadTitle)
                                 .foregroundStyle(look.quiet)
                                 .padding(Self.toWords)
                         }
@@ -114,6 +115,7 @@ struct Sidebar: View {
                 }
                 .padding(.bottom, Self.toWords)
             }
+            .padding(.top, isPage && !isLooking ? topLine - Size.thread / 2 : 0)
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
@@ -149,11 +151,14 @@ struct Sidebar: View {
                 }
             }
         }
-        .padding(.top, isOnTop(section) ? 0 : isPinned ? Size.abovePins : Size.aboveProject)
+        .padding(.top, above(section))
     }
 
-    private func isOnTop(_ section: SidebarSection) -> Bool {
-        !hasNewThread && !isLooking && section.id == gateway.sections.first?.id
+    private func above(_ section: SidebarSection) -> CGFloat {
+        let isPinned = section.project == nil
+        let isOnTop = !hasNewThread && !isLooking && section.id == gateway.sections.first?.id
+        if !isOnTop { return isPinned ? Size.abovePins : Size.aboveProject }
+        return isPage && !isPinned ? (Size.thread - Size.project) / 2 : 0
     }
 
     private func rows(of group: FoundGroup) -> some View {
@@ -170,7 +175,7 @@ struct Sidebar: View {
 
     private func heading(_ name: String) -> some View {
         Text(name)
-            .font(.sans(Size.note, .semibold))
+            .font(.sans(Size.besideTitle, .semibold))
             .foregroundStyle(look.quiet)
             .lineLimit(1)
             .padding(.horizontal, Self.toWords)
@@ -266,7 +271,7 @@ struct Sidebar: View {
             .padding(.trailing, Self.markColumn)
         }
         .padding(.leading, Self.toWords)
-        .frame(height: Size.bar)
+        .onTopLine(height: Size.bar)
     }
 
     private static let markColumn = 15 - Size.row / 2
@@ -275,7 +280,7 @@ struct Sidebar: View {
         HStack(spacing: 8) {
             Icon(name: "search").foregroundStyle(look.quiet)
             TextField("Jump to anything", text: $looking, prompt: Text("Jump to anything").foregroundStyle(look.quiet))
-                .font(.control)
+                .font(.threadTitle)
                 .foregroundStyle(look.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -290,8 +295,8 @@ struct Sidebar: View {
         }
         .padding(.leading, Self.toIcon)
         .frame(height: Size.row)
-        .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.control))
-        .frame(height: Size.bar)
+        .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.thread))
+        .onTopLine(height: Size.bar)
         .onAppear { searching = Shot.asked == nil }
         .onChange(of: searching) {
             if !searching && looking.isEmpty { isLooking = false }
@@ -349,7 +354,7 @@ private struct Line: View {
             HStack(spacing: 8) {
                 Icon(name: icon).foregroundStyle(look.quiet)
                 Text(words)
-                    .font(.control)
+                    .font(.threadTitle)
                     .foregroundStyle(isOn ? look.text : look.quiet)
                 Spacer(minLength: 0)
                 if needsYou {
@@ -357,8 +362,8 @@ private struct Line: View {
                 }
             }
             .padding(.horizontal, 7)
-            .frame(height: Size.line)
-            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .frame(height: Size.thread)
+            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.thread))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -383,7 +388,7 @@ private struct RowView: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 WorkingWords(words: row.title, isWorking: isLit, colour: isOpen || isForYou ? look.text : rest)
-                    .font(.sans(Size.control, isForYou ? .semibold : .regular))
+                    .font(.sans(Size.threadTitle, isForYou ? .semibold : .regular))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
@@ -408,7 +413,7 @@ private struct RowView: View {
             .padding(.trailing, 7)
             .frame(height: row.depth == 0 ? Size.thread : Size.subthread)
             .background { Branches(goOn: row.branchesGoOn).stroke(look.branch, lineWidth: 1) }
-            .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.thread))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -424,7 +429,7 @@ private struct Beside: View {
 
     var body: some View {
         Text(words)
-            .font(.note)
+            .font(.besideTitle)
             .monospacedDigit()
             .foregroundStyle(look.faint)
             .lineLimit(1)
@@ -474,7 +479,7 @@ private struct FoundRow: View {
                     StateMark(state: found.state, working: found.working)
                 }
                 Text(found.title)
-                    .font(.control)
+                    .font(.threadTitle)
                     .foregroundStyle(found.isArchived ? look.quiet : look.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)

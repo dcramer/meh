@@ -291,7 +291,6 @@ struct PanelHeader<Leading: View, Buttons: View>: View {
     @ViewBuilder let buttons: Buttons
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
-    @Environment(\.isSheet) private var isSheet
 
     var body: some View {
         VStack(spacing: 0) {
@@ -300,8 +299,7 @@ struct PanelHeader<Leading: View, Buttons: View>: View {
                 buttons
             }
             .padding(.horizontal, 10)
-            .frame(height: hasSideButtons ? 42 : Size.bar)
-            .padding(.top, !hasSideButtons ? 0 : isSheet ? 8 : 14)
+            .onTopLine(height: hasSideButtons ? 42 : Size.bar)
             if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
         }
     }

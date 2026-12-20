@@ -175,6 +175,42 @@ final class LayoutTests: XCTestCase {
         phone.shown(jump, "the list, swiped back to")
     }
 
+    func testEveryPaneOfADuoHasTheSameTopLine() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has panes with one top line") }
+        hinge.angle = 0
+        let title = "Coalesce token refresh requests"
+        let phone = Phone(paired: true, mock: "typical")
+        let (closed, open) = (CGFloat(36), CGFloat(44))
+        onTheTopLine(phone.row(title), closed, "the list's first row, closed")
+        phone.shoot("top-closed-list")
+        phone.openThread(title)
+        let name = phone.named("Heading")
+        onTheTopLine(name, closed, "a thread, closed")
+        phone.shoot("top-closed-thread")
+        phone.tap("Changes and files")
+        onTheTopLine(phone.named("Changes"), closed, "its changes, closed")
+        phone.shoot("top-closed-changes")
+        for (fold, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
+            hinge.angle = angle
+            onTheTopLine(phone.named("Changes"), open, "its changes, \(fold)")
+            onTheTopLine(name, open, "a thread beside its changes, \(fold)")
+            phone.shoot("top-\(fold)-changes")
+        }
+        phone.tap("Back")
+        for (fold, angle) in [("half", CGFloat.pi / 2), ("open", CGFloat.pi)] {
+            hinge.angle = angle
+            onTheTopLine(phone.named("Jump to anything"), open, "the list's head, \(fold)")
+            onTheTopLine(name, open, "a thread beside the list, \(fold)")
+            phone.shoot("top-\(fold)-list")
+        }
+        phone.tap("Settings")
+        onTheTopLine(name, open, "settings, open")
+        phone.shoot("top-open-settings")
+        hinge.angle = 0
+        onTheTopLine(name, closed, "settings, closed")
+        phone.shoot("top-closed-settings")
+    }
+
     func testTheSideGivesWayToTheKeyboardFromTheBottom() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has buttons down the side") }
         hinge.angle = 0
@@ -208,6 +244,14 @@ final class LayoutTests: XCTestCase {
         clearOfTheCrease(phone, "a thread above the list")
         phone.shoot("half-upright")
         hinge.angle = CGFloat.pi
+    }
+
+    private func onTheTopLine(_ element: XCUIElement, _ height: CGFloat, _ what: String) {
+        let there = XCTNSPredicateExpectation(
+            predicate: NSPredicate { [element] _, _ in
+                MainActor.assumeIsolated { element.exists && abs(element.frame.midY - height) < 0.5 }
+            }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "\(what) is at \(element.frame.midY), not \(height)")
     }
 
     private func clearOfTheCrease(_ phone: Phone, _ what: String) {
