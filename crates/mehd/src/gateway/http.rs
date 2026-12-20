@@ -2,7 +2,6 @@ pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
     access::scopes_of,
-    changes::Signed,
     components::{connectors, skills},
     following::Asked,
     shared::{
@@ -31,10 +30,8 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        BecomeWorker, ConnectorUse, ErrorCode, Expect, Expected, FinishSignIn, ForThread, Linked,
-        MoveGateway, Moved, OLDEST_API, Problem, Report, SetSecret, Settle, SignInStarted,
-        SignedOut, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, mcp,
-        tools::ConnectorTools,
+        BecomeWorker, ErrorCode, Expect, Expected, ForThread, Linked, MoveGateway, Moved,
+        OLDEST_API, Problem, Report, Settle, StartThread, TakeIn, TurnPage, mcp,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
@@ -43,7 +40,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ThreadId},
+    id::{BlobId, DeviceId, ThreadId},
     outline::Turn,
 };
 use serde::Deserialize;
@@ -198,7 +195,6 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 pub fn router(gateway: Gateway) -> Router {
     let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
     let members = v1::for_members()
-        .route("/v1/changes", post(change))
         .route("/v1/threads", post(start))
         .route("/v1/threads/{thread}", post(command))
         .route("/v1/threads/{thread}/log", get(log))
@@ -207,22 +203,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
-        .route(
-            "/v1/connectors/{connector}/secrets",
-            post(set_connector_secret),
-        )
-        .route("/v1/connectors/{connector}/import", post(take_secrets))
-        .route("/v1/connectors/{connector}/sign-in", post(begin_sign_in))
-        .route(
-            "/v1/connectors/{connector}/sign-in/finish",
-            post(finish_sign_in),
-        )
-        .route(
-            "/v1/connectors/{connector}/sign-out",
-            post(sign_out_of_connector),
-        )
-        .route("/v1/connectors/{connector}/look", post(look_at_connector))
-        .route("/v1/connectors/{connector}/tools", get(connector_tools))
         .route("/v1/gateway", post(move_gateway))
         .route("/v1/gateway/out", post(move_out))
         .route("/v1/gateway/expect", post(expect))
@@ -307,14 +287,6 @@ async fn nothing_here(uri: Uri) -> Response {
 
 fn api_version(path: &str) -> Option<u32> {
     path.strip_prefix("/v")?.split('/').next()?.parse().ok()
-}
-
-async fn change(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(changes): Json<Vec<Signed>>,
-) -> Result<Json<()>> {
-    gateway.change(device, &changes).map(Json)
 }
 
 #[derive(Deserialize)]
@@ -421,73 +393,6 @@ async fn settle(
     Json(Settle { stays }): Json<Settle>,
 ) -> Result<Json<()>> {
     moving_out::settle(&gateway, device, stays).map(Json)
-}
-
-async fn set_connector_secret(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-    Json(secret): Json<SetSecret>,
-) -> Result<Json<()>> {
-    gateway
-        .set_connector_secret(device, connector, &secret.name, &secret.value)
-        .map(Json)
-}
-
-async fn take_secrets(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-    Json(take): Json<TakeSecrets>,
-) -> Result<Json<()>> {
-    let taken = gateway.take_secrets(device, connector, take).await;
-    taken.map(Json)
-}
-
-async fn begin_sign_in(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-    Json(start): Json<StartSignIn>,
-) -> Result<Json<SignInStarted>> {
-    let begun = gateway.begin_sign_in(device, connector, start).await;
-    begun.map(Json)
-}
-
-async fn finish_sign_in(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-    Json(finish): Json<FinishSignIn>,
-) -> Result<Json<()>> {
-    let finished = gateway.finish_sign_in(device, connector, finish).await;
-    finished.map(Json)
-}
-
-async fn sign_out_of_connector(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-) -> Result<Json<SignedOut>> {
-    let ended = gateway.sign_out_of_connector(device, connector).await;
-    ended.map(Json)
-}
-
-async fn look_at_connector(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(connector): Path<ConnectorId>,
-) -> Result<Json<ConnectorUse>> {
-    let looked = gateway.look_at_connector(device, connector).await;
-    looked.map(Json)
-}
-
-async fn connector_tools(
-    State(gateway): State<Gateway>,
-    _: Caller,
-    Path(connector): Path<ConnectorId>,
-) -> Result<Json<ConnectorTools>> {
-    gateway.tools_of(connector).map(Json)
 }
 
 async fn carries(

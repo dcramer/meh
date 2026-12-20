@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::gateway) use keys::KEY;
 pub use older::without_services;
-pub use requests::routes;
+pub use requests::{get_connector_tools, routes};
 pub use servers::as_sent;
 pub use serving::{ask, serve};
 pub use sign_ins::{
@@ -158,7 +158,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     keys::replace_device(step, old, new)
 }
 
-pub fn tools_of(tx: &Tx, connector: ConnectorId) -> Result<ConnectorTools> {
-    let its = store::tools(tx, connector)?;
+pub fn tools_of(view: &View, connector: ConnectorId) -> Result<ConnectorTools> {
+    let its = view.read(|db| store::tools(db, connector))?;
     its.ok_or_else(|| GatewayError::Worker("nobody has looked at its tools yet".into()))
 }

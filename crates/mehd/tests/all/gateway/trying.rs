@@ -1,9 +1,11 @@
-use super::{Net, Remote, change, remote_in, sign_in_to, tracker::Tracker, until};
+use super::{
+    Net, Remote, change, remote_in, requests::as_if_older, sign_in_to, tracker::Tracker, until,
+};
 use meh_link::{
     api::{
         ConnectorUse, Index, News,
         connectors::{ConnectorState, TryConnector},
-        tools::{self, ConnectorTools},
+        tools::GetConnectorTools,
     },
     client::{ClientError, Stream},
     shared::McpServer,
@@ -109,11 +111,17 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let described = bench.on(there).described.clone();
     let is_told = |index: &Index| index.connector_tools.get(&bench.id) == Some(&described);
     until(&mut bench.news, &mut bench.index, is_told).await;
-    let path = tools::path(bench.id);
-    let its: ConnectorTools = bench.remote.app.get(&path).await.unwrap();
+    let connector = bench.id;
+    let its = bench.remote.app.ask(GetConnectorTools { connector });
+    let its = its.await.unwrap();
     let names: Vec<_> = its.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find", "ask", "slow", "grow"]);
     assert_eq!(its.sum, described);
+    let older = as_if_older(&bench.remote.net, &bench.remote.app).await;
+    assert_eq!(
+        older.ask(GetConnectorTools { connector }).await.unwrap(),
+        its
+    );
     let on_the_other = bench.index.workers[&here].connectors.used.get(&bench.id);
     assert_eq!(on_the_other, None, "it's only for other projects");
 
@@ -254,7 +262,8 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
 
     let is_told = |index: &Index| index.connector_tools.contains_key(&bench.id);
     until(&mut bench.news, &mut bench.index, is_told).await;
-    let path = tools::path(bench.id);
-    let its: ConnectorTools = bench.remote.app.get(&path).await.unwrap();
+    let connector = bench.id;
+    let its = bench.remote.app.ask(GetConnectorTools { connector });
+    let its = its.await.unwrap();
     assert_eq!(its.tools.last().unwrap().about, "Draws as •••");
 }

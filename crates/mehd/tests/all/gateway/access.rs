@@ -4,7 +4,6 @@ use meh_link::{
         TurnPage, UnsavedFolder,
         members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice},
         settings::{self, ChangeSettings},
-        tools,
     },
     concern::{Concern, Suspended},
     search::{Results, Search},
@@ -91,7 +90,7 @@ async fn a_phone_cant_manage_the_gateway() {
         let path = format!("/v1/workers/{worker}");
         is_refused(&what.to_string(), phone.post(&path, &what).await);
     }
-    let tools = tools::path(connector);
+    let tools = format!("/v1/connectors/{connector}/tools");
     for path in [
         "/v1/audit",
         "/v1/repositories",

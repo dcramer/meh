@@ -19,7 +19,7 @@ use meh_client::{
     find::is_many,
     words,
 };
-use meh_link::api::connectors::ConnectorPage;
+use meh_link::api::{connectors::ConnectorPage, tools::GetConnectorTools};
 use meh_proto::id::ConnectorId;
 use std::rc::Rc;
 
@@ -107,7 +107,7 @@ impl Shell {
             return;
         }
         let task = cx.spawn(async move |shell, cx| {
-            let its = link.tools_of(id).await;
+            let its = link.ask(GetConnectorTools { connector: id }).await;
             let _ = shell.update(cx, |shell, cx| {
                 let seen = &mut shell.fields.connectors.tools;
                 match (its, &mut seen.asking) {

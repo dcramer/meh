@@ -1,12 +1,13 @@
 use super::{
-    Admits, Limit, UntilRemoved,
+    Admits, Caller, Limit, UntilRemoved,
     extract::{Json, Path, Query},
 };
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result,
+    changes::Signed,
     components::{
         agents,
-        connectors::icons,
+        connectors::{get_connector_tools, icons},
         devices::get_load,
         extensions, github,
         members::{finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code},
@@ -31,8 +32,9 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, AskedUpdate, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index,
-        NewestAgent, News, Scope, SetSecret, SkillsThere, StartChatGpt, WantSkills, WorkerCommand,
+        AddProfiles, AskedUpdate, ConnectorUse, FinishChatGpt, FinishSignIn, FoundAccount,
+        GitHubRepository, Hidden, Index, NewestAgent, News, Scope, SetSecret, SignInStarted,
+        SignedOut, SkillsThere, StartChatGpt, StartSignIn, TakeSecrets, WantSkills, WorkerCommand,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -50,6 +52,7 @@ use meh_link::{
         profiles::{ChatGptSignInStarted, StartChatGptSignIn},
         projects::{AddProject, AddProjectFrom, StartProject},
         skills::{CheckSkills, UpdateSkills},
+        tools::{ConnectorTools, GetConnectorTools},
         updates::{
             BuildTaken, CheckAgent, GiveBuildPart, OfferBuilds, Offered, UpdateAgent, UpdateDevices,
         },
@@ -59,7 +62,7 @@ use meh_link::{
     pairing::{Bytes, DeviceKind},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     pr::{PrDetail, PrId},
     profile::Harness,
@@ -115,6 +118,23 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/projects", post(add_project))
         .route("/v1/projects/{project}/secrets", post(set_secret))
+        .route("/v1/changes", post(change))
+        .route(
+            "/v1/connectors/{connector}/secrets",
+            post(set_connector_secret),
+        )
+        .route("/v1/connectors/{connector}/import", post(take_secrets))
+        .route("/v1/connectors/{connector}/sign-in", post(begin_sign_in))
+        .route(
+            "/v1/connectors/{connector}/sign-in/finish",
+            post(finish_sign_in),
+        )
+        .route(
+            "/v1/connectors/{connector}/sign-out",
+            post(sign_out_of_connector),
+        )
+        .route("/v1/connectors/{connector}/look", post(look_at_connector))
+        .route("/v1/connectors/{connector}/tools", get(connector_tools))
 }
 
 async fn pair_start(
@@ -595,4 +615,80 @@ async fn set_secret(
     Json(SetSecret { name, value }): Json<SetSecret>,
 ) -> Result<Json<()>> {
     projects::set_by_name(&gateway, &caller, project, name, value).map(Json)
+}
+
+async fn set_connector_secret(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(secret): Json<SetSecret>,
+) -> Result<Json<()>> {
+    gateway
+        .set_connector_secret(device, connector, &secret.name, &secret.value)
+        .map(Json)
+}
+
+async fn take_secrets(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(take): Json<TakeSecrets>,
+) -> Result<Json<()>> {
+    let taken = gateway.take_secrets(device, connector, take).await;
+    taken.map(Json)
+}
+
+async fn begin_sign_in(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(start): Json<StartSignIn>,
+) -> Result<Json<SignInStarted>> {
+    let begun = gateway.begin_sign_in(device, connector, start).await;
+    begun.map(Json)
+}
+
+async fn finish_sign_in(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(finish): Json<FinishSignIn>,
+) -> Result<Json<()>> {
+    let finished = gateway.finish_sign_in(device, connector, finish).await;
+    finished.map(Json)
+}
+
+async fn sign_out_of_connector(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<SignedOut>> {
+    let ended = gateway.sign_out_of_connector(device, connector).await;
+    ended.map(Json)
+}
+
+async fn look_at_connector(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<ConnectorUse>> {
+    let looked = gateway.look_at_connector(device, connector).await;
+    looked.map(Json)
+}
+
+async fn connector_tools(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<ConnectorTools>> {
+    let asked = GetConnectorTools { connector };
+    get_connector_tools(gateway, caller, asked).await.map(Json)
+}
+
+async fn change(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(changes): Json<Vec<Signed>>,
+) -> Result<Json<()>> {
+    gateway.change(device, &changes).map(Json)
 }

@@ -5,7 +5,7 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, json, keep, kept, open, parse},
+        db::{begin, copy, empty_log, keep, kept, open, parse},
         log,
         secrets::{self, Secrets},
     },
@@ -25,7 +25,7 @@ use meh_proto::{
     quota::Reading,
 };
 use meh_telemetry::Uuid;
-use rusqlite::{Connection, Params, Statement, params};
+use rusqlite::{Connection, Params, Statement};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
@@ -310,14 +310,6 @@ impl Store {
         self.pairs("SELECT profile, readings FROM quotas")
     }
 
-    pub fn put_quota(&self, profile: ProfileId, readings: &[Reading]) -> Result<()> {
-        self.fast.execute(
-            "INSERT OR REPLACE INTO quotas (profile, readings) VALUES (?1, ?2)",
-            params![profile.to_string(), json(&readings)],
-        )?;
-        Ok(())
-    }
-
     pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
         &self,
         kind: &str,
@@ -396,12 +388,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gateway::shared, migrate::MigrateError, store::connector_calls};
+    use crate::{
+        gateway::{base::db::json, shared},
+        migrate::MigrateError,
+        store::connector_calls,
+    };
     use meh_link::{
         api::{WorkerInfo, calls::Call},
         release::Version,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
+    use rusqlite::params;
     use serde_json::{Value, json};
 
     fn logged(store: &Store) -> Vec<(u64, String)> {
@@ -710,9 +707,9 @@ mod tests {
             as_of_ms: 7,
         };
         let store = Store::open(&path).unwrap();
-        store
-            .put_quota(profile, std::slice::from_ref(&reading))
-            .unwrap();
+        let put = "INSERT INTO quotas (profile, readings) VALUES (?1, ?2)";
+        let row = [profile.to_string(), json(&[&reading])];
+        store.durable.execute(put, row).unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
         let install = store.install().unwrap();

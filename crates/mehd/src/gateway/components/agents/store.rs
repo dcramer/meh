@@ -10,6 +10,7 @@ use meh_link::api::agents::ModelsSaid;
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Harness,
+    quota::Reading,
 };
 use rusqlite::{Transaction, params};
 use serde::Deserialize;
@@ -141,5 +142,11 @@ pub(super) fn put_models(
             [device, profile],
         ),
     }?;
+    Ok(())
+}
+
+pub(super) fn put_quota(tx: &Tx, profile: ProfileId, readings: &[Reading]) -> Stored<()> {
+    let put = "INSERT OR REPLACE INTO quotas (profile, readings) VALUES (?1, ?2)";
+    tx.execute(put, [profile.to_string(), json(&readings)])?;
     Ok(())
 }

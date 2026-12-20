@@ -6,6 +6,7 @@ use super::{
     serving,
     sign_ins::{finish, sign_out, start},
     state::Known,
+    tools_of,
     trying::try_connector,
     was_removed,
 };
@@ -26,6 +27,7 @@ use meh_link::{
         },
         connectors::{ChangeConnector, ConnectorPage, GetConnector, RemoveConnector},
         order::CallsOfConnector,
+        tools::{ConnectorTools, GetConnectorTools},
     },
     seen,
 };
@@ -41,6 +43,7 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(get_connector)
         .on(get_connector_calls)
+        .on(get_connector_tools)
         .on(add_connector)
         .on(get_offers)
         .on(set_connector_key)
@@ -67,6 +70,14 @@ pub async fn get_connector(
         serving::counts_again(&mut view)?;
         Ok(Known::of(view.index(), view.mine()).page(id))
     })
+}
+
+pub async fn get_connector_tools(
+    gateway: Gateway,
+    _: Caller,
+    GetConnectorTools { connector }: GetConnectorTools,
+) -> Result<ConnectorTools> {
+    gateway.with(|core| tools_of(&core.view(), connector))
 }
 
 fn is_there(view: &View, connector: ConnectorId) -> Result<()> {

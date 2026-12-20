@@ -2,7 +2,7 @@ use super::{
     Core, Gateway, GatewayError, Result,
     following::Wake,
     shared::access::is_in,
-    together::{self, devices, follow},
+    together::{self, devices, follow, reports},
 };
 use crate::now_ms;
 use meh_link::{
@@ -199,15 +199,17 @@ impl Gateway {
     }
 
     pub fn report(&self, worker: DeviceId, link: u64, reports: Vec<Report>) -> Result<bool> {
+        let read = reports::readings_in(&reports);
         let mut core = self.core();
         match core.links.get_mut(worker) {
             Some(current) if current.id == link => current.heard = Instant::now(),
             _ => return Ok(false),
         }
-        for report in reports {
-            self.take(&mut core, worker, report)?;
-        }
-        Ok(true)
+        let mut reports = reports.into_iter();
+        let taken = reports.try_for_each(|report| self.take(&mut core, worker, report));
+        drop(core);
+        reports::keep_readings(self, read);
+        taken.map(|()| true)
     }
 
     pub fn is_linked(&self, worker: DeviceId) -> bool {

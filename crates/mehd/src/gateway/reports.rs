@@ -18,10 +18,7 @@ use meh_link::{
     api::{KnownProject, Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
     shared::Profile,
 };
-use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    quota::Reading,
-};
+use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -209,7 +206,10 @@ impl Gateway {
                     let _ = watched.wake.send(Wake::News(ThreadNews::Live { live }));
                 }
             }
-            Report::Quota { profile, readings } => self.quota(core, profile, readings),
+            Report::Quota { profile, readings } => {
+                let saved = reports::quota(core, profile, readings);
+                log_error("couldn't save how much of a limit was used", saved);
+            }
             Report::Models { models } => {
                 let saved = reports::models(core, worker, models, now_ms());
                 log_error("couldn't save which models a device has", saved);
@@ -345,29 +345,6 @@ impl Gateway {
         core.index.show(News::ThreadGone { thread });
         let before = before.as_ref().map(|before| &before.summary);
         github::thread_changed(&mut core.view(), before, None);
-    }
-
-    fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
-        log_error(
-            "couldn't keep a usage reading",
-            core.parts.usage.read(profile, &readings),
-        );
-        let mut held = core.index.quotas.get(&profile).cloned().unwrap_or_default();
-        for new in readings {
-            match held
-                .iter_mut()
-                .find(|r| r.limit == new.limit && r.window == new.window)
-            {
-                Some(old) if old.as_of_ms > new.as_of_ms => {}
-                Some(old) => *old = new,
-                None => held.push(new),
-            }
-        }
-        let readings = held;
-        if let Err(error) = core.store.put_quota(profile, &readings) {
-            meh_telemetry::report!(error, "couldn't save a quota");
-        }
-        core.index.show(News::Quota { profile, readings });
     }
 }
 

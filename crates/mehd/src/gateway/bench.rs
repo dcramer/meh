@@ -1,5 +1,5 @@
 use super::{
-    Components, Elsewhere, Gateway, Keep,
+    Components, Elsewhere, Gateway, GatewayError, Keep,
     base::{
         board::Heard,
         secrets::{SecretId, Secrets},
@@ -18,7 +18,10 @@ use super::{
     store::Store,
 };
 use meh_link::{
-    api::{Index, Listed, Notifications, Order, Report, Threads, What, WorkerInfo, agents::Models},
+    api::{
+        Index, Listed, Notifications, Order, Report, Threads, What, WorkerInfo, agents::Models,
+        tools::ConnectorTools,
+    },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
     shared::State,
@@ -52,6 +55,10 @@ pub(super) struct Bench {
 impl Gateway {
     pub(super) fn news(&self) -> (Index, Receiver<Heard>) {
         self.with(|core| core.view().follow())
+    }
+
+    pub(super) fn tools_of(&self, connector: ConnectorId) -> Result<ConnectorTools, GatewayError> {
+        self.with(|core| connectors::tools_of(&core.view(), connector))
     }
 }
 

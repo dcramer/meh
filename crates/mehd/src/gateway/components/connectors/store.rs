@@ -8,7 +8,7 @@ use crate::gateway::{
 };
 use meh_link::api::tools::ConnectorTools;
 use meh_proto::id::ConnectorId;
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const TOOLS: &str = "CREATE TABLE connector_tools (
@@ -90,9 +90,9 @@ pub(super) fn described(tx: &Tx) -> Stored<BTreeMap<ConnectorId, Described>> {
     Ok(all)
 }
 
-pub(super) fn tools(tx: &Tx, connector: ConnectorId) -> Stored<Option<ConnectorTools>> {
+pub(super) fn tools(db: &Connection, connector: ConnectorId) -> Stored<Option<ConnectorTools>> {
     let one = "SELECT tools FROM connector_tools WHERE connector = ?1";
-    let found = tx.query_row(one, [connector.to_string()], |row| row.get::<_, String>(0));
+    let found = db.query_row(one, [connector.to_string()], |row| row.get::<_, String>(0));
     found.optional()?.map(|its| parse(&its)).transpose()
 }
 

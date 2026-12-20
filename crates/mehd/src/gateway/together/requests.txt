@@ -18,6 +18,7 @@ PUT    /v2/connectors/{connector}/server admin    ChangeConnector
 POST   /v2/connectors/{connector}/sign-in admin    StartSignIn
 POST   /v2/connectors/{connector}/sign-in/finish admin    FinishSignIn
 POST   /v2/connectors/{connector}/sign-out admin    SignOut
+GET    /v2/connectors/{connector}/tools admin    GetConnectorTools
 POST   /v2/connectors/{connector}/try   admin    TryConnector
 GET    /v2/debug-report                 admin    GetDebugReport
 DELETE /v2/devices/{device}             admin    RemoveDevice

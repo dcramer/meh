@@ -3,6 +3,7 @@ mod chatgpt;
 mod handoff;
 mod leftover;
 mod profiles;
+mod quotas;
 mod requests;
 mod store;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub use leftover::sets_up;
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
 pub use profiles::{add_profiles, brings_profiles, fit};
+pub use quotas::quota_read;
 pub use requests::routes;
 
 use crate::gateway::{Result, Step, View, base::Tx};

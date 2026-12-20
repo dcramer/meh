@@ -1,13 +1,19 @@
-use crate::gateway::{
-    Core, Keep, Result, Step, View, While,
-    components::{agents, connectors, devices::measured, projects},
-    shared::devices,
+use crate::{
+    gateway::{
+        Core, Gateway, Keep, Result, Step, View, While,
+        components::{agents, connectors, devices::measured, projects, usage::Book},
+        shared::devices,
+    },
+    log_error,
 };
 use meh_link::{
-    api::{WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools},
+    api::{Report, WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools},
     shared::Profile,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
+use meh_proto::{
+    id::{ConnectorId, DeviceId, ProfileId},
+    quota::Reading,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn cleaned(step: &Step, info: &mut WorkerInfo) {
@@ -62,4 +68,29 @@ pub fn tools(
     core.save(While::ItMoves, Keep::Soon, |step| {
         connectors::tools_described(step, connector, server, tools)
     })
+}
+
+pub fn quota(core: &mut Core, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        agents::quota_read(step, profile, readings)
+    })
+}
+
+pub fn readings_in(reports: &[Report]) -> Vec<(ProfileId, Vec<Reading>)> {
+    let read = reports.iter().filter_map(|report| match report {
+        Report::Quota { profile, readings } => Some((*profile, readings.clone())),
+        _ => None,
+    });
+    read.collect()
+}
+
+pub fn keep_readings(gateway: &Gateway, read: Vec<(ProfileId, Vec<Reading>)>) {
+    if read.is_empty() {
+        return;
+    }
+    let book = gateway.with(|core| core.view().mine::<Book>().clone());
+    for (profile, readings) in read {
+        let kept = book.read(profile, &readings);
+        log_error("couldn't keep a usage reading", kept);
+    }
 }

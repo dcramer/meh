@@ -16,7 +16,6 @@ use meh_link::{
         members::{Leave, MakeCode, NewCode, TypeCode},
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
-        tools::{self, ConnectorTools},
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -29,7 +28,7 @@ use meh_proto::{
     event::{Event, EventKind, Step},
     extension::{Package, Tried},
     folder::{Look, Seen, Watched},
-    id::{BlobId, ConnectorId, DeviceId, ThreadId},
+    id::{BlobId, DeviceId, ThreadId},
     outline::Turn,
     ui::{Shown, Tab},
 };
@@ -733,11 +732,6 @@ impl Link {
             let answer = client.ask_again(&asked).await;
             answer.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
-    }
-
-    pub fn tools_of(&self, connector: ConnectorId) -> Asked<ConnectorTools> {
-        let client = self.client.clone();
-        self.run(async move { client.get(&tools::path(connector)).await })
     }
 
     pub fn begin_github(&self, redirect: String) -> Asked<GitHubSignInStarted> {

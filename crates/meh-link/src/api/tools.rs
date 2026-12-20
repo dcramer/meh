@@ -1,3 +1,4 @@
+use super::endpoint::{BeforeV2, endpoint};
 use meh_proto::id::ConnectorId;
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,13 @@ fn is_none_of_them(count: &usize) -> bool {
     *count == 0
 }
 
-pub fn path(connector: ConnectorId) -> String {
-    format!("/v1/connectors/{connector}/tools")
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetConnectorTools {
+    pub connector: ConnectorId,
 }
+
+endpoint!(GetConnectorTools: GET "/v2/connectors/{connector}/tools" (connector), Admin => ConnectorTools {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::read_at(&format!("/v1/connectors/{}/tools", self.connector)))
+    }
+});

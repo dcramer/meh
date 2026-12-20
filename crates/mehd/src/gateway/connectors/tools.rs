@@ -1,7 +1,4 @@
-use crate::gateway::{
-    Core, Gateway, GatewayError, Keep, Result, components::connectors, save::Step,
-    together::reports,
-};
+use crate::gateway::{Core, Gateway, GatewayError, Result, save::Step, together::reports};
 use meh_link::{
     api::{WorkerInfo, order, tools::ConnectorTools},
     place,
@@ -135,10 +132,6 @@ impl Gateway {
                 }
             }
         }
-    }
-
-    pub fn tools_of(&self, connector: ConnectorId) -> Result<ConnectorTools> {
-        connectors::tools_of(&self.core().store.begin(Keep::Soon)?, connector)
     }
 }
 

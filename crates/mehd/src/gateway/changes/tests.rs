@@ -53,7 +53,7 @@ fn a_change_that_arrives_late_doesnt_undo_a_newer_one() {
     let gateway = bench.gateway.clone();
     let (id, own) = (ProjectId::made_at(1), gateway.id());
     gateway.set(project(id, "api")).unwrap();
-    let at = now_ms();
+    let at = now_ms() + 1;
     let older = bench.sign(project(id, "older"), at);
     let newer = bench.sign(project(id, "newer"), at + 1000);
     let name = || gateway.index().state.projects[&id].name.clone();
