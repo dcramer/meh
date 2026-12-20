@@ -9,7 +9,14 @@ package=${1:-}
 applications=${2:-/Applications}
 [ -f "$package" ] || fail "say which package to install"
 
+isnt_open() {
+  ps -axo args= | while read -r running; do
+    case "$running" in "$1" | "$1 "*) exit 1 ;; esac
+  done || fail "meh is open, and would keep running the old one. Quit it, also from the $2, and run this again. Your threads keep running"
+}
+
 from_a_release_of_its_own() {
+  isnt_open "$HOME/.local/lib/meh/meh-app" tray
   release=$(mktemp -d)
   trap 'rm -rf "$release"' EXIT
   trap 'exit 1' INT TERM HUP
@@ -20,6 +27,7 @@ from_a_release_of_its_own() {
 }
 
 into_applications() {
+  isnt_open "$applications/meh.app/Contents/MacOS/meh-app" 'menu bar'
   disk=$(mktemp -d)
   trap 'hdiutil detach -quiet "$disk" 2> /dev/null || true; rmdir "$disk"' EXIT
   trap 'exit 1' INT TERM HUP
@@ -30,7 +38,7 @@ into_applications() {
   [ ! -e "$applications/meh.app" ] || mv "$applications/meh.app" "$old"
   mv "$next" "$applications/meh.app"
   rm -rf "$old"
-  echo "installed $applications/meh.app"
+  echo "installed $applications/meh.app. Open it, and it gives your devices their new mehd"
 }
 
 is_running() {

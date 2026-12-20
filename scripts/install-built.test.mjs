@@ -46,9 +46,28 @@ test("the Linux app goes where people have it, and leaves nothing else", linux, 
   assert.deepEqual(await readdir(folder), before);
 });
 
+test("an app that's open isn't replaced, since it would keep running the old one", async () => {
+  const applications = join(folder, "Applications");
+  const mac = join(folder, "meh-mac-arm64.dmg");
+  const archive = join(folder, `meh-linux-${CHIP}.tar.gz`);
+  await Promise.all([mac, archive].map((at) => writeFile(at, "")));
+  for (const [open, ...asked] of [
+    [join(applications, "meh.app/Contents/MacOS/meh-app"), mac, applications],
+    [join(home, ".local/lib/meh/meh-app"), archive],
+  ]) {
+    for (const running of [open, `${open} meh://thread`]) {
+      await writeProgram(join(programs, "ps"), `printf '%s\\n' /sbin/launchd '${running}' other`);
+      const { ok, said } = await install(...asked);
+      assert.ok(!ok);
+      assert.match(said, /^meh is open, .*Quit it, .*run this again/);
+    }
+  }
+});
+
 const onAMac = async (ditto) => {
   await writeProgram(join(programs, "hdiutil"), `echo "$1" >> "${folder}/asked"`);
   await writeProgram(join(programs, "ditto"), ditto);
+  await writeProgram(join(programs, "ps"), "echo /elsewhere/meh.app/Contents/MacOS/meh-app");
   const disk = join(folder, "meh-mac-arm64.dmg");
   await writeFile(disk, "");
   const applications = join(folder, "Applications");

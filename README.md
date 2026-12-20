@@ -40,9 +40,9 @@ folder first in your `PATH`, as setup says.
 
 ### Using your own build
 
-`./dev install` builds the app and mehd the way people get them, and puts both in place of yours. mehd changes over once
-no thread is running, and goes back if the new one doesn't work. Quit the app and open it again. Neither updates itself,
-but the app gives its mehd to your gateway, which updates your other devices.
+`./dev install` builds the app and mehd the way people get them, and puts both in place of yours. Quit the
+app first, and open it again after. mehd changes over right away, and goes back if the new one doesn't work. Neither
+updates itself, but the app gives its mehd to your gateway, which updates your other devices.
 
 A mehd from a release only takes signed ones. Run `meh stop` before you replace it.
 
