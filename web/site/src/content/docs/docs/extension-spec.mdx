@@ -341,8 +341,8 @@ Each box in `ui.graph` is a thread, or something of your own:
 { id: "docs", title: "Docs", detail: "3 pages", open: { page: "docs" }, below: "site" }
 ```
 
-- **A thread** is drawn as everywhere: its title, mark and pull request, and what it asks or does. It stays current by
-  itself, and a click opens it. A `detail` replaces what it asks or does.
+- **A thread** is drawn by meh: its title, mark and pull request, its steps and helpers, and what it asks. It stays current
+  by itself. People can open its box, answer it there, and switch to a timeline. A `detail` replaces what it asks or does.
 - **`below`** is the ID of the box it comes from. If that isn't there, the box starts a tree of its own.
 - **meh decides where boxes go,** from left to right if there's room, else as a list. What has only quiet threads below it
   starts folded, unless it's the only tree.

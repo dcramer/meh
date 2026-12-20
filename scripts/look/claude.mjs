@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { escape, wide } from './escape.mjs';
 import { fix, heardIn, kind, links, long, picture, saveHeard, skills, sleep, title } from './pretend.mjs';
+import { known, works_on } from './storefront.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
@@ -129,6 +130,8 @@ async function turn(run, words, handover) {
 
   const what = kind(words);
   try {
+    const it = known(words);
+    if (it) return await works_on(it, { tool, step, say, end, message, wait });
     const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
     if (skills(packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
     if (/answered your question/.test(words)) {

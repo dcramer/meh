@@ -38,7 +38,7 @@ use meh_client::{
     compose,
     conversation::{Around, Waiting, Wants},
     extensions, frames,
-    graph::Folds,
+    graph::Opens,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -162,7 +162,8 @@ pub struct Shell {
     pub letting_in: Option<LettingIn>,
     pub side: Side,
     pub in_projects: InProjects,
-    pub folds: BTreeMap<String, Folds>,
+    pub folds: BTreeMap<String, Opens>,
+    pub opens: BTreeMap<String, Opens>,
     pub loaded: Loaded,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
@@ -390,6 +391,7 @@ impl Shell {
             side: Side::default(),
             in_projects: InProjects::default(),
             folds: BTreeMap::new(),
+            opens: BTreeMap::new(),
             loaded: Loaded::default(),
             held: None,
             setup: None,
@@ -1298,6 +1300,7 @@ impl Shell {
                 }))
                 .children(waits)
                 .children(self.render_side_news(cx))
+                .children(self.page_switch(cx))
                 .children(more)
                 .children(self.render_side_toggle(cx))
                 .into_any_element(),

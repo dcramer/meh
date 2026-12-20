@@ -8,7 +8,7 @@ export { setTimeout as sleep } from 'node:timers/promises';
 
 export function title(exchange) {
   const [, asked] = /<asked>\s*(.+)/.exec(exchange) ?? [, 'A thread'];
-  return asked[0].toUpperCase() + asked.slice(1, 60);
+  return (asked[0].toUpperCase() + asked.slice(1, 60)).replace(/ #\w+$/, '');
 }
 
 export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|later|background|reply|pull|split|elsewhere|nest|pictures|show|wide|escape|connector|browser|phone|offer|suggest|panel|low|out|rounds|tells|links|tools|gives)\b/i.exec(words)?.[1].toLowerCase();

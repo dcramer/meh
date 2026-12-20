@@ -20,8 +20,6 @@ export default extension({
   },
 
   async panel(thread) {
-    const below = await thread.subthreads();
-    if (!below.length) return ui.nothing("No subthreads", "The ones it starts show up here.");
-    return ui.graph([{ thread: thread.id }, ...below.map(box)]);
+    return ui.graph([{ thread: thread.id }, ...(await thread.subthreads()).map(box)]);
   },
 });

@@ -1,30 +1,27 @@
-use meh_proto::{thread::State, ui::GraphBox};
+mod cards;
+mod timeline;
+
+pub use cards::{Asks, Card, Is, cards};
+pub use timeline::{Bar, Line as TimelineLine, Timeline, Tone, is_open, timeline};
+
+use meh_proto::thread::State;
 use std::collections::BTreeMap;
 
 const NARROWEST: f32 = 190.;
-const WIDEST: f32 = 240.;
-const BESIDE: f32 = 34.;
-const TALL: f32 = 50.;
-const SHORT: f32 = 32.;
-const BETWEEN: f32 = 8.;
-const BETWEEN_FAMILIES: f32 = 14.;
+const WIDEST: f32 = 260.;
+const BESIDE: f32 = 30.;
+const BETWEEN: f32 = 6.;
+const BETWEEN_FAMILIES: f32 = 16.;
 const INDENT: f32 = 20.;
 const DEEPEST_INDENT: usize = 6;
-const FOLD_AT: f32 = 13.;
+const MARK_AT: f32 = 16.;
+const HEAD: f32 = 30.;
 
-pub type Folds = BTreeMap<String, bool>;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Its {
-    pub state: State,
-    pub is_working: bool,
-    pub has_detail: bool,
-}
+pub type Opens = BTreeMap<String, bool>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub at: usize,
-    pub id: String,
     pub left: f32,
     pub top: f32,
     pub width: f32,
@@ -33,10 +30,20 @@ pub struct Placed {
     pub hides: Option<(State, bool)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Leads {
+    Nowhere,
+    ToWork,
+    ToAFailure,
+    ToYou,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Line {
-    Across { from: (f32, f32), to: (f32, f32) },
-    Down { from: (f32, f32), to: (f32, f32) },
+pub struct Line {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub is_across: bool,
+    pub leads: Leads,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,50 +53,54 @@ pub struct Graph {
     pub height: f32,
 }
 
+type Tall<'a> = &'a dyn Fn(usize, f32) -> f32;
+
 struct Family<'a> {
     ids: Vec<Option<String>>,
-    its: &'a [Its],
+    cards: &'a [Card],
     below: Vec<Vec<usize>>,
     tops: Vec<usize>,
-    folds: &'a Folds,
+    folds: &'a Opens,
 }
 
-pub fn arrange(boxes: &[GraphBox], its: &[Its], folds: &Folds, room: f32) -> Graph {
-    let family = Family::of(boxes, its, folds);
+pub fn arrange(cards: &[Card], folds: &Opens, room: f32, tall: Tall) -> Graph {
+    let family = Family::of(cards, folds);
     let fit = |width: f32| ((room + BESIDE) / (width + BESIDE)).floor() as usize;
     let deepest = family.tops.iter().map(|top| family.depth(*top)).max();
     let fewest = deepest.unwrap_or_default().max(2);
-    if fewest > fit(NARROWEST) {
-        return family.down(room);
-    }
-    let width = (room - BESIDE * (fewest as f32 - 1.)) / fewest as f32;
-    let width = width.min(WIDEST);
-    family.across(fit(width).max(fewest), width)
+    let mut graph = if fewest > fit(NARROWEST) {
+        family.down(room, tall)
+    } else {
+        let width = (room - BESIDE * (fewest as f32 - 1.)) / fewest as f32;
+        let width = width.min(WIDEST);
+        family.across(fit(width).max(fewest), width, tall)
+    };
+    graph.lines.sort_by_key(|line| line.leads);
+    graph
 }
 
 impl<'a> Family<'a> {
-    fn of(boxes: &[GraphBox], its: &'a [Its], folds: &'a Folds) -> Self {
+    fn of(cards: &'a [Card], folds: &'a Opens) -> Self {
         let mut known = BTreeMap::new();
-        let ids: Vec<_> = boxes
+        let ids: Vec<_> = cards
             .iter()
             .enumerate()
-            .map(|(at, it)| {
-                let id = it.id().unwrap_or_else(|| format!("#{at}"));
-                let is_first = !known.contains_key(&id);
+            .map(|(at, card)| {
+                let is_first = !known.contains_key(&card.id);
                 is_first.then(|| {
-                    known.insert(id.clone(), at);
-                    id
+                    known.insert(card.id.clone(), at);
+                    card.id.clone()
                 })
             })
             .collect();
-        let above = |at: usize| known.get(boxes[at].below.as_ref()?).copied();
+        let above = |at: usize| known.get(cards[at].below.as_ref()?).copied();
         let is_in_a_circle = |at: usize| {
-            let mut up = std::iter::successors(above(at), |it| above(*it)).take(boxes.len());
+            let mut up = std::iter::successors(above(at), |it| above(*it)).take(cards.len());
             up.any(|it| it == at)
         };
-        let mut below = vec![vec![]; boxes.len()];
+        let mut below = vec![vec![]; cards.len()];
         let mut tops = vec![];
-        for at in (0..boxes.len()).filter(|at| ids[*at].is_some()) {
+        for at in (0..cards.len()).filter(|at| ids[*at].is_some()) {
             match above(at).filter(|_| !is_in_a_circle(at)) {
                 Some(above) => below[above].push(at),
                 None => tops.push(at),
@@ -97,7 +108,7 @@ impl<'a> Family<'a> {
         }
         Self {
             ids,
-            its,
+            cards,
             below,
             tops,
             folds,
@@ -108,9 +119,9 @@ impl<'a> Family<'a> {
         let mut most = None;
         let mut next = self.below[at].clone();
         while let Some(at) = next.pop() {
-            let Its {
+            let Card {
                 state, is_working, ..
-            } = self.its[at];
+            } = self.cards[at];
             if state != State::Quiet {
                 let its = (state, !is_working);
                 most = Some(most.map_or(its, |most| its.min(most)));
@@ -153,7 +164,6 @@ impl<'a> Family<'a> {
         let hides = is_folded.filter(|is_folded| *is_folded);
         Placed {
             at,
-            id: self.ids[at].clone().unwrap_or_default(),
             left,
             top,
             width,
@@ -163,67 +173,120 @@ impl<'a> Family<'a> {
         }
     }
 
-    fn across(&self, columns: usize, width: f32) -> Graph {
+    fn leads(&self, at: usize) -> Leads {
+        let card = &self.cards[at];
+        let hides = self.is_folded(at).filter(|is_folded| *is_folded);
+        let hides = hides.and_then(|_| self.most_urgent_below(at));
+        let hides = |state| hides.is_some_and(|(hidden, _)| hidden == state);
+        let works = |state| state == State::Working;
+        match card.is {
+            Is::Asks => Leads::ToYou,
+            _ if hides(State::NeedsYou) => Leads::ToYou,
+            Is::Failed => Leads::ToAFailure,
+            _ if works(card.state) => Leads::ToWork,
+            _ if self.has_work_below(at) => Leads::ToWork,
+            _ => Leads::Nowhere,
+        }
+    }
+
+    fn has_work_below(&self, at: usize) -> bool {
+        let mut next = self.below[at].clone();
+        while let Some(at) = next.pop() {
+            if self.cards[at].state == State::Working {
+                return true;
+            }
+            next.extend(&self.below[at]);
+        }
+        false
+    }
+
+    fn across(&self, columns: usize, width: f32, tall: Tall) -> Graph {
         let step = width + BESIDE;
         let mut graph = Graph::default();
         let has_below = |top: &usize| !self.below[*top].is_empty();
         let (families, alone): (Vec<usize>, Vec<usize>) =
             self.tops.iter().copied().partition(has_below);
         for top in families {
-            self.place_across(top, 0, width, &mut graph);
-            graph.height += BETWEEN_FAMILIES;
+            let height = self.height(top, width, tall);
+            self.place_across(top, 0, width, tall, graph.height, &mut graph);
+            graph.height += height + BETWEEN_FAMILIES;
         }
         for row in alone.chunks(columns) {
-            for (column, at) in row.iter().enumerate() {
+            let heights = row.iter().map(|at| tall(*at, width));
+            let tallest = heights.clone().fold(0., f32::max);
+            for ((column, at), height) in row.iter().enumerate().zip(heights) {
                 let left = column as f32 * step;
-                let placed = self.placed(*at, left, graph.height, (width, TALL));
+                let placed = self.placed(*at, left, graph.height, (width, height));
                 graph.boxes.push(placed);
             }
-            graph.height += TALL + BETWEEN;
+            graph.height += tallest + BETWEEN;
         }
         graph
     }
 
-    fn place_across(&self, at: usize, column: usize, width: f32, graph: &mut Graph) -> f32 {
-        let left = column as f32 * (width + BESIDE);
-        let below = self.shown_below(at).iter();
-        let below: Vec<_> = below
-            .map(|it| self.place_across(*it, column + 1, width, graph))
-            .collect();
-        let top = match (below.first(), below.last()) {
-            (Some(first), Some(last)) => f32::midpoint(*first, *last),
-            _ => {
-                let top = graph.height;
-                graph.height += TALL + BETWEEN;
-                top
-            }
-        };
-        graph.boxes.push(self.placed(at, left, top, (width, TALL)));
-        let from = (left + width, top + TALL / 2.);
-        let to = |below: f32| (left + width + BESIDE, below + TALL / 2.);
-        let lines = below.into_iter().map(|below| Line::Across {
-            from,
-            to: to(below),
-        });
-        graph.lines.extend(lines);
-        top
+    fn height(&self, at: usize, width: f32, tall: Tall) -> f32 {
+        tall(at, width).max(self.height_below(at, width, tall))
     }
 
-    fn down(&self, room: f32) -> Graph {
+    fn height_below(&self, at: usize, width: f32, tall: Tall) -> f32 {
+        let below = self.shown_below(at);
+        let heights = below.iter().map(|it| self.height(*it, width, tall));
+        let gaps = below.len().saturating_sub(1) as f32 * BETWEEN;
+        heights.sum::<f32>() + gaps
+    }
+
+    fn place_across(
+        &self,
+        at: usize,
+        column: usize,
+        width: f32,
+        tall: Tall,
+        top: f32,
+        graph: &mut Graph,
+    ) -> f32 {
+        let left = column as f32 * (width + BESIDE);
+        let own = tall(at, width);
+        let below = self.height_below(at, width, tall);
+        let all = own.max(below);
+        let middle = top + all / 2.;
+        let mut next = top + (all - below) / 2.;
+        for it in self.shown_below(at) {
+            let its = self.place_across(*it, column + 1, width, tall, next, graph);
+            graph.lines.push(Line {
+                from: (left + width, middle),
+                to: (left + width + BESIDE, its),
+                is_across: true,
+                leads: self.leads(*it),
+            });
+            next += self.height(*it, width, tall) + BETWEEN;
+        }
+        let placed = self.placed(at, left, middle - own / 2., (width, own));
+        graph.boxes.push(placed);
+        middle
+    }
+
+    fn down(&self, room: f32, tall: Tall) -> Graph {
         let mut graph = Graph::default();
         let mut next: Vec<_> = self.tops.iter().rev().map(|top| (*top, 0, None)).collect();
         while let Some((at, depth, above)) = next.pop() {
+            if depth == 0 && graph.height > 0. {
+                graph.height += BETWEEN;
+            }
             let left = INDENT * depth.min(DEEPEST_INDENT) as f32;
-            let height = if self.its[at].has_detail { TALL } else { SHORT };
+            let width = room - left;
+            let height = tall(at, width);
             let top = graph.height;
-            let placed = self.placed(at, left, top, (room - left, height));
-            graph.boxes.push(placed);
-            graph.lines.extend(above.map(|from| Line::Down {
+            graph
+                .boxes
+                .push(self.placed(at, left, top, (width, height)));
+            graph.lines.extend(above.map(|from| Line {
                 from,
-                to: (left, top + height / 2.),
+                to: (left, top + height.min(HEAD) / 2.),
+                is_across: false,
+                leads: self.leads(at),
             }));
-            graph.height += height + BETWEEN / 2.;
-            let from = Some((left + FOLD_AT, top + height));
+            graph.height += height + BETWEEN;
+            let from = Some((left + MARK_AT, top + height));
             let below = self.shown_below(at).iter().rev();
             next.extend(below.map(|it| (*it, depth + 1, from)));
         }
@@ -238,33 +301,43 @@ mod tests {
     const WIDE: f32 = 700.;
     const NARROW: f32 = 400.;
 
-    fn made(all: &[(&str, &str, State)]) -> (Vec<GraphBox>, Vec<Its>) {
-        let boxes = all.iter().map(|(id, below, _)| GraphBox {
-            id: Some((*id).to_owned()),
+    fn made(all: &[(&str, &str, State)]) -> Vec<Card> {
+        let cards = all.iter().map(|(id, below, state)| Card {
+            id: (*id).to_owned(),
             below: (!below.is_empty()).then(|| (*below).to_owned()),
-            ..GraphBox::default()
-        });
-        let its = all.iter().map(|(_, _, state)| Its {
+            title: (*id).to_owned(),
+            is: match state {
+                State::NeedsYou => Is::Asks,
+                State::Working => Is::Going,
+                _ => Is::Done,
+            },
             state: *state,
-            ..Its::default()
+            ..Card::default()
         });
-        (boxes.collect(), its.collect())
+        cards.collect()
+    }
+
+    fn tall(all: &[(&str, &str, State)], at: usize) -> f32 {
+        match all[at].2 {
+            State::NeedsYou => 130.,
+            State::Quiet => 24.,
+            _ => 48.,
+        }
     }
 
     fn arranged(all: &[(&str, &str, State)], folds: &[(&str, bool)], room: f32) -> Graph {
-        let (boxes, its) = made(all);
         let folds = folds.iter().map(|(id, is)| ((*id).to_owned(), *is));
-        arrange(&boxes, &its, &folds.collect(), room)
+        arrange(&made(all), &folds.collect(), room, &|at, _| tall(all, at))
     }
 
-    fn shown(graph: &Graph) -> Vec<&str> {
+    fn shown<'a>(graph: &Graph, all: &[(&'a str, &str, State)]) -> Vec<&'a str> {
         let mut boxes: Vec<_> = graph.boxes.iter().collect();
-        boxes.sort_by(|a, b| a.top.total_cmp(&b.top).then(a.left.total_cmp(&b.left)));
-        boxes.into_iter().map(|it| it.id.as_str()).collect()
+        boxes.sort_by(|a, b| a.left.total_cmp(&b.left).then(a.top.total_cmp(&b.top)));
+        boxes.into_iter().map(|it| all[it.at].0).collect()
     }
 
-    fn find<'a>(graph: &'a Graph, id: &str) -> &'a Placed {
-        graph.boxes.iter().find(|it| it.id == id).unwrap()
+    fn find<'a>(graph: &'a Graph, all: &[(&str, &str, State)], id: &str) -> &'a Placed {
+        graph.boxes.iter().find(|it| all[it.at].0 == id).unwrap()
     }
 
     const CHECKOUT: [(&str, &str, State); 5] = [
@@ -277,31 +350,62 @@ mod tests {
 
     #[test]
     fn where_theres_room_each_step_down_is_a_column_and_nothing_overlaps() {
-        let graph = arranged(&CHECKOUT, &[], WIDE);
-        let left = |id| find(&graph, id).left;
-        assert!(left("checkout") < left("api") && left("api") < left("load"));
-        assert_eq!(left("api"), left("page"));
-        assert_eq!((left("checkout"), left("footer")), (0., 0.));
-        let roomy = arranged(&CHECKOUT, &[], 2. * WIDE);
-        assert!(find(&roomy, "api").width == WIDEST && find(&graph, "api").width < WIDEST);
-        assert_eq!(graph.lines.len(), 3);
-        for a in &graph.boxes {
-            assert!(a.left + a.width <= WIDE && a.top + a.height <= graph.height);
-            for b in graph.boxes.iter().filter(|b| b.id != a.id) {
-                let beside = a.left + a.width <= b.left || b.left + b.width <= a.left;
-                let apart = a.top + a.height <= b.top || b.top + b.height <= a.top;
-                assert!(beside || apart, "{a:?} {b:?}");
+        for wide in [WIDE, 2. * WIDE] {
+            let graph = arranged(&CHECKOUT, &[], wide);
+            let left = |id| find(&graph, &CHECKOUT, id).left;
+            assert!(left("checkout") < left("api") && left("api") < left("load"));
+            assert_eq!(left("api"), left("page"));
+            assert_eq!((left("checkout"), left("footer")), (0., 0.));
+            assert_eq!(graph.lines.len(), 3);
+            for a in &graph.boxes {
+                assert!(a.width <= WIDEST && a.top >= 0.);
+                assert!(a.left + a.width <= wide && a.top + a.height <= graph.height);
+                for b in graph.boxes.iter().filter(|b| b.at != a.at) {
+                    let beside = a.left + a.width <= b.left || b.left + b.width <= a.left;
+                    let apart = a.top + a.height <= b.top || b.top + b.height <= a.top;
+                    assert!(beside || apart, "{a:?} {b:?}");
+                }
             }
         }
     }
 
     #[test]
+    fn one_taller_than_all_below_it_keeps_them_beside_its_middle() {
+        let tall = [
+            ("asks", "", State::NeedsYou),
+            ("done", "asks", State::Quiet),
+            ("next", "", State::Working),
+        ];
+        let graph = arranged(&tall, &[("asks", false)], WIDE);
+        let (asks, done) = (find(&graph, &tall, "asks"), find(&graph, &tall, "done"));
+        let middle = |it: &Placed| it.top + it.height / 2.;
+        assert_eq!(middle(asks), middle(done));
+        assert!(find(&graph, &tall, "next").top >= asks.top + asks.height);
+    }
+
+    #[test]
+    fn a_line_shows_where_work_and_what_you_owe_are_and_urgent_ones_are_on_top() {
+        let graph = arranged(&CHECKOUT, &[], WIDE);
+        let leads: Vec<_> = graph.lines.iter().map(|line| line.leads).collect();
+        assert_eq!(leads, [Leads::ToWork, Leads::ToWork, Leads::ToYou]);
+        let above = [
+            ("top", "", State::Quiet),
+            ("quiet", "top", State::Quiet),
+            ("works", "quiet", State::Working),
+        ];
+        let graph = arranged(&above, &[], WIDE);
+        assert!(graph.lines.iter().all(|line| line.leads == Leads::ToWork));
+    }
+
+    #[test]
     fn without_room_its_a_list_with_each_one_under_what_started_it() {
-        let order = ["checkout", "api", "load", "page", "footer"];
         let graph = arranged(&CHECKOUT, &[], NARROW);
-        assert_eq!(shown(&graph), order);
+        let mut order: Vec<_> = graph.boxes.iter().collect();
+        order.sort_by(|a, b| a.top.total_cmp(&b.top));
+        let order: Vec<_> = order.iter().map(|it| CHECKOUT[it.at].0).collect();
+        assert_eq!(order, ["checkout", "api", "load", "page", "footer"]);
         assert!(graph.boxes.iter().all(|it| it.left + it.width == NARROW));
-        assert!(matches!(graph.lines[0], Line::Down { .. }));
+        assert!(!graph.lines[0].is_across);
         let deep: Vec<_> = (0..9).map(|at| (at.to_string(), at)).collect();
         let deep: Vec<_> = deep
             .iter()
@@ -311,7 +415,7 @@ mod tests {
             })
             .collect();
         let graph = arranged(&deep, &[], WIDE);
-        assert!(matches!(graph.lines[0], Line::Down { .. }), "too deep");
+        assert!(!graph.lines[0].is_across, "too deep");
         assert!(graph.boxes.iter().all(|it| it.width > NARROWEST));
     }
 
@@ -325,24 +429,25 @@ mod tests {
         ];
         for room in [WIDE, NARROW] {
             let graph = arranged(&quiet, &[], room);
-            assert_eq!(shown(&graph), ["top", "other"]);
-            assert_eq!(find(&graph, "top").is_folded, Some(true));
+            assert_eq!(shown(&graph, &quiet), ["top", "other"]);
+            assert_eq!(find(&graph, &quiet, "top").is_folded, Some(true));
             let open = arranged(&quiet, &[("top", false)], room);
-            assert_eq!(shown(&open), ["top", "a", "other"]);
-            assert_eq!(find(&open, "a").is_folded, Some(true));
+            assert_eq!(shown(&open, &quiet), ["top", "other", "a"]);
+            assert_eq!(find(&open, &quiet, "a").is_folded, Some(true));
             let alone = arranged(&quiet[..3], &[], room);
-            assert_eq!(shown(&alone), ["top", "a"], "there's nothing else to show");
+            let there = shown(&alone, &quiet);
+            assert_eq!(there, ["top", "a"], "there's nothing else to show");
         }
     }
 
     #[test]
     fn a_folded_one_shows_the_most_urgent_mark_below_it() {
         let graph = arranged(&CHECKOUT, &[("checkout", true)], WIDE);
-        assert_eq!(shown(&graph), ["checkout", "footer"]);
+        assert_eq!(shown(&graph, &CHECKOUT), ["checkout", "footer"]);
         let hides = Some((State::NeedsYou, false));
-        assert_eq!(find(&graph, "checkout").hides, hides);
+        assert_eq!(find(&graph, &CHECKOUT, "checkout").hides, hides);
         let open = arranged(&CHECKOUT, &[], WIDE);
-        assert_eq!(find(&open, "checkout").hides, None);
+        assert_eq!(find(&open, &CHECKOUT, "checkout").hides, None);
     }
 
     #[test]
@@ -358,7 +463,7 @@ mod tests {
         let graph = arranged(&odd, &[], WIDE);
         assert_eq!(graph.boxes.len(), 5, "the first of two counts");
         assert_eq!(graph.lines.len(), 1, "only on-a is below one");
-        assert_eq!(find(&graph, "a").is_folded, Some(false));
+        assert_eq!(find(&graph, &odd, "a").is_folded, Some(false));
         assert_eq!(arranged(&[], &[], WIDE), Graph::default());
     }
 }

@@ -155,6 +155,15 @@ impl Shell {
         }
     }
 
+    pub(super) fn is_a_graph_of_threads(&self) -> bool {
+        let At::Extension(project, id) = self.at else {
+            return false;
+        };
+        let page = self.in_projects.get(&(project, id));
+        let view = page.and_then(|page| page.view.as_ref());
+        view.is_some_and(has_threads_in_a_graph)
+    }
+
     pub(super) fn scroll_in_view(&mut self) -> ScrollHandle {
         let page = self.page_on_screen().map(|page| page.scroll.clone());
         page.unwrap_or_else(|| self.side.scroll.clone())
@@ -238,6 +247,14 @@ impl Shell {
                 ),
             )
             .into_any_element()
+    }
+}
+
+fn has_threads_in_a_graph(view: &View) -> bool {
+    match view {
+        View::Graph { boxes } => boxes.iter().any(|it| it.thread.is_some()),
+        View::Column { children } => children.iter().any(has_threads_in_a_graph),
+        _ => false,
     }
 }
 

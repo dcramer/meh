@@ -66,6 +66,11 @@ impl Tokens {
     }
 }
 
+struct Starts {
+    step: Step,
+    helper: Option<String>,
+}
+
 pub struct Translator {
     thread: String,
     folder: PathBuf,
@@ -74,6 +79,8 @@ pub struct Translator {
     turn_start: Option<Tokens>,
     helpers: HashMap<String, Tokens>,
     helped: Tokens,
+    started_by: HashMap<String, String>,
+    starts: Vec<Starts>,
     readings: BTreeMap<(String, String), Reading>,
     pub on_plan: bool,
 }
@@ -86,6 +93,7 @@ fn is_signed_out(info: &Value) -> bool {
     info == "unauthorized" || status.is_some_and(|status| status == 401)
 }
 
+const STARTED: &str = "subAgentActivity";
 const TRY_AGAIN_MS: u64 = 30 * 60 * 1000;
 
 impl Translator {
@@ -98,6 +106,8 @@ impl Translator {
             turn_start: None,
             helpers: HashMap::new(),
             helped: Tokens::default(),
+            started_by: HashMap::new(),
+            starts: vec![],
             readings: BTreeMap::new(),
             on_plan: false,
         }
@@ -181,7 +191,12 @@ impl Translator {
                     append: text.to_owned(),
                 })]
             }
+            ("turn/completed" | "thread/closed", Some(helper)) => {
+                let has_failed = params["turn"]["status"] == "failed";
+                self.helper_is_over(helper, has_failed)
+            }
             ("item/started" | "item/completed", _) => {
+                let helper = helper.map(|helper| self.what_started(helper));
                 self.item(&params["item"], helper, method == "item/completed", now_ms)
             }
             ("account/rateLimits/updated", _) => self.limits(&params["rateLimits"], now_ms),
@@ -294,6 +309,64 @@ impl Translator {
             .max_by_key(|(_, at)| *at)
     }
 
+    fn what_started(&mut self, helper: String) -> String {
+        if let Some(step) = self.started_by.get(&helper) {
+            return step.clone();
+        }
+        let Some(starts) = self.starts.iter_mut().find(|it| it.helper.is_none()) else {
+            return helper;
+        };
+        let step = starts.step.id.clone();
+        starts.helper = Some(helper.clone());
+        self.started_by.insert(helper, step.clone());
+        step
+    }
+
+    fn starts_a_helper(&mut self, item: &Value, step: Step) -> Vec<Output> {
+        let its = [&item["agentThreadId"], &item["receiverThreadIds"][0]];
+        let helper = its.into_iter().find_map(Value::as_str).map(str::to_owned);
+        let at = self.starts.iter().position(|it| it.step.id == step.id);
+        let is_over = step.status != StepStatus::Running;
+        let known = at.and_then(|at| self.starts[at].helper.clone());
+        let helper = helper.or(known);
+        if let Some(helper) = &helper {
+            self.started_by.insert(helper.clone(), step.id.clone());
+        }
+        if step.status == StepStatus::Failed || (is_over && helper.is_none()) {
+            self.starts.retain(|it| it.step.id != step.id);
+            return vec![Output::Event(EventKind::Step(step))];
+        }
+        if let Some(at) = at {
+            self.starts[at].helper = helper;
+            return vec![];
+        }
+        if is_over && step.tool.as_deref() != Some(STARTED) {
+            return vec![Output::Event(EventKind::Step(step))];
+        }
+        let step = Step {
+            status: StepStatus::Running,
+            ..step
+        };
+        self.starts.push(Starts {
+            step: step.clone(),
+            helper,
+        });
+        vec![Output::Event(EventKind::Step(step))]
+    }
+
+    fn helper_is_over(&mut self, helper: &str, has_failed: bool) -> Vec<Output> {
+        let is_its = |it: &Starts| it.helper.as_deref() == Some(helper);
+        let Some(at) = self.starts.iter().position(is_its) else {
+            return vec![];
+        };
+        let step = self.starts.remove(at).step;
+        let status = match has_failed {
+            true => StepStatus::Failed,
+            false => StepStatus::Done,
+        };
+        vec![Output::Event(EventKind::Step(Step { status, ..step }))]
+    }
+
     fn item(
         &mut self,
         item: &Value,
@@ -364,6 +437,11 @@ impl Translator {
                     vec![],
                 )
             }
+            Some(STARTED) if item["kind"] == "started" => {
+                let path = item["agentPath"].as_str().unwrap_or_default();
+                let name = path.rsplit('/').next().unwrap_or_default();
+                (StepKind::Other, name.replace('_', " "), vec![], vec![])
+            }
             _ => return vec![],
         };
         let tool = match item["type"].as_str() {
@@ -375,9 +453,8 @@ impl Translator {
             _ if completed => StepStatus::Done,
             _ => StepStatus::Running,
         };
-        let id = id.to_owned();
-        vec![Output::Event(EventKind::Step(Step {
-            id,
+        let step = Step {
+            id: id.to_owned(),
             kind,
             subject,
             status,
@@ -386,7 +463,11 @@ impl Translator {
             helper,
             tool: Some(tool),
             brief: None,
-        }))]
+        };
+        if item["type"] == STARTED || item["tool"] == "spawnAgent" {
+            return self.starts_a_helper(item, step);
+        }
+        vec![Output::Event(EventKind::Step(step))]
     }
 
     fn command(&self, item: &Value) -> (StepKind, String) {
@@ -562,6 +643,47 @@ mod tests {
                 .unwrap(),
             "helper"
         );
+    }
+
+    #[test]
+    fn a_helpers_steps_name_the_one_that_started_it_which_lasts_until_its_done() {
+        let spawn = json!({"type": "collabAgentToolCall", "id": "s", "tool": "spawnAgent",
+            "prompt": "Find it", "receiverThreadIds": []});
+        let spawned = json!({"type": "collabAgentToolCall", "id": "s", "tool": "spawnAgent",
+            "prompt": "Find it", "status": "completed", "receiverThreadIds": ["h1"]});
+        let activity = json!({"type": "subAgentActivity", "id": "s", "kind": "started",
+            "agentThreadId": "h1", "agentPath": "/root/find_it"});
+        let command = json!({"type": "commandExecution", "id": "c", "command": "ls",
+            "commandActions": []});
+        let of = |thread: &str, item: &Value| json!({"threadId": thread, "item": item});
+        for (began, done) in [(&spawn, &spawned), (&activity, &activity)] {
+            for is_early in [true, false] {
+                let mut codex = codex();
+                let started = codex.notification("item/started", &of("main", began), NOW);
+                let started = step(started);
+                assert_eq!(started.status, StepStatus::Running);
+                assert_eq!(started.subject.to_lowercase(), "find it");
+                let is_done = of("main", done);
+                if !is_early {
+                    assert_eq!(codex.notification("item/completed", &is_done, NOW), []);
+                }
+                let does = codex.notification("item/started", &of("h1", &command), NOW);
+                assert_eq!(step(does).helper.as_deref(), Some("s"));
+                if is_early {
+                    assert_eq!(codex.notification("item/completed", &is_done, NOW), []);
+                }
+                let over = json!({"threadId": "h1", "turn": {"status": "completed"}});
+                let ended = step(codex.notification("turn/completed", &over, NOW));
+                assert_eq!((ended.id.as_str(), ended.status), ("s", StepStatus::Done));
+                assert_eq!(codex.notification("turn/completed", &over, NOW), []);
+                let again = codex.notification("item/started", &of("h1", &command), NOW);
+                assert_eq!(step(again).helper.as_deref(), Some("s"));
+            }
+        }
+        let refused = json!({"type": "collabAgentToolCall", "id": "r", "tool": "spawnAgent",
+            "status": "failed", "receiverThreadIds": []});
+        let refused = codex().notification("item/completed", &of("main", &refused), NOW);
+        assert_eq!(step(refused).status, StepStatus::Failed);
     }
 
     #[test]
@@ -884,7 +1006,10 @@ mod tests {
             json!({"type": "mcpToolCall", "id": "l", "server": "acme", "tool": "ship",
                 "result": {"content": [{"type": "text", "text": "ok"}]}, "error": {"message": "no"}}),
             json!({"type": "webSearch", "id": "w", "query": "how"}),
-            json!({"type": "collabAgentToolCall", "id": "h", "prompt": "Help"}),
+            json!({"type": "collabAgentToolCall", "id": "h", "prompt": "Help",
+                "tool": "spawnAgent", "receiverThreadIds": ["helper"]}),
+            json!({"type": "subAgentActivity", "id": "g", "kind": "started",
+                "agentThreadId": "other", "agentPath": "/root/other"}),
         ] {
             usual.extend(item(one));
         }

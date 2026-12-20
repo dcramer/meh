@@ -1,7 +1,9 @@
+mod lately;
 mod now;
 mod status;
 mod stored;
 
+pub use lately::{Did, Helper, Lately, Span, Spent};
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
@@ -70,6 +72,10 @@ pub struct Summary {
     pub parent: Option<ThreadId>,
     running: bool,
     pub question: Option<QuestionId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asked: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     blocked: bool,
     pub waiting_since_ms: Option<u64>,
@@ -117,6 +123,8 @@ pub struct Summary {
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
+    #[serde(default, skip_serializing_if = "Lately::is_empty")]
+    pub lately: Lately,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +174,8 @@ impl Summary {
             parent: *parent,
             running: false,
             question: None,
+            asked: String::new(),
+            choices: vec![],
             blocked: false,
             waiting_since_ms: None,
             paused_until_ms: None,
@@ -190,6 +200,7 @@ impl Summary {
             background: vec![],
             trying: None,
             notes: Notes::new(),
+            lately: Lately::default(),
             unread: None,
             unread_because: None,
             shown_unread: None,
@@ -207,6 +218,7 @@ impl Summary {
             });
         }
         self.knows_since_when_its_held();
+        self.lately.saw(event);
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
@@ -235,10 +247,13 @@ impl Summary {
             EventKind::Asked {
                 id,
                 question,
+                choices,
                 blocks,
                 ..
             } => {
                 self.question = Some(*id);
+                self.choices.clone_from(choices);
+                self.asked = gist::whole_question(question);
                 self.blocked = *blocks;
                 self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
@@ -282,7 +297,8 @@ impl Summary {
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
                 } else if self.question.is_none() {
-                    self.said = None;
+                    let said = self.said.take();
+                    self.lately.answer = said.filter(|_| *end == TurnEnd::Finished);
                 }
                 let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
                 if says_something && self.parent.is_none() {
@@ -353,6 +369,10 @@ impl Summary {
             _ => {}
         }
         self.seq = event.seq;
+        if !self.now().is_running() {
+            self.lately.stops(event.at_ms);
+        }
+        self.lately.spends(self.spends(), event.at_ms);
         let is_silent = match &event.kind {
             EventKind::Pinned { .. }
             | EventKind::Unread { .. }
@@ -411,6 +431,8 @@ impl Summary {
 
     fn stop_waiting(&mut self) {
         self.blocked = false;
+        self.choices.clear();
+        self.asked.clear();
         if self.question.take().is_some() {
             self.said = None;
         }

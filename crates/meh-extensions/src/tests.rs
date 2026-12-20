@@ -472,7 +472,7 @@ async fn beside_a_thread_graph_shows_it_and_what_it_started() {
     let its = vec![listed(cart, Some(it_itself), State::Quiet)];
     let below = Some(it_itself.to_string());
     assert_eq!(boxes(draw(its).await), [(it_itself, None), (cart, below)]);
-    assert!(matches!(draw(vec![]).await, View::Nothing { .. }));
+    assert_eq!(boxes(draw(vec![]).await), [(it_itself, None)]);
 }
 
 fn with_a_page(scopes: &Value, code: &str) -> Extension {

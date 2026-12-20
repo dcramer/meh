@@ -22,6 +22,7 @@ pub struct Window {
     pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub details_open: bool,
+    pub timeline: bool,
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,

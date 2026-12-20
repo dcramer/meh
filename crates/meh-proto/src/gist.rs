@@ -4,6 +4,7 @@ use crate::{
 };
 
 const MOST: usize = 160;
+const MOST_OF_A_QUESTION: usize = 1200;
 
 pub fn title(content: &[Block]) -> String {
     const MAX: usize = 48;
@@ -35,6 +36,17 @@ pub fn question(asked: &str) -> Option<String> {
     asks.or(all.first()).map(|one| short(one))
 }
 
+pub fn whole_question(asked: &str) -> String {
+    let lines = asked.lines().map(|line| plain(line.trim_end()));
+    let whole = lines.collect::<Vec<_>>().join("\n");
+    let whole = whole.trim();
+    if whole.chars().count() <= MOST_OF_A_QUESTION {
+        return whole.to_owned();
+    }
+    let cut: String = whole.chars().take(MOST_OF_A_QUESTION).collect();
+    format!("{}…", cut.trim_end())
+}
+
 pub fn said(content: &[Block]) -> Option<String> {
     let text = |block: &Block| match block {
         Block::Text { text } => sentences(text).pop(),
@@ -48,13 +60,12 @@ pub fn line(text: &str) -> Option<String> {
     Some(short(line))
 }
 
+pub fn subject(step: &Step) -> Option<String> {
+    line(&step.subject).map(|line| line.trim_end_matches(['\\', ' ']).to_owned())
+}
+
 pub fn step(step: &Step) -> Option<String> {
-    let subject = step
-        .subject
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())?;
-    let subject = subject.trim_end_matches(['\\', ' ']);
+    let subject = subject(step)?;
     let doing = match step.kind {
         StepKind::Read => "Reading",
         StepKind::Search => "Searching for",
@@ -183,6 +194,17 @@ mod tests {
 
     fn last(text: &str) -> Option<String> {
         said(&[Block::Text { text: text.into() }])
+    }
+
+    #[test]
+    fn a_whole_question_keeps_its_lines() {
+        assert_eq!(
+            whole_question("Drop `old`?\n\n- **Yes:** it's unused\n- **No**\n"),
+            "Drop old?\n\n- Yes: it's unused\n- No"
+        );
+        let long = whole_question(&"word ".repeat(1000));
+        assert!(long.ends_with("word…"), "{long}");
+        assert!(long.chars().count() <= MOST_OF_A_QUESTION + 1);
     }
 
     #[test]
