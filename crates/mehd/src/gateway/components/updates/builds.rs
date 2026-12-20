@@ -10,7 +10,7 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
             Tx,
-            db::{keep, kept_or_dropped},
+            kept::{KeptKind, keep, kept},
         },
         shared::{access::Caller, api::tells},
     },
@@ -34,7 +34,6 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const BUILD: &str = "build";
 const STEP: Percent = 5;
 const STALLED: Duration = Duration::from_secs(60);
 const STARTS_WITHIN: Duration = Duration::from_secs(2 * 60);
@@ -73,7 +72,7 @@ pub fn percent(at: u64, size: u64) -> Percent {
 impl Builds {
     pub fn load(tx: &Tx, folder: PathBuf) -> Result<Self> {
         arriving::clear(&folder);
-        let mut kept: BTreeMap<String, KeptBuild> = kept_or_dropped(tx, BUILD)?;
+        let mut kept: BTreeMap<String, KeptBuild> = kept(tx, KeptKind::Build)?;
         let is_there = |it: &KeptBuild| {
             let file = folder.join(&it.name).metadata();
             file.is_ok_and(|file| file.len() == it.build.size)
@@ -82,7 +81,7 @@ impl Builds {
         let gone: Vec<_> = gone.into_iter().map(|(kind, _)| kind.clone()).collect();
         for kind in gone {
             kept.remove(&kind);
-            keep(tx, BUILD, &kind, None::<&KeptBuild>)?;
+            keep(tx, KeptKind::Build, &kind, None::<&KeptBuild>)?;
         }
         for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
@@ -422,7 +421,7 @@ fn keep_build(gateway: &Gateway, build: Build, file: &Path) -> Result<()> {
             let wanted = builds.wanted.get(&build.file);
             let wanted = wanted.filter(|_| builds.is_what_was_wanted(&build));
             let kept = KeptBuild { build, name, had };
-            keep(step.tx(), BUILD, &kept.build.file, Some(&kept))?;
+            keep(step.tx(), KeptKind::Build, &kept.build.file, Some(&kept))?;
             for id in wanted.into_iter().flat_map(|it| &it.asked_for) {
                 put_handed(step, *id, |handed| handed.asked(&kept.build.version))?;
             }
@@ -446,7 +445,7 @@ pub fn forget_build(gateway: &Gateway, build: &Build) {
         let forgotten = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let kept = step.mine::<State>().builds.kept.get(&build.file);
             if kept.is_some_and(|kept| kept.build.sum == build.sum) {
-                keep(step.tx(), BUILD, &build.file, None::<&KeptBuild>)?;
+                keep(step.tx(), KeptKind::Build, &build.file, None::<&KeptBuild>)?;
             }
             Ok(())
         });

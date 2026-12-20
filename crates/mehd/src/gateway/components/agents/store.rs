@@ -2,7 +2,7 @@ use super::{Said, SaidBy};
 use crate::{
     gateway::base::{
         Tx,
-        db::{Stored, id, json, parse},
+        db::{Stored, id, json, parse, those_read},
     },
     migrate::Failure,
 };
@@ -96,15 +96,11 @@ fn shared_name(profile: &Value) -> Option<Option<String>> {
 type Row = (String, String, String, i64, String);
 
 pub(super) fn models(tx: &Tx) -> Stored<BTreeMap<ProfileId, SaidBy>> {
-    let mut query = tx.prepare("SELECT worker, profile, agent, as_of_ms, models FROM models")?;
+    let all = "SELECT worker, profile, agent, as_of_ms, models FROM models";
+    let rows: Vec<_> = those_read(tx, "models", all, [], read)?;
     let mut all: BTreeMap<_, SaidBy> = BTreeMap::new();
-    for row in query.query_map([], |row| Row::try_from(row))? {
-        match read(row?) {
-            Ok((device, profile, said)) => {
-                all.entry(profile).or_default().insert(device, said);
-            }
-            Err(error) => meh_telemetry::report!(error, "couldn't read a device's models"),
-        }
+    for (device, profile, said) in rows {
+        all.entry(profile).or_default().insert(device, said);
     }
     Ok(all)
 }
@@ -127,8 +123,10 @@ pub(super) fn put_models(
     let (device, profile) = (device.to_string(), profile.to_string());
     match said {
         Some(Said { is, as_of_ms }) => tx.execute(
-            "INSERT OR REPLACE INTO models (worker, profile, agent, as_of_ms, models)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO models (worker, profile, agent, as_of_ms, models)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (worker, profile) DO UPDATE SET agent = excluded.agent,
+                 as_of_ms = excluded.as_of_ms, models = excluded.models",
             params![
                 device,
                 profile,
@@ -145,8 +143,21 @@ pub(super) fn put_models(
     Ok(())
 }
 
+pub(super) fn forget_models(tx: &Tx, devices: &[DeviceId], profiles: &[ProfileId]) -> Stored<()> {
+    for device in devices {
+        let forget = "DELETE FROM models WHERE worker = ?1";
+        tx.execute(forget, [device.to_string()])?;
+    }
+    for profile in profiles {
+        let forget = "DELETE FROM models WHERE profile = ?1";
+        tx.execute(forget, [profile.to_string()])?;
+    }
+    Ok(())
+}
+
 pub(super) fn put_quota(tx: &Tx, profile: ProfileId, readings: &[Reading]) -> Stored<()> {
-    let put = "INSERT OR REPLACE INTO quotas (profile, readings) VALUES (?1, ?2)";
+    let put = "INSERT INTO quotas (profile, readings) VALUES (?1, ?2)
+               ON CONFLICT (profile) DO UPDATE SET readings = excluded.readings";
     tx.execute(put, [profile.to_string(), json(&readings)])?;
     Ok(())
 }

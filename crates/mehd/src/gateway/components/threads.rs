@@ -19,6 +19,7 @@ pub use reading::{PAGE, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, didnt_start, goes_to, is_deleted};
+pub use store::DELETIONS_BY_WORKER;
 pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};

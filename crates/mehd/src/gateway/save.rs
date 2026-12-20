@@ -31,9 +31,9 @@ use meh_link::{
     pairing::Bytes,
     shared::{self, setting::Setting},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use rusqlite::Connection;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::broadcast::Receiver;
 
 pub struct Components {
@@ -220,6 +220,18 @@ impl<'a> Step<'a> {
 
     pub fn has_unread_extensions(&self) -> bool {
         self.settings.has_unread_extensions()
+    }
+
+    pub fn unread_projects(&self) -> BTreeSet<ProjectId> {
+        self.settings.unread_projects()
+    }
+
+    pub fn unread_connectors(&self) -> BTreeSet<ConnectorId> {
+        self.settings.unread_connectors()
+    }
+
+    pub fn unread_skills(&self) -> BTreeSet<String> {
+        self.settings.unread_skills()
     }
 
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut shared::State) -> Result<T>) -> Result<T> {
@@ -777,7 +789,7 @@ mod tests {
                     Ok(())
                 })
         };
-        assert_eq!(office.bench.refused_at_each_write(both), 3);
+        assert_eq!(office.bench.refused_at_each_write(both), 4);
         let models = office.gateway().index().models;
         assert!(!models[&gone].said_by.contains(&worker));
 

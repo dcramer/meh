@@ -128,7 +128,10 @@ async fn one_it_doesnt_have_yet_is_added_with_its_settings_or_not_at_all() {
         assert_eq!(office.bench.everything(), before);
         refused += 1;
     }
-    assert_eq!(refused, 4, "its settings, the key, since when, the log");
+    assert_eq!(
+        refused, 5,
+        "its settings, twice, the key, since when, the log"
+    );
     assert_eq!(office.server(), command(&["KEY", "TEAM"]));
     assert_eq!(office.held("TEAM").as_deref(), Some(HUSH));
 

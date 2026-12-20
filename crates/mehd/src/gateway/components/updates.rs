@@ -11,7 +11,7 @@ use crate::{
         Gateway, Result, Step, View,
         base::{
             Tx,
-            db::{keep, kept_or_dropped},
+            kept::{KeptKind, keep, kept},
         },
     },
     install::Sources,
@@ -41,8 +41,6 @@ pub use newest_agents::follow;
 pub use requests::routes;
 pub use sending::{hand_out, handed_out};
 
-const HANDED: &str = "handed";
-
 pub struct State {
     itself: Itself,
     builds: Builds,
@@ -64,7 +62,7 @@ pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
     Ok(State {
         itself: Itself::default(),
         builds: Builds::load(tx, folder(home))?,
-        handed: kept_or_dropped(tx, HANDED)?,
+        handed: kept(tx, KeptKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         agents: NewestAgents::from(agents),
         is_proven: false,
@@ -132,7 +130,7 @@ fn put_handed(step: &mut Step, device: DeviceId, change: impl FnOnce(&mut Handed
     }
     let before = step.mine::<State>().handed.get(&device);
     if let Some(handed) = with_change(before, change) {
-        keep(step.tx(), HANDED, &device, Some(&handed))?;
+        keep(step.tx(), KeptKind::Handed, &device, Some(&handed))?;
         step.change(move |state: &mut State| drop(state.handed.insert(device, handed)));
     }
     Ok(())
@@ -152,7 +150,7 @@ pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()>
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) -> Result<()> {
-    keep(step.tx(), HANDED, &gone, None::<&Handed>)?;
+    keep(step.tx(), KeptKind::Handed, &gone, None::<&Handed>)?;
     step.change(move |state: &mut State| {
         state.handed.remove(&gone);
         state.ages.forget(gone);

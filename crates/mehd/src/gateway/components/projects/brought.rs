@@ -58,7 +58,7 @@ fn may_say_the_remote_of(step: &Step, device: DeviceId, project: ProjectId) -> b
     has_none
         && is_for(settings, device, project)
         && !brought_by.contains_key(&project)
-        && made_on.is_none_or(|on| *on == device)
+        && made_on.is_none_or(|on| *on == Some(device))
 }
 
 fn take_in(
@@ -69,7 +69,7 @@ fn take_in(
 ) -> Result<BTreeSet<ProjectId>> {
     let group = group_of(step.settings(), worker);
     let brought_by = step.mine::<State>().brought_by.values();
-    let mut room = MOST.saturating_sub(brought_by.filter(|by| **by == worker).count());
+    let mut room = MOST.saturating_sub(brought_by.filter(|by| **by == Some(worker)).count());
     let mut brought_later = BTreeSet::new();
     for (id, mut repository) in known {
         let is_known = is_there(step.settings(), id, None, &repository).is_some();
@@ -83,7 +83,7 @@ fn take_in(
             repository.remote = None;
         }
         if !brings_its_history {
-            was_brought_by(step, id, worker)?;
+            was_brought_by(step, id, Some(worker))?;
             brought_later.insert(id);
         }
         let beside = |remote: &str| group_beside(step.settings(), remote);

@@ -1,6 +1,6 @@
 use crate::gateway::base::{
     Tx,
-    db::{Stored, json, parse},
+    db::{Stored, json, parse, those_read},
 };
 use meh_link::api::usage::TurnUsed;
 use meh_proto::id::ThreadId;
@@ -32,16 +32,9 @@ pub(super) fn add(tx: &Tx, turn: &TurnUsed) -> Stored<()> {
 }
 
 pub(super) fn all(db: &Connection) -> Stored<Vec<TurnUsed>> {
-    let mut all = db.prepare("SELECT turn FROM exporting ORDER BY ended_ms, thread, seq")?;
-    let mut rows = all.query([])?;
-    let mut found = vec![];
-    while let Some(row) = rows.next()? {
-        match parse(&row.get::<_, String>(0)?) {
-            Ok(turn) => found.push(turn),
-            Err(error) => tracing::warn!(%error, "couldn't read a turn that has to be sent"),
-        }
-    }
-    Ok(found)
+    let all = "SELECT turn FROM exporting ORDER BY ended_ms, thread, seq";
+    let read = |(turn,): (String,)| parse(&turn);
+    those_read(db, "exporting", all, [], read)
 }
 
 pub(super) fn is_done(tx: &Tx, thread: ThreadId, seq: u64) -> Stored<()> {

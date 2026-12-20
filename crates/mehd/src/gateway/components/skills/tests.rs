@@ -1,7 +1,7 @@
 use super::{requests::check, *};
 use crate::gateway::{
     Keep, While,
-    base::work::Next,
+    base::{kept::KeptKind, work::Next},
     bench::{Bench, Worker, at_once, project},
 };
 use axum::{Router, extract::State as Shared, http::Uri};
@@ -108,6 +108,27 @@ fn known(bench: &Bench) -> Known {
 }
 
 #[test]
+fn when_it_cant_be_read_whats_in_use_the_newest_waits_until_someone_says_so() {
+    let bench = Bench::new();
+    adds(&bench, Picked::All);
+    finds(&bench, &version("1", false, &[("a", "1")]));
+    finds(&bench, &version("2", false, &[("a", "2")]));
+    let database = rusqlite::Connection::open(bench.database()).unwrap();
+    let change = "UPDATE kept SET held = '{' WHERE kind = 'skills in use'";
+    assert_eq!(database.execute(change, []).unwrap(), 1);
+    let again = bench.opened_again();
+    again
+        .set(project(ProjectId::made_at(9), "another"))
+        .unwrap();
+    let its = again.index().skills[ITS].clone();
+    assert_eq!((&*its.newest, &*its.changed), ("2", &["a".to_owned()][..]));
+    assert!(its.skills.is_empty());
+    let worker = Worker::joins(&again, 5);
+    let core = &mut again.core();
+    assert_eq!(packs_for(&core.view(), worker.id), Packs::new());
+}
+
+#[test]
 fn rows_from_before_are_read_as_they_were() {
     let bench = Bench::new();
     adds(&bench, Picked::All);
@@ -124,9 +145,11 @@ fn rows_from_before_are_read_as_they_were() {
     {
         let core = bench.gateway.core();
         core.store
-            .keep("skills in use", &ITS, Some(&waits))
+            .keep(KeptKind::SkillsInUse, &ITS, Some(&waits))
             .unwrap();
-        core.store.keep("skills", &ITS, Some(&before)).unwrap();
+        core.store
+            .keep(KeptKind::SkillsNewest, &ITS, Some(&before))
+            .unwrap();
     }
     let again = bench.opened_again();
     let mut core = again.core();

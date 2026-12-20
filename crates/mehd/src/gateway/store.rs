@@ -1,15 +1,19 @@
 mod from_changes;
 mod from_file;
+#[cfg(test)]
+mod rows;
 
-pub use super::base::{StoreError, db::id};
+pub use super::base::StoreError;
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, open, parse},
+        db::{begin, copy, empty_log, open, pair, text, those_read},
         log,
         secrets::{self, Secrets},
     },
-    components::{agents, connectors, devices, exports, extensions, members, skills, usage},
+    components::{
+        agents, connectors, devices, exports, extensions, members, skills, threads, usage,
+    },
     shared::settings::{Settings, StagedSettings},
 };
 use crate::{
@@ -25,13 +29,12 @@ use meh_proto::{
     quota::Reading,
 };
 use meh_telemetry::Uuid;
-use rusqlite::{Connection, Params, Statement};
-use serde::de::DeserializeOwned;
-use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
+use rusqlite::{Connection, OptionalExtension as _};
+use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 25] = [
+const STEPS: [Step; 28] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -110,6 +113,16 @@ const STEPS: [Step; 25] = [
     Step::Sql("DELETE FROM kept WHERE kind IN ('said_its_repository', 'an_app_asks');"),
     Step::Sql(exports::TABLES),
     Step::Sql(devices::measured::CLEAN_UPS),
+    Step::Sql(connectors::LEARNED),
+    Step::Sql(threads::DELETIONS_BY_WORKER),
+    Step::Sql(
+        "UPDATE kept SET held = 'null' WHERE kind = 'brought_by'
+             AND trim(held, '\"') IN (SELECT id FROM gone WHERE kind = 'device');
+         DELETE FROM kept WHERE kind = 'replaced'
+             AND trim(held, '\"') IN (SELECT id FROM gone WHERE kind = 'device');
+         DELETE FROM readings
+             WHERE profile IN (SELECT id FROM gone WHERE kind = 'profile');",
+    ),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -121,12 +134,6 @@ pub struct Store {
 }
 
 struct Database(Connection);
-
-impl Database {
-    fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
-        self.0.prepare(sql)
-    }
-}
 
 pub fn look(path: &Path) -> Result<Settings> {
     let mut db = Connection::open(path)?;
@@ -181,9 +188,15 @@ pub fn empty_secrets(path: &Path) -> Result<bool> {
 
 fn install(db: &Connection) -> Result<Uuid> {
     let all = "SELECT id FROM install";
-    let id: String = db.query_row(all, [], |row| row.get(0))?;
-    id.parse()
-        .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
+    let known = db.query_row(all, [], |row| text(row, 0));
+    if let Some(id) = known.optional()?.and_then(|id| id.parse().ok()) {
+        return Ok(id);
+    }
+    tracing::warn!("made a new ID for this install, since the one it had can't be read");
+    let new = Uuid::new_v4();
+    db.execute("DELETE FROM install", [])?;
+    db.execute("INSERT INTO install (id) VALUES (?1)", [new.to_string()])?;
+    Ok(new)
 }
 
 impl Store {
@@ -269,49 +282,31 @@ impl Store {
     }
 
     pub fn threads(&self) -> Result<BTreeMap<ThreadId, Listed>> {
-        self.pairs("SELECT id, listed FROM threads")
+        let all = "SELECT id, listed FROM threads";
+        those_read(&self.fast.0, "threads", all, [], pair)
     }
 
     pub fn quotas(&self) -> Result<BTreeMap<ProfileId, Vec<Reading>>> {
-        self.pairs("SELECT profile, readings FROM quotas")
+        let all = "SELECT profile, readings FROM quotas";
+        those_read(&self.fast.0, "quotas", all, [], pair)
     }
 
     #[cfg(test)]
-    pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
+    pub fn kept<K: std::str::FromStr + Ord, V: serde::de::DeserializeOwned>(
         &self,
-        kind: &str,
+        kind: super::base::kept::KeptKind,
     ) -> Result<BTreeMap<K, V>> {
-        super::base::db::kept(&self.fast.0, kind)
+        super::base::kept::kept(&self.fast.0, kind)
     }
 
     #[cfg(test)]
     pub fn keep(
         &self,
-        kind: &str,
+        kind: super::base::kept::KeptKind,
         id: &impl ToString,
         held: Option<&impl serde::Serialize>,
     ) -> Result<()> {
-        aside(|| super::base::db::keep(&self.fast.0, kind, id, held))
-    }
-
-    fn pairs<K: FromStr + Ord, V: DeserializeOwned>(&self, sql: &str) -> Result<BTreeMap<K, V>> {
-        self.pairs_where(sql, [])
-    }
-
-    fn pairs_where<K: FromStr + Ord, V: DeserializeOwned>(
-        &self,
-        sql: &str,
-        params: impl Params,
-    ) -> Result<BTreeMap<K, V>> {
-        let mut query = self.fast.prepare(sql)?;
-        let rows = query.query_map(params, |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (key, value) = row?;
-            Ok((id(&key)?, parse(&value)?))
-        })
-        .collect()
+        aside(|| super::base::kept::keep(&self.fast.0, kind, id, held))
     }
 
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
@@ -333,7 +328,10 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{
-        gateway::{base::db::json, shared},
+        gateway::{
+            base::{db::json, kept::KeptKind},
+            shared,
+        },
         migrate::MigrateError,
         store::connector_calls,
     };
@@ -359,7 +357,7 @@ mod tests {
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
-                "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0"
+                "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -509,6 +507,98 @@ mod tests {
         db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])
             .unwrap();
         assert_eq!(kept(), []);
+    }
+
+    #[test]
+    fn what_services_can_do_moves_to_a_table_of_its_own() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..25]).unwrap();
+        old.execute_batch(
+            r#"INSERT INTO services VALUES ('one', '{"hello":{}}', '{"worked_ms":5}', 'null'),
+                   ('never', NULL, '{}', 'null'), ('unread', '{', '{', '{');"#,
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let all = |sql: &str| {
+            let mut all = store.durable.0.prepare(sql).unwrap();
+            let all = all.query_map([], |row| <(String, String)>::try_from(row));
+            all.unwrap().map(|row| row.unwrap()).collect::<Vec<_>>()
+        };
+        let pairs = |all: &[(&str, &str)]| {
+            let all = all.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned()));
+            all.collect::<Vec<_>>()
+        };
+        let services = all("SELECT key, tried FROM services ORDER BY key");
+        let tried = [
+            ("never", "{}"),
+            ("one", r#"{"worked_ms":5}"#),
+            ("unread", "{"),
+        ];
+        assert_eq!(services, pairs(&tried));
+        let learned = all("SELECT service, learned FROM learned ORDER BY service");
+        assert_eq!(
+            learned,
+            pairs(&[("one", r#"{"hello":{}}"#), ("unread", "{")])
+        );
+        let forget = "DELETE FROM services WHERE key = 'one'";
+        store.durable.0.execute(forget, []).unwrap();
+        assert_eq!(all("SELECT service, learned FROM learned").len(), 1);
+    }
+
+    #[test]
+    fn what_an_older_gateway_left_behind_of_what_was_removed_goes() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..25]).unwrap();
+        let [removed, there] = [1, 2].map(DeviceId::made_at);
+        let [gone, stays] = [1, 2].map(ProfileId::made_at);
+        for (kind, id) in [
+            ("device", removed.to_string()),
+            ("profile", gone.to_string()),
+        ] {
+            let add = "INSERT INTO gone VALUES (?1, ?2, 5)";
+            old.execute(add, [kind, &id]).unwrap();
+        }
+        let ids = [1, 2, 3].map(meh_proto::id::ProjectId::made_at);
+        let held = [
+            json!(removed).to_string(),
+            json!(there).to_string(),
+            "{".into(),
+        ];
+        for kind in ["brought_by", "made_on", "replaced"] {
+            for (id, held) in ids.iter().zip(&held) {
+                let add = "INSERT INTO kept VALUES (?1, ?2, ?3)";
+                old.execute(add, [kind, &id.to_string(), held]).unwrap();
+            }
+        }
+        for profile in [gone, stays] {
+            let add = "INSERT INTO readings VALUES (?1, 'codex', '5h', 7, 29.5, NULL)";
+            old.execute(add, [profile.to_string()]).unwrap();
+        }
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let all = |sql: &str| {
+            let mut all = store.durable.0.prepare(sql).unwrap();
+            let all = all.query_map([], |row| row.get::<_, String>(0));
+            all.unwrap().map(|row| row.unwrap()).collect::<Vec<_>>()
+        };
+        let of = |kind: &str| {
+            all(&format!(
+                "SELECT held FROM kept WHERE kind = '{kind}' ORDER BY id"
+            ))
+        };
+        let [_, second, third] = held.clone();
+        assert_eq!(
+            of("brought_by"),
+            ["null".to_owned(), second.clone(), third.clone()]
+        );
+        assert_eq!(of("made_on"), held, "it has gone with its device all along");
+        assert_eq!(of("replaced"), [second, third]);
+        assert_eq!(all("SELECT profile FROM readings"), [stays.to_string()]);
     }
 
     #[test]
@@ -695,13 +785,14 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(logged(&store)[0].1, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
-        for (kind, held) in [("book", "one"), ("film", "two")] {
+        let (one, other) = (KeptKind::Icon, KeptKind::Build);
+        for (kind, held) in [(one, "one"), (other, "two")] {
             store.keep(kind, &7, Some(&held)).unwrap();
         }
-        store.keep("film", &7, None::<&str>.as_ref()).unwrap();
+        store.keep(other, &7, None::<&str>.as_ref()).unwrap();
         let kept = |kind| store.kept::<u8, String>(kind).unwrap();
-        assert_eq!(kept("book"), BTreeMap::from([(7, "one".to_owned())]));
-        assert!(kept("film").is_empty());
+        assert_eq!(kept(one), BTreeMap::from([(7, "one".to_owned())]));
+        assert!(kept(other).is_empty());
 
         store
             .durable

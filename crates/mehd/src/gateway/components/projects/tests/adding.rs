@@ -200,7 +200,7 @@ async fn a_started_project_is_made_once_and_remembers_where() {
     let its = &office.projects()[&id];
     assert_eq!((&*its.name, its.group.as_deref()), ("api", Some("Work")));
     let on = |gateway: &Gateway| gateway.core().parts.projects.made_on().clone();
-    assert_eq!(on(office.gateway()), [(id, office.worker.id)].into());
+    assert_eq!(on(office.gateway()), [(id, Some(office.worker.id))].into());
     assert_eq!(on(&office.bench.opened_again()), on(office.gateway()));
 
     let before = office.bench.everything();

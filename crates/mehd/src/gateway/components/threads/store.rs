@@ -1,13 +1,23 @@
 use crate::gateway::base::{
     Tx,
-    db::{Stored, id, json},
+    db::{Stored, id, json, those_read},
 };
 use meh_link::api::Listed;
 use meh_proto::id::{DeviceId, ThreadId};
 use rusqlite::Connection;
 
+pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
+         thread TEXT NOT NULL,
+         worker TEXT NOT NULL,
+         PRIMARY KEY (worker, thread)
+     ) STRICT, WITHOUT ROWID;
+     INSERT INTO deletions_by_worker SELECT thread, worker FROM deletions;
+     DROP TABLE deletions;
+     ALTER TABLE deletions_by_worker RENAME TO deletions;";
+
 pub fn put(tx: &Tx, thread: ThreadId, listed: &Listed) -> Stored<()> {
-    let put = "INSERT OR REPLACE INTO threads (id, listed) VALUES (?1, ?2)";
+    let put = "INSERT INTO threads (id, listed) VALUES (?1, ?2)
+               ON CONFLICT (id) DO UPDATE SET listed = excluded.listed";
     tx.execute(put, [thread.to_string(), json(listed)])?;
     Ok(())
 }
@@ -30,9 +40,9 @@ pub fn has_deleted(tx: &Tx, thread: ThreadId, on: DeviceId) -> Stored<()> {
 }
 
 pub fn deletions(db: &Connection, on: DeviceId) -> Stored<Vec<ThreadId>> {
-    let mut query = db.prepare_cached("SELECT thread FROM deletions WHERE worker = ?1")?;
-    let rows = query.query_map([on.to_string()], |row| row.get::<_, String>(0))?;
-    rows.map(|row| id(&row?)).collect()
+    let its = "SELECT thread FROM deletions WHERE worker = ?1";
+    let read = |(thread,): (String,)| id(&thread);
+    those_read(db, "deletions", its, [on.to_string()], read)
 }
 
 pub fn forget_deletions(tx: &Tx, on: DeviceId) -> Stored<()> {
@@ -42,7 +52,53 @@ pub fn forget_deletions(tx: &Tx, on: DeviceId) -> Stored<()> {
 }
 
 pub fn hand_over_deletions(tx: &Tx, from: DeviceId, to: DeviceId) -> Stored<()> {
-    let hand_over = "UPDATE OR REPLACE deletions SET worker = ?2 WHERE worker = ?1";
+    let hand_over = "INSERT OR IGNORE INTO deletions (thread, worker)
+                     SELECT thread, ?2 FROM deletions WHERE worker = ?1";
     tx.execute(hand_over, [from.to_string(), to.to_string()])?;
-    Ok(())
+    forget_deletions(tx, from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        gateway::{Keep, bench::summary, store::Store},
+        store::connector_calls,
+    };
+    use meh_link::api::calls::Call;
+    use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
+
+    #[test]
+    fn a_thread_thats_listed_again_keeps_its_calls_and_exports() {
+        let folder = meh_testing::Folder::new();
+        let store = Store::open(&folder.join("gateway.db")).unwrap();
+        let tx = store.begin(Keep::Soon).unwrap();
+        tx.pragma_update(None, "recursive_triggers", true).unwrap();
+        let (thread, connector) = (ThreadId::made_at(1), ConnectorId::made_at(1));
+        let listed = |device| {
+            let summary = summary(ProfileId::made_at(1));
+            Listed::new(DeviceId::made_at(device), ProjectId::made_at(1), summary)
+        };
+        put(&tx, thread, &listed(1)).unwrap();
+        let call = Call {
+            thread,
+            tool: "find".into(),
+            at_ms: 5,
+            took_ms: 1,
+            error: None,
+        };
+        connector_calls::put(&tx, connector, &call).unwrap();
+        let export = "INSERT INTO exporting VALUES (?1, 1, 1, '{}')";
+        tx.execute(export, [thread.to_string()]).unwrap();
+        let left = || {
+            let count = "SELECT (SELECT count(*) FROM connector_calls),
+                             (SELECT count(*) FROM exporting)";
+            let count: (i64, i64) = tx.query_row(count, [], |row| row.try_into()).unwrap();
+            count
+        };
+        put(&tx, thread, &listed(2)).unwrap();
+        assert_eq!(left(), (1, 1));
+        forget(&tx, thread).unwrap();
+        assert_eq!(left(), (0, 0));
+    }
 }

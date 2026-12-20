@@ -332,6 +332,30 @@ async fn the_gateway_calls_a_service_with_its_key_and_keeps_how_it_went() {
 }
 
 #[tokio::test]
+async fn a_call_that_works_doesnt_write_again_what_the_service_can_do() {
+    let office = Office::new().await;
+    let hello = office.asks(0, office.thread, "initialize", json!({})).await;
+    let listed = office.asks(0, office.thread, "tools/list", json!({})).await;
+    assert!(hello.is_ok() && listed.is_ok());
+    let database = office.bench.refuse("INSERT ON learned");
+    office.bench.gateway.with(|core| {
+        let services = &mut core.parts.connectors.services;
+        services
+            .known
+            .values_mut()
+            .for_each(|its| its.tried = Tried::default());
+    });
+    let forget = "UPDATE services SET tried = '{}'";
+    database.execute(forget, []).unwrap();
+    office.calls("find").await.unwrap();
+    let one = "SELECT tried, learned FROM services JOIN learned ON service = key";
+    let kept = database.query_row(one, [], |row| <(String, String)>::try_from(row));
+    let (tried, learned) = kept.unwrap();
+    assert!(tried.contains("worked_ms"), "{tried}");
+    assert!(learned.contains("Look first."), "{learned}");
+}
+
+#[tokio::test]
 async fn only_a_thread_there_whose_project_has_it_gets_to_a_service() {
     let office = Office::new().await;
     let find = || json!({"name": "find", "arguments": {}});

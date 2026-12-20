@@ -182,7 +182,7 @@ fn a_thread_isnt_listed_without_its_notification() {
         let is_listed = home.fails().is_ok();
         allow_writes(&database);
         if is_listed {
-            assert_eq!(number, 3, "the thread, and its notification");
+            assert_eq!(number, 4, "the thread, twice, and its notification");
             assert!(!home.its_id().is_empty());
             return;
         }

@@ -14,6 +14,8 @@ pub use requests::routes;
 pub use store::came_from;
 pub use store::{fit, forget_devices, load, replace_device};
 
+use store::By;
+
 use crate::gateway::{
     Gateway, GatewayError, Result, Step,
     shared::{access::Caller, api::Words},
@@ -34,20 +36,20 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
-    made_on: BTreeMap<ProjectId, DeviceId>,
-    brought_by: BTreeMap<ProjectId, DeviceId>,
+    made_on: By,
+    brought_by: By,
     found: BTreeMap<DeviceId, offers::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
 
 impl State {
     #[cfg(test)]
-    pub(in crate::gateway) fn made_on(&self) -> &BTreeMap<ProjectId, DeviceId> {
+    pub(in crate::gateway) fn made_on(&self) -> &By {
         &self.made_on
     }
 
     #[cfg(test)]
-    pub(in crate::gateway) fn brought_by(&self) -> &BTreeMap<ProjectId, DeviceId> {
+    pub(in crate::gateway) fn brought_by(&self) -> &By {
         &self.brought_by
     }
 }

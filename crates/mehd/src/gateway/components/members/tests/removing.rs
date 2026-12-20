@@ -58,7 +58,8 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
             have_some_leftover(&core.parts.agents).is_empty()
                 && core.parts.projects.made_on().is_empty()
         );
-        assert_eq!(core.parts.projects.brought_by().len(), 1);
+        let brought_by = core.parts.projects.brought_by().values();
+        assert_eq!(brought_by.collect::<Vec<_>>(), [&None], "it says no remote");
         assert!(!core.parts.notifications.has_used(old));
     }
 }

@@ -4,7 +4,11 @@ mod tests;
 use super::State;
 use crate::gateway::{
     Result, Step, View,
-    base::{Tx, db, log},
+    base::{
+        Tx,
+        kept::{self, KeptKind},
+        log,
+    },
     shared::devices::others_on_its_computer,
 };
 use meh_link::{
@@ -17,8 +21,6 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-const KIND: &str = "leftover agents";
 
 type Notes = BTreeMap<Harness, Note>;
 
@@ -53,7 +55,7 @@ impl Note {
 impl Leftover {
     pub(super) fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
-            noted: db::kept_or_dropped(tx, KIND)?,
+            noted: kept::kept(tx, KeptKind::LeftoverAgents)?,
             ..Self::default()
         })
     }
@@ -115,7 +117,7 @@ fn put(step: &mut Step, worker: DeviceId, notes: Notes) -> Result<()> {
         return Ok(());
     }
     let left = (!notes.is_empty()).then_some(notes);
-    db::keep(step.tx(), KIND, &worker, left.as_ref())?;
+    kept::keep(step.tx(), KeptKind::LeftoverAgents, &worker, left.as_ref())?;
     step.change(move |state: &mut State| {
         let Leftover { noted, told } = &mut state.leftover;
         let left = left.unwrap_or_default();

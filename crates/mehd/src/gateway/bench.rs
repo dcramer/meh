@@ -386,8 +386,8 @@ struct Kept {
     settings: Settings,
     secrets: Secrets,
     leftover: Vec<DeviceId>,
-    made_on: BTreeMap<ProjectId, DeviceId>,
-    brought_by: BTreeMap<ProjectId, DeviceId>,
+    made_on: BTreeMap<ProjectId, Option<DeviceId>>,
+    brought_by: BTreeMap<ProjectId, Option<DeviceId>>,
     receipts: BTreeMap<DeviceId, String>,
     starts: threads::Starts,
     read: BTreeMap<ThreadId, u64>,
@@ -427,7 +427,7 @@ fn tables(database: &Connection) -> Vec<String> {
     all.map(Result::unwrap).collect()
 }
 
-fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewhere) -> Gateway {
+pub(super) fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewhere) -> Gateway {
     Gateway::open_with(folder, own, key, "atlas", world).unwrap()
 }
 

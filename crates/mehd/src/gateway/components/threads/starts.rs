@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        db::{keep, kept_or_dropped},
+        kept::{KeptKind, keep, kept},
     },
 };
 use meh_link::answer::{Failure, FailureKind};
@@ -15,7 +15,6 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const PLACED: &str = "placed";
 const KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,13 +71,13 @@ impl Starts {
 
 pub fn load(tx: &Tx) -> Result<Starts> {
     Ok(Starts {
-        placed: kept_or_dropped(tx, PLACED)?,
+        placed: kept(tx, KeptKind::Placed)?,
         ..Starts::default()
     })
 }
 
 fn put(step: &mut Step, thread: ThreadId, its: Placed) -> Result<()> {
-    keep(step.tx(), PLACED, &thread, Some(&its))?;
+    keep(step.tx(), KeptKind::Placed, &thread, Some(&its))?;
     step.change(move |state: &mut State| {
         state.starts.placed.insert(thread, its);
     });
@@ -90,7 +89,7 @@ fn drop_those(step: &mut Step, which: impl Fn(&ThreadId, &Placed) -> bool) -> Re
     let gone = placed.iter().filter(|(thread, its)| which(thread, its));
     let gone: Vec<_> = gone.map(|(thread, _)| *thread).collect();
     for thread in &gone {
-        keep(step.tx(), PLACED, thread, None::<&Placed>)?;
+        keep(step.tx(), KeptKind::Placed, thread, None::<&Placed>)?;
     }
     step.change(move |state: &mut State| {
         state

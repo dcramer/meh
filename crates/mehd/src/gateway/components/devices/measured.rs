@@ -1,6 +1,6 @@
 use crate::gateway::{
     GatewayError, Result, Step, View,
-    base::db::{Stored, json, parse},
+    base::db::{Stored, json, parse, those_read},
 };
 use meh_link::{
     api::ask,
@@ -10,7 +10,7 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use meh_thread::worktree_goes_at_ms;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const TABLES: &str = "CREATE TABLE measured (
@@ -137,19 +137,17 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
 }
 
 fn measured(db: &Connection, worker: DeviceId) -> Stored<Option<Measured>> {
-    let mut query =
-        db.prepare("SELECT load, memory, disk, cleaned FROM measured WHERE worker = ?1")?;
-    let columns = |row: &rusqlite::Row| <(String, String, String, String)>::try_from(row);
-    let found = query.query_row([worker.to_string()], columns).optional()?;
-    let Some((load, memory, taken, cleaned)) = found else {
-        return Ok(None);
+    let its = "SELECT load, memory, disk, cleaned FROM measured WHERE worker = ?1";
+    let read = |(load, memory, taken, cleaned): (String, String, String, String)| {
+        Ok(Measured {
+            load: parse(&load)?,
+            memory: parse(&memory)?,
+            taken: parse(&taken)?,
+            cleaned: parse(&cleaned)?,
+        })
     };
-    Ok(Some(Measured {
-        load: parse(&load)?,
-        memory: parse(&memory)?,
-        taken: parse(&taken)?,
-        cleaned: parse(&cleaned)?,
-    }))
+    let found: Vec<_> = those_read(db, "measured", its, [worker.to_string()], read)?;
+    Ok(found.into_iter().next())
 }
 
 fn moments(db: &Connection, worker: DeviceId, now_ms: u64) -> Stored<Vec<Moment>> {

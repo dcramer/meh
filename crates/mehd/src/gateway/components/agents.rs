@@ -260,6 +260,7 @@ fn models_forgotten(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId
             said: None,
         }));
     }
+    store::forget_models(step.tx(), devices, profiles)?;
     make(step, changes)
 }
 

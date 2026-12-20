@@ -9,14 +9,15 @@ use crate::{
         GatewayError, Result,
         base::{
             StoreError, Tx,
-            db::{Stored, json, parse},
+            db::{Stored, json, parse, text},
         },
     },
     secrets::{
-        EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles,
+        EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending,
+        key_of, may_be_a_profiles,
     },
 };
-use meh_link::shared::{Device, Diagnostics, Project, State, advanced::Advanced};
+use meh_link::shared::{Device, Diagnostics, ExportTo, Project, State, advanced::Advanced};
 use meh_proto::{
     extension::Kept,
     hlc::Stamp,
@@ -200,8 +201,7 @@ impl Settings {
         let mut all = db.prepare("SELECT kind, id, json FROM settings")?;
         let mut rows = all.query([])?;
         while let Some(row) = rows.next()? {
-            let (kind, id): (String, String) = (row.get(0)?, row.get(1)?);
-            let json: String = row.get(2)?;
+            let (kind, id, json) = (text(row, 0)?, text(row, 1)?, text(row, 2)?);
             if settings.read(&kind, &id, &json).is_none() {
                 tracing::error!(kind, id, "left a setting alone that can't be read");
                 let may_name = MayName::read(&kind, &json);
@@ -211,7 +211,7 @@ impl Settings {
         let mut all = db.prepare("SELECT kind, id FROM gone")?;
         let mut rows = all.query([])?;
         while let Some(row) = rows.next()? {
-            let (kind, id): (String, String) = (row.get(0)?, row.get(1)?);
+            let (kind, id) = (text(row, 0)?, text(row, 1)?);
             match Id::read(&kind, &id) {
                 Some(id) => drop(settings.gone.insert(id)),
                 None => tracing::error!(kind, id, "can't read what's gone"),
@@ -341,6 +341,24 @@ impl<'a> StagedSettings<'a> {
         unread.any(|(kind, _)| kind == EXTENSION)
     }
 
+    pub fn unread_projects(&self) -> BTreeSet<ProjectId> {
+        self.unread(PROJECT)
+    }
+
+    pub fn unread_connectors(&self) -> BTreeSet<ConnectorId> {
+        self.unread(CONNECTOR)
+    }
+
+    pub fn unread_skills(&self) -> BTreeSet<String> {
+        self.unread(SKILLS)
+    }
+
+    fn unread<T: std::str::FromStr + Ord>(&self, of: &str) -> BTreeSet<T> {
+        let unread = self.before.unread.keys();
+        let its = unread.filter(|(kind, _)| kind == of);
+        its.filter_map(|(_, id)| id.parse().ok()).collect()
+    }
+
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         let mut next = self.state().clone();
         let answer = edit(&mut next)?;
@@ -358,7 +376,10 @@ impl<'a> StagedSettings<'a> {
         let named = secrets_used(&before.state);
         move |secret| {
             let may_be_unread = !named.contains(secret) && before.may_name_unread(secret);
-            used.contains(secret) || before.is_named_unread(secret) || may_be_unread
+            used.contains(secret)
+                || before.is_named_unread(secret)
+                || may_be_unread
+                || !is_of_a_known_kind(secret)
         }
     }
 
@@ -392,7 +413,8 @@ impl<'a> StagedSettings<'a> {
                     return Err(StoreError::Newer);
                 }
                 tx.execute(
-                    "INSERT OR REPLACE INTO settings (kind, id, json) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO settings (kind, id, json) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (kind, id) DO UPDATE SET json = excluded.json",
                     [*kind, id, json],
                 )?;
             }
@@ -403,7 +425,8 @@ impl<'a> StagedSettings<'a> {
         }
         for id in &self.went {
             tx.execute(
-                "INSERT OR REPLACE INTO gone (kind, id, at_ms) VALUES (?1, ?2, ?3)",
+                "INSERT INTO gone (kind, id, at_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (kind, id) DO UPDATE SET at_ms = excluded.at_ms",
                 params![id.kind(), id.to_string(), now_ms as i64],
             )?;
         }
@@ -495,7 +518,8 @@ pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let connectors = state.connectors.iter();
     let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
     let github = std::iter::once(GITHUB.to_owned());
-    let export = state.export.as_ref().and_then(|export| export.to.header());
+    let export = state.export.as_ref().map(|export| &export.to);
+    let export = export.filter(|to| to.header().is_some() || **to == ExportTo::Unknown);
     let export = export.map(|_| EXPORT_KEY.to_owned());
     let used = keys.chain(connectors).chain(github).chain(export);
     used.collect()

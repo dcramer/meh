@@ -61,6 +61,19 @@ pub fn chatgpt_account(name: &str) -> Option<String> {
     name.strip_prefix(&chatgpt()).map(str::to_owned)
 }
 
+pub fn is_of_a_known_kind(name: &str) -> bool {
+    match name.split_once('/') {
+        Some((kind, _)) => {
+            name == EXPORT_KEY || ["key", "connector", "sign-in", "project"].contains(&kind)
+        }
+        None => {
+            let its = |agent: &Harness| name.strip_prefix(agent.slug());
+            let its = Harness::ALL.iter().filter_map(its);
+            name == GITHUB || its.into_iter().any(|its| its.starts_with('-'))
+        }
+    }
+}
+
 pub fn may_be_a_profiles(name: &str) -> bool {
     name != GITHUB && !name.contains('/')
 }

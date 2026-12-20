@@ -13,7 +13,10 @@ use super::{
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
-        base::{Tx, db},
+        base::{
+            Tx,
+            kept::{self, KeptKind},
+        },
     },
     now_ms,
 };
@@ -31,12 +34,11 @@ pub(super) use held::Pulls;
 pub use looking::plan;
 pub use telling::catch_up;
 
-const KIND: &str = "pr";
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
 const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
 
 pub(super) fn load(tx: &Tx) -> Result<Pulls> {
-    Ok(Pulls::of(db::kept(tx, KIND)?))
+    Ok(Pulls::of(kept::kept(tx, KeptKind::PullRequest)?))
 }
 
 pub(super) fn show(view: &mut View) {

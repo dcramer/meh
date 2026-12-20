@@ -76,7 +76,7 @@ pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Connec
     let mut all: BTreeMap<ConnectorId, Called> = BTreeMap::new();
     let pair = |row: &Row| {
         Ok((
-            row.get::<_, String>(0)?,
+            String::from_utf8_lossy(row.get_ref(0)?.as_bytes()?).into_owned(),
             row.get::<_, i64>(1)?.cast_unsigned(),
         ))
     };

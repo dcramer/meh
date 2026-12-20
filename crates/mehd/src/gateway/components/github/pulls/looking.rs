@@ -1,6 +1,5 @@
 use super::{
     super::{LONGEST_LOOK, Look, NO_ANSWER, SIGNED_OUT, State, asking},
-    KIND,
     held::{Answer, Pulls},
     is_open, is_waited_for, pr_of,
     telling::{shows, tells},
@@ -9,7 +8,7 @@ use crate::{
     gateway::{
         Gateway, Keep, View, While,
         base::{
-            db::keep,
+            kept::{KeptKind, keep},
             work::{Did, Every, Job, Next},
         },
         shared::{
@@ -203,7 +202,7 @@ fn forgets_the_unused(gateway: &Gateway) {
         }
         let forgotten = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             for id in &gone {
-                keep(step.tx(), KIND, id, None::<&()>)?;
+                keep(step.tx(), KeptKind::PullRequest, id, None::<&()>)?;
             }
             Ok(())
         });
@@ -307,7 +306,7 @@ fn takes(
         }
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             for (id, held) in &took.news {
-                keep(step.tx(), KIND, id, Some(held))?;
+                keep(step.tx(), KeptKind::PullRequest, id, Some(held))?;
             }
             Ok(())
         });

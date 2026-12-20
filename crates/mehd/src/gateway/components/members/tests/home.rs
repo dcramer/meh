@@ -1,6 +1,7 @@
 use super::super::{State, requests::replace_device};
 use crate::gateway::{
     Gateway, Keep, Result, While,
+    base::kept::KeptKind,
     bench::{Bench, Laptop, Worker, at_once, summary},
     components::{agents, projects},
     shared::access::Caller,
@@ -217,7 +218,7 @@ pub fn with_all_there_is() -> Home {
     .unwrap();
     let handed = serde_json::json!({});
     core.store
-        .keep("handed", &home.old.id, Some(&handed))
+        .keep(KeptKind::Handed, &home.old.id, Some(&handed))
         .unwrap();
     let device = home.old.id;
     let checked = core.view().mine::<State>().receipts.check(device, Some(""));

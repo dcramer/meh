@@ -1,9 +1,11 @@
 use super::State;
-use crate::gateway::{Result, Step, base::db};
+use crate::gateway::{
+    Result, Step,
+    base::kept::{self, KeptKind},
+};
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeMap;
 
-pub(super) const KIND: &str = "still_open_connector";
 const MOST_OF_ONE: usize = 16;
 
 type Until = Option<u64>;
@@ -49,7 +51,7 @@ pub(super) fn changes<T>(
         its.pop_first();
     }
     let held = Some(&its).filter(|its| !its.is_empty());
-    db::keep(step.tx(), KIND, &connector, held)?;
+    kept::keep(step.tx(), KeptKind::StillOpen, &connector, held)?;
     step.change(move |state: &mut State| {
         let all = &mut state.sign_ins.still_open;
         match its.is_empty() {

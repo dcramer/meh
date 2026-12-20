@@ -4,7 +4,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        db::{keep, kept},
+        kept::{KeptKind, keep, kept},
     },
 };
 use meh_link::{
@@ -17,8 +17,6 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::collections::{BTreeMap, HashMap};
 use tokio::sync::watch;
-
-const REPLACED: &str = "replaced";
 
 #[derive(Default)]
 pub struct Devices {
@@ -76,6 +74,11 @@ pub fn load(tx: &Tx, now_ms: u64) -> Result<Known> {
     Ok(Known { workers, apps })
 }
 
+pub fn is_a_new_worker(step: &Step, worker: DeviceId) -> Result<bool> {
+    let is_known = step.index().workers.contains_key(&worker);
+    Ok(!is_known && !store::has_worker(step.tx(), worker)?)
+}
+
 pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
     let info = WorkerInfo { was: None, ..info };
     if step.settings().devices.contains_key(&worker) {
@@ -112,16 +115,20 @@ pub fn raise(step: &mut Step, device: DeviceId, concern: Concern) -> Result<bool
 }
 
 pub fn forget(step: &Step, device: DeviceId) -> Result<()> {
+    let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), KeptKind::Replaced)?;
+    for (before, _) in replaced.iter().filter(|(_, by)| **by == device) {
+        keep(step.tx(), KeptKind::Replaced, before, None::<&DeviceId>)?;
+    }
     Ok(store::forget(step.tx(), device)?)
 }
 
 pub fn replace(step: &Step, old: DeviceId, new: DeviceId) -> Result<()> {
-    keep(step.tx(), REPLACED, &old, Some(&new))?;
-    forget(step, old)
+    forget(step, old)?;
+    Ok(keep(step.tx(), KeptKind::Replaced, &old, Some(&new))?)
 }
 
 pub fn took_the_place_of(step: &Step, new: DeviceId, old: DeviceId) -> Result<bool> {
-    let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), REPLACED)?;
+    let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), KeptKind::Replaced)?;
     Ok(replaced.get(&old) == Some(&new))
 }
 

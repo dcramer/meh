@@ -38,7 +38,7 @@ fn gone() -> Web {
 
 fn rows(bench: &Bench) -> Vec<String> {
     let store = Store::open(&bench.database()).unwrap();
-    let kept = store.kept::<String, serde_json::Value>(KIND);
+    let kept = store.kept::<String, serde_json::Value>(KeptKind::Icon);
     kept.unwrap().into_keys().collect()
 }
 
@@ -75,8 +75,12 @@ async fn a_row_that_cannot_be_read_is_dropped_and_the_gateway_opens() {
     let bench = Bench::new();
     let store = Store::open(&bench.database()).unwrap();
     let as_before = json!({"is": drawn(), "as_of_ms": now_ms(), "mark": "at 1"});
-    store.keep(KIND, &"linear.app", Some(&as_before)).unwrap();
-    store.keep(KIND, &"sentry.io", Some(&"broken")).unwrap();
+    store
+        .keep(KeptKind::Icon, &"linear.app", Some(&as_before))
+        .unwrap();
+    store
+        .keep(KeptKind::Icon, &"sentry.io", Some(&"broken"))
+        .unwrap();
     let has_only_linears = || {
         let gateway = bench.opened_again();
         let core = gateway.core();

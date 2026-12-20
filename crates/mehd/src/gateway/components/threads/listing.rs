@@ -3,15 +3,13 @@ use crate::gateway::{
     GatewayError, Result, Step, View,
     base::{
         Tx,
-        db::{keep, kept_or_dropped},
+        kept::{KeptKind, keep, kept},
     },
     shared::{access::is_in, devices::others_on_its_computer},
 };
 use meh_link::api::{Index, Listed, News, WorkerInfo};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
-
-const READ: &str = "read_upto";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
@@ -98,7 +96,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
     let listed = step.index().threads.get(&thread);
     let mut listed = listed.ok_or(GatewayError::NoThread)?.clone();
     isnt_unread(&mut listed);
-    keep(step.tx(), READ, &thread, Some(&upto))?;
+    keep(step.tx(), KeptKind::ReadUpto, &thread, Some(&upto))?;
     step.change(move |state: &mut State| {
         state.listing.read.insert(thread, upto);
     });
@@ -106,7 +104,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
 }
 
 pub fn owes_no_read(step: &mut Step, thread: ThreadId) -> Result<()> {
-    keep(step.tx(), READ, &thread, None::<&u64>)?;
+    keep(step.tx(), KeptKind::ReadUpto, &thread, None::<&u64>)?;
     step.change(move |state: &mut State| {
         state.listing.read.remove(&thread);
     });
@@ -248,7 +246,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 
 pub fn load(tx: &Tx) -> Result<Listing> {
     Ok(Listing {
-        read: kept_or_dropped(tx, READ)?,
+        read: kept(tx, KeptKind::ReadUpto)?,
         ..Listing::default()
     })
 }

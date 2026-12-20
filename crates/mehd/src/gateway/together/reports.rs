@@ -119,7 +119,7 @@ fn take_in(
 ) -> Result<()> {
     let reported = Reported {
         device: worker,
-        is_new: !step.index().workers.contains_key(&worker),
+        is_new: devices::is_a_new_worker(step, worker)?,
         known: brought.projects,
         remotes: &info.projects.remotes,
     };

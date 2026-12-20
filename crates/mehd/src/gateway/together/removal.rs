@@ -3,7 +3,7 @@ use crate::gateway::{
     Components, Result, Step,
     components::{
         agents, connectors, devices::measured, github, notifications, projects, skills, threads,
-        updates,
+        updates, usage,
     },
     shared::devices::{self, others_on_its_computer},
 };
@@ -28,6 +28,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     github::forget_devices(step, devices);
     skills::forget_devices(step, devices);
     projects::forget_devices(step, devices)?;
+    usage::forget(step, profiles)?;
     for device in devices {
         connectors::forget_device(step, *device);
         notifications::forget_device(step, *device);

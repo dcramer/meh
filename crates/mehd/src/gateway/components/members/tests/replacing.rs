@@ -266,7 +266,7 @@ async fn a_stop_at_any_write_leaves_all_of_the_old_one_or_all_of_the_new_one() {
     assert_eq!(have_some_leftover(&core.parts.agents), [home.new.id]);
     assert_eq!(
         core.parts.projects.made_on().values().collect::<Vec<_>>(),
-        [&home.new.id]
+        [&Some(home.new.id)]
     );
     assert_eq!(
         core.parts
@@ -274,7 +274,7 @@ async fn a_stop_at_any_write_leaves_all_of_the_old_one_or_all_of_the_new_one() {
             .brought_by()
             .values()
             .collect::<Vec<_>>(),
-        [&home.new.id]
+        [&Some(home.new.id)]
     );
 }
 

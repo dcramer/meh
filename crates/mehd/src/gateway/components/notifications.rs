@@ -14,7 +14,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        db::{self, kept_or_dropped},
+        kept::{self, KeptKind},
     },
 };
 use meh_link::api::{
@@ -35,7 +35,6 @@ const HOUR_MS: u64 = 60 * MINUTE_MS;
 const KEEP_MS: u64 = 30 * 24 * HOUR_MS;
 const MOST: usize = 5000;
 
-const KIND: &str = "notifications";
 const SEEN: &str = "seen";
 const CLEARED: &str = "cleared";
 
@@ -83,7 +82,7 @@ pub fn load(tx: &Tx) -> Result<State> {
 }
 
 pub fn show(view: &mut View, now_ms: u64) {
-    match view.read(|db| kept_or_dropped::<String, u64>(db, KIND)) {
+    match view.read(|db| kept::kept::<String, u64>(db, KeptKind::Notifications)) {
         Ok(kept) => {
             if let Some(at_ms) = kept.get(SEEN).copied() {
                 view.show(News::NotificationsSeen { at_ms });
@@ -267,7 +266,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) {
 
 fn see(step: &mut Step) -> Result<()> {
     let at_ms = step.now_ms();
-    db::keep(step.tx(), KIND, &SEEN, Some(&at_ms))?;
+    kept::keep(step.tx(), KeptKind::Notifications, &SEEN, Some(&at_ms))?;
     step.show(News::NotificationsSeen { at_ms });
     Ok(())
 }
@@ -275,7 +274,7 @@ fn see(step: &mut Step) -> Result<()> {
 pub fn clear(step: &mut Step) -> Result<()> {
     let before = step.index().notifications.cleared_ms;
     let at_ms = step.now_ms().max(before + 1);
-    db::keep(step.tx(), KIND, &CLEARED, Some(&at_ms))?;
+    kept::keep(step.tx(), KeptKind::Notifications, &CLEARED, Some(&at_ms))?;
     step.show(News::NotificationsCleared { at_ms });
     Ok(())
 }

@@ -11,7 +11,8 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{
-            Tx, db,
+            Tx,
+            kept::{self, KeptKind},
             secrets::{EndingId, Given, Secret, SecretId, Secrets},
             work::Every,
         },
@@ -44,7 +45,6 @@ pub use service::Error;
 pub use unsaved::keep_unsaved;
 pub(super) use {ending::want as end, renewing::want as renew};
 
-const SIGNED_OUT: &str = "signed_out_connector";
 const STAYS_OPEN: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(2 * 60);
 const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
@@ -90,8 +90,8 @@ struct Finishing {
 impl SignIns {
     pub(super) fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
-            signed_out: db::kept_or_dropped(tx, SIGNED_OUT)?,
-            still_open: db::kept_or_dropped(tx, still_open::KIND)?,
+            signed_out: kept::kept(tx, KeptKind::SignedOut)?,
+            still_open: kept::kept(tx, KeptKind::StillOpen)?,
             ..Self::default()
         })
     }
@@ -180,11 +180,12 @@ pub(super) fn may_still_be_live(view: &View) -> BTreeSet<ConnectorId> {
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
     let mine = &step.mine::<State>().sign_ins;
-    let connectors = &step.settings().connectors;
-    let is_used = |id: &&ConnectorId| connectors.get(*id).is_some_and(signs_in);
+    let (connectors, unread) = (&step.settings().connectors, step.unread_connectors());
+    let is_used =
+        |id: &&ConnectorId| unread.contains(*id) || connectors.get(*id).is_some_and(signs_in);
     let signed_out = mine.signed_out.keys().filter(|id| !is_used(id));
     let signed_out: Vec<_> = signed_out.copied().collect();
-    let is_gone = |id: &&ConnectorId| !connectors.contains_key(*id);
+    let is_gone = |id: &&ConnectorId| !connectors.contains_key(*id) && !unread.contains(*id);
     let still_open: Vec<_> = mine.still_open.keys().filter(is_gone).copied().collect();
     for connector in signed_out {
         is_signed_out(step, connector, None)?;
@@ -214,7 +215,12 @@ fn forget_those_for_another_address(step: &mut Step) {
 }
 
 fn is_signed_out(step: &mut Step, connector: ConnectorId, since_ms: Option<u64>) -> Result<()> {
-    db::keep(step.tx(), SIGNED_OUT, &connector, since_ms.as_ref())?;
+    kept::keep(
+        step.tx(),
+        KeptKind::SignedOut,
+        &connector,
+        since_ms.as_ref(),
+    )?;
     step.change(move |state: &mut State| {
         let all = &mut state.sign_ins.signed_out;
         match since_ms {

@@ -176,8 +176,10 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
     let mut known = before.clone();
     change(&mut known);
     let listed = &step.settings().skills;
-    known.newest.retain(|its, _| listed.contains_key(its));
-    known.in_use.retain(|its, _| listed.contains_key(its));
+    let unread = step.unread_skills();
+    let is_there = |its: &String| listed.contains_key(its) || unread.contains(its);
+    known.newest.retain(|its, _| is_there(its));
+    known.in_use.retain(|its, _| is_there(its));
     for (repository, its) in listed {
         let newest = known.newest.get(repository);
         let Some(newest) = newest.and_then(|its| its.is.as_ref()) else {
@@ -299,6 +301,7 @@ fn packs_for(view: &View, worker: DeviceId) -> Packs {
         .map(|(repository, _)| repository)
         .collect();
     let in_use = view.mine::<State>().known.in_use.iter();
+    let in_use = in_use.filter(|(_, version)| !version.commit.is_empty());
     let its = in_use.filter(|(repository, _)| wanted.contains(repository.as_str()));
     its.map(|(repository, version)| (repository.clone(), version.sum.clone()))
         .collect()

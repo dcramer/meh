@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step,
     base::{
         Tx,
-        db::{keep, kept},
+        kept::{KeptKind, keep, kept},
     },
 };
 use aws_lc_rs::hmac;
@@ -12,8 +12,6 @@ use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const KIND: &str = "receipt";
-const KEY_KIND: &str = "receipt-key";
 pub const RECEIPT_KEYS: (&str, &str) = ("kept", "kind = 'receipt-key'");
 const OWN: &str = "own";
 const TWICE_ISNT_CHANCE: u32 = 2;
@@ -65,7 +63,7 @@ impl Checked {
 
     pub fn keep(self, step: &mut Step, device: DeviceId) -> Result<()> {
         if let Some(held) = self.held {
-            keep(step.tx(), KIND, &device, Some(&held))?;
+            keep(step.tx(), KeptKind::Receipt, &device, Some(&held))?;
             step.change(move |its: &mut State| its.receipts.keep(device, held));
         }
         Ok(())
@@ -74,18 +72,18 @@ impl Checked {
 
 impl Receipts {
     pub fn load(tx: &Tx) -> Result<Self> {
-        let mut keys = kept::<String, String>(tx, KEY_KIND)?;
+        let mut keys = kept::<String, String>(tx, KeptKind::ReceiptKey)?;
         let key = match keys.remove(OWN) {
             Some(key) => key,
             None => {
                 let key = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-                keep(tx, KEY_KIND, &OWN, Some(&key))?;
+                keep(tx, KeptKind::ReceiptKey, &OWN, Some(&key))?;
                 key
             }
         };
         Ok(Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
-            held: kept(tx, KIND)?,
+            held: kept(tx, KeptKind::Receipt)?,
         })
     }
 
@@ -164,7 +162,7 @@ impl Receipts {
 }
 
 pub fn forget(step: &mut Step, device: DeviceId) -> Result<()> {
-    keep(step.tx(), KIND, &device, None::<&Held>)?;
+    keep(step.tx(), KeptKind::Receipt, &device, None::<&Held>)?;
     step.change(move |its: &mut State| drop(its.receipts.held.remove(&device)));
     Ok(())
 }
@@ -203,7 +201,9 @@ mod tests {
         fn shows(&mut self, shown: Option<&str>) -> Checked {
             let checked = self.receipts.check(self.device, shown);
             if let Some(held) = checked.held.clone() {
-                self.store.keep(KIND, &self.device, Some(&held)).unwrap();
+                self.store
+                    .keep(KeptKind::Receipt, &self.device, Some(&held))
+                    .unwrap();
                 self.receipts.keep(self.device, held);
             }
             checked

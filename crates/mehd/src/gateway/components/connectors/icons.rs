@@ -13,7 +13,8 @@ use crate::{
     gateway::{
         Gateway, Keep, Result, Step, View, While,
         base::{
-            Tx, db,
+            Tx,
+            kept::{self, KeptKind},
             work::{Did, Every, Failed, Job, Next},
         },
         shared::{access::Caller, trouble::Trouble},
@@ -43,7 +44,6 @@ const ICON_IS_GOOD_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(30);
 const PNG: &str = "image/png";
-const KIND: &str = "icon";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Icons {
@@ -67,7 +67,7 @@ impl Icons {
     pub(super) fn load(tx: &Tx, web: Web) -> Result<Self> {
         Ok(Self {
             web,
-            held: db::kept_or_dropped(tx, KIND)?,
+            held: kept::kept(tx, KeptKind::Icon)?,
             ..Self::default()
         })
     }
@@ -135,7 +135,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         .cloned()
         .collect();
     for site in &gone {
-        db::keep(step.tx(), KIND, site, None::<&Held>)?;
+        kept::keep(step.tx(), KeptKind::Icon, site, None::<&Held>)?;
     }
     step.change(move |state: &mut State| {
         let icons = &mut state.icons;
@@ -239,7 +239,7 @@ fn found(step: &mut Step, site: &str, held: Held) -> Result<()> {
         return Ok(());
     }
     let site = site.to_owned();
-    db::keep(step.tx(), KIND, &site, Some(&held))?;
+    kept::keep(step.tx(), KeptKind::Icon, &site, Some(&held))?;
     step.change(move |state: &mut State| drop(state.icons.held.insert(site, held)));
     Ok(())
 }

@@ -2,7 +2,7 @@
 pub mod tests;
 
 use super::{
-    State, sign_ins,
+    State, connector_of, sign_ins,
     state::{could_try, show_each},
     store, tools_described, trying, was_removed,
 };
@@ -149,14 +149,17 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     let connectors = settings.connectors.keys();
     let connectors: Vec<_> = connectors.filter_map(|id| of(settings, *id)).collect();
     let keys: BTreeSet<_> = connectors.iter().map(Serving::key).collect();
+    let unread = step.unread_connectors();
+    let is_there = move |key: &str| {
+        let of_unread = connector_of(key).is_some_and(|id| unread.contains(&id));
+        of_unread || keys.contains(key)
+    };
     let ids: BTreeSet<_> = connectors
         .iter()
         .filter_map(Serving::connector_id)
+        .chain(step.unread_connectors())
         .collect();
-    let known = &step.mine::<State>().services.known;
-    for key in known.keys().filter(|key| !keys.contains(*key)) {
-        store::forget_service(step.tx(), key)?;
-    }
+    store::keep_services(step.tx(), &is_there)?;
     connector_calls::keep_only(step.tx(), &ids).map_err(crate::gateway::StoreError::from)?;
     step.change(move |state: &mut State| {
         let Services {
@@ -164,9 +167,9 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
             called,
             live,
         } = &mut state.services;
-        known.retain(|key, _| keys.contains(key));
+        known.retain(|key, _| is_there(key));
         called.retain(|id, _| ids.contains(id));
-        live.0.lock().unwrap().retain(|key, _| keys.contains(key));
+        live.0.lock().unwrap().retain(|key, _| is_there(key));
     });
     Ok(())
 }

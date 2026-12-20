@@ -1,9 +1,12 @@
 use super::*;
-use crate::gateway::base::db::{begin, open};
+use crate::{
+    gateway::base::db::{begin, open},
+    secrets::key_name,
+};
 use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, For, McpServer, Profile, Skills},
+    shared::{Connector, Device, Export, For, McpServer, Profile, Skills},
 };
 use meh_proto::{
     extension,
@@ -263,4 +266,28 @@ fn a_profile_that_cant_be_read_keeps_the_key_it_names() {
         assert!(!names(unknown, "github"));
     }
     assert!(!names("{}", "codex-key-4f2a"));
+}
+
+#[test]
+fn a_key_of_a_kind_only_a_newer_one_knows_stays() {
+    let mut settings = Settings::default();
+    settings.state.export = Some(Export {
+        to: ExportTo::Unknown,
+        since_ms: 1,
+    });
+    let is_named = StagedSettings::new(&settings).names_secrets();
+    for newer in ["export/", "gitlab", "later/one", "later-key-4f2a"] {
+        assert!(is_named(newer), "{newer}");
+    }
+    let id = ProfileId::made_at(1);
+    let connector = ConnectorId::made_at(1);
+    for unused in [
+        format!("key/{id}"),
+        format!("connector/{connector}/KEY"),
+        format!("sign-in/{connector}"),
+        key_name(Harness::Codex, "4f2a"),
+        chatgpt_name("one"),
+    ] {
+        assert!(!is_named(&unused), "{unused}");
+    }
 }

@@ -3,7 +3,7 @@ use crate::gateway::{
     Result, Step, View,
     base::{
         Tx,
-        db::{keep, kept_or_dropped},
+        kept::{KeptKind, keep, kept},
     },
     shared::devices::raise,
 };
@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-const RAN: &str = "ran";
 const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const TO_CATCH_UP: Duration = Duration::from_secs(60 * 60);
 
@@ -33,7 +32,7 @@ pub struct Ages {
 
 impl Ages {
     pub fn load(tx: &Tx, own: &Version, now: u64) -> Result<Self> {
-        let mut ran = kept_or_dropped::<Version, u64>(tx, RAN)?;
+        let mut ran = kept::<Version, u64>(tx, KeptKind::Ran)?;
         let was_known = ran.keys().copied().collect::<BTreeSet<_>>();
         ran.retain(|version, _| version <= own);
         ran.entry(*own).or_insert(now);
@@ -43,10 +42,10 @@ impl Ages {
             ran.retain(|version, _| *version >= newest_old);
         }
         for gone in was_known.iter().filter(|it| !ran.contains_key(it)) {
-            keep(tx, RAN, gone, None::<&u64>)?;
+            keep(tx, KeptKind::Ran, gone, None::<&u64>)?;
         }
         if !was_known.contains(own) {
-            keep(tx, RAN, own, ran.get(own))?;
+            keep(tx, KeptKind::Ran, own, ran.get(own))?;
         }
         Ok(Self {
             ran,
@@ -135,7 +134,7 @@ pub fn is_outdated(step: &mut Step, worker: DeviceId, is_outdated: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::{Keep, base::db::kept, store::Store};
+    use crate::gateway::{Keep, base::kept::kept, store::Store};
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -184,7 +183,9 @@ mod tests {
         let bench = Bench::new();
         let open = |own, day| {
             bench.opens(own, day);
-            let kept = bench.store.read(|db| kept::<Version, u64>(db, RAN));
+            let kept = bench
+                .store
+                .read(|db| kept::<Version, u64>(db, KeptKind::Ran));
             kept.unwrap()
                 .into_keys()
                 .map(|it| it.to_string())

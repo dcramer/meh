@@ -1,38 +1,36 @@
 use crate::gateway::base::{
     Tx,
-    db::{Stored, id, json, parse},
+    db::{Stored, json, pair, those_read},
 };
 use meh_link::api::{AppInfo, WorkerInfo};
 use meh_proto::id::DeviceId;
-use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 
-fn rows<T: DeserializeOwned>(tx: &Tx, all: &str) -> Stored<BTreeMap<DeviceId, T>> {
-    let mut all = tx.prepare(all)?;
-    let all = all.query_map([], |row| <(String, String)>::try_from(row))?;
-    all.map(|row| {
-        let (device, info) = row?;
-        Ok((id(&device)?, parse(&info)?))
-    })
-    .collect()
+pub fn workers(tx: &Tx) -> Stored<BTreeMap<DeviceId, WorkerInfo>> {
+    let all = "SELECT id, info FROM workers";
+    those_read(tx, "workers", all, [], pair)
 }
 
-pub fn workers(tx: &Tx) -> Stored<BTreeMap<DeviceId, WorkerInfo>> {
-    rows(tx, "SELECT id, info FROM workers")
+pub(super) fn has_worker(tx: &Tx, worker: DeviceId) -> Stored<bool> {
+    let is_there = "SELECT EXISTS (SELECT 1 FROM workers WHERE id = ?1)";
+    Ok(tx.query_row(is_there, [worker.to_string()], |row| row.get(0))?)
 }
 
 pub fn apps(tx: &Tx) -> Stored<BTreeMap<DeviceId, AppInfo>> {
-    rows(tx, "SELECT id, info FROM apps")
+    let all = "SELECT id, info FROM apps";
+    those_read(tx, "apps", all, [], pair)
 }
 
 pub(super) fn put_worker(tx: &Tx, worker: DeviceId, info: &WorkerInfo) -> Stored<()> {
-    let put = "INSERT OR REPLACE INTO workers (id, info) VALUES (?1, ?2)";
+    let put = "INSERT INTO workers (id, info) VALUES (?1, ?2)
+               ON CONFLICT (id) DO UPDATE SET info = excluded.info";
     tx.execute(put, [worker.to_string(), json(info)])?;
     Ok(())
 }
 
 pub(super) fn put_app(tx: &Tx, app: DeviceId, info: &AppInfo) -> Stored<()> {
-    let put = "INSERT OR REPLACE INTO apps (id, info) VALUES (?1, ?2)";
+    let put = "INSERT INTO apps (id, info) VALUES (?1, ?2)
+               ON CONFLICT (id) DO UPDATE SET info = excluded.info";
     tx.execute(put, [app.to_string(), json(info)])?;
     Ok(())
 }

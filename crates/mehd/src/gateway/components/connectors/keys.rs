@@ -1,12 +1,13 @@
 #[cfg(test)]
 mod tests;
 
-use super::{State, servers::as_sent, trying, was_removed};
+use super::{State, connector_of, servers::as_sent, trying, was_removed};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
         base::{
-            Tx, db,
+            Tx,
+            kept::{self, KeptKind},
             secrets::{Given, SecretId, Secrets},
         },
         shared::{access::Caller, servers::with_key},
@@ -23,8 +24,6 @@ use meh_link::{
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(in crate::gateway) const KEY: &str = "connector_key";
 
 pub(super) type Keys = BTreeMap<String, ConnectorKey>;
 
@@ -52,7 +51,7 @@ impl NewSecret {
 }
 
 pub(super) fn load(tx: &Tx) -> Result<Keys> {
-    Ok(db::kept_or_dropped(tx, KEY)?)
+    Ok(kept::kept(tx, KeptKind::ConnectorKey)?)
 }
 
 pub(super) fn shown(index: &Index, secrets: &Secrets, keys: &Keys) -> ConnectorKeys {
@@ -79,7 +78,7 @@ pub(super) fn keep(step: &mut Step, connector: ConnectorId, key: NewSecret) -> R
     } = key;
     let id = SecretId::Connector { connector, name };
     step.secrets().set(&id, value, Some(given))?;
-    db::keep(step.tx(), KEY, &id, Some(&is))?;
+    kept::keep(step.tx(), KeptKind::ConnectorKey, &id, Some(&is))?;
     step.change(move |state: &mut State| drop(state.keys.insert(id.to_string(), is)));
     Ok(())
 }
@@ -91,13 +90,20 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         all.map(|secret| connector_secret(*id, &secret))
     });
     let named: BTreeSet<_> = named.collect();
+    let unread = step.unread_connectors();
     let keys = &step.mine::<State>().keys;
     let gone = keys.keys().filter(|name| {
         let is_held = step.has_secret(name);
-        !named.contains(*name) || !is_held
+        let of_unread = connector_of(name).is_some_and(|id| unread.contains(&id));
+        !of_unread && (!named.contains(*name) || !is_held)
     });
     for name in gone.cloned().collect::<Vec<_>>() {
-        db::keep(step.tx(), KEY, &name, None::<&ConnectorKey>)?;
+        kept::keep(
+            step.tx(),
+            KeptKind::ConnectorKey,
+            &name,
+            None::<&ConnectorKey>,
+        )?;
         step.change(move |state: &mut State| drop(state.keys.remove(&name)));
     }
     Ok(())
@@ -112,7 +118,7 @@ pub(super) fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> R
     for (name, key) in from_it {
         let on = Some(new);
         let key = ConnectorKey { on, ..key };
-        db::keep(step.tx(), KEY, &name, Some(&key))?;
+        kept::keep(step.tx(), KeptKind::ConnectorKey, &name, Some(&key))?;
         step.change(move |state: &mut State| drop(state.keys.insert(name, key)));
     }
     Ok(())

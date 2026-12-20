@@ -25,7 +25,7 @@ pub use requests::routes;
 pub use serving::{ask, serve};
 pub use sign_ins::{Error as SignInError, keep_unsaved, renew_now, to_lend};
 pub use state::{cleaned, show_each};
-pub use store::{SERVICES, TOOLS, own_servers_are_connectors_for_one_project};
+pub use store::{LEARNED, SERVICES, TOOLS, own_servers_are_connectors_for_one_project};
 pub use tools::{ask_for_new_tools, nobody_looked_in_the_future};
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
@@ -47,6 +47,10 @@ pub struct State {
 struct Described {
     server: String,
     sum: String,
+}
+
+fn connector_of(name: &str) -> Option<ConnectorId> {
+    name.split('/').nth(1)?.parse().ok()
 }
 
 fn was_removed() -> GatewayError {
@@ -122,9 +126,10 @@ pub fn tools_described(
 }
 
 pub fn forget(step: &mut Step) -> Result<()> {
+    let unread = step.unread_connectors();
     let is_there = |id: &ConnectorId, its: &Described| {
         let next = step.settings().connectors.get(id);
-        next.is_some_and(|next| next.server.mark() == its.server)
+        unread.contains(id) || next.is_some_and(|next| next.server.mark() == its.server)
     };
     let tools = step.mine::<State>().tools.iter();
     let gone = tools.filter(|(id, its)| !is_there(id, its));

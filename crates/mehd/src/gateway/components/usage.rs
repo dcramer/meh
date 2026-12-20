@@ -2,7 +2,10 @@ mod requests;
 
 use crate::{
     aside::Aside,
-    gateway::base::db::{self, Stored as Kept},
+    gateway::{
+        Result, Step, StoreError,
+        base::db::{self, Stored as Kept},
+    },
 };
 use meh_link::api::usage::{TurnUsed, Used};
 use meh_proto::{
@@ -171,13 +174,16 @@ impl Book {
             for (start, end) in starts.iter().zip(ends) {
                 let mut rows = query.query([capped(*start), end])?;
                 while let Some(row) = rows.next()? {
-                    found.push(Used {
-                        since_ms: *start,
-                        thread: id(row, 5)?,
-                        project: id(row, 6)?,
-                        profile: id(row, 7)?,
-                        usage: usage(row)?,
-                    });
+                    let used = || {
+                        Ok(Used {
+                            since_ms: *start,
+                            thread: id(row, 5)?,
+                            project: id(row, 6)?,
+                            profile: id(row, 7)?,
+                            usage: usage(row)?,
+                        })
+                    };
+                    found.extend(db::unless_unread("used", used())?);
                 }
             }
             Ok(found)
@@ -208,7 +214,8 @@ impl Book {
             let mut rows = query.query([thread.to_string()])?;
             let mut found = BTreeMap::new();
             while let Some(row) = rows.next()? {
-                found.insert(id(row, 5)?, usage(row)?);
+                let profile = db::unless_unread("used", id(row, 5))?;
+                found.extend(profile.zip(Some(usage(row)?)));
             }
             Ok(found)
         })
@@ -225,7 +232,8 @@ impl Book {
             let mut rows = query.query([thread.to_string()])?;
             let mut found = vec![];
             while let Some(row) = rows.next()? {
-                found.push((id(row, 5)?, usage(row)?));
+                let thread = db::unless_unread("used", id(row, 5))?;
+                found.extend(thread.zip(Some(usage(row)?)));
             }
             Ok(found)
         })
@@ -237,7 +245,8 @@ impl Book {
             let mut rows = query.query([])?;
             let mut found = BTreeSet::new();
             while let Some(row) = rows.next()? {
-                found.insert(id(row, 0)?);
+                let device: Option<DeviceId> = db::unless_unread("used_from", id(row, 0))?;
+                found.extend(device);
             }
             Ok(found)
         })
@@ -263,15 +272,18 @@ impl Book {
                 if is_soon {
                     continue;
                 }
-                tx.prepare_cached("INSERT INTO readings VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?
-                    .execute(params![
-                        profile,
-                        reading.limit,
-                        reading.window,
-                        capped(reading.as_of_ms),
-                        reading.used_percent,
-                        reading.resets_at_ms.map(capped),
-                    ])?;
+                tx.prepare_cached(
+                    "INSERT INTO readings SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+                         SELECT 1 FROM gone WHERE kind = 'profile' AND id = ?1)",
+                )?
+                .execute(params![
+                    profile,
+                    reading.limit,
+                    reading.window,
+                    capped(reading.as_of_ms),
+                    reading.used_percent,
+                    reading.resets_at_ms.map(capped),
+                ])?;
                 tx.execute(
                     "DELETE FROM readings
                      WHERE profile = ?1 AND \"limit\" = ?2 AND \"window\" = ?3 AND as_of_ms < ?4",
@@ -297,7 +309,10 @@ impl Book {
             let mut rows = query.query([capped(since_ms)])?;
             let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
             while let Some(row) = rows.next()? {
-                found.entry(id(row, 0)?).or_default().push(Reading {
+                let Some(profile) = db::unless_unread("readings", id(row, 0))? else {
+                    continue;
+                };
+                found.entry(profile).or_default().push(Reading {
                     name: None,
                     limit: row.get(1)?,
                     window: row.get(2)?,
@@ -309,6 +324,15 @@ impl Book {
             Ok(found)
         })
     }
+}
+
+pub fn forget(step: &Step, profiles: &[ProfileId]) -> Result<()> {
+    for profile in profiles {
+        let forget = "DELETE FROM readings WHERE profile = ?1";
+        let done = step.tx().execute(forget, [profile.to_string()]);
+        done.map_err(StoreError::from)?;
+    }
+    Ok(())
 }
 
 fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()> {

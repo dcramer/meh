@@ -1,6 +1,6 @@
 use super::{
     StoreError,
-    db::{Stored, Tx},
+    db::{Stored, Tx, text},
 };
 use crate::secrets::{
     EXPORT_KEY, GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in,
@@ -137,8 +137,8 @@ fn ending(db: &Connection) -> Stored<BTreeMap<EndingId, Ending>> {
     let mut all = db.prepare("SELECT id, name, value, since_ms FROM ending")?;
     let rows = all.query_map([], |row| {
         let its = Ending {
-            name: row.get(1)?,
-            value: Secret(row.get(2)?),
+            name: text(row, 1)?,
+            value: Secret(text(row, 2)?),
             since_ms: row.get::<_, i64>(3)? as u64,
         };
         Ok((row.get::<_, i64>(0)? as u64, its))
@@ -150,13 +150,12 @@ impl Secrets {
     pub fn load(db: &Connection) -> Stored<Self> {
         let mut all = db.prepare("SELECT name, value, since_ms, given FROM secrets")?;
         let rows = all.query_map([], |row| {
-            let given: Option<String> = row.get(3)?;
             let kept = Kept {
-                value: Secret(row.get(1)?),
+                value: Secret(text(row, 1)?),
                 since_ms: row.get::<_, Option<i64>>(2)?.map(|at| at as u64),
-                given: given.and_then(|given| Given::read(&given)),
+                given: text(row, 3).ok().and_then(|given| Given::read(&given)),
             };
-            Ok((row.get(0)?, kept))
+            Ok((text(row, 0)?, kept))
         })?;
         Ok(Self {
             held: rows.collect::<rusqlite::Result<_>>()?,
@@ -331,8 +330,10 @@ impl<'a> StagedSecrets<'a> {
             match change {
                 now if now.as_ref() == before => continue,
                 Some(kept) => tx.execute(
-                    "INSERT OR REPLACE INTO secrets (name, value, since_ms, given)
-                     VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO secrets (name, value, since_ms, given)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (name) DO UPDATE SET value = excluded.value,
+                         since_ms = excluded.since_ms, given = excluded.given",
                     params![
                         name,
                         kept.value.0,

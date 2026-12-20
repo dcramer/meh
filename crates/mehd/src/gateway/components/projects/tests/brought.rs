@@ -169,6 +169,30 @@ fn a_project_brought_later_never_says_its_remote_not_even_after_a_restart() {
 }
 
 #[test]
+fn a_project_brought_later_never_says_its_remote_not_even_once_its_device_is_gone() {
+    let office = Office::new();
+    let id = ProjectId::made_at(2);
+    let worker = &office.worker;
+    worker.reports(office.gateway(), hello([]));
+    worker.reports(office.gateway(), hello([(id, repository("api", None))]));
+    let gone = |state: &mut Settings| state.remove_device(worker.id);
+    office.bench.edits(gone).unwrap();
+
+    let again = office.bench.opened_again();
+    for gateway in [office.gateway(), &again] {
+        let core = gateway.core();
+        assert_eq!(core.parts.projects.brought_by(), &[(id, None)].into());
+    }
+    let other = Worker::joins(&again, 3);
+    let mut says = hello([(id, repository("api", Some(API)))]);
+    if let Report::Hello { info, .. } = &mut says {
+        info.projects = there(&[(id, API)]);
+    }
+    other.reports(&again, says);
+    assert_eq!(again.index().state.projects[&id].remote, None);
+}
+
+#[test]
 fn the_gateways_own_device_can_bring_its_history_at_any_time() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
@@ -185,4 +209,47 @@ fn the_gateways_own_device_can_bring_its_history_at_any_time() {
     let projects = gateway.index().state.projects;
     assert_eq!(projects[&api].remote.as_deref(), Some(API));
     assert_eq!(projects[&chats].remote, None);
+}
+
+fn cant_be_read(office: &Office, change: &str) -> Gateway {
+    let database = rusqlite::Connection::open(office.bench.database()).unwrap();
+    assert_eq!(database.execute(change, []).unwrap(), 1);
+    office.bench.opened_again()
+}
+
+#[test]
+fn a_device_whose_row_cant_be_read_isnt_new() {
+    let office = Office::new();
+    office.worker.reports(office.gateway(), hello([]));
+    let its = office.worker.id;
+    let change = format!("UPDATE workers SET info = '{{' WHERE id = '{its}'");
+    let again = cant_be_read(&office, &change);
+    let (link, _orders) = again.link(its);
+    let id = ProjectId::made_at(2);
+    let mut brings = hello([(id, repository("api", Some(API)))]);
+    if let Report::Hello { info, .. } = &mut brings {
+        info.projects = there(&[(id, API)]);
+    }
+    again.report(its, link, vec![brings]).unwrap();
+    assert_eq!(again.index().state.projects[&id].remote, None);
+}
+
+#[test]
+fn nobody_says_the_repository_of_a_project_when_it_cant_be_read_where_it_was_made() {
+    let office = Office::new();
+    let id = ProjectId::made_at(1);
+    office.has(id, at(None, None));
+    let made = |step: &mut Step| store::was_made_on(step, id, office.worker.id);
+    let mut core = office.gateway().core();
+    core.save(While::ItMoves, Keep::Soon, made).unwrap();
+    drop(core);
+    let change = "UPDATE kept SET held = '{' WHERE kind = 'made_on'";
+    let again = cant_be_read(&office, change);
+    let other = Worker::joins(&again, 3);
+    let info = WorkerInfo {
+        projects: there(&[(id, API)]),
+        ..WorkerInfo::default()
+    };
+    other.reports(&again, Report::Info { info });
+    assert_eq!(again.index().state.projects[&id].remote, None);
 }
