@@ -30,12 +30,12 @@ use meh_proto::{extension::name_of, id::ThreadId};
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
 const ABOVE_PROJECT: Pixels = px(14.);
-const LINE: Pixels = px(28.);
-const ROW: Pixels = px(26.);
-const SUBTHREAD: Pixels = px(24.);
+const LINE: Pixels = px(30.);
+const ROW: Pixels = px(28.);
+const SUBTHREAD: Pixels = px(26.);
 const BRANCH: Pixels = px(14.);
 const INDENT: Pixels = px(20.);
-const TITLE: Pixels = px(18.);
+const TITLE: Pixels = px(20.);
 const PROJECT_BESIDE: Pixels = px(96.);
 const MORE: Pixels = px(22.);
 const PROJECT_BUTTONS: Pixels = px(54.);
@@ -56,7 +56,7 @@ impl Render for Dragged {
             .bg(look.raise_3)
             .text_color(look.text)
             .font_family(crate::look::SANS)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .child(self.title.clone())
     }
 }
@@ -113,7 +113,7 @@ impl Shell {
             .w(px(self.widths(window).sidebar()))
             .h_full()
             .bg(look.rail)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .child(self.render_sidebar_head(window, cx))
             .child(
                 div().px(px(8.)).pb(px(10.)).child(
@@ -199,7 +199,7 @@ impl Shell {
             .w(px(self.widths(window).sidebar()))
             .h_full()
             .bg(look.rail)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .child(self.render_sidebar_head(window, cx))
             .child(
                 div().px(px(8.)).child(

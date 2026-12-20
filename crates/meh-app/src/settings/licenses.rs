@@ -195,7 +195,7 @@ impl LicenseList {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(ui::CONTROL)
                             .text_color(look.quiet)
                             .child(package.license.as_str()),
                     ),

@@ -450,7 +450,7 @@ impl Shell {
             .action(more);
         let head = match about.is_empty() {
             true => head,
-            false => head.about(ui::quiet(about, cx).text_size(px(13.))),
+            false => head.about(ui::quiet(about, cx).text_size(ui::CONTROL)),
         };
         let mut content = vec![head.render()];
         content.extend(self.moves_the_gateway(id, cx));
@@ -539,7 +539,7 @@ impl Shell {
         let own = place::own_tags(&self.hub.read(cx).index, id);
         let tags = self.render_tags(id, &device.name, &own, &device.tags, cx);
         let name = div()
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .font_weight(FontWeight::MEDIUM)
             .child("Tags");
         let tags = panel(cx)

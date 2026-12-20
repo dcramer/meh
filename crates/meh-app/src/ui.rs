@@ -41,6 +41,7 @@ impl Holes {
 pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 
 pub const MENU: Pixels = px(236.);
+pub const CONTROL: Pixels = px(14.);
 
 impl Spots {
     pub fn record(&self, id: ElementId) -> impl IntoElement + use<> {
@@ -306,7 +307,7 @@ pub fn button_named(
         .gap(px(6.))
         .h(px(28.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
         .child(div().min_w_0().truncate().child(label));
@@ -357,7 +358,7 @@ pub fn select(
         .px(px(8.))
         .rounded(px(6.))
         .bg(look.raise_2)
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_3))
         .active(|style| style.opacity(PRESSED))
@@ -535,7 +536,7 @@ pub fn popup(cx: &App) -> Div {
         .border_color(look.line)
         .bg(look.pop)
         .text_color(look.text)
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .p(px(5.))
 }
 
@@ -564,7 +565,7 @@ pub fn mono(text: impl Into<SharedString>) -> Div {
 pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .child(text.into())
 }
 
@@ -590,7 +591,7 @@ pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
         .flex()
         .gap(px(8.))
         .items_start()
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .role(Role::Alert)
         .child(
             div()
@@ -609,7 +610,7 @@ pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
 pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .line_height(relative(1.5))
         .child(words.into())
 }
@@ -627,7 +628,7 @@ pub struct Field {
 }
 
 pub fn input(state: &Entity<InputState>) -> Field {
-    let input = Input::new(state).bordered(false).text_size(px(13.));
+    let input = Input::new(state).bordered(false).text_size(CONTROL);
     let state = state.clone();
     Field { state, input }
 }
@@ -727,7 +728,7 @@ pub fn busy(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     sign(ring, words)
 }
 
-pub fn width_of(words: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+pub fn width_of(words: &str, size: Pixels, weight: FontWeight, window: &Window) -> f32 {
     let run = TextRun {
         len: words.len(),
         font: Font {
@@ -741,16 +742,16 @@ pub fn width_of(words: &str, size: f32, weight: FontWeight, window: &Window) -> 
     };
     let words = SharedString::from(words.to_owned());
     let text = window.text_system();
-    let line = text.shape_line(words, px(size), &[run], None);
+    let line = text.shape_line(words, size, &[run], None);
     f32::from(line.width).ceil()
 }
 
 pub fn button_width(label: &str, window: &Window) -> f32 {
-    width_of(label, 13., FontWeight::NORMAL, window) + PLAIN_SIDES * 2.
+    width_of(label, CONTROL, FontWeight::NORMAL, window) + PLAIN_SIDES * 2.
 }
 
 pub fn tag_width(word: &str, window: &Window) -> f32 {
-    width_of(word, 12., FontWeight::NORMAL, window) + TAG_SIDES * 2.
+    width_of(word, px(12.), FontWeight::NORMAL, window) + TAG_SIDES * 2.
 }
 
 pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
@@ -823,7 +824,7 @@ pub fn choice(
         .flex()
         .items_center()
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .lit(on.then_some(look.raise_3), look.raise_2)

@@ -3,7 +3,7 @@ import SwiftUI
 enum Size {
     static let title: CGFloat = 22
     static let body: CGFloat = 15
-    static let control: CGFloat = 13
+    static let control: CGFloat = 14
     static let note: CGFloat = 12
     static let name: CGFloat = 18
     static let greeting: CGFloat = 32

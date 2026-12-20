@@ -190,7 +190,7 @@ impl Shell {
         let rows: Vec<_> = rows.collect();
         let places = self.render_places(cx);
         let facts = div()
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .line_height(px(20.))
             .child(ui::label("This thread", cx).pb(px(2.)))
             .children(rows)
@@ -293,7 +293,7 @@ fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement
         .px(px(7.))
         .rounded(px(6.))
         .ring(look.focus)
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .child(div().flex_1().min_w_0().truncate().child(it.title.clone()))
         .child(note(words::tokens(it.tokens), &look));
     let Some(thread) = it.thread else {

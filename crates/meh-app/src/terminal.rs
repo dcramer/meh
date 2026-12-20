@@ -1,4 +1,7 @@
-use crate::look::{Look, MONO, look};
+use crate::{
+    look::{Look, MONO, look},
+    ui,
+};
 use alacritty_terminal::{
     event::{Event as TermEvent, EventListener},
     grid::{Dimensions, Scroll},
@@ -16,8 +19,7 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::{cell::RefCell, rc::Rc};
 
-const TEXT: Pixels = px(13.);
-const LINE: Pixels = px(18.);
+const LINE: Pixels = px(19.);
 const PAD: Pixels = px(12.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -554,12 +556,12 @@ impl Render for Terminal {
             let text = window.text_system().clone();
             let id = text.resolve_font(&font(MONO));
             let cell = text
-                .advance(id, TEXT, 'm')
+                .advance(id, ui::CONTROL, 'm')
                 .map_or(px(7.8), |size| size.width);
             terminal.update(cx, |terminal, _| terminal.fit(bounds, cell));
             let lines: Vec<_> = rows
                 .into_iter()
-                .map(|(line, runs)| text.shape_line(line, TEXT, &runs, Some(cell)))
+                .map(|(line, runs)| text.shape_line(line, ui::CONTROL, &runs, Some(cell)))
                 .collect();
             (lines, cell)
         };

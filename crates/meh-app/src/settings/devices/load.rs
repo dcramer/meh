@@ -109,7 +109,7 @@ fn meters(load: &Load, info: &WorkerInfo, cx: &App) -> Stateful<Div> {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .child(
                 div()
                     .flex()

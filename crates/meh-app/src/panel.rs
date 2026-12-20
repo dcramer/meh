@@ -1365,7 +1365,7 @@ impl Shell {
             }
             View::Heading { text } => ui::label(text.clone(), cx).pt(px(6.)).into_any_element(),
             View::Text { text } => div()
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .line_height(relative(1.5))
                 .child(text.clone())
                 .into_any_element(),
@@ -1377,7 +1377,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .children(rows.iter().map(|(name, value)| {
                     let value = if code.contains(name) {
                         mono(value.clone())
@@ -1620,7 +1620,7 @@ impl Shell {
         let title = if row.mono {
             mono(row.title.clone())
         } else {
-            div().text_size(px(13.)).child(row.title.clone())
+            div().text_size(ui::CONTROL).child(row.title.clone())
         };
         let head = div()
             .flex()
@@ -1665,7 +1665,7 @@ impl Shell {
             div()
                 .pb(px(6.))
                 .pl(px(22.))
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .text_color(look.quiet)
                 .line_height(relative(1.5))
                 .child(body)
@@ -1707,7 +1707,7 @@ fn has_words(row: &Row, words: &str) -> bool {
 fn render_markdown(text: &str, key: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
     let shell = cx.weak_entity();
     let style = TextViewStyle::default()
-        .heading_font_size(|_, _| px(13.))
+        .heading_font_size(|_, _| ui::CONTROL)
         .table_head(StyleRefinement::default().text_color(look.quiet));
     TextView::markdown(SharedString::from(format!("text-{key}")), text.to_owned())
         .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
@@ -1716,7 +1716,7 @@ fn render_markdown(text: &str, key: &str, look: &Look, cx: &mut Context<Shell>) 
             let _ = shell.update(cx, |shell, cx| shell.open_link(url, window, cx));
         })
         .selectable(true)
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .line_height(relative(1.5))
         .text_color(look.text)
         .into_any_element()
@@ -1902,7 +1902,7 @@ pub fn render_meter(
         .gap(px(6.))
         .role(Role::Meter)
         .aria_label(label.to_owned())
-        .child(div().text_size(px(13.)).child(label.to_owned()))
+        .child(div().text_size(ui::CONTROL).child(label.to_owned()))
         .child(
             div()
                 .h(px(6.))

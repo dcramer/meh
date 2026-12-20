@@ -58,7 +58,7 @@ impl Shell {
             .pl(px(16. - RING))
             .pr(px(16. - RING))
             .rounded(CORNER)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .cursor_pointer()
             .hover(|style| style.bg(look.raise))
             .ring(look.focus)

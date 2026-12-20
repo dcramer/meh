@@ -363,7 +363,12 @@ impl Render for Gallery {
                 .child(
                     div()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                        .child(div().text_color(look.quiet).text_size(px(13.)).child(about)),
+                        .child(
+                            div()
+                                .text_color(look.quiet)
+                                .text_size(ui::CONTROL)
+                                .child(about),
+                        ),
                 )
                 .child(what)
         };
@@ -405,7 +410,7 @@ impl Render for Gallery {
             .bg(look.ink)
             .text_color(look.text)
             .font_family(look::SANS)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .flex()
             .flex_col()
             .child(self.controls(cx).p(px(24.)).pb(px(14.)))

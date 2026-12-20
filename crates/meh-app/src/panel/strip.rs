@@ -186,7 +186,7 @@ impl Shell {
             .w(px(width))
             .px(px(9.))
             .rounded(px(6.))
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .text_color(ink)
             .cursor_pointer()
             .lit(on.then_some(look.raise_3), look.raise_2)

@@ -136,7 +136,7 @@ pub fn card(look: &Look) -> Div {
         .rounded(px(10.))
         .bg(look.text)
         .text_color(look.ink)
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .line_height(px(20.))
 }
 

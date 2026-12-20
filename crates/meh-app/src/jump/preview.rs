@@ -162,7 +162,7 @@ fn render_said(said: &Quoted, look: &Look) -> Div {
     let size = if said.icon.is_some() {
         px(12.)
     } else {
-        px(13.)
+        ui::CONTROL
     };
     let line = render_line(said, "", look)
         .text_color(look.quiet)

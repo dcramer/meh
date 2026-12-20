@@ -265,7 +265,7 @@ test("a message from a thread that's barely too long isn't cut", async () => {
 test("a subthread's task is as large as what you read, and says who gave it", async () => {
   const { tab } = await host.open("task");
   const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className, entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
-  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent aside", "", "15px"], ["entry theirs", "From Release 2.5", "13px"]]);
+  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent aside", "", "15px"], ["entry theirs", "From Release 2.5", "14px"]]);
 });
 
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {

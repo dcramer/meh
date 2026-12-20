@@ -176,7 +176,7 @@ impl Shell {
         let mut head = Head::new("Connectors").action(add);
         if has_none {
             let words = "Give your agents more tools. Add a connector once, and they have it on every device.";
-            head = head.about(ui::quiet(words, cx).text_size(px(13.)));
+            head = head.about(ui::quiet(words, cx).text_size(ui::CONTROL));
         }
         let is_empty = rows.is_empty() && shown.offers.is_empty() && shown.found.is_empty();
         let mut content = vec![head.render()];

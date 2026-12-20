@@ -334,7 +334,7 @@ impl Shell {
     fn line(&self, line: Line, columns: Columns, cx: &App) -> Stateful<Div> {
         let look = look(cx);
         let name = div()
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .font_weight(match line.is_nested {
                 true => FontWeight::MEDIUM,
                 false => FontWeight::SEMIBOLD,

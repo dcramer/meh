@@ -49,8 +49,11 @@ impl Shell {
             .map(|offer| self.render_offered_extension(offer, cx))
             .collect();
         let more = (!more.is_empty()).then(|| section("More from meh", more));
-        let quiet =
-            |words: String, cx: &App| ui::quiet(words, cx).text_size(px(13.)).into_any_element();
+        let quiet = |words: String, cx: &App| {
+            ui::quiet(words, cx)
+                .text_size(ui::CONTROL)
+                .into_any_element()
+        };
         let trouble = self.fields.extensions.trouble.clone();
         let trouble = trouble.map(|why| quiet(format!("{why}."), cx));
         let how = "Ask an agent for a panel, and keep it if you like it.".to_owned();

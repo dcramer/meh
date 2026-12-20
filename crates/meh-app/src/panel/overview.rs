@@ -223,7 +223,7 @@ fn render_button(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
         .px(px(9.))
         .rounded(px(6.))
         .bg(look.raise)
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
@@ -321,7 +321,7 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap(px(12.))
         .px(px(7.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .line_height(px(20.))
 }
 

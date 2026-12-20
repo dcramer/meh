@@ -247,7 +247,7 @@ impl Shell {
 fn render_details(its: &Details, server: &str, cx: &App) -> Div {
     let look = look(cx);
     let about = (!its.about.is_empty()).then(|| {
-        let about = div().text_size(px(13.)).child(its.about.clone());
+        let about = div().text_size(ui::CONTROL).child(its.about.clone());
         about.line_height(relative(LINE))
     });
     let takes = (!its.takes.is_empty()).then(|| {

@@ -46,7 +46,9 @@ impl Shell {
             true if is_empty => {
                 let words = "Give every agent the same skills, on all your devices. Add a \
                              repository, then pick the ones you want.";
-                ui::quiet(words, cx).text_size(px(13.)).into_any_element()
+                ui::quiet(words, cx)
+                    .text_size(ui::CONTROL)
+                    .into_any_element()
             }
             true => Search::nothing(cx),
         });
@@ -210,7 +212,7 @@ impl Shell {
             true => vec![Row::new("No skill is called that").render(cx)],
             false => rows,
         };
-        let count = ui::quiet(it.how_many(), cx).text_size(px(13.));
+        let count = ui::quiet(it.how_many(), cx).text_size(ui::CONTROL);
         let field = search.field.map(|field| div().w(px(220.)).child(field));
         let beside = div()
             .flex()

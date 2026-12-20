@@ -1299,7 +1299,7 @@ impl Shell {
             .h(px(38.))
             .px(px(16.))
             .bg(look.pick)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .text_color(look.quiet)
             .child(div().min_w_0().truncate().child(note.text().to_owned()));
         for (at, (label, commands)) in note.choices().into_iter().enumerate() {
@@ -1386,7 +1386,12 @@ impl Shell {
                     .flex_col()
                     .items_start()
                     .gap(px(12.))
-                    .child(div().text_color(look.quiet).text_size(px(13.)).child(words))
+                    .child(
+                        div()
+                            .text_color(look.quiet)
+                            .text_size(ui::CONTROL)
+                            .child(words),
+                    )
                     .children(way_back),
             )
             .into_any_element()
@@ -1739,7 +1744,7 @@ impl Render for Shell {
             .bg(look.rail)
             .text_color(look.text)
             .font_family(crate::look::SANS)
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter

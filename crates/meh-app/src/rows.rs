@@ -173,7 +173,7 @@ impl Row {
             .gap(px(1.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(ui::CONTROL)
                     .font_weight(weight)
                     .child(self.name.clone()),
             )
@@ -496,7 +496,7 @@ pub fn segment(
         .h(px(26.))
         .px(px(11.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(ui::CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .when(on, |it| it.bg(chosen))
@@ -564,7 +564,7 @@ impl Shell {
                 }
             });
         let field = names::field(name, input).w(FIELD).max_w_full();
-        row.show_some(note.map(|note| div().flex_none().text_size(px(13.)).child(note)))
+        row.show_some(note.map(|note| div().flex_none().text_size(ui::CONTROL).child(note)))
             .control(field)
     }
 }

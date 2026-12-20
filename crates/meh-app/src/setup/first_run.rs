@@ -84,7 +84,7 @@ fn plain_row(
                 .child(
                     div()
                         .text_color(look.quiet)
-                        .text_size(px(13.))
+                        .text_size(ui::CONTROL)
                         .line_height(relative(1.45))
                         .child(detail.into()),
                 ),
@@ -361,7 +361,7 @@ impl Shell {
                                     "Crashes, errors, what you open and how long it takes. Never your messages, code or commands.",
                                     cx,
                                 )
-                                .text_size(px(13.)),
+                                .text_size(ui::CONTROL),
                             ),
                     )
                     .child(switch)

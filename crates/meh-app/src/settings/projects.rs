@@ -57,7 +57,7 @@ impl Shell {
             Search::nothing(cx)
         } else if rows.is_empty() {
             ui::quiet("A project is a git repository that agents work on.", cx)
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .into_any_element()
         } else {
             group(rows)
@@ -97,7 +97,9 @@ impl Shell {
         let from = if project.remote.is_some() {
             mono(from).text_color(look(cx).quiet).into_any_element()
         } else {
-            ui::quiet(from, cx).text_size(px(13.)).into_any_element()
+            ui::quiet(from, cx)
+                .text_size(ui::CONTROL)
+                .into_any_element()
         };
         let more = ui::more("project", &self.spots, &self.holes, cx)
             .bg(look(cx).raise_2)

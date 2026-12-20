@@ -65,7 +65,7 @@ impl Shell {
         } else if cards.is_empty() {
             let words = "A profile is an agent and the account it uses, such as Claude with your work account.";
             ui::quiet(words, cx)
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .line_height(relative(1.5))
                 .into_any_element()
         } else {
@@ -187,7 +187,7 @@ impl Shell {
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
-            .about(ui::quiet(who, cx).text_size(px(13.)));
+            .about(ui::quiet(who, cx).text_size(ui::CONTROL));
         let mut content = vec![head.action(more).render()];
         content.extend(sign_in);
         content.extend(self.render_limits_of(id, &profile, cx));

@@ -101,7 +101,7 @@ fn credit_row(it: &Credit, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex_none()
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .text_color(look.quiet)
                 .child(it.license),
         )

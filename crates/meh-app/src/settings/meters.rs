@@ -37,7 +37,7 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .text_size(px(13.))
+            .text_size(ui::CONTROL)
             .child(words)
             .children(bar)
             .when(!limit.resets.is_empty(), |meter| {

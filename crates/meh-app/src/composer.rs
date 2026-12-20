@@ -798,7 +798,7 @@ impl Shell {
                 button
                     .w_auto()
                     .px(px(10.))
-                    .text_size(px(13.))
+                    .text_size(ui::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if looks_off { look.faint } else { look.ink })
                     .child(format!("Send at {}", words::when(until, now)))
@@ -915,7 +915,7 @@ impl Shell {
                 .px(px(12.))
                 .py(px(6.))
                 .bg(look.ink)
-                .text_size(px(13.))
+                .text_size(ui::CONTROL)
                 .text_color(look.quiet)
                 .child(div().min_w_0().child(words))
                 .when(offers, |line| {

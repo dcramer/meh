@@ -30,7 +30,9 @@ impl Search {
 
     pub fn nothing(cx: &App) -> AnyElement {
         let words = say(Moment::NothingFound, meh_client::now_ms());
-        ui::quiet(words, cx).text_size(px(13.)).into_any_element()
+        ui::quiet(words, cx)
+            .text_size(ui::CONTROL)
+            .into_any_element()
     }
 }
 
