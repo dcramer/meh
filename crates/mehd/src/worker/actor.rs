@@ -927,7 +927,10 @@ impl Actor {
                     }
                     DurableOutput::Heard { handover, is_saved } => self.heard(handover, is_saved),
                     DurableOutput::Dropped(handover) => self.dropped(handover),
-                    DurableOutput::Ended { error } => self.agent_died(error),
+                    DurableOutput::Ended { error } => {
+                        self.process.has_ended();
+                        self.agent_died(error);
+                    }
                     DurableOutput::SendFailed {
                         handover,
                         is_steer,

@@ -10,7 +10,7 @@ use crate::{
 use meh_link::release::Version;
 use meh_proto::{id::ThreadId, profile::Harness, tally::Tally};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{mpsc::UnboundedReceiver, watch};
 use tracing::Instrument;
 
 pub(in crate::worker) const STARTS_WITHIN: Duration = Duration::from_secs(15 * 60);
@@ -39,6 +39,7 @@ enum PreparedStart {
 pub(super) struct Process {
     state: State,
     has_new_tools: bool,
+    leaving: Option<watch::Receiver<()>>,
 }
 
 #[derive(Default)]
@@ -62,6 +63,16 @@ struct Runs {
     outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
     counted: Option<Tally>,
+    has_ended: bool,
+}
+
+impl Runs {
+    async fn end(self, interrupt_if_read: bool, has_unread: bool, all: bool) {
+        let ending = self
+            .session
+            .end(interrupt_if_read, has_unread, all, self.program_match);
+        let _ = ending.await;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +161,7 @@ impl Process {
             outputs: attached.outputs,
             fresh: None,
             counted: Some(counted),
+            has_ended: false,
         }));
     }
 
@@ -210,7 +222,9 @@ impl Process {
     ) {
         let thread = first.thread;
         let stop_runtime = runtime.clone();
+        let is_left = self.is_left();
         let launching = async move {
+            is_left.await;
             let has_session = first.resume.is_some();
             let mut started = start_one(&*catalog, &*runtime, first).await;
             let starts_over = has_session && matches!(started, Err(NotStarted::SessionGone));
@@ -268,6 +282,7 @@ impl Process {
             outputs,
             fresh: Some(Fresh { starts_over }),
             counted: None,
+            has_ended: false,
         }));
     }
 
@@ -314,8 +329,34 @@ impl Process {
 
     pub(super) fn leave(&mut self) -> Option<Tally> {
         match std::mem::take(&mut self.state) {
-            State::Runs(runs) => runs.counted,
+            State::Runs(runs) => {
+                let counted = runs.counted.clone();
+                if !runs.has_ended {
+                    let (is_left, leaving) = watch::channel(());
+                    self.leaving = Some(leaving);
+                    tokio::spawn(async move {
+                        runs.end(false, false, false).await;
+                        drop(is_left);
+                    });
+                }
+                counted
+            }
             State::Gone | State::Starting(_) => None,
+        }
+    }
+
+    pub(super) fn has_ended(&mut self) {
+        if let Some(runs) = self.runs_mut() {
+            runs.has_ended = true;
+        }
+    }
+
+    pub(super) fn is_left(&self) -> impl Future<Output = ()> + Send + use<> {
+        let leaving = self.leaving.clone();
+        async move {
+            if let Some(mut leaving) = leaving {
+                while leaving.changed().await.is_ok() {}
+            }
         }
     }
 
@@ -354,12 +395,9 @@ impl Process {
     ) {
         let interrupt_if_read = interrupt_if_read && self.is_in_use();
         if let State::Runs(runs) = std::mem::take(&mut self.state) {
-            let _ = runs
-                .session
-                .end(interrupt_if_read, has_unread, all, runs.program_match)
-                .await;
-            return;
+            return runs.end(interrupt_if_read, has_unread, all).await;
         }
+        self.is_left().await;
         if all {
             let _ = runtime.stop_processes(&[thread], None).await;
         }

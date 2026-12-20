@@ -142,11 +142,12 @@ async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_ques
     attached.sessions.insert(
         thread,
         AttachedSession {
-            run_id,
+            run_id: run_id.clone(),
             runner_id: "runner-1".into(),
             thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
+                run_id,
                 fake: bench.fake.clone(),
                 session: session_id.clone(),
             }),
@@ -217,6 +218,7 @@ async fn one_that_was_told_and_hasnt_begun_keeps_its_place_across_a_restart() {
             thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
+                run_id: script.run_id.clone(),
                 fake: bench.fake.clone(),
                 session: script.session.clone(),
             }),
@@ -308,11 +310,12 @@ async fn attach_delivers_native_answer_that_was_saved_before_restart() {
     attached.sessions.insert(
         thread,
         AttachedSession {
-            run_id,
+            run_id: run_id.clone(),
             runner_id: "runner-1".into(),
             thread,
             harness: Harness::ClaudeCode,
             session: Box::new(FakeSession {
+                run_id,
                 fake: bench.fake.clone(),
                 session: session_id.clone(),
             }),

@@ -180,10 +180,7 @@ async fn what_you_write_after_stopping_a_start_begins_another_with_all_of_it() {
 async fn an_agent_with_nothing_left_to_hear_stops_starting_and_gives_its_place_back() {
     for script in [None, Some("true".to_owned())] {
         let mut bench = Bench::new();
-        let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-        let fake = Arc::new(bench.fake.clone());
-        bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
-        bench.updates = bench.worker.updates();
+        bench.restart_with(one_turn());
         bench.setup.script = script;
         let thread = bench.thread_that_starts().await;
         let log = bench.worker.after(thread, 0, 100).unwrap();
@@ -357,4 +354,25 @@ async fn deleting_a_thread_whose_agent_starts_ends_it() {
         .await
         .unwrap();
     assert_eq!(bench.agents_left(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_that_refused_its_first_message_has_ended_before_the_next_starts() {
+    let mut bench = Bench::new();
+    let ends = Arc::new(Notify::new());
+    bench.fake.0.lock().unwrap().ends_after = Some(ends.clone());
+    bench.wont_listen(Some(refused()));
+    let thread = bench.thread("one").await;
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+    bench.wont_listen(None);
+    bench.say_as_a_person(thread, "two").await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(bench.launches().len(), 1);
+    ends.notify_one();
+    bench.started().await;
+    assert_eq!(bench.launches().len(), 2);
 }

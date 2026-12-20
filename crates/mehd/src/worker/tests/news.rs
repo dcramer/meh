@@ -133,8 +133,7 @@ async fn news_owed_when_mehd_starts_on_a_full_disk_is_told_once_theres_room() {
     drop(db);
     let store = Store::open(&path).unwrap();
     store.fill();
-    let fake = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
+    bench.restart_on(store);
     bench.worker.settled().await;
     assert_eq!(bench.times(parent, is_news), 1, "there's no room");
     let store = &bench.worker.shared.store;
@@ -209,6 +208,7 @@ async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     });
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
+    bench.fake.0.lock().unwrap().has_no_agent_left();
     bench.worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
     bench.updates = bench.worker.updates();
     bench.worker.put_news(far_news(thread), None).unwrap();
@@ -424,9 +424,7 @@ async fn what_an_agent_heard_while_the_database_was_locked_is_noted_later() {
     let path = bench.dir.join("threads.db");
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
-    let fake = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
-    bench.updates = bench.worker.updates();
+    bench.restart_on(store);
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
     bench.fake.0.lock().unwrap().is_slow = true;
@@ -519,9 +517,7 @@ async fn news_an_agent_refused_isnt_heard_because_more_happened_while_it_couldnt
     let path = bench.dir.join("threads.db");
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
-    let fake = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
-    bench.updates = bench.worker.updates();
+    bench.restart_on(store);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     bench.worker.put_news(far_news(thread), None).unwrap();

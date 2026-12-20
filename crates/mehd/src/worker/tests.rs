@@ -83,6 +83,9 @@ struct Script {
     starts_after: Option<Arc<tokio::sync::Notify>>,
     starting: usize,
     dies_at_once: bool,
+    ended: Vec<String>,
+    ends_after: Option<Arc<tokio::sync::Notify>>,
+    had_two_agents: bool,
     is_slow: bool,
     has_no_plans: Vec<bool>,
     longest: Option<usize>,
@@ -142,8 +145,20 @@ struct Read {
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<Script>>);
 
+impl Script {
+    fn has_an_agent_for(&self, thread: ThreadId) -> bool {
+        let is_its_own = self.thread == Some(thread);
+        is_its_own && self.say.is_some() && !self.ended.contains(&self.run_id)
+    }
+
+    fn has_no_agent_left(&mut self) {
+        self.ended.push(self.run_id.clone());
+    }
+}
+
 struct FakeSession {
     fake: Fake,
+    run_id: String,
     session: String,
 }
 
@@ -424,6 +439,7 @@ impl RunnerSession for FakeSession {
             if let Some(closes_after) = closes_after {
                 closes_after.notified().await;
             }
+            self.0.lock().unwrap().ended.push(self.run_id.clone());
             Ok(CloseOutcome::Closed)
         })
     }
@@ -442,6 +458,11 @@ impl RunnerSession for FakeSession {
             if stop_all && let Some(thread) = thread {
                 scripts::stop_processes(&[thread], None).await;
             }
+            let ends_after = self.0.lock().unwrap().ends_after.clone();
+            if let Some(ends_after) = ends_after {
+                ends_after.notified().await;
+            }
+            self.0.lock().unwrap().ended.push(self.run_id.clone());
             Ok(())
         })
     }
@@ -561,6 +582,7 @@ impl Catalog for Fake {
 impl Runtime for Fake {
     fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         let mut script = self.0.lock().unwrap();
+        script.had_two_agents |= script.has_an_agent_for(spec.thread);
         script.launches.push(spec.resume.clone());
         script.is_outdated = false;
         script.titles.push(spec.title);
@@ -610,10 +632,11 @@ impl Runtime for Fake {
             };
             let fake = self.clone();
             Ok(StartResult::Started(StartedSession {
-                run_id,
+                run_id: run_id.clone(),
                 runner_id: "runner-1".into(),
                 session: Box::new(FakeSession {
                     fake,
+                    run_id,
                     session: session.clone(),
                 }),
                 id: session,
@@ -644,6 +667,10 @@ impl Runtime for Fake {
         Box::pin(async move {
             if program_match.is_none() {
                 scripts::stop_processes(threads, None).await;
+                let mut script = self.0.lock().unwrap();
+                if script.thread.is_some_and(|its| threads.contains(&its)) {
+                    script.has_no_agent_left();
+                }
             }
             Ok(())
         })
@@ -704,6 +731,19 @@ struct Bench {
     profile: ProfileId,
 }
 
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let script = self.fake.0.lock();
+        let had_two_agents = script
+            .unwrap_or_else(PoisonError::into_inner)
+            .had_two_agents;
+        assert!(
+            std::thread::panicking() || !had_two_agents,
+            "an agent started before the one it replaces had ended"
+        );
+    }
+}
+
 impl Bench {
     fn waiting(&self, thread: ThreadId) -> usize {
         let store = &self.worker.shared.store;
@@ -729,10 +769,26 @@ impl Bench {
         }
     }
 
+    fn store(&self) -> Store {
+        Store::open(&self.dir.join("threads.db")).unwrap()
+    }
+
     fn restart(&mut self) {
-        let store = Store::open(&self.dir.join("threads.db")).unwrap();
-        let both = Arc::new(self.fake.clone());
-        self.worker = Worker::start(store, both.clone(), both).unwrap();
+        self.restart_on(self.store());
+    }
+
+    fn restart_on(&mut self, store: Store) {
+        self.goes_on_with(|both| Worker::start(store, both.clone(), both));
+    }
+
+    fn restart_with(&mut self, limits: Limits) {
+        let store = self.store();
+        self.goes_on_with(|both| Worker::start_with(store, both.clone(), both, limits));
+    }
+
+    fn goes_on_with(&mut self, start: impl FnOnce(Arc<Fake>) -> Result<Worker>) {
+        self.fake.0.lock().unwrap().has_no_agent_left();
+        self.worker = start(Arc::new(self.fake.clone())).unwrap();
         self.updates = self.worker.updates();
     }
 
@@ -1298,10 +1354,7 @@ async fn a_slow_database_holds_up_nothing_else() {
 #[tokio::test]
 async fn a_busy_computer_runs_threads_in_turn() {
     let mut bench = Bench::new();
-    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    let both = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
-    bench.updates = bench.worker.updates();
+    bench.restart_with(one_turn());
     bench.thread("one").await;
     bench.started().await;
     let mut waiting = vec![];
@@ -3845,11 +3898,9 @@ async fn mehd_starts_with_a_full_disk() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let store = bench.store();
     store.fill();
-    let both = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start(store, both.clone(), both).unwrap();
-    bench.updates = bench.worker.updates();
+    bench.restart_on(store);
     make_room(&bench).await;
     let heard = bench.fake.heard();
     assert_eq!(heard.len(), 2, "{heard:?}");

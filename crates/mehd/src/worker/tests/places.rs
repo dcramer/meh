@@ -4,14 +4,11 @@ use meh_link::api::Finished;
 impl Bench {
     async fn with_room_for(turns: u32) -> Self {
         let mut bench = Self::new();
-        let store = Store::open(&bench.dir.join("threads.db")).unwrap();
         let limits = Limits {
             turns,
             ..Limits::default()
         };
-        let fake = Arc::new(bench.fake.clone());
-        bench.worker = Worker::start_with(store, fake.clone(), fake, limits).unwrap();
-        bench.updates = bench.worker.updates();
+        bench.restart_with(limits);
         bench
     }
 

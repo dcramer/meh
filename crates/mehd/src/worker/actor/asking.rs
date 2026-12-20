@@ -107,7 +107,11 @@ impl Actor {
             handovers: asked,
             last_known: last_known.unwrap_or_default(),
         };
-        let answer = Box::pin(async move { catalog.ask(&asks).await });
+        let is_left = self.process.is_left();
+        let answer = Box::pin(async move {
+            is_left.await;
+            catalog.ask(&asks).await
+        });
         self.asking = Some(Asking { handovers, answer });
     }
 

@@ -65,6 +65,7 @@ impl Actor {
             self.report(&error);
         }
         self.catch_up().await;
+        self.process.is_left().await;
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
         }
