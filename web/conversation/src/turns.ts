@@ -10,6 +10,7 @@ export interface Queued {
   sender?: Sender;
   content: Block[];
   seq: number;
+  held?: boolean;
   unsent?: Unsent;
   answers?: Pick<Answers, "question" | "device">;
 }
@@ -162,6 +163,12 @@ export class Turns {
       case "message_removed":
         this.#unqueue(event.id);
         break;
+      case "message_held": {
+        const queued = this.queue.find((message) => message.id === event.id);
+        if (queued) queued.held = event.held;
+        this.asideRev++;
+        break;
+      }
       case "message_moved":
         this.queue.splice(0, this.queue.length, ...moved(this.queue, { message: event.id, before: event.before ?? null }));
         this.asideRev++;

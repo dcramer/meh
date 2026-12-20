@@ -495,6 +495,10 @@ pub enum EventKind {
     MessageRemoved {
         id: MessageId,
     },
+    MessageHeld {
+        id: MessageId,
+        held: bool,
+    },
     MessageMoved {
         id: MessageId,
         #[serde(default, skip_serializing_if = "Option::is_none")]

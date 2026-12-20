@@ -6,7 +6,7 @@ import { calls, hostForTests } from "./host.ts";
 const host = hostForTests();
 
 const DEVICE = "01JDEVICE00000000000000002";
-const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, content: [{ type: "text", text }], ...more });
+const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, content: [{ type: "text", text }], ...more });
 const send = (tab: Tab, ...sent: object[]) => tab.run(`meh.hear({ tell: "sending", messages: ${JSON.stringify(sent)} }); await new Promise(requestAnimationFrame)`);
 const said = (seq: number, id: string, text: string, more: object = {}) => ({ seq, at_ms: Date.now(), kind: "user_message", id, device: DEVICE, content: [{ type: "text", text }], ...more });
 const last = async (tab: Tab) => (await calls(tab)).filter(({ call }) => !["closable", "queues"].includes(call)).at(-1) as { call: string; message?: string; text?: string };
@@ -80,6 +80,8 @@ test("a message that waits says for whom, and can be changed or removed", async 
   assert.match(await seen(tab, ".tray"), /^Now teh tests\s+Waiting for atlas$/);
   assert.equal(await tab.run("return [...document.querySelectorAll('.tray button')].filter((b) => !b.hidden && b.className !== 'grip').map((b) => b.title).join()"), "Edit,Remove");
   await press(tab, "Edit");
+  assert.deepEqual((await last(tab)).call, "holdMessage");
+  await send(tab, { ...waiting, held: true });
   await tab.run("const field = document.querySelector('.tray textarea'); field.value = 'Now the tests'; field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))");
   const { call, message: id, text } = await last(tab);
   assert.deepEqual([call, id, text], ["editMessage", "a", "Now the tests"]);

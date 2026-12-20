@@ -534,7 +534,7 @@ impl Store {
         let mut query = self.db.prepare_cached(
             "SELECT event FROM inbox AS its
              WHERE thread = ?1 AND event IS NOT NULL AND (
-                 state IN ('waiting', 'handed', 'refused') OR state = 'withdrawn' AND EXISTS (
+                 state IN ('waiting', 'held', 'handed', 'refused') OR state = 'withdrawn' AND EXISTS (
                      SELECT 1 FROM inbox AS wait, json_each(
                          iif(json_valid(wait.body), wait.body, '{}'), '$.covers'
                      ) AS seen
@@ -549,6 +549,16 @@ impl Store {
 
     pub fn message(&self, thread: ThreadId, id: MessageId) -> Result<Known> {
         queue::known(&self.db, thread, id)
+    }
+
+    pub fn holds(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        queue::is_held(&self.db, thread, id)
+    }
+
+    pub fn holds_any(&self, thread: ThreadId) -> Result<bool> {
+        let held = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND state = 'held')";
+        let its = [thread.to_string()];
+        Ok(self.db.query_row(held, its, |row| row.get(0))?)
     }
 
     pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {

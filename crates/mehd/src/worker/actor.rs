@@ -504,6 +504,7 @@ impl Actor {
             }
             Command::Edit { message, content } => self.reword(message, content)?,
             Command::Remove(id) => self.take_back(id)?,
+            Command::Hold { message, held } => self.hold_message(message, held)?,
             Command::Move { message, before } if before != Some(message) => {
                 let id = message;
                 self.log(EventKind::MessageMoved { id, before })?;
@@ -671,10 +672,51 @@ impl Actor {
             return Err(WorkerError::NoMessage);
         }
         let store = &self.shared.store;
-        if store.with(|store| store.says(self.thread, id, &content))? {
+        let is_held = store.with(|store| store.holds(self.thread, id))?;
+        let says_it = store.with(|store| store.says(self.thread, id, &content))?;
+        let edited = (!says_it).then_some(EventKind::MessageEdited { id, content });
+        if is_held {
+            return self.send_again(id, edited);
+        }
+        edited.map_or(Ok(()), |edited| self.log(edited))
+    }
+
+    fn send_again(&mut self, id: MessageId, edited: Option<EventKind>) -> Result<()> {
+        let mut local = self.next_local();
+        let resumes = self.hears_a_person(&mut local);
+        let restored = self.summary.archived.map(|_| EventKind::Restored);
+        let resumed = resumes.then_some(EventKind::Resumed);
+        let sent = EventKind::MessageHeld { id, held: false };
+        let tries_again = resumes && self.summary.sign_in.is_some();
+        self.commit(Change {
+            events: [restored, resumed, edited, Some(sent)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            local: Some(local),
+            ..Change::default()
+        })?;
+        self.tries_again |= tries_again;
+        Ok(())
+    }
+
+    fn hold_message(&mut self, id: MessageId, held: bool) -> Result<()> {
+        if !self.knows(Some(id))? {
+            return Err(WorkerError::NoMessage);
+        }
+        let store = &self.shared.store;
+        let is_held = store.with(|store| store.holds(self.thread, id))?;
+        let would_only_lie_there = !held && self.local.hold.why().is_some();
+        if held == is_held || would_only_lie_there {
             return Ok(());
         }
-        self.log(EventKind::MessageEdited { id, content })
+        self.log(EventKind::MessageHeld { id, held })
+    }
+
+    fn hears_a_person(&self, local: &mut Local) -> bool {
+        (local.wakes, local.new_task_is_settled) = (0, false);
+        local.hold.hears(true);
+        self.summary.sign_in.is_some() || self.summary.goes_on_when_told()
     }
 
     fn take_back(&mut self, id: MessageId) -> Result<()> {
@@ -699,13 +741,11 @@ impl Actor {
     ) -> Result<()> {
         let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();
-        let resumes = from_a_person && (needs_sign_in || self.summary.goes_on_when_told());
         let mut local = self.next_local();
-        if from_a_person {
-            local.wakes = 0;
-            local.new_task_is_settled = false;
+        let resumes = from_a_person && self.hears_a_person(&mut local);
+        if !from_a_person {
+            local.hold.hears(false);
         }
-        local.hold.hears(from_a_person);
         let said = EventKind::UserMessage {
             id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content,

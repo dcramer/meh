@@ -109,6 +109,7 @@ GET    /v2/threads/{thread}/log         read     ListEvents
 POST   /v2/threads/{thread}/messages    operate  SendMessage
 DELETE /v2/threads/{thread}/messages/{message} operate  RemoveMessage
 PATCH  /v2/threads/{thread}/messages/{message} operate  EditMessage
+PUT    /v2/threads/{thread}/messages/{message}/held operate  HoldMessage
 POST   /v2/threads/{thread}/messages/{message}/move operate  MoveMessage
 PUT    /v2/threads/{thread}/model       operate  ChooseModel
 PUT    /v2/threads/{thread}/notes/{by}  admin    KeepNote

@@ -73,7 +73,7 @@ export class Tray {
         this.#rows.set(id, row);
       }
       row.show(message);
-      if (!message.unsent) row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
+      if (!message.unsent && !message.held) row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
     }
     this.#arrange();
     this.#isRunning = running;
@@ -84,6 +84,7 @@ export class Tray {
 
   clear() {
     this.#drag.cancel();
+    for (const row of this.#rows.values()) row.leave();
     this.#rows.clear();
     this.#queue = this.#moves = [];
     this.#list.replaceChildren();
@@ -108,7 +109,7 @@ export class Tray {
   }
 
   #offerToSend() {
-    const taken = this.#queue.filter(({ unsent }) => !unsent);
+    const taken = this.#queue.filter(({ unsent, held }) => !unsent && !held);
     const label = taken.length > 1 ? "Stop and send all" : "Stop and send";
     for (const row of this.#rows.values()) row.offerToSend(this.#isRunning && label, !this.#isStopping);
   }
@@ -172,6 +173,7 @@ class TrayRow {
   #changed: () => void;
   #said = el("p", { class: "tray-said" });
   #note = el("p", { class: "tray-note" });
+  #paused = el("p", { class: "tray-note tray-paused", hidden: true }, "Paused");
   #actions: HTMLElement;
   #mark: HTMLElement;
   #buttons: HTMLButtonElement[];
@@ -181,6 +183,10 @@ class TrayRow {
   #unsent: Unsent | undefined;
   #text = "";
   #shown = "";
+  #isHeld = false;
+  #heldToEdit = false;
+  #asksToHold: ReturnType<typeof setTimeout> | undefined;
+  #onceHeld: (() => void) | null = null;
   #now: HTMLButtonElement;
   #again: HTMLButtonElement;
   #edit: HTMLButtonElement;
@@ -201,7 +207,10 @@ class TrayRow {
       this.#waitForLog();
     });
     this.#edit = iconButton("edit", "Edit", () => {
-      if (!this.#unsent?.goes_back || this.#unsent.not_sent === null) return this.#change();
+      if (!this.#unsent?.goes_back || this.#unsent.not_sent === null) {
+        this.#hold();
+        return this.#change();
+      }
       send({ call: "takeBack", message: this.id });
       this.#waitForLog();
     });
@@ -212,7 +221,7 @@ class TrayRow {
     const { answers } = message;
     this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#remove];
     if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
-    const words = el("div", { class: "tray-words" }, this.#said, this.#note);
+    const words = el("div", { class: "tray-words" }, this.#said, this.#note, this.#paused);
     this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
     this.#isAnswer = answers !== undefined;
     const grip = el("button", { class: "grip", title: "Drag to move. Or press ↑ or ↓", label: "Move" }, icon("grip"));
@@ -235,31 +244,36 @@ class TrayRow {
   }
 
   offerToSend(label: string | false, isReady: boolean) {
-    this.#now.hidden = !label || this.#unsent !== undefined;
+    this.#now.hidden = !label || this.#unsent !== undefined || this.#isHeld;
     this.#now.disabled = !isReady;
     if (label) name(this.#now, label);
   }
 
-  show({ content, seq, unsent }: Queued) {
+  show({ content, seq, unsent, held = false }: Queued) {
     const text = textOf(content);
-    const now = JSON.stringify([seq, text, unsent]);
+    const now = JSON.stringify([seq, text, unsent, held]);
     if (now === this.#shown) return;
     this.#shown = now;
     this.#text = text;
     this.#unsent = unsent;
+    this.#isHeld = held;
     const others = content.filter((block) => block.type !== "text");
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
     this.#say(this.#text);
-    const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : unsent?.waits;
+    const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : held ? null : unsent?.waits;
     const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     const from = this.#plain ? [] : drawSender(this.#sender, this.#send);
     if (!this.#isAnswer) this.#note.replaceChildren(...from, from.length && more ? " · " : "", more);
     this.#waitForLog(false);
-    this.#again.hidden = unsent?.not_sent == null;
+    this.#again.hidden = unsent?.not_sent == null && !held;
+    this.#paused.hidden = !held;
+    this.el.classList.toggle("held", held);
     this.el.classList.toggle("unsent", unsent?.not_sent != null);
-    setIcon(this.#mark, unsent?.not_sent != null ? "failed" : "wait");
-    if (state) this.when(state);
+    setIcon(this.#mark, unsent?.not_sent != null ? "failed" : held ? "paused" : "wait");
+    if (state || held) this.when(state || "Paused");
+    if (held) this.#isNowHeld();
+    else if (this.isEditing) this.#hold();
     if (!unsent?.busy) return;
     this.#holdOn();
     this.el.classList.toggle("sending", !unsent.waits);
@@ -290,6 +304,33 @@ class TrayRow {
     field.before(el("p", { class: "tray-note" }, "Too late, the agent already took this one."));
     this.#actions.replaceChildren(copy, iconButton("remove", "Close", this.#gone));
     return true;
+  }
+
+  leave() {
+    clearTimeout(this.#asksToHold);
+    clearTimeout(this.#waiting);
+  }
+
+  #hold() {
+    this.#onceHeld = null;
+    if (this.#isHeld) return;
+    this.#heldToEdit = true;
+    if (this.#asksToHold !== undefined) return;
+    this.#send({ call: "holdMessage", message: this.id, held: true });
+    this.#asksToHold = setTimeout(() => this.#isNowHeld(), TRY_AGAIN_MS);
+  }
+
+  #isNowHeld() {
+    clearTimeout(this.#asksToHold);
+    this.#asksToHold = undefined;
+    const next = this.#onceHeld;
+    this.#onceHeld = null;
+    next?.();
+  }
+
+  #afterHolding(next: () => void) {
+    if (this.#asksToHold === undefined) next();
+    else this.#onceHeld = next;
   }
 
   #waitForLog(on = true) {
@@ -324,7 +365,7 @@ class TrayRow {
       event.preventDefault();
       event.stopPropagation();
     });
-    const save = iconButton("done", "Save", () => this.#done(field.value));
+    const save = iconButton("send", "Send", () => this.#done(field.value));
     const cancel = iconButton("remove", "Cancel", () => this.cancel());
     this.#said.replaceWith(field);
     this.el.classList.add("open");
@@ -343,8 +384,21 @@ class TrayRow {
     this.#actions.replaceChildren(...this.#buttons);
     this.#edit.focus();
     this.#changed();
-    if (text === null || text === this.#text) return;
-    this.#send({ call: "editMessage", message: this.id, text: text.trim() && (this.#sender ? introduction(this.#sender) : "") + text });
+    const wasHeldToEdit = this.#heldToEdit;
+    this.#heldToEdit = false;
+    if (text === null) {
+      if (wasHeldToEdit) this.#afterHolding(() => this.#send({ call: "holdMessage", message: this.id, held: false }));
+      return;
+    }
+    this.#sending(text);
+    this.#afterHolding(() => {
+      if (text === this.#text && !this.#isHeld) return this.#waitForLog(false);
+      this.#send({ call: "editMessage", message: this.id, text: text.trim() && (this.#sender ? introduction(this.#sender) : "") + text });
+      this.#sending(text);
+    });
+  }
+
+  #sending(text: string) {
     this.#say(text);
     this.#waitForLog();
   }

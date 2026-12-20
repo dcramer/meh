@@ -20,7 +20,8 @@ use meh_link::{
         Index, PutAway, ThreadCommand, What, for_thread, order,
         parcels::Parcel,
         threads::{
-            AsksAThread as _, EditMessage, ListEvents, RemoveMessage, SendMessage, UsePanel,
+            AsksAThread as _, EditMessage, HoldMessage, ListEvents, RemoveMessage, SendMessage,
+            UsePanel,
         },
     },
     size::MB,
@@ -278,6 +279,22 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
 
 pub async fn remove_message(gateway: Gateway, caller: Caller, asked: RemoveMessage) -> Result<()> {
     let (thread, message) = (asked.thread, asked.message);
+    follows_it(gateway, caller, thread, message, asked.command()).await
+}
+
+pub async fn hold_message(gateway: Gateway, caller: Caller, asked: HoldMessage) -> Result<()> {
+    let (thread, message) = (asked.thread, asked.message);
+    gateway.with(|core| {
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        let info = view.index().workers.get(&device);
+        if info.is_some_and(|info| info.threads.holds_messages) {
+            return Ok(());
+        }
+        let name = view.index().state.device_name(device);
+        let why = format!("{name} needs an update before it can pause a message");
+        Err(GatewayError::from(Failure::new(FailureKind::TooOld, why)))
+    })?;
     follows_it(gateway, caller, thread, message, asked.command()).await
 }
 

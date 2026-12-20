@@ -96,10 +96,17 @@ function received(message: Posted) {
       const before = scene.events.findLast((event) => (event.kind === "user_message" || event.kind === "message_edited") && event.id === message.message) as { content: Block[] };
       const others = before.content.filter((block) => block.type !== "text");
       push({ kind: "message_edited", id: message.message, content: [...others, { type: "text", text: message.text }] });
+      push({ kind: "message_held", id: message.message, held: false });
       break;
     }
     case "removeMessage":
       push({ kind: "message_removed", id: message.message });
+      break;
+    case "holdMessage":
+      push({ kind: "message_held", id: message.message, held: message.held });
+      break;
+    case "sendNow":
+      push({ kind: "message_held", id: message.message, held: false });
       break;
     case "moveMessage":
       push({ kind: "message_moved", id: message.message, before: message.before });
@@ -118,13 +125,15 @@ function received(message: Posted) {
 }
 
 function waiting(): string[] {
-  const ids = new Set<string>();
+  const [ids, held] = [new Set<string>(), new Set<string>()];
   for (const event of scene.events) {
     if (event.kind === "user_message" && event.queued) ids.add(event.id);
+    if (event.kind === "message_held" && event.held) held.add(event.id);
+    if (event.kind === "message_held" && !event.held) held.delete(event.id);
     if (event.kind === "delivered") event.messages.forEach((id) => ids.delete(id));
     if (event.kind === "message_removed") ids.delete(event.id);
   }
-  return [...ids];
+  return [...ids].filter((id) => !held.has(id));
 }
 
 function begin() {

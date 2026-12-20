@@ -258,6 +258,7 @@ impl Desk {
             threads: ThreadsThere {
                 hears_once: true,
                 takes_files: true,
+                holds_messages: true,
                 ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
@@ -1058,6 +1059,9 @@ impl Desk {
             }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,
+            ThreadCommand::Hold { message, held } => {
+                worker.hold_message(thread, message, held).await
+            }
             ThreadCommand::Move { message, before } => {
                 worker.move_before(thread, message, before).await
             }

@@ -72,6 +72,7 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "send", "content": []}),
         json!({"do": "edit", "message": T, "content": []}),
         json!({"do": "remove", "message": T}),
+        json!({"do": "hold", "message": T, "held": true}),
         json!({"do": "move", "message": T, "before": OTHER}),
         json!({"do": "cancel_wait", "wait": T}),
         json!({"do": "stop_task", "task": "t"}),

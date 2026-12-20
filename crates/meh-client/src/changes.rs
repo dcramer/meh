@@ -408,6 +408,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::DeleteThread(_)
         | ToThread::EditMessage(_)
         | ToThread::RemoveMessage(_)
+        | ToThread::HoldMessage(_)
         | ToThread::MoveMessage(_)
         | ToThread::CancelWait(_)
         | ToThread::StopTask(_)
@@ -453,6 +454,8 @@ impl Change {
             ToThread::StopThread(_) => format!("stop {it}"),
             ToThread::EditMessage(_) => "change that message".into(),
             ToThread::RemoveMessage(_) => "remove that message".into(),
+            ToThread::HoldMessage(asked) if asked.held => "pause that message".into(),
+            ToThread::HoldMessage(_) => "put that message back".into(),
             ToThread::MoveMessage(_) => "move that message".into(),
             ToThread::CancelWait(_) => "stop that wait".into(),
             ToThread::StopTask(_) => "stop that".into(),

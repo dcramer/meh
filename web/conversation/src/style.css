@@ -509,6 +509,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 
 .tray .open { --under: var(--ink); }
 .open > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }
+.open .tray-paused { display: none; }
 .late > .mark { visibility: hidden; }
 .open .tray-note { max-width: none; white-space: normal; }
 .tray textarea { display: block; width: 100%; max-height: 30vh; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: inherit; resize: none; }
@@ -522,7 +523,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 @media (hover: hover) {
   .movable > .grip { position: absolute; opacity: 0; }
   .tray li:not(.open) > .tray-actions { position: absolute; top: 0; right: 0; padding-left: 24px; background: linear-gradient(to right, transparent, var(--under) 20px); opacity: 0; }
-  .tray li.unsent:not(.open) > .tray-actions { position: static; padding-left: 0; background: none; opacity: 1; }
+  .tray li:is(.unsent, .held):not(.open) > .tray-actions { position: static; padding-left: 0; background: none; opacity: 1; }
   .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)) { --under: var(--raise-2); }
   .tray ul:not(.sorting) > li:not(.open):is(:hover, :has(:focus-visible)) > .tray-actions { opacity: 1; }
   .movable:not(.open):is(.lifted, ul:not(.sorting) > :hover, ul:not(.sorting) > :has(:focus-visible)) > .mark { opacity: 0; }

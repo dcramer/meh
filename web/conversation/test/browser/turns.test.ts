@@ -294,7 +294,7 @@ test("the subthread that needs you is first and says what it asks, until it's an
 });
 
 test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
-  const { tab } = await host.open("messages");
+  const { tab, scene } = await host.open("messages");
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
   assert.deepEqual(await words(".theirs .from > span, .theirs .words"), ["", "From Install on macOS", "The build isn't notarized. Is that expected?"]);
   await tab.run(`${unfold} ${frame}`);
@@ -306,7 +306,8 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   await tab.run("document.querySelector('.theirs .file').click()");
   const last = (await calls(tab)).findLast((call) => call.call === "openPanel");
   assert.deepEqual([last?.name, last?.detail], ["file", "/home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/install.log"]);
-  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
+  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Send")}.click()`);
+  await teller(tab, scene)({ kind: "message_held", id: "t2", held: true });
   assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
 });
 
@@ -404,9 +405,11 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", windowsVirtualKeyCode: 27 });
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
+  await tell({ kind: "message_held", id: "q1", held: true });
   await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Remove")[1].click(); ${button("Stop and send all")}.click()`);
   const made = (await calls(tab)).filter((call) => call.call !== "closable" && call.call !== "queues").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
+    { call: "holdMessage", message: "q1", held: true },
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
     { call: "removeMessage", message: "q2" },
     { call: "stopAndSend" },
@@ -547,6 +550,38 @@ test("editing a message moves nothing, and a double click only counts once", asy
   await twice("Cancel");
   assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
   assert.ok(!(await calls(tab)).some((call) => call.call === "removeMessage"));
+});
+
+test("a message you edit is paused, and only sending it or leaving it as it was ends that", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  const made = async () => (await calls(tab)).flatMap((call) => (["holdMessage", "editMessage", "sendNow"].includes(call.call) ? [[call.call, "held" in call ? call.held : null]] : []));
+  const row = () => tab.run<string>("const row = document.querySelector('.tray li'); return [...row.querySelectorAll('.tray-actions button')].filter((b) => !b.hidden).map((b) => b.title).join() + (row.innerText.includes('Paused') ? ' Paused' : '')");
+  const edit = () => tab.run(`${button("Edit")}.click()`);
+
+  await edit();
+  await tell({ kind: "message_held", id: "q1", held: true });
+  assert.equal(await row(), "Send,Cancel");
+  await tab.key("Escape");
+  assert.deepEqual(await made(), [["holdMessage", true], ["holdMessage", false]]);
+  await tell({ kind: "message_held", id: "q1", held: false });
+  assert.equal(await row(), "Stop and send all,Edit,Remove");
+
+  await tell({ kind: "message_held", id: "q1", held: true });
+  assert.equal(await row(), "Send,Edit,Remove Paused");
+  await edit();
+  await tab.key("Escape");
+  assert.equal((await made()).length, 2, "it was paused before");
+  await edit();
+  await tell({ kind: "message_held", id: "q1", held: false });
+  assert.deepEqual((await made()).at(-1), ["holdMessage", true], "sent from elsewhere while it's being edited");
+  await tell({ kind: "message_held", id: "q1", held: true });
+  await tab.key("Enter");
+  assert.deepEqual((await made()).at(-1), ["editMessage", null], "also with the same words");
+  await tell({ kind: "message_held", id: "q1", held: false });
+  await tell({ kind: "message_held", id: "q1", held: true });
+  await tab.run(`${button("Send")}.click()`);
+  assert.deepEqual((await made()).at(-1), ["sendNow", null]);
 });
 
 test("what you were writing isn't lost when the agent takes the message first", async () => {

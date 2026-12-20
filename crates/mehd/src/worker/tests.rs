@@ -42,6 +42,7 @@ use std::{
 
 mod attaching;
 mod cleaning;
+mod editing;
 mod histories;
 mod holds;
 mod news;

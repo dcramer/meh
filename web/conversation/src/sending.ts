@@ -67,6 +67,6 @@ const itemOf = ({ id, at_ms, content }: Sending): ItemOf<"message"> => ({
   content: content.map((block, index) => ({ block, ref: { seq: 0, index } })),
 });
 
-export const goesInTray = ({ queued, waits, not_sent }: Sending) => queued || waits !== null || not_sent !== null;
+export const goesInTray = ({ queued, waits, not_sent, held }: Sending) => queued || waits !== null || not_sent !== null || held;
 
-export const inTray = ({ id, content, ...unsent }: Sending): Queued => ({ id, from: "you", content, seq: 0, unsent });
+export const inTray = ({ id, content, held, ...unsent }: Sending): Queued => ({ id, from: "you", content, seq: 0, held, unsent });

@@ -1,9 +1,9 @@
 use crate::link::{Asked, Link};
 use meh_link::api::threads::{
     ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, CancelWait, ChooseModel,
-    DeleteThread, DontResume, DropFolder, EditMessage, KeepNote, KeepThread, LetTrialRun,
-    MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread, RestoreThread,
-    StopTask, StopThread, StopTrial,
+    DeleteThread, DontResume, DropFolder, EditMessage, HoldMessage, KeepNote, KeepThread,
+    LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread,
+    RestoreThread, StopTask, StopThread, StopTrial,
 };
 use meh_proto::id::ThreadId;
 
@@ -40,6 +40,7 @@ macro_rules! to_thread {
 to_thread!(
     EditMessage,
     RemoveMessage,
+    HoldMessage,
     MoveMessage,
     StopThread,
     StopTask,

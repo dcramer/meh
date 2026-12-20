@@ -1119,6 +1119,11 @@ impl<V: View> Conversation<V> {
     }
 
     fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
+        if let Said::HoldMessage { message, .. } = &said
+            && said::has(self.lock().events(), *message)
+        {
+            board.has_arrived(*message);
+        }
         if let Some(changed) = board.change_unsent(&said) {
             self.shows(board);
             return (changed != Changed::Stays).then_some(Wants::Unsent(changed));
@@ -1148,6 +1153,8 @@ impl<V: View> Conversation<V> {
             | Said::StopAndSend
             | Said::EditMessage { .. }
             | Said::RemoveMessage { .. }
+            | Said::HoldMessage { .. }
+            | Said::SendNow { .. }
             | Said::MoveMessage { .. }
             | Said::CancelWait { .. }
             | Said::Suggestion { .. }
@@ -1213,7 +1220,7 @@ impl<V: View> Conversation<V> {
                 said::broke(&kind, &error, &stack);
                 return None;
             }
-            Said::SendNow { .. } | Said::TakeBack { .. } => return None,
+            Said::TakeBack { .. } => return None,
             Said::Place { place } => {
                 self.place.clone_from(&place);
                 Wants::Place(place)

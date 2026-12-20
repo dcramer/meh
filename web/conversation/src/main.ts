@@ -246,7 +246,7 @@ function drawAside() {
   const agent = agentName(names, summary!.profile);
   const running = last?.state === "running";
   const late = sending.filter(goesInTray).map(inTray);
-  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, content }) => JSON.stringify([id, unsent, content]))}`;
+  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, held, content }) => JSON.stringify([id, unsent, held, content]))}`;
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late], agent, running, last?.state === "paused");

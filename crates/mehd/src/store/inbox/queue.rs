@@ -37,6 +37,13 @@ pub fn follow(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
                 [thread.to_string(), message(*id)],
             )?;
         }
+        EventKind::MessageHeld { id, held } => {
+            place_of(db, thread, *id)?;
+            db.execute(
+                "UPDATE inbox SET state = iif(?3, 'held', 'waiting') WHERE thread = ?1 AND id = ?2",
+                params![thread.to_string(), message(*id), held],
+            )?;
+        }
         EventKind::MessageMoved { id, before } if *before != Some(*id) => {
             move_before(db, thread, *id, *before)?;
         }
@@ -63,6 +70,14 @@ pub fn known(db: &Connection, thread: ThreadId, id: MessageId) -> Result<Known> 
     })
 }
 
+pub fn is_held(db: &Connection, thread: ThreadId, id: MessageId) -> Result<bool> {
+    let held = "SELECT EXISTS (
+         SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2 AND state = 'held'
+     )";
+    let its = [thread.to_string(), message(id)];
+    Ok(db.query_row(held, its, |row| row.get(0))?)
+}
+
 pub fn take_back(db: &Connection, thread: ThreadId, id: MessageId) -> Result<()> {
     db.execute(
         "INSERT INTO inbox (thread, id, place, body, state, starts, doubtful)
@@ -87,7 +102,7 @@ fn place_of(db: &Connection, thread: ThreadId, id: MessageId) -> Result<i64> {
     let place = db
         .query_row(
             "SELECT place FROM inbox
-             WHERE thread = ?1 AND id = ?2 AND state = 'waiting' AND NOT doubtful",
+             WHERE thread = ?1 AND id = ?2 AND state IN ('waiting', 'held') AND NOT doubtful",
             [thread.to_string(), message(id)],
             |row| row.get(0),
         )

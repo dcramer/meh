@@ -31,6 +31,10 @@ pub enum ThreadCommand {
     Remove {
         message: MessageId,
     },
+    Hold {
+        message: MessageId,
+        held: bool,
+    },
     Move {
         message: MessageId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,8 @@ impl ThreadCommand {
             Self::Send { .. } => "sent a message to",
             Self::Edit { .. } => "changed a queued message in",
             Self::Remove { .. } => "removed a queued message from",
+            Self::Hold { held: true, .. } => "paused a queued message in",
+            Self::Hold { held: false, .. } => "put a message back in the queue of",
             Self::Move { .. } => "moved a queued message in",
             Self::CancelWait { .. } => "cancelled a wait in",
             Self::StopTask { .. } => "stopped something in the background of",

@@ -1,4 +1,4 @@
-use super::{delete_thread, mark_unread, read_thread, remove_message, sends, starts};
+use super::{delete_thread, hold_message, mark_unread, read_thread, remove_message, sends, starts};
 use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{Bench, Laptop, Worker, allow_writes, at_once, summary},
@@ -13,7 +13,8 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            DeleteThread, FollowThread, Held, Line, MarkUnread, ReadThread, RemoveMessage, There,
+            DeleteThread, FollowThread, Held, HoldMessage, Line, MarkUnread, ReadThread,
+            RemoveMessage, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -117,6 +118,7 @@ impl Home {
         };
         info.threads.hears_once = !self.is_older;
         info.threads.takes_files = !self.is_older;
+        info.threads.holds_messages = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -299,6 +301,34 @@ async fn files_only_go_to_a_device_that_takes_them() {
         home.near
             .wasnt_asked(|what| matches!(what, What::Thread(_)))
     );
+}
+
+#[tokio::test]
+async fn a_message_is_only_paused_on_a_device_that_can() {
+    let mut home = Home::new();
+    home.lists();
+    let (thread, message) = (home.start.id, MessageId::made_at(1));
+    let hold = |home: &Home| {
+        let held = true;
+        let asked = HoldMessage {
+            thread,
+            message,
+            held,
+        };
+        tokio::spawn(hold_message(home.gateway.clone(), home.someone(), asked))
+    };
+    let holding = hold(&home);
+    let told = is_told(ThreadCommand::Hold {
+        message,
+        held: true,
+    });
+    let order = home.near.is_asked(told).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    soon(holding).await.unwrap().unwrap();
+
+    home.is_not_updated();
+    let refused = soon(hold(&home)).await.unwrap();
+    assert_eq!(kind(refused), FailureKind::TooOld);
 }
 
 #[tokio::test]

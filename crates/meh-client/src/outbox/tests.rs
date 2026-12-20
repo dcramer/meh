@@ -1356,3 +1356,54 @@ fn what_an_older_app_left_as_yours_to_send_stays_yours() {
     trial.reopen();
     assert_eq!(trial.only(WRITTEN).id, id);
 }
+
+#[test]
+fn what_you_edit_stays_until_you_send_it_and_others_go_past_it() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say(thread, "First");
+    let second = trial.say(thread, "Second");
+    trial.outbox.hold(first, true);
+    trial.reopen();
+    assert!(trial.outbox.is_held(first) && !trial.outbox.is_held(second));
+    assert_eq!(trial.only(WRITTEN).id, second);
+    trial.outbox.went(second, arrived(), WRITTEN);
+    assert!(trial.next(WRITTEN + MINUTE).is_empty());
+
+    trial.outbox.hold(first, false);
+    assert_eq!(trial.only(WRITTEN + MINUTE).id, first);
+    trial.outbox.went(first, Outcome::Unsure, WRITTEN);
+    trial.outbox.hold(first, true);
+    assert!(trial.next(WRITTEN + 2 * MINUTE).is_empty());
+    let index = &trial.bench.index;
+    trial.outbox.send_now(first, index, WRITTEN + 2 * MINUTE);
+    assert_eq!(trial.only(WRITTEN + 2 * MINUTE).id, first);
+}
+
+#[test]
+fn what_follows_a_new_thread_waits_while_you_edit_how_it_starts() {
+    let mut trial = Trial::new();
+    let (thread, start) = trial.start("Fix the race");
+    trial.outbox.show(&mut trial.bench.index);
+    trial.outbox.hold(start, true);
+    let second = trial.say(thread, "And the tests");
+    assert!(trial.next(WRITTEN).is_empty());
+    trial.outbox.hold(start, false);
+    let went: Vec<_> = trial.next(WRITTEN).iter().map(|it| it.id).collect();
+    assert_eq!(went, [start]);
+    assert!(trial.outbox.holds(second));
+}
+
+#[test]
+fn a_message_you_edit_that_did_arrive_is_its_threads_to_hold() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "Go on");
+    trial.only(WRITTEN);
+    trial.outbox.went(id, Outcome::Unsure, WRITTEN);
+    trial.outbox.hold(id, true);
+    trial.outbox.has_arrived(id, WRITTEN);
+    assert!(!trial.outbox.holds(id));
+    assert!(trial.next(WRITTEN + MINUTE).is_empty());
+    assert_eq!(trial.files(), [""; 0]);
+}

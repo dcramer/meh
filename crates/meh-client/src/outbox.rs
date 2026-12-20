@@ -120,6 +120,8 @@ pub struct Unsent {
     #[serde(default)]
     not_sent: Option<NotSent>,
     #[serde(default)]
+    is_held: bool,
+    #[serde(default)]
     owed: Option<Owed>,
     #[serde(skip)]
     now: Now,
@@ -234,6 +236,7 @@ pub struct Row {
     pub busy: bool,
     pub waits: Option<String>,
     pub not_sent: Option<String>,
+    pub held: bool,
     #[serde(skip)]
     pub version: u32,
 }
@@ -357,6 +360,7 @@ impl Outbox {
             is_reworded: false,
             was_left_over: false,
             not_sent: before.is_yours_to_send.then_some(NotSent::LeftOver),
+            is_held: false,
             owed: None,
             now: Now::default(),
         };
@@ -396,6 +400,7 @@ impl Outbox {
             is_reworded: false,
             was_left_over: false,
             not_sent: None,
+            is_held: false,
             owed: None,
             now: Now {
                 is_new: true,
@@ -457,6 +462,31 @@ impl Outbox {
         keep(&shelf, unsent);
     }
 
+    pub fn hold(&mut self, id: MessageId, held: bool) {
+        let shelf = self.shelf.clone();
+        let Some(unsent) = self.find(id) else { return };
+        unsent.is_held = held;
+        unsent.goes_at_once();
+        keep(&shelf, unsent);
+    }
+
+    pub fn is_held(&self, id: MessageId) -> bool {
+        self.get(id).is_some_and(|unsent| unsent.is_held)
+    }
+
+    pub fn has_arrived(&mut self, id: MessageId, now_ms: u64) {
+        let shelf = self.shelf.clone();
+        let its = self.find(id);
+        let is_all = |unsent: &&mut Unsent| !unsent.is_reworded && !unsent.is_taken_away();
+        let Some(unsent) = its.filter(is_all) else {
+            return;
+        };
+        unsent.now.arrived_ms = Some(now_ms);
+        let thread = unsent.thread();
+        shelf.forget(id);
+        self.let_go_what_was_held(id, thread);
+    }
+
     pub fn remove(&mut self, id: MessageId, now_ms: u64) {
         let Some(unsent) = self.find(id) else { return };
         let owed = match unsent.to {
@@ -503,7 +533,7 @@ impl Outbox {
         }
         let Some(unsent) = self.find(id) else { return };
         if unsent.may_be_there {
-            (unsent.owed, unsent.not_sent) = (Some(owed), None);
+            (unsent.owed, unsent.not_sent, unsent.is_held) = (Some(owed), None, false);
             (unsent.content, unsent.is_reworded) = (vec![], false);
             unsent.at_ms = now_ms;
             unsent.goes_at_once();
@@ -521,7 +551,7 @@ impl Outbox {
     pub fn send_now(&mut self, id: MessageId, index: &Index, now_ms: u64) {
         let shelf = self.shelf.clone();
         let Some(unsent) = self.find(id) else { return };
-        (unsent.at_ms, unsent.not_sent) = (now_ms, None);
+        (unsent.at_ms, unsent.not_sent, unsent.is_held) = (now_ms, None, false);
         unsent.goes_at_once();
         if let To::Thread { thread, seen, .. } = &mut unsent.to
             && let Some(listed) = index.threads.get(thread)
@@ -577,6 +607,12 @@ impl Outbox {
         let mut before = BTreeSet::new();
         let mut errands = vec![];
         for unsent in self.all.iter_mut().filter(|unsent| unsent.is_waiting()) {
+            if unsent.is_held {
+                if unsent.starts().is_some() {
+                    before.insert(unsent.thread());
+                }
+                continue;
+            }
             let is_its_turn = unsent.owed.is_some() || before.insert(unsent.thread());
             let age = now_ms.saturating_sub(unsent.at_ms);
             let can_go = if unsent.owed.is_some() {
@@ -791,6 +827,7 @@ impl Outbox {
                     .filter(|_| unsent.not_sent.is_none())
                     .map(|who| format!("Waiting for {who}")),
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
+                held: unsent.is_held,
                 version: unsent.now.version,
             }
         })

@@ -179,6 +179,10 @@ pub fn every_kind() -> Vec<EventKind> {
             content: content(),
         },
         EventKind::MessageRemoved { id: message },
+        EventKind::MessageHeld {
+            id: message,
+            held: true,
+        },
         EventKind::MessageMoved {
             id: message,
             before: Some(id::<MessageId>(2)),
@@ -406,8 +410,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::Noted { .. } => 41,
             EventKind::WakeUps { .. } => 42,
             EventKind::ScreenUsed { .. } => 43,
+            EventKind::MessageHeld { .. } => 44,
         });
     }
-    assert_eq!(seen.len(), 44, "a kind is missing from the list");
+    assert_eq!(seen.len(), 45, "a kind is missing from the list");
     kinds
 }

@@ -63,6 +63,8 @@ pub struct ThreadsThere {
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub takes_files: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holds_messages: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +274,18 @@ pub struct RemoveMessage {
 asks_a_thread!(
     RemoveMessage: DELETE "/v2/threads/{thread}/messages/{message}" (thread, message), Operate => (),
     ThreadCommand: |it| ThreadCommand::Remove { message: it.message }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldMessage {
+    pub thread: ThreadId,
+    pub message: MessageId,
+    pub held: bool,
+}
+
+asks_a_thread!(
+    HoldMessage: PUT "/v2/threads/{thread}/messages/{message}/held" (thread, message), Operate => (),
+    ThreadCommand: |it| ThreadCommand::Hold { message: it.message, held: it.held }
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

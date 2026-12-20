@@ -494,6 +494,7 @@ fn tells() -> String {
         busy: false,
         waits: None,
         not_sent: Some("text".into()),
+        held: true,
         version: 1,
     };
     let (row, content) = (&row, &content[..]);

@@ -80,7 +80,9 @@ impl Desk {
                 };
                 let busy = |id: ThreadId| {
                     let summary = self.worker().summary(id);
-                    self.is_open(id) || summary.is_ok_and(|it| keeps_its_family(&it))
+                    self.is_open(id)
+                        || summary.is_ok_and(|it| keeps_its_family(&it))
+                        || self.worker().holds_a_message(id).unwrap_or(true)
                 };
                 let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
                 if !quiet {

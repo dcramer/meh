@@ -36,6 +36,7 @@ export type Call =
   | { "call": "signIn" }
   | { "call": "editMessage", message: Id, text: string }
   | { "call": "removeMessage", message: Id }
+  | { "call": "holdMessage", message: Id, held: boolean }
   | { "call": "sendNow", message: Id }
   | { "call": "takeBack", message: Id }
   | { "call": "moveMessage", message: Id, before: Id | null }
@@ -78,6 +79,7 @@ export type EventKind =
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }
   | { "kind": "message_edited", id: Id, content: Array<Block> }
   | { "kind": "message_removed", id: Id }
+  | { "kind": "message_held", id: Id, held: boolean }
   | { "kind": "message_moved", id: Id, before?: Id }
   | { "kind": "turn_started" }
   | { "kind": "agent_message", id: Id, content: Array<Block> }
@@ -210,6 +212,7 @@ export type Sending = {
   busy: boolean;
   waits: string | null;
   not_sent: string | null;
+  held: boolean;
 };
 
 export type Size = { width: number, height: number };

@@ -452,6 +452,7 @@ impl Board {
         let id = match said {
             Said::EditMessage { message, .. }
             | Said::RemoveMessage { message }
+            | Said::HoldMessage { message, .. }
             | Said::SendNow { message }
             | Said::TakeBack { message } => *message,
             _ => return None,
@@ -474,7 +475,13 @@ impl Board {
                     None => Changed::Stays,
                 });
             }
-            Said::EditMessage { text, .. } => outbox.reword(id, text, now),
+            Said::EditMessage { text, .. } => {
+                outbox.reword(id, text, now);
+                if outbox.is_held(id) {
+                    outbox.send_now(id, &self.index, now);
+                }
+            }
+            Said::HoldMessage { held, .. } => outbox.hold(id, *held),
             Said::SendNow { .. } => outbox.send_now(id, &self.index, now),
             _ => outbox.remove(id, now),
         }
@@ -482,6 +489,10 @@ impl Board {
         let is_gone = !self.outbox.holds(id);
         let never_started = starts_in.filter(|_| is_gone);
         Some(never_started.map_or(Changed::Stays, Changed::NeverStarted))
+    }
+
+    pub fn has_arrived(&mut self, message: MessageId) {
+        self.outbox.has_arrived(message, now_ms());
     }
 
     pub fn went_back(&mut self, message: MessageId) {

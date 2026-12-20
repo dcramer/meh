@@ -2,8 +2,8 @@ use crate::{blocks::reworded, to_thread::ToThread};
 use meh_link::api::{
     SuggestionAct,
     threads::{
-        ActOnSuggestion, CancelWait, DontResume, EditMessage, MoveMessage, RemoveMessage, StopTask,
-        StopThread,
+        ActOnSuggestion, CancelWait, DontResume, EditMessage, HoldMessage, MoveMessage,
+        RemoveMessage, StopTask, StopThread,
     },
 };
 use meh_proto::{
@@ -82,6 +82,10 @@ pub enum Said {
     },
     RemoveMessage {
         message: MessageId,
+    },
+    HoldMessage {
+        message: MessageId,
+        held: bool,
     },
     SendNow {
         message: MessageId,
@@ -214,6 +218,24 @@ impl Said {
                     .into(),
                 }
             }
+            Self::HoldMessage { message, held } => {
+                let (message, held) = (*message, *held);
+                HoldMessage {
+                    thread,
+                    message,
+                    held,
+                }
+                .into()
+            }
+            Self::SendNow { message } => {
+                let (message, content) = (*message, queued(events, *message)?.to_vec());
+                EditMessage {
+                    thread,
+                    message,
+                    content,
+                }
+                .into()
+            }
             Self::RemoveMessage { message } => {
                 let message = *message;
                 RemoveMessage { thread, message }.into()
@@ -276,6 +298,10 @@ fn queued(events: &[Event], message: MessageId) -> Option<&[Block]> {
         }
         _ => None,
     })
+}
+
+pub fn has(events: &[Event], message: MessageId) -> bool {
+    queued(events, message).is_some()
 }
 
 pub fn broke(kind: &str, error: &str, stack: &str) {

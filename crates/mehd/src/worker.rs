@@ -239,6 +239,10 @@ enum Command {
         content: Vec<Block>,
     },
     Remove(MessageId),
+    Hold {
+        message: MessageId,
+        held: bool,
+    },
     Move {
         message: MessageId,
         before: Option<MessageId>,
@@ -1006,6 +1010,19 @@ impl Worker {
 
     pub async fn remove(&self, thread: ThreadId, message: MessageId) -> Result<()> {
         self.ask(thread, Command::Remove(message)).await
+    }
+
+    pub fn holds_a_message(&self, thread: ThreadId) -> Result<bool> {
+        Ok(self.shared.store.with(|store| store.holds_any(thread))?)
+    }
+
+    pub async fn hold_message(
+        &self,
+        thread: ThreadId,
+        message: MessageId,
+        held: bool,
+    ) -> Result<()> {
+        self.ask(thread, Command::Hold { message, held }).await
     }
 
     pub async fn move_before(

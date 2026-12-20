@@ -36,10 +36,10 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, CancelWait,
             ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
-            KeepNote, KeepThread, LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns,
-            ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
-            RenameThread, RestoreThread, SearchThreads, SendMessage, StartedThread, StopTask,
-            StopThread, StopTrial,
+            HoldMessage, KeepNote, KeepThread, LetTrialRun, ListEvents, ListPanels, ListScreens,
+            ListTurns, ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
+            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SendMessage, StartedThread,
+            StopTask, StopThread, StopTrial,
         },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
@@ -674,6 +674,7 @@ impl Mock {
             | DontResume::NAME
             | DropFolder::NAME
             | EditMessage::NAME
+            | HoldMessage::NAME
             | KeepNote::NAME
             | KeepThread::NAME
             | LetTrialRun::NAME
