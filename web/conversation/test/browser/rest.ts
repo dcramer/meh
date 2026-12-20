@@ -110,8 +110,16 @@ function watch(longestSoon: number, isStuck: number) {
     const { width, height, top, bottom } = image.getBoundingClientRect();
     return width > 0 && height > 0 && bottom > 0 && top < innerHeight;
   };
-  const isLoading = (image: HTMLImageElement) => !image.complete && (image.loading !== "lazy" || isInView(image));
-  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || document.getAnimations().some(isMoving) || [...document.images].some(isLoading) || frames().some((frame) => !loaded.has(frame));
+  const unheard = new WeakSet<HTMLImageElement>();
+  const isLoading = (image: HTMLImageElement) => {
+    if (image.complete || (image.loading === "lazy" && !isInView(image))) return unheard.has(image);
+    if (!unheard.has(image)) {
+      unheard.add(image);
+      for (const end of ["load", "error"]) image.addEventListener(end, () => unheard.delete(image), { once: true });
+    }
+    return true;
+  };
+  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || document.getAnimations().some(isMoving) || [...document.images].filter(isLoading).length > 0 || frames().some((frame) => !loaded.has(frame));
 
   window.waitingFor = () => [...waiting.values()];
   window.atRest = () => new Promise((resolve, reject) => {
