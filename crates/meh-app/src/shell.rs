@@ -1,3 +1,4 @@
+mod bounds;
 mod place;
 
 use crate::{
@@ -230,20 +231,13 @@ impl Shell {
     fn open_as(role: Role, at: Option<At>, cx: &mut App) {
         let is_main = role == Role::Main;
         let kept = hub(cx).read(cx).prefs.window.clone();
-        let bounds = match kept.bounds {
-            Some([x, y, width, height]) if is_main => Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(width), px(height)),
-            },
-            _ => Bounds::centered(None, size(px(1180.), px(780.)), cx),
-        };
         let titlebar = TitlebarOptions {
             title: Some("meh".into()),
             appears_transparent: cfg!(any(target_os = "macos", windows)),
             traffic_light_position: Some(zoom::lights(cx)),
         };
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds::opening(role, &kept, cx)),
             titlebar: Some(titlebar),
             window_min_size: Some(size(px(560.), px(420.))),
             app_id: Some("meh".into()),
@@ -331,12 +325,9 @@ impl Shell {
         ];
         if role == Role::Main {
             watching.push(cx.observe_window_bounds(window, |shell, window, cx| {
-                let WindowBounds::Windowed(at) = window.window_bounds() else {
-                    return;
-                };
-                let bounds =
-                    [at.origin.x, at.origin.y, at.size.width, at.size.height].map(f32::from);
-                shell.keep(cx, |kept| kept.bounds = Some(bounds));
+                let mut kept = shell.kept.clone();
+                bounds::keep(&mut kept, window, cx);
+                shell.keep(cx, |now| *now = kept);
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));

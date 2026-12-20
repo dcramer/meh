@@ -25,6 +25,7 @@ pub struct Window {
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
+    pub maximized: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
