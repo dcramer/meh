@@ -308,7 +308,8 @@ private final class HeldPage: WKWebView {
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         let isTyping = canPerformAction(#selector(paste(_:)), withSender: nil)
-        guard builder.system == .context, !isTyping else { return }
+        let hasSelection = canPerformAction(#selector(copy(_:)), withSender: nil)
+        guard builder.system == .context, hasSelection, !isTyping else { return }
         let copy = UIAction(title: "Copy message") { [weak self] _ in self?.copiesMessage?() }
         builder.insertSibling(UIMenu(options: .displayInline, children: [copy]), beforeMenu: .standardEdit)
     }
