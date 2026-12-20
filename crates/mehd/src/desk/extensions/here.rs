@@ -96,6 +96,12 @@ impl Here {
         on.collect()
     }
 
+    pub fn forget_whats_off(&self, state: &State) {
+        let is_on =
+            |it: &Wanted| state.has_on(&it.id) && state.installation(&it.id) == it.installation;
+        self.checked.lock().unwrap().retain(is_on);
+    }
+
     pub fn is_missing_something(&self, id: &str) -> bool {
         let records = self.records.lock().unwrap();
         let its = records.get(id);

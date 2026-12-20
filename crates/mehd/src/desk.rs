@@ -1019,6 +1019,7 @@ impl Desk {
             held.known_profiles = known;
         }
         self.follow_skills(&state);
+        self.0.here.forget_whats_off(&state);
         held.state = state;
         held.has_heard_the_state = true;
         let moved = log_error(
