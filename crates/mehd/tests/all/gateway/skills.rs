@@ -37,6 +37,7 @@ const SHIP_CHANGED: Files = &[
     ("skills/test/SKILL.md", "Test."),
 ];
 
+const SHIP: &str = "acme-skills:ship";
 const SMALL: Files = &[("skills/small/SKILL.md", "Small.")];
 
 #[derive(Default)]
@@ -338,16 +339,16 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     for by in [&remote.app, &phone] {
         let there = ask(by, &new, true).await.unwrap();
         assert!(there.is_all && !there.is_looking);
-        assert_eq!(names(there), ["look", "ship"]);
+        assert_eq!(names(there), [SHIP, "look"]);
         let there = ask(by, &anywhere, true).await.unwrap();
         assert!(!there.is_all, "it may start on another device");
-        assert_eq!(names(there), ["look", "ship"]);
+        assert_eq!(names(there), [SHIP, "look"]);
         let its = Whose::Thread { thread };
         let in_its_worktree = names(ask(by, &its, true).await.unwrap());
-        assert_eq!(in_its_worktree, ["own", "ship"], "it started before");
+        assert_eq!(in_its_worktree, [SHIP, "own"], "it started before");
         let its = Whose::Thread { thread: cleaned };
         let as_it_comes_back = names(ask(by, &its, true).await.unwrap());
-        assert_eq!(as_it_comes_back, ["back", "look", "ship"]);
+        assert_eq!(as_it_comes_back, [SHIP, "back", "look"]);
     }
     let by_worker = ask(&remote.client, &new, false).await.unwrap_err();
     assert!(by_worker.to_string().contains("only a client can"));
@@ -359,9 +360,15 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     remote.link.abort();
     let is_off = async || !remote.net.gateway.index().workers[&remote.worker].online;
     meh_testing::until(is_off, |is_off| *is_off).await;
+    for of in [&new, &anywhere, &Whose::Thread { thread: cleaned }] {
+        let there = ask(&phone, of, true).await.unwrap();
+        assert!(!there.is_all && !there.is_looking);
+        assert_eq!(names(there), ["look", SHIP], "as last known");
+    }
+    change(&remote.app, [skills("acme/skills", Some(only("test")))]).await;
     let there = ask(&phone, &new, true).await.unwrap();
-    assert!(!there.is_all && !there.is_looking);
-    assert_eq!(names(there), ["acme-skills:ship"], "what you picked");
+    let picked_since = ["look", "acme-skills:test"];
+    assert_eq!(names(there), picked_since);
     watching.abort();
 }
 
@@ -372,7 +379,7 @@ fn has_a_skill(folder: &Path, name: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_has_its_skills_on_a_device_that_didnt_clone_it_yet() {
+async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     let net = Net::new().await;
     let repository = net.repository();
     has_a_skill(&repository, "look");
@@ -380,32 +387,41 @@ async fn a_project_has_its_skills_on_a_device_that_didnt_clone_it_yet() {
     git(&repository, "commit -q -m Look");
     let remote = remote_of(net, Some(repository.display().to_string())).await;
     let working = tokio::spawn(remote.net.gateway.clone().works());
-    let mut news = remote.app.follow(FollowNews {}).await.unwrap();
-    let mut index = Index::default();
-    let online = |index: &Index| index.workers.get(&remote.worker).is_some_and(|w| w.online);
-    until(&mut news, &mut index, online).await;
-    finds_accounts(&remote.app, remote.worker).await;
-    let signed_in = |index: &Index| {
-        let agents = &index.workers[&remote.worker].agents;
-        agents.profiles.contains(&remote.profile)
+    let _without = remote.net.own_desk();
+    let without = remote.net.gateway.id();
+    let its = async || remote.net.gateway.index().workers.get(&without).cloned();
+    let is_online = |its: &Option<WorkerInfo>| its.as_ref().is_some_and(|its| its.online);
+    meh_testing::until(its, is_online).await;
+    finds_accounts(&remote.app, without).await;
+    let is_ready = |its: &Option<WorkerInfo>| {
+        let its = its.as_ref().unwrap();
+        its.agents.profiles.contains(&remote.profile)
     };
-    until(&mut news, &mut index, signed_in).await;
+    meh_testing::until(its, is_ready).await;
 
     let ask = async || {
         let of = GetProjectSkills {
             project: remote.project,
             profile: remote.profile,
-            on: On(Where::Computer { id: remote.worker }),
+            on: On(Where::Computer { id: without }),
             wait: true,
         };
-        remote.app.ask(of).await.unwrap()
+        let there = remote.app.ask(of).await.unwrap();
+        assert!(!there.is_all && !there.is_looking);
+        let names = there.skills.into_iter().map(|its| its.name);
+        names.collect::<Vec<_>>()
     };
-    let there = ask().await;
-    assert!(there.is_all);
-    assert_eq!(there.skills.len(), 1);
-    assert_eq!(there.skills[0].name, "look");
-    let index = remote.net.gateway.index();
-    let has = &index.workers[&remote.worker].projects.has;
+    assert!(ask().await.is_empty(), "nobody has cloned it");
+    remote.ready().await;
+    assert_eq!(ask().await, ["look"]);
+    remote.link.abort();
+    remote.is_offline().await;
+    assert_eq!(
+        ask().await,
+        ["look"],
+        "also when the one with a clone is off"
+    );
+    let has = its().await.unwrap().projects.has;
     assert!(!has.contains(&remote.project), "nothing was cloned");
     working.abort();
 }

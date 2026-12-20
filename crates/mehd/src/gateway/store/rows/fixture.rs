@@ -316,6 +316,7 @@ fn kept(db: &Connection, its: &Those) {
     let Those {
         device,
         project,
+        profile,
         connector,
         thread,
         ..
@@ -368,6 +369,11 @@ fn kept(db: &Connection, its: &Those) {
         (KeptKind::Replaced, before.to_string(), json!(device)),
         (KeptKind::SignedOut, connector.to_string(), json!(1)),
         (KeptKind::SignedOutAccount, is_on(its), json!(1)),
+        (
+            KeptKind::SkillsBrought,
+            format!("{project}/{profile}"),
+            json!([{"name": "look", "about": ""}]),
+        ),
         (KeptKind::SkillsInUse, its.named("acme/skills"), json!({})),
         (KeptKind::SkillsNewest, its.named("acme/skills"), json!({})),
         (

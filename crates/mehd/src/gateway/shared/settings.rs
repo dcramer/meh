@@ -351,6 +351,10 @@ impl<'a> StagedSettings<'a> {
         self.unread(PROJECT)
     }
 
+    pub fn unread_profiles(&self) -> BTreeSet<ProfileId> {
+        self.unread(PROFILE)
+    }
+
     pub fn unread_connectors_and_extensions(&self) -> BTreeSet<Whose> {
         let connectors = self.unread::<ConnectorId>(CONNECTOR).into_iter();
         let extensions = self.unread::<ExtensionId>(EXTENSION).into_iter();

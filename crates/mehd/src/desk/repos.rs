@@ -241,10 +241,7 @@ impl Desk {
         self.set_checkout(project, top)
     }
 
-    pub(super) fn name_and_remote(
-        &self,
-        project: ProjectId,
-    ) -> Result<(String, Option<String>), String> {
+    fn name_and_remote(&self, project: ProjectId) -> Result<(String, Option<String>), String> {
         let held = self.0.held.lock().unwrap();
         let project = held.state.projects.get(&project).ok_or("no such project")?;
         Ok((project.name.clone(), project.remote.clone()))

@@ -1,6 +1,12 @@
-use super::State;
+use super::{
+    State,
+    brought::{self, By},
+};
 use crate::{
-    gateway::{Gateway, GatewayError, Result, View, base::work::Failed, shared::access::Caller},
+    gateway::{
+        Gateway, GatewayError, Keep, Result, View, While, base::work::Failed,
+        shared::access::Caller,
+    },
     now_ms,
     packs::sum_of,
 };
@@ -117,11 +123,11 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
     given.collect()
 }
 
-fn runs_there_for_sure(of: &Whose) -> bool {
-    match of {
-        Whose::Thread { .. } => true,
-        Whose::New { on, .. } => matches!(on, Where::Computer { .. }),
-    }
+struct Asked {
+    of: By,
+    given: Vec<Skill>,
+    asks: Option<Of>,
+    is_where_it_runs: bool,
 }
 
 fn can_say(index: &Index, of: Of) -> bool {
@@ -129,44 +135,74 @@ fn can_say(index: &Index, of: Of) -> bool {
     info.is_some_and(|info| info.online && info.agents.profiles.contains(&of.profile))
 }
 
-fn whose(index: &Index, of: &Whose) -> Result<(Option<Of>, Vec<Skill>)> {
-    let (project, of) = match of {
+fn who_can_say(index: &Index, by: By, runs_on: Option<Of>) -> Option<Of> {
+    let runs_on = runs_on.filter(|of| can_say(index, *of));
+    let has_it = |of: &Of| {
+        let has = &index.workers[&of.worker].projects.has;
+        of.thread.is_some() || has.contains(&by.project)
+    };
+    let others = index.workers.keys().map(|worker| Of {
+        worker: *worker,
+        profile: by.profile,
+        project: by.project,
+        thread: None,
+    });
+    let mut others = others.filter(|of| can_say(index, *of));
+    let first = runs_on.filter(has_it).or_else(|| others.find(has_it));
+    first.or(runs_on)
+}
+
+fn whose(index: &Index, of: &Whose) -> Result<Asked> {
+    let (by, runs_on, is_sure) = match of {
         Whose::Thread { thread } => {
             let listed = index.threads.get(thread).ok_or(GatewayError::NoThread)?;
-            let of = Of {
-                worker: listed.worker,
-                profile: listed.summary.profile,
+            let by = By {
                 project: listed.project,
-                thread: Some(*thread),
+                profile: listed.summary.profile,
             };
-            (listed.project, Some(of))
+            (by, Some((listed.worker, Some(*thread))), true)
         }
         Whose::New {
             project,
             profile,
             on,
         } => {
-            let worker = place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
-            let of = worker.ok().map(|worker| Of {
-                worker,
-                profile: *profile,
+            let by = By {
                 project: *project,
-                thread: None,
-            });
-            (*project, of)
+                profile: *profile,
+            };
+            let worker = place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
+            let is_sure = matches!(on, Where::Computer { .. });
+            (by, worker.ok().map(|worker| (worker, None)), is_sure)
         }
     };
-    Ok((of.filter(|of| can_say(index, *of)), given(index, project)))
+    let runs_on = runs_on.map(|(worker, thread)| Of {
+        worker,
+        profile: by.profile,
+        project: by.project,
+        thread,
+    });
+    let asks = who_can_say(index, by, runs_on);
+    Ok(Asked {
+        of: by,
+        given: given(index, by.project),
+        asks,
+        is_where_it_runs: is_sure && asks == runs_on,
+    })
 }
 
-fn now(view: &mut View, of: Of, given: Vec<Skill>) -> SkillsThere {
-    let key = of.key(&given);
-    let list = view.mine::<State>().lists.of(of, &given);
+fn now(view: &mut View, asked: &Asked) -> SkillsThere {
+    let given = &asked.given;
+    let state = view.mine::<State>();
+    let list = asked.asks.and_then(|of| state.lists.of(of, given));
     let its = list.and_then(|list| list.its.clone());
+    let is_all = its.is_some() && asked.is_where_it_runs;
+    let skills = its.unwrap_or_else(|| state.brought.with(asked.of, given.clone()));
+    let key = asked.asks.map(|of| of.key(given));
     SkillsThere {
-        is_all: its.is_some(),
-        is_looking: view.work(|work| work.joins(&key).is_some()),
-        skills: its.unwrap_or(given),
+        skills,
+        is_all,
+        is_looking: key.is_some_and(|key| view.work(|work| work.joins(&key).is_some())),
     }
 }
 
@@ -176,32 +212,25 @@ pub async fn there(
     whose_are_they: Whose,
     wait: bool,
 ) -> Result<SkillsThere> {
-    let (of, given) = gateway.with(|core| whose(core.view().index(), &whose_are_they))?;
-    let Some(of) = of else {
-        return Ok(SkillsThere {
-            skills: given,
-            ..SkillsThere::default()
-        });
-    };
-    let key = of.key(&given);
-    let asks = ask(gateway.clone(), caller, of, given.clone());
-    let asking = gateway.with(|core| {
-        let (mut view, now) = (core.view(), now_ms());
-        let lists = &mut view.mine_mut::<State>().lists;
-        if lists.is_fresh(of, &given, now) {
-            return view.work(|work| work.joins(&key));
-        }
-        lists.asks(of, &given, now);
-        Some(view.work(|work| work.once(key, ANSWERS_WITHIN, asks, now)))
+    let asked = gateway.with(|core| whose(core.view().index(), &whose_are_they))?;
+    let asking = asked.asks.and_then(|of| {
+        let given = &asked.given;
+        let key = of.key(given);
+        let asks = ask(gateway.clone(), caller, of, given.clone());
+        gateway.with(|core| {
+            let (mut view, now) = (core.view(), now_ms());
+            let lists = &mut view.mine_mut::<State>().lists;
+            if lists.is_fresh(of, given, now) {
+                return view.work(|work| work.joins(&key));
+            }
+            lists.asks(of, given, now);
+            Some(view.work(|work| work.once(key, ANSWERS_WITHIN, asks, now)))
+        })
     });
     if let Some(asking) = asking.filter(|_| wait) {
         let _ = asking.ends().await;
     }
-    let there = gateway.with(|core| now(&mut core.view(), of, given));
-    Ok(SkillsThere {
-        is_all: there.is_all && runs_there_for_sure(&whose_are_they),
-        ..there
-    })
+    Ok(gateway.with(|core| now(&mut core.view(), &asked)))
 }
 
 async fn ask(
@@ -230,7 +259,18 @@ async fn ask(
         let lists = &mut view.mine_mut::<State>().lists;
         lists.answers(of, &given, its, now_ms());
     });
-    found?;
+    let found = found?;
+    if of.thread.is_none() {
+        let by = By {
+            project: of.project,
+            profile: of.profile,
+        };
+        gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                brought::learn(step, by, &found, &given)
+            })
+        })?;
+    }
     Ok(())
 }
 
@@ -336,5 +376,53 @@ mod tests {
         index.skills.insert("acme/skills".to_owned(), known);
         assert_eq!(given(&index, project), skill("acme-skills:ship"));
         assert_eq!(given(&index, ProjectId::made_at(2)), []);
+    }
+
+    #[test]
+    fn who_has_a_clone_is_asked_if_where_it_runs_has_none_or_is_off() {
+        let of = of();
+        let by = By {
+            project: of.project,
+            profile: of.profile,
+        };
+        let other = Of {
+            worker: DeviceId::made_at(2),
+            ..of
+        };
+        let in_a_thread = Of {
+            thread: Some(ThreadId::made_at(1)),
+            ..of
+        };
+        let index = |clones: [bool; 2], online: [bool; 2]| {
+            let mut index = Index::default();
+            for (at, worker) in [of.worker, other.worker].into_iter().enumerate() {
+                let info = index.workers.entry(worker).or_default();
+                info.online = online[at];
+                info.agents.profiles.insert(of.profile);
+                if clones[at] {
+                    info.projects.has.insert(of.project);
+                }
+            }
+            index
+        };
+        let on = [true, true];
+        for (clones, online, runs_on, asked) in [
+            ([true, true], on, Some(of), Some(of)),
+            ([false, true], on, Some(of), Some(other)),
+            ([true, true], [false, true], Some(of), Some(other)),
+            ([true, true], [false, true], Some(in_a_thread), Some(other)),
+            ([false, true], on, Some(in_a_thread), Some(in_a_thread)),
+            ([false, true], on, None, Some(other)),
+            ([false, false], on, Some(of), Some(of)),
+            ([true, true], [false, false], Some(of), None),
+            ([false, false], on, None, None),
+        ] {
+            let index = index(clones, online);
+            assert_eq!(
+                who_can_say(&index, by, runs_on),
+                asked,
+                "{clones:?} {online:?}"
+            );
+        }
     }
 }

@@ -1,5 +1,5 @@
-use super::{GIVES_UP, Result, copy, git, git_bytes, run, through};
-use crate::{git as program, harness::on_device, passage::Passage, scratch::Scratch};
+use super::{Result, copy, git_bytes, run};
+use crate::{git as program, harness::on_device, scratch::Scratch};
 use meh_proto::profile::Harness;
 use std::{
     ffi::OsString,
@@ -20,15 +20,9 @@ const RUNS_NOTHING_OF_THE_REPOSITORYS: [&str; 6] = [
     "core.splitIndex=false",
 ];
 
-pub struct Source {
-    repo: PathBuf,
-    commit: String,
-    there: Option<(Scratch, Option<Passage>)>,
-}
-
 #[derive(Default)]
 pub struct ForAgents {
-    from: Option<Source>,
+    repo: PathBuf,
     listed: Vec<u8>,
     copied: Vec<String>,
 }
@@ -87,105 +81,44 @@ fn leads_to(link: &[u8], target: &[u8]) -> Option<Vec<u8>> {
     (!parts.is_empty()).then(|| parts.join(&b'/'))
 }
 
-impl Source {
-    pub fn here(repo: PathBuf, commit: String) -> Self {
-        Self {
-            repo,
-            commit,
-            there: None,
-        }
+pub fn for_agents(repo: PathBuf, commit: &str, copied: &[String]) -> Result<ForAgents> {
+    let all = git_bytes(&repo, ["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let theirs = |entry: &Entry| entry.mode != SUBMODULE && is_for_agents(entry.path);
+    let mut linked = vec![];
+    for link in Entry::all(&all).filter(|entry| entry.mode == LINK && theirs(entry)) {
+        let blob = String::from_utf8_lossy(link.blob);
+        let target = git_bytes(&repo, ["cat-file", "blob", &blob])?;
+        linked.extend(leads_to(link.path, &target));
     }
-
-    pub fn glimpse(remote: &str, passage: Option<Passage>) -> Result<Self> {
-        let repo = Scratch::new()?;
-        git(&repo, ["init", "--quiet", "--template="])?;
-        git(&repo, ["remote", "add", "--", "origin", remote])?;
-        let mut its = Self {
-            repo: repo.to_path_buf(),
-            commit: String::new(),
-            there: Some((repo, passage)),
-        };
-        its.fetch(&["--depth=1", "origin", "HEAD"], None)?;
-        its.commit = git(&its.repo, ["rev-parse", "FETCH_HEAD"])?;
-        Ok(its)
-    }
-
-    fn fetch(&self, what: &[&str], list: Option<File>) -> Result<()> {
-        let Some((_, passage)) = &self.there else {
-            return Ok(());
-        };
-        let mut git = through(passage.as_ref());
-        if let Some(list) = list {
-            git.stdin(list);
-        }
-        let without_files = ["fetch", "--quiet", "--no-tags", "--filter=blob:none"];
-        let args = GIVES_UP.iter().chain(&without_files).chain(what);
-        run(git, &self.repo, args).map(drop)
-    }
-
-    fn get(&self, blobs: &[&[u8]]) -> Result<()> {
-        if blobs.is_empty() || self.there.is_none() {
-            return Ok(());
-        }
-        let list = self.repo.join(".git/for-agents");
-        write(&list, blobs.join(&b'\n'))?;
-        self.fetch(&["--stdin", "origin"], Some(File::open(list)?))
-    }
-
-    pub fn for_agents(self, copied: &[String]) -> Result<ForAgents> {
-        let args = ["ls-tree", "-r", "-z", "--full-tree", &self.commit];
-        let all = git_bytes(&self.repo, args)?;
-        let theirs = |entry: &Entry| entry.mode != SUBMODULE && is_for_agents(entry.path);
-        let links: Vec<_> = Entry::all(&all)
-            .filter(|entry| entry.mode == LINK && theirs(entry))
-            .collect();
-        let blobs: Vec<_> = links.iter().map(|link| link.blob).collect();
-        self.get(&blobs)?;
-        let mut linked = vec![];
-        for link in links {
-            let blob = String::from_utf8_lossy(link.blob);
-            let target = git_bytes(&self.repo, ["cat-file", "blob", &blob])?;
-            linked.extend(leads_to(link.path, &target));
-        }
-        let is_linked = |entry: &Entry| {
-            entry.mode != SUBMODULE && linked.iter().any(|folder| entry.is_in(folder))
-        };
-        let listed = Entry::all(&all).filter(|entry| theirs(entry) || is_linked(entry));
-        let listed = listed.flat_map(|entry| entry.whole).copied().collect();
-        let copied = copied.iter().filter(|file| is_for_agents(file.as_bytes()));
-        let copied = copied.filter(|file| self.repo.join(file).is_file());
-        Ok(ForAgents {
-            listed,
-            copied: copied.cloned().collect(),
-            from: Some(self),
-        })
-    }
+    let is_linked =
+        |entry: &Entry| entry.mode != SUBMODULE && linked.iter().any(|folder| entry.is_in(folder));
+    let listed = Entry::all(&all).filter(|entry| theirs(entry) || is_linked(entry));
+    let listed = listed.flat_map(|entry| entry.whole).copied().collect();
+    let copied = copied.iter().filter(|file| is_for_agents(file.as_bytes()));
+    let copied = copied.filter(|file| repo.join(file).is_file());
+    Ok(ForAgents {
+        listed,
+        copied: copied.cloned().collect(),
+        repo,
+    })
 }
 
 impl ForAgents {
     pub fn whats_in_it(&self) -> Result<Vec<u8>> {
         let mut all = self.listed.clone();
-        for (from, file) in self.from.iter().flat_map(|from| {
-            let files = self.copied.iter();
-            files.map(move |file| (from, file))
-        }) {
-            let content = read(from.repo.join(file))?;
+        for file in &self.copied {
+            let content = read(self.repo.join(file))?;
             all.extend(format!("{file}\0{}\0", content.len()).as_bytes());
             all.extend(content);
         }
         Ok(all)
     }
 
-    pub fn get(&self) -> Result<()> {
-        let blobs: Vec<_> = Entry::all(&self.listed).map(|entry| entry.blob).collect();
-        self.from.as_ref().map_or(Ok(()), |from| from.get(&blobs))
-    }
-
     pub fn put_in(&self, folder: &Path) -> Result<()> {
         create_dir_all(folder)?;
-        let Some(Source { repo, .. }) = &self.from else {
+        if self.listed.is_empty() && self.copied.is_empty() {
             return Ok(());
-        };
+        }
         let scratch = Scratch::new()?;
         let list = scratch.join("list");
         write(&list, &self.listed)?;
@@ -195,13 +128,13 @@ impl ForAgents {
             git.stdin(File::open(&list)?);
             let args = args.iter().cloned();
             let safely = RUNS_NOTHING_OF_THE_REPOSITORYS.map(OsString::from);
-            run(git, repo, safely.into_iter().chain(args)).map(drop)
+            run(git, &self.repo, safely.into_iter().chain(args)).map(drop)
         };
         index(&["update-index".into(), "-z".into(), "--index-info".into()])?;
         let mut into = OsString::from("--prefix=");
         into.push(folder.join(""));
         index(&["checkout-index".into(), "--all".into(), into])?;
-        Ok(copy(repo, folder, &self.copied)?)
+        Ok(copy(&self.repo, folder, &self.copied)?)
     }
 }
 
@@ -209,7 +142,7 @@ impl ForAgents {
 mod tests {
     use super::*;
     use crate::worktree::{
-        clone, comes_back_at, discard, fetch, has_no_commits, remove,
+        clone, comes_back_at, discard, fetch, git, has_no_commits, remove,
         tests::{Repo, commit, give_identity},
         would_start_at,
     };
@@ -218,8 +151,7 @@ mod tests {
     fn at_the_start(repo: &Path, copied: &[&str]) -> ForAgents {
         let start = would_start_at(repo).unwrap();
         let copied: Vec<_> = copied.iter().map(|file| (*file).to_owned()).collect();
-        let from = Source::here(repo.to_owned(), start);
-        from.for_agents(&copied).unwrap()
+        for_agents(repo.to_owned(), &start, &copied).unwrap()
     }
 
     fn put(repo: &Path, into: &Path) {
@@ -280,34 +212,6 @@ mod tests {
         none.put_in(&folder.join("out")).unwrap();
         assert!(folder.join("out").is_dir());
         assert!(has_no_commits(&folder));
-    }
-
-    #[test]
-    fn a_glimpse_has_only_what_agents_read_and_the_newest_of_that() {
-        let repo = Repo::new();
-        let own = repo.repo();
-        create_dir_all(own.join(".agents/skills/ship")).unwrap();
-        commit(&own, ".agents/skills/ship/SKILL.md");
-        commit(&own, "big.bin");
-        git(&own, ["push", "--quiet", "origin", "main"]).unwrap();
-        let remote = repo.dir.join("remote.git");
-        git(&remote, ["config", "uploadpack.allowFilter", "true"]).unwrap();
-        let remote = format!("file://{}", remote.display());
-
-        let glimpse = Source::glimpse(&remote, None).unwrap();
-        assert_eq!(glimpse.commit, git(&own, ["rev-parse", "main"]).unwrap());
-        let its = glimpse.for_agents(&[]).unwrap();
-        its.get().unwrap();
-        let has = |file: &str| {
-            let file = git(&own, ["rev-parse", &format!("main:{file}")]).unwrap();
-            let all = ["cat-file", "--batch-all-objects", "--batch-check"];
-            let there = &its.from.as_ref().unwrap().repo;
-            git(there, all).unwrap().contains(&file)
-        };
-        assert!(has(".agents/skills/ship/SKILL.md") && !has("big.bin"));
-        let out = repo.dir.join("out");
-        its.put_in(&out).unwrap();
-        assert!(read_to_string(out.join(".agents/skills/ship/SKILL.md")).is_ok());
     }
 
     #[test]
@@ -386,7 +290,7 @@ mod tests {
         remove(&repo.repo(), &tree).unwrap();
         let has_its_own = || {
             let at = comes_back_at(&repo.repo(), &tree).unwrap();
-            let its = Source::here(repo.repo(), at).for_agents(&[]).unwrap();
+            let its = for_agents(repo.repo(), &at, &[]).unwrap();
             !its.listed.is_empty()
         };
         assert!(has_its_own());

@@ -7,7 +7,7 @@ use crate::{
     passage::Way,
     store::Local,
     words::say,
-    worktree::{self, ForAgents, GitError, Source, Toward},
+    worktree::{self, ForAgents, GitError, Toward, for_agents},
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
@@ -225,9 +225,8 @@ impl Desk {
     }
 
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
-        let Some(repo) = self.find_checkout(project).await? else {
-            return self.as_its_remote_has_it(project).await;
-        };
+        let repo = self.find_checkout(project).await?;
+        let repo = repo.ok_or("that project isn't on this device")?;
         let fetch = async {
             let passage = self.passage(&repo, Toward::Fetching).await;
             let at = repo.clone();
@@ -238,21 +237,10 @@ impl Desk {
         let copied = state.projects.get(&project);
         let copied = copied.map_or(vec![], |project| project.setup.copy.clone());
         self.lay_out_for_agents(move || match worktree::would_start_at(&repo) {
-            Some(start) => Source::here(repo, start).for_agents(&copied),
+            Some(start) => for_agents(repo, &start, &copied),
             None => Ok(ForAgents::default()),
         })
         .await
-    }
-
-    async fn as_its_remote_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
-        let (_, remote) = self.name_and_remote(project)?;
-        let Some(remote) = remote else {
-            return self.lay_out_for_agents(|| Ok(ForAgents::default())).await;
-        };
-        let toward = Toward::Url(remote.clone());
-        let passage = self.passage(&self.0.user, toward).await;
-        self.lay_out_for_agents(move || Source::glimpse(&remote, passage)?.for_agents(&[]))
-            .await
     }
 
     async fn as_it_comes_back(&self, local: Local) -> Result<PathBuf, String> {
@@ -261,7 +249,7 @@ impl Desk {
                 return Ok(ForAgents::default());
             }
             let at = worktree::comes_back_at(&local.repo, &local.worktree)?;
-            Source::here(local.repo, at).for_agents(&[])
+            for_agents(local.repo, &at, &[])
         })
         .await
     }
@@ -270,13 +258,9 @@ impl Desk {
         &self,
         find: impl FnOnce() -> Result<ForAgents, GitError> + Send + 'static,
     ) -> Result<PathBuf, String> {
-        let all = self.0.skills.folder.clone();
         let find = move || {
             let its = find()?;
             let name = format!("project-{}", &sum_of(&its.whats_in_it()?)[..16]);
-            if !all.join(&name).exists() {
-                its.get()?;
-            }
             Ok::<_, GitError>((name, its))
         };
         let found = meh_telemetry::blocking(find).await.map_err(say)?;

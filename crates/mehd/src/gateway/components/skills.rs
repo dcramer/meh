@@ -1,4 +1,5 @@
 mod archive;
+mod brought;
 mod looking;
 mod packs;
 mod requests;
@@ -84,11 +85,13 @@ pub struct State {
     tidied: Option<BTreeSet<String>>,
     told: BTreeMap<DeviceId, Packs>,
     lists: there::Lists,
+    brought: brought::Brought,
 }
 
 pub fn load(tx: &Tx, home: &Path) -> Result<State> {
     Ok(State {
         known: store::known(tx)?,
+        brought: brought::Brought::load(tx)?,
         folder: home.join("skills/packs"),
         ..State::default()
     })
@@ -202,6 +205,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
+    brought::fit(step)?;
     settle(step, |_| {})
 }
 

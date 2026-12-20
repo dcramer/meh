@@ -1,12 +1,15 @@
 use super::{requests::check, *};
 use crate::gateway::{
-    Keep, While,
+    Gateway, Keep, While,
     base::{kept::KeptKind, work::Next},
-    bench::{Bench, Worker, at_once, project},
+    bench::{Adds, Bench, Worker, at_once, project},
 };
 use axum::{Router, extract::State as Shared, http::Uri};
-use meh_link::api::{Scope, settings::Change, skills::CheckSkills};
-use meh_proto::id::ProjectId;
+use meh_link::api::{Scope, profiles::RemoveProfile, settings::Change, skills::CheckSkills};
+use meh_proto::{
+    id::{ProfileId, ProjectId},
+    profile::{Account, Harness},
+};
 use serde_json::json;
 use std::{
     fs,
@@ -360,4 +363,46 @@ async fn a_pack_that_comes_too_late_is_tidied_away() {
     packs::tidy(gateway.clone(), String::new()).await.unwrap();
     looking::look(gateway.clone(), ITS.into()).await.unwrap();
     assert_eq!(tidied(), None, "it's wanted again");
+}
+
+#[test]
+fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
+    let bench = Bench::new();
+    let by = brought::By {
+        project: ProjectId::made_at(1),
+        profile: ProfileId::made_at(1),
+    };
+    let skill = |name: &str| meh_proto::skills::Skill {
+        name: name.to_owned(),
+        about: String::new(),
+    };
+    let (look, ship, test) = (skill("look"), skill("acme:ship"), skill("acme:test"));
+    let learns = |gateway: &Gateway| {
+        let mut core = gateway.core();
+        let found = [look.clone(), ship.clone()];
+        let learn = |step: &mut Step| brought::learn(step, by, &found, &found[1..]);
+        core.save(While::ItsTheGateway, Keep::Soon, learn).unwrap();
+    };
+    let known = |gateway: &Gateway, given: &[&meh_proto::skills::Skill]| {
+        let given = given.iter().map(|its| (*its).clone()).collect();
+        let mut core = gateway.core();
+        core.view().mine::<State>().brought.with(by, given)
+    };
+    learns(&bench.gateway);
+    assert_eq!(known(&bench.gateway, &[]), [], "there's no such project");
+    bench.gateway.set(project(by.project, "api")).unwrap();
+    let profile = Adds::Profile {
+        id: by.profile,
+        harness: Harness::Codex,
+        account: Account::key("sk-good-4f2a"),
+    };
+    bench.gateway.set(profile).unwrap();
+    learns(&bench.gateway);
+
+    let again = bench.opened_again();
+    assert_eq!(known(&again, &[&test]), [look.clone(), test.clone()]);
+    assert_eq!(known(&again, &[&look]).len(), 1, "each once");
+    let profile = by.profile;
+    again.set(RemoveProfile { profile }).unwrap();
+    assert_eq!(known(&again, &[]), []);
 }

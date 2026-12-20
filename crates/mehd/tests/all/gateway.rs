@@ -363,12 +363,20 @@ impl Catalog for Echoes {
     }
     fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
         let own = looks.folder.join(".agents/skills");
-        let packs = looks.packs.iter().map(|pack| pack.join("skills"));
+        let packs = looks.packs.iter().map(|pack| {
+            let plugin = std::fs::read(pack.join("plugin.json")).unwrap();
+            let plugin: serde_json::Value = serde_json::from_slice(&plugin).unwrap();
+            let from = format!("{}:", plugin["name"].as_str().unwrap());
+            (from, pack.join("skills"))
+        });
+        let own = (String::new(), own);
         let folders = [own.clone(), own].into_iter().chain(packs);
-        let found = folders.filter_map(|its| std::fs::read_dir(its).ok());
-        let named = found.flatten().flatten().map(|its| Skill {
-            name: its.file_name().into_string().unwrap(),
-            about: "Looks for what could go wrong. ".repeat(100),
+        let named = folders.flat_map(|(from, folder)| {
+            let found = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            found.map(move |its| Skill {
+                name: format!("{from}{}", its.file_name().into_string().unwrap()),
+                about: "Looks for what could go wrong. ".repeat(100),
+            })
         });
         let mut named: Vec<_> = named.collect();
         named.sort_by(|a, b| a.name.cmp(&b.name));

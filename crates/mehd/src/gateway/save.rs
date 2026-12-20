@@ -33,7 +33,7 @@ use meh_link::{
     pairing::Bytes,
     shared::{self, Whose, setting::Setting},
 };
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::broadcast::Receiver;
@@ -238,6 +238,10 @@ impl<'a> Step<'a> {
 
     pub fn unread_projects(&self) -> BTreeSet<ProjectId> {
         self.settings.unread_projects()
+    }
+
+    pub fn unread_profiles(&self) -> BTreeSet<ProfileId> {
+        self.settings.unread_profiles()
     }
 
     pub fn unread(&self) -> BTreeSet<Whose> {

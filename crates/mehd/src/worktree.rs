@@ -21,7 +21,7 @@ use std::{
 
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
-pub use for_agents::{ForAgents, Source};
+pub use for_agents::{ForAgents, for_agents};
 pub use moved::{can_move, has_any_of, is_free, move_to, was_moved};
 pub use naming::{name_branch, slug};
 
@@ -108,16 +108,12 @@ fn git_with<S: AsRef<OsStr>>(
     args: impl IntoIterator<Item = S>,
     passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
-    run(through(passage), dir, args)
-}
-
-fn through(passage: Option<&Passage>) -> Command {
     let mut git = git::command();
     if let Some(passage) = passage {
         let (name, key) = passage.key();
         git.args(passage.settings()).env(name, key);
     }
-    git
+    run(git, dir, args)
 }
 
 fn run<S: AsRef<OsStr>>(
@@ -861,10 +857,16 @@ fn without_a_name(remote: String) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
-const GIVES_UP: [&str; 4] = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=10"];
-
 pub fn fetch(repo: &Path, passage: Option<&Passage>) -> Result<()> {
-    let args = GIVES_UP.into_iter().chain(["fetch", "--quiet", "origin"]);
+    let args = [
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        "http.lowSpeedTime=10",
+        "fetch",
+        "--quiet",
+        "origin",
+    ];
     git_with(repo, args, passage).map(drop)
 }
 
