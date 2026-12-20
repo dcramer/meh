@@ -1,8 +1,9 @@
-import { NOT_LOADED } from "./cards.ts";
 import { el, iconButton } from "./dom.ts";
 import { nameOf, src } from "./gallery.ts";
 import type { Picture } from "./items.ts";
 import { type Send, copyButton } from "./markdown-view.ts";
+import { drawCleared, drawNotNow, look } from "./missing.ts";
+import * as words from "./words.ts";
 
 const ZOOM_STEP = 1.5;
 const MOST_ZOOM = 8;
@@ -40,7 +41,7 @@ export class Viewer {
     this.#stage.append(this.#image);
     this.#stage.addEventListener("click", (event) => event.target === this.#stage && this.close());
     this.#image.addEventListener("click", () => this.#to(this.#zoom === null ? this.#closer() : null));
-    this.#image.onerror = () => this.#stage.replaceChildren(el("p", { class: "still" }, NOT_LOADED));
+    this.#image.onerror = () => this.#failed();
     this.el.append(bar, this.#stage);
     this.el.addEventListener("close", () => {
       this.#image.removeAttribute("src");
@@ -76,6 +77,15 @@ export class Viewer {
     else if (key === "0") this.#to(null);
     else return false;
     return true;
+  }
+
+  #failed() {
+    const picture = this.#pictures[this.#at]!;
+    void look(src(picture), (found) => {
+      if (!this.open || picture !== this.#pictures[this.#at]) return;
+      const why = found === "cleared" ? drawCleared(words.pictures([picture], nameOf(picture)), "noPicture") : el("p", { class: "still" }, ...drawNotNow(() => this.#go(0)));
+      this.#stage.replaceChildren(why);
+    });
   }
 
   #go(by: number) {

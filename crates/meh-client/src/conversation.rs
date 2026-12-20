@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, Listed, StartThread, ThreadNews, TurnPage,
+        ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage, WorkerInfo,
         threads::{AnswerQuestion, CallInlineApp, EventList, ListEvents, ListTurns, ReadTurn},
     },
     client::ClientError,
@@ -195,6 +195,24 @@ pub struct Framed {
 
 const NOT_HERE: &str = "There's no such page here";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotShown {
+    Cleared,
+    NotNow(String),
+}
+
+impl From<ClientError> for NotShown {
+    fn from(error: ClientError) -> Self {
+        match error {
+            ClientError::Refused {
+                code: ErrorCode::Gone,
+                ..
+            } => Self::Cleared,
+            error => Self::NotNow(error.to_string()),
+        }
+    }
+}
+
 impl Serves {
     fn lock(&self) -> MutexGuard<'_, Open> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
@@ -202,22 +220,33 @@ impl Serves {
 
     pub fn blob(
         &self,
-        blob: BlobId,
-        then: impl FnOnce(Result<(String, Vec<u8>), String>) + Send + 'static,
+        path: &str,
+        then: impl FnOnce(Result<(String, Vec<u8>), NotShown>) + Send + 'static,
     ) {
+        let not_here = || NotShown::NotNow(NOT_HERE.into());
+        let asked = path.split_once('/').and_then(|(thread, blob)| {
+            Some((
+                thread.parse::<ThreadId>().ok()?,
+                blob.parse::<BlobId>().ok()?,
+            ))
+        });
+        let Some((of, blob)) = asked else {
+            return then(Err(not_here()));
+        };
         let asked = {
             let open = self.lock();
             if let Some(unsent) = open.sending.blob(blob).cloned() {
                 drop(open);
                 return then(Ok(unsent));
             }
-            let from = open.link.as_ref().zip(open.thread);
+            let its = open.thread.filter(|thread| *thread == of);
+            let from = open.link.as_ref().zip(its);
             from.map(|(link, thread)| (link.clone(), open.copies.blob(link, thread, blob)))
         };
         let Some((link, asked)) = asked else {
-            return then(Err(NOT_HERE.into()));
+            return then(Err(not_here()));
         };
-        link.spawn(async move { then(asked.await.map_err(|error| error.to_string())) });
+        link.spawn(async move { then(asked.await.map_err(NotShown::from)) });
     }
 
     pub fn frame(
@@ -261,6 +290,12 @@ impl Serves {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Computer {
+    name: String,
+    is_offline: bool,
+}
+
 pub struct Conversation<V> {
     view: V,
     own: Own,
@@ -289,7 +324,7 @@ pub struct Conversation<V> {
     number: Option<usize>,
     closable: bool,
     queues: bool,
-    computer: Option<String>,
+    computer: Option<Computer>,
     pr: Option<(ThreadId, Option<PrCard>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
@@ -473,7 +508,11 @@ impl<V: View> Conversation<V> {
         let worker = listed.map(|listed| listed.worker);
         let away = worker.filter(|worker| !self.workers_here.contains(worker));
         let device = away.and_then(|worker| board.index.state.devices.get(&worker));
-        let computer = device.map(|device| device.name.clone());
+        let info = away.and_then(|worker| board.index.workers.get(&worker));
+        let computer = device.map(|device| Computer {
+            name: device.name.clone(),
+            is_offline: info.is_none_or(WorkerInfo::is_away),
+        });
         if self.computer != computer {
             self.computer = computer;
             self.tell_computer();
@@ -481,8 +520,11 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_computer(&self) {
-        let name = self.computer.as_deref();
-        self.tell(&Tells::Computer { name });
+        let computer = self.computer.as_ref();
+        self.tell(&Tells::Computer {
+            name: computer.map(|its| its.name.as_str()),
+            is_offline: computer.is_some_and(|its| its.is_offline),
+        });
     }
 
     pub fn set_number(&mut self, number: Option<usize>) {

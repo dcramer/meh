@@ -69,8 +69,8 @@ test("work that can't be loaded says so, and you can try again", async () => {
   await tab.run(`${fold(-2)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   await tab.run(`meh.hear({ tell: "turn", seq: ${seq}, events: null }); ${frame}`);
-  assert.match(await says(tab), /Couldn't load this\. The device it's on may be offline\. Try again/);
-  await tab.run(`[...document.querySelectorAll(".log .link")].find((node) => node.textContent === "Try again").click(); ${frame}`);
+  assert.match(await says(tab), /Couldn't load this\. Try again/);
+  await tab.run(`[...document.querySelectorAll(".log .line .link")].find((node) => node.textContent === "Try again").click(); ${frame}`);
   assert.deepEqual(await asked(tab), [seq, seq]);
   await brings(tab, seq!, first + 1, second);
   assert.match(await says(tab), /Running them\./);

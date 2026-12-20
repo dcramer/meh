@@ -19,6 +19,8 @@ const PROFILE = "01JPROFILE0000000000000001";
 const PHONE = "01JDEVICE00000000000000001";
 const DESK = "01JDEVICE00000000000000002";
 const MINUTE = 60_000;
+const DAY = 24 * 60;
+const LONG_COMMAND = `python3 - <<'PY'\n${"print(json.dumps({'rows': 12}))\n".repeat(30)}`.slice(0, 1000);
 
 export const names: Names = {
   devices: { [PHONE]: "your phone", [DESK]: "this computer" },
@@ -113,6 +115,8 @@ const shot = (i: number): Block => {
   const [width, height] = SCREENS[i]!;
   return { type: "image", mime: "image/svg+xml", data: { blob: { id: `blob-screen-${i}`, bytes: 90_000 } }, name: `settings-${i + 1}.png`, size: { width, height } };
 };
+const gone = (i: number, where: "cleared" | "away" = "cleared"): Block => ({ ...shot(i), data: { blob: { id: `${where}-${i}`, bytes: 90_000 } } }) as Block;
+const cleared = (id: string, subject: string, more: Partial<Extract<EventKind, { kind: "step" }>> = {}): EventKind => ({ kind: "step", id, action: "run", subject, status: "done", result: text(""), brief: { is_gone: true }, ...more });
 const file = (name: string, bytes: number): Block => ({ type: "resource_link", uri: `file:///home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/${encodeURIComponent(name)}`, name, bytes });
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
@@ -590,6 +594,59 @@ export function scenes(now: number): Record<string, Scene> {
       [10, { kind: "replied", id: "r1", content: text("These are all eight. **Billing** still has the old buttons, and I left it alone because another thread is on it.") }],
       [9.9, { kind: "agent_message", id: "m6", content: text("I replied with the screenshots.") }],
       [9.8, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    cleared: scene("Tidy up the settings", [
+      [60 * DAY, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make the list look like this."), gone(1)] }],
+      [60 * DAY, { kind: "turn_started" }],
+      [60 * DAY, cleared("s1", "npm run check")],
+      [60 * DAY, { kind: "step", id: "s2", action: "run", subject: "mkdir -p shots", status: "done" }],
+      [60 * DAY, cleared("s3", "npm test", { status: "failed", brief: { exit_code: 1, tests: { passed: 40, failed: 2 }, is_gone: true } })],
+      [60 * DAY, cleared("s4", LONG_COMMAND, { brief: { is_gone: true, is_cut: true } })],
+      [60 * DAY, cleared("s5", "rows in app/settings", { action: "search" })],
+      [60 * DAY, { kind: "step", id: "s6", action: "edit", subject: "app/settings/list.tsx", status: "done", files: [{ path: "app/settings/list.tsx", added: 22, removed: 7 }], result: text(""), brief: { is_gone: true } }],
+      [60 * DAY, { kind: "shown", by: "show", content: [gone(0)] }],
+      [60 * DAY, { kind: "agent_message", id: "m2", content: text("The list has the new layout.") }],
+      [60 * DAY, { kind: "turn_finished", outcome: "finished", usage }],
+      [59 * DAY, { kind: "user_message", id: "m3", device: DESK, content: text("Show me every page.") }],
+      [59 * DAY, { kind: "turn_started" }],
+      ...[2, 3, 4, 5].map((i): Line => [59 * DAY, { kind: "shown", by: "preview", content: [gone(i)] }]),
+      [59 * DAY, { kind: "shown", by: "show", content: [{ type: "resource", uri: "meh://shown/One refresh for a burst", mime: "text/html", data: { blob: { id: "cleared-page", bytes: 90_000, text: true } } }] }],
+      [59 * DAY, { kind: "screen_used", by: "meh:browser", id: "old", title: "To-dos", about: "localhost:3000", content: [gone(6)] }],
+      [59 * DAY, { kind: "agent_message", id: "m4", content: text("These are all of them.") }],
+      [59 * DAY, { kind: "turn_finished", outcome: "finished", usage }],
+      [58 * DAY, { kind: "archived", why: "by_hand" }],
+      [6, { kind: "restored" }],
+      [5, { kind: "user_message", id: "m5", device: DESK, content: text("Does it still pass?") }],
+      [5, { kind: "turn_started" }],
+      [4, { kind: "step", id: "s7", action: "run", subject: "npm run check", status: "done", result: text("Checked 214 files in 3.1s. No errors.") }],
+      [4, { kind: "shown", by: "show", content: [shot(0)] }],
+      [4, { kind: "agent_message", id: "m6", content: text("It does.") }],
+      [4, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
+    partlyCleared: scene("Some went, some stay", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Show me every page.") }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "shown", by: "preview", content: [gone(0), gone(1), gone(2), gone(3), gone(4), shot(5), shot(6)] }],
+      [38, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    offline: scene("On a device that's off", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make the list look like this."), gone(1, "away")] }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "step", id: "s1", action: "run", subject: "npm run check", status: "done", result: text("Checked 214 files in 3.1s. No errors.") }],
+      [38, { kind: "shown", by: "show", content: [gone(0, "away")] }],
+      [37, { kind: "shown", by: "show", content: [{ type: "resource", uri: "meh://shown/One refresh for a burst", mime: "text/html", data: { blob: { id: "away-page", bytes: 90_000, text: true } } }] }],
+      [36, { kind: "agent_message", id: "m2", content: text("The list has the new layout.") }],
+      [36, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    severalOffline: scene("Pictures on a device that's off", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Show me every page.") }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "shown", by: "preview", content: [0, 1, 2, 3, 4, 5, 6].map((i) => gone(i, "away")) }],
+      [38, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
     screens: { ...scene("Swipe to finish a to-do", [

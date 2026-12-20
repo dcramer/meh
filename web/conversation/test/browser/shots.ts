@@ -10,6 +10,8 @@ const wanted = process.argv[3];
 await mkdir(folder, { recursive: true });
 
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
+const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click()); ${atRest} document.querySelectorAll(".steps .step-line[aria-expanded=false]").forEach((b) => b.click());`;
+const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  \x1b[32mok\x1b[0m  ${line}`);
@@ -99,6 +101,12 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "plan-used-up", scene: "planUsedUp", height: 560 },
   { name: "signed-out", scene: "signedOut", height: 560 },
   { name: "gallery", scene: "gallery", height: 1700 },
+  { name: "cleared", scene: "cleared", height: 1500 },
+  { name: "cleared-open", scene: "cleared", height: 2600, do: openAll },
+  { name: "cleared-partly", scene: "partlyCleared", height: 640 },
+  { name: "offline", scene: "offline", height: 900, do: OFF },
+  { name: "offline-open", scene: "offline", height: 1000, do: `${OFF} window.steps = {}; ${openAll}` },
+  { name: "offline-several", scene: "severalOffline", height: 560, do: OFF },
   { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
   { name: "long", scene: "long", height: 900, inset: 96, do: `document.querySelector(".scroll").scrollTop -= 1200` },
   { name: "everything", scene: "everything", height: 4600 },

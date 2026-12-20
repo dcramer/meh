@@ -1,9 +1,10 @@
-import { NOT_LOADED, cut, drawValue } from "./cards.ts";
+import { cut, drawValue } from "./cards.ts";
 import { clock } from "./clock.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type PlacedStep, isRunning } from "./items.ts";
 import { codeBlock, diff } from "./markdown-view.ts";
+import { drawNotNow } from "./missing.ts";
 import { open as opens } from "./motion.ts";
 import type { Step } from "./proto.ts";
 import { spent } from "./time.ts";
@@ -138,7 +139,7 @@ class StepRow {
     const { wholeSteps, keep } = this.#context;
     const whole = step.brief ? wholeSteps.get(step.seq) : step;
     const details = drawDetails(step, whole ?? null, this.#context);
-    if (!whole) details.append(failed ? this.#drawFailed() : el("p", { class: "on-its-way" }, "Loading."));
+    if (!whole) details.append(failed ? el("p", {}, ...drawNotNow(() => this.#drawDetails())) : el("p", { class: "on-its-way" }, "Loading."));
     if (this.#details) this.#details.replaceWith(details);
     else this.el.append(details);
     this.#details = details;
@@ -146,11 +147,6 @@ class StepRow {
     wholeSteps.bring(step.seq, (came) => {
       if (this.#details === details && this.#seq === step.seq) keep(this.#button, () => this.#drawDetails(!came), true);
     });
-  }
-
-  #drawFailed(): HTMLElement {
-    const again = el("button", { class: "link", onclick: () => this.#drawDetails() }, "Try again");
-    return el("p", {}, `${NOT_LOADED} `, again);
   }
 
   tick(now: number) {
@@ -171,16 +167,18 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const { send } = context;
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
-  const values = (whole?.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
+  const values = (whole?.brief?.is_gone ? [] : (whole?.result ?? [])).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
   const files = (step.files ?? []).map((file) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
-    return el("p", { class: "file" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
+    return el("p", { class: "edited" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
-  const shown = step.action === "run" ? drawOutput(`$ ${(whole ?? step).subject.trim()}`, text, step.id, context)
+  const command = `$ ${(whole ?? step).subject.trim()}${whole?.brief?.is_cut ? "…" : ""}`;
+  const missing = whole && words.missing(whole);
+  const shown = step.action === "run" ? drawOutput(command, text, step.id, context)
     : !text ? null
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text))
     : drawOutput("", text, step.id, context);
-  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
+  return el("div", { class: "output" }, ...files, shown, missing && el("p", {}, missing), code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {

@@ -1177,7 +1177,7 @@ test("what a step printed is asked for when it opens, once, and can be asked for
   await tab.run(`${unfold} ${frame} document.querySelector(".step-line").click(); ${frame}`);
   assert.deepEqual(await wanted(), []);
   await tab.run(`window.kept = steps; window.steps = {}; ${step}.click(); ${frame}`);
-  assert.match(await output(), /^\$ bun test.*Couldn't load this\..* Try again$/s);
+  assert.match(await output(), /^\$ bun test.*Couldn't load this\. Try again$/s);
   await tab.run(`window.steps = kept; ${button("Try again")}.click(); ${frame}`);
   assert.match(await output(), /Cannot find module "sharp"/);
   await tab.run(`${step}.click(); ${frame} ${step}.click(); ${frame}`);

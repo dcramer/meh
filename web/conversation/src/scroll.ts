@@ -74,6 +74,7 @@ export class Scroll {
   resize(change: () => void) {
     this.settle();
     change();
+    this.#lastTop = this.#box.scrollTop;
     this.settle();
   }
 

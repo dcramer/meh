@@ -1,11 +1,13 @@
-import { NOT_LOADED, address, cardThatOpens } from "./cards.ts";
-import { el, patch } from "./dom.ts";
+import { address, cardThatOpens } from "./cards.ts";
+import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
+import { isCleared, look } from "./missing.ts";
 
 export class ScreenView implements ItemView {
   readonly el: HTMLElement;
   #item: ItemOf<"screen">;
+  #from = "";
   #picture = el("img");
   #thumb = el("span", { class: "thumb" }, this.#picture);
   #title = el("span", { class: "name" });
@@ -18,7 +20,7 @@ export class ScreenView implements ItemView {
     this.#picture.decoding = "async";
     this.#picture.onerror = () => {
       this.#picture.hidden = true;
-      this.#button.title = NOT_LOADED;
+      void look(this.#from, (found) => found === "cleared" && this.update(this.#item));
     };
     const open = () => {
       const { by, id, isOpen, picture } = this.#item;
@@ -36,13 +38,17 @@ export class ScreenView implements ItemView {
     const { title, about, picture, isOpen } = this.#item;
     const block = picture?.block;
     const from = block?.type === "image" ? address(block.mime, block.data) : "";
-    if (from && this.#picture.getAttribute("src") !== from) {
+    const isGone = isCleared(from);
+    if (from && !isGone && this.#from !== from) {
       this.#picture.hidden = false;
       this.#picture.src = from;
     }
+    this.#from = from;
+    this.#thumb.replaceChildren(isGone ? icon("noPicture") : this.#picture);
+    this.#button.disabled = isGone && !isOpen;
     this.#title.textContent = title;
-    const state = isOpen === null ? [] : isOpen ? [el("span", { class: "dot is-open" }), "Live"] : ["Closed"];
-    this.#button.setAttribute("aria-label", [title, isOpen === null ? "" : isOpen ? "Live" : "Closed", about].filter(Boolean).join(", "));
+    const state = isOpen === null ? [] : isOpen ? [el("span", { class: "dot is-open" }), "Live"] : [isGone ? "Image cleared" : "Closed"];
+    this.#button.setAttribute("aria-label", [title, isOpen === null ? "" : isOpen ? "Live" : isGone ? "Image cleared" : "Closed", about].filter(Boolean).join(", "));
     patch(this.#facts, [...state, ...(about ? [`${state.length ? " · " : ""}${about}`] : [])]);
   }
 }

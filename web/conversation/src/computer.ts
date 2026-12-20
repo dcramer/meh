@@ -1,6 +1,7 @@
 import { el } from "./dom.ts";
 
 let computer: string | null = null;
+let isOffline = false;
 
 export function whose(url: string, label: string): HTMLElement | null {
   const { host, hostname } = new URL(url);
@@ -11,9 +12,20 @@ export function whose(url: string, label: string): HTMLElement | null {
   return node;
 }
 
-export function setComputer(next: string | null) {
-  computer = next;
+export function whyNot(): HTMLElement {
+  const node = el("span", { class: "why-not" });
+  sayWhyNot(node);
+  return node;
+}
+
+export function setComputer(next: string | null, isOff: boolean) {
+  [computer, isOffline] = [next, isOff];
   document.querySelectorAll<HTMLElement>(".local").forEach(say);
+  document.querySelectorAll<HTMLElement>(".why-not").forEach(sayWhyNot);
+}
+
+function sayWhyNot(node: HTMLElement) {
+  node.textContent = isOffline && computer ? `${computer} is offline.` : "Couldn't load this.";
 }
 
 function say(node: HTMLElement) {

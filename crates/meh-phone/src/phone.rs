@@ -15,7 +15,7 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
     compose::Start,
-    conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
+    conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Copy, Limits},
     fence::Fence,
     folders, frames,
@@ -60,7 +60,7 @@ use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice},
     extension::Notes,
-    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     words,
 };
@@ -196,7 +196,7 @@ enum Ask {
         text: String,
     },
     Blob {
-        blob: BlobId,
+        blob: String,
     },
     Frame {
         path: String,
@@ -1342,7 +1342,7 @@ impl Actor {
                 question,
                 text,
             } => self.answer_from_outside(id, thread, question, text),
-            Ask::Blob { blob } => self.blob(id, blob),
+            Ask::Blob { blob } => self.blob(id, &blob),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
                 let found = view::found(&self.board.index, &typed, now_ms());
@@ -1625,11 +1625,14 @@ impl Actor {
         });
     }
 
-    fn blob(&self, id: Option<u64>, blob: BlobId) {
+    fn blob(&self, id: Option<u64>, blob: &str) {
         let ear = self.ear.clone();
         self.page.serves().blob(blob, move |found| {
-            let blob =
-                found.map(|(mime, bytes)| json!({"mime": mime, "bytes": STANDARD.encode(bytes)}));
+            let blob = match found {
+                Ok((mime, bytes)) => Ok(json!({"mime": mime, "bytes": STANDARD.encode(bytes)})),
+                Err(NotShown::Cleared) => Ok(json!({"is_cleared": true})),
+                Err(NotShown::NotNow(why)) => Err(why),
+            };
             ear(answer_to(id, blob).to_string());
         });
     }

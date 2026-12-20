@@ -24,7 +24,7 @@ export type Block =
 
 export type BlockRef = { seq: number, index: number };
 
-export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean };
+export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_cut?: boolean };
 
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
@@ -242,7 +242,7 @@ export type Tell =
   | { "tell": "held", thread: Id, held: Held | null }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
-  | { "tell": "computer", name: string | null }
+  | { "tell": "computer", name: string | null, isOffline: boolean }
   | { "tell": "inset", bottom: number, joined: boolean }
   | { "tell": "covered", covered: boolean }
   | { "tell": "choose", number: number | null }

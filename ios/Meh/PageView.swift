@@ -192,6 +192,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             guard stopped.remove(id) == nil else { return }
             if let found, let kind = kind(found), let bytes = (found["bytes"] as? String).flatMap({ Data(base64Encoded: $0) }) {
                 respond(task, status: 200, mime: kind.mime, body: bytes, policy: kind.policy)
+            } else if found?["is_cleared"] as? Bool == true {
+                respond(task, status: 410, mime: "text/plain", body: Data("Cleared.".utf8), policy: nil)
             } else {
                 missing(task)
             }

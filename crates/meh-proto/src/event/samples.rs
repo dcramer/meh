@@ -135,6 +135,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 failed: 2,
             }),
             is_gone: true,
+            is_cut: true,
         }),
     };
     let pr = PullRequest {

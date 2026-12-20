@@ -1,6 +1,8 @@
 use super::*;
 use crate::worker::output::Did;
+use meh_thread::Due;
 use rusqlite::{Connection, params};
+use std::time::Instant;
 
 fn printed_before(bench: &Bench, thread: ThreadId, text: &str, times: u64) {
     let db = Connection::open(bench.dir.join("threads.db")).unwrap();
@@ -135,7 +137,7 @@ async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
     bench.worker.stop().await;
     printed_before(&bench, thread, "a line", 500);
     let db = Connection::open(bench.dir.join("threads.db")).unwrap();
-    let long_ago = "UPDATE threads SET summary = json_set(summary, '$.archived_at_ms', 1)";
+    let long_ago = "UPDATE threads SET summary = json_set(summary, '$.archived_at_ms', 1, '$.last_active_ms', 1)";
     db.execute(long_ago, []).unwrap();
     bench.restart();
     let worker = bench.worker.clone();
@@ -149,21 +151,26 @@ async fn whats_archived_for_a_month_is_let_go_and_one_being_restored_isnt() {
         step.brief.is_some_and(|brief| brief.is_gone)
     };
     let last = worker.summary(thread).unwrap().seq - 1;
+    let start = Instant::now();
+    let looks_after = |hours: u32| {
+        let at = start + Due::STAYS_FOR * hours;
+        let look = |store: &mut Store| store.next_to_let_go(now_ms(), at);
+        worker.shared.store.with(look).unwrap()
+    };
     tidies().await;
-    assert!(!is_gone(last), "it's off");
+    assert!(!is_gone(last), "it was only seen now");
 
-    let lets_go = || worker.shared.store.with(|store| store.lets_go());
-    lets_go();
+    assert_eq!(looks_after(2), Some(thread));
     assert_eq!(worker.keep_some_output_apart().await.unwrap(), Did::Some);
     assert!(is_gone(last - 499) && !is_gone(last), "a piece at a time");
     worker.restore(thread).await.unwrap();
-    lets_go();
+    assert_eq!(looks_after(4), Some(thread), "it was listed before");
     tidies().await;
     assert!(!is_gone(last), "it's back, so the rest stays");
 
     let archive = worker.archive(thread, Archived::ByHand);
     archive.await.unwrap();
-    lets_go();
+    assert_eq!((looks_after(6), looks_after(8)), (None, None));
     tidies().await;
     assert!(!is_gone(last), "its month starts over");
 }

@@ -1,7 +1,8 @@
-import { NOT_LOADED, address } from "./cards.ts";
+import { address } from "./cards.ts";
 import { el, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf, Picture } from "./items.ts";
+import { type Found, drawCleared, drawNotNow, isCleared, look } from "./missing.ts";
 import * as words from "./words.ts";
 
 const MOST_TILES = 4;
@@ -19,14 +20,17 @@ export class GalleryView implements ItemView {
 
   constructor(item: ItemOf<"gallery">, context: ViewContext) {
     this.#context = context;
-    this.#tiles = new Tiles(context);
-    this.el = row(item, el("figure", { class: "gallery" }, this.#tiles.el, this.#caption));
+    this.#tiles = new Tiles(context, () => this.#describe());
+    this.el = row(item, el("figure", { class: "gallery" }, this.#tiles.el, this.#caption, this.#tiles.cleared));
     this.update(item);
   }
 
   update(item: Item) {
-    const { pictures } = item as ItemOf<"gallery">;
-    this.#tiles.update(pictures);
+    this.#tiles.update((item as ItemOf<"gallery">).pictures);
+  }
+
+  #describe() {
+    const pictures = this.#tiles.here;
     const [only, ...more] = pictures;
     const name = only && !more.length ? nameOf(only) : "";
     const from = only && !more.length && name ? words.source(only.by) : null;
@@ -37,23 +41,66 @@ export class GalleryView implements ItemView {
 
 export class Tiles {
   readonly el = el("div", { class: "tiles" });
+  readonly cleared = el("div");
   #context: ViewContext;
-  #drawn = new Map<string, { el: HTMLButtonElement; from: string }>();
+  #changed: () => void;
+  #drawn = new Map<string, { el: HTMLElement; from: string }>();
+  #failing = new Set<string>();
+  #notNow = el("p", { class: "not-now" });
   #more = el("span", { class: "more-pictures" });
   #pictures: Picture[] = [];
 
-  constructor(context: ViewContext) {
+  constructor(context: ViewContext, changed = () => {}) {
     this.#context = context;
+    this.#changed = changed;
   }
 
-  update(pictures: Picture[]) {
-    this.#pictures = pictures;
+  get here(): Picture[] {
+    return this.#pictures.filter((picture) => !isCleared(src(picture)));
+  }
+
+  update(all: Picture[]) {
+    this.#pictures = all;
+    const pictures = this.here;
+    const gone = all.filter((picture) => !pictures.includes(picture));
+    this.el.hidden = !pictures.length;
+    this.cleared.hidden = !gone.length;
+    if (gone.length) patch(this.cleared, [drawCleared(words.pictures(gone, nameOf(gone[0]!)), "noPicture")]);
+    this.#draw(pictures);
+    this.#sayNotNow(pictures);
+    this.#changed();
+  }
+
+  #sayNotNow(pictures: Picture[]) {
+    const isAny = pictures.some(({ key }) => this.#failing.has(key));
+    if (!isAny) return this.#notNow.remove();
+    if (!this.#notNow.isConnected) this.#notNow.replaceChildren(...drawNotNow(() => this.#tryAgain()));
+    if (pictures.length === 1) this.el.firstElementChild!.append(this.#notNow);
+    else this.el.after(this.#notNow);
+  }
+
+  #tryAgain() {
+    for (const key of this.#failing) {
+      this.#drawn.get(key)?.el.remove();
+      this.#drawn.delete(key);
+    }
+    this.#failing.clear();
+    this.update(this.#pictures);
+  }
+
+  #draw(pictures: Picture[]) {
     const shown = pictures.slice(0, MOST_TILES);
     this.el.className = `tiles ${pictures.length === 1 ? "one" : "several"}`;
     const across = shown.reduce((sum, picture) => sum + shapeInRow(picture), 0);
     const gaps = GAP_PX * (shown.length - 1);
     this.el.style.width = pictures.length === 1 ? "" : `min(var(--row), ${Math.round(across * TALLEST_PX + gaps)}px)`;
     this.el.style.setProperty("--tall", `round(down, min(${TALLEST_PX}px, (var(--row) - ${gaps}px) / ${across}), 1px)`);
+    const keys = new Set(shown.map(({ key }) => key));
+    for (const [key, tile] of this.#drawn) {
+      if (keys.has(key)) continue;
+      tile.el.remove();
+      this.#drawn.delete(key);
+    }
     shown.forEach((picture, i) => {
       const from = src(picture);
       let tile = this.#drawn.get(picture.key);
@@ -66,7 +113,7 @@ export class Tiles {
       shape(tile.el, picture, pictures.length === 1);
     });
     const left = pictures.length - MOST_TILES;
-    if (left <= 0) return;
+    if (left <= 0) return this.#more.remove();
     this.#more.textContent = `+${left}`;
     this.el.lastElementChild!.append(this.#more);
   }
@@ -78,13 +125,23 @@ export class Tiles {
     image.decoding = "async";
     image.loading = "lazy";
     const tile = el("button", { class: "tile", label: name ? `Look at ${name}` : "Look at this image", onclick: () => {
-      const at = this.#pictures.findIndex((one) => one.key === picture.key);
-      this.#context.look(this.#pictures, at, tile);
+      const pictures = this.here;
+      this.#context.look(pictures, pictures.findIndex((one) => one.key === picture.key), tile);
     } }, image);
     image.onload = () => tile.classList.add("there");
-    image.onerror = () => image.replaceWith(el("span", { class: "still" }, NOT_LOADED));
+    image.onerror = () => void look(from, (found) => this.#failed(picture.key, tile, from, found));
     image.src = from;
     return tile;
+  }
+
+  #failed(key: string, tile: HTMLElement, from: string, found: Found) {
+    if (this.#drawn.get(key)?.el !== tile) return;
+    if (found === "cleared") return this.update(this.#pictures);
+    const still = el("div", { class: "tile" });
+    tile.replaceWith(still);
+    this.#drawn.set(key, { el: still, from });
+    this.#failing.add(key);
+    this.update(this.#pictures);
   }
 }
 

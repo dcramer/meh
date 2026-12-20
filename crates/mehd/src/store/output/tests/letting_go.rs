@@ -1,7 +1,12 @@
 use super::*;
-use crate::store::LettingGo;
+use crate::store::Local;
 use meh_link::api::threads::SearchThreads;
-use meh_proto::{event::Archived, id::DeviceId};
+use meh_proto::{
+    event::Archived,
+    id::{DeviceId, ProjectId},
+};
+use meh_thread::Due;
+use std::time::Instant;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const ARCHIVED: u64 = 10 * DAY;
@@ -35,17 +40,26 @@ fn archived() -> (Kept, Store) {
     moves_all(&mut store);
     store.append(old.thread, 3, a_long_command()).unwrap();
     store.append(old.thread, ARCHIVED, archive()).unwrap();
-    store.lets_go();
     (old, store)
+}
+
+fn looks(store: &mut Store, now_ms: u64) -> Option<ThreadId> {
+    let last = store.letting_go.looked.unwrap_or_else(Instant::now);
+    let next = store.next_to_let_go(now_ms, last + Due::STAYS_FOR);
+    next.unwrap()
 }
 
 fn lets_go(store: &mut Store, now_ms: u64) -> usize {
     let mut pieces = 0;
-    while let Some(thread) = store.next_to_let_go(now_ms).unwrap() {
+    looks(store, now_ms);
+    let mut next = looks(store, now_ms);
+    let at = store.letting_go.looked.unwrap_or_else(Instant::now);
+    while let Some(thread) = next {
         match store.let_go_of_some(thread, now_ms).unwrap() {
             true => pieces += 1,
             false => store.has_let_go(thread),
         }
+        next = store.next_to_let_go(now_ms, at).unwrap();
     }
     pieces
 }
@@ -64,22 +78,12 @@ fn is_all_there(store: &mut Store, thread: ThreadId) -> bool {
 }
 
 #[test]
-fn it_waits_for_the_page_to_say_what_was_cleared() {
-    let (old, mut store) = archived();
-    store.letting_go = LettingGo::default();
-    assert_eq!(lets_go(&mut store, 1000 * DAY), 0);
-    assert!(!store.let_go_of_some(old.thread, 1000 * DAY).unwrap());
-    assert!(is_all_there(&mut store, old.thread));
-}
-
-#[test]
 fn after_a_month_output_goes_and_the_conversation_stays() {
     let (old, mut store) = archived();
     let before = old.reads(&mut store);
     assert_eq!(lets_go(&mut store, GOES - 1), 0);
     assert_eq!(old.reads(&mut store), before);
 
-    store.lets_go();
     assert_eq!(lets_go(&mut store, GOES), 1);
     assert_eq!(kept(&store), (0, 0));
     assert_eq!(store.after(old.thread, 0, 1000).unwrap(), before.short);
@@ -95,6 +99,52 @@ fn after_a_month_output_goes_and_the_conversation_stays() {
     }
     assert!(finds(&store, START), "the start of its command stays");
     assert!(!finds(&store, END), "the rest went");
+}
+
+#[test]
+fn of_old_threads_only_one_archived_for_longer_than_a_month_loses_anything() {
+    const NOW: u64 = 100 * DAY;
+    let old = Kept::old();
+    let mut before_that = Store::of(Connection::open(old.path()).unwrap(), None);
+    let created = before_that.after(old.thread, 0, 1).unwrap().remove(0).kind;
+    let project = ProjectId::made_at(1);
+    let mut archived_on = |n: u64, day: u64, then: Option<EventKind>| {
+        let (thread, first) = (ThreadId::made_at(n), vec![created.clone()]);
+        let store = &mut before_that;
+        store
+            .create(thread, project, 1, first, &Local::default())
+            .unwrap();
+        for kind in every_kind_of_output() {
+            store.append(thread, 2, kind).unwrap();
+        }
+        store.append(thread, day * DAY, archive()).unwrap();
+        if let Some(kind) = then {
+            store.append(thread, 99 * DAY, kind).unwrap();
+        }
+        thread
+    };
+    let pinned = EventKind::Pinned { pinned: true };
+    let keeps = [
+        archived_on(11, 71, None),
+        archived_on(12, 10, Some(EventKind::Restored)),
+        archived_on(13, 10, Some(pinned)),
+        old.thread,
+    ];
+    let goes = archived_on(14, 69, None);
+    drop(before_that);
+
+    let mut store = old.open();
+    let before = keeps.map(|thread| reads(&mut store, thread));
+    let its = reads(&mut store, goes);
+    moves_all(&mut store);
+    lets_go(&mut store, NOW);
+    assert_eq!(keeps.map(|thread| reads(&mut store, thread)), before);
+    assert_eq!(kept(&store), (4 * 8, 4 * 3));
+    assert_eq!(store.after(goes, 0, 1000).unwrap(), its.short);
+    for whole in &its.whole {
+        let now = store.opened(goes, whole.seq - 1).unwrap().unwrap();
+        assert_eq!(is_gone(&now), has_output(whole));
+    }
 }
 
 #[test]
@@ -116,7 +166,8 @@ fn one_restored_in_the_middle_keeps_what_is_left_and_what_comes() {
         store.append(old.thread, 4, printed("a line")).unwrap();
     }
     store.append(old.thread, ARCHIVED, archive()).unwrap();
-    assert_eq!(store.next_to_let_go(GOES).unwrap(), Some(old.thread));
+    assert_eq!(looks(&mut store, GOES), None);
+    assert_eq!(looks(&mut store, GOES), Some(old.thread));
     assert!(store.let_go_of_some(old.thread, GOES).unwrap());
     let (steps, _) = kept(&store);
     assert!(steps > 100, "{steps}");
@@ -130,11 +181,11 @@ fn one_restored_in_the_middle_keeps_what_is_left_and_what_comes() {
 #[test]
 fn only_the_archived_thread_loses_anything() {
     let (old, mut store) = archived();
-    let (other, project) = (ThreadId::made_at(5), meh_proto::id::ProjectId::made_at(1));
+    let (other, project) = (ThreadId::made_at(5), ProjectId::made_at(1));
     let created = store.after(old.thread, 0, 1).unwrap().remove(0).kind;
     let first = vec![created, a_long_command(), printed("a line")];
     store
-        .create(other, project, 5, first, &crate::store::Local::default())
+        .create(other, project, 5, first, &Local::default())
         .unwrap();
     let its = reads(&mut store, other);
     lets_go(&mut store, GOES);
@@ -203,8 +254,7 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
     };
     assert!(is_whole(&store, said[0]) && is_whole(&store, blobs(&answer)[0]));
     assert_eq!(store.blob(said[1], old.thread).unwrap(), None);
-    store.lets_go();
-    assert_eq!(store.next_to_let_go(GOES).unwrap(), None, "that's all");
+    assert_eq!(lets_go(&mut store, GOES), 0, "that's all");
 
     store.delete(old.thread, GOES).unwrap();
     while store.forget_some_of_deleted().unwrap() {}
@@ -216,12 +266,9 @@ fn what_hadnt_moved_yet_moves_and_goes() {
     let old = Kept::old();
     let mut store = old.open();
     store.append(old.thread, ARCHIVED, archive()).unwrap();
-    store.lets_go();
     assert_eq!(lets_go(&mut store, GOES), 0);
     moves_all(&mut store);
     assert_eq!(kept(&store), (8, 3));
-    assert_eq!(lets_go(&mut store, GOES), 0, "it only looks once an hour");
-    store.lets_go();
     lets_go(&mut store, GOES);
     assert_eq!(kept(&store), (0, 0));
 }
@@ -256,7 +303,6 @@ fn wherever_letting_go_stops_nothing_else_is_lost_and_it_goes_on() {
             let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
             assert!(now == *whole || is_gone(&now), "{at}: {now:?}");
         }
-        store.lets_go();
         lets_go(&mut store, GOES);
         assert_eq!(kept(&store), (0, 0), "{at}");
         assert!(finds(&store, START) && !finds(&store, END), "{at}");
@@ -287,7 +333,6 @@ fn nothing_goes_while_an_update_is_on_trial() {
     drop(store);
     let trial = OnTrial::begin(old);
     let mut store = trial.old.open();
-    store.lets_go();
     assert_eq!(lets_go(&mut store, 1000 * DAY), 0);
     let thread = trial.old.thread;
     assert!(!store.let_go_of_some(thread, 1000 * DAY).unwrap());

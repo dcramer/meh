@@ -1,5 +1,6 @@
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
+import { type Found, blobUrl, drawNotNow, look } from "./missing.ts";
 import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
@@ -44,8 +45,8 @@ export class AppFrames {
     });
   }
 
-  create(block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef): HTMLElement {
-    const frame = new AppFrame(this.#around, block, ref, this.#heights);
+  create(block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, cleared: () => void): HTMLElement {
+    const frame = new AppFrame(this.#around, block, ref, this.#heights, cleared);
     this.#frames.set(frame.el, frame);
     this.#seen.observe(frame.el);
     return frame.el;
@@ -79,19 +80,25 @@ class AppFrame {
   #around: Around;
   #app: Extract<Block, { type: "app" }> | null;
   #ref: BlockRef;
+  #from: string | null;
+  #cleared: () => void;
   #stage: HTMLElement;
   #ask = el("div", { class: "ask-app", hidden: true });
   #frame: HTMLIFrameElement | null = null;
   #leaving: ReturnType<typeof setTimeout> | undefined;
   #ready = false;
   #calls = 0;
+  #isSeen = false;
   #heights: Map<string, number>;
 
-  constructor(around: Around, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>) {
+  constructor(around: Around, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>, cleared: () => void) {
     this.#around = around;
     this.#heights = heights;
     this.#app = block.type === "app" ? block : null;
     this.#ref = ref;
+    const data = block.type === "app" ? block.html : block.data;
+    this.#from = "blob" in data ? blobUrl(data) : null;
+    this.#cleared = cleared;
     this.#stage = el("div", { class: "stage" });
     if (!around.whole) this.#stage.style.height = `${heights.get(keyOf(ref)) ?? HEIGHT.first}px`;
     this.el = el("div", { class: "frame" }, this.#stage, this.#ask);
@@ -104,6 +111,7 @@ class AppFrame {
 
   seen(visible: boolean) {
     clearTimeout(this.#leaving);
+    this.#isSeen = visible;
     if (visible) this.#start();
     else if (this.#frame) this.#leaving = setTimeout(() => this.#leave(), LINGER_MS);
   }
@@ -112,6 +120,14 @@ class AppFrame {
     if (this.#frame) return;
     const url = this.#around.frameUrl(this.#ref);
     if (!url) return this.#still("Apps can't run here. Open it on another device.");
+    if (this.#from) void look(this.#from, (found) => this.#show(url, found));
+    else this.#show(url, "here");
+  }
+
+  #show(url: string, found: Found) {
+    if (found === "cleared") return this.#cleared();
+    if (found === "not now") return this.#stage.replaceChildren(el("p", { class: "still" }, ...drawNotNow(() => this.#start())));
+    if (this.#frame || !this.#isSeen) return;
     const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
@@ -130,6 +146,7 @@ class AppFrame {
 
   stop() {
     clearTimeout(this.#leaving);
+    this.#isSeen = false;
     this.#frame = null;
     this.#ready = false;
     this.#settle?.(false);

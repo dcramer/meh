@@ -13,6 +13,7 @@ import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
+import { redrawsWith, setThread, triesAgain } from "./missing.ts";
 import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
@@ -154,6 +155,7 @@ const scroll = new Scroll(box, column, conversation.el, {
     showLatest();
   },
 });
+redrawsWith((change) => scroll.resize(change));
 new ResizeObserver(() => {
   const height = tray.el.offsetHeight;
   scroll.resize(() => root.style.setProperty("--tray", `${height}px`));
@@ -428,6 +430,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     scroll.forgetWaiting();
     tellClosable();
     thread = id;
+    setThread(id);
     log = new Log(events);
     turns = new Turns();
     drawnAside = "";
@@ -453,6 +456,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   only({ thread: id, at, block }) {
     const began = performance.now();
     thread = id;
+    setThread(id);
     whole = true;
     frames.clear();
     document.body.replaceChildren(drawWhole(block, at, { send, frames, hasPanel: host.hasPanel }));
@@ -538,8 +542,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   covered({ covered }) {
     document.body.inert = covered;
   },
-  computer({ name }) {
-    setComputer(name);
+  computer({ name, isOffline }) {
+    setComputer(name, isOffline);
+    if (!isOffline) triesAgain();
   },
   answering({ answer }) {
     dock.sending(answer);

@@ -3,7 +3,7 @@ use crate::{
     log_error, now_ms,
     store::{MadeSmall, StoreError},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 const REST: Duration = Duration::from_millis(100);
@@ -102,7 +102,7 @@ impl Worker {
     }
 
     async fn let_something_go(&self) -> Result<bool> {
-        let next = self.with_store(|store| store.next_to_let_go(now_ms()));
+        let next = self.with_store(|store| store.next_to_let_go(now_ms(), Instant::now()));
         let Some(thread) = next.await? else {
             return Ok(false);
         };

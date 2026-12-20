@@ -2,12 +2,12 @@ use crate::{fence, hub::Hub, web::Web};
 use gpui_kit::*;
 use meh_client::{
     board::Board,
-    conversation::{Around, Conversation, Own, Serves, View, Wants},
+    conversation::{Around, Conversation, NotShown, Own, Serves, View, Wants},
     copies::Copies,
     said::Place,
     tells::{Host, Platform},
 };
-use meh_proto::id::{BlobId, ThreadId};
+use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -227,6 +227,10 @@ fn missing() -> Response<Cow<'static, [u8]>> {
     answer(404, "text/plain", None, Cow::Borrowed(b"Not here."))
 }
 
+fn cleared() -> Response<Cow<'static, [u8]>> {
+    answer(410, "text/plain", None, Cow::Borrowed(b"Cleared."))
+}
+
 fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
     let policy = Some("default-src 'none'; sandbox".into());
     answer(200, mime, policy, bytes.into())
@@ -243,14 +247,14 @@ fn serve_page(serves: Serves) -> Serve {
                 Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
             ));
         }
-        let blob = path.strip_prefix("/blob/");
-        let Some(blob) = blob.and_then(|id| id.parse::<BlobId>().ok()) else {
+        let Some(blob) = path.strip_prefix("/blob/") else {
             return responder.respond(missing());
         };
         serves.blob(blob, |found| {
             responder.respond(match found {
                 Ok((mime, bytes)) => blob_answer(&mime, bytes),
-                Err(_) => missing(),
+                Err(NotShown::Cleared) => cleared(),
+                Err(NotShown::NotNow(_)) => missing(),
             });
         });
     })

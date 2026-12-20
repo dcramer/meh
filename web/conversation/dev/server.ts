@@ -63,7 +63,9 @@ export async function serve({ port = 0 } = {}) {
       });
     }
     if (url.pathname.startsWith("/blob/")) {
-      const blob = blobs[decodeURIComponent(url.pathname.slice(6))];
+      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      if (id.startsWith("cleared-")) return reply(410, "text/plain", "Cleared");
+      const blob = blobs[id];
       return blob
         ? reply(200, blob.mime, blob.body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" })
         : reply(404, "text/plain", "No such blob");

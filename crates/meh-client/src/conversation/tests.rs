@@ -565,6 +565,26 @@ async fn a_page_hears_only_what_changed_around_it() {
 }
 
 #[tokio::test]
+async fn a_picture_of_another_thread_is_never_asked_of_the_open_one() {
+    let mut threads = Threads::new();
+    let [open, other] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.page.open(&bench.board, open, None);
+    let answer = |of: ThreadId| {
+        let served = Arc::new(Mutex::new(None));
+        let hears = served.clone();
+        let path = format!("{of}/{}", BlobId::made_at(1));
+        bench.page.serves().blob(&path, move |found| {
+            *hears.lock().expect("an answer") = Some(found);
+        });
+        served.lock().expect("an answer").take()
+    };
+    assert!(matches!(answer(other), Some(Err(NotShown::NotNow(_)))));
+    assert_eq!(answer(open), None, "it's asked of its device");
+}
+
+#[tokio::test]
 async fn a_page_knows_which_computer_its_thread_is_on_unless_thats_here() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});
@@ -574,17 +594,26 @@ async fn a_page_knows_which_computer_its_thread_is_on_unless_thats_here() {
     bench.ready();
     let named = |bench: &Bench| {
         let told = bench.told("computer");
-        told.last().map(|told| told["name"].clone())
+        let told = told.last().cloned();
+        told.map(|told| (told["name"].clone(), told["isOffline"] == true))
     };
-    assert_eq!(named(&bench), Some(Value::Null), "no thread is open");
+    let not_named = Some((Value::Null, false));
+    assert_eq!(named(&bench), not_named, "no thread is open");
     bench.page.open(&bench.board, thread, None);
-    assert_eq!(named(&bench), Some(json!("linux-02")));
+    let here = |is_offline| Some((json!("linux-02"), is_offline));
+    assert_eq!(named(&bench), here(false));
+    bench.board.index.beneath(|index| {
+        let info = index.workers.get_mut(&worker);
+        info.expect("it's there").online = false;
+    });
+    bench.page.shows(&bench.board);
+    assert_eq!(named(&bench), here(true));
     let workers_here = BTreeSet::from([worker]);
     bench.is_in(Around {
         workers_here,
         ..around()
     });
-    assert_eq!(named(&bench), Some(Value::Null));
+    assert_eq!(named(&bench), not_named);
 }
 
 #[tokio::test]

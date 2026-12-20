@@ -1348,7 +1348,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
     let brief = Some(Brief {
         exit_code: Some(101),
         tests,
-        is_gone: false,
+        ..Brief::default()
     });
     let mut events = remote.follow(thread).await;
     let (seq, kept) = next_step(&mut events).await;

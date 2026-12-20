@@ -14,7 +14,7 @@ use meh_proto::{
     id::ThreadId,
     thread::{Doing, Later, Summary},
 };
-use meh_thread::may_let_go;
+use meh_thread::Due;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     os::unix::fs::MetadataExt as _,
@@ -87,8 +87,12 @@ impl Desk {
     }
 
     async fn tidy_folders(&self) {
+        let mut due = Due::default();
         loop {
-            log_error("couldn't clean up old folders", self.clean_folders().await);
+            log_error(
+                "couldn't clean up old folders",
+                self.clean_folders(&mut due).await,
+            );
             log_error("couldn't clean up after chats", self.clean_chats().await);
             log_error("couldn't clean up old files", self.clean_files().await);
             log_error(
@@ -245,16 +249,18 @@ impl Desk {
         Ok(meh_telemetry::blocking(clean).await??)
     }
 
-    async fn clean_folders(&self) -> Result<(), WorkerError> {
+    async fn clean_folders(&self, due: &mut Due) -> Result<(), WorkerError> {
         let state = self.state();
         let mut archived = vec![];
-        for (thread, (project, summary)) in self.worker().all()? {
+        let all = self.worker().all()?;
+        let summaries = all.iter().map(|(thread, (_, summary))| (*thread, summary));
+        let due = due.look(summaries, now_ms(), Instant::now());
+        for (thread, (project, summary)) in all {
             let local = self.worker().local(thread)?;
             if local.removed {
-                let now_ms = now_ms();
                 if !local.forgotten
-                    && may_let_go(&summary, now_ms)
-                    && let Err(error) = self.worker().forget_folder(thread, now_ms).await
+                    && due.contains(&thread)
+                    && let Err(error) = self.worker().forget_folder(thread, now_ms()).await
                 {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
                 }

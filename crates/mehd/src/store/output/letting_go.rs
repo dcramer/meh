@@ -4,35 +4,21 @@ use crate::{
     store::{APART, Result, Store, StoreError, read_summary, search},
 };
 use meh_proto::id::{BlobId, ThreadId};
-use meh_thread::may_let_go;
+use meh_thread::{Due, may_let_go};
 use rusqlite::{CachedStatement, OptionalExtension, TransactionBehavior, params};
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeSet, time::Instant};
 
-const LETS_GO: bool = false;
 const WITH_ITS_MESSAGE: i64 = -1;
-const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 
 const MOST_STEPS: usize = 200;
 const MOST_FILES: usize = 10;
 const MOST_BYTES: i64 = 2 * 1024 * 1024;
 
+#[derive(Default)]
 pub struct LettingGo {
-    is_on: bool,
-    looked: Option<Instant>,
+    pub(super) looked: Option<Instant>,
+    due: Due,
     threads: Vec<ThreadId>,
-}
-
-impl Default for LettingGo {
-    fn default() -> Self {
-        Self {
-            is_on: LETS_GO,
-            looked: None,
-            threads: vec![],
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -136,31 +122,22 @@ impl Output {
 }
 
 impl Store {
-    #[cfg(test)]
-    pub fn lets_go(&mut self) {
-        self.letting_go = LettingGo {
-            is_on: true,
-            ..LettingGo::default()
-        };
-    }
-
-    pub fn next_to_let_go(&mut self, now_ms: u64) -> Result<Option<ThreadId>> {
-        if !self.letting_go.is_on || !self.is_settled {
+    pub fn next_to_let_go(&mut self, now_ms: u64, at: Instant) -> Result<Option<ThreadId>> {
+        if !self.is_settled {
             return Ok(None);
         }
         let looked = self.letting_go.looked;
-        let looks = looked.is_none_or(|at| at.elapsed() >= LOOKS_AGAIN_AFTER);
+        let looks = looked.is_none_or(|last| at.saturating_duration_since(last) >= Due::STAYS_FOR);
         if self.letting_go.threads.is_empty() && looks {
-            self.letting_go.looked = Some(Instant::now());
-            for (thread, (_, summary)) in self.all()? {
-                let has_any = || {
-                    let any = self.output.has_any(thread);
-                    log_error("couldn't look for what a thread printed", any)
-                };
-                if may_let_go(&summary, now_ms) && has_any() == Some(true) {
-                    self.letting_go.threads.push(thread);
-                }
-            }
+            let all = self.all()?;
+            let all = all.iter().map(|(thread, (_, summary))| (*thread, summary));
+            let mut due = self.letting_go.due.look(all, now_ms, at);
+            due.retain(|thread| {
+                let any = self.output.has_any(*thread);
+                log_error("couldn't look for what a thread printed", any) == Some(true)
+            });
+            self.letting_go.looked = Some(at);
+            self.letting_go.threads = due;
         }
         Ok(self.letting_go.threads.last().copied())
     }
@@ -171,8 +148,7 @@ impl Store {
 
     pub fn let_go_of_some(&mut self, thread: ThreadId, now_ms: u64) -> Result<bool> {
         let summary = read_summary(&self.db, thread)?.ok_or(StoreError::NoThread)?;
-        let may = self.letting_go.is_on && self.is_settled && may_let_go(&summary, now_ms);
-        if !may {
+        if !self.is_settled || !may_let_go(&summary, now_ms) {
             return Ok(false);
         }
         let not_heard = self.files_not_heard(thread)?;

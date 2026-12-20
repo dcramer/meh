@@ -1,7 +1,7 @@
-import { NOT_LOADED } from "./cards.ts";
 import { el } from "./dom.ts";
 import type { ItemView, ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
+import { drawNotNow } from "./missing.ts";
 
 export class AwayView implements ItemView {
   readonly el: HTMLElement;
@@ -26,7 +26,6 @@ export class AwayView implements ItemView {
   }
 
   #failed() {
-    const again = el("button", { class: "link", onclick: () => this.#bring() }, "Try again");
-    this.#said.replaceChildren(`${NOT_LOADED} `, again);
+    this.#said.replaceChildren(...drawNotNow(() => this.#bring()));
   }
 }

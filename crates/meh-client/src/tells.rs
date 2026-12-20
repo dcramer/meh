@@ -127,6 +127,7 @@ pub enum Tells<'a> {
     },
     Computer {
         name: Option<&'a str>,
+        is_offline: bool,
     },
     Inset {
         bottom: f32,

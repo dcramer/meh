@@ -18,6 +18,8 @@ pub struct Brief {
     pub tests: Option<Tests>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_gone: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_cut: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,8 +46,10 @@ pub fn in_brief(events: Vec<Event>) -> Vec<Event> {
 
 impl Step {
     pub fn is_gone(&mut self) {
+        let shortest_cut = MOST_OF_A_COMMAND + 1 - char::MAX.len_utf8();
+        let is_cut = self.kind == StepKind::Run && self.subject.len() >= shortest_cut;
         if let Some(brief) = &mut self.brief {
-            brief.is_gone = true;
+            (brief.is_gone, brief.is_cut) = (true, is_cut);
         }
     }
 
@@ -64,6 +68,7 @@ impl Step {
             exit_code: exit_code(&output).filter(|_| is_run && self.status == StepStatus::Failed),
             tests: tests(&output).filter(|_| is_run && self.status != StepStatus::Running),
             is_gone: false,
+            is_cut: false,
         });
         if is_long {
             let end = self.subject.floor_char_boundary(MOST_OF_A_COMMAND);
@@ -227,7 +232,7 @@ mod tests {
                 passed: 40,
                 failed: 2,
             }),
-            is_gone: false,
+            ..Brief::default()
         };
         assert_eq!(step(short.clone()).brief, Some(wanted));
         assert_eq!(short.clone().brief(), short, "again changes nothing");
@@ -241,6 +246,15 @@ mod tests {
         let short = step(run(&long, StepStatus::Running, vec![]).brief());
         assert_eq!(short.subject.len(), MOST_OF_A_COMMAND);
         assert!(short.brief.is_some());
+        for (command, is_cut) in [(&*short.subject, true), ("cargo build", false)] {
+            let result = vec![Block::text("a line")];
+            let mut gone = step(run(command, StepStatus::Done, result).brief());
+            gone.is_gone();
+            assert_eq!(
+                gone.brief.map(|its| (its.is_gone, its.is_cut)),
+                Some((true, is_cut))
+            );
+        }
         let whole = run("ls", StepStatus::Done, vec![]);
         assert_eq!(whole.clone().brief(), whole);
     }

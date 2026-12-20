@@ -519,7 +519,10 @@ fn tells() -> String {
         },
         Tells::Look { look },
         Tells::Names { names },
-        Tells::Computer { name: Some("desk") },
+        Tells::Computer {
+            name: Some("desk"),
+            is_offline: true,
+        },
         Tells::Inset {
             bottom: 8.,
             joined: true,

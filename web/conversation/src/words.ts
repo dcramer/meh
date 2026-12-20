@@ -211,6 +211,15 @@ export function output(step: Step): string {
   return (step.result ?? []).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
+export function missing(step: Step): string | null {
+  const { is_gone: isGone, is_cut: isCut } = step.brief ?? {};
+  const printed = step.result?.some((block) => block.type === "text" || block.type === "structured");
+  if (isGone && isCut) return printed ? "The rest and its output were cleared" : "The rest was cleared";
+  if (isGone) return "Output cleared";
+  const isOver = step.action === "run" && step.status !== "running";
+  return isOver && !withoutColours(output(step)).trim() && !step.result?.some((block) => block.type !== "text") ? "No output" : null;
+}
+
 export function testResult(step: Step): string | null {
   const { passed = 0, failed = 0 } = step.brief?.tests ?? {};
   if (failed) return `${failed} of ${count(passed + failed, "test")} failed.`;
@@ -266,6 +275,14 @@ export function gallery(pictures: Picture[]): Part[] {
   const all = [...same.values()];
   if (all.every(({ from }) => !from)) return [];
   return listed(all.map(({ noun, from, count: n }) => [count(n, noun), ...(from ? [" from ", from] : [])]));
+}
+
+export function pictures(all: Picture[], name: string): string {
+  const isSent = all.some(({ by }) => by === "");
+  if (all.length === 1 && !isSent && name) return name;
+  const isEach = !isSent && all.every(isScreenshot);
+  if (all.length > 1) return count(all.length, isEach ? "screenshot" : "image");
+  return isEach ? "Screenshot" : "Image";
 }
 
 export const unanswered = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: question }, "” It stopped before you answered."];

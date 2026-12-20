@@ -9,5 +9,6 @@ function emptied(block: Block): Block {
 
 export function inBrief(event: Event): Event {
   if (event.kind !== "step" || !(event.brief || event.result?.some(isLeftOut))) return event;
-  return { ...event, brief: event.brief ?? {}, ...(event.result && { result: event.result.map(emptied) }) };
+  const { is_gone: _, is_cut: __, ...brief } = event.brief ?? {};
+  return { ...event, brief, ...(event.result && { result: event.result.map(emptied) }) };
 }
