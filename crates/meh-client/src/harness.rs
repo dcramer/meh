@@ -144,12 +144,12 @@ const ANTIGRAVITY: About = About {
         Way {
             by: By::AgentPlatform,
             name: "Google Cloud project",
-            detail: "Billed to the project, through gcloud",
+            detail: "Billed to the project",
         },
         Way {
             by: By::Subscription,
             name: "Google account",
-            detail: "Google may suspend accounts used outside its own apps",
+            detail: "Free, Plus, Pro or Ultra",
         },
     ],
     key: Key {
@@ -164,9 +164,7 @@ const ANTIGRAVITY: About = About {
         signed_in_nameless: Some("Signed in with Google"),
     },
     limits: Limits::OnlyOnceHit {
-        about: "Antigravity only tells you once you've hit a limit, and when it resets. Google has said that \
-                using an account outside its own apps risks a suspension. An API key or Agent \
-                Platform doesn't.",
+        about: "Antigravity only tells you once you've hit a limit, and when it resets.",
     },
 };
 
