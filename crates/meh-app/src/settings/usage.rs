@@ -50,8 +50,8 @@ impl Shell {
         let kept = hub.usage.known();
         let uncounted = kept.map_or_else(Vec::new, |kept| usage::uncounted(&hub.index, kept, id));
         let uncounted: Vec<_> = uncounted.iter().map(|it| hub.device_name(*it)).collect();
-        if !uncounted.is_empty() {
-            all = format!("{all}, without {}", words::all(&uncounted));
+        if let Some(without) = usage::without(&uncounted) {
+            all = format!("{all}, without {without}");
         }
         let chart = panel(cx).p(px(16.)).id("used");
         let chart = chart.child(self.render_days(&used.days, cx));
@@ -68,7 +68,7 @@ impl Shell {
                 .render(cx)
         });
         let rows: Vec<_> = std::iter::once(chart).chain(threads).collect();
-        section_with(title, ui::quiet(all, cx), rows)
+        section_with(title, ui::quiet(all, cx).min_w_0(), rows)
     }
 
     fn render_days(&self, days: &[Day], cx: &App) -> AnyElement {

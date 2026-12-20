@@ -71,7 +71,7 @@ impl Menu {
             only_on: its.only_on.map_or_else(String::new, |on| {
                 let mut names: Vec<_> = on.iter().map(|id| compose::name(index, *id)).collect();
                 names.sort();
-                some_of(&names)
+                words::some(&names, MOST_NAMED)
             }),
             lost_effort: lost_effort(&its.model, chosen),
             is_chosen: its.model.id == chosen.model,
@@ -87,15 +87,6 @@ impl Menu {
 
     pub fn is_empty(&self) -> bool {
         self.front.is_empty() && self.more.is_empty()
-    }
-}
-
-fn some_of(names: &[String]) -> String {
-    match names {
-        [first, rest @ ..] if names.len() > MOST_NAMED => {
-            format!("{first} and {} more", rest.len())
-        }
-        names => names.join(" and "),
     }
 }
 

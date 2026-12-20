@@ -14,6 +14,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 pub const DAYS_SHOWN: u64 = 14;
 const DAYS_KEPT: u64 = 31;
+const MOST_NAMED: usize = 3;
 const KEPT_BYTES: u64 = 4 << 20;
 const KEPT: &str = "usage";
 
@@ -265,6 +266,10 @@ pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId
     uncounted.map(|(worker, _)| *worker).collect()
 }
 
+pub fn without(devices: &[String]) -> Option<String> {
+    (!devices.is_empty()).then(|| words::some(devices, MOST_NAMED))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +389,17 @@ mod tests {
         ];
         assert_eq!(rows.collect::<Vec<_>>(), expected);
         assert_eq!(of_thread(&bench.index, &usage::ThreadUsed::default()), None);
+    }
+
+    #[test]
+    fn only_a_few_of_the_devices_it_doesnt_count_are_named() {
+        let devices: Vec<_> = (1..=30).map(|at| format!("rack-{at}")).collect();
+        let says = |many: usize| without(&devices[..many]);
+        assert_eq!(says(0), None);
+        assert_eq!(says(1).as_deref(), Some("rack-1"));
+        assert_eq!(says(3).as_deref(), Some("rack-1, rack-2 and rack-3"));
+        assert_eq!(says(4).as_deref(), Some("rack-1, rack-2 and 2 more"));
+        assert_eq!(says(30).as_deref(), Some("rack-1, rack-2 and 28 more"));
     }
 
     #[test]

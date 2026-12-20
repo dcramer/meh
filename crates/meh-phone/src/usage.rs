@@ -37,7 +37,7 @@ pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
         "profiles": cards,
         "total": known.map(|_| total(used.iter().map(|its| its.tokens).sum())),
         "days": days(&used),
-        "without": (!uncounted.is_empty()).then(|| words::all(&uncounted)),
+        "without": usage::without(&uncounted),
         "asking": statistics.is_asked(),
         "problem": statistics.problem(),
     })

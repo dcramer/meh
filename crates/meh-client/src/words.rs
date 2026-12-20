@@ -58,6 +58,14 @@ pub fn day(ms: u64, now: u64) -> String {
     }
 }
 
+pub fn some(names: &[String], most: usize) -> String {
+    if names.len() <= most {
+        return all(names);
+    }
+    let (named, rest) = names.split_at(most.saturating_sub(1));
+    format!("{} and {} more", named.join(", "), rest.len())
+}
+
 pub fn count(n: u64, thing: &str) -> String {
     let ending = match thing {
         _ if n == 1 => "",
