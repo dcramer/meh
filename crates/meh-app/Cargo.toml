@@ -54,6 +54,9 @@ tray-icon = { version = "0.28", default-features = false }
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Security", "Win32_System_StationsAndDesktops", "Win32_System_Threading"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder", "NSView", "objc2-quartz-core"] }

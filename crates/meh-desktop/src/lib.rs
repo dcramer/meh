@@ -8,6 +8,7 @@ pub mod licenses;
 pub mod moving;
 pub mod nearby;
 pub mod newer;
+pub mod placement;
 pub mod prefs;
 mod said;
 pub mod setup;

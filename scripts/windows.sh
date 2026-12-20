@@ -15,7 +15,11 @@ shaders_source() {
     sed 's|.*:"\(.*\)/Cargo.toml"|\1/src/shaders.hlsl|'
 }
 checksum() { sha256sum "$1" | cut -d ' ' -f 1; }
-local_app_data() { wslpath "$(cd "$SYSTEM32" && powershell -Command '[Environment]::GetFolderPath("LocalApplicationData")')"; }
+local_app_data() {
+  data=$(cd "$SYSTEM32" && powershell -Command '[Environment]::GetFolderPath("LocalApplicationData")')
+  [ -n "$data" ] || fail "WSL couldn't ask Windows for its folder. Try again"
+  wslpath "$data"
+}
 
 if [ "${1:-}" = --shaders ]; then
   [ -d "$SYSTEM32" ] || fail "this needs Windows' own compiler, so run it in WSL"
@@ -35,6 +39,20 @@ if [ "${1:-}" = --install ]; then
   echo "installing. If meh is open on Windows, quit it, also from the tray. Your threads keep running"
   (cd "$folder" && ./setup.exe /S) || fail "couldn't install it. If meh is still open on Windows, quit it, also from the tray, and run this again"
   echo "installed. Open meh from the Start menu"
+  exit
+fi
+
+if [ "${1:-}" = --test ]; then
+  tests=${2:-$(cargo test --locked -p meh-app --target "$TARGET" --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*Executable.*(\(.*\))$/\1/p')}
+  [ -f "$tests" ] || fail "couldn't build the tests"
+  [ -d "$SYSTEM32" ] || fail "to run them, give $tests to scripts/windows.sh --test in WSL"
+  folder=$(local_app_data)/meh-tests
+  mkdir -p "$folder"
+  trap 'rm -rf "$folder"' EXIT
+  cp "$tests" "$folder/tests.exe"
+  loader=$(find "${tests%%/build/*}/build" -path '*/x64/WebView2Loader.dll' 2> /dev/null | head -n 1)
+  cp "${loader:-$(dirname "$tests")/WebView2Loader.dll}" "$folder/"
+  (cd "$folder" && ./tests.exe --ignored --nocapture native::hidden)
   exit
 fi
 

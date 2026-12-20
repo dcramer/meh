@@ -270,8 +270,10 @@ impl Shell {
             appears_transparent: cfg!(any(target_os = "macos", windows)),
             traffic_light_position: Some(zoom::lights(cx)),
         };
+        let opening = bounds::Opening::new(role, &kept, cx);
         let options = WindowOptions {
-            window_bounds: Some(bounds::opening(role, &kept, cx)),
+            window_bounds: Some(opening.bounds),
+            display_id: opening.display,
             titlebar: Some(titlebar),
             window_min_size: Some(size(px(560.), px(420.))),
             app_id: Some("meh".into()),
@@ -279,9 +281,8 @@ impl Shell {
             ..Default::default()
         };
         let build = move |window: &mut Window, cx: &mut App| {
-            #[cfg(windows)]
-            if is_main && let Err(error) = bounds::correct(&kept, window, cx) {
-                meh_telemetry::report!(error, "couldn't open the window where it was");
+            if is_main {
+                bounds::restore(&kept, window, cx);
             }
             cx.new(|cx| Self::new(role, at, kept, window, cx))
         };
@@ -362,10 +363,8 @@ impl Shell {
             }),
         ];
         if role == Role::Main {
-            watching.push(cx.observe_window_bounds(window, |shell, window, cx| {
-                let mut kept = shell.kept.clone();
-                bounds::keep(&mut kept, window, cx);
-                shell.keep(cx, |now| *now = kept);
+            watching.push(bounds::watch(window, cx, |shell: &mut Self, window, cx| {
+                shell.keep(cx, |kept| bounds::keep(kept, window));
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));

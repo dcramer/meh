@@ -1,4 +1,7 @@
-use crate::wsl::{Awake, InWsl};
+use crate::{
+    placement::Placement,
+    wsl::{Awake, InWsl},
+};
 use meh_client::{compose::NEW, look::Theme, said::Place, speech::Listener, tabs::Tabs};
 use meh_link::{
     client::Paired,
@@ -27,6 +30,7 @@ pub struct Window {
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
     pub maximized: bool,
+    pub placement: Option<Placement>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
