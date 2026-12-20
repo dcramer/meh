@@ -1,4 +1,5 @@
 pub mod access;
+pub mod account;
 pub mod api;
 pub mod devices;
 pub mod github;

@@ -1,6 +1,7 @@
+mod picked;
+
 use super::{
     sending::send,
-    store,
     turn::tests::used,
     wire::{Any, Request as Traces, WireSpan},
 };
@@ -30,7 +31,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, TurnEnd, Usage},
-    id::{MessageId, ProfileId, ThreadId},
+    id::{MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
 };
 use prost::Message;
@@ -91,7 +92,10 @@ struct Office {
 
 impl Office {
     fn opens() -> Self {
-        let bench = Bench::new();
+        Self::on(Bench::new())
+    }
+
+    fn on(bench: Bench) -> Self {
         let gateway = &bench.gateway;
         let worker = Worker::joins(gateway, 2);
         let TurnUsed {
@@ -165,8 +169,12 @@ impl Office {
     }
 
     fn waiting(&self) -> usize {
-        let waiting = self.bench.gateway.with(|core| core.view().read(store::all));
-        waiting.unwrap().len()
+        let count = "SELECT count(*) FROM exporting";
+        let waiting: Result<i64, GatewayError> = (self.bench.gateway).with(|core| {
+            core.view()
+                .read(|db| Ok(db.query_row(count, [], |row| row.get(0))?))
+        });
+        usize::try_from(waiting.unwrap()).unwrap()
     }
 
     async fn sends(&mut self) -> Result<Next, Failed> {
@@ -330,7 +338,7 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
         tries().await.unwrap_err(),
         "127.0.0.1 didn't accept the key"
     );
-    let set = |asked| crate::gateway::shared::settings::set(gateway.clone(), you(), asked);
-    at_once(set(RemoveExport {})).unwrap();
+    let removes = super::requests::remove_export(gateway.clone(), you(), RemoveExport {});
+    at_once(removes).unwrap();
     assert_eq!(gateway.index().state.export, None);
 }

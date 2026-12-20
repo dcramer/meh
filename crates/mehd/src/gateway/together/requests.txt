@@ -49,6 +49,9 @@ POST   /v2/export/try                   admin    TryExport
 POST   /v2/extensions                   admin    AddExtension
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
+GET    /v2/extensions/{extension}/account admin    ReadAccount
+DELETE /v2/extensions/{extension}/destination admin    EndDestination
+PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
 GET    /v2/gateway                      anyone   SeeGateway
 POST   /v2/gateway/expect               app      ExpectGateway
 PUT    /v2/gateway/incoming             ticket   SendGateway

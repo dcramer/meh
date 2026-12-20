@@ -17,29 +17,41 @@ pub const TABLES: &str = "CREATE TABLE exporting (
          DELETE FROM exporting WHERE thread = old.id;
      END;";
 
-pub(super) fn add(tx: &Tx, turn: &TurnUsed) -> Stored<()> {
+pub const GOES_TO: &str = "ALTER TABLE exporting ADD COLUMN goes_to TEXT NOT NULL DEFAULT '';
+     UPDATE exporting SET goes_to = 'yours/' || json_extract(json, '$.since_ms')
+         FROM settings WHERE kind = 'export' AND json_valid(json)
+             AND ended_ms >= json_extract(json, '$.since_ms');";
+
+pub(super) fn add(tx: &Tx, turn: &TurnUsed, goes_to: &str) -> Stored<()> {
     let its = params![
         turn.thread.to_string(),
         turn.seq as i64,
         turn.ended_ms as i64,
-        json(turn)
+        json(turn),
+        goes_to
     ];
     tx.execute(
-        "INSERT OR IGNORE INTO exporting VALUES (?1, ?2, ?3, ?4)",
+        "INSERT OR IGNORE INTO exporting (thread, seq, ended_ms, turn, goes_to)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
         its,
     )?;
     Ok(())
 }
 
-pub(super) fn all(db: &Connection) -> Stored<Vec<TurnUsed>> {
-    let all = "SELECT turn FROM exporting ORDER BY ended_ms, thread, seq";
+pub(super) fn all_for(db: &Connection, goes_to: &str) -> Stored<Vec<TurnUsed>> {
+    let all = "SELECT turn FROM exporting WHERE goes_to = ?1 ORDER BY ended_ms, thread, seq";
     let read = |(turn,): (String,)| parse(&turn);
-    those_read(db, "exporting", all, [], read)
+    those_read(db, "exporting", all, [goes_to], read)
 }
 
 pub(super) fn is_done(tx: &Tx, thread: ThreadId, seq: u64) -> Stored<()> {
     let its = params![thread.to_string(), seq as i64];
     tx.execute("DELETE FROM exporting WHERE thread = ?1 AND seq = ?2", its)?;
+    Ok(())
+}
+
+pub(super) fn forget_all(tx: &Tx) -> Stored<()> {
+    tx.execute("DELETE FROM exporting", [])?;
     Ok(())
 }
 

@@ -68,7 +68,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([SENTRY, SENTRYS_SIGN_IN, ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([SENTRY, ...sentry.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -119,8 +119,15 @@ async function answer(request, response) {
   if (pathname === '/revoke') return response.writeHead(200).end();
   if (host === SENTRYS_SIGN_IN) {
     if (pathname === '/oauth/authorize/' && sentry.authorizes(searchParams)) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
-    const granted = pathname === '/oauth/token/' && sentry.grants(new URLSearchParams(body));
-    return granted ? say(granted) : say({ error: 'invalid_request' }, 400);
+    if (pathname === '/oauth/token/') {
+      const granted = sentry.grants(new URLSearchParams(body));
+      return granted ? say(granted) : say({ error: 'invalid_request' }, 400);
+    }
+  }
+  if (sentry.hosts().includes(host)) {
+    const { status, body: its, headers } = sentry.answers(new URL(request.url, here), request, body);
+    const answers = () => response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(its));
+    return pathname.includes('acme-slow') ? setTimeout(answers, 5000) : answers();
   }
   if (pathname === '/token') {
     if (host === SIGNS_OUT_SOON && body.includes('grant_type=refresh_token')) return say({ error: 'invalid_grant' }, 400);

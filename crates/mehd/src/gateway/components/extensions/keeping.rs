@@ -45,8 +45,9 @@ fn keep(step: &mut Step, extension: String, package: Package) -> Result<()> {
 }
 
 fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
+    let now_ms = step.now_ms();
     step.edit(|state| {
-        state.extensions_off.remove(extension);
+        state.turn_extension_on(extension, now_ms);
         Ok(())
     })
 }

@@ -5,8 +5,10 @@ mod line;
 mod live;
 mod overview;
 mod permissions;
+mod pick;
 mod remembered;
 mod strip;
+mod surface;
 mod trial;
 
 use self::{
@@ -19,6 +21,8 @@ pub use self::{
     extensions::{Listed, Loaded, Stands, in_words},
     in_project::InProjects,
     permissions::{Permissions, Wants},
+    pick::Pick,
+    surface::InputsInView,
 };
 use crate::{
     edge::Edge,
@@ -30,6 +34,7 @@ use crate::{
     over::then,
     page::Page,
     preview::Preview,
+    rows::group,
     screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
@@ -132,7 +137,7 @@ pub struct Side {
     quiet: bool,
     asking: Option<Task<()>>,
     waiting: bool,
-    fields: BTreeMap<String, Entity<InputState>>,
+    fields: InputsInView,
     address: Option<Entity<InputState>>,
     asks_for_a_page: bool,
     used: BTreeMap<ThreadId, ThreadUsed>,
@@ -1407,7 +1412,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_view(
+    pub fn render_view(
         &mut self,
         view: &View,
         key: String,
@@ -1417,11 +1422,7 @@ impl Shell {
         let look = look(cx);
         match view {
             View::Column { children } => {
-                let children: Vec<_> = children
-                    .iter()
-                    .enumerate()
-                    .map(|(at, child)| self.render_view(child, format!("{key}.{at}"), window, cx))
-                    .collect();
+                let children = self.render_each(children, &key, window, cx);
                 div()
                     .flex()
                     .flex_col()
@@ -1532,6 +1533,10 @@ impl Shell {
                     )
                     .into_any_element()
             }
+            View::Pick { .. } => {
+                let pick = Pick::of(view).map(|pick| self.render_pick(pick, key, cx));
+                group(pick)
+            }
             View::Bars {
                 label,
                 values,
@@ -1559,6 +1564,30 @@ impl Shell {
         }
     }
 
+    fn render_each(
+        &mut self,
+        children: &[View],
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut parts = vec![];
+        let mut picks = vec![];
+        for (at, child) in children.iter().enumerate() {
+            let key = format!("{key}.{at}");
+            if let Some(pick) = Pick::of(child) {
+                picks.push(self.render_pick(pick, key, cx));
+                continue;
+            }
+            if !picks.is_empty() {
+                parts.push(group(std::mem::take(&mut picks)));
+            }
+            parts.push(self.render_view(child, key, window, cx));
+        }
+        parts.extend((!picks.is_empty()).then(|| group(picks)));
+        parts
+    }
+
     fn find_field(
         &mut self,
         key: &str,
@@ -1567,7 +1596,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let key = format!("find-{key}");
-        if let Some(field) = self.side.fields.get(&key) {
+        if let Some(field) = self.inputs_in_view().get(&key) {
             return field.clone();
         }
         let placeholder = placeholder.to_owned();
@@ -1578,7 +1607,7 @@ impl Shell {
             }
         })
         .detach();
-        self.side.fields.insert(key, field.clone());
+        self.inputs_in_view().insert(key, field.clone());
         field
     }
 
@@ -1590,7 +1619,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(field) = self.side.fields.get(key) {
+        if let Some(field) = self.inputs_in_view().get(key) {
             return field.clone();
         }
         let placeholder = placeholder.to_owned();
@@ -1602,7 +1631,7 @@ impl Shell {
             }
         })
         .detach();
-        self.side.fields.insert(key.to_owned(), field.clone());
+        self.inputs_in_view().insert(key.to_owned(), field.clone());
         field
     }
 
@@ -1613,7 +1642,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(field) = self.side.fields.get(key).cloned() else {
+        let Some(field) = self.inputs_in_view().get(key).cloned() else {
             return;
         };
         let text = field.read(cx).value().trim().to_owned();
@@ -1623,7 +1652,7 @@ impl Shell {
         let mut action = action.clone();
         action["text"] = Value::String(text);
         field.update(cx, |field, cx| field.set_value("", window, cx));
-        self.run_tool(action, window, cx);
+        self.acts(action, window, cx);
     }
 
     fn render_view_button(
@@ -1648,18 +1677,18 @@ impl Shell {
             weight,
             cx,
         )
-        .when(self.side.waiting, |button| button.opacity(0.6))
+        .when(self.waits_in_view(), |button| button.opacity(0.6))
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             match (&does, &confirm) {
                 (Does::Link(url), _) => shell.open_link(url, window, cx),
-                (Does::Action(_), _) if shell.side.waiting => {}
-                (Does::Action(action), None) => shell.run_tool(action.clone(), window, cx),
+                (Does::Action(_), _) if shell.waits_in_view() => {}
+                (Does::Action(action), None) => shell.acts(action.clone(), window, cx),
                 (Does::Action(action), Some(question)) => {
                     let action = action.clone();
                     let run = then(
                         move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            shell.run_tool(action.clone(), window, cx);
+                            shell.acts(action.clone(), window, cx);
                         },
                     );
                     shell.confirm(question.clone(), "", &label, run, window, cx);

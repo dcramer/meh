@@ -1,0 +1,204 @@
+mod pages;
+#[cfg(test)]
+mod tests;
+
+use super::sign_ins;
+use crate::{
+    gateway::{Gateway, GatewayError, Result, View},
+    internet::is_usual,
+    mcp::{Hidden, Token},
+};
+use meh_link::{
+    api::extensions::{AccountAnswer, ReadAccount},
+    shared::{State as Settings, Whose, setting::CantSet},
+};
+use meh_proto::extension::{ExtensionId, Ours, ours_in};
+use reqwest::{
+    Client, Response,
+    header::{ACCEPT, AUTHORIZATION},
+};
+use serde_json::Value;
+use std::time::Duration;
+use tokio::time::timeout;
+use url::Url;
+
+const LARGEST: usize = 2 * 1024 * 1024;
+const LONGEST: Duration = Duration::from_secs(30);
+const MOST_REQUESTS: u32 = 20;
+
+pub fn refused(why: impl Into<String>) -> GatewayError {
+    GatewayError::Worker(why.into().into())
+}
+
+pub fn that_is_on(settings: &Settings, id: ExtensionId) -> Result<Ours> {
+    let kept = settings.extensions.get(id.as_str());
+    let kept = kept.ok_or(CantSet::Gone("extension"))?;
+    if !settings.has_on(id.as_str()) {
+        return Err(refused("it's turned off"));
+    }
+    ours_in(&kept.manifest).map_err(refused)
+}
+
+pub fn is_still(settings: &Settings, id: ExtensionId, drawn_for: &str) -> Result<()> {
+    match settings.drawn_for(id) {
+        Some(now) if now == drawn_for => Ok(()),
+        Some(_) => Err(refused("that changed meanwhile. Look again")),
+        None => Err(refused("sign in again")),
+    }
+}
+
+struct Asking {
+    http: Client,
+    token: Token,
+}
+
+fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Asking> {
+    view.still_works()?;
+    let settings = &view.index().state;
+    let ours = that_is_on(settings, id)?;
+    let account = ours.account.filter(|_| ours.settings);
+    let account = account.ok_or_else(|| refused("it has no settings with an account"))?;
+    let host = at.host_str().unwrap_or_default();
+    let word = account.word_for(host).filter(|_| is_usual(at));
+    let word =
+        word.ok_or_else(|| refused(format!("{host} isn't one of the hosts its account is for")))?;
+    is_still(settings, id, drawn_for)?;
+    let value = sign_ins::token(settings, view.secrets(), Whose::Extension(id));
+    let value = value.ok_or_else(|| refused("sign in again"))?;
+    let http = sign_ins::guarded(view);
+    Ok(Asking {
+        http: http.ok_or_else(|| refused("meh can't reach the internet from here"))?,
+        token: Token {
+            word: word.to_owned(),
+            value,
+        },
+    })
+}
+
+pub async fn read(gateway: &Gateway, asked: ReadAccount) -> Result<AccountAnswer> {
+    let url = &asked.url;
+    let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let host = at.host_str().unwrap_or_default().to_owned();
+    let within = Duration::from_millis(asked.within_ms).min(LONGEST);
+    let mut requests = 0;
+    let read = timeout(within, all_pages(gateway, &asked, at, &mut requests)).await;
+    let read = read.unwrap_or_else(|_| Err(refused(format!("{host} took too long"))));
+    let (status, json, failed) = match read {
+        Ok((status, json)) => (status, json, None),
+        Err(why) if requests == 0 => return Err(why),
+        Err(why) => (0, Value::Null, Some(why.to_string())),
+    };
+    Ok(AccountAnswer {
+        status,
+        json,
+        requests,
+        failed,
+    })
+}
+
+async fn all_pages(
+    gateway: &Gateway,
+    asked: &ReadAccount,
+    mut at: Url,
+    requests: &mut u32,
+) -> Result<(u16, Value)> {
+    let ReadAccount {
+        extension,
+        drawn_for,
+        most_requests,
+        ..
+    } = asked;
+    let host = at.host_str().unwrap_or_default().to_owned();
+    let mut so_far = vec![];
+    let mut room = LARGEST;
+    let mut look = async |at: &Url| page(gateway, *extension, drawn_for, at, &mut room).await;
+    while *requests < (*most_requests).clamp(1, MOST_REQUESTS) {
+        *requests += 1;
+        let Page { status, json, next } = look(&at).await?;
+        match json {
+            Value::Array(more) => so_far.extend(more),
+            other => return Ok((status, other)),
+        }
+        let Some(next) = next else {
+            return Ok((status, Value::Array(so_far)));
+        };
+        at = next;
+    }
+    Err(refused(format!("{host} has more than meh reads at once")))
+}
+
+struct Page {
+    status: u16,
+    json: Value,
+    next: Option<Url>,
+}
+
+async fn page(
+    gateway: &Gateway,
+    id: ExtensionId,
+    drawn_for: &str,
+    at: &Url,
+    room: &mut usize,
+) -> Result<Page> {
+    sign_ins::renew_if_over(gateway, id.into()).await;
+    let Asking { http, token } = gateway.with(|core| asking(&core.view(), id, drawn_for, at))?;
+    let host = at.host_str().unwrap_or_default();
+    let hidden = Hidden::new([], Some(&token));
+    let asked = http
+        .get(at.clone())
+        .header(ACCEPT, "application/json")
+        .header(AUTHORIZATION, format!("{} {}", token.word, token.value));
+    let answer = asked.send().await.map_err(|error| {
+        tracing::warn!("exception.message" = %error.without_url(), "couldn't read an account");
+        refused(format!("couldn't reach {host}"))
+    })?;
+    let status = answer.status();
+    if !status.is_success() {
+        return Ok(Page {
+            status: status.as_u16(),
+            json: Value::Null,
+            next: None,
+        });
+    }
+    let next = pages::next(answer.headers(), at);
+    let bytes = whole(answer, host, room).await?;
+    let json = serde_json::from_slice(&bytes);
+    let mut json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
+    hidden.leave(&mut json);
+    gateway.with(|core| asking(&core.view(), id, drawn_for, at).map(drop))?;
+    Ok(Page {
+        status: status.as_u16(),
+        json,
+        next,
+    })
+}
+
+async fn whole(mut answer: Response, host: &str, room: &mut usize) -> Result<Vec<u8>> {
+    let mut all = vec![];
+    let lost = |_| refused(format!("lost the connection to {host}"));
+    while let Some(chunk) = answer.chunk().await.map_err(lost)? {
+        *room = room.checked_sub(chunk.len()).ok_or_else(|| {
+            let most = LARGEST / 1024 / 1024;
+            refused(format!("{host} answered with more than {most} MB"))
+        })?;
+        all.extend_from_slice(&chunk);
+    }
+    Ok(all)
+}
+
+pub async fn read_one_page(
+    gateway: &Gateway,
+    id: ExtensionId,
+    drawn_for: &str,
+    url: &str,
+) -> Result<Value> {
+    let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let host = at.host_str().unwrap_or_default();
+    let mut room = LARGEST;
+    let page = timeout(LONGEST, page(gateway, id, drawn_for, &at, &mut room)).await;
+    let page = page.map_err(|_| refused(format!("{host} took too long")))??;
+    match page.status {
+        200..300 => Ok(page.json),
+        status => Err(refused(format!("{host} answered {status}"))),
+    }
+}

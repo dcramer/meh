@@ -198,6 +198,7 @@ impl<'a> Known<'a> {
             called_ms: self.services.get(&whose).and_then(|its| its.called_ms),
             also: match whose {
                 Whose::Connector(_) => vec![],
+                Whose::Extension(_) if !self.services.contains_key(&whose) => vec![],
                 Whose::Extension(_) => self.connectors_inside(server),
             },
             way_in,
@@ -374,7 +375,7 @@ pub fn show_each(view: &mut View) {
     let settings = view.index().state.clone();
     let is_there = |whose: &Whose| match whose {
         Whose::Connector(id) => settings.connectors.contains_key(id),
-        Whose::Extension(_) => serving::of(&settings, *whose).is_some(),
+        Whose::Extension(id) => settings.signs_in_to(*id).is_some(),
     };
     let mine = view.mine_mut::<State>();
     let is_used = |whose: &Whose| is_there(whose) && serving::is_on(&settings, *whose);
@@ -406,12 +407,12 @@ pub fn show_each(view: &mut View) {
         extension: extension.clone(),
         state: None,
     });
-    let services = serving::everyone(&settings).filter_map(|whose| {
-        let extension = whose.extension()?.to_string();
-        let now = known.shown(whose, &serving::of(&settings, whose)?.server);
-        let is_news = index.services.get(&extension) != Some(&now);
+    let services = settings.extensions.keys().filter_map(|extension| {
+        let id = extension.parse().ok()?;
+        let now = known.shown(Whose::Extension(id), &settings.signs_in_to(id)?);
+        let is_news = index.services.get(extension) != Some(&now);
         is_news.then(|| News::Service {
-            extension,
+            extension: extension.clone(),
             state: Some(Box::new(now)),
         })
     });

@@ -1,4 +1,5 @@
 use super::{
+    State,
     destination::{Sender, Trouble},
     follow, key,
     turn::{About, Turn},
@@ -6,36 +7,45 @@ use super::{
 };
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result,
+        Gateway, GatewayError, Keep, Result, View,
         base::secrets::{Given, SecretId},
-        shared::{access::Caller, api::Routes, settings},
+        shared::{
+            access::Caller,
+            account::{self, refused},
+            api::Routes,
+        },
     },
     now_ms,
 };
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        exports::{RemoveExport, SetExport, TryExport},
+        exports::{EndDestination, Picked, RemoveExport, SendThreadsTo, SetExport, TryExport},
         usage::{Ended, TurnUsed},
     },
     release::VERSION,
+    shared::{self, setting::Setting},
 };
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice, TurnEnd, Usage},
+    extension::ExtensionId,
     id::{MessageId, ProfileId, ProjectId, ThreadId},
 };
 use reqwest::header::HeaderValue;
+use serde_json::Value;
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(set_export)
-        .on(settings::set::<RemoveExport>)
+        .on(remove_export)
         .on(try_export)
+        .on(send_threads_to)
+        .on(end_destination)
 }
 
 pub(super) async fn set_export(gateway: Gateway, caller: Caller, asked: SetExport) -> Result<()> {
-    let refuses = |why: &str| Err(GatewayError::Worker(why.to_owned().into()));
+    let refuses = |why: &str| Err(refused(why));
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let had = step.settings().export.clone();
@@ -68,9 +78,93 @@ pub(super) async fn set_export(gateway: Gateway, caller: Caller, asked: SetExpor
             }
             Ok(())
         })?;
+        starts_again(&mut core.view());
+        Ok(())
+    })
+}
+
+fn starts_again(view: &mut View) {
+    view.mine_mut::<State>().picks += 1;
+    follow(view);
+    view.work(|work| work.again(&key()));
+}
+
+pub(super) async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
+    ends(&gateway, &by, &asked, |_| Ok(()))
+}
+
+pub(super) async fn end_destination(
+    gateway: Gateway,
+    by: Caller,
+    asked: EndDestination,
+) -> Result<()> {
+    ends(&gateway, &by, &asked, |settings| {
+        account::is_still(settings, asked.extension, &asked.drawn_for)
+    })
+}
+
+fn ends(
+    gateway: &Gateway,
+    by: &Caller,
+    asked: &impl Setting,
+    may: impl FnOnce(&shared::State) -> Result<()>,
+) -> Result<()> {
+    gateway.with(|core| {
+        core.act(by, Keep::ForSure, |step| {
+            may(step.settings())?;
+            step.set(asked)
+        })?;
+        starts_again(&mut core.view());
+        Ok(())
+    })
+}
+
+fn may_say_where(settings: &shared::State, id: ExtensionId, drawn_for: &str) -> Result<()> {
+    if !account::that_is_on(settings, id)?.sends_threads {
+        return Err(refused("it didn't say that it chooses where threads go"));
+    }
+    account::is_still(settings, id, drawn_for)
+}
+
+pub(super) async fn send_threads_to(
+    gateway: Gateway,
+    by: Caller,
+    asked: SendThreadsTo,
+) -> Result<()> {
+    Picked::check(&asked)?;
+    let SendThreadsTo {
+        extension,
+        drawn_for,
+        url,
+        pointer,
+        label,
+        value,
+    } = asked;
+    let picks = gateway.with(|core| {
         let mut view = core.view();
-        follow(&mut view);
-        view.work(|work| work.again(&key()));
+        may_say_where(&view.index().state, extension, &drawn_for)?;
+        let mine = view.mine_mut::<State>();
+        mine.picks += 1;
+        Result::Ok(mine.picks)
+    })?;
+    let answer = account::read_one_page(&gateway, extension, &drawn_for, &url).await?;
+    let dsn = answer.pointer(&pointer).and_then(Value::as_str);
+    let dsn = dsn.unwrap_or_default().to_owned();
+    let picked = Picked {
+        extension,
+        label,
+        value,
+        dsn,
+    };
+    gateway.with(|core| {
+        if core.view().mine::<State>().picks != picks {
+            return Ok(());
+        }
+        core.act(&by, Keep::ForSure, |step| {
+            may_say_where(step.settings(), extension, &drawn_for)?;
+            step.set(&picked)
+        })?;
+        starts_again(&mut core.view());
         Ok(())
     })
 }

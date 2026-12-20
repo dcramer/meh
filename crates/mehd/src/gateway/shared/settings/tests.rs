@@ -6,7 +6,7 @@ use crate::{
 use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, Export, For, McpServer, Profile, Skills},
+    shared::{Connector, Destination, Device, Export, For, McpServer, Profile, Skills},
 };
 use meh_proto::{
     extension,
@@ -124,6 +124,16 @@ fn some_of_each(state: &mut State) {
     let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
     state.extensions_gone.insert("own:gone".into(), stamp);
+    let destination = Destination {
+        installation: None,
+        label: "shop".into(),
+        value: json!({"project": "1"}),
+        dsn: "https://a@o1.ingest.acme.dev/1".into(),
+        since_ms: 5,
+        signed_in_ms: 0,
+    };
+    let sends = "own:off".parse().unwrap();
+    state.destinations.insert(sends, destination);
     state.diagnostics.share = Some(true);
     state.no_updates = true;
     state.advanced.archived_days = None;
@@ -142,12 +152,14 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "skills",
         "an extension",
         "one that's gone",
+        "where it sends threads",
         "diagnostics",
         "updates",
         "advanced",
     ];
     assert_eq!(kept.count("settings"), rows.len() as i64);
     assert_eq!(kept.row("updates"), json!({"off": true}));
+    assert_eq!(kept.row("destination")["label"], json!("shop"));
     let project = kept.row("project");
     for worked_out in WORKED_OUT {
         assert_eq!(project.get(worked_out), None, "{worked_out}");

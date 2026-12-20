@@ -1,5 +1,5 @@
 use super::*;
-use meh_proto::ui::{Button, Row};
+use meh_proto::ui::{Button, Choice, Row};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -873,7 +873,15 @@ fn the_spec_has_all_that_an_extension_can_use() {
     assert_eq!(project, ["id", "name", "threads"]);
     let project = project.iter().map(|name| format!("`project.{name}"));
     let thread = thread.iter().map(|name| format!("`thread.{name}"));
-    let thread = thread.chain(project);
+    let of = [
+        "interface SettingsKnow {\n",
+        "export interface Settings extends SettingsKnow {\n",
+        "export interface SettingsClick extends SettingsKnow {\n",
+    ];
+    let settings = of.map(|of| members(types, of)).concat();
+    assert_eq!(settings, ["account", "sends_to", "get", "send_threads_to"]);
+    let settings = settings.iter().map(|name| format!("`its.{name}"));
+    let thread = thread.chain(project).chain(settings);
     let ui = ui.iter().map(|name| format!("`ui.{name}("));
     let missing: Vec<_> = thread.chain(ui).filter(|it| !SPEC.contains(it)).collect();
     assert!(missing.is_empty(), "{missing:?}");
@@ -896,7 +904,9 @@ async fn one_that_only_opens_screens_needs_no_code_but_a_server() {
     let why = |package: &Package| Extension::own(package).err().unwrap();
     let mut only_screens = with(json!({"api": 1, "screens": named}));
     assert!(why(&only_screens).contains("mcp.json"));
-    assert!(why(&with(json!({"api": 1}))).contains("a panel, a page, screens or a server"));
+    assert!(
+        why(&with(json!({"api": 1}))).contains("a panel, a page, settings, screens or a server")
+    );
 
     let servers = r#"{"mcpServers": {"toy": {"command": "toy"}}}"#;
     only_screens
@@ -949,5 +959,468 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:leftovers",
             "own:sentry"
         ]
+    );
+}
+
+fn with_settings(sends_threads: bool, code: &str) -> Extension {
+    let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+        "client": "1", "hosts": {"acme.dev": "Bearer"}});
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        "api": 2, "name": "Toy", "icon": "box", "account": account, "settings": true,
+        "panel": {}, "sends_threads": sends_threads, "scopes": {"say": true, "threads": true},
+    }}});
+    let code = format!(
+        "import {{ extension, ui }} from \"meh\";\nlet seen = \"nothing\";\nexport default extension({{ {code} }});"
+    );
+    Extension::own(&Package::new(manifest.to_string(), code)).unwrap()
+}
+
+fn signed_in() -> Settings {
+    Settings {
+        account: Account { signed_in: true },
+        sends_to: None,
+    }
+}
+
+fn answers(status: u16, json: Value) -> Result<Value, String> {
+    Ok(json!({"status": status, "json": json, "requests": 1}))
+}
+
+#[tokio::test]
+async fn settings_read_the_account_and_say_what_it_answered() {
+    let it = with_settings(
+        false,
+        "settings: async ({ account, sends_to, get }, at) => {
+            const { name } = await get(\"https://acme.dev/me\");
+            return ui.text([account.signed_in, sends_to?.label, at, name].join());
+        }",
+    );
+    let settings = Settings {
+        sends_to: Some(SendsTo {
+            label: "website".into(),
+            value: json!(1),
+        }),
+        ..signed_in()
+    };
+    let asked = RefCell::new(vec![]);
+    let draw = async |status: u16| {
+        let host = |ask| {
+            asked.borrow_mut().push(ask);
+            async move { answers(status, json!({"name": "Dana"})) }
+        };
+        it.settings(&settings, Some(json!("a")), host).await
+    };
+    assert_eq!(draw(200).await, Ok(text("true,website,a,Dana")));
+    assert_eq!(draw(403).await, Err("acme.dev answered 403".to_owned()));
+    let asked = asked.into_inner();
+    assert_eq!(asked.len(), 2);
+    for ask in asked {
+        let Ask::Account(OfAccount::Get {
+            url,
+            most_requests,
+            within_ms,
+        }) = ask
+        else {
+            panic!("{ask:?}")
+        };
+        assert_eq!((&*url, most_requests), ("https://acme.dev/me", 20));
+        assert!((1..=30_000).contains(&within_ms), "{within_ms}");
+    }
+}
+
+#[tokio::test]
+async fn a_drawing_asks_an_account_twenty_times_and_pages_count() {
+    let it = with_settings(
+        false,
+        "settings: async ({ get }) => {
+            for (let at = 0; ; at += 1) await get(`https://acme.dev/${at}`);
+        }",
+    );
+    let left = RefCell::new(vec![]);
+    let host = |ask| {
+        let Ask::Account(OfAccount::Get { most_requests, .. }) = ask else {
+            panic!("{ask:?}")
+        };
+        left.borrow_mut().push(most_requests);
+        async { Ok(json!({"status": 200, "json": [], "requests": 7})) }
+    };
+    let why = it.settings(&signed_in(), None, host).await;
+    assert!(why.unwrap_err().contains("20 times"));
+    assert_eq!(left.into_inner(), [20, 13, 6]);
+}
+
+#[tokio::test]
+async fn what_fails_counts_too_and_all_of_a_drawing_shares_its_seconds() {
+    let it = with_settings(
+        false,
+        "settings: async ({ get }) => {
+            const all = [];
+            for (let at = 0; at < 4; at += 1) await get(\"https://acme.dev\").catch(({ message }) => all.push(message.split(\"\\n\")[0]));
+            return ui.text(all.join());
+        }",
+    );
+    let left = RefCell::new(vec![]);
+    let host = |ask| {
+        let Ask::Account(OfAccount::Get {
+            most_requests,
+            within_ms,
+            ..
+        }) = ask
+        else {
+            panic!("{ask:?}")
+        };
+        let mut left = left.borrow_mut();
+        left.push((most_requests, within_ms));
+        let is_first = left.len() == 1;
+        async move {
+            match is_first {
+                true => Err("couldn't reach it".to_owned()),
+                false => {
+                    Ok(json!({"status": 0, "json": null, "requests": 12, "failed": "too slow"}))
+                }
+            }
+        }
+    };
+    let drawn = it.settings(&signed_in(), None, host).await;
+    let most = "it can ask 20 times for each drawing";
+    let expected = format!("couldn't reach it,too slow,too slow,{most}");
+    assert_eq!(drawn, Ok(text(&expected)));
+    let (most, within): (Vec<_>, Vec<_>) = left.into_inner().into_iter().unzip();
+    assert_eq!(most, [20, 19, 7]);
+    assert!(within.is_sorted_by(|one, next| one >= next), "{within:?}");
+
+    let mut half_over = SoFar {
+        began: Instant::now().checked_sub(READS_WITHIN / 2),
+        ..SoFar::default()
+    };
+    let (_, left) = half_over.may_still_read().unwrap();
+    assert!(left <= 15_000, "{left}");
+    let mut over = SoFar {
+        began: Instant::now().checked_sub(READS_WITHIN),
+        ..SoFar::default()
+    };
+    assert!(over.may_still_read().unwrap_err().contains("30 seconds"));
+}
+
+#[tokio::test]
+async fn null_is_a_value_in_settings_and_none_isnt() {
+    let it = with_settings(
+        false,
+        "settings: (_, at) => ui.text(String(at)),
+         settings_actions: { says: ({ account, sends_to }, about) => {
+             throw new Error([account.signed_in, sends_to?.label, about].map(String).join());
+         } }",
+    );
+    let settings = Settings {
+        sends_to: Some(SendsTo {
+            label: "website".into(),
+            value: json!(1),
+        }),
+        ..signed_in()
+    };
+    for (value, said) in [(None, "undefined"), (Some(Value::Null), "null")] {
+        let drawn = it.settings(&settings, value.clone(), nothing).await;
+        assert_eq!(drawn, Ok(text(said)));
+        let does = "says".to_owned();
+        let clicked = it.click_in_settings(&settings, does, value, nothing).await;
+        let why = clicked.unwrap_err();
+        assert!(why.starts_with(&format!("true,website,{said}")), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn settings_have_no_way_up() {
+    let it = with_settings(false, "settings: () => ui.under(null, ui.text(\"\"))");
+    let why = it.settings(&signed_in(), None, nothing).await.unwrap_err();
+    assert!(why.contains("not in settings"), "{why}");
+}
+
+#[tokio::test]
+async fn only_a_click_in_settings_says_where_threads_go_and_only_if_it_may() {
+    let code = "settings: ({ get }, at) => at ? get(\"https://acme.dev\") : ui.text(\"\"),
+        settings_actions: {
+            send: ({ send_threads_to }, about) => send_threads_to(about),
+            read: (its) => ui.text(typeof its.get),
+        }";
+    let to = json!({"url": "https://acme.dev/keys", "pointer": "/0/dsn", "label": "a", "value": 1});
+    let asked = RefCell::new(vec![]);
+    let clicks = async |it: &Extension, about: Option<Value>| {
+        let host = |ask| {
+            asked.borrow_mut().push(ask);
+            async { Ok(Value::Null) }
+        };
+        let does = "send".to_owned();
+        it.click_in_settings(&signed_in(), does, about, host).await
+    };
+    let may = with_settings(true, code);
+    clicks(&may, Some(to.clone())).await.unwrap();
+    clicks(&may, None).await.unwrap();
+    let to = Some(serde_json::from_value(to).unwrap());
+    let sends = |to| Ask::Account(OfAccount::SendThreadsTo { to });
+    assert_eq!(asked.take(), [sends(to), sends(None)]);
+
+    let may_not = with_settings(false, code);
+    let why = clicks(&may_not, None).await.unwrap_err();
+    assert!(why.contains("didn't say in plugin.json"), "{why}");
+    assert!(asked.take().is_empty());
+}
+
+#[tokio::test]
+async fn settings_and_its_other_views_know_nothing_of_each_other() {
+    let it = with_settings(
+        true,
+        "panel: (thread) => { const was = seen; seen = thread.title; return ui.text(`${was}, ${typeof thread.get}`); },
+         settings: (its, at) => { const was = seen; seen = \"an account\"; return ui.text(`${was}, ${Object.keys(its)}`); }",
+    );
+    for was in ["nothing", "Fix the parser"] {
+        let expected = text(&format!("{was}, undefined"));
+        assert_eq!(draw(&it).await, Ok(expected));
+    }
+    for was in ["nothing", "an account"] {
+        let drawn = it.settings(&signed_in(), None, nothing).await;
+        let expected = text(&format!("{was}, account,sends_to,get"));
+        assert_eq!(drawn, Ok(expected));
+    }
+    let is_refused = |ask: &Ask| {
+        let settings = Call::Settings { at: None };
+        let (does, about) = (String::new(), None);
+        let click = Call::ClickInSettings { does, about };
+        !ask.is_for(&settings) && !ask.is_for(&click)
+    };
+    for ask in [
+        Ask::Look(Look::Changes),
+        Ask::List(List::Threads),
+        Ask::List(List::Subthreads),
+        Ask::Say(Say::Send { text: "".into() }),
+        Ask::Say(Say::Keep { keep: Value::Null }),
+    ] {
+        assert!(is_refused(&ask), "{ask:?}");
+    }
+    let url = "https://acme.dev".to_owned();
+    let get = Ask::Account(OfAccount::Get {
+        url,
+        most_requests: 0,
+        within_ms: 0,
+    });
+    let sends = Ask::Account(OfAccount::SendThreadsTo { to: None });
+    let at = Value::Null;
+    for other in [
+        Call::Glance,
+        Call::Panel { at: at.clone() },
+        Call::Page { at },
+    ] {
+        assert!(!get.is_for(&other) && !sends.is_for(&other), "{other:?}");
+    }
+}
+
+#[tokio::test]
+async fn one_thats_only_being_tried_has_no_settings() {
+    let it = with_settings(true, "settings: () => ui.text(\"\")");
+    let it = Extension {
+        is_tried: true,
+        ..it
+    };
+    let drawn = it.settings(&signed_in(), None, nothing).await;
+    assert_eq!(drawn, Err("it has no settings".to_owned()));
+}
+
+const ORGANIZATIONS: &str = "https://sentry.io/api/0/organizations/";
+
+fn sentry() -> Extension {
+    let mut package = Package::new(
+        include_str!("../extensions/sentry/plugin.json"),
+        include_str!("../extensions/sentry/tools.meh/main.ts"),
+    );
+    let servers = include_str!("../extensions/sentry/mcp.json").into();
+    package.files.insert("mcp.json".to_owned(), servers);
+    Extension::read(&package).unwrap()
+}
+
+fn projects_of(region: &str, slug: &str) -> String {
+    let only = "?collapse=latestDeploys&collapse=unusedFeatures";
+    format!("https://{region}.sentry.io/api/0/organizations/{slug}/projects/{only}")
+}
+
+async fn sentrys_answers(ask: Ask) -> Result<Value, String> {
+    let Ask::Account(OfAccount::Get { url, .. }) = ask else {
+        panic!("{ask:?}")
+    };
+    let its = |region: &str, slug: &str| json!({"slug": slug, "links": {"regionUrl": format!("https://{region}.sentry.io")}});
+    let all = [
+        (
+            "us",
+            "acme",
+            answers(
+                200,
+                json!([{"id": "7", "slug": "website"}, {"id": "8", "slug": "worker"}]),
+            ),
+        ),
+        (
+            "de",
+            "berlin",
+            answers(200, json!([{"id": "7", "slug": "api"}])),
+        ),
+        ("us", "closed", answers(401, Value::Null)),
+        ("us", "empty", answers(200, json!([]))),
+        ("us", "a/b", answers(503, Value::Null)),
+    ];
+    if url == ORGANIZATIONS {
+        let organizations = all.iter().map(|(region, slug, _)| its(region, slug));
+        return answers(200, organizations.collect());
+    }
+    let mut all = all.into_iter();
+    let asked = all.find(|(region, slug, _)| url == projects_of(region, &slug.replace('/', "%2F")));
+    asked.unwrap_or_else(|| panic!("{url}")).2
+}
+
+struct Drew {
+    organization: Option<Value>,
+    projects: Vec<Choice>,
+    chosen: Option<Value>,
+    says: Vec<String>,
+    can_try_again: bool,
+}
+
+async fn sentry_draws(settings: &Settings, at: Option<&str>) -> Drew {
+    let (it, at) = (sentry(), at.map(|at| json!(at)));
+    let drawn = it.settings(settings, at, sentrys_answers).await;
+    let mut drew = Drew {
+        organization: None,
+        projects: vec![],
+        chosen: None,
+        says: vec![],
+        can_try_again: false,
+    };
+    let children = match drawn.unwrap() {
+        View::Column { children } => children,
+        other => vec![other],
+    };
+    for child in children {
+        match child {
+            View::Pick {
+                chosen, does: None, ..
+            } => drew.organization = chosen,
+            View::Pick {
+                chosen,
+                choices,
+                none,
+                ..
+            } => {
+                assert_eq!(none.as_deref(), Some("Off"));
+                (drew.projects, drew.chosen) = (choices, chosen);
+            }
+            View::Quiet { text } => drew.says.push(text),
+            View::Buttons { .. } => drew.can_try_again = true,
+            other => panic!("{other:?}"),
+        }
+    }
+    drew
+}
+
+fn website() -> Value {
+    json!({"region": "https://us.sentry.io", "organization": "acme", "project": "7", "slug": "website"})
+}
+
+fn sends(signed_in: bool, label: &str, value: Value) -> Settings {
+    let label = label.to_owned();
+    Settings {
+        account: Account { signed_in },
+        sends_to: Some(SendsTo { label, value }),
+    }
+}
+
+fn labels(drew: &Drew) -> Vec<&str> {
+    drew.projects.iter().map(|it| &*it.label).collect()
+}
+
+#[tokio::test]
+async fn sentry_asks_for_a_project_and_says_where_its_dsn_is() {
+    let drew = sentry_draws(&signed_in(), None).await;
+    assert_eq!(drew.organization, Some(json!("acme")));
+    assert_eq!(
+        (labels(&drew), &drew.chosen),
+        (vec!["website", "worker"], &None)
+    );
+
+    let asked = RefCell::new(vec![]);
+    let host = |ask| {
+        asked.borrow_mut().push(ask);
+        async { Ok(Value::Null) }
+    };
+    let about = serde_json::to_value(&drew.projects[0]).unwrap();
+    assert_eq!(about["value"], website());
+    let it = sentry();
+    it.click_in_settings(&signed_in(), "send".into(), Some(about), host)
+        .await
+        .unwrap();
+    let to = Destination {
+        url: "https://us.sentry.io/api/0/projects/acme/7/keys/?status=active".into(),
+        pointer: "/0/dsn/public".into(),
+        label: "acme/website".into(),
+        value: website(),
+    };
+    let sends = Ask::Account(OfAccount::SendThreadsTo { to: Some(to) });
+    assert_eq!(asked.into_inner(), [sends]);
+}
+
+#[tokio::test]
+async fn sentry_shows_the_project_you_picked_wherever_you_look() {
+    let settings = sends(true, "acme/website", website());
+    let here = sentry_draws(&settings, None).await;
+    assert_eq!(
+        (labels(&here), here.chosen.clone()),
+        (vec!["website", "worker"], Some(website()))
+    );
+    for (at, all, says) in [
+        ("berlin", vec!["acme/website", "api"], vec![]),
+        (
+            "closed",
+            vec!["acme/website"],
+            vec!["Your sign-in can't see closed's projects."],
+        ),
+        (
+            "empty",
+            vec!["acme/website"],
+            vec!["empty has no projects."],
+        ),
+    ] {
+        let there = sentry_draws(&settings, Some(at)).await;
+        assert_eq!(there.organization, Some(json!(at)));
+        assert_eq!(
+            (labels(&there), &there.says[..]),
+            (
+                all,
+                &says.iter().map(ToString::to_string).collect::<Vec<_>>()[..]
+            )
+        );
+        assert_eq!(there.chosen, Some(website()));
+        let nothing_picked = sentry_draws(&signed_in(), Some(at)).await;
+        assert_eq!(nothing_picked.says, there.says);
+    }
+    let mut renamed = website();
+    renamed["slug"] = json!("old-name");
+    let here = sentry_draws(&sends(true, "acme/old-name", renamed), None).await;
+    assert_eq!(
+        (labels(&here), here.chosen.clone()),
+        (vec!["website", "worker"], Some(website()))
+    );
+
+    let failed = sentry_draws(&settings, Some("a/b")).await;
+    let why = "Couldn't load a/b's projects. us.sentry.io answered 503.";
+    assert_eq!(
+        (labels(&failed), &failed.says[..]),
+        (vec!["acme/website"], &[why.to_owned()][..])
+    );
+    assert!(failed.can_try_again && !here.can_try_again);
+}
+
+#[tokio::test]
+async fn sentry_says_where_threads_still_go_once_the_sign_in_expired() {
+    let out = sentry_draws(&Settings::default(), None).await;
+    assert_eq!(out.says, ["Sign in to choose where your threads are sent."]);
+    let expired = sentry_draws(&sends(false, "acme/website", website()), None).await;
+    assert_eq!(
+        expired.says,
+        ["Your threads still go to acme/website. Sign in to change that."]
     );
 }

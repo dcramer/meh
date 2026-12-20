@@ -11,7 +11,7 @@ use meh_client::words;
 use meh_link::{
     api::{
         Hidden,
-        exports::{RemoveExport, SetExport, TryExport},
+        exports::{GoesTo, RemoveExport, SetExport, TryExport},
         work::{Key, Kind},
     },
     shared::ExportTo,
@@ -30,13 +30,11 @@ pub struct Unsent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum To {
     Off,
-    Sentry,
     OpenTelemetry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Typed {
-    Dsn,
     Address,
     Header,
 }
@@ -54,12 +52,20 @@ struct Header {
 }
 
 impl To {
-    fn now(now: Option<&ExportTo>) -> Self {
+    fn now(now: Option<&GoesTo>) -> Option<Self> {
         match now {
-            None => Self::Off,
-            Some(ExportTo::Sentry { .. }) => Self::Sentry,
-            Some(ExportTo::OpenTelemetry { .. } | ExportTo::Unknown) => Self::OpenTelemetry,
+            None => Some(Self::Off),
+            Some(GoesTo::Yours(_)) => Some(Self::OpenTelemetry),
+            Some(GoesTo::Extension { .. }) => None,
         }
+    }
+}
+
+fn typed_before(to: &ExportTo) -> (&str, Option<&str>) {
+    match to {
+        ExportTo::Sentry { dsn } => (dsn, None),
+        ExportTo::OpenTelemetry { address, header } => (address, header.as_deref()),
+        ExportTo::Unknown => ("", None),
     }
 }
 
@@ -81,29 +87,52 @@ impl Header {
 
 impl Draft {
     fn asks(&self, now: Option<&ExportTo>) -> Option<SetExport> {
-        let (had, header) = match now {
-            Some(ExportTo::OpenTelemetry { address, header }) => (address.as_str(), header.clone()),
-            _ => ("", None),
-        };
+        let (had, header) = now.map_or(("", None), typed_before);
         let address = self.address.as_deref().unwrap_or(had);
         let Header { name, key } = self.header.clone().unwrap_or(Header {
-            name: header,
+            name: header.map(str::to_owned),
             key: None,
         });
-        (!address.is_empty()).then(|| SetExport {
-            to: ExportTo::OpenTelemetry {
-                address: address.to_owned(),
-                header: name,
-            },
-            key,
+        (!address.is_empty()).then(|| {
+            let to = ExportTo::typed(address, name.as_deref());
+            let key = key.filter(|_| to.header().is_some());
+            SetExport { to, key }
         })
     }
 }
 
 impl Shell {
-    fn sends_to(&self, cx: &App) -> Option<ExportTo> {
-        let export = self.hub.read(cx).index.state.export.as_ref();
-        export.map(|export| export.to.clone())
+    fn your_threads_go_to(&self, cx: &App) -> Option<GoesTo> {
+        self.hub.read(cx).index.state.threads_go_to()
+    }
+
+    fn you_typed(&self, cx: &App) -> Option<ExportTo> {
+        match self.your_threads_go_to(cx)? {
+            GoesTo::Yours(export) => Some(export.to),
+            GoesTo::Extension { .. } => None,
+        }
+    }
+
+    fn who_sends_them(
+        &self,
+        now: Option<&GoesTo>,
+        trouble: Option<&str>,
+        cx: &App,
+    ) -> Option<String> {
+        let GoesTo::Extension { id, its, .. } = now? else {
+            return None;
+        };
+        let mut all = self.listed_extensions(cx).into_iter();
+        let name = all.find(|it| it.id == id.as_str());
+        let name = name.map_or_else(|| id.to_string(), |it| it.name);
+        let host = now?.to().host().unwrap_or_default();
+        let is_named = trouble.is_some_and(|why| why.contains(&host));
+        let at = if is_named {
+            String::new()
+        } else {
+            format!(", at {host}")
+        };
+        Some(format!("{name} sends them to {}{at}.", its.label))
     }
 
     pub(super) fn render_your_threads(
@@ -111,55 +140,40 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let now = self.sends_to(cx);
-        let unsent = &self.fields.your_threads;
-        let chosen = unsent.chose.unwrap_or_else(|| To::now(now.as_ref()));
-        let choices = [
-            (To::Off, "Off"),
-            (To::Sentry, "Sentry"),
-            (To::OpenTelemetry, "OpenTelemetry"),
-        ];
+        let now = self.your_threads_go_to(cx);
+        let is = To::now(now.as_ref());
+        let chosen = self.fields.your_threads.chose.or(is);
+        let choices = [(To::Off, "Off"), (To::OpenTelemetry, "OpenTelemetry")];
         let choices = choices.map(|(to, name)| {
-            segment(("sends-threads", to as usize), name, chosen == to, cx)
+            segment(("sends-threads", to as usize), name, chosen == Some(to), cx)
                 .on_click(cx.listener(move |shell, _, window, cx| shell.sends(to, window, cx)))
         });
         let doing = &self.hub.read(cx).index.work;
         let doing = doing.get(&Key::new(Kind::Exports, ""));
         let trouble = doing.and_then(|doing| doing.trouble.as_deref());
-        let detail = trouble.map_or_else(
-            || {
-                "All of each turn, once it's done: messages, commands and what they print."
-                    .to_owned()
-            },
-            sentence,
-        );
+        let usual = "All of each turn, once it's done: messages, commands and what they print.";
+        let who = self.who_sends_them(now.as_ref(), trouble, cx);
+        let detail = match (who, trouble.map(sentence)) {
+            (Some(who), Some(why)) => format!("{who} {why}"),
+            (None, Some(why)) => why,
+            (who, None) => who.unwrap_or_else(|| usual.to_owned()),
+        };
         let mut rows = vec![
             Row::new("Send threads to")
                 .detail(detail)
                 .refused(trouble.is_some())
                 .control(segments(choices, cx)),
         ];
-        match chosen {
-            To::Off => {}
-            To::Sentry => {
-                let dsn = match &now {
-                    Some(ExportTo::Sentry { dsn }) => dsn.clone(),
-                    _ => String::new(),
-                };
-                rows.push(self.export_field(Typed::Dsn, &dsn, window, cx));
-            }
-            To::OpenTelemetry => {
-                let (address, header) = match &now {
-                    Some(ExportTo::OpenTelemetry { address, header }) => {
-                        (address.clone(), Header::shown(header.as_deref()))
-                    }
-                    _ => (String::new(), String::new()),
-                };
-                rows.push(self.export_field(Typed::Address, &address, window, cx));
+        if chosen == Some(To::OpenTelemetry) {
+            let to = self.you_typed(cx);
+            let (address, header) = to.as_ref().map_or(("", None), typed_before);
+            rows.push(self.export_field(Typed::Address, address, window, cx));
+            if !matches!(to, Some(ExportTo::Sentry { .. })) {
+                let header = Header::shown(header);
                 rows.push(self.export_field(Typed::Header, &header, window, cx));
             }
         }
-        if chosen != To::Off && chosen == To::now(now.as_ref()) {
+        if now.is_some() && chosen == is {
             rows.push(self.export_test_row(cx));
         }
         let rows = rows.into_iter().enumerate();
@@ -175,13 +189,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Row {
         let (key, name, placeholder, usual) = match typed {
-            Typed::Dsn => (
-                "export-dsn",
-                "DSN",
-                "https://key@o1.ingest.sentry.io/2",
-                "Yours is in Sentry, under Client Keys.",
+            Typed::Address => (
+                "export-address",
+                "Address",
+                "http://localhost:4318",
+                "Or a DSN, for a Sentry of your own.",
             ),
-            Typed::Address => ("export-address", "Address", "http://localhost:4318", ""),
             Typed::Header => (
                 "export-header",
                 "Header",
@@ -211,15 +224,11 @@ impl Shell {
     }
 
     fn typed_export(&mut self, typed: Typed, now: String, cx: &mut Context<Self>) {
-        let had = self.sends_to(cx);
+        let had = self.you_typed(cx);
         let unsent = &mut self.fields.your_threads;
         unsent.refused = None;
         unsent.test = None;
         let asks = match typed {
-            Typed::Dsn => (!now.is_empty()).then_some(SetExport {
-                to: ExportTo::Sentry { dsn: now },
-                key: None,
-            }),
             Typed::Address => {
                 unsent.draft.address = Some(now);
                 unsent.draft.asks(had.as_ref())
@@ -256,12 +265,12 @@ impl Shell {
     }
 
     fn sends(&mut self, to: To, _: &mut Window, cx: &mut Context<Self>) {
-        let now = To::now(self.sends_to(cx).as_ref());
+        let now = To::now(self.your_threads_go_to(cx).as_ref());
         self.fields.your_threads = Unsent {
-            chose: (to != now && to != To::Off).then_some(to),
+            chose: (Some(to) != now && to != To::Off).then_some(to),
             ..Unsent::default()
         };
-        if to == To::Off && now != To::Off {
+        if to == To::Off && now != Some(To::Off) {
             self.stops_sending(cx);
         }
         cx.notify();
@@ -364,5 +373,18 @@ mod tests {
         let asks = only_the_address.asks(Some(&asks.to)).unwrap();
         assert_eq!(asks.to, to("https://b.dev", Some("X-Team")));
         assert_eq!(asks.key, None);
+    }
+
+    #[test]
+    fn a_dsn_goes_where_the_address_does_and_needs_no_header() {
+        let dsn = "https://key@sentry.lan/42";
+        let to = ExportTo::Sentry { dsn: dsn.into() };
+        let draft = Draft {
+            address: Some(dsn.into()),
+            header: Some(header("X-Team", Some("hush"))),
+        };
+        let asks = draft.asks(None).unwrap();
+        assert_eq!((&asks.to, asks.key), (&to, None));
+        assert_eq!(typed_before(&to), (dsn, None));
     }
 }

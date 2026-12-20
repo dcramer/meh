@@ -1,5 +1,5 @@
 use super::{
-    State,
+    LONGEST_POST, State,
     wire::{Dialect, Response},
 };
 use crate::{
@@ -9,11 +9,12 @@ use crate::{
             secrets::SecretId,
             work::{Failed, Next},
         },
+        shared::sign_ins,
     },
     now_ms,
 };
 use meh_link::{
-    api::exports::{Destination, key_as_sent},
+    api::exports::{Destination, GoesTo, key_as_sent},
     shared::ExportTo,
 };
 use prost::Message;
@@ -58,11 +59,17 @@ fn for_now(why: String) -> Trouble {
 
 impl Sender {
     pub(super) fn now(view: &View) -> Option<Result<Self, Trouble>> {
-        let export = view.index().state.export.as_ref()?;
-        Some(Self::to(view, &export.to))
+        let goes_to = view.index().state.threads_go_to()?;
+        Some(Self::to(view, goes_to))
     }
 
-    fn to(view: &View, to: &ExportTo) -> Result<Self, Trouble> {
+    fn to(view: &View, goes_to: GoesTo) -> Result<Self, Trouble> {
+        let to = goes_to.to();
+        let http = match goes_to {
+            GoesTo::Yours(_) => view.mine::<State>().http.clone(),
+            GoesTo::Extension { .. } => sign_ins::guarded(view)
+                .ok_or_else(|| for_now("meh can't reach the internet from here".to_owned()))?,
+        };
         let its = to
             .destination()
             .map_err(|error| for_now(error.to_string()))?;
@@ -75,7 +82,7 @@ impl Sender {
             }
         };
         Ok(Self {
-            http: view.mine::<State>().http.clone(),
+            http,
             host: its.address.host_str().unwrap_or_default().to_owned(),
             to: its,
             key,
@@ -87,7 +94,8 @@ impl Sender {
     }
 
     pub(super) async fn post(&self, body: Vec<u8>) -> Result<(), Trouble> {
-        let mut asks = self.http.post(self.to.address.clone());
+        let asks = self.http.post(self.to.address.clone());
+        let mut asks = asks.timeout(LONGEST_POST);
         for (name, value) in &self.to.headers {
             asks = asks.header(name, value);
         }

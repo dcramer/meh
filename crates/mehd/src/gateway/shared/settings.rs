@@ -53,6 +53,7 @@ const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const EXTENSION: &str = "extension";
 const ACCOUNT: &str = "account";
+const DESTINATION: &str = "destination";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const EXPORT: &str = "export";
@@ -254,6 +255,7 @@ impl Settings {
                 Some(())
             }
             ACCOUNT => put(&mut state.accounts, id, json),
+            DESTINATION => put(&mut state.destinations, id, json),
             DIAGNOSTICS => {
                 state.diagnostics = parse(json).ok()?;
                 Some(())
@@ -492,6 +494,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(EXTENSION, &extensions(state), json))
         .chain(of(ACCOUNT, &state.accounts, json))
+        .chain(of(DESTINATION, &state.destinations, json))
         .chain(updates)
         .chain(diagnostics)
         .chain(export)

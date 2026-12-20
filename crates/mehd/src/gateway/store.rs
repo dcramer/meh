@@ -34,7 +34,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 28] = [
+const STEPS: [Step; 29] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -123,6 +123,7 @@ const STEPS: [Step; 28] = [
          DELETE FROM readings
              WHERE profile IN (SELECT id FROM gone WHERE kind = 'profile');",
     ),
+    Step::Sql(exports::GOES_TO),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -357,7 +358,8 @@ mod tests {
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
-                "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40"
+                "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
+                "0b649f18"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -410,6 +412,33 @@ mod tests {
             for name in older {
                 assert_eq!(held(name).is_none(), is_known, "{name}, beside {fifth}");
             }
+        }
+    }
+
+    #[test]
+    fn a_turn_that_waited_before_the_queue_said_where_goes_only_where_it_would_have() {
+        for (export, goes_to) in [
+            (
+                Some(r#"{"to":{"type":"sentry","dsn":""},"since_ms":5}"#),
+                ["yours/5", ""],
+            ),
+            (Some("{"), ["", ""]),
+            (None, ["", ""]),
+        ] {
+            let mut db = Connection::open_in_memory().unwrap();
+            migrate(&mut db, None, &STEPS[..28]).unwrap();
+            if let Some(export) = export {
+                let add = "INSERT INTO settings VALUES ('export', '', ?1)";
+                db.execute(add, [export]).unwrap();
+            }
+            let add = "INSERT INTO exporting VALUES ('one', ?1, ?2, '{}')";
+            for (seq, ended_ms) in [(1, 5), (2, 4)] {
+                db.execute(add, [seq, ended_ms]).unwrap();
+            }
+            migrate(&mut db, None, &STEPS).unwrap();
+            let its = "SELECT group_concat(goes_to, ' ' ORDER BY seq) FROM exporting";
+            let its: String = db.query_row(its, [], |row| row.get(0)).unwrap();
+            assert_eq!(its, goes_to.join(" "));
         }
     }
 

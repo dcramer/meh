@@ -39,27 +39,57 @@
     },
   });
 
+  const hostOf = (url) => /^https:\/\/([^/?#]*)/.exec(url)?.[1] ?? "It";
+
+  const knownTo = ({ account, sends_to }) => ({ account, sends_to: sends_to ?? undefined });
+
+  const settingsOf = (known) => ({
+    ...knownTo(known),
+    async get(url) {
+      const { status, json } = await wants("get", { url: String(url) });
+      if (status >= 200 && status < 300) return json;
+      throw Object.assign(new Error(`${hostOf(String(url))} answered ${status}`), { status });
+    },
+  });
+
+  const clickedOf = (known) => ({
+    ...knownTo(known),
+    send_threads_to: (to) => wants("send_threads_to", { to: to ?? null }),
+  });
+
+  const isInSettings = (view) => {
+    if (view && "up" in view) throw new Error("ui.under works in a panel or a page, not in settings");
+    return view;
+  };
+
   const projectOf = (known) => ({ ...known, threads: () => wants("threads") });
 
   const draws = (what) => {
-    if (typeof it[what] !== "function") throw new Error(`plugin.json has a ${what}, and main.ts has none`);
+    if (typeof it[what] !== "function") throw new Error(`plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has none`);
     return it[what].bind(it);
   };
 
   globalThis.__load = (extension) => {
-    if (![extension?.panel, extension?.page].some((it) => typeof it === "function"))
-      throw new Error("main.ts has to export default extension({ panel }), or one with a page");
+    if (![extension?.panel, extension?.page, extension?.settings].some((it) => typeof it === "function"))
+      throw new Error("main.ts has to export default extension({ panel }), or one with a page or settings");
     it = extension;
   };
-  const run = async ({ call, project, thread: known, at, does, about }) => {
+  const actionOf = (all, does) => {
+    const action = all?.[does];
+    if (!action) throw new Error(`there's no action called ${does}`);
+    return action;
+  };
+
+  const run = async ({ call, project, settings, thread: known, at, does, about }) => {
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
+    if (call === "settings") return isInSettings(await draws("settings")(settingsOf(settings), at));
+    if (call === "click_in_settings") {
+      await actionOf(it.settings_actions, does)(clickedOf(settings), about);
+      return null;
+    }
     const thread = threadOf(known);
     if (call === "glance") return it.glance?.(thread);
-    if (call === "act") {
-      const action = it.actions?.[does];
-      if (!action) throw new Error(`there's no action called ${does}`);
-      await action(thread, about);
-    }
+    if (call === "act") await actionOf(it.actions, does)(thread, about);
     return draws("panel")(thread, at ?? undefined);
   };
 

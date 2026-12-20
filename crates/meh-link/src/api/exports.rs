@@ -1,14 +1,21 @@
 use super::{Hidden, endpoint::endpoint};
-use crate::shared::{
-    Export, ExportTo, State,
-    setting::{CantSet, Setting},
+use crate::{
+    seen,
+    shared::{
+        self, Export, ExportTo, State,
+        setting::{CantSet, Setting},
+    },
 };
+use meh_proto::extension::{Account, ExtensionId, Kept, ours_in};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderName};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use url::Url;
 
 const TRACES: &str = "/v1/traces";
 const SENTRY_AUTH: &str = "x-sentry-auth";
+const LONGEST_LABEL: usize = 200;
+const LARGEST_VALUE: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SetExport {
@@ -29,6 +36,214 @@ pub struct TryExport {}
 
 endpoint!(TryExport: POST "/v2/export/try" (), Admin => ());
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SendThreadsTo {
+    pub extension: ExtensionId,
+    pub drawn_for: String,
+    pub url: String,
+    pub pointer: String,
+    pub label: String,
+    #[serde(default)]
+    pub value: Value,
+}
+
+endpoint!(
+    SendThreadsTo: PUT "/v2/extensions/{extension}/destination" (extension), Admin => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndDestination {
+    pub extension: ExtensionId,
+    pub drawn_for: String,
+}
+
+endpoint!(
+    EndDestination: DELETE "/v2/extensions/{extension}/destination" (extension), Admin => ()
+);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum GoesTo {
+    Yours(Export),
+    Extension {
+        id: ExtensionId,
+        its: shared::Destination,
+        on_since_ms: u64,
+    },
+}
+
+impl GoesTo {
+    pub fn to(&self) -> ExportTo {
+        match self {
+            Self::Yours(its) => its.to.clone(),
+            Self::Extension { its, .. } => ExportTo::Sentry {
+                dsn: its.dsn.clone(),
+            },
+        }
+    }
+
+    pub fn takes(&self, began_ms: u64, ended_ms: u64) -> bool {
+        match self {
+            Self::Yours(its) => ended_ms >= its.since_ms,
+            Self::Extension {
+                its, on_since_ms, ..
+            } => ended_ms >= its.since_ms && began_ms >= *on_since_ms,
+        }
+    }
+
+    pub fn mark(&self) -> String {
+        match self {
+            Self::Yours(its) => format!("yours/{}", its.since_ms),
+            Self::Extension {
+                id,
+                its,
+                on_since_ms,
+            } => format!("{id}/{}/{on_since_ms}", its.since_ms),
+        }
+    }
+}
+
+impl State {
+    pub fn picked_last(&self) -> Option<GoesTo> {
+        let picked = self.destinations.iter();
+        let picked = picked.max_by_key(|(_, its)| its.since_ms);
+        let is_older = |since_ms| picked.is_some_and(|(_, its)| its.since_ms >= since_ms);
+        let export = self.export.as_ref();
+        match export.filter(|export| !is_older(export.since_ms)) {
+            Some(export) => Some(GoesTo::Yours(export.clone())),
+            None => picked.map(|(id, its)| GoesTo::Extension {
+                id: *id,
+                its: its.clone(),
+                on_since_ms: (self.extensions.get(id.as_str())).map_or(0, |its| its.on_since_ms),
+            }),
+        }
+    }
+
+    pub fn threads_go_to(&self) -> Option<GoesTo> {
+        self.picked_last().filter(|picked| match picked {
+            GoesTo::Yours(_) => true,
+            GoesTo::Extension { id, its, .. } => {
+                self.has_on(id.as_str()) && self.may_send(*id, its)
+            }
+        })
+    }
+
+    pub fn may_send(&self, id: ExtensionId, its: &shared::Destination) -> bool {
+        let kept = self.extensions.get(id.as_str());
+        let sends = kept.is_some_and(|kept| {
+            let ours = ours_in(&kept.manifest);
+            ours.is_ok_and(|ours| ours.sends_threads)
+        });
+        let signed_in = self.accounts.get(&id).filter(|_| self.is_signed_in(id));
+        let is_theirs = signed_in.is_some_and(|now| now.since_ms == its.signed_in_ms);
+        sends && is_theirs && its.installation == self.installation(id.as_str())
+    }
+}
+
+fn goes_there(one: &ExportTo, other: &ExportTo) -> bool {
+    match (one.destination(), other.destination()) {
+        (Ok(one), Ok(other)) => one.address == other.address,
+        _ => one == other,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picked {
+    pub extension: ExtensionId,
+    pub label: String,
+    pub value: Value,
+    pub dsn: String,
+}
+
+impl Picked {
+    pub fn check(asked: &SendThreadsTo) -> Result<(), CantSet> {
+        if asked.label.trim().is_empty() || asked.label.chars().count() > LONGEST_LABEL {
+            let why = format!("What it's called has 1 to {LONGEST_LABEL} letters.");
+            return Err(CantSet::Refused(why));
+        }
+        if asked.value.to_string().len() > LARGEST_VALUE {
+            let why = format!("Its value can have {LARGEST_VALUE} bytes at most.");
+            return Err(CantSet::Refused(why));
+        }
+        Ok(())
+    }
+
+    fn host(&self) -> String {
+        let to = ExportTo::Sentry {
+            dsn: self.dsn.clone(),
+        };
+        to.host().unwrap_or_default()
+    }
+
+    fn is_at(&self, account: &Account) -> Result<(), CantSet> {
+        let dsn = web(&self.dsn).filter(|dsn| {
+            sentry(&self.dsn).is_ok()
+                && dsn.scheme() == "https"
+                && dsn.port().is_none()
+                && dsn.password().is_none()
+        });
+        let site = account.signs_in_at();
+        let Some(dsn) = dsn else {
+            let why = format!("{site} has no public DSN for {}.", self.label);
+            return Err(CantSet::Refused(why));
+        };
+        let host = dsn.host_str().unwrap_or_default();
+        if account.has_or_is_above(host) {
+            return Ok(());
+        }
+        let why = format!(
+            "its DSN is at {host}, which isn't one of the hosts you agreed to. Paste it in \
+             Settings, General."
+        );
+        Err(CantSet::Refused(why))
+    }
+}
+
+impl Setting for Picked {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        let id = self.extension;
+        let kept = state.extensions.get(id.as_str());
+        let account = kept.and_then(Kept::account);
+        self.is_at(&account.ok_or(CantSet::Gone("extension"))?)?;
+        let mut picked = shared::Destination {
+            installation: state.installation(id.as_str()),
+            signed_in_ms: state.accounts.get(&id).map_or(0, |its| its.since_ms),
+            label: seen::on_one_line(&self.label),
+            value: self.value.clone(),
+            dsn: self.dsn.clone(),
+            since_ms: now_ms,
+        };
+        let place = |its: &shared::Destination| {
+            (its.installation.clone(), its.signed_in_ms, its.dsn.clone())
+        };
+        if let Some(GoesTo::Extension {
+            id: was, its: had, ..
+        }) = state.picked_last()
+            && (was, place(&had)) == (id, place(&picked))
+        {
+            picked.since_ms = had.since_ms;
+        }
+        state.export = None;
+        state.destinations = [(id, picked)].into();
+        Ok(())
+    }
+
+    fn describe(&self, _: &State) -> String {
+        let label = seen::on_one_line(&self.label);
+        format!("sends threads to {label} at {}", self.host())
+    }
+}
+
+impl Setting for EndDestination {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        state.destinations.remove(&self.extension);
+        Ok(())
+    }
+
+    fn describe(&self, _: &State) -> String {
+        "stopped sending threads".to_owned()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Destination {
     pub address: Url,
@@ -37,6 +252,18 @@ pub struct Destination {
 }
 
 impl ExportTo {
+    pub fn typed(address: &str, header: Option<&str>) -> Self {
+        let address = address.trim().to_owned();
+        if sentry(&address).is_ok() {
+            return Self::Sentry { dsn: address };
+        }
+        let header = header.map(str::trim).filter(|it| !it.is_empty());
+        Self::OpenTelemetry {
+            address,
+            header: header.map(str::to_owned),
+        }
+    }
+
     pub fn header(&self) -> Option<&str> {
         match self {
             Self::OpenTelemetry { header, .. } => header.as_deref(),
@@ -50,13 +277,11 @@ impl ExportTo {
     }
 
     fn tidy(&self) -> Self {
-        let typed = |text: &String| text.trim().to_owned();
         match self {
-            Self::Sentry { dsn } => Self::Sentry { dsn: typed(dsn) },
-            Self::OpenTelemetry { address, header } => Self::OpenTelemetry {
-                address: typed(address),
-                header: header.as_ref().map(typed).filter(|it| !it.is_empty()),
+            Self::Sentry { dsn } => Self::Sentry {
+                dsn: dsn.trim().to_owned(),
             },
+            Self::OpenTelemetry { address, header } => Self::typed(address, header.as_deref()),
             Self::Unknown => Self::Unknown,
         }
     }
@@ -125,14 +350,13 @@ fn sentry(dsn: &str) -> Result<Destination, CantSet> {
 impl Setting for SetExport {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         let to = self.to.tidy();
-        let address = to.destination()?.address;
-        let goes_there = |had: &&Export| {
-            let its = had.to.destination();
-            its.is_ok_and(|its| its.address == address)
+        to.destination()?;
+        let since_ms = match state.picked_last() {
+            Some(GoesTo::Yours(had)) if goes_there(&had.to, &to) => had.since_ms,
+            _ => now_ms,
         };
-        let had = state.export.as_ref().filter(goes_there);
-        let since_ms = had.map_or(now_ms, |had| had.since_ms);
         state.export = Some(Export { to, since_ms });
+        state.destinations.clear();
         Ok(())
     }
 
@@ -147,6 +371,7 @@ impl Setting for SetExport {
 impl Setting for RemoveExport {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         state.export = None;
+        state.destinations.clear();
         Ok(())
     }
 
@@ -246,6 +471,20 @@ mod tests {
         assert_eq!(set(&mut state, otel("https://a.dev", None), 9), 5);
         assert_eq!(set(&mut state, otel("https://b.dev", Some(" ")), 9), 9);
         assert_eq!(state.export.unwrap().to.header(), None);
+    }
+
+    #[test]
+    fn a_dsn_can_be_pasted_where_an_address_goes() {
+        let typed = " https://abc@sentry.lan:9000/42 ";
+        let its = dsn(typed.trim());
+        assert_eq!(ExportTo::typed(typed, Some("x-team")), its);
+        let mut state = State::default();
+        let to = otel(typed, Some("x-team"));
+        SetExport { to, key: None }.apply(&mut state, 5).unwrap();
+        assert_eq!(state.export.unwrap().to, its);
+        for typed in ["https://a.dev/42", "https://me@a.dev/otlp", "a.dev"] {
+            assert_eq!(ExportTo::typed(typed, Some(" ")), otel(typed, None));
+        }
     }
 
     #[test]

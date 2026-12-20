@@ -1,6 +1,6 @@
 use super::{
     destination::{Sender, Trouble},
-    store,
+    goes_to, store,
     turn::{About, Queued, Turn},
     wire::{From, Packer},
 };
@@ -37,6 +37,7 @@ enum Unread {
 }
 
 enum Unsent {
+    GoesElsewhere,
     Unread(Unread),
     Trouble(Trouble),
 }
@@ -61,7 +62,7 @@ struct Ready {
 }
 
 pub(super) async fn send(gateway: Gateway) -> Did {
-    let turns = gateway.with(|core| {
+    let batch = gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             let before = step.now_ms().saturating_sub(KEPT_MS);
             let forgotten = store::forget_before(step.tx(), before)?;
@@ -70,8 +71,16 @@ pub(super) async fn send(gateway: Gateway) -> Did {
             }
             Ok(())
         })?;
-        core.view().read(store::all)
+        let view = core.view();
+        let Some(to) = goes_to(&view.index().state) else {
+            return Ok(None);
+        };
+        let turns = view.read(|db| store::all_for(db, &to))?;
+        crate::gateway::Result::Ok(Some((to, turns)))
     })?;
+    let Some((to, turns)) = batch else {
+        return Ok(Next::Usual);
+    };
     let mut silent = BTreeSet::new();
     let mut refused = None;
     let mut sent = 0;
@@ -79,12 +88,19 @@ pub(super) async fn send(gateway: Gateway) -> Did {
         if sent == AT_ONCE {
             return Ok(Next::At(now_ms()));
         }
-        let ready = gateway.with(|core| ready(&core.view(), &used));
+        let ready = gateway.with(|core| {
+            let view = core.view();
+            still_goes(&view, &to).then(|| ready(&view, &used))
+        });
+        let Some(ready) = ready else {
+            return Ok(Next::At(now_ms()));
+        };
         let Some(ready) = ready.filter(|its| !silent.contains(&its.worker)) else {
             continue;
         };
-        match send_one(&gateway, &ready).await {
+        match send_one(&gateway, &to, &ready).await {
             Ok(()) => {}
+            Err(Unsent::GoesElsewhere) => return Ok(Next::At(now_ms())),
             Err(Unsent::Unread(Unread::Gone)) => {}
             Err(Unsent::Unread(Unread::Silent)) => {
                 silent.insert(ready.worker);
@@ -107,12 +123,12 @@ pub(super) async fn send(gateway: Gateway) -> Did {
     }
 }
 
+fn still_goes(view: &View, to: &str) -> bool {
+    view.is_the_gateway() && goes_to(&view.index().state).as_deref() == Some(to)
+}
+
 fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
     let index = view.index();
-    let export = index.state.export.as_ref()?;
-    if used.ended_ms < export.since_ms {
-        return None;
-    }
     let listed = index.threads.get(&used.thread)?;
     let worker = listed.worker;
     if !view.is_linked(worker) {
@@ -220,7 +236,7 @@ impl Reader<'_> {
     }
 }
 
-async fn send_one(gateway: &Gateway, ready: &Ready) -> Result<(), Unsent> {
+async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unsent> {
     let Ready {
         worker,
         device,
@@ -270,27 +286,32 @@ async fn send_one(gateway: &Gateway, ready: &Ready) -> Result<(), Unsent> {
             turn.saw(&event);
         }
         for pack in packer.takes(turn.done()) {
-            post(sender, pack, &mut refused).await?;
+            post(gateway, to, sender, pack, &mut refused).await?;
         }
     }
     let packs = packer.takes(turn.ends()).into_iter();
     for pack in packs.chain(packer.packs()) {
-        post(sender, pack, &mut refused).await?;
+        post(gateway, to, sender, pack, &mut refused).await?;
     }
     refused.map_or(Ok(()), |trouble| Err(Unsent::Trouble(trouble)))
 }
 
 async fn post(
+    gateway: &Gateway,
+    to: &str,
     sender: &Sender,
     pack: Vec<u8>,
     refused: &mut Option<Trouble>,
-) -> Result<(), Trouble> {
+) -> Result<(), Unsent> {
+    if !gateway.with(|core| still_goes(&core.view(), to)) {
+        return Err(Unsent::GoesElsewhere);
+    }
     match sender.post(pack).await {
         Err(trouble @ Trouble::WithThis(_)) => {
             tracing::warn!(?trouble, "a part of a turn was refused");
             *refused = Some(trouble);
             Ok(())
         }
-        did => did,
+        did => Ok(did?),
     }
 }

@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
+import * as api from './sentrys_api.mjs';
 
 const SCOPES = ['org', 'project', 'team', 'member', 'event'].flatMap((what) => ['read', 'write', 'admin'].map((may) => `${what}:${may}`));
 const MORE = ['project:releases', 'project:distribution', 'org:integrations', 'org:ci', 'alerts:read', 'alerts:write', 'dashboard:read', 'dashboard:write', 'saved_query:read', 'saved_query:write'];
 const EXISTS = new Set([...SCOPES, ...MORE]);
+
+const LASTS = Number(process.env.LOOK_SENTRY_LASTS ?? 0);
 
 let asked;
 let last = 0;
@@ -10,6 +13,16 @@ const access = (at) => `sntryu_pretend_${at}`;
 const renews = (at) => `sntryr_pretend_${at}`;
 
 export const letsIn = (key) => key === `Sentry-Bearer ${access(last)}`;
+
+const SITE = 'sentry.io';
+export const hosts = () => [SITE, ...api.hosts()];
+
+export function answers(at, request, body) {
+  if (at.host.includes('ingest')) return request.method === 'POST' ? api.takes(at, request.headers, body.length) : { status: 405, body: {} };
+  if (request.method !== 'GET') return { status: 405, body: { detail: `Method "${request.method}" not allowed.` } };
+  if (request.headers.authorization !== `Bearer ${access(last)}`) return { status: 401, body: { detail: 'Invalid token' } };
+  return api.reads(at, asked.scope.split(' '));
+}
 
 export function authorizes(it) {
   const scopes = it.get('scope').split(' ');
@@ -22,11 +35,11 @@ export function grants(it) {
   const proves = () => createHash('sha256').update(it.get('code_verifier') ?? '').digest('base64url') === asked.challenge;
   const isRight = {
     authorization_code: () => it.get('code') === 'pretend' && proves(),
-    refresh_token: () => !it.has('scope') && it.get('refresh_token') === renews(last),
+    refresh_token: () => !LASTS && !it.has('scope') && it.get('refresh_token') === renews(last),
   }[it.get('grant_type')];
   if (!asked || it.has('client_secret') || it.get('client_id') !== asked.client || !isRight?.()) return undefined;
   last += 1;
-  return { access_token: access(last), refresh_token: renews(last), expires_in: 2592000, scope: asked.scope, user: { id: '1', name: 'Dana', email: 'dana@acme.example' } };
+  return { access_token: access(last), refresh_token: renews(last), expires_in: LASTS || 2592000, scope: asked.scope, user: { id: '1', name: 'Dana', email: 'dana@acme.example' } };
 }
 
 const reads = { readOnlyHint: true };
@@ -40,7 +53,7 @@ const errors = [
 
 const url = (id) => `https://acme.sentry.io/issues/${id}`;
 
-const answers = {
+const tells = {
   find_organizations: () => ({ organizations: [{ slug: 'acme', webUrl: null, regionUrl: null }], hasMore: false, nextCursor: null }),
   find_projects: ({ query }) => {
     const all = ['calculator', 'mobile', 'website'].filter((slug) => slug.includes(query ?? ''));
@@ -65,5 +78,5 @@ const answers = {
 export const does = {
   initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'sentry', version: '1' } }),
   'tools/list': () => ({ tools: tools.map((name) => ({ name, inputSchema: { type: 'object' }, annotations: reads })) }),
-  'tools/call': ({ name, arguments: input }) => ({ content: [], structuredContent: answers[name](input) }),
+  'tools/call': ({ name, arguments: input }) => ({ content: [], structuredContent: tells[name](input) }),
 };

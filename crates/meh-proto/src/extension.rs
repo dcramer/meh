@@ -174,6 +174,8 @@ pub struct Ours {
     pub needs: Option<Needs>,
     pub checks: bool,
     pub account: Option<Account>,
+    pub settings: bool,
+    pub sends_threads: bool,
     is_named: bool,
     shown_as: Panel,
     others: BTreeMap<String, Value>,
@@ -202,6 +204,10 @@ struct Said {
     checks: bool,
     #[serde(default)]
     account: Option<Account>,
+    #[serde(default)]
+    settings: bool,
+    #[serde(default)]
+    sends_threads: bool,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
@@ -220,6 +226,8 @@ impl From<Said> for Ours {
             needs,
             checks,
             account,
+            settings,
+            sends_threads,
             others,
         } = said;
         let is_named = name.is_some() || icon.is_some();
@@ -256,6 +264,8 @@ impl From<Said> for Ours {
             needs,
             checks,
             account,
+            settings,
+            sends_threads,
             is_named,
             others,
         }
@@ -272,15 +282,23 @@ impl Ours {
     }
 
     fn needs_code(&self) -> bool {
-        self.panel.is_some() || self.page.is_some() || (self.screens.is_none() && !self.is_named)
+        let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
+        has_a_view || (self.screens.is_none() && !self.is_named)
     }
 
     fn is_all_known(&self) -> Result<(), String> {
         if self.api > API {
             return Err("it's made for a newer meh".to_owned());
         }
-        if self.api < SINCE_ACCOUNTS && (self.is_named || self.account.is_some()) {
-            return Err(needs_api("account, name and icon"));
+        let is_newer = self.is_named || self.account.is_some() || self.settings;
+        if self.api < SINCE_ACCOUNTS && (is_newer || self.sends_threads) {
+            return Err(needs_api("account, settings, sends_threads, name and icon"));
+        }
+        if self.settings && self.account.is_none() {
+            return Err(format!("{MANIFEST}: settings needs an account"));
+        }
+        if self.sends_threads && !self.settings {
+            return Err(format!("{MANIFEST}: sends_threads needs settings"));
         }
         if self.account.as_ref().is_some_and(|its| !its.can_sign_in()) {
             return Err(format!("{MANIFEST}: account: client is empty"));
@@ -424,8 +442,8 @@ impl Package {
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address"));
         }
-        if ours.account.is_some() && !has_service {
-            let why = format!("{SERVERS} has no server at an address, so nothing would use it");
+        if ours.account.is_some() && !has_service && !ours.settings {
+            let why = "nothing uses it, neither settings nor a server at an address";
             return Err(format!("{MANIFEST}: account: {why}"));
         }
         Ok(())
@@ -497,12 +515,18 @@ pub struct Kept {
     pub release: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub on_since_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Arc<str>>,
+}
+
+fn is_zero(it: &u64) -> bool {
+    *it == 0
 }
 
 impl Kept {
@@ -512,6 +536,7 @@ impl Kept {
             mark: package.mark(),
             release: package.release.clone(),
             installation: None,
+            on_since_ms: 0,
             service: package.service().ok().flatten(),
             code: None,
             files: BTreeMap::new(),
@@ -520,6 +545,10 @@ impl Kept {
 
     pub fn account(&self) -> Option<Account> {
         ours_in(&self.manifest).ok()?.account
+    }
+
+    pub fn has_settings(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.settings)
     }
 
     pub fn needs_its_account(&self) -> bool {
@@ -787,7 +816,7 @@ mod tests {
         let mut without = it;
         without.files.clear();
         let why = without.is_all_known().unwrap_err();
-        assert!(why.contains("no server at an address"), "{why}");
+        assert!(why.contains("nothing uses it"), "{why}");
 
         let mut older = its.clone();
         older["api"] = json!(1);
@@ -799,6 +828,30 @@ mod tests {
         nobody["account"]["client"] = json!("");
         let why = sentry(&nobody, at).is_all_known().unwrap_err();
         assert!(why.contains("client is empty"), "{why}");
+    }
+
+    #[test]
+    fn settings_use_an_account_and_only_they_say_where_threads_go() {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"acme.dev": "Bearer"}});
+        let known = |api: u32, account: &Value, settings: bool, sends_threads: bool| {
+            let its = json!({"api": api, "account": account, "settings": settings,
+                "sends_threads": sends_threads});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            assert!(!settings || needs_code(&manifest));
+            Package::new(manifest, "").is_all_known()
+        };
+        assert_eq!(known(2, &account, true, false), Ok(()));
+        assert_eq!(known(2, &account, true, true), Ok(()));
+        for (it, why) in [
+            (known(2, &account, false, false), "nothing uses it"),
+            (known(2, &Value::Null, true, false), "needs an account"),
+            (known(2, &account, false, true), "needs settings"),
+            (known(1, &Value::Null, true, false), r#""api": 2"#),
+        ] {
+            let said = it.unwrap_err();
+            assert!(said.contains(why), "{said}");
+        }
     }
 
     #[test]

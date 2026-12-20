@@ -1,6 +1,8 @@
+mod its_view;
 mod offers;
 mod page;
 
+pub use its_view::ItsView;
 pub use offers::Seen;
 use offers::Take;
 

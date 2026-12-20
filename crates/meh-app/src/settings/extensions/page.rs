@@ -4,14 +4,20 @@ use crate::{
     names::Named as _,
     rows::{Head, Row, group, needs_you},
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as Service},
     extensions, servers, words,
 };
-use meh_link::shared::Whose;
+use meh_link::{
+    api::{
+        exports::GoesTo,
+        work::{Key, Kind},
+    },
+    shared::Whose,
+};
 use meh_proto::extension::{Account, ExtensionId, is_own};
 
 impl Shell {
@@ -37,8 +43,9 @@ impl Shell {
     }
 
     pub fn render_extension_page(
-        &self,
+        &mut self,
         id: ExtensionId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let index = &self.hub.read(cx).index;
@@ -50,8 +57,8 @@ impl Shell {
         let (Some(kept), Some(it)) = (kept, it) else {
             return vec![];
         };
-        let server = kept.service.as_ref().map(|its| its.name.clone());
-        let server = which_server(&it, &server.unwrap_or_default());
+        let server = kept.service.as_ref();
+        let server = server.map(|its| which_server(&it, &its.name));
         let account = kept.account();
         let site = account.as_ref().map(|its| its.signs_in_at().to_owned());
         let site = site.or_else(|| it.host.clone()).unwrap_or_default();
@@ -81,15 +88,18 @@ impl Shell {
             let rows = self.way_in_rows(&it, cx).into_iter();
             group(rows.chain(used_at(&account, cx)))
         });
-        let tools = Row::new("Tools for your agents")
-            .icon("wrench", cx)
-            .detail(server)
-            .state(where_it_is, cx)
-            .show_some(it.problem_everywhere.is_some().then(|| {
-                let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);
-                ui::icon_button_with(icon, "check-again", "Check again", &self.holes, cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.check_again(whose, cx)))
-            }));
+        let tools = server.map(|server| {
+            Row::new("Tools for your agents")
+                .icon("wrench", cx)
+                .detail(server)
+                .state(where_it_is, cx)
+                .show_some(it.problem_everywhere.is_some().then(|| {
+                    let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);
+                    ui::icon_button_with(icon, "check-again", "Check again", &self.holes, cx)
+                        .on_click(cx.listener(move |shell, _, _, cx| shell.check_again(whose, cx)))
+                }))
+                .render(cx)
+        });
         let also = also.into_iter().map(|(id, name, used_by)| {
             let remove = ui::button(
                 SharedString::from(format!("remove-{id}")),
@@ -107,14 +117,41 @@ impl Shell {
                 .control(remove)
                 .render(cx)
         });
-        let also: Vec<_> = also.collect();
+        let last: Vec<_> = tools.into_iter().chain(also).collect();
         let mut content = vec![head.render()];
         content.extend(account);
+        content.extend(self.render_its_view(id, window, cx));
+        content.extend(self.where_threads_go(id, cx));
         content.extend(self.how_it_goes(&it, cx));
-        content.push(group([tools.render(cx)].into_iter().chain(also)));
+        content.extend((!last.is_empty()).then(|| group(last)));
         content.extend(self.what_it_brings(&it, cx));
         content.extend(self.recent_calls(&it, cx));
         content
+    }
+}
+
+impl Shell {
+    fn where_threads_go(&self, id: ExtensionId, cx: &App) -> Option<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let row = match index.state.has_on(id.as_str()) {
+            false => {
+                let kept = index.state.destinations.get(&id)?;
+                Row::new("Send your threads to")
+                    .icon("send", cx)
+                    .detail(kept.label.clone())
+                    .state("Off", cx)
+            }
+            true => {
+                let goes_to = index.state.threads_go_to()?;
+                let is_its = matches!(goes_to, GoesTo::Extension { id: its, .. } if its == id);
+                let doing = index.work.get(&Key::new(Kind::Exports, ""));
+                let why = doing.filter(|_| is_its)?.trouble.as_deref()?;
+                Row::new("Couldn't send your threads")
+                    .detail(sentence(why))
+                    .refused(true)
+            }
+        };
+        Some(group([row.render(cx)]))
     }
 }
 

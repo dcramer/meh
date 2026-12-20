@@ -13,7 +13,7 @@ use meh_proto::{id::ProjectId, ui::View};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
-const AROUND: f32 = 20.;
+pub(super) const AROUND: f32 = 20.;
 const WIDEST_TEXT: Pixels = px(748.);
 
 #[derive(PartialEq)]
@@ -32,8 +32,8 @@ pub struct InProject {
     drawn_for: Option<DrawnFor>,
     asked: usize,
     shown: usize,
-    arrives: bool,
-    scroll: ScrollHandle,
+    pub(super) arrives: bool,
+    pub(super) scroll: ScrollHandle,
 }
 
 pub type InProjects = BTreeMap<(ProjectId, Id), InProject>;
@@ -95,7 +95,7 @@ impl Shell {
         }
     }
 
-    fn page_on_screen(&mut self) -> Option<&mut InProject> {
+    pub(super) fn page_on_screen(&mut self) -> Option<&mut InProject> {
         match self.at {
             At::Extension(project, id) => self.in_projects.get_mut(&(project, id)),
             _ => None,
@@ -140,10 +140,16 @@ impl Shell {
         });
     }
 
-    pub fn look_at(&mut self, open: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn look_in_page(
+        &mut self,
+        open: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let At::Extension(_, id) = self.at else {
-            return self.show_tool(open, window, cx);
+            return;
         };
+        self.fields.in_view.clear();
         let Some(it) = self.has_page(id, cx) else {
             return;
         };
@@ -162,25 +168,6 @@ impl Shell {
         let page = self.in_projects.get(&(project, id));
         let view = page.and_then(|page| page.view.as_ref());
         view.is_some_and(has_threads_in_a_graph)
-    }
-
-    pub(super) fn scroll_in_view(&mut self) -> ScrollHandle {
-        let page = self.page_on_screen().map(|page| page.scroll.clone());
-        page.unwrap_or_else(|| self.side.scroll.clone())
-    }
-
-    pub(super) fn arrives_in_view(&mut self) -> bool {
-        let page = self.page_on_screen();
-        page.is_some_and(|page| std::mem::take(&mut page.arrives))
-    }
-
-    pub(super) fn room_in_view(&self, window: &Window) -> f32 {
-        let widths = self.widths(window);
-        match self.at {
-            At::Extension(..) => widths.beside_sidebar() - 2. * AROUND,
-            _ if self.is_side_alone(window) => widths.beside_sidebar() - 2. * super::AROUND,
-            _ => widths.panel() - 2. * super::AROUND,
-        }
     }
 
     pub fn render_in_project(

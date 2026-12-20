@@ -1,3 +1,5 @@
+pub(super) mod acme;
+
 use super::{
     Components, Elsewhere, Gateway, GatewayError, Keep,
     base::{

@@ -5,7 +5,8 @@ change starts there, and tests run its example. This is what was decided, and wh
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
 A **view** runs in the desktop app behind a wall, and a **program** runs as you on the device of the thread that uses it. The
-gateway runs neither, but it keeps an extension's **account** and calls its **server at an address**.
+gateway runs neither, but it keeps an extension's **account**, calls its **server at an address**, reads for its **settings**
+and sends threads where those say.
 
 ## Decided
 
@@ -18,7 +19,11 @@ gateway runs neither, but it keeps an extension's **account** and calls its **se
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
-  and to nothing else.
+  and to nothing else. Only a settings view can have it read there, and that one sees no thread, so no view can carry one
+  to a service.
+- **A view says where the account has the address for threads,** and the gateway reads it there, not the view. That's no wall
+  against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
+  adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **Adding one is the only decision.** It's then on every device where it works, with nothing to set for each. What only works
   on a Mac says `needs`, and a tag such as `ios-simulator:ready` leads agents there.
@@ -46,9 +51,11 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **The engine and `meh.d.ts`,** the extensions meh ships, the starter and the examples | `crates/meh-extensions` |
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
 | **What's offered, kept and updated** | `gateway/components/extensions/` |
+| **Reading from an account's hosts** | `gateway/shared/account.rs` |
+| **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
 | **Live screens** | `mehd/src/screens.rs`, `meh-app/src/screen.rs` |
-| **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs` |
+| **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs`, `settings/extensions/its_view.rs` |
 
 A thread's servers are worked out from the settings at each call, so nothing is registered and turning one off works at
 once. An agent gets new tools only when it starts again, which [costs its cache](terms.md#the-cache).

@@ -4,6 +4,7 @@ use crate::gateway::{
     base::db::json,
     shared::{
         access::Caller,
+        account,
         api::{DeviceRelay, Routes},
     },
 };
@@ -11,8 +12,8 @@ use meh_link::{
     api::{
         endpoint::File,
         extensions::{
-            AddExtension, CheckExtension, GetExtensionPackage, GetOfferedExtensions,
-            OfferedExtensions,
+            AccountAnswer, AddExtension, CheckExtension, GetExtensionPackage, GetOfferedExtensions,
+            OfferedExtensions, ReadAccount,
         },
         for_worker,
     },
@@ -27,6 +28,7 @@ pub fn routes() -> Routes {
         .on(get_offers)
         .on(add_extension)
         .file(get_package)
+        .on(read_account)
         .relay::<CheckExtension, _>()
 }
 
@@ -57,6 +59,14 @@ pub async fn get_offers(
             offers: offers.collect(),
         })
     })
+}
+
+pub async fn read_account(
+    gateway: Gateway,
+    _: Caller,
+    asked: ReadAccount,
+) -> Result<AccountAnswer> {
+    account::read(&gateway, asked).await
 }
 
 pub async fn add_extension(gateway: Gateway, caller: Caller, asked: AddExtension) -> Result<()> {

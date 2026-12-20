@@ -2,7 +2,7 @@ use super::{
     super::trying::{again, try_connector},
     *,
 };
-use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
+use crate::gateway::bench::{Adds, Bench, Laptop, Worker, acme::Acme, connector};
 use meh_link::{
     api::{
         ConnectorsThere, Report, Scope,
@@ -463,4 +463,25 @@ async fn one_that_changes_while_its_tried_is_tried_again() {
     for worker in &mut office.workers {
         assert!(worker.wasnt_asked(asks));
     }
+}
+
+#[tokio::test]
+async fn an_extension_with_settings_and_no_server_says_who_is_signed_in() {
+    let (acme, _bench) = Acme::opens().await;
+    let its = || acme.gateway.index().services[acme.id.as_str()].clone();
+    assert_eq!(its().way_in, WayIn::NotSignedIn);
+    acme.signs_in_as(Some("dana@acme.dev")).await;
+    let WayIn::SignedIn { who, .. } = its().way_in else {
+        panic!("{:?}", its())
+    };
+    assert_eq!(who.as_deref(), Some("dana@acme.dev"));
+    assert_eq!((its().can, its().also), (vec![Act::SignOut], vec![]));
+    let index = acme.gateway.index();
+    let mut served = serving::everyone(&index.state);
+    assert!(served.all(|whose| whose != acme.id.into()));
+    acme.signs_out().await;
+    assert_eq!(its().way_in, WayIn::SignedOut);
+    acme.removes();
+    let left = acme.gateway.index().services;
+    assert!(!left.contains_key(acme.id.as_str()));
 }

@@ -1,6 +1,10 @@
 use crate::id::ThreadId;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
@@ -51,6 +55,20 @@ pub enum View {
         button: String,
         action: Value,
     },
+    Pick {
+        label: String,
+        choices: Vec<Choice>,
+        #[serde(
+            default,
+            deserialize_with = "that_is_there",
+            skip_serializing_if = "Option::is_none"
+        )]
+        chosen: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        does: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        none: Option<String>,
+    },
     Bars {
         label: String,
         values: Vec<f64>,
@@ -73,6 +91,12 @@ pub enum View {
     },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    pub value: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +190,7 @@ impl View {
             Self::Column { children } => children.iter().any(Self::has_actions),
             Self::Buttons { buttons } => buttons.iter().any(acts),
             Self::Rows { rows, .. } => rows.iter().any(|row| row.buttons.iter().any(acts)),
+            Self::Pick { does, .. } => does.is_some(),
             Self::Input { .. } => true,
             _ => false,
         }

@@ -71,7 +71,7 @@ pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
 
 pub fn has_settings(state: &State, id: ExtensionId) -> bool {
     let kept = state.extensions.get(id.as_str());
-    kept.is_some_and(|kept| kept.service.is_some())
+    kept.is_some_and(|kept| kept.service.is_some() || kept.has_settings())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::gateway::{
     GatewayError, Keep, While,
-    bench::{Bench, Laptop, Worker, project},
+    bench::{Bench, Laptop, Worker, acme, project},
     shared::access::Caller,
 };
 use meh_link::{
@@ -242,6 +242,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         api: 1,
         scopes: json!({"say": true}),
         account: Value::Null,
+        sends_threads: false,
         runs: None,
         needs: None,
         mark: package.mark(),
@@ -445,6 +446,17 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     let further = reaching("https://mcp.toy.dev/all", reads);
     assert_eq!(is(had(), &further), older(true));
     assert_eq!(is(had(), &reaching(at, "org:write")), older(true));
+    let sending = |sends: bool| {
+        let mut its = acme::package(|its| its["sends_threads"] = json!(sends));
+        its.manifest = its
+            .manifest
+            .replace(r#""name":"acme""#, r#""name":"toy""#)
+            .into();
+        from(before, its)
+    };
+    let (reads, sends) = (|| sending(false), || sending(true));
+    assert_eq!(is(reads(), &sends()), older(true));
+    assert_eq!(is(sends(), &reads()), older(false));
     assert_eq!(is(old.clone(), &old), Yours::Current);
 }
 

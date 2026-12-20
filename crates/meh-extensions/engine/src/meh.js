@@ -46,6 +46,7 @@ export const ui = {
   code: (path, text, { line } = {}) => view("code")({ path, text, line }),
   meter: (label, percent) => view("meter")({ label, percent }),
   nothing: (title, text) => view("nothing")({ title, text }),
+  pick: (label, choices, { chosen, does, none } = {}) => view("pick")({ label, choices, chosen, does, none }),
   buttons: (...buttons) => view("buttons")({ buttons: buttons.flat().filter(Boolean) }),
   button: (label, does, { about, ...more } = {}) => ({ label, action: { does, about }, ...more }),
   link: (label, link) => ({ label, link }),

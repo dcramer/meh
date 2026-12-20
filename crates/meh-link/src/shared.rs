@@ -20,6 +20,7 @@ use meh_proto::{
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use url::{Host, Url};
 pub use used_by::For;
@@ -168,6 +169,19 @@ pub enum ExportTo {
     },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Destination {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    #[serde(default)]
+    pub signed_in_ms: u64,
+    pub label: String,
+    #[serde(default)]
+    pub value: Value,
+    pub dsn: String,
+    pub since_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +406,7 @@ pub struct Skills {
 pub struct SignedIn {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation: Option<String>,
+    pub since_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -418,6 +433,8 @@ pub struct State {
     pub extensions_gone: BTreeMap<String, Stamp>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub accounts: BTreeMap<ExtensionId, SignedIn>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub destinations: BTreeMap<ExtensionId, Destination>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, Skills>,
     #[serde(default)]

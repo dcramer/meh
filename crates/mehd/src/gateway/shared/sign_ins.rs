@@ -475,8 +475,12 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
         return Err(refused("its address was changed meanwhile. Start again"));
     }
     let what = format!("signed in to {}", name(step.settings(), whose)?);
+    let since_ms = since_for_the_same_person(step, whose, session).unwrap_or(step.now_ms());
     step.edit(|state| {
-        let signed_in = shared::SignedIn { installation };
+        let signed_in = shared::SignedIn {
+            installation,
+            since_ms,
+        };
         state
             .accounts
             .extend(whose.extension().map(|id| (id, signed_in)));
@@ -497,6 +501,14 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
     is_signed_out(step, whose, None)?;
     step.log(what);
     Ok(())
+}
+
+fn since_for_the_same_person(step: &mut Step, whose: Whose, session: &Session) -> Option<u64> {
+    let kept = step.secrets().get(&SecretId::SignIn { whose })?;
+    let had = Session::read(kept.reveal())?.who?;
+    let settings = step.settings();
+    let id = whose.extension().filter(|id| settings.is_signed_in(*id))?;
+    (session.who == Some(had)).then(|| settings.accounts[&id].since_ms)
 }
 
 fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {

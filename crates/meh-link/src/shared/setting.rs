@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::State;
+use super::{McpServer, State};
 use crate::seen;
 use meh_proto::{
     extension::ExtensionId,
@@ -137,6 +137,41 @@ impl State {
         is_there && its.is_some_and(|its| its.installation == self.installation(id.as_str()))
     }
 
+    pub fn turn_extension_on(&mut self, id: &str, now_ms: u64) {
+        if !self.extensions_off.remove(id) {
+            return;
+        }
+        if let Some(kept) = self.extensions.get_mut(id) {
+            kept.on_since_ms = now_ms;
+        }
+    }
+
+    pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {
+        let kept = self.extensions.get(id.as_str())?;
+        let its_settings_do = kept.account().filter(|_| kept.has_settings());
+        let sign_in = its_settings_do.is_some() || kept.needs_its_account();
+        let url = match &kept.service {
+            Some(service) => service.url.clone(),
+            None => format!("https://{}", its_settings_do?.signs_in_at()),
+        };
+        Some(McpServer::Http {
+            url,
+            secrets: BTreeMap::new(),
+            sign_in,
+        })
+    }
+
+    pub fn drawn_for(&self, id: ExtensionId) -> Option<String> {
+        let kept = self.extensions.get(id.as_str());
+        let kept = kept.filter(|_| self.has_on(id.as_str()) && self.is_signed_in(id))?;
+        let installation = kept.installation.as_deref().unwrap_or_default();
+        let signed_in_ms = self.accounts.get(&id)?.since_ms;
+        Some(format!(
+            "{installation}/{signed_in_ms}/{}",
+            kept.on_since_ms
+        ))
+    }
+
     pub fn has_on(&self, id: &str) -> bool {
         self.extensions.contains_key(id) && !self.extensions_off.contains(id)
     }
@@ -144,6 +179,7 @@ impl State {
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
         let mut was_there = self.extensions.remove(id).is_some();
         self.accounts.retain(|its, _| its.as_str() != id);
+        self.destinations.retain(|its, _| its.as_str() != id);
         for project in self.projects.values_mut() {
             was_there |= project.choices.remove(id).is_some();
         }

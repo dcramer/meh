@@ -38,8 +38,10 @@ look at, and use `http://meh@localhost:8969/1` as the address.
 
 ## Your threads in your own tools
 
-Under **Settings > General > Your threads**, choose Sentry or anything else that takes [OpenTelemetry](https://opentelemetry.io). Your
-gateway then sends each turn there once it's done, as one trace: what was asked and answered, each tool, the model and its tokens.
+For Sentry, sign in under **Settings > Extensions > Sentry** and pick a project. For anything else that takes
+[OpenTelemetry](https://opentelemetry.io), or a Sentry of your own, put its address or DSN in **Settings > General > Your threads**.
+Your gateway then sends each turn there once it's done, as one trace: what was asked and answered, each tool, the model and its
+tokens.
 
 It's for you, so it's separate from what you share with us, and **nothing is taken out**. A key that a command printed goes along.
 

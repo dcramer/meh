@@ -19,7 +19,7 @@ fn read(text: &str) -> String {
 }
 
 pub(super) fn all(sentrys_app: &str) -> Vec<Offer> {
-    let [mut sentry] = packages!["sentry"["mcp.json"]];
+    let [mut sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
     sentry.manifest = sentry.manifest.replace(APP, sentrys_app).into();
     let sentry = Offer::shipped(sentry).expect("a test reads what ships");
     vec![sentry]

@@ -16,6 +16,7 @@ pub struct Wants {
     scopes: Scopes,
     runs: Option<String>,
     account: Option<Account>,
+    sends_threads: bool,
 }
 
 impl From<&Extension> for Wants {
@@ -25,6 +26,7 @@ impl From<&Extension> for Wants {
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
             account: it.is.account.clone(),
+            sends_threads: it.is.sends_threads,
         }
     }
 }
@@ -50,6 +52,7 @@ impl Wants {
             scopes,
             runs,
             account,
+            sends_threads: offer.sends_threads,
         })
     }
 }
@@ -57,6 +60,7 @@ impl Wants {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     SignIn(Account),
+    SendsThreads(String),
     Program(String),
     ReadAll,
     ReadSome(Vec<String>),
@@ -66,7 +70,14 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(scopes: &Scopes, runs: Option<String>, account: Option<Account>) -> Vec<Self> {
+    fn all(it: &Wants) -> Vec<Self> {
+        let Wants {
+            brings: _,
+            scopes,
+            runs,
+            account,
+            sends_threads,
+        } = it;
         let Scopes {
             read,
             changes,
@@ -79,8 +90,10 @@ impl Permission {
             Reads::All(false) | Reads::Under(_) => None,
         };
         let mut all = Vec::new();
-        all.extend(account.map(Self::SignIn));
-        all.extend(runs.map(Self::Program));
+        let sends_to = account.as_ref().filter(|_| *sends_threads);
+        all.extend(account.clone().map(Self::SignIn));
+        all.extend(sends_to.map(|its| Self::SendsThreads(its.signs_in_at().to_owned())));
+        all.extend(runs.clone().map(Self::Program));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
         all.extend(threads.then_some(Self::Threads));
@@ -100,6 +113,10 @@ impl From<&Permission> for Says {
                     false => says.which(format!("It's also used at {}", words::all(&also))),
                 }
             }
+            Permission::SendsThreads(host) => Self::new(
+                "send",
+                format!("Choose where at {host} your threads are sent"),
+            ),
             Permission::Program(_) => Self::new("square-terminal", "Run a program on your devices"),
             Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
             Permission::ReadSome(places) => {
@@ -197,11 +214,10 @@ impl Permissions {
     }
 
     fn beside(it: &Wants, had: Option<&Wants>) -> Self {
-        let may = |it: &Wants| Permission::all(&it.scopes, it.runs.clone(), it.account.clone());
         Self {
             of: None,
             brings: marked(&it.brings, had.map(|had| &*had.brings)),
-            may: marked(&may(it), had.map(may).as_deref()),
+            may: marked(&Permission::all(it), had.map(Permission::all).as_deref()),
         }
     }
 
@@ -274,6 +290,7 @@ mod tests {
             scopes: Scopes::default(),
             runs: None,
             account: Some(acme(hosts)),
+            sends_threads: false,
         };
         let had = wants(&["acme.dev"]);
         let is_new = |now| Permissions::since(now, had.clone()).may[0].1;
@@ -282,8 +299,37 @@ mod tests {
     }
 
     fn said(scopes: &Scopes, runs: Option<String>) -> Vec<String> {
-        let all = Permission::all(scopes, runs, None).into_iter();
+        all_of(&Wants {
+            brings: vec![],
+            scopes: scopes.clone(),
+            runs,
+            account: None,
+            sends_threads: false,
+        })
+    }
+
+    fn all_of(wants: &Wants) -> Vec<String> {
+        let all = Permission::all(wants).into_iter();
         all.map(|it| Says::from(&it).to_string()).collect()
+    }
+
+    #[test]
+    fn where_your_threads_are_sent_is_a_row_of_its_own() {
+        let wants = |sends_threads| Wants {
+            brings: vec![],
+            scopes: Scopes::default(),
+            runs: None,
+            account: Some(acme(&["acme.dev"])),
+            sends_threads,
+        };
+        let row = "Choose where at acme.dev your threads are sent";
+        assert_eq!(all_of(&wants(true)), ["Sign in to acme.dev", row]);
+        assert_eq!(all_of(&wants(false)), ["Sign in to acme.dev"]);
+        let may = Permissions::since(wants(true), wants(false)).may;
+        assert_eq!(
+            may.iter().map(|its| its.1).collect::<Vec<_>>(),
+            [false, true]
+        );
     }
 
     #[test]
@@ -317,6 +363,7 @@ mod tests {
             scopes,
             runs: runs("node server.mjs"),
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
+            sends_threads: true,
         });
         for (it, is_new) in all.brings.iter().chain(&all.may) {
             let path = format!("icons/{}.svg", it.icon);
@@ -343,6 +390,7 @@ mod tests {
             },
             runs: runs(command),
             account: None,
+            sends_threads: false,
         };
         let had = it(false, "node server.mjs", false);
         let new = |now: Wants| {

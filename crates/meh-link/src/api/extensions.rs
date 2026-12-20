@@ -8,7 +8,7 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, Brings, Kept, Package, Works},
+    extension::{self, Brings, ExtensionId, Kept, Package, Works},
     id::DeviceId,
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,7 @@ pub struct OfferedExtension {
     #[serde(alias = "may")]
     pub scopes: Value,
     pub account: Value,
+    pub sends_threads: bool,
     pub runs: Option<String>,
     pub needs: Option<String>,
     pub mark: String,
@@ -87,6 +88,29 @@ pub struct GetExtensionPackage {
 
 endpoint!(
     GetExtensionPackage: GET "/v2/extensions/packages/{mark}" (mark), Admin => File
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadAccount {
+    pub extension: ExtensionId,
+    pub drawn_for: String,
+    pub url: String,
+    pub most_requests: u32,
+    pub within_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountAnswer {
+    pub status: u16,
+    #[serde(default)]
+    pub json: Value,
+    pub requests: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+endpoint!(
+    ReadAccount: GET "/v2/extensions/{extension}/account" (extension), Admin => AccountAnswer
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,8 +167,10 @@ impl Setting for KeepExtension {
             has_room(state.extensions.len(), "extensions")?;
         }
         let installation = state.installation(&self.extension);
+        let had = state.extensions.get(&self.extension);
+        let on_since_ms = had.map_or(0, |had| had.on_since_ms);
         let mut kept = Kept::without_files(&self.package);
-        kept.installation = installation;
+        (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         state.extensions.insert(self.extension.clone(), kept);
         Ok(())
     }

@@ -54,25 +54,47 @@ declare module "meh" {
     | { thread: string; detail?: string }
     | { id?: string; title: string; detail?: string; open?: At }
   );
+  export type Choice<T extends Json = Json> = { label: string; value: T };
   export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; failed?: boolean };
+
+  type Action<Its> = { does(its: Its, about?: Json): Promise<void> | void }["does"];
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
     panel(thread: Thread, at?: At): Promise<View> | View;
-    actions?: Record<string, (thread: Thread, about?: Json) => Promise<void> | void>;
+    actions?: Record<string, Action<Thread>>;
   }
 
   export interface Page<At = Json> {
     page(project: Project, at?: At): Promise<View> | View;
   }
 
-  export type Extension<At = Json> = Panel<At> | Page<At> | (Panel<At> & Page<At>);
+  interface SettingsKnow {
+    readonly account: { readonly signed_in: boolean };
+    readonly sends_to?: Readonly<Choice>;
+  }
+  export interface Settings extends SettingsKnow {
+    get<T = Json>(url: string): Promise<T>;
+  }
 
-  export function extension<At = Json>(it: Extension<At>): Extension<At>;
+  export type Destination = { url: string; pointer: string; label: string; value: Json };
+  export interface SettingsClick extends SettingsKnow {
+    send_threads_to(it: Destination | undefined): Promise<void>;
+  }
+
+  export interface SettingsView<At = Json> {
+    settings(its: Settings, at?: At): Promise<View> | View;
+    settings_actions?: Record<string, Action<SettingsClick>>;
+  }
+
+  type Views<At, SettingsAt> = Panel<At> & Page<At> & SettingsView<SettingsAt>;
+  export type Extension<At = Json, SettingsAt = Json> = (Panel<At> | Page<At> | SettingsView<SettingsAt>) & Partial<Views<At, SettingsAt>>;
+
+  export function extension<At = Json, SettingsAt = Json>(it: Extension<At, SettingsAt>): Extension<At, SettingsAt>;
 
   export function visible(markdown: string | null | undefined): string;
 
-  type Some<T> = T | false | null | undefined;
+  type Some<T> = T | false | "" | null | undefined;
   export const ui: {
     under(up: Json, view: View): View;
     column(...children: Some<View>[]): View;
@@ -87,6 +109,7 @@ declare module "meh" {
     code(path: string, text: string, more?: { line?: number }): View;
     meter(label: string, percent: number): View;
     nothing(title: string, text: string): View;
+    pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string }): View;
     buttons(...buttons: Some<Button>[]): View;
     button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string }): Button;
     link(label: string, url: string): Button;

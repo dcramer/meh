@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Scopes, Service},
+    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Service},
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
@@ -15,10 +15,15 @@ use serde_json::Value;
 use std::{
     future::Future,
     sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 use wall::{Now, Wall};
 
 const MOST_ASKED: usize = 1024;
+const MOST_REQUESTS: u32 = 20;
+const READS_WITHIN: Duration = Duration::from_secs(30);
+
+type Behind = Mutex<Option<Wall>>;
 
 #[derive(Deserialize)]
 struct Clients {
@@ -39,6 +44,31 @@ pub enum Ask {
     Look(Look),
     List(List),
     Say(Say),
+    Account(OfAccount),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum OfAccount {
+    Get {
+        url: String,
+        #[serde(skip)]
+        most_requests: u32,
+        #[serde(skip)]
+        within_ms: u64,
+    },
+    SendThreadsTo {
+        to: Option<Destination>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Destination {
+    pub url: String,
+    pub pointer: String,
+    pub label: String,
+    #[serde(default)]
+    pub value: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -84,12 +114,29 @@ impl Ask {
         matches!(self, Self::Say(Say::Send { .. } | Say::Start { .. }))
     }
 
-    fn is_allowed(&self, scopes: &Scopes) -> bool {
+    fn is_allowed(&self, is: &Ours) -> bool {
+        let scopes = &is.scopes;
         match self {
             Self::Look(look) => scopes.looks(look),
             Self::List(_) => scopes.threads,
             Self::Say(Say::Send { .. } | Say::Start { .. }) => scopes.say,
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
+            Self::Account(OfAccount::Get { .. }) => is.account.is_some(),
+            Self::Account(OfAccount::SendThreadsTo { .. }) => is.sends_threads,
+        }
+    }
+
+    fn is_for(&self, call: &Call) -> bool {
+        match self {
+            Self::List(List::Threads) => matches!(call, Call::Page { .. }),
+            Self::List(List::Subthreads) => matches!(call, Call::Panel { .. } | Call::Act { .. }),
+            Self::Look(_) | Self::Say(_) => {
+                matches!(call, Call::Glance | Call::Panel { .. } | Call::Act { .. })
+            }
+            Self::Account(OfAccount::Get { .. }) => matches!(call, Call::Settings { .. }),
+            Self::Account(OfAccount::SendThreadsTo { .. }) => {
+                matches!(call, Call::ClickInSettings { .. })
+            }
         }
     }
 }
@@ -114,6 +161,23 @@ pub struct Project {
     pub name: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Settings {
+    pub account: Account,
+    pub sends_to: Option<SendsTo>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Account {
+    pub signed_in: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SendsTo {
+    pub label: String,
+    pub value: Value,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GitHub {
     pub repository: String,
@@ -134,6 +198,23 @@ pub enum Call {
         about: Value,
         at: Value,
     },
+    Settings {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<Value>,
+    },
+    ClickInSettings {
+        does: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        about: Option<Value>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Got {
+    #[serde(default)]
+    requests: u32,
+    #[serde(default)]
+    failed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -171,6 +252,7 @@ struct Asked<'a> {
 enum Of<'a> {
     Thread(Its<'a>),
     Project(&'a Project),
+    Settings(&'a Settings),
 }
 
 #[derive(Serialize)]
@@ -184,7 +266,36 @@ struct Its<'a> {
 #[derive(Default)]
 struct SoFar {
     asked: usize,
+    requests: u32,
+    began: Option<Instant>,
     has_told_an_agent: bool,
+}
+
+impl SoFar {
+    fn may_still_read(&mut self) -> Result<(u32, u64), String> {
+        let most_requests = MOST_REQUESTS.saturating_sub(self.requests);
+        if most_requests == 0 {
+            return Err(format!("it can ask {MOST_REQUESTS} times for each drawing"));
+        }
+        let began = self.began.get_or_insert_with(Instant::now);
+        let left = READS_WITHIN.saturating_sub(began.elapsed()).as_millis();
+        if left == 0 {
+            let most = READS_WITHIN.as_secs();
+            return Err(format!("it can read for {most} seconds for each drawing"));
+        }
+        Ok((most_requests, u64::try_from(left).unwrap_or(u64::MAX)))
+    }
+
+    fn has_read(&mut self, got: Result<Value, String>) -> Result<Value, String> {
+        let read = got.and_then(|got| {
+            let its = Got::deserialize(&got).map_err(|error| error.to_string())?;
+            Ok((got, its))
+        });
+        let requests = read.as_ref().map_or(0, |(_, its)| its.requests);
+        self.requests += requests.max(1);
+        let (got, its) = read?;
+        its.failed.map_or(Ok(got), Err)
+    }
 }
 
 pub struct Extension {
@@ -197,7 +308,8 @@ pub struct Extension {
     pub brings: Brings,
     pub is_tried: bool,
     code: String,
-    wall: Mutex<Option<Wall>>,
+    wall: Behind,
+    settings_wall: Behind,
 }
 
 impl Extension {
@@ -217,7 +329,8 @@ impl Extension {
             brings: package.brings(),
             is_tried: false,
             code: strip::without_types(&package.code)?,
-            wall: Mutex::default(),
+            wall: Behind::default(),
+            settings_wall: Behind::default(),
         })
     }
 
@@ -248,7 +361,9 @@ impl Extension {
             return Err(format!("plugin.json: {what} needs a name"));
         }
         if it.brings.is_nothing() && it.is.account.is_none() {
-            return Err("plugin.json: it needs a panel, a page, screens or a server".to_owned());
+            return Err(
+                "plugin.json: it needs a panel, a page, settings, screens or a server".to_owned(),
+            );
         }
         if it.is.shown_as().name.trim().is_empty() {
             return Err("plugin.json: it needs a name in tools.meh".to_owned());
@@ -328,6 +443,49 @@ impl Extension {
         Ok(drawn)
     }
 
+    pub async fn settings<F>(
+        &self,
+        settings: &Settings,
+        at: Option<Value>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<View, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.has_settings()?;
+        let of = Of::Settings(settings);
+        Ok(self.draw(of, &Call::Settings { at }, host).await?.view)
+    }
+
+    pub async fn click_in_settings<F>(
+        &self,
+        settings: &Settings,
+        does: String,
+        about: Option<Value>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<(), String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.has_settings()?;
+        let call = Call::ClickInSettings { does, about };
+        self.run(Of::Settings(settings), &call, host).await
+    }
+
+    fn has_settings(&self) -> Result<(), String> {
+        match self.is.settings && !self.is_tried {
+            true => Ok(()),
+            false => Err("it has no settings".to_owned()),
+        }
+    }
+
+    fn wall_for(&self, call: &Call) -> &Behind {
+        match call {
+            Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
+            Call::Glance | Call::Panel { .. } | Call::Page { .. } | Call::Act { .. } => &self.wall,
+        }
+    }
+
     async fn draw<F>(
         &self,
         of: Of<'_>,
@@ -361,7 +519,8 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let ready = self.wall.lock().unwrap().take();
+        let behind = self.wall_for(call);
+        let ready = behind.lock().unwrap().take();
         let mut wall = match ready {
             Some(wall) => wall,
             None => Wall::around(&self.code)?,
@@ -372,12 +531,12 @@ impl Extension {
         loop {
             let asks = match now {
                 Now::Said(words) => {
-                    *self.wall.lock().unwrap() = Some(wall);
+                    *behind.lock().unwrap() = Some(wall);
                     return serde_json::from_str(&words)
                         .map_err(|error| format!("meh can't show what it returned: {error}"));
                 }
                 Now::Failed(why) => {
-                    *self.wall.lock().unwrap() = Some(wall);
+                    *behind.lock().unwrap() = Some(wall);
                     return Err(why);
                 }
                 Now::Asks(asks) if asks.is_empty() => {
@@ -412,19 +571,14 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
-        if !ask.is_allowed(&self.is.scopes) {
+        let mut ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
+        if !ask.is_allowed(&self.is) {
             return Err(format!(
                 "{} didn't say in plugin.json that it does that",
                 self.id
             ));
         }
-        let is_about_it = match ask {
-            Ask::List(List::Threads) => matches!(call, Call::Page { .. }),
-            Ask::List(List::Subthreads) => matches!(call, Call::Panel { .. } | Call::Act { .. }),
-            Ask::Look(_) | Ask::Say(_) => !matches!(call, Call::Page { .. }),
-        };
-        if !is_about_it {
+        if !ask.is_for(call) {
             return Err("it can't ask for that here".to_owned());
         }
         let is_clicked = matches!(call, Call::Act { .. });
@@ -433,6 +587,15 @@ impl Extension {
         }
         if ask.reaches_an_agent() && std::mem::replace(&mut so_far.has_told_an_agent, true) {
             return Err("a click can send one message, or start one thread".to_owned());
+        }
+        if let Ask::Account(OfAccount::Get {
+            most_requests,
+            within_ms,
+            ..
+        }) = &mut ask
+        {
+            (*most_requests, *within_ms) = so_far.may_still_read()?;
+            return so_far.has_read(host(ask).await);
         }
         host(ask).await
     }

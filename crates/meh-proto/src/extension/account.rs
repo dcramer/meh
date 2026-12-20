@@ -104,6 +104,14 @@ impl Account {
         self.hosts.get(host).map(String::as_str)
     }
 
+    pub fn has_or_is_above(&self, host: &str) -> bool {
+        let is_below = |above: &String| {
+            let rest = host.strip_suffix(above.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        };
+        self.hosts.keys().any(is_below)
+    }
+
     pub fn can_sign_in(&self) -> bool {
         !self.client.is_empty()
     }
@@ -258,6 +266,17 @@ mod tests {
         let cannot_sign_in = with("client", json!("")).unwrap();
         assert!(!cannot_sign_in.can_sign_in());
         assert!(cannot_sign_in.is_what_was_signed_in_to(&then));
+    }
+
+    #[test]
+    fn whats_below_one_of_its_hosts_starts_at_a_dot() {
+        let it = with("hosts", json!({"us.acme.dev": "Bearer"})).unwrap();
+        for host in ["us.acme.dev", "o1.ingest.us.acme.dev"] {
+            assert!(it.has_or_is_above(host), "{host}");
+        }
+        for host in ["acme.dev", "evilus.acme.dev", "us.acme.dev.evil.dev", ""] {
+            assert!(!it.has_or_is_above(host), "{host}");
+        }
     }
 
     #[test]

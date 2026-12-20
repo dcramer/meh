@@ -1,13 +1,14 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "sentry",
-  "description": "Its tools for your agents",
+  "description": "Its tools for your agents, and your threads as traces",
   "homepage": "https://sentry.io/",
   "extensions": {
     "tools.meh": {
       "api": 2,
       "name": "Sentry",
       "icon": "sentry",
+      "settings": true,
       "account": {
         "authorize": "https://sentry.io/oauth/authorize/",
         "token": "https://sentry.io/oauth/token/",
@@ -29,7 +30,8 @@
           "de.sentry.io": "Bearer",
           "mcp.sentry.dev": "Sentry-Bearer"
         }
-      }
+      },
+      "sends_threads": true
     }
   }
 }

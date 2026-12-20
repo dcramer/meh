@@ -3,7 +3,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::Request,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -11,6 +11,8 @@ use meh_link::{
     api::{
         Hidden,
         connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
+        exports::{GoesTo, SendThreadsTo},
+        extensions::ReadAccount,
     },
     listen::encrypt,
     shared::Whose,
@@ -30,6 +32,9 @@ use tokio::net::TcpListener;
 const APP: &str = "pretend-app";
 const BACK: &str = "http://127.0.0.1:5000/auth/callback";
 const SENTRY: &str = "sentry";
+const INGEST: &str = "o1.ingest.us.sentry.io";
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+const PROJECTS: u32 = 130;
 const SCOPES: [&str; 9] = [
     "alerts:write",
     "dashboard:read",
@@ -47,6 +52,7 @@ struct Seen {
     challenge: String,
     granted: usize,
     called: Vec<String>,
+    traces: Vec<Vec<u8>>,
 }
 
 #[derive(Clone)]
@@ -109,11 +115,18 @@ impl Sentry {
         let named = about.headers.get("host");
         let host = host.or(named.map(|it| it.to_str().unwrap().to_owned()));
         let body = to_bytes(body, 64 * 1024).await.unwrap();
-        match (&*host.unwrap(), about.uri.path()) {
+        let host = host.unwrap();
+        match (&*host, about.uri.path()) {
             ("sentry.io", "/oauth/token/") => {
                 self.grants(&url::form_urlencoded::parse(&body).into_owned().collect())
             }
             ("mcp.sentry.dev", "/mcp") => self.serves(&about.headers, &body),
+            (INGEST, path) => self.takes(path, &about.headers, body.to_vec()),
+            (_, path) if path.starts_with("/api/0/") && about.method == Method::GET => {
+                let query = about.uri.query().unwrap_or_default();
+                let url = format!("https://{host}{path}?{query}");
+                self.reads(&url::Url::parse(&url).unwrap(), &about.headers)
+            }
             _ => StatusCode::NOT_FOUND.into_response(),
         }
     }
@@ -151,6 +164,47 @@ impl Sentry {
         Json(granted).into_response()
     }
 
+    fn reads(&self, at: &url::Url, headers: &HeaderMap) -> Response {
+        let sent = headers.get("authorization").map(|it| it.to_str().unwrap());
+        let wanted = format!("Bearer sentry-access-{}", self.seen.lock().unwrap().granted);
+        if sent != Some(&wanted) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        match (at.host_str().unwrap(), at.path()) {
+            ("sentry.io", "/api/0/organizations/") => {
+                let links = json!({"organizationUrl": "https://acme.sentry.io",
+                    "regionUrl": "https://us.sentry.io"});
+                paged(
+                    at,
+                    &[json!({"id": "1", "slug": "acme", "links": links})],
+                    100,
+                )
+            }
+            ("us.sentry.io" | "sentry.io", "/api/0/organizations/acme/projects/") => {
+                let project = |at: u32| json!({"id": at.to_string(), "slug": format!("shop-{at}")});
+                let all: Vec<_> = (1..=PROJECTS).map(project).collect();
+                paged(at, &all, 100)
+            }
+            ("us.sentry.io", "/api/0/projects/acme/42/keys/") => {
+                let query: Fields = at.query_pairs().into_owned().collect();
+                let is_known = query.get("status").is_none_or(|its| its == "active");
+                let dsn = |user: &str| format!("https://{user}@{INGEST}/42");
+                let key = json!({"id": KEY, "public": KEY, "secret": "hush", "isActive": true,
+                    "dsn": {"secret": dsn(&format!("{KEY}:hush")), "public": dsn(KEY)}});
+                paged(at, &[key][..usize::from(is_known)], 10)
+            }
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+
+    fn takes(&self, path: &str, headers: &HeaderMap, body: Vec<u8>) -> Response {
+        assert_eq!(path, "/api/42/integration/otlp/v1/traces");
+        assert!(headers.get("authorization").is_none());
+        assert_eq!(headers["x-sentry-auth"], format!("sentry sentry_key={KEY}"));
+        self.seen.lock().unwrap().traces.push(body);
+        StatusCode::OK.into_response()
+    }
+
     fn serves(&self, headers: &HeaderMap, body: &[u8]) -> Response {
         let mut seen = self.seen.lock().unwrap();
         let sent = headers.get("authorization").map(|it| it.to_str().unwrap());
@@ -173,6 +227,30 @@ impl Sentry {
         };
         Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
     }
+}
+
+fn paged(at: &url::Url, all: &[Value], most: usize) -> Response {
+    let cursor = at.query_pairs().find(|(name, _)| name == "cursor");
+    let start = cursor.map_or(0, |(_, its)| {
+        its.split(':').nth(1).unwrap().parse().unwrap()
+    });
+    let link = |rel: &str, from: usize, is_there: bool| {
+        let mut to = at.clone();
+        to.set_host(Some("sentry.io")).unwrap();
+        let others = at.query_pairs().filter(|(name, _)| name != "cursor");
+        let cursor = format!("0:{from}:0");
+        to.query_pairs_mut()
+            .clear()
+            .extend_pairs(others)
+            .append_pair("cursor", &cursor);
+        format!(r#"<{to}>; rel="{rel}"; results="{is_there}"; cursor="{cursor}""#)
+    };
+    let end = all.len().min(start + most);
+    let links = [
+        link("previous", start.saturating_sub(most), start > 0),
+        link("next", start + most, end < all.len()),
+    ];
+    ([("link", links.join(", "))], Json(&all[start..end])).into_response()
 }
 
 fn whose() -> Whose {
@@ -256,4 +334,59 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let asked = remote.asks_sentry(thread, "tools/call", call).await;
     assert!(asked.is_err(), "{asked:?}");
     assert_eq!(sentry.seen.lock().unwrap().called.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
+    let sentry = Sentry::start().await;
+    let elsewhere = Elsewhere {
+        internet: sentry.internet(),
+        sentrys_app: APP.to_owned(),
+        ..nowhere()
+    };
+    let remote = remote_in(Net::among(elsewhere).await).await;
+    remote.net.works();
+    remote.ready().await;
+    remote.signs_in_to(&sentry).await;
+    let extension: ExtensionId = SENTRY.parse().unwrap();
+    let drawn_for = remote.net.gateway.index().state.drawn_for(extension);
+    let drawn_for = drawn_for.unwrap();
+    let reads = |path: &str| {
+        let asked = ReadAccount {
+            extension,
+            url: format!("https://{path}"),
+            drawn_for: drawn_for.clone(),
+            most_requests: 20,
+            within_ms: 30_000,
+        };
+        remote.app.ask(asked)
+    };
+    let organizations = reads("sentry.io/api/0/organizations/").await.unwrap();
+    let region = &organizations.json[0]["links"]["regionUrl"];
+    assert_eq!(region, "https://us.sentry.io");
+    let its = "us.sentry.io/api/0/organizations/acme/projects/";
+    let projects = reads(its).await.unwrap();
+    assert_eq!(projects.requests, 2, "the next page is at sentry.io");
+    let projects = projects.json.as_array().unwrap().len();
+    assert_eq!(projects, PROJECTS as usize);
+
+    let asked = SendThreadsTo {
+        extension,
+        drawn_for: drawn_for.clone(),
+        url: "https://us.sentry.io/api/0/projects/acme/42/keys/?status=active".to_owned(),
+        pointer: "/0/dsn/public".to_owned(),
+        label: "shop-42".to_owned(),
+        value: json!({"project": "42"}),
+    };
+    remote.app.ask(asked).await.unwrap();
+    let goes_to = remote.net.gateway.index().state.threads_go_to();
+    assert!(matches!(goes_to, Some(GoesTo::Extension { id, .. }) if id == extension));
+    let thread = remote.start("One").await;
+    let traces = async || sentry.seen.lock().unwrap().traces.clone();
+    let traces = meh_testing::until(traces, |all| !all.is_empty()).await;
+    let its = thread.to_string();
+    let names_it = traces[0]
+        .windows(its.len())
+        .any(|part| part == its.as_bytes());
+    assert!(names_it, "an agent finds it by its ID in meh");
 }

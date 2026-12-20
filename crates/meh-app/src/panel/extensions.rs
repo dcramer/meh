@@ -78,6 +78,7 @@ impl Host {
                     }
                 }
                 Ask::List(_) => Ok(json!(host.listed)),
+                Ask::Account(_) => Err("only settings can ask for that".to_owned()),
                 Ask::Say(say) => {
                     host.trail.lock().unwrap().said.push(say);
                     Ok(Value::Null)
@@ -143,7 +144,9 @@ pub async fn draw_page(
     let answer = |ask| async move {
         match ask {
             Ask::List(_) => Ok(json!(listed)),
-            Ask::Look(_) | Ask::Say(_) => Err("a page can't ask for that".to_owned()),
+            Ask::Look(_) | Ask::Say(_) | Ask::Account(_) => {
+                Err("a page can't ask for that".to_owned())
+            }
         }
     };
     it.page(project, at, answer).await

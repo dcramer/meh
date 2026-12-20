@@ -145,7 +145,10 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
 pub fn turns_ended(gateway: &Gateway, device: DeviceId, its: &ask::TurnsUsed) -> Result<u64> {
     let (book, wanted) = gateway.with(|core| {
         let view = core.view();
-        let wanted = its.turns.iter().filter(|turn| exports::wants(&view, turn));
+        let wanted = its
+            .turns
+            .iter()
+            .filter(|turn| exports::wants(&view.index().state, turn));
         let wanted: Vec<_> = wanted.cloned().collect();
         (view.mine::<usage::Book>().clone(), wanted)
     });

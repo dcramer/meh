@@ -1693,7 +1693,7 @@ impl Kind {
                 return None;
             }
         };
-        is_long(lines).then(|| format!("Search {what}"))
+        is_long(lines).then(|| format!("Search {what}").trim_end().to_owned())
     }
 }
 

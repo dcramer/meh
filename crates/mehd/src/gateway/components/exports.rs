@@ -12,31 +12,35 @@ use crate::gateway::{
     GatewayError, Result, Step, View,
     base::work::{Every, Job},
 };
-use meh_link::api::{
-    usage::TurnUsed,
-    work::{Key, Kind},
+use meh_link::{
+    api::{
+        exports::GoesTo,
+        usage::TurnUsed,
+        work::{Key, Kind},
+    },
+    shared,
 };
 use reqwest::redirect::Policy;
 use std::{collections::BTreeSet, time::Duration};
 
 pub use requests::routes;
-pub use store::TABLES;
+pub use store::{GOES_TO, TABLES};
 
 const LONGEST_RUN: Duration = Duration::from_secs(30 * 60);
 const LONGEST_POST: Duration = Duration::from_secs(60);
 
 pub struct State {
     http: reqwest::Client,
+    picks: u64,
 }
 
 pub fn load() -> Result<State> {
     let http = meh_link::tls::internet()
         .user_agent("meh")
         .redirect(Policy::none())
-        .timeout(LONGEST_POST)
         .build();
     let http = http.map_err(|error| GatewayError::Worker(error.to_string().into()))?;
-    Ok(State { http })
+    Ok(State { http, picks: 0 })
 }
 
 fn key() -> Key {
@@ -44,7 +48,7 @@ fn key() -> Key {
 }
 
 pub fn follow(view: &mut View) {
-    let is_on = view.index().state.export.is_some();
+    let is_on = view.index().state.threads_go_to().is_some();
     let wanted: BTreeSet<_> = is_on.then(key).into_iter().collect();
     let has_one = view.index().work.contains_key(&key());
     view.work(|work| {
@@ -72,13 +76,46 @@ pub fn there_is_more(view: &mut View) {
     }
 }
 
-pub fn wants(view: &View, turn: &TurnUsed) -> bool {
-    let export = view.index().state.export.as_ref();
-    export.is_some_and(|export| turn.ended_ms >= export.since_ms)
+fn goes_to(settings: &shared::State) -> Option<String> {
+    Some(settings.threads_go_to()?.mark())
+}
+
+pub fn wants(settings: &shared::State, turn: &TurnUsed) -> bool {
+    let to = settings.threads_go_to();
+    to.is_some_and(|to| to.takes(turn.began_ms, turn.ended_ms))
 }
 
 pub fn turns_ended(step: &mut Step, turns: &[TurnUsed]) -> Result<()> {
-    Ok(turns
-        .iter()
-        .try_for_each(|turn| store::add(step.tx(), turn))?)
+    let Some(to) = goes_to(step.settings()) else {
+        return Ok(());
+    };
+    let mut wanted = turns.iter().filter(|turn| wants(step.settings(), turn));
+    Ok(wanted.try_for_each(|turn| store::add(step.tx(), turn, &to))?)
+}
+
+pub fn forget(step: &mut Step) -> Result<()> {
+    let (settings, unread) = (step.settings(), step.unread());
+    let last = settings.picked_last();
+    let (mut export, mut destinations) = (settings.export.clone(), settings.destinations.clone());
+    destinations.retain(|id, its| {
+        let is_last = matches!(&last, Some(GoesTo::Extension { id: last, .. }) if last == id);
+        unread.contains(&(*id).into()) || is_last && settings.may_send(*id, its)
+    });
+    if matches!(last, Some(GoesTo::Extension { .. })) {
+        export = None;
+    }
+    if (&export, &destinations) != (&settings.export, &settings.destinations) {
+        step.edit(|state| {
+            (state.export, state.destinations) = (export, destinations);
+            Ok(())
+        })?;
+    }
+    drops_what_waited_for_another(step)
+}
+
+fn drops_what_waited_for_another(step: &Step) -> Result<()> {
+    if goes_to(&step.index().state) != goes_to(step.settings()) {
+        store::forget_all(step.tx())?;
+    }
+    Ok(())
 }

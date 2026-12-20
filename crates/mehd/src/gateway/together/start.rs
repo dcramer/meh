@@ -48,7 +48,10 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
 }
 
 pub fn settle(core: &mut Core) {
-    let settled = core.save(While::ItsTheGateway, Keep::ForSure, sign_ins::forget);
+    let settled = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        sign_ins::forget(step)?;
+        exports::forget(step)
+    });
     if let Err(error) = settled {
         meh_telemetry::report!(error, "couldn't forget the sign-ins of what's gone");
     }

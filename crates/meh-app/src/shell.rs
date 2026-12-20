@@ -662,6 +662,7 @@ impl Shell {
         self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
         self.page_changed(window, cx);
+        self.its_settings_changed(window, cx);
         cx.notify();
     }
 
@@ -860,6 +861,7 @@ impl Shell {
         self.side_opened(window, cx);
         self.tell_whats_open(window, cx);
         self.page_changed(window, cx);
+        self.its_settings_changed(window, cx);
         if self.at != at {
             return;
         }

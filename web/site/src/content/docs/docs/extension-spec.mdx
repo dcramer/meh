@@ -4,6 +4,7 @@ description: Every file, field and call of an extension, what it may reach, and 
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Seq from "../../../drawings/Seq.astro";
 
 <Plate name="caliper" alt="A moon with a bored face, held between the jaws of a caliper." />
 
@@ -47,9 +48,11 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | --- | --- |
 | `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
 | `description` | One line |
-| `api` | `1`, or `2` with a `name`, an `icon`, an `account` or a server at an address. A meh that's older than the number says so, and doesn't load it |
+| `api` | `1`, or `2` with a `name`, an `icon`, `settings`, an `account` or a server at an address. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings. Its `panel`, `page` and `screens` get the same unless they say another |
 | `account` | A service that you [sign in to](#an-account) |
+| `settings` | `true`, for [a view on its page in Settings](#its-settings). Needs an `account` |
+| `sends_threads` | `true`, if that view chooses [where your threads are sent](#where-your-threads-are-sent) |
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
 | `page` | A `name` and `icon`, for [a page about a project](#a-page) |
@@ -96,6 +99,8 @@ export default extension<At>({
 | `panel(thread, at)` | To draw the panel. `at` is the `open` of the row that was clicked, and nothing at first | [What to draw](#what-it-draws) |
 | `glance(thread)` | For its line on the overview. One that says nothing is a button there. Optional | `says`, `more`, `counts`, `badge` and `failed`, each optional, or nothing |
 | `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
+| `page(project)` | To draw [a page](#a-page) | What to draw |
+| `settings(its, at)`, `settings_actions` | To draw [its settings](#its-settings), and for clicks there | What to draw, and nothing |
 
 - **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
   to.
@@ -177,7 +182,7 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"say": true` | Send messages and start threads | |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program
-or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `scopes`, and gets a row by itself: Run a program on your devices. [An account](#an-account) isn't either, and its row says where you sign in. A meh that doesn't know a
+or seeing a sign-in. Only [its settings](#its-settings) can read from a service, and they see no thread. [A server it brings](#tools-for-agents) isn't in `scopes`, and gets a row by itself: Run a program on your devices. [An account](#an-account) isn't either, and its row says where you sign in. `sends_threads` has a row too: Choose where at acme.dev your threads are sent. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
 
 ## Tools for agents
@@ -257,6 +262,8 @@ renews it. No device, agent or code of the extension gets it.
 
 You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you
 sign in again.
+
+An account needs a use: a server at an address, or settings.
 
 ### What a device lacks
 
@@ -352,6 +359,85 @@ A new panel never comes to the front by itself. Closing it only puts it away: it
 `held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/extensions/browser)
 is a whole example.
 
+## Its settings
+
+A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It needs `"settings": true` and
+an [account](#an-account), and it's the only view that can read from a service.
+
+```ts
+import { extension, ui, type Choice } from "meh";
+
+type Project = { id: string; name: string };
+
+export default extension({
+  async settings(its) {
+    if (!its.account.signed_in) return ui.quiet("Sign in to pick a project.");
+    const projects = await its.get<Project[]>("https://acme.dev/api/projects");
+    return ui.pick(
+      "Send your threads to",
+      projects.map(({ id, name }) => ({ label: name, value: id })),
+      { chosen: its.sends_to?.value, does: "send", none: "Off" },
+    );
+  },
+
+  settings_actions: {
+    send(its, picked?: Choice<string>) {
+      if (!picked) return its.send_threads_to(undefined);
+      const url = `https://acme.dev/api/projects/${encodeURIComponent(picked.value)}/keys`;
+      return its.send_threads_to({ url, pointer: "/0/dsn/public", ...picked });
+    },
+  },
+});
+```
+
+| In `settings` | |
+| --- | --- |
+| `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
+| `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
+| `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
+| `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the second of `extension<At, SettingsAt>` |
+
+An action in `settings_actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the
+`Choice` with its `label` and `value`, or `undefined` for `none`.
+
+- **It runs apart from the panel and the page,** and knows no thread, project or note. Nothing it reads reaches them.
+- **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds
+  that page. Anything but a 2xx fails, with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
+- **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes.
+- **It isn't drawn while you try the extension,** since nobody has agreed to the account yet.
+
+### Where your threads are sent
+
+With `"sends_threads": true`, an action in `settings_actions` can call `its.send_threads_to`. From then on the gateway sends
+each turn there once it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
+
+<Seq
+  actors={["Its view", "Gateway", "acme.dev"]}
+  steps={[
+    { from: "Its view", to: "Gateway", say: "Where the address is" },
+    { from: "Gateway", to: "acme.dev", say: "Reads it, with your sign-in" },
+    { from: "acme.dev", to: "Gateway", say: "The project's keys" },
+    { at: "Gateway", do: "Keeps what <code>pointer</code> is at" },
+    { from: "Gateway", to: "acme.dev", say: "Each turn, without your sign-in" },
+  ]}
+  caption="The view only says where the address is. The gateway gets it from the service."
+/>
+
+| | |
+| --- | --- |
+| `url` | Where the account's service says the address, on one of its `hosts` |
+| `pointer` | Where in that JSON it is, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) |
+| `label` | What Settings calls it |
+| `value` | Yours, up to 1 KB, to find it again. It comes back in `its.sends_to` |
+
+The address has to be a Sentry DSN, on one of the account's hosts or below it: `o1.ingest.acme.dev` is below `acme.dev`. It's
+never sent the sign-in. `undefined` ends it. This doesn't stop an extension that lies: it could point at a project of somebody
+else. Whoever adds it trusts it with that.
+
+There's one place for threads in all, so choosing another here or in **Settings > General** replaces it. Signing out or
+removing the extension ends it. Turning it off only pauses it. If the sign-in expires, sending goes on, and signing in again as
+the same person keeps it.
+
 ## What it draws
 
 With meh's own parts, so it looks like the rest and works by keyboard:
@@ -366,9 +452,10 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 | `ui.graph(boxes)` | [Boxes](#boxes) with lines between them |
 | `ui.diff(path, text)`, `ui.code(path, text, { line })` | A diff or a file, in colour. With `line`, the file opens at that line and marks it. An older meh opens it at the start |
 | `ui.meter(label, percent)` | A bar, from 0 to 100 |
+| `ui.pick(label, choices, { chosen, does, none })` | A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing |
 | `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
 | `ui.nothing(title, text)` | For when there's nothing to show. Say why |
-| `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start |
+| `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start. Not in settings |
 
 A row has a `title`, and can have an `icon`, `mono`, `detail`, `counts`, `body`, `indent`, `open` and `buttons`. The icons are
 `folder`, `file`, `passed`, `failed`, `running`, `skipped` and `person`.
@@ -407,9 +494,10 @@ was shown:
 | **Memory** | 32 MB |
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
 | **A click** | One message, or one new thread |
+| **What its settings read** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
-`main.ts` has no network, files, timers, programs, Node or npm. What it can reach is on this page.
+`main.ts` has no network of its own, files, timers, programs, Node or npm. What it can reach is on this page.
 
 ## When something's wrong
 

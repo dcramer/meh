@@ -221,7 +221,7 @@ impl Setting for Change {
                 extension,
                 on: true,
             } => {
-                state.extensions_off.remove(extension);
+                state.turn_extension_on(extension, now_ms);
             }
             Self::TurnExtension {
                 extension,

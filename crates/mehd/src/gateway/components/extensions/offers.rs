@@ -51,6 +51,7 @@ impl Offer {
                 .unwrap_or_default(),
             scopes: its["scopes"].clone(),
             account: its["account"].clone(),
+            sends_threads: its["sends_threads"] == true,
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
             mark: self.mark.clone(),
@@ -104,5 +105,8 @@ fn is_within(offered: &Package, had: &Package) -> bool {
         (Some(new), Some(had)) => new.is_within(&had),
         (Some(_), None) => false,
     };
-    has_no_other_server && signs_in_nowhere_else && new.scopes.is_within(&had.scopes)
+    has_no_other_server
+        && signs_in_nowhere_else
+        && (!new.sends_threads || had.sends_threads)
+        && new.scopes.is_within(&had.scopes)
 }

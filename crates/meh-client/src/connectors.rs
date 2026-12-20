@@ -23,7 +23,6 @@ use meh_proto::{
 };
 pub use page::{FailedOn, failed_on, scopes, used};
 pub use source::{Source, by_source};
-use std::collections::BTreeMap;
 pub use way_in::{Act, WayIn};
 use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
 
@@ -104,17 +103,19 @@ pub fn state(index: &Index, whose: Whose) -> Option<&ConnectorState> {
     }
 }
 
+pub fn is_signed_in(index: &Index, id: ExtensionId) -> bool {
+    match state(index, id.into()) {
+        Some(state) => matches!(state.way_in, api::WayIn::SignedIn { .. }),
+        None => index.state.is_signed_in(id),
+    }
+}
+
 pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
     match whose {
         Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
         Whose::Extension(id) => {
             let kept = index.state.extensions.get(id.as_str())?;
-            let service = kept.service.as_ref()?;
-            let server = McpServer::Http {
-                url: service.url.clone(),
-                secrets: BTreeMap::new(),
-                sign_in: kept.account().is_some(),
-            };
+            let server = index.state.signs_in_to(id)?;
             let named = ours_in(&kept.manifest).ok();
             let name = named.map(|ours| ours.shown_as().name.clone());
             let its = Connector {
@@ -1090,6 +1091,25 @@ mod tests {
     }
 
     #[test]
+    fn one_with_settings_and_no_server_still_has_a_place_to_sign_in() {
+        let (mut index, whose) = acme("c1", ACME);
+        let id = whose.extension().unwrap();
+        let kept = index.state.extensions.get_mut(id.as_str()).unwrap();
+        kept.service = None;
+        assert_eq!(row_of(&index, whose), None);
+        assert!(!crate::extensions::has_settings(&index.state, id));
+        let kept = index.state.extensions.get_mut(id.as_str()).unwrap();
+        let had = r#""account":"#;
+        assert!(kept.manifest.contains(had), "{}", kept.manifest);
+        let its = kept.manifest.replace(had, r#""settings":true,"account":"#);
+        kept.manifest = its.into();
+        let row = row_of(&index, whose).unwrap();
+        assert_eq!(row.wants_sign_in, Some("Not signed in"));
+        assert_eq!(row.host.as_deref(), Some("acme.dev"));
+        assert!(crate::extensions::has_settings(&index.state, id));
+    }
+
+    #[test]
     fn it_says_who_gets_an_extensions_tools_and_that_nobody_does_before_a_sign_in() {
         let (mut index, whose) = acme("c1", ACME);
         let id = whose.extension().unwrap();
@@ -1103,8 +1123,10 @@ mod tests {
             .insert(id, meh_link::shared::SignedIn::default());
         assert_eq!(row_of(&index, whose).unwrap().way_in.words, "Signed in");
         assert_eq!(says(&index), "In every project");
+        assert!(is_signed_in(&index, id));
         seen(&mut index, whose, is(api::WayIn::Expired { who: None }));
         assert_eq!(says(&index), "");
+        assert!(!is_signed_in(&index, id));
         index.state.extensions_off.insert(whose.to_string());
         assert_eq!(says(&index), "Off");
         let (elsewhere, _) = acme("c1", "https://mcp.other.dev/mcp");

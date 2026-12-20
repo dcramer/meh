@@ -431,9 +431,9 @@ impl Remote {
                 let Some(package) = kept.package() else {
                     continue;
                 };
-                let installation = kept.installation.take();
+                let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
                 *kept = Kept::without_files(&package);
-                kept.installation = installation;
+                (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
             }
             state
         };
