@@ -581,5 +581,6 @@ fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventK
         helper: None,
         tool: Some("setup".to_owned()),
         brief: None,
+        about: None,
     })
 }

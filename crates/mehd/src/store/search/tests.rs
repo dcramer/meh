@@ -110,6 +110,7 @@ fn step(status: StepStatus) -> EventKind {
         helper: None,
         tool: None,
         brief: None,
+        about: None,
     })
 }
 

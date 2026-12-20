@@ -14,6 +14,7 @@ use meh_proto::{
         BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId,
     },
     outline::Turn,
+    thread::Trail,
     ui::{Shown, Tab},
 };
 use serde::{Deserialize, Serialize};
@@ -213,6 +214,13 @@ pub struct ReadTurn {
 }
 
 endpoint!(ReadTurn: GET "/v2/threads/{thread}/turns/{seq}" (thread, seq), Read => Turn);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadTrail {
+    pub thread: ThreadId,
+}
+
+endpoint!(ReadTrail: GET "/v2/threads/{thread}/trail" (thread), Read => Trail);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListEvents {

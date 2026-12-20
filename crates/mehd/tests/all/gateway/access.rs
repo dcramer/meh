@@ -159,6 +159,8 @@ async fn a_phone_reads_starts_and_answers_threads() {
     };
     let seq = phone.ask(turns).await.unwrap().turns[0].first;
     phone.ask(ReadTurn { thread, seq }).await.unwrap();
+    let trail = phone.ask(ReadTrail { thread }).await.unwrap();
+    assert!(!trail.asks.is_empty());
     let follow = FollowThread {
         thread,
         after: 0,

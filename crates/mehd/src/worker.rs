@@ -3,6 +3,7 @@ pub mod offers;
 mod output;
 pub mod plans;
 mod slots;
+mod trails;
 
 pub use crate::worktree::OnUnsaved;
 pub use actor::cut_off::was_at_work;
@@ -344,6 +345,7 @@ struct Shared {
     letters: Notify,
     files: OnceLock<Files>,
     repos_stay: RwLock<()>,
+    trails: trails::Trails,
 }
 
 impl Shared {
@@ -484,6 +486,7 @@ impl Worker {
             runtime: runtime.clone(),
             updates,
             traces: Mutex::default(),
+            trails: trails::Trails::default(),
             tool_dones: Mutex::default(),
             signed_out: Mutex::default(),
             sign_ins: Mutex::default(),

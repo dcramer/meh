@@ -310,6 +310,7 @@ mod tests {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         };
         let says = EventKind::AgentMessage {
             id: MessageId::made_at(1),

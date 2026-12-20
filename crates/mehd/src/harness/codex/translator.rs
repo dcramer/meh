@@ -463,6 +463,7 @@ impl Translator {
             helper,
             tool: Some(tool),
             brief: None,
+            about: None,
         };
         if item["type"] == STARTED || item["tool"] == "spawnAgent" {
             return self.starts_a_helper(item, step);

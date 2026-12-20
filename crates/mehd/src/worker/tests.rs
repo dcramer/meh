@@ -1747,6 +1747,7 @@ fn step(id: &str, status: StepStatus) -> EventKind {
         helper: None,
         tool: None,
         brief: None,
+        about: None,
     })
 }
 
@@ -2246,6 +2247,7 @@ fn runs(subject: &str) -> EventKind {
         helper: None,
         tool: None,
         brief: None,
+        about: None,
     })
 }
 

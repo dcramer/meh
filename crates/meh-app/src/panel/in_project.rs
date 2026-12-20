@@ -13,7 +13,8 @@ use meh_proto::{id::ProjectId, ui::View};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
-pub(super) const AROUND: f32 = 20.;
+const AROUND: f32 = 20.;
+const SMALL: f32 = 8.;
 const WIDEST_TEXT: Pixels = px(748.);
 
 #[derive(PartialEq)]
@@ -32,8 +33,7 @@ pub struct InProject {
     drawn_for: Option<DrawnFor>,
     asked: usize,
     shown: usize,
-    pub(super) arrives: bool,
-    pub(super) scroll: ScrollHandle,
+    scroll: ScrollHandle,
 }
 
 pub type InProjects = BTreeMap<(ProjectId, Id), InProject>;
@@ -131,7 +131,6 @@ impl Shell {
             page.shown = asked;
             match drawn.flatten() {
                 Ok(drawn) => {
-                    page.arrives |= page.view.is_none();
                     (page.view, page.up) = (Some(drawn.view), drawn.up);
                     page.trouble = None;
                 }
@@ -159,15 +158,6 @@ impl Shell {
             page.scroll = ScrollHandle::new();
             self.draw_page_again(it, window, cx);
         }
-    }
-
-    pub(super) fn is_a_graph_of_threads(&self) -> bool {
-        let At::Extension(project, id) = self.at else {
-            return false;
-        };
-        let page = self.in_projects.get(&(project, id));
-        let view = page.and_then(|page| page.view.as_ref());
-        view.is_some_and(has_threads_in_a_graph)
     }
 
     pub fn render_in_project(
@@ -199,6 +189,24 @@ impl Shell {
                 .child(back)
         });
         let (scroll, trouble) = (page.scroll.clone(), page.trouble.clone());
+        if let (Some(view @ View::Graph { .. }), None) = (&page.view, &trouble) {
+            let (view, key) = (view.clone(), format!("{project}:{id:?}"));
+            let graph = self.render_view(&view, key, window, cx);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(back)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(SMALL))
+                        .pb(px(SMALL))
+                        .child(graph),
+                )
+                .into_any_element();
+        }
         let body = match (page.view.clone(), trouble) {
             (_, Some(trouble)) => ui::quiet(trouble, cx).into_any_element(),
             (Some(view), None) => {
@@ -234,14 +242,6 @@ impl Shell {
                 ),
             )
             .into_any_element()
-    }
-}
-
-fn has_threads_in_a_graph(view: &View) -> bool {
-    match view {
-        View::Graph { boxes } => boxes.iter().any(|it| it.thread.is_some()),
-        View::Column { children } => children.iter().any(has_threads_in_a_graph),
-        _ => false,
     }
 }
 

@@ -17,7 +17,7 @@ use crate::{
 use meh_link::api::{Listed, ThreadNews, order};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
-    thread::Summary,
+    thread::{Summary, Trail},
 };
 use std::collections::BTreeMap;
 
@@ -31,6 +31,20 @@ pub fn happened(core: &mut Core, worker: DeviceId, thread: ThreadId, news: Threa
     if !is_elsewhere(core, thread, worker) {
         threads::has_news(&core.view(), thread, news);
     }
+}
+
+pub fn left_a_trail(
+    core: &mut Core,
+    worker: DeviceId,
+    thread: ThreadId,
+    trail: &Trail,
+) -> Result<()> {
+    if is_elsewhere(core, thread, worker) || !core.view().index().threads.contains_key(&thread) {
+        return Ok(());
+    }
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        threads::keeps_trail(step, thread, trail)
+    })
 }
 
 pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {

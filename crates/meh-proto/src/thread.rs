@@ -1,12 +1,12 @@
-mod lately;
 mod now;
 mod status;
 mod stored;
+mod trail;
 
-pub use lately::{Did, Helper, Lately, Span, Spent};
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
+pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Started, Trail};
 
 use crate::{
     event::{
@@ -123,8 +123,6 @@ pub struct Summary {
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
-    #[serde(default, skip_serializing_if = "Lately::is_empty")]
-    pub lately: Lately,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +198,6 @@ impl Summary {
             background: vec![],
             trying: None,
             notes: Notes::new(),
-            lately: Lately::default(),
             unread: None,
             unread_because: None,
             shown_unread: None,
@@ -218,7 +215,6 @@ impl Summary {
             });
         }
         self.knows_since_when_its_held();
-        self.lately.saw(event);
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
@@ -301,8 +297,7 @@ impl Summary {
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
                 } else if self.question.is_none() && !nothing_for_you {
-                    let said = self.said.take();
-                    self.lately.answer = said.filter(|_| *end == TurnEnd::Finished);
+                    self.said = None;
                 }
                 let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
                 if says_something && !nothing_for_you && self.parent.is_none() {
@@ -373,10 +368,6 @@ impl Summary {
             _ => {}
         }
         self.seq = event.seq;
-        if !self.now().is_running() {
-            self.lately.stops(event.at_ms);
-        }
-        self.lately.spends(self.spends(), event.at_ms);
         let is_silent = match &event.kind {
             EventKind::Pinned { .. }
             | EventKind::Unread { .. }
@@ -935,6 +926,7 @@ mod tests {
                 helper: None,
                 tool: None,
                 brief: None,
+                about: None,
             })
         };
         let id = QuestionId::made_at(1);

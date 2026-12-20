@@ -44,7 +44,7 @@ use crate::{
     runner::{Cloud, Runtime, ServerInventory},
     screens::Followed,
     search_path, service,
-    store::StoreError,
+    store::{StoreError, ends_a_turn},
     tools,
     update::Updates,
     words::say,
@@ -669,6 +669,9 @@ impl Desk {
                     summary,
                 }];
                 reports.extend(alert.map(|(why, text)| Report::Alert { thread, why, text }));
+                let has_trail = ends_a_turn(&event.kind).then(|| self.0.worker.trail(thread));
+                let trail = has_trail.and_then(Result::ok).map(Box::new);
+                reports.extend(trail.map(|trail| Report::Trail { thread, trail }));
                 if watching(thread) {
                     reports.push(Report::Event { thread, event });
                 }
@@ -1831,6 +1834,7 @@ impl Session {
                 worker.turn_page(its.thread, its.before, its.limit)
             }),
             What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
+            What::Trail(trail) => answer_now(trail, |its| worker.trail(its.thread)),
             What::Blob(blob) => answer_now(blob, |its| {
                 let found = worker.blob(its.thread, its.blob)?;
                 let gone = || Failure::new(FailureKind::Gone, "that file is gone");

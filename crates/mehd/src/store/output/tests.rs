@@ -36,6 +36,7 @@ fn ran(command: &str, status: StepStatus, result: Vec<Block>) -> EventKind {
         helper: None,
         tool: None,
         brief: None,
+        about: None,
     })
 }
 
@@ -70,6 +71,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
         helper: Some("reviewer".into()),
         tool: None,
         brief: None,
+        about: None,
     });
     let says = |content| EventKind::AgentMessage {
         id: MessageId::made_at(1),

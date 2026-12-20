@@ -19,6 +19,7 @@ use self::{
 };
 pub use self::{
     extensions::{Listed, Loaded, Stands, in_words},
+    graph::Graphs,
     in_project::InProjects,
     permissions::{Permissions, Wants},
     pick::Pick,
@@ -1340,6 +1341,12 @@ impl Shell {
             }
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
+            (Some(view @ View::Graph { .. }), _) => div()
+                .size_full()
+                .px(px(8.))
+                .pb(px(8.))
+                .child(self.render_view(&view, key, window, cx))
+                .into_any_element(),
             (Some(view), _) => div()
                 .id("tool")
                 .size_full()

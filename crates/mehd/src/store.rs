@@ -12,6 +12,7 @@ mod repaired;
 mod search;
 mod smaller;
 pub mod tidying;
+mod trails;
 mod turns;
 
 use crate::{

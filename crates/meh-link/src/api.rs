@@ -69,7 +69,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
-    thread::{OnItsDevice, Status, Summary, WaitsForYou},
+    thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -846,6 +846,10 @@ pub enum Report {
     },
     ThreadGone {
         thread: ThreadId,
+    },
+    Trail {
+        thread: ThreadId,
+        trail: Box<Trail>,
     },
     Event {
         thread: ThreadId,

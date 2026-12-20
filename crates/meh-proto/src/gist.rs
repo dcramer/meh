@@ -1,6 +1,7 @@
 use crate::{
+    brief,
     content::Block,
-    event::{Step, StepKind},
+    event::{Step, StepKind, StepStatus},
 };
 
 const MOST: usize = 160;
@@ -62,6 +63,47 @@ pub fn said(content: &[Block]) -> Option<String> {
         _ => None,
     };
     content.iter().rev().find_map(text).map(|one| short(&one))
+}
+
+pub fn opens_with(content: &[Block]) -> Option<String> {
+    let text = |block: &Block| match block {
+        Block::Text { text } => sentences(text).into_iter().next(),
+        _ => None,
+    };
+    content.iter().find_map(text).map(|one| short(&one))
+}
+
+pub fn asked(content: &[Block]) -> String {
+    let texts = content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(paragraphs(text).join(" ")),
+        _ => None,
+    });
+    let words = texts.collect::<Vec<_>>().join(" ");
+    let words: Vec<_> = words.split_whitespace().collect();
+    short(&words.join(" "))
+}
+
+pub fn result(step: &Step) -> Option<String> {
+    let tests = step.brief.and_then(|brief| brief.tests);
+    let tests = tests.or_else(|| brief::tests_in(step));
+    if let Some(tests) = tests {
+        let failed = (tests.failed > 0).then(|| format!("{} failed", tests.failed));
+        let passed = (tests.passed > 0).then(|| format!("{} passed", tests.passed));
+        let both: Vec<_> = failed.into_iter().chain(passed).collect();
+        return Some(both.join(", "));
+    }
+    if step.kind != StepKind::Run && step.status != StepStatus::Failed {
+        return None;
+    }
+    let text = step.result.iter().rev().find_map(|block| match block {
+        Block::Text { text } => text.lines().rev().map(str::trim).find(|it| has_words(it)),
+        _ => None,
+    });
+    text.map(short)
+}
+
+fn has_words(line: &str) -> bool {
+    line.chars().any(char::is_alphanumeric)
 }
 
 pub fn line(text: &str) -> Option<String> {
@@ -199,7 +241,6 @@ fn split(paragraph: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::StepStatus;
 
     fn last(text: &str) -> Option<String> {
         said(&[Block::Text { text: text.into() }])
@@ -291,6 +332,7 @@ mod tests {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         };
         assert_eq!(
             step(&running("cargo test \\\n  -p auth")).as_deref(),

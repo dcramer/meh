@@ -3,7 +3,7 @@ mod tests;
 
 use super::{
     for_agents, lending,
-    threads::{happened, is_gone, says, says_hello},
+    threads::{happened, is_gone, left_a_trail, says, says_hello},
 };
 use crate::{
     gateway::{
@@ -66,6 +66,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             summary,
         } => says(core, thread, Listed::new(worker, project, *summary))?,
         Report::ThreadGone { thread } => is_gone(core, worker, thread)?,
+        Report::Trail { thread, trail } => left_a_trail(core, worker, thread, &trail)?,
         Report::Event { thread, event } => {
             happened(core, worker, thread, ThreadNews::Event { event });
         }

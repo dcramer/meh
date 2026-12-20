@@ -14,6 +14,7 @@ use meh_proto::{
     outline,
     pr::PrDetail,
     profile::Account,
+    thread,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -97,6 +98,7 @@ requests! {
             limit: usize,
         } => super::TurnPage;
         Turn { thread: ThreadId, at: u64 } => Option<outline::Turn>;
+        Trail { thread: ThreadId } => thread::Trail;
         Blob { thread: ThreadId, blob: BlobId } => BlobReply;
         Watch { thread: ThreadId, watch: bool } => ();
         Answered {

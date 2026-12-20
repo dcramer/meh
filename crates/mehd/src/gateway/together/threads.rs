@@ -9,7 +9,7 @@ mod tests;
 
 pub use deleting::{delete_thread, restore_thread};
 pub use marking::{Unheard, hear, mark_unread, read, read_thread};
-pub use reported::{follow_their_pull_requests, happened, is_gone, says, says_hello};
+pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
 pub use searching::{search_threads, searches};
 pub use sending::{
     GIVES_UP_AFTER, begin_edit, edit_message, leave_edit, passes, remove_message, send_message,

@@ -66,7 +66,7 @@ impl Step {
         }
         self.brief = Some(Brief {
             exit_code: exit_code(&output).filter(|_| is_run && self.status == StepStatus::Failed),
-            tests: tests(&output).filter(|_| is_run && self.status != StepStatus::Running),
+            tests: tests_in(self),
             is_gone: false,
             is_cut: false,
         });
@@ -90,6 +90,11 @@ impl Step {
         });
         texts.collect::<Vec<_>>().join("\n")
     }
+}
+
+pub fn tests_in(step: &Step) -> Option<Tests> {
+    let is_over = step.kind == StepKind::Run && step.status != StepStatus::Running;
+    is_over.then(|| tests(&step.output())).flatten()
 }
 
 fn is_value(block: &Block) -> bool {
@@ -180,6 +185,7 @@ mod tests {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         };
         Event {
             seq: 1,

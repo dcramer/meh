@@ -146,6 +146,7 @@ fn ran(command: &str) -> EventKind {
         helper: None,
         tool: None,
         brief: None,
+        about: None,
     })
 }
 

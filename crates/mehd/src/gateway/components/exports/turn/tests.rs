@@ -95,6 +95,7 @@ fn step(id: &str, status: StepStatus, helper: Option<&str>) -> EventKind {
         helper: helper.map(Into::into),
         tool: Some("Bash".into()),
         brief: None,
+        about: None,
     })
 }
 

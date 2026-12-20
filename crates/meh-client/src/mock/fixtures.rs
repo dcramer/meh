@@ -429,6 +429,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         }),
     );
     q_log.push(
@@ -525,6 +526,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         }),
     );
     index.threads.insert(work_thread, work_log.listed());
@@ -584,6 +586,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         }),
     );
     pr_log.push(
@@ -704,6 +707,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         }),
     );
     fail_log.push(
@@ -959,6 +963,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                         helper: None,
                         tool: None,
                         brief: None,
+                        about: None,
                     }),
                 );
             }

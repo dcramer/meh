@@ -370,6 +370,7 @@ fn told() -> Vec<Vec<Event>> {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         })
     };
     let starts = |id| step(id, StepStatus::Running, &[], vec![]);

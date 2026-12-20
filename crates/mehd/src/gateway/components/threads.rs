@@ -16,11 +16,13 @@ pub use listing::{
     is_to_delete, join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is,
     with_news_of_their_pull_request,
 };
-pub use reading::{PAGE, list_events};
+#[cfg(test)]
+pub use reading::read_trail;
+pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, didnt_start, goes_to, is_deleted};
-pub use store::DELETIONS_BY_WORKER;
+pub use store::{DELETIONS_BY_WORKER, TRAILS};
 pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};

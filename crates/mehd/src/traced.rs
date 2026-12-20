@@ -421,6 +421,7 @@ mod tests {
             kind: StepKind::Run,
             tool: Some("commandExecution".into()),
             brief: None,
+            about: None,
             subject: "cat secret-plan.md".into(),
             status,
             files: vec![],

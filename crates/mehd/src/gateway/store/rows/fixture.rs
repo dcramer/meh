@@ -232,6 +232,8 @@ fn connectors(db: &Connection, its: &Those) {
 fn threads(db: &Connection, its: &Those) {
     let listed = Listed::new(its.device, its.project, summary(its.profile));
     add(db, "threads", json!({"id": its.thread, "listed": listed}));
+    let trail = json!({"seq": 5, "answer": "It works now."});
+    add(db, "trails", json!({"thread": its.thread, "trail": trail}));
     let call = json!({
         "connector": its.connector, "thread": its.thread, "tool": "find", "at_ms": 5,
         "took_ms": 1,

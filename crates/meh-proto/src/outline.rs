@@ -169,6 +169,7 @@ mod tests {
             helper: None,
             tool: None,
             brief: None,
+            about: None,
         }
     }
 

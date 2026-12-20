@@ -119,7 +119,8 @@ system's own menus and keyboard are up to each app.
 - **Night and day** (`primary`, `secondary`) are for the site, the drawings and the icon. There, amber is a ground to draw
   on, not for links or lines.
 - **In the app, colour means something happened,** and `needs-you` means that something needs you, or on a pull
-  request's icon, that it's in the merge queue. Never decorate with it. The main button is `text` with `ink` on it.
+  request's icon, that it's in the merge queue. Never decorate with it. Only in the graph does an icon's colour say what
+  kind of card it is. The main button is `text` with `ink` on it.
 - **A filled mark is for you, and an outline is the agent's.** A dot is `needs-you`, `failed` or `news`. A grey ring is work
   that goes on without you, dashed when that's later. It flashes while the agent works. No mark: nothing to do.
 - **The colour goes on the mark, not the words,** and the row doesn't say it again. Beside it is at most one word or time

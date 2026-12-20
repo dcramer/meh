@@ -1,5 +1,6 @@
+use super::store;
 use crate::gateway::{
-    Gateway, GatewayError, Result,
+    Gateway, GatewayError, Result, Step,
     shared::{access::Caller, api::asks_about},
 };
 use meh_link::{
@@ -10,12 +11,12 @@ use meh_link::{
         order,
         threads::{
             EventList, GetBlob, GetThread, ListEvents, ListThreads, ListTurns, ListedThread,
-            ReadTurn, SearchTitles, ThreadList, ThreadsFound,
+            ReadTrail, ReadTurn, SearchTitles, ThreadList, ThreadsFound,
         },
     },
     find::{titles, with_those_above},
 };
-use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn};
+use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn, thread::Trail};
 use std::ops::Bound::{Excluded, Unbounded};
 
 pub const PAGE: usize = 200;
@@ -93,6 +94,27 @@ pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Res
     let turn = asks_about(&gateway, &caller, thread, order::Turn { thread, at }).await?;
     let gone = || Failure::new(FailureKind::Gone, "that turn isn't there anymore");
     Ok(turn.ok_or_else(gone)?)
+}
+
+pub fn keeps_trail(step: &Step, thread: ThreadId, trail: &Trail) -> Result<()> {
+    Ok(store::put_trail(step.tx(), thread, trail)?)
+}
+
+pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> Result<Trail> {
+    let thread = asked.thread;
+    let (kept, newest) = gateway.with(|core| {
+        let view = core.view();
+        let listed = view.index().threads.get(&thread);
+        let newest = listed.ok_or(GatewayError::NoThread)?.summary.seq;
+        Result::Ok((view.read(|db| store::trail(db, thread))?, newest))
+    })?;
+    if let Some(kept) = kept.as_ref().filter(|kept| kept.seq >= newest) {
+        return Ok(kept.clone());
+    }
+    match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {
+        Err(GatewayError::Offline(_) | GatewayError::Worker(_)) => Ok(kept.unwrap_or_default()),
+        now => now,
+    }
 }
 
 pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) -> Result<EventList> {

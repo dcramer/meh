@@ -676,18 +676,30 @@ pub fn get_tailscale(cx: &App) -> Stateful<Div> {
 pub struct Field {
     state: Entity<InputState>,
     input: Input,
+    is_raised: bool,
 }
 
 pub fn input(state: &Entity<InputState>) -> Field {
     let input = Input::new(state).bordered(false).text_size(CONTROL);
     let state = state.clone();
-    Field { state, input }
+    Field {
+        state,
+        input,
+        is_raised: false,
+    }
 }
 
 impl Field {
     pub fn aria_label(self, label: impl Into<SharedString>) -> Self {
         let input = self.input.aria_label(label);
         Self { input, ..self }
+    }
+
+    pub fn raised(self) -> Self {
+        Self {
+            is_raised: true,
+            ..self
+        }
     }
 
     pub fn cleanable(self) -> Self {
@@ -715,10 +727,11 @@ impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = look(cx);
         let is_typed_in = self.state.focus_handle(cx).is_focused(window);
-        self.input.bg(match is_typed_in && look.dark {
-            true => look.raise_3,
-            false => look.raise_2,
-        })
+        self.input
+            .bg(match self.is_raised || (is_typed_in && look.dark) {
+                true => look.raise_3,
+                false => look.raise_2,
+            })
     }
 }
 

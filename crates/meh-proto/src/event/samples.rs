@@ -137,6 +137,7 @@ pub fn every_kind() -> Vec<EventKind> {
             is_gone: true,
             is_cut: true,
         }),
+        about: Some("Test the cart".into()),
     };
     let pr = PullRequest {
         number: 1,

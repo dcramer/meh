@@ -197,6 +197,7 @@ mod tests {
             kind: StepKind::Run,
             tool: None,
             brief: None,
+            about: None,
             subject: String::new(),
             status: StepStatus::Running,
             files: vec![],

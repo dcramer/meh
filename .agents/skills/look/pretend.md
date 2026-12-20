@@ -19,6 +19,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `split` * | Three subthreads: one that keeps running, one that finishes and one that asks. |
 | `elsewhere office` * | A subthread on the device called office. Nobody is signed in on one you add with `--ssh`, so it asks for that. Needs `--github`, so that calc can go there. |
 | `#checkout` * | A subthread tree of a project in full swing: some ask, some run with helpers, some are done and one failed. `#release`, `#search`, `#coupon` and the others in `scripts/look/storefront.mjs` go with it. |
+| `#december` * | A long thread. Then say `#more`, and then `#rush` in it: plans, 32 finished subthreads, and three that run or ask. For the graph. |
 | `nest` * | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. |
 | `pictures` * | Seven pictures in one turn. |
 | `links` * | Links to files: with a line, with a full path, and some that shouldn't open. |

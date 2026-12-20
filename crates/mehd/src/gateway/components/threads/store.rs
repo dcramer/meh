@@ -1,9 +1,12 @@
 use crate::gateway::base::{
     Tx,
-    db::{Stored, id, json, those_read},
+    db::{Stored, id, json, parse, those_read},
 };
 use meh_link::api::Listed;
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    thread::Trail,
+};
 use rusqlite::Connection;
 
 pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
@@ -14,6 +17,25 @@ pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
      INSERT INTO deletions_by_worker SELECT thread, worker FROM deletions;
      DROP TABLE deletions;
      ALTER TABLE deletions_by_worker RENAME TO deletions;";
+
+pub const TRAILS: &str = "CREATE TABLE trails (
+         thread TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
+         trail TEXT NOT NULL
+     ) STRICT, WITHOUT ROWID;";
+
+pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {
+    let put = "INSERT INTO trails (thread, trail) VALUES (?1, ?2)
+               ON CONFLICT (thread) DO UPDATE SET trail = excluded.trail";
+    tx.execute(put, [thread.to_string(), json(trail)])?;
+    Ok(())
+}
+
+pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
+    let its = "SELECT trail FROM trails WHERE thread = ?1";
+    let read = |(trail,): (String,)| parse(&trail);
+    let kept: Vec<_> = those_read(db, "trails", its, [thread.to_string()], read)?;
+    Ok(kept.into_iter().next())
+}
 
 pub fn put(tx: &Tx, thread: ThreadId, listed: &Listed) -> Stored<()> {
     let put = "INSERT INTO threads (id, listed) VALUES (?1, ?2)

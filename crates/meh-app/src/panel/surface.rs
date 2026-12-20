@@ -1,4 +1,3 @@
-use super::in_project;
 use crate::shell::{At, Shell};
 use gpui_kit::{component::input::InputState, *};
 use serde_json::Value;
@@ -52,25 +51,6 @@ impl Shell {
         match self.at {
             At::Extension(..) | At::ExtensionSettings(_) => &mut self.fields.in_view,
             _ => &mut self.side.fields,
-        }
-    }
-
-    pub(super) fn scroll_in_view(&mut self) -> ScrollHandle {
-        let page = self.page_on_screen().map(|page| page.scroll.clone());
-        page.unwrap_or_else(|| self.side.scroll.clone())
-    }
-
-    pub(super) fn arrives_in_view(&mut self) -> bool {
-        let page = self.page_on_screen();
-        page.is_some_and(|page| std::mem::take(&mut page.arrives))
-    }
-
-    pub(super) fn room_in_view(&self, window: &Window) -> f32 {
-        let widths = self.widths(window);
-        match self.at {
-            At::Extension(..) => widths.beside_sidebar() - 2. * in_project::AROUND,
-            _ if self.is_side_alone(window) => widths.beside_sidebar() - 2. * super::AROUND,
-            _ => widths.panel() - 2. * super::AROUND,
         }
     }
 }

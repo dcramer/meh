@@ -17,7 +17,7 @@ use meh_link::{
         parcels::Parcel,
         threads::{
             BeginEdit, DeleteThread, EditMessage, FollowThread, Held, Line, MarkUnread, ReadThread,
-            RemoveMessage, There,
+            ReadTrail, RemoveMessage, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -27,6 +27,7 @@ use meh_proto::{
     event::{Archived, Event, EventKind, ModelChoice},
     id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
+    thread::Trail,
 };
 use meh_testing::soon;
 use rusqlite::Connection;
@@ -733,4 +734,36 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
     assert_eq!(home.listed().there, has(Held::Away, false));
     let again = home.bench.opened_again();
     assert_eq!(again.index().threads[&thread].there, has(Held::Away, false));
+}
+
+#[tokio::test]
+async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let reads = |home: &Home| {
+        let (gateway, caller) = (home.gateway.clone(), home.someone());
+        tokio::spawn(threads::read_trail(gateway, caller, ReadTrail { thread }))
+    };
+    let trail = |seq| Trail {
+        seq,
+        answer: Some(format!("answer {seq}")),
+        ..Trail::default()
+    };
+    let asks = |what: &What| matches!(what, What::Trail(_));
+    let newer = reads(&home);
+    let order = home.near.is_asked(asks).await;
+    home.near.answers(&home.gateway, order, &trail(1));
+    assert_eq!(newer.await.unwrap().unwrap(), trail(1));
+    let left = |by: &Worker, seq| {
+        let trail = Box::new(trail(seq));
+        by.reports(&home.gateway, Report::Trail { thread, trail });
+    };
+    left(&home.near, 1);
+    left(&home.far, 7);
+    assert_eq!(reads(&home).await.unwrap().unwrap(), trail(1));
+    assert!(home.near.wasnt_asked(asks));
+    left(&home.near, 0);
+    home.gateway.unlink(home.near.id, home.near.link);
+    assert_eq!(reads(&home).await.unwrap().unwrap(), trail(0));
 }

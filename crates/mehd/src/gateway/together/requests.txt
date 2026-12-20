@@ -134,6 +134,7 @@ POST   /v2/threads/{thread}/stop        operate  StopThread
 POST   /v2/threads/{thread}/suggestions/{suggestion} operate  ActOnSuggestion
 DELETE /v2/threads/{thread}/tasks/{task} operate  StopTask
 PUT    /v2/threads/{thread}/title       operate  RenameThread
+GET    /v2/threads/{thread}/trail       read     ReadTrail
 DELETE /v2/threads/{thread}/trial       admin    StopTrial
 POST   /v2/threads/{thread}/trial/result admin    SayTried
 POST   /v2/threads/{thread}/trial/run   app      LetTrialRun

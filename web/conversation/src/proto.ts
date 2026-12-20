@@ -236,6 +236,7 @@ export type Step = {
   helper?: string;
   tool?: string;
   brief?: Brief;
+  about?: string;
 };
 
 export type StepKind = "read" | "edit" | "run" | "search" | "other";

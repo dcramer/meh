@@ -19,7 +19,7 @@ use crate::{
     names,
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{InProjects, Loaded, Region, Side},
+    panel::{Graphs, InProjects, Loaded, Region, Side},
     peek::Peek,
     places::Places,
     settings::Fields,
@@ -40,7 +40,6 @@ use meh_client::{
     compose,
     conversation::{Around, Waiting, Wants},
     extensions, frames,
-    graph::Opens,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -61,12 +60,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
-use std::{
-    cell::Cell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -197,8 +191,7 @@ pub struct Shell {
     pub letting_in: Option<LettingIn>,
     pub side: Side,
     pub in_projects: InProjects,
-    pub folds: BTreeMap<String, Opens>,
-    pub opens: BTreeMap<String, Opens>,
+    pub graphs: Graphs,
     pub loaded: Loaded,
     pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
@@ -437,8 +430,7 @@ impl Shell {
             letting_in: None,
             side: Side::default(),
             in_projects: InProjects::default(),
-            folds: BTreeMap::new(),
-            opens: BTreeMap::new(),
+            graphs: Graphs::default(),
             loaded: Loaded::default(),
             held: None,
             setup: None,
@@ -1370,7 +1362,6 @@ impl Shell {
                 }))
                 .children(waits)
                 .children(self.render_side_news(cx))
-                .children(self.page_switch(cx))
                 .children(more)
                 .children(self.render_side_toggle(cx))
                 .into_any_element(),

@@ -602,6 +602,9 @@ impl Translator {
             helper: helper.map(str::to_owned),
             tool: Some(name.to_owned()),
             brief: None,
+            about: Some(input("description"))
+                .filter(|about| name == "Bash" && !about.is_empty())
+                .map(str::to_owned),
         })
     }
 

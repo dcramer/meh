@@ -1,36 +1,111 @@
-mod boxes;
-mod timeline;
+mod cards;
+mod details;
+mod moves;
+mod time;
+mod tools;
 
 use crate::{
+    Dismiss,
     look::{Look, look, mix},
-    names::Named as _,
     shell::{At, Shell},
-    ui::{self, Ring as _},
+    ui::Ring as _,
 };
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    graph::{self, Card, Graph, Leads, Line, Placed, arrange, is_open},
-    pull_request::Drawn,
-};
-use meh_link::api::threads::AnswerQuestion;
-use meh_proto::{
-    event::StepKind,
-    id::{QuestionId, ThreadId},
-    thread::State,
-    ui::GraphBox,
+use meh_client::graph::{Leads, Node, Opens, Placed, Seen, Trails, arrange, moments, nodes, wants};
+use meh_link::api::threads::ReadTrail;
+use meh_proto::{id::ThreadId, ui::GraphBox};
+use moves::{Glide, View};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
 };
 
-const SMALL: Pixels = px(12.);
-const MARK: f32 = 12.;
-const GAP: f32 = 7.;
-const BEND: f32 = 5.;
-const THICK: f32 = 1.5;
-const DASHES: [Pixels; 2] = [px(4.), px(4.)];
-const BEYOND_THE_EDGE: f32 = 300.;
-const SEEN_AT_ONCE: f32 = 0.7;
-const TINT: f32 = 0.16;
-const CHOICE_TINT: f32 = 0.14;
-const OVER_A_CHOICE: f32 = 0.22;
+const FAR: f32 = 0.55;
+const DOTS: f32 = 22.;
+const DOTS_AT_LEAST: f32 = 14.;
+const DOT: f32 = 1.4;
+const THICK: f32 = 1.6;
+const DASHES: [Pixels; 2] = [px(5.), px(5.)];
+const NESTED: f32 = 460.;
+const AT_MOST_EACH: Duration = Duration::from_secs(1);
+const CANVASES: usize = 8;
+
+#[derive(Default)]
+pub struct Graphs {
+    trails: Trails,
+    asked: BTreeMap<ThreadId, (u64, bool)>,
+    asking: BTreeSet<ThreadId>,
+    canvases: BTreeMap<String, Canvas>,
+}
+
+struct Panning;
+
+impl Render for Panning {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[derive(Default)]
+struct Scene {
+    nodes: Vec<Node>,
+    placed: Vec<Placed>,
+    lines: Vec<usize>,
+    is_far: bool,
+    near: Placed,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Keeps {
+    WhatRuns,
+    All,
+    Still,
+}
+
+struct Canvas {
+    view: View,
+    glide: Option<Glide>,
+    keeps: Keeps,
+    grabbed: Option<(Point<Pixels>, View)>,
+    folds: Opens,
+    picked: Option<String>,
+    only_what_runs: bool,
+    at_ms: Option<u64>,
+    scene: Rc<Scene>,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    reply: Option<Entity<InputState>>,
+    sent: Option<(ThreadId, String)>,
+    focus: FocusHandle,
+}
+
+impl Canvas {
+    fn new(cx: &App) -> Self {
+        Self {
+            view: View::default(),
+            glide: None,
+            keeps: Keeps::WhatRuns,
+            grabbed: None,
+            folds: Opens::new(),
+            picked: None,
+            only_what_runs: false,
+            at_ms: None,
+            scene: Rc::default(),
+            bounds: Rc::default(),
+            reply: None,
+            sent: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn picked(&self) -> Option<&Node> {
+        let picked = self.picked.as_ref()?;
+        self.scene.nodes.iter().find(|node| node.id == *picked)
+    }
+}
 
 impl Shell {
     pub(super) fn render_graph(
@@ -40,301 +115,314 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let hub = self.hub.read(cx);
-        self.showing.unsent = hub.outbox().not_sent();
-        let answers = hub.answers();
-        let cards = graph::cards(
-            &hub.index,
-            &self.showing,
-            answers,
-            boxes,
-            meh_client::now_ms(),
-        );
-        let has_threads = cards.iter().any(|card| card.thread.is_some());
-        let is_timeline = has_threads && self.kept.timeline;
-        let switch = (has_threads && !matches!(self.at, At::Extension(..)))
-            .then(|| self.graph_switch(cx).flex_none());
-        if is_timeline {
-            return self.render_timeline(&cards, key, switch, window, cx);
-        }
-        let map = self.render_map(&cards, key, window, cx);
-        let switch = switch.map(|switch| div().flex().pb(px(4.)).child(switch));
+        let is_nested = key.contains('.') || matches!(self.at, At::ExtensionSettings(_));
+        let key: SharedString = match self.at {
+            At::Thread(thread) => format!("{thread}:{key}").into(),
+            _ => key.to_owned().into(),
+        };
+        self.has_canvas(&key, cx);
+        self.brings_trails(boxes, &key, window, cx);
+        let moments = self.with_seen(&key, cx, |seen| moments(seen, boxes));
+        let now = self.with_seen(&key, cx, |seen| nodes(seen, boxes));
+        self.lays_out(&key, now, window);
+        self.glides(&key, window, cx);
+        let area = self.render_canvas(&key, window, cx);
+        let time = self.render_time(&key, moments, cx);
         div()
             .flex()
             .flex_col()
-            .children(switch)
-            .child(map)
+            .w_full()
+            .map(|it| match is_nested {
+                true => it.h(px(NESTED)),
+                false => it.h_full(),
+            })
+            .child(area)
+            .children(time)
             .into_any_element()
     }
 
-    pub fn page_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.is_a_graph_of_threads()
-            .then(|| self.graph_switch(cx).occlude())
+    fn has_canvas(&mut self, key: &str, cx: &App) {
+        let canvases = &mut self.graphs.canvases;
+        if canvases.contains_key(key) {
+            return;
+        }
+        while canvases.len() >= CANVASES {
+            canvases.pop_first();
+        }
+        canvases.insert(key.to_owned(), Canvas::new(cx));
     }
 
-    fn graph_switch(&self, cx: &mut Context<Self>) -> Div {
-        let look = look(cx);
-        let one = |id: &'static str, icon: &'static str, label: &'static str, is_timeline| {
-            let is_on = self.kept.timeline == is_timeline;
-            let colour = if is_on { look.text } else { look.faint };
-            let drawn = ui::icon(icon).text_color(colour);
-            let button = ui::icon_button_with(drawn, id, label, &self.holes, cx)
-                .aria_selected(is_on)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.keep(cx, |kept| kept.timeline = is_timeline);
-                }));
-            if is_on { button.bg(look.raise) } else { button }
-        };
-        div()
-            .flex()
-            .gap(px(2.))
-            .child(one("graph-map", "network", "Map", false))
-            .child(one("graph-timeline", "chart-gantt", "Timeline", true))
+    fn canvas(&self, key: &str) -> &Canvas {
+        &self.graphs.canvases[key]
     }
 
-    fn render_map(
+    fn canvas_mut(&mut self, key: &str) -> Option<&mut Canvas> {
+        self.graphs.canvases.get_mut(key)
+    }
+
+    fn with_seen<T>(&mut self, key: &str, cx: &App, look: impl FnOnce(&Seen) -> T) -> T {
+        let hub = self.hub.read(cx);
+        self.showing.unsent = hub.outbox().not_sent();
+        let canvas = self.canvas(key);
+        look(&Seen {
+            index: &hub.index,
+            showing: &self.showing,
+            answers: hub.answers(),
+            trails: &self.graphs.trails,
+            folds: &canvas.folds,
+            only_what_runs: canvas.only_what_runs,
+            at_ms: canvas.at_ms,
+            now_ms: meh_client::now_ms(),
+        })
+    }
+
+    fn brings_trails(
         &mut self,
-        cards: &[Card],
+        boxes: &[GraphBox],
         key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else {
+            return;
+        };
+        let picked = self.canvas(key).picked().and_then(|node| node.thread);
+        let wants = self.with_seen(key, cx, |seen| wants(seen, boxes, picked));
+        for thread in wants {
+            let index = &self.hub.read(cx).index;
+            let listed = &index.threads[&thread];
+            let now = (listed.summary.seq, listed.status.is_away);
+            let graphs = &mut self.graphs;
+            if graphs.asked.get(&thread) == Some(&now) || !graphs.asking.insert(thread) {
+                continue;
+            }
+            graphs.asked.insert(thread, now);
+            let asked = link.ask(ReadTrail { thread });
+            self.ask_either(asked, window, cx, move |shell, trail, window, cx| {
+                if let Ok(trail) = trail {
+                    shell.graphs.trails.insert(thread, trail);
+                }
+                let rest = cx.background_executor().timer(AT_MOST_EACH);
+                cx.spawn_in(window, async move |shell, cx| {
+                    rest.await;
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.graphs.asking.remove(&thread);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        }
+    }
+
+    fn lays_out(&mut self, key: &str, now: Vec<Node>, window: &Window) {
+        let Some(canvas) = self.canvas_mut(key) else {
+            return;
+        };
+        let is_far = canvas.view.zoom < FAR;
+        let is_same = canvas.scene.is_far == is_far && canvas.scene.nodes == now;
+        let Some(bounds) = canvas.bounds.get() else {
+            return;
+        };
+        if is_same {
+            return;
+        }
+        let anchor = canvas.anchor(bounds.size);
+        let arranged = |is_far| {
+            let sizes = now.iter().map(|node| cards::size(node, is_far, window));
+            arrange(&now, &sizes.collect::<Vec<_>>())
+        };
+        let near = arranged(false);
+        let around = Placed::around(near.iter().copied());
+        let placed = if is_far { arranged(true) } else { near };
+        let lines = now.iter();
+        let lines = lines.map(|node| cards::lines_of_title(node, is_far, window));
+        let lines = lines.collect();
+        canvas.scene = Rc::new(Scene {
+            lines,
+            nodes: now,
+            placed,
+            is_far,
+            near: around.unwrap_or_default(),
+        });
+        canvas.keeps(bounds.size, anchor);
+    }
+
+    fn render_canvas(
+        &mut self,
+        key: &SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let room = self.room_in_view(window);
-        let opens = self.opens.entry(key.to_owned()).or_default().clone();
-        let folds = self.folds.entry(key.to_owned()).or_default().clone();
-        let open: Vec<_> = (0..cards.len())
-            .map(|at| is_open(cards, &opens, at))
-            .collect();
-        let tall = |at: usize, width: f32| boxes::height(&cards[at], open[at], width, window);
-        let graph = arrange(cards, &folds, room, &tall);
-        let (from, to) = self.what_is_in_view(key, &graph, cards, window);
-        let is_near = |it: &&Placed| it.top + it.height >= from && it.top <= to;
-        let near: Vec<_> = graph.boxes.iter().filter(is_near).collect();
-        let near = near.into_iter().map(|it| {
-            let card = &cards[it.at];
-            self.render_box(card, open[it.at], it, key, window, cx)
-        });
-        let near: Vec<_> = near.collect();
-        div()
-            .relative()
-            .w_full()
-            .h(px(graph.height))
-            .child(draw_lines(graph.lines, look(cx)))
-            .children(near)
-            .into_any_element()
-    }
-
-    fn what_is_in_view(
-        &mut self,
-        key: &str,
-        graph: &Graph,
-        cards: &[Card],
-        window: &Window,
-    ) -> (f32, f32) {
-        if key.contains('.') {
-            return (0., graph.height);
-        }
-        let room = f32::from(window.viewport_size().height);
-        let scroll = self.scroll_in_view();
-        if self.arrives_in_view() {
-            let needs_you = |it: &&Placed| {
-                let hides = it.hides.is_some_and(|(state, _)| state == State::NeedsYou);
-                hides || cards[it.at].state == State::NeedsYou
-            };
-            let needs_you = graph.boxes.iter().filter(needs_you).map(|it| it.top);
-            let first = needs_you.min_by(f32::total_cmp).unwrap_or_default();
-            let is_below = first > room * SEEN_AT_ONCE;
-            let down = if is_below { first - room / 3. } else { 0. };
-            scroll.set_offset(point(px(0.), px(-down)));
-        }
-        let from = -f32::from(scroll.offset().y);
-        (from - room, from + room + BEYOND_THE_EDGE)
-    }
-
-    fn opens_a_card(
-        &self,
-        line: Stateful<Div>,
-        card: &Card,
-        is_open: bool,
-        key: &str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
         let look = look(cx);
-        let (view, id, thread) = (key.to_owned(), card.id.clone(), card.thread);
-        let (open, has_more) = (card.open.clone(), card.has_more());
-        let line = match thread {
-            Some(thread) => line.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    shell.show_thread_menu(thread, event.position, window, cx);
-                }),
-            ),
-            None => line,
-        };
-        if thread.is_none() && open.is_none() && !has_more {
-            return line;
-        }
-        line.role(Role::Button)
-            .named(card.aloud())
-            .aria_expanded(is_open)
-            .tab_index(0)
-            .cursor_pointer()
+        let canvas = self.canvas(key);
+        let (scene, view) = (canvas.scene.clone(), canvas.view);
+        let (bounds, focus) = (canvas.bounds.clone(), canvas.focus.clone());
+        let seen = bounds.get().map(|bounds| view.sees(bounds.size));
+        let near = scene.placed.iter().enumerate();
+        let near = near.filter(|(_, placed)| seen.is_some_and(|seen| moves::meet(&seen, placed)));
+        let near: Vec<_> = near.map(|(at, _)| at).collect();
+        let cards = near
+            .into_iter()
+            .map(|at| self.render_node(&scene, at, view, key, window, cx));
+        let cards: Vec<_> = cards.collect();
+        let shell = cx.weak_entity();
+        let measured = canvas_of(bounds, key.clone(), shell);
+        let ground = draw_ground(view, look);
+        let lines = draw_lines(scene, view, look);
+        let id = SharedString::from(format!("canvas-{key}"));
+        let its = |key: &SharedString| key.clone();
+        let (wheel, pinch, press, pan) = (its(key), its(key), its(key), its(key));
+        let (closes, keys) = (its(key), its(key));
+        div()
+            .id(id)
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .rounded(px(8.))
+            .track_focus(&focus)
             .ring(look.focus)
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                let is_twice = event.click_count() > 1;
-                match (thread, &open) {
-                    (Some(thread), _) if is_twice || !has_more => {
-                        shell.go(At::Thread(thread), window, cx);
+            .cursor(CursorStyle::OpenHand)
+            .on_scroll(cx.listener(move |shell, event: &ScrollEvent, _, cx| {
+                cx.stop_propagation();
+                let by = f32::from(event.delta.pixel_delta(px(moves::LINE)).y);
+                shell.zooms(&wheel, moves::by_wheel(by), Some(event.position), cx);
+            }))
+            .on_pinch(cx.listener(move |shell, event: &PinchEvent, _, cx| {
+                cx.stop_propagation();
+                shell.zooms(&pinch, 1. + event.delta, Some(event.position), cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                    if let Some(canvas) = shell.canvas_mut(&press) {
+                        canvas.grabbed = Some((event.position, canvas.view));
+                        canvas.focus.clone().focus(window, cx);
                     }
-                    (None, Some(open)) => shell.look_at(open.clone(), window, cx),
-                    _ => {
-                        let opens = shell.opens.entry(view.clone()).or_default();
-                        opens.insert(id.clone(), !is_open);
-                        cx.notify();
+                }),
+            )
+            .on_drag(Edgeless(its(key)), |_, _, _, cx| cx.new(|_| Panning))
+            .on_drag_move(
+                cx.listener(move |shell, event: &DragMoveEvent<Edgeless>, _, cx| {
+                    if event.drag(cx).0 == pan {
+                        shell.pans(&pan, event.event.position, cx);
                     }
+                }),
+            )
+            .on_action(cx.listener(move |shell, _: &Dismiss, _, cx| {
+                match shell.canvas(&closes).picked.is_some() {
+                    true => shell.picks_a_card(&closes, None, cx),
+                    false => cx.propagate(),
                 }
             }))
-    }
-
-    fn goes_to(
-        &self,
-        thread: ThreadId,
-        id: impl Into<ElementId>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        ui::icon_button(id, "arrow-up-right", "Open the thread", &self.holes, cx)
-            .size(px(18.))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.go(At::Thread(thread), window, cx);
+            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+                let is_typing = !shell.canvas(&keys).focus.is_focused(window);
+                if !is_typing && shell.takes_key(&keys, &event.keystroke, cx) {
+                    cx.stop_propagation();
+                }
             }))
+            .child(measured)
+            .child(ground)
+            .child(lines)
+            .children(cards)
+            .children(self.render_tools(key, cx))
+            .children(self.node_details(key, window, cx))
+            .into_any_element()
     }
+}
 
-    fn answers_with(
-        &self,
-        (thread, question): (ThreadId, QuestionId),
-        answer: &str,
-        id: impl Into<ElementId>,
-        on: Rgba,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let look = look(cx);
-        let text = answer.to_owned();
-        div()
-            .id(id.into())
-            .role(Role::Button)
-            .named(text.clone())
-            .tab_index(0)
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(boxes::CHOICE))
-            .px(px(boxes::CHOICE_SIDES))
-            .rounded(px(6.))
-            .bg(mix(on, look.text, CHOICE_TINT))
-            .text_size(SMALL)
-            .cursor_pointer()
-            .hover(|style| style.bg(mix(on, look.text, OVER_A_CHOICE)))
-            .ring(look.focus)
-            .child(div().truncate().child(text.clone()))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                let answer = text.clone();
-                shell.tell(
-                    AnswerQuestion {
-                        thread,
-                        question,
-                        answer,
-                    },
-                    cx,
-                );
-            }))
-    }
+#[derive(Clone)]
+struct Edgeless(SharedString);
 
-    fn card_mark(
-        &self,
-        card: &Card,
-        hides: Option<(State, bool)>,
-        key: &str,
-        cx: &Context<Self>,
-    ) -> Div {
-        let look = look(cx);
-        let own = (card.state, card.is_working);
-        let both = [own].into_iter().chain(hides);
-        let (state, is_working) = both
-            .min_by_key(|(state, is_working)| (*state, !is_working))
-            .unwrap_or(own);
-        let quiet = |name, colour| {
-            let icon = ui::icon(name).size(px(MARK)).text_color(colour);
-            icon.into_any_element()
-        };
-        let mark = match (state, card.is) {
-            (State::Quiet, graph::Is::Failed) => Some(quiet("x", look.failed)),
-            (State::Quiet, graph::Is::Done) => Some(quiet("check", look.faint)),
-            (State::Quiet, graph::Is::Stopped) => Some(quiet("circle-stop", look.faint)),
-            (State::Quiet, _) => None,
-            _ => {
-                let id = SharedString::from(format!("mark-{key}-{}", card.id));
-                let mark = ui::live_mark(state, is_working, id, &self.news, &look, cx);
-                Some(mark)
+fn canvas_of(
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    key: SharedString,
+    shell: WeakEntity<Shell>,
+) -> impl IntoElement {
+    canvas(
+        move |now, _, cx| {
+            if bounds.replace(Some(now)).map(|it| it.size) != Some(now.size) {
+                cx.defer(move |cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        if let Some(canvas) = shell.canvas_mut(&key) {
+                            canvas.keeps(now.size, None);
+                        }
+                        cx.notify();
+                    });
+                });
             }
-        };
-        let place = div().flex().flex_none().items_center().justify_center();
-        match mark {
-            Some(mark) => place.w(px(MARK)).child(mark),
-            None => place,
-        }
-    }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
-fn step_icon(kind: StepKind) -> &'static str {
-    match kind {
-        StepKind::Read => "file-text",
-        StepKind::Edit => "pencil",
-        StepKind::Run => "terminal",
-        StepKind::Search => "search",
-        StepKind::Other => "wrench",
-    }
-}
-
-fn pull_request(pr: Option<&Drawn>, look: &Look) -> Option<Svg> {
-    pr.map(|pr| ui::pr(pr, look).size(SMALL))
-}
-
-fn draw_lines(lines: Vec<Line>, look: Look) -> impl IntoElement {
+fn draw_ground(view: View, look: Look) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            let seen = window.content_mask().bounds;
-            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
-            for Line {
-                from,
-                to,
-                is_across,
-                leads,
-            } in lines
-            {
-                let (top, bottom) = (at(from).y.min(at(to).y), at(from).y.max(at(to).y));
-                if bottom < seen.top() || top > seen.bottom() {
+            let mut apart = DOTS * view.zoom;
+            while apart < DOTS_AT_LEAST {
+                apart *= 2.;
+            }
+            let colour = mix(look.ink, look.text, 0.13);
+            let first = |pan: f32| pan.rem_euclid(apart);
+            let (wide, tall) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let mut top = first(view.y);
+            while top < tall {
+                let mut left = first(view.x);
+                while left < wide {
+                    let at = bounds.origin + point(px(left), px(top));
+                    let dot = Bounds::new(at, size(px(DOT), px(DOT)));
+                    window.paint_quad(fill(dot, colour).corner_radii(px(DOT / 2.)));
+                    left += apart;
+                }
+                top += apart;
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn draw_lines(scene: Rc<Scene>, view: View, look: Look) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let at = |(x, y): (f32, f32)| {
+                let (x, y) = view.shows((x, y));
+                bounds.origin + point(px(x), px(y))
+            };
+            let mut all: Vec<_> = scene.nodes.iter().enumerate().collect();
+            all.sort_by_key(|(_, node)| node.leads);
+            for (it, node) in all {
+                let Some(above) = node.above else {
+                    continue;
+                };
+                let (from, to) = (scene.placed[above], scene.placed[it]);
+                let from = at((from.right(), from.middle()));
+                let to = at((to.left, to.middle()));
+                let (top, bottom) = (from.y.min(to.y), from.y.max(to.y));
+                let is_seen = bottom >= bounds.top()
+                    && top <= bounds.bottom()
+                    && to.x >= bounds.left()
+                    && from.x <= bounds.right();
+                if !is_seen {
                     continue;
                 }
                 let path = PathBuilder::stroke(px(THICK));
-                let (mut path, colour) = match leads {
+                let (mut path, colour) = match node.leads {
                     Leads::Nowhere => (path, look.branch),
                     Leads::ToWork => (path.dash_array(&DASHES), look.quiet),
                     Leads::ToAFailure => (path, look.failed),
                     Leads::ToYou => (path, look.needs_you),
                 };
-                path.move_to(at(from));
-                if is_across {
-                    let middle = f32::midpoint(from.0, to.0);
-                    path.cubic_bezier_to(at(to), at((middle, from.1)), at((middle, to.1)));
-                } else {
-                    path.line_to(at((from.0, to.1 - BEND)));
-                    path.curve_to(at((from.0 + BEND, to.1)), at((from.0, to.1)));
-                    path.line_to(at(to));
-                }
+                let middle = from.x + (to.x - from.x) / 2.;
+                path.move_to(from);
+                path.cubic_bezier_to(to, point(middle, from.y), point(middle, to.y));
                 if let Ok(path) = path.build() {
                     window.paint_path(path, colour);
                 }
@@ -343,17 +431,4 @@ fn draw_lines(lines: Vec<Line>, look: Look) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
-}
-
-fn asks_on(look: &Look) -> Rgba {
-    mix(look.ink, look.needs_you, TINT)
-}
-
-fn ground(card: &Card, look: &Look) -> Option<Rgba> {
-    match card.is {
-        graph::Is::Asks => Some(asks_on(look)),
-        graph::Is::Failed if card.state == State::Failed => Some(mix(look.ink, look.failed, TINT)),
-        is if is.is_a_line() || card.state == State::Quiet && card.is != graph::Is::Plain => None,
-        _ => Some(look.raise),
-    }
 }

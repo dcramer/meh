@@ -99,6 +99,7 @@ pub fn routes() -> Routes {
         .on(reading::search_titles)
         .on(reading::list_turns)
         .on(reading::read_turn)
+        .on(reading::read_trail)
         .on(reading::list_events)
         .file::<GetBlob, _, _>(reading::get_blob)
         .live::<FollowThread, _, _, _>(follow_thread)

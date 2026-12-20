@@ -278,6 +278,7 @@ impl Translator {
             helper: None,
             tool: Some(if name.is_empty() { text("kind") } else { name }.to_owned()),
             brief: None,
+            about: None,
         })
     }
 
