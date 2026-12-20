@@ -292,6 +292,7 @@ pub enum Over {
     Dialog(Dialog),
     Leaving { opened: usize },
     Notifications(notifications::Popover),
+    Underway { opened: usize },
 }
 
 impl Shell {
@@ -403,7 +404,7 @@ impl Shell {
                 self.choose(first);
             }
             Some(Over::Dialog(dialog)) => dialog.trouble = None,
-            Some(Over::Leaving { .. } | Over::Notifications(_)) | None => {}
+            Some(Over::Leaving { .. } | Over::Notifications(_) | Over::Underway { .. }) | None => {}
         }
         cx.notify();
     }
@@ -905,7 +906,7 @@ impl Shell {
                     self.agree(window, cx);
                 }
             }
-            Some(Over::Leaving { .. }) => cx.propagate(),
+            Some(Over::Leaving { .. } | Over::Underway { .. }) => cx.propagate(),
             Some(Over::Notifications(_)) => self.take_notification(window, cx),
             None => {}
         }
@@ -990,6 +991,7 @@ impl Shell {
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
             Over::Notifications(popover) => self.render_unread(popover, window, cx),
+            Over::Underway { opened } => self.render_underway_card(*opened, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }

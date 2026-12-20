@@ -609,6 +609,7 @@ impl Shell {
         self.learn_calls(cx);
         self.settle(window, cx);
         self.show_leaving(window, cx);
+        self.close_underway_if_done(window, cx);
         self.complete_start(cx);
         self.follow_models(cx);
         self.tell_pages_whats_around(cx);
@@ -874,7 +875,7 @@ impl Shell {
             }
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
-            Some(Over::Leaving { .. } | Over::Notifications(_)) => None,
+            Some(Over::Leaving { .. } | Over::Notifications(_) | Over::Underway { .. }) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
