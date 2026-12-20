@@ -1,0 +1,61 @@
+---
+import Glyph from "./Glyph.astro";
+import { layOut } from "./flow.js";
+const { nodes, edges, zones = [], caption } = Astro.props;
+const layouts = [["wide", layOut({ nodes, edges, zones })], ["narrow", layOut({ nodes, edges, zones, isNarrow: true })]];
+const nameOf = (id) => nodes[id].name;
+---
+
+<figure class="drawing not-content flow">
+  {layouts.map(([size, { width, height, boxes, areas, lines }]) => (
+    <svg class={size} viewBox={`0 0 ${width} ${height}`} style={`max-width:${width * (size === "wide" ? 1 : 1.2)}px`} aria-hidden="true">
+      {areas.map((area) => <rect class="zone" x={area.x} y={area.y} width={area.width} height={area.height} rx="14" />)}
+      {lines.map((line) => <><path class="line" d={line.path} /><path class="line" d={line.head} /></>)}
+      {boxes.map((box) => box.outline ? <path class="ask" d={box.outline} /> : <rect class:list={["part", box.is]} x={box.x} y={box.y} width={box.width} height={box.height} rx={box.is === "end" ? box.height / 2 : 11} />)}
+      {areas.map((area) => <foreignObject x={area.x + 12} y={area.y + 7} width={area.width - 24} height="20"><p class:list={["zone-name", area.isRight && "right"]}>{area.name}</p></foreignObject>)}
+      {boxes.map((box) => (
+        <foreignObject x={box.x} y={box.y} width={box.width} height={box.height}>
+          <div class="text" style={`height:${box.height}px;padding:0 ${box.inset}px`}>
+            <b>{box.glyph && <Glyph is={box.glyph} />}{box.name}</b>
+            {box.text && <span>{box.text}</span>}
+          </div>
+        </foreignObject>
+      ))}
+      {lines.filter(({ say }) => say).map(({ say, label }) => (
+        <foreignObject x={label.x} y={label.y} width={label.width} height={label.height}>
+          <p class:list={["say", label.side]} style={`height:${label.height}px`}><span>{say}</span></p>
+        </foreignObject>
+      ))}
+    </svg>
+  ))}
+  <ul class="sr-only">
+    {Object.values(nodes).filter(({ text }) => text).map(({ name, text }) => <li>{name}: {text}</li>)}
+    {edges.map(({ from, to, say }) => <li>{nameOf(from)} to {nameOf(to)}{say && `: ${say}`}</li>)}
+  </ul>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .flow { container-type: inline-size; }
+  svg { display: block; width: 100%; height: auto; margin: 0 auto; overflow: visible; }
+  .narrow { display: none; }
+  .part, .ask { fill: var(--part); }
+  .ask { stroke: var(--needs-you); stroke-width: 1.5; stroke-linejoin: round; }
+  .main { stroke: var(--edge); stroke-width: 1.5; }
+  .zone { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-dasharray: 5 5; }
+  .line { fill: none; stroke: var(--sl-color-gray-4); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .text { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: 12px; line-height: 16px; }
+  .text b { display: flex; align-items: center; gap: 7px; font-size: 14px; line-height: 19px; }
+  .say { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; line-height: 15px; }
+  .say span { padding: 1px 4px; background: var(--sl-color-bg); }
+  .say.before { justify-content: flex-end; text-align: right; }
+  .say.after { justify-content: flex-start; text-align: left; }
+  .say.above { align-items: flex-end; }
+  .say.below { align-items: flex-start; }
+  .zone-name { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--sl-color-gray-3); }
+  .zone-name.right { text-align: right; }
+  @container (max-width: 38rem) {
+    .wide { display: none; }
+    .narrow { display: block; }
+  }
+</style>

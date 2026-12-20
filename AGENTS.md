@@ -60,6 +60,8 @@
   and the program can't tell them in time. Say what to do. The commit then needs a line `Doc-reason:`.
 - **`web/site` explains meh to people:** how the parts fit together, and what happens to their work. It's no list of
   features, edge cases, limits or timings, and doesn't repeat the screen.
+  **Draw it instead of writing it:** a `Flow` for parts and decisions, a `Seq` for who says what when. Then delete the text it
+  replaces.
 - **`docs/` tells agents** where things go, what's decided, and what the code can't enforce. Plans and research go in an
   issue.
 

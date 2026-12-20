@@ -65,7 +65,7 @@ test("agents' tools are the ones on their page", () => {
 test("the code that pages link to is there", () => {
   const pages = readdirSync(new URL("content/docs/docs/", import.meta.url));
   const linked = pages.flatMap((name) =>
-    [...read(`content/docs/docs/${name}`).matchAll(/github\.com\/dcramer\/meh\/(?:blob|tree)\/main\/([^)\s]+)/g)].map(([, path]) => path),
+    [...read(`content/docs/docs/${name}`).matchAll(/github\.com\/dcramer\/meh\/(?:blob|tree)\/main\/([^)'\s]+)/g)].map(([, path]) => path),
   );
   assert.ok(linked.length > 5, `only found ${linked}`);
   assert.deepEqual(linked.filter((path) => !existsSync(new URL(`../../../${path}`, import.meta.url))), []);

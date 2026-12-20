@@ -108,6 +108,38 @@ export const programs = {
     },
   },
 
+  telescope: {
+    size: [720, 330],
+    paint({ body, lathe, tube, stars, fill, hatch, loop }) {
+      const legs = [[344, 318], [424, 324], [494, 316]];
+      for (const foot of legs) tube([[414, 146], foot], 5, { cut: true, outline: 1.2 });
+      body("moon", 190, 226, 80, { lids: 0.3, gaze: [0.09, -0.06] });
+      lathe([318, 180], [272, 200], [[0, 9], [0.75, 9], [0.8, 14], [1, 14]], { tilt: 0.16 });
+      lathe([410, 138], [312, 182], 17, { tilt: 0.16 });
+      lathe([548, 76], [400, 142], [[0, 34], [0.12, 34], [0.14, 28], [1, 26]], { tilt: 0.3, cap: "open" });
+      const pivot = ellipse(414, 146, 12);
+      fill(pivot);
+      hatch(pivot, 0.6);
+      loop(ellipse(414, 146, 4), 1.2);
+      stars([640, 44, 15], [70, 60, 6], [150, 104, 4], [250, 50, 7], [380, 40, 4], [580, 190, 6], [660, 150, 5], [620, 280, 8], [60, 290, 5]);
+    },
+  },
+
+  puppet: {
+    size: [720, 340],
+    paint({ body, lathe, line, star, stars }) {
+      const [x, y, r] = [360, 226, 88];
+      const strings = [[[250, 44], [x - 62, y - 62]], [[470, 44], [x + 62, y - 62]], [[214, 44], [212, 198]], [[506, 44], [508, 166]]];
+      for (const string of strings) line(string, 1.2);
+      body("moon", x, y, r, { lids: 0.4, gaze: [0, -0.02] });
+      star(212, 214, 16);
+      star(508, 182, 16);
+      lathe([200, 40], [520, 40], [[0, 8], [0.03, 11], [0.06, 8], [0.94, 8], [0.97, 11], [1, 8]], { tilt: 0.12 });
+      lathe([330, 14], [390, 66], 9, { tilt: 0.2 });
+      stars([80, 70, 7], [130, 190, 5], [60, 280, 5], [270, 120, 4], [600, 90, 6], [650, 230, 8], [570, 300, 4], [450, 120, 4]);
+    },
+  },
+
   jigsaw: {
     size: [720, 310],
     paint({ body, inside, hatch, fill, loop, stars, shape }) {

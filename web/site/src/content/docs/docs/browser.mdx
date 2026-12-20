@@ -1,0 +1,68 @@
+---
+title: Browser
+description: A browser that agents use and you can watch. It runs beside the code, and has nothing of yours in it.
+---
+
+import Flow from "../../../drawings/Flow.astro";
+import Plate from "../../../drawings/Plate.astro";
+import Sees from "../../../drawings/Sees.astro";
+
+<Plate name="telescope" alt="A moon with a bored face looks at a star through a telescope." />
+
+An agent checks the site it just changed, instead of guessing. You watch in a panel beside the conversation, and can take over at any
+moment, for example to sign in.
+
+<Sees is="browser" />
+
+Text costs an agent far less than a picture, and tells it exactly what it can click. It takes a screenshot when it matters how
+something looks.
+
+## How it works
+
+<Flow
+  zones={[{ name: "The thread's device", has: ["agent", "tools", "chrome", "server"] }]}
+  nodes={{
+    agent: { at: [0, 0], name: "Agent", glyph: "moon" },
+    tools: { at: [1, 0], name: "Playwright", text: "Knows how to click “Sign in”" },
+    chrome: { at: [2, 0], name: "Chrome", text: "Without a window" },
+    you: { at: [3, 0], name: "You", text: "On any computer", glyph: "star", is: "main" },
+    server: { at: [2, 1], name: "Your dev server", text: "localhost:3000" },
+  }}
+  edges={[
+    { from: "agent", to: "tools", say: "Click" },
+    { from: "tools", to: "agent", say: "Text" },
+    { from: "tools", to: "chrome", say: "Steps" },
+    { from: "chrome", to: "tools", say: "The page" },
+    { from: "chrome", to: "you", say: "Video" },
+    { from: "you", to: "chrome", say: "Clicks, keys" },
+    { from: "chrome", to: "server" },
+  ]}
+  caption="The Chrome that's already there, or Edge, Brave or Chromium. The tools are Microsoft's <a href='https://github.com/microsoft/playwright-mcp'>Playwright MCP</a>, and <a href='https://github.com/dcramer/meh/tree/main/crates/meh-extensions/extensions/browser'>a small program of ours</a> starts both and connects you."
+/>
+
+How the video gets to you is the same for every [live screen](/docs/extensions/#live-screens).
+
+## One for each thread
+
+<Flow
+  nodes={{
+    opens: { at: [0, 0], name: "First page", text: "An agent opens one" },
+    on: { at: [1, 0], name: "Its own browser", text: "Empty: none of your cookies or passwords" },
+    gone: { at: [2, 0], name: "Deleted", is: "end" },
+    off: { at: [1, 1], name: "Closed", text: "Still signed in" },
+  }}
+  edges={[
+    { from: "opens", to: "on" },
+    { from: "on", to: "off", say: "Unused for a while" },
+    { from: "off", to: "on", say: "Next page" },
+    { from: "on", to: "gone", say: "You archive the thread" },
+  ]}
+/>
+
+## What to look out for
+
+:::caution[What you sign in to there, the agent can use]
+A page can hold words that are meant to trick an agent. Sign in with an account that can do no more than it needs.
+:::
+
+It runs as you, so it can reach what you can. While it's open, anyone else with a login on that device could control it.

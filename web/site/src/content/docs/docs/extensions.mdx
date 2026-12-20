@@ -1,75 +1,141 @@
 ---
 title: Extensions
-description: Panels in the desktop app that you can turn off, or ask an agent to make.
+description: What adds a panel to the app, or a browser and a phone for your agents. What one is made of, and where it runs.
 ---
 
+import Flow from "../../../drawings/Flow.astro";
 import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="partial">Making your own is here. Adding one from Git isn't.</Status>
+<Status is="partial">The ones from meh and your own are here. Adding one from Git isn't.</Status>
 
 <Plate name="jigsaw" alt="A moon with a piece missing. The piece, with one of its eyes, is beside it." />
 
-Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off in
-**Settings > Extensions** and it's gone from every thread, on all your computers.
+An extension adds a panel for you, tools for your agents, or both. It adds to meh, and never changes how an agent runs.
 
-**More from meh** is below them. You see what one may do before you add it. It [updates by itself](/docs/updates/), but if it wants to
-do more than you agreed to, it waits for you.
+| From meh | It adds |
+| --- | --- |
+| **Changes**, **Files** | The [panels](/docs/desktop/#the-panel) beside a conversation that show what a thread did |
+| [**Browser**](/docs/browser/) | A browser that agents use and you can watch |
+| [**iOS Simulator**](/docs/ios-simulator/) | An iPhone or iPad that agents try your app on |
 
-## The browser
+Changes and Files are on from the start. The others are under **More from meh** in **Settings > Extensions**.
 
-With **Browser**, agents can open pages, click, fill in forms and take screenshots. Each page gets a panel beside the conversation,
-where you can click and type too. Use that to sign in to something for the agent.
+## Views and programs
 
-- **It runs on the thread's device,** with the Chrome, Edge, Brave or Chromium that's there, and goes on with the app closed.
-- **Each thread has its own,** signed in to nothing. It has none of your own browser's cookies or passwords, and it's deleted once the
-  thread is archived.
-- **What you sign in to there, the agent can use.** A page can try to trick it, and an agent does what it reads.
-- **It's a program that runs as you,** outside the sandbox that panels have. Anyone else with a login on that device could control it
-  while it's open.
-- **A thread gets it the next time its agent starts.** It's not on your phone.
+<Flow
+  zones={[
+    { name: "In front of you", has: ["app", "view"] },
+    { name: "The thread's device", has: ["agent", "program"] },
+  ]}
+  nodes={{
+    app: { at: [0, 0], name: "Desktop app", glyph: "star" },
+    view: { at: [0, 1], name: "A view", text: "Draws a panel. Reaches only what its permissions say", is: "main" },
+    gateway: { at: [1, 0], name: "Gateway", text: "Keeps each extension, runs none", glyph: "sun" },
+    agent: { at: [2, 0], name: "Agent", glyph: "moon" },
+    program: { at: [2, 1], name: "A program", text: "Gives agents tools. Runs as you, and reaches what you can", is: "main" },
+  }}
+  edges={[
+    { from: "gateway", to: "app", say: "Views" },
+    { from: "gateway", to: "agent", say: "Programs" },
+    { from: "app", to: "view", say: "Draws it" },
+    { from: "agent", to: "program", say: "Calls it, over MCP" },
+  ]}
+  caption="An extension is a view, a program, or both. A view is there while you look at it. A program goes on with every app closed."
+/>
 
-## The iOS simulator
+## Adding one
 
-With **iOS Simulator**, agents run your app on an iPhone or iPad, tap, type and look. It gets a panel too, where you can click to tap and
-drag to swipe.
+You do it once, in any desktop app. From then on it's one of your [shared settings](/docs/gateway/#shared-settings).
 
-- **It needs a Mac with Xcode.** Any thread can use that Mac: an agent on another device starts a
-  [subthread](/docs/agent-tools/#handing-work-on) there.
-- **Each thread has a phone of its own,** never one of yours. It's deleted once the thread is archived.
-- **It downloads [idb](https://github.com/meta/idb),** a tool from Meta that taps and types, and runs as you, like the browser.
+<Flow
+  nodes={{
+    add: { at: [0, 0], name: "You add it", text: "After you've seen its permissions", glyph: "star" },
+    device: { at: [1, 0], name: "Devices", text: "Each gets it, and tries it", glyph: "planet" },
+    works: { at: [2, 0], name: "Works here?", is: "ask" },
+    tools: { at: [3, 0], name: "Agents get its tools", text: "From their next start" },
+    missing: { at: [2, 1], name: "Says what's missing", text: "Such as Xcode" },
+    tag: { at: [3, 1], name: "It gets a tag", text: "So other agents can hand it work" },
+  }}
+  edges={[
+    { from: "add", to: "device" },
+    { from: "device", to: "works" },
+    { from: "works", to: "tools", say: "Yes" },
+    { from: "works", to: "missing", say: "No" },
+    { from: "tools", to: "tag" },
+  ]}
+  caption="Turning it off reaches every device too. More about <a href='/docs/placement/#tags'>tags</a>."
+/>
+
+## Live screens
+
+A web page or a phone that an agent has open gets a panel. It's the same one the agent uses, so you can take over halfway.
+
+<Flow
+  zones={[{ name: "The thread's device", has: ["program", "agent"] }]}
+  nodes={{
+    you: { at: [0, 0], name: "You", text: "On any computer", glyph: "star", is: "main" },
+    gateway: { at: [1, 0], name: "Gateway", text: "Passes it on", glyph: "sun" },
+    program: { at: [2, 0], name: "Browser or phone", text: "Films itself only while you look" },
+    agent: { at: [2, 1], name: "Agent", glyph: "moon" },
+  }}
+  edges={[
+    { from: "you", to: "gateway", say: "Clicks, keys" },
+    { from: "gateway", to: "you", say: "Video" },
+    { from: "gateway", to: "program", say: "Clicks, keys" },
+    { from: "program", to: "gateway", say: "Video" },
+    { from: "agent", to: "program", say: "Uses it too" },
+  ]}
+  caption="The app doesn't know if it's a browser or a phone, so one viewer is enough for whatever comes next. On Linux you get pictures instead of video. The mobile app doesn't show live screens yet."
+/>
+
+## Updates
+
+<Flow
+  nodes={{
+    version: { at: [0, 0], name: "A new version", text: "From meh" },
+    more: { at: [1, 0], name: "Wants more?", text: "Than you agreed to", is: "ask" },
+    itself: { at: [2, 0], name: "Updates by itself" },
+    asks: { at: [1, 1], name: "Waits for your OK", text: "The old one goes on" },
+  }}
+  edges={[
+    { from: "version", to: "more" },
+    { from: "more", to: "itself", say: "No" },
+    { from: "more", to: "asks", say: "Yes" },
+  ]}
+/>
+
+There's no store, and we don't review what other people write. Its permissions are listed in meh's words, not the author's. But
+nothing holds a program back, so add one only if you'd install it yourself.
 
 ## Making one
 
-Ask an agent for what you'd like to see beside the conversation, such as:
+<Flow
+  nodes={{
+    ask: { at: [0, 0], name: "You ask", text: "“Show me how much of this is tested”", glyph: "star" },
+    writes: { at: [1, 0], name: "Agent", text: "Writes it", glyph: "moon" },
+    shows: { at: [2, 0], name: "It's in the panel", text: "New with each change" },
+    keep: { at: [3, 0], name: "Keep it", text: "In every thread, on all your computers", is: "end" },
+    change: { at: [2, 1], name: "Say what to change" },
+  }}
+  edges={[
+    { from: "ask", to: "writes" },
+    { from: "writes", to: "shows" },
+    { from: "shows", to: "keep", say: "Good" },
+    { from: "shows", to: "change", say: "Not yet" },
+    { from: "change", to: "writes" },
+  ]}
+  caption="Have the thread open in the desktop app, because that's where the panel runs. Only you can keep one, not the agent."
+/>
 
-- "Make me a panel that shows how much of what you changed is tested, from the coverage report."
-- "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
-
-It writes the panel, and it shows up beside that thread, again with each change. Have the thread open in the desktop app, because
-that's where the panel runs. The agent hears what was drawn and what broke, so it can fix it.
-
-**Keep it** puts it in every thread, on all your computers, once you've seen what it may do. To change it later, ask in any thread.
-**Remove** in **Settings > Extensions** also deletes what it kept about your threads.
-
-## How one works
-
-- **It runs in the desktop app,** in a sandbox made of WebAssembly. It can't open a file, start a program or use the network. It asks
-  the app, and gets only what it's allowed.
-- **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
-- **It only does something when you click.** Then it can send a message to that thread or start another, if it's allowed to.
-- **It never changes how an agent runs.** An agent can write one, but only you can keep it.
-- **It can bring [tools for agents](/docs/extension-spec/#tools-for-agents),** as the browser does. That's a program outside the
-  sandbox, so you see its command before you agree. For a service's tools, add a [connector](/docs/mcp/).
-
-[The extension spec](/docs/extension-spec/) has every field, call and limit.
+[The extension spec](/docs/extension-spec/) has every file, call and message. To give agents a service's tools, you don't need an
+extension: add a [connector](/docs/mcp/).
 
 ## What's next
 
 | | |
 | --- | --- |
-| **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
-| **Commands** | In search and in a thread's menu |
+| **Add one from Git** | Yours or somebody else's, by its address |
+| **Live screens on your phone** | A small card in the conversation, which opens the page or phone |
 | **Android Emulator** | Watched and used like the iOS simulator |
-
-There won't be a store, and we won't review what other people write.
+| **Commands** | In search and in a thread's menu |
