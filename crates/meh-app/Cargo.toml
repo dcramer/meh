@@ -52,7 +52,7 @@ meh-version.workspace = true
 rust-embed = { version = "8", features = ["debug-embed"] }
 tray-icon = { version = "0.28", default-features = false }
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

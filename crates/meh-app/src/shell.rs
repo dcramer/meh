@@ -251,6 +251,10 @@ impl Shell {
             ..Default::default()
         };
         let build = move |window: &mut Window, cx: &mut App| {
+            #[cfg(windows)]
+            if is_main && let Err(error) = bounds::correct(&kept, window, cx) {
+                meh_telemetry::report!(error, "couldn't open the window where it was");
+            }
             cx.new(|cx| Self::new(role, at, kept, window, cx))
         };
         let opened = gpui_kit::open_window(options, cx, build);
