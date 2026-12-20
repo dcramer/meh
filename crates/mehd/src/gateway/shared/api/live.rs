@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{mpsc, watch};
-use tracing::{Instrument, Span};
+use tracing::Span;
 
 const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
 const WAITING: usize = 64;
@@ -158,7 +158,7 @@ where
             () = goes => {}
         }
     };
-    tokio::spawn(until_its_out.in_current_span());
+    tokio::spawn(until_its_out);
     Ok(stream(events))
 }
 

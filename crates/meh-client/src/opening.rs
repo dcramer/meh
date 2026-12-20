@@ -151,6 +151,11 @@ impl Opening {
         self.is_over(Some(why));
     }
 
+    pub fn unseen(mut self) {
+        self.is_over = true;
+        meh_telemetry::failed(&self.span, meh_telemetry::UNSEEN);
+    }
+
     fn is_over(&mut self, error: Option<&str>) {
         self.is_over = true;
         if let Some(error) = error {
@@ -175,7 +180,7 @@ impl Opening {
 impl Drop for Opening {
     fn drop(&mut self) {
         if !self.is_over {
-            self.is_over(Some("cancelled"));
+            self.is_over(Some(meh_telemetry::LEFT));
         }
     }
 }
@@ -236,12 +241,21 @@ mod tests {
         assert_eq!(panel["meh.panel"], "files");
         assert_eq!(panel["error.type"], "refused");
         assert_eq!(left["event.name"], "open search");
-        assert_eq!(left["error.type"], "cancelled");
+        assert_eq!(left["error.type"], "left");
     }
 
     #[test]
     fn leaving_before_it_shows_is_not_a_slow_opening() {
         let spans = spans(false, || drop(Opening::of(Screen::Thread)));
-        assert_eq!(spans[0].data["error.type"], "cancelled");
+        assert_eq!(spans[0].data["error.type"], "left");
+    }
+
+    #[test]
+    fn what_nobody_could_see_wasnt_opened() {
+        let told = happenings(|| {
+            let spans = spans(false, || Opening::of_panel("files", true).unseen());
+            assert_eq!(spans[0].data["error.type"], "unseen");
+        });
+        assert!(told.is_empty(), "{told:#?}");
     }
 }

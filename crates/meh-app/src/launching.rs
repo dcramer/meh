@@ -1,9 +1,28 @@
-use gpui_kit::Window;
+use gpui_kit::{App, Window};
 use meh_client::opening::{Opening, Screen};
+use std::{cell::Cell, rc::Rc, time::Duration};
 use tracing::Span;
 
-pub fn shown_once_drawn(opening: Opening, window: &Window) {
-    window.on_next_frame(|window, _| window.on_next_frame(|_, _| opening.shown()));
+const DRAWS_WITHIN: Duration = Duration::from_secs(5);
+
+pub fn shown_once_drawn(opening: Opening, window: &Window, cx: &App) {
+    let waits = Rc::new(Cell::new(Some(opening)));
+    let hidden = waits.clone();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |_, _| {
+            if let Some(opening) = waits.take() {
+                opening.shown();
+            }
+        });
+    });
+    let drawn_by_now = cx.background_executor().timer(DRAWS_WITHIN);
+    cx.spawn(async move |_| {
+        drawn_by_now.await;
+        if let Some(opening) = hidden.take() {
+            opening.unseen();
+        }
+    })
+    .detach();
 }
 
 pub struct Launching {

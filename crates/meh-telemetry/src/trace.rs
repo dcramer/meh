@@ -1,3 +1,4 @@
+use crate::shape::{LEFT, UNSEEN};
 use sentry::{Hub, metrics, protocol::SpanStatus};
 use std::{sync::Arc, time::Duration};
 use tokio::task::{JoinHandle, spawn_blocking};
@@ -87,7 +88,7 @@ pub fn failed(span: &Span, kind: &str) {
     span.record("error.type", kind);
     span.record("otel.status_code", "ERROR");
     let status = match kind {
-        "cancelled" => SpanStatus::Cancelled,
+        "cancelled" | LEFT | UNSEEN => SpanStatus::Cancelled,
         "timeout" => SpanStatus::DeadlineExceeded,
         "restarted" => SpanStatus::Aborted,
         _ => SpanStatus::InternalError,

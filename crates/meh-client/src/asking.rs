@@ -166,7 +166,7 @@ impl Asking {
 impl Drop for Asking {
     fn drop(&mut self) {
         if !self.is_over {
-            self.end(Some("cancelled"));
+            self.end(Some(meh_telemetry::LEFT));
         }
     }
 }
@@ -317,10 +317,6 @@ mod tests {
         let (spans, _) = after(own, vec![said(own, false), failed]);
         assert_eq!(outcome(&spans), Some("agent_failed"));
         let (spans, _) = after(own, vec![said(own, false)]);
-        assert_eq!(
-            outcome(&spans),
-            Some("cancelled"),
-            "somebody went elsewhere"
-        );
+        assert_eq!(outcome(&spans), Some("left"), "somebody went elsewhere");
     }
 }

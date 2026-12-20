@@ -537,7 +537,12 @@ fn facts(data: &mut Map<String, Value>) {
             | "meh.panel"
             | "meh.screen"
             | "rpc.method"
+            | "sentry.environment"
             | "sentry.previous_trace"
+            | "sentry.release"
+            | "sentry.sdk.name"
+            | "sentry.sdk.version"
+            | "service.name"
             | "url.template" => continue,
             "code.file.path" => path(said),
             _ => text(said),
@@ -919,6 +924,21 @@ mod tests {
         assert_eq!(data["meh.panel"], "pull_request");
         assert_eq!(data["meh.events"], 667);
         assert_eq!(sent["spans"][0]["data"]["meh.script_ms"], 19.5);
+    }
+
+    #[test]
+    fn which_program_and_release_it_was_is_told_even_when_a_project_has_that_name() {
+        set_names(["meh", "gpu-01", "api-server", "Work Claude"].map(str::to_owned));
+        let ours = json!({
+            "service.name": "meh-app",
+            "sentry.release": "meh@0.1.0-dev.980+afa6892",
+            "sentry.environment": "development",
+            "sentry.sdk.name": "sentry.rust",
+            "sentry.sdk.version": "0.46.0",
+        });
+        let mut data = ours.as_object().unwrap().clone();
+        facts(&mut data);
+        assert_eq!(Value::Object(data), ours);
     }
 
     #[test]

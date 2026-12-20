@@ -1,3 +1,4 @@
+use crate::shape::LEFT;
 use sentry::{
     Hub,
     protocol::{Log, LogLevel, Map},
@@ -56,7 +57,7 @@ impl Happened {
 
     pub fn tell(mut self) {
         let level = match self.about.get("error.type").and_then(Value::as_str) {
-            None | Some("cancelled") => LogLevel::Info,
+            None | Some("cancelled" | LEFT) => LogLevel::Info,
             Some(_) => LogLevel::Warn,
         };
         self.about.insert(NAME.to_owned(), self.name.into());

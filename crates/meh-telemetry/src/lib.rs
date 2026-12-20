@@ -16,7 +16,7 @@ pub use happened::{Happened, happened};
 pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
-pub use shape::reaches_its_gateway_by;
+pub use shape::{LEFT, UNSEEN, reaches_its_gateway_by, waits_for_news};
 pub use trace::{
     answered, apart, blocking, conversation, exited, failed, here, process, resume, timed,
 };

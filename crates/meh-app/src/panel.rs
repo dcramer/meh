@@ -1033,7 +1033,7 @@ impl Shell {
                 Ok(shown) => {
                     shell.side.trouble = None;
                     opening.within(|| shell.set_view(shown.view, window, cx));
-                    shown_once_drawn(opening, window);
+                    shown_once_drawn(opening, window, cx);
                 }
                 Err(error) => {
                     opening.failed("refused");
@@ -1117,7 +1117,7 @@ impl Shell {
                 Ok(view) => {
                     shell.side.trouble = None;
                     opening.within(|| shell.set_view(view, window, cx));
-                    shown_once_drawn(opening, window);
+                    shown_once_drawn(opening, window, cx);
                 }
                 Err(why) => {
                     opening.failed("refused");

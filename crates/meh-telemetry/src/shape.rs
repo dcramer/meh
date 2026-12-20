@@ -4,23 +4,32 @@ use std::sync::{LazyLock, RwLock};
 
 const SLOW_S: f64 = 0.5;
 const TIMED_BY_WHATS_INSIDE: f64 = f64::INFINITY;
-const LIMITS: [(&str, f64); 13] = [
-    ("ListScreens", TIMED_BY_WHATS_INSIDE),
-    ("WatchFolder", TIMED_BY_WHATS_INSIDE),
+const LIMITS: [(&str, f64); 10] = [
     ("connect", 2.0),
+    ("give the gateway a newer mehd", TIMED_BY_WHATS_INSIDE),
+    ("hand out a build", TIMED_BY_WHATS_INSIDE),
     ("open app", TIMED_BY_WHATS_INSIDE),
     ("open window", 2.0),
-    ("send build", TIMED_BY_WHATS_INSIDE),
     ("send message", TIMED_BY_WHATS_INSIDE),
     ("speech", TIMED_BY_WHATS_INSIDE),
     ("start thread", TIMED_BY_WHATS_INSIDE),
-    ("thread/watch_folder", TIMED_BY_WHATS_INSIDE),
     ("wait for the agent", 10.0),
-    (PART_OF_A_BUILD, TIMED_BY_WHATS_INSIDE),
     ("worker/take_build", TIMED_BY_WHATS_INSIDE),
 ];
-const PART_OF_A_BUILD: &str = "worker/take_part";
-const ANSWERS: [&str; 4] = ["401", "404", "426", "cancelled"];
+const PARTS_OF_A_BUILD: [&str; 2] = ["GiveBuildPart", "worker/take_part"];
+const WAIT_FOR_NEWS: [&str; 4] = [
+    "ListScreens",
+    "WatchFolder",
+    "thread/see_screens",
+    "thread/watch_folder",
+];
+const ANSWERS: [&str; 5] = ["401", "404", "426", "cancelled", LEFT];
+pub const LEFT: &str = "left";
+pub const UNSEEN: &str = "unseen";
+
+pub fn waits_for_news(request: &str) -> bool {
+    WAIT_FOR_NEWS.contains(&request)
+}
 
 const PREVIOUS: &str = "sentry.previous_trace";
 const THREAD: &str = "gen_ai.conversation.id";
@@ -179,7 +188,16 @@ impl<'a> Part<'a> {
         }
     }
 
+    fn is_part_of_a_build(&self) -> bool {
+        self.names
+            .iter()
+            .any(|name| PARTS_OF_A_BUILD.contains(name))
+    }
+
     fn is_slow(&self) -> bool {
+        if self.is_part_of_a_build() || self.names.iter().any(|name| waits_for_news(name)) {
+            return false;
+        }
         let own = LIMITS.iter().find(|(name, _)| self.names.contains(name));
         let limit = own.map_or(SLOW_S, |(_, limit)| *limit);
         self.took.is_none_or(|took| took >= limit)
@@ -196,20 +214,20 @@ fn is_a_try_while_its_gateway_is_away(transaction: &Value) -> bool {
     trace["op"] == "http.client" && trace["data"]["error.type"] == "connection_error"
 }
 
+fn is_unseen(transaction: &Value) -> bool {
+    transaction["contexts"]["trace"]["data"]["error.type"] == UNSEEN
+}
+
 pub(crate) fn is_worth_telling(transaction: &mut Value) -> bool {
     if is_an_agents(transaction) {
         return true;
     }
-    if is_a_try_while_its_gateway_is_away(transaction) {
+    if is_a_try_while_its_gateway_is_away(transaction) || is_unseen(transaction) {
         return false;
     }
     let inside = |span: &Value| {
         let part = Part::of(&span["description"], &span["data"], span);
-        (
-            part.has_failed(),
-            part.is_slow(),
-            part.names.contains(&PART_OF_A_BUILD),
-        )
+        (part.has_failed(), part.is_slow(), part.is_part_of_a_build())
     };
     if let Some(spans) = transaction["spans"].as_array_mut() {
         spans.retain(|span| !matches!(inside(span), (false, _, true)));
@@ -276,6 +294,8 @@ mod tests {
             (0.1, Some("404"), false),
             (0.1, Some("cancelled"), false),
             (0.9, Some("cancelled"), true),
+            (0.1, Some(LEFT), false),
+            (9.0, Some(UNSEEN), false),
         ] {
             let it = did("open thread", took, &json!({"error.type": error}), &[]);
             assert_eq!(is_told(it), expected, "{took} {error:?}");
@@ -322,15 +342,35 @@ mod tests {
 
     #[test]
     fn a_build_is_told_only_when_sending_it_failed_and_then_by_the_parts_that_did() {
-        let part = PART_OF_A_BUILD;
-        let quiet = did("send build", 60.0, &Value::Null, &[(part, 9.0, None)]);
-        assert!(!is_told(quiet));
-        let of_a_part = json!({"rpc.method": part});
-        assert!(!is_told(did("POST", 9.0, &of_a_part, &[])));
-        let inside = [(part, 9.0, None), (part, 0.2, Some("timeout"))];
-        let mut failed = did("send build", 60.0, &Value::Null, &inside);
-        assert!(is_worth_telling(&mut failed));
-        assert_eq!(failed["spans"].as_array().unwrap().len(), 1);
+        for (sending, part) in [
+            ("give the gateway a newer mehd", "GiveBuildPart"),
+            ("hand out a build", "worker/take_part"),
+        ] {
+            let of_a_part = json!({"rpc.method": part});
+            let sends = |parts: &[_]| {
+                let mut it = did(sending, 60.0, &Value::Null, parts);
+                for span in it["spans"].as_array_mut().unwrap() {
+                    span["data"]["rpc.method"] = part.into();
+                }
+                it
+            };
+            assert!(!is_told(sends(&[("POST", 9.0, None)])), "{sending}");
+            assert!(!is_told(did("POST", 9.0, &of_a_part, &[])), "{part}");
+            let mut failed = sends(&[("POST", 9.0, None), ("POST", 0.2, Some("timeout"))]);
+            assert!(is_worth_telling(&mut failed));
+            assert_eq!(failed["spans"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn waiting_for_news_isnt_slow_but_what_it_did_meanwhile_can_be() {
+        for request in WAIT_FOR_NEWS {
+            let data = json!({"rpc.method": request});
+            assert!(!is_told(did("POST", 25.0, &data, &[])), "{request}");
+            assert!(!is_told(did(request, 25.0, &Value::Null, &[])));
+            let inside = [("git diff", 0.9, None)];
+            assert!(is_told(did("POST", 25.0, &data, &inside)), "{request}");
+        }
     }
 
     #[test]

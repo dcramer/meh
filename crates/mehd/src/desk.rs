@@ -92,7 +92,7 @@ use std::{
     pin::{Pin, pin},
     sync::{Arc, Mutex, Weak},
     task::Poll,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{Notify, Semaphore, broadcast, mpsc, oneshot, watch},
@@ -1669,9 +1669,14 @@ impl Session {
         let id = order.id;
         let session = self.clone();
         let span = asked(&order);
+        let timed = order.traceparent.is_some().then(|| order.what.method());
         let mut work: Pin<Box<dyn Future<Output = Answer> + Send>> = Box::pin(
             async move {
+                let began = Instant::now();
                 let answer = session.carry_out(order).await;
+                if let Some(method) = timed {
+                    answered_within(&method, began.elapsed());
+                }
                 if answer.is_err() {
                     meh_telemetry::failed(&Span::current(), "refused");
                 }
@@ -1855,6 +1860,13 @@ impl From<WorkerError> for Failure {
             _ => FailureKind::Other,
         };
         Self::new(kind, error.to_string())
+    }
+}
+
+fn answered_within(method: &str, took: Duration) {
+    if !meh_telemetry::waits_for_news(method) {
+        let about = [("rpc.method", method)];
+        meh_telemetry::timed("rpc.server.call.duration", took, &about);
     }
 }
 

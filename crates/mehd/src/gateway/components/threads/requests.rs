@@ -36,6 +36,14 @@ macro_rules! relays {
         fn relays() -> Routes {
             Routes::default()$(.relay::<$request, _>())*
         }
+
+        #[cfg(test)]
+        fn waits() -> Vec<(&'static str, Duration)> {
+            vec![$((
+                <$request as meh_link::api::Endpoint>::NAME,
+                <$request as ThreadRelay>::WAITS,
+            )),*]
+        }
     };
 }
 
@@ -97,4 +105,17 @@ pub fn routes() -> Routes {
         .relay::<TypeInTerminal, _>()
         .relay::<ResizeTerminal, _>()
         .relay::<CloseTerminal, _>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_waits_for_news_isnt_told_as_slow() {
+        for (name, waits) in waits() {
+            let is_for_news = waits == FOR_SOMETHING_NEW;
+            assert_eq!(meh_telemetry::waits_for_news(name), is_for_news, "{name}");
+        }
+    }
 }
