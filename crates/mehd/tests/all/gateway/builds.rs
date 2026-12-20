@@ -7,11 +7,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
     answer::Answer,
     api::{
-        AskedUpdate, BuildTaken, Handout, NewVersion, Offered, Report, Step as Handing,
-        UpdateThere, What, WorkerInfo, for_worker,
+        AskedUpdate, Handout, NewVersion, Report, Step as Handing, UpdateThere, What, WorkerInfo,
+        for_worker,
         members::Leave,
         order,
         settings::{Change, ChangeSettings},
+        updates::{
+            CheckAgent, GiveBuildPart, LookForRelease, OfferBuilds, UpdateAgent, UpdateDevices,
+        },
     },
     build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
 };
@@ -44,20 +47,27 @@ fn made_of(kind: &str, version: &str, bytes: Vec<u8>) -> New {
 }
 
 async fn offer(app: &Client, all: &[&New], asked_for: Option<DeviceId>) -> Vec<String> {
-    let builds: Vec<_> = all.iter().map(|it| &it.build).collect();
-    let offer = json!({"builds": builds, "asked_for": asked_for});
-    let offered: Offered = app.post("/v1/builds", &offer).await.unwrap();
-    offered.wants
+    let builds = all.iter().map(|it| it.build.clone()).collect();
+    let offer = OfferBuilds { builds, asked_for };
+    app.ask(offer).await.unwrap().wants
 }
 
 async fn part(app: &Client, new: &New, at: u64) -> Result<u64, ClientError> {
+    part_for(app, new, at, true).await
+}
+
+async fn part_for(app: &Client, new: &New, at: u64, takes_v2: bool) -> Result<u64, ClientError> {
     let left = &new.bytes[at as usize..];
     let part = &left[..left.len().min(PART)];
     let packed = pack(part).unwrap();
-    let part = json!({"at": at, "bytes": Bytes(packed), "packed": true});
-    let path = format!("/v1/builds/{}", new.build.sum);
-    let taken: BuildTaken = app.post(&path, &part).await?;
-    Ok(taken.at)
+    let part = GiveBuildPart {
+        sum: new.build.sum.clone(),
+        at,
+        bytes: Bytes(packed),
+        packed: true,
+        skips_v2: !takes_v2,
+    };
+    Ok(app.ask(part).await?.at)
 }
 
 async fn give(app: &Client, all: &[&New]) -> Vec<String> {
@@ -77,8 +87,8 @@ async fn send(app: &Client, new: &New) {
 }
 
 async fn ask(app: &Client, devices: &[DeviceId]) -> BTreeMap<DeviceId, AskedUpdate> {
-    let asked = json!({"devices": devices});
-    app.post("/v1/updates", &asked).await.unwrap()
+    let devices = devices.to_vec();
+    app.ask(UpdateDevices { devices }).await.unwrap()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -156,6 +166,7 @@ impl Fake {
                         coming = Some((build, vec![]));
                         Ok(Value::Null)
                     }
+                    WorkerCommand::LookForUpdate(_) => Ok(json!("1.1.0")),
                     WorkerCommand::Update(_) => {
                         Err("There's nothing newer to install".to_owned().into())
                     }
@@ -501,6 +512,43 @@ async fn a_gateway_too_old_to_take_settings_is_updated_from_the_app() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_with_an_older_gateway_looks_for_updates_too() {
+    let group = Handed::new().await;
+    let older = requests::as_if_older(&group.net, &group.app).await;
+    let agent = Harness::Codex;
+    for app in [&group.app, &older] {
+        let found = app.ask(LookForRelease {}).await.unwrap();
+        assert_eq!(found.as_deref(), Some("1.1.0"));
+        let behind = app.ask(UpdateAgent { agent }).await.unwrap();
+        assert!(behind.is_empty());
+        app.ask(CheckAgent { agent }).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_gateway_gets_every_part_where_it_took_the_offer() {
+    let group = Handed::new().await;
+    let older = requests::as_if_older(&group.net, &group.app).await;
+    let mut bytes = vec![0; 3 * PART];
+    aws_lc_rs::rand::fill(&mut bytes).unwrap();
+    let new = made_of(LINUX, "1.1.0", bytes);
+    let builds = vec![new.build.clone()];
+    let offer = OfferBuilds {
+        builds,
+        asked_for: None,
+    };
+    let offered = older.ask(offer.clone()).await.unwrap();
+    assert_eq!(offered.wants, std::slice::from_ref(&new.build.sum));
+    assert!(!offered.takes_v2);
+    let mut at = 0;
+    while at < new.build.size {
+        at = part_for(&older, &new, at, offered.takes_v2).await.unwrap();
+    }
+    let newer = group.app.ask(offer).await.unwrap();
+    assert!(newer.wants.is_empty() && newer.takes_v2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_one_says_why_and_goes_again_when_asked() {
     let group = Handed::new().await;
     group.own.is_on(How::Refuses);
@@ -549,10 +597,14 @@ fn offers(gateway: &Gateway, new: &New) -> usize {
 
 async fn takes(gateway: &Gateway, new: &New, at: u64) -> u64 {
     let left = &new.bytes[at as usize..];
-    let part = json!({"at": at, "bytes": Bytes(left[..left.len().min(PART)].to_vec())});
-    let part = serde_json::from_value(part).unwrap();
-    let taken = gateway.take_build_part(&new.build.sum, &part).await;
-    taken.unwrap().at
+    let part = GiveBuildPart {
+        sum: new.build.sum.clone(),
+        at,
+        bytes: Bytes(left[..left.len().min(PART)].to_vec()),
+        packed: false,
+        skips_v2: false,
+    };
+    gateway.take_build_part(&part).await.unwrap().at
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -720,8 +772,11 @@ async fn a_gateway_with_release_keys_keeps_only_what_is_signed_and_on_offer() {
     let forged = others.signs(&new, us.notice(1, "1.1.0"));
     for bad in [&new, &forged] {
         assert!(offer(&app, &[bad], None).await.is_empty());
-        let asked = json!({"builds": [bad.build], "asked_for": own.id});
-        let refused = app.post::<Offered>("/v1/builds", &asked).await;
+        let asked = OfferBuilds {
+            builds: vec![bad.build.clone()],
+            asked_for: Some(own.id),
+        };
+        let refused = app.ask(asked).await;
         assert!(refused.unwrap_err().to_string().contains("signed"));
     }
 

@@ -1,3 +1,7 @@
+POST   /v2/agents/{agent}/check         admin    CheckAgent
+POST   /v2/agents/{agent}/update        admin    UpdateAgent
+POST   /v2/builds                       admin    OfferBuilds
+POST   /v2/builds/{sum}                 admin    GiveBuildPart
 POST   /v2/challenges                   anyone   MakeChallenge
 POST   /v2/chatgpt/sign-in              profiles StartChatGptSignIn
 POST   /v2/chatgpt/sign-in/finish       profiles FinishChatGptSignIn
@@ -78,4 +82,7 @@ GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 PUT    /v2/threads/{thread}/title       operate  RenameThread
 GET    /v2/threads/{thread}/usage       read     GetThreadUsage
 POST   /v2/tokens                       anyone   SignIn
+POST   /v2/updates                      admin    UpdateDevices
+POST   /v2/updates/look                 admin    LookForRelease
+POST   /v2/updates/own                  member   UpdateItself
 GET    /v2/usage                        read     GetUsage

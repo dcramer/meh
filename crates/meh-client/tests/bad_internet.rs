@@ -13,9 +13,10 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        AskedUpdate, ErrorCode, Hidden, Index, News, OfferBuilds, Offered, Problem, UpdateDevices,
+        AskedUpdate, ErrorCode, Hidden, Index, News, Problem,
         members::{Challenge, Token},
         settings::Change,
+        updates::{OfferBuilds, Offered, UpdateDevices},
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -117,7 +118,10 @@ async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
 
 async fn wants_nothing(State(seen): State<Arc<Seen>>) -> Json<Offered> {
     seen.work.fetch_add(1, Ordering::Relaxed);
-    Json(Offered { wants: vec![] })
+    Json(Offered {
+        wants: vec![],
+        takes_v2: true,
+    })
 }
 
 async fn updates(Json(asked): Json<UpdateDevices>) -> Json<BTreeMap<DeviceId, AskedUpdate>> {
@@ -481,10 +485,16 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
             builds: vec![],
             asked_for: None,
         };
-        link.offer_builds(offer).await.unwrap();
-        let asked = link.update_devices(vec![atlas], true).await.unwrap();
+        link.ask(offer).await.unwrap();
+        let asked = link
+            .ask(UpdateDevices {
+                devices: vec![atlas],
+            })
+            .await
+            .unwrap();
         assert!(asked[&atlas].now);
-        assert_eq!(unknown().len(), 1);
+        let before = ["POST /v2/settings", "POST /v2/builds", "POST /v2/updates"];
+        assert_eq!(unknown(), before);
     })
     .await;
 }

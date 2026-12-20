@@ -17,7 +17,6 @@ pub type Percent = u8;
 pub enum Act {
     Update,
     TryAgain,
-    Send,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,7 +52,7 @@ pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
     from_itself(index, info, now)
 }
 
-pub fn is_ready(info: &WorkerInfo, version: &str) -> String {
+fn is_ready(info: &WorkerInfo, version: &str) -> String {
     let has = version_name(version);
     match read(&info.update.release) == read(version) {
         true => format!("A different {has} is ready to install."),
@@ -130,12 +129,6 @@ pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
     info.is_some_and(|info| info.update.is_restarting) && gone_for < RESTARTS_WITHIN
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sending {
-    Now(Percent),
-    Asked,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     version: String,
@@ -207,7 +200,7 @@ impl Sign {
     }
 }
 
-pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sign> {
+pub fn sign(update: &Update, is_asked: bool, name: &str) -> Option<Sign> {
     let still = |shows, words: &str| {
         Some(Sign {
             shows,
@@ -215,20 +208,14 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
             act: None,
         })
     };
-    let updating = |percent| still(Shows::Sending(percent), &format!("Updating, {percent}%"));
-    match sending {
-        Some(Sending::Now(percent)) => return updating(percent),
-        _ if update.is_proving => {
-            return still(Shows::Proving, "Updating. Making sure it works.");
-        }
-        _ if update.is_restarting => {
-            return still(Shows::Restarting, "Updating. It'll restart itself.");
-        }
-        Some(Sending::Asked) => return still(Shows::Restarting, "Updating. It'll restart itself."),
-        None => {}
+    if update.is_proving {
+        return still(Shows::Proving, "Updating. Making sure it works.");
+    }
+    if update.is_restarting || is_asked {
+        return still(Shows::Restarting, "Updating. It'll restart itself.");
     }
     if let Some(percent) = update.sending {
-        return updating(percent);
+        return still(Shows::Sending(percent), &format!("Updating, {percent}%"));
     }
     let Some(act) = update.act else {
         return update
@@ -483,7 +470,7 @@ pub(crate) mod tests {
             let handout = Handout { version, ..handout };
             bench.index.handouts = Some([(second, handout)].into());
             let says = bench.says(second);
-            let sign = sign(&says, None, "gpu-01").unwrap();
+            let sign = sign(&says, false, "gpu-01").unwrap();
             (says.went_wrong, sign.shows, sign.act, sign.words)
         };
         let of = |step| Handout {
@@ -552,7 +539,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         let shown = |bench: &Bench, id| {
-            let sign = sign(&bench.says(id), None, "linux-01")?;
+            let sign = sign(&bench.says(id), false, "linux-01")?;
             Some((sign.shows, sign.act, sign.words))
         };
         assert_eq!(shown(&bench, first), None, "nothing is new");
@@ -595,7 +582,7 @@ pub(crate) mod tests {
         assert_eq!(Asked::to_start(&bench.index, first), None, "nothing is new");
         bench.offer_failed(first, 1);
         let asked = Asked::to_start(&bench.index, first).unwrap();
-        let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
+        let sign = sign(&bench.says(first), true, "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Restarting, None));
 
         let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<u64>)]| {

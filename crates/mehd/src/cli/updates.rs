@@ -10,7 +10,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AskedUpdate, Handout, NewVersion, Step as Handing, UpdateDevices, WorkerInfo, for_worker,
+        AskedUpdate, Handout, NewVersion, Step as Handing, WorkerInfo,
+        updates::{LookForRelease, UpdateDevices, UpdateItself},
     },
     release::{KEYS, name as version_name},
 };
@@ -80,22 +81,11 @@ fn handout(reach: &Reach, id: DeviceId) -> Option<&Handout> {
 }
 
 async fn ask(reach: &Reach, devices: Vec<DeviceId>) -> Result<BTreeMap<DeviceId, AskedUpdate>> {
-    if reach.index.handouts.is_some() {
-        return reach.post("/v1/updates", &UpdateDevices { devices }).await;
+    if reach.knows_every_device() {
+        return reach.ask(UpdateDevices { devices }).await;
     }
-    let mut answers = BTreeMap::new();
-    let (gateway, others): (Vec<_>, Vec<_>) =
-        devices.into_iter().partition(|id| *id == reach.gateway());
-    for id in others.into_iter().chain(gateway) {
-        let started = reach.worker(id, for_worker::Update {}).await;
-        let answer = AskedUpdate {
-            now: started.is_ok(),
-            problem: started.err().map(|problem| problem.text),
-            ..AskedUpdate::default()
-        };
-        answers.insert(id, answer);
-    }
-    Ok(answers)
+    let asked = reach.ask(UpdateItself {}).await?;
+    Ok(devices.into_iter().zip([asked]).collect())
 }
 
 pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
@@ -219,9 +209,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
 }
 
 async fn newest(reach: &Reach) -> Option<NewVersion> {
-    let look = for_worker::LookForUpdate {};
-    let found: Result<Option<String>> = reach.worker(reach.gateway(), look).await;
-    let version = found.ok()??;
+    let version = reach.ask(LookForRelease {}).await.ok()??;
     Some(NewVersion {
         version,
         ..NewVersion::default()

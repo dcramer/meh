@@ -19,6 +19,7 @@ use crate::gateway::{
         news::{follow_news, get_index},
         notifications::{clear_notifications, read_notifications},
     },
+    updates,
 };
 use axum::{
     Router,
@@ -30,8 +31,8 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index, News, Scope,
-        SetSecret, SkillsThere, StartChatGpt, WantSkills,
+        AddProfiles, AskedUpdate, FinishChatGpt, FoundAccount, GitHubRepository, Hidden, Index,
+        NewestAgent, News, Scope, SetSecret, SkillsThere, StartChatGpt, WantSkills, WorkerCommand,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -47,22 +48,26 @@ use meh_link::{
             SeeNotifications,
         },
         profiles::{ChatGptSignInStarted, StartChatGptSignIn},
-        projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
+        projects::{AddProject, AddProjectFrom, StartProject},
         skills::{CheckSkills, UpdateSkills},
+        updates::{
+            BuildTaken, CheckAgent, GiveBuildPart, OfferBuilds, Offered, UpdateAgent, UpdateDevices,
+        },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     load::LoadReport,
-    pairing::DeviceKind,
+    pairing::{Bytes, DeviceKind},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     pr::{PrDetail, PrId},
+    profile::Harness,
 };
 use serde::Deserialize;
-use serde_json::json;
-use std::{io, time::Duration};
-use tracing::Instrument;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io, time::Duration};
+use tracing::{Instrument, Span};
 
 const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
                              revoke it on GitHub, under Settings, Applications";
@@ -88,7 +93,13 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/here", post(here))
         .route("/v1/usage", get(usage))
         .route("/v1/threads/{thread}/usage", get(thread_used))
+        .route("/v1/workers/{worker}", post(tell_worker))
         .route("/v1/workers/{worker}/load", get(load))
+        .route("/v1/builds", post(offer_builds))
+        .route("/v1/builds/{sum}", post(take_build_part))
+        .route("/v1/updates", post(update_devices))
+        .route("/v1/agents/check", post(check_agent))
+        .route("/v1/agents/update", post(update_agent))
         .route("/v1/skills", post(skills_there))
         .route("/v1/skills/check", post(check_skills))
         .route("/v1/skills/update", post(update_skills))
@@ -471,7 +482,8 @@ async fn add_project(
                 path,
                 commit,
             };
-            return goes_on(projects::start_project(gateway, caller, asked)).await;
+            let started = goes_on(projects::start_project(gateway, caller, asked)).await?;
+            return Ok(Json(started.0.project));
         }
         ProjectSource::Remote { remote } => AddProjectFrom::Remote { remote },
         ProjectSource::Folder {
@@ -481,15 +493,99 @@ async fn add_project(
     };
     let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
     let asked = AddProject { project, from };
-    goes_on(projects::add_project(gateway, caller, asked)).await
+    let added = goes_on(projects::add_project(gateway, caller, asked)).await?;
+    Ok(Json(added.0.project))
 }
 
-async fn goes_on(
-    adding: impl Future<Output = Result<AddedProject>> + Send + 'static,
-) -> Result<Json<ProjectId>> {
-    let added = tokio::spawn(adding.in_current_span()).await;
-    let AddedProject { project, .. } = added.map_err(io::Error::other)??;
-    Ok(Json(project))
+async fn goes_on<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<Json<T>> {
+    let done = tokio::spawn(work.in_current_span()).await;
+    done.map_err(io::Error::other)?.map(Json)
+}
+
+async fn tell_worker(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(worker): Path<DeviceId>,
+    Json(command): Json<WorkerCommand>,
+) -> Result<Json<Value>> {
+    Span::current().record("rpc.method", command.method());
+    let device = caller.device();
+    gateway.may_tell_worker(device, &command)?;
+    let told = gateway.command_worker(device, worker, command).await;
+    told.map(Json)
+}
+
+async fn offer_builds(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(offer): Json<OfferBuilds>,
+) -> Result<Json<Offered>> {
+    let offered = updates::offer_builds(gateway, caller, offer).await?;
+    Ok(Json(Offered {
+        takes_v2: false,
+        ..offered
+    }))
+}
+
+#[derive(Deserialize)]
+struct BuildPart {
+    at: u64,
+    bytes: Bytes,
+    #[serde(default)]
+    packed: bool,
+}
+
+async fn take_build_part(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(sum): Path<String>,
+    Json(BuildPart { at, bytes, packed }): Json<BuildPart>,
+) -> Result<Json<BuildTaken>> {
+    let part = GiveBuildPart {
+        sum,
+        at,
+        bytes,
+        packed,
+        skips_v2: false,
+    };
+    goes_on(updates::give_build_part(gateway, caller, part)).await
+}
+
+async fn update_devices(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<UpdateDevices>,
+) -> Result<Json<BTreeMap<DeviceId, AskedUpdate>>> {
+    gateway.may_update(caller.device(), &asked.devices)?;
+    goes_on(updates::update_devices(gateway, caller, asked)).await
+}
+
+#[derive(Deserialize)]
+struct WhichAgent {
+    harness: Harness,
+}
+
+async fn check_agent(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(WhichAgent { harness: agent }): Json<WhichAgent>,
+) -> Result<Json<NewestAgent>> {
+    goes_on(updates::check_agent(gateway, caller, CheckAgent { agent })).await
+}
+
+async fn update_agent(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(WhichAgent { harness: agent }): Json<WhichAgent>,
+) -> Result<Json<BTreeMap<DeviceId, String>>> {
+    goes_on(updates::update_agent(
+        gateway,
+        caller,
+        UpdateAgent { agent },
+    ))
+    .await
 }
 
 async fn set_secret(

@@ -1,8 +1,5 @@
 use meh_client::link::Link;
-use meh_desktop::{
-    carried::Carried,
-    giving::{self, Give},
-};
+use meh_desktop::{carried::Carried, giving};
 use meh_link::{
     api::{
         ErrorCode, Order, Report, UpdateThere, What, WorkerCommand, WorkerInfo,
@@ -118,7 +115,7 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let paired = client::pair(&address, &code, false, introduction).await;
     let link = Link::new(paired.unwrap().0, key, Handle::current()).unwrap();
 
-    let old = Give::Offer(vec![place.carries(KIND, "0.9.0")]);
+    let old = vec![place.carries(KIND, "0.9.0")];
     let refused = giving::give(&link, old, Some(own), |_| {})
         .await
         .unwrap_err();
@@ -134,13 +131,12 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let carried = [KIND, "mehd-darwin-x64"].map(|kind| place.carries(kind, "1.1.0"));
     let percents = Arc::new(Mutex::new(vec![]));
     let heard = percents.clone();
-    let give = Give::Offer(carried.to_vec());
-    let given = giving::give(&link, give.clone(), None, move |percent| {
+    let given = giving::give(&link, carried.to_vec(), None, move |percent| {
         heard.lock().unwrap().push(percent);
     });
     given.await.unwrap();
     assert_eq!(*percents.lock().unwrap(), [0, 49, 99, 100], "only its own");
-    giving::give(&link, give, None, |_| panic!("it has that one"))
+    giving::give(&link, carried.to_vec(), None, |_| panic!("it has that one"))
         .await
         .unwrap();
     drop(link);

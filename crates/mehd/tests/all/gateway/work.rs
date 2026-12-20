@@ -1,6 +1,9 @@
 use super::*;
 use meh_link::{
-    api::{Commits, UpdateDevices, ask, order},
+    api::{
+        Commits, ask, order,
+        updates::{UpdateDevices, UpdateItself},
+    },
     search::Search,
 };
 
@@ -56,6 +59,7 @@ async fn a_worker_only_runs_threads_and_sees_its_own() {
         let asked = UpdateDevices { devices };
         other.post::<Value>("/v1/updates", &asked).await
     };
+    other.ask(UpdateItself {}).await.unwrap();
     update(other.paired().device).await.unwrap();
     let why = refusal(update(remote.worker).await);
     assert!(why.contains("only a client"), "{why}");

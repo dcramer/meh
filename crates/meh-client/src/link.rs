@@ -2,11 +2,9 @@ use crate::copies::TURNS_AT_FIRST;
 use meh_link::{
     answer::Request,
     api::{
-        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, Endpoint, ErrorCode, Expect, Expected,
-        ForThread, Hidden, Index, Input, MoveGateway, Moved, NewestAgent, News, OfferBuilds,
-        Offered, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk, ThreadCommand,
-        ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantSkills, WhichAgent, Whose,
-        WorkerCommand,
+        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, ForThread, Hidden, Index, Input,
+        MoveGateway, Moved, News, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, WantSkills, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
         for_thread, for_worker,
@@ -33,11 +31,10 @@ use meh_proto::{
     folder::{Look, Seen, Watched},
     id::{BlobId, ConnectorId, DeviceId, ThreadId},
     outline::Turn,
-    profile::Harness,
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 use tokio::{
     runtime::{Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -558,18 +555,6 @@ impl Link {
         })
     }
 
-    fn post_or_name_it<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: impl Into<String>,
-        what: impl Serialize + Send + Sync + 'static,
-    ) -> Asked<T> {
-        let (client, path) = (self.client.clone(), path.into());
-        self.run(async move {
-            let added = client.post(&path, &what).await;
-            added.map_err(|error| name_an_older_gateway(error, client.paired()))
-        })
-    }
-
     pub fn index(&self) -> Asked<Index> {
         self.ask(GetIndex {})
     }
@@ -740,49 +725,6 @@ impl Link {
             let told = client.tell_worker(worker, &command).await;
             told.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
-    }
-
-    pub fn offer_builds(&self, offer: OfferBuilds) -> Asked<Offered> {
-        self.post("/v1/builds".into(), offer)
-    }
-
-    pub fn send_part(&self, sum: &str, part: BuildPart) -> Asked<BuildTaken> {
-        self.post(format!("/v1/builds/{sum}"), part)
-    }
-
-    pub fn update_devices(
-        &self,
-        mut devices: Vec<DeviceId>,
-        gateway_decides: bool,
-    ) -> Asked<BTreeMap<DeviceId, AskedUpdate>> {
-        let link = self.clone();
-        self.run(async move {
-            if gateway_decides {
-                let asked = UpdateDevices { devices };
-                return link.client.post("/v1/updates", &asked).await;
-            }
-            let gateway = link.paired().gateway;
-            devices.sort_by_key(|id| *id == gateway);
-            let mut answers = BTreeMap::new();
-            for id in devices {
-                let started = link.ask_worker_now(id, for_worker::Update {}).await;
-                let answer = AskedUpdate {
-                    now: started.is_ok(),
-                    problem: started.err().map(|error| error.to_string()),
-                    ..AskedUpdate::default()
-                };
-                answers.insert(id, answer);
-            }
-            Ok(answers)
-        })
-    }
-
-    pub fn check_agent(&self, harness: Harness) -> Asked<NewestAgent> {
-        self.post_or_name_it("/v1/agents/check", WhichAgent { harness })
-    }
-
-    pub fn update_agent(&self, harness: Harness) -> Asked<BTreeMap<DeviceId, String>> {
-        self.post_or_name_it("/v1/agents/update", WhichAgent { harness })
     }
 
     pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {

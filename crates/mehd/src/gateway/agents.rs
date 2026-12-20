@@ -1,10 +1,10 @@
 use super::{
-    Core, Gateway, Result as Answer,
+    Core, Gateway,
     kept::{Kept, Result, Source, Trouble},
 };
 use crate::{install::Sources, now_ms};
 use meh_link::{
-    api::{NewestAgent, NewestAgents, News, Scope, for_worker, order},
+    api::{NewestAgent, NewestAgents, News, for_worker, order},
     release::Version,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -120,26 +120,12 @@ impl Gateway {
         }
     }
 
-    pub async fn check_agent(&self, device: DeviceId, of: Harness) -> Answer<NewestAgent> {
-        self.core().may(device, Scope::Admin)?;
-        Ok(self.look_for_agent(of, JUST_NOW).await)
+    pub async fn check_agent(&self, of: Harness) -> NewestAgent {
+        self.look_for_agent(of, JUST_NOW).await
     }
 
-    pub async fn update_agent(
-        &self,
-        device: DeviceId,
-        of: Harness,
-    ) -> Answer<BTreeMap<DeviceId, String>> {
-        self.core().may(device, Scope::Admin)?;
+    pub async fn update_agent(&self, device: DeviceId, of: Harness) -> BTreeMap<DeviceId, String> {
         self.look_for_agent(of, JUST_NOW).await;
-        Ok(self.update_where_its_behind(device, of).await)
-    }
-
-    async fn update_where_its_behind(
-        &self,
-        device: DeviceId,
-        of: Harness,
-    ) -> BTreeMap<DeviceId, String> {
         let behind = self.core().behind_with(of);
         let mut problems = BTreeMap::new();
         for worker in behind {
@@ -353,11 +339,9 @@ mod tests {
         gateway.look_for_agent(CODEX, Duration::ZERO).await;
         let behind = gateway.core().behind_with(CODEX);
         assert_eq!(behind.len(), 1);
-        let by_a_worker = gateway.update_agent(behind[0], CODEX).await;
-        assert!(by_a_worker.is_err(), "no client");
         let updating = tokio::spawn({
             let gateway = gateway.clone();
-            async move { gateway.update_where_its_behind(own, CODEX).await }
+            async move { gateway.update_agent(own, CODEX).await }
         });
         is_asked(&mut old).await;
         drop(old);

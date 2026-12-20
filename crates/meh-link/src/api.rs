@@ -43,11 +43,10 @@ pub use screen::{
     Button, Choice, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight,
 };
 pub use threads::{Hold, Line, ThreadsThere, UnsavedFolder};
-pub use updates::{NewVersion, UpdateThere};
+pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
     answer::{Answer, sent},
-    build::Build,
     icons::Icon,
     keys::PublicKey,
     load::Load,
@@ -184,11 +183,6 @@ pub struct NewestAgent {
     pub trouble: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct WhichAgent {
-    pub harness: Harness,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KnownSkills {
@@ -261,45 +255,6 @@ pub enum Step {
     #[default]
     #[serde(other)]
     Other,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfferBuilds {
-    pub builds: Vec<Build>,
-    #[serde(default)]
-    pub asked_for: Option<DeviceId>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Offered {
-    pub wants: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BuildPart {
-    pub at: u64,
-    pub bytes: Bytes,
-    #[serde(default)]
-    pub packed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BuildTaken {
-    pub at: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateDevices {
-    pub devices: Vec<DeviceId>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AskedUpdate {
-    pub version: String,
-    pub now: bool,
-    pub after: Option<DeviceId>,
-    pub problem: Option<String>,
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
@@ -985,6 +940,7 @@ mod wire;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::Build;
 
     #[test]
     fn what_a_command_leaves_goes_to_and_from_older_devices() {

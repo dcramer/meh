@@ -14,8 +14,8 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AskedUpdate, BuildPart, BuildTaken, News, OfferBuilds, Offered, WorkerCommand, WorkerInfo,
-        for_worker, order,
+        AskedUpdate, News, WorkerCommand, WorkerInfo, for_worker, order,
+        updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered},
     },
     build::{Build, PART, pack, sum_of, unpack},
     pairing::Bytes,
@@ -310,19 +310,22 @@ impl Gateway {
         }
         drop(core);
         self.0.builds_changed.notify_one();
-        Ok(Offered { wants })
+        Ok(Offered {
+            wants,
+            takes_v2: true,
+        })
     }
 
-    pub async fn take_build_part(&self, sum: &str, part: &BuildPart) -> Result<BuildTaken> {
+    pub async fn take_build_part(&self, part: &GiveBuildPart) -> Result<BuildTaken> {
         let mut all = self.0.arriving.lock().await;
         let (build, folder) = {
             let core = self.changing()?;
-            if let Some(kept) = core.builds.has(sum) {
+            if let Some(kept) = core.builds.has(&part.sum) {
                 let at = kept.build.size;
                 return Ok(BuildTaken { at });
             }
             let mut wanted = core.builds.wanted.values();
-            let wanted = wanted.find(|it| it.build.sum == sum);
+            let wanted = wanted.find(|it| it.build.sum == part.sum);
             let wanted = wanted.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
             (wanted.build.clone(), core.builds.folder.clone())
         };

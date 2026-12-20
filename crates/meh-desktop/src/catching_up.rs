@@ -1,13 +1,15 @@
 use crate::{
     carried::Carried,
-    giving::{self, Give},
-    newer,
+    giving, newer,
     setup::{self, LocalError},
     wsl,
 };
 use meh_client::link::Link;
 use meh_link::{
-    api::{ErrorCode, Index, WorkerInfo, for_worker},
+    api::{
+        ErrorCode, Index, WorkerInfo,
+        updates::{LookForRelease, UpdateDevices},
+    },
     client::ClientError,
 };
 use meh_proto::id::DeviceId;
@@ -111,16 +113,11 @@ async fn catch_up(
         return Err(ClientError::GaveUp(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
-    let packed = newer::unpacks(&index, own);
     let newer = newer::that_fits(&index, own, carried).cloned();
-    let gives = newer.map(|carried| match index.handouts {
-        Some(_) => Give::Offer(vec![carried]),
-        None => Give::Directly { carried, packed },
-    });
     let mut why =
         "this app has no newer one that fits it. Update it there, then try again".to_owned();
-    let given = match gives {
-        Some(give) => match giving::give(link, give, Some(own), |_| {}).await {
+    let given = match newer {
+        Some(newer) => match giving::give(link, vec![newer], Some(own), |_| {}).await {
             Ok(()) => true,
             Err(ClientError::Refused {
                 code: ErrorCode::Refused | ErrorCode::DeviceTooOld,
@@ -200,12 +197,15 @@ fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
 }
 
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
-    let found = link.ask_worker(own, for_worker::LookForUpdate {});
-    if found.await?.is_none() {
+    if link.ask(LookForRelease {}).await?.is_none() {
         return Ok(false);
     }
-    link.ask_worker(own, for_worker::Update {}).await?;
-    Ok(true)
+    let devices = vec![own];
+    let mut asked = link.ask(UpdateDevices { devices }).await?;
+    match asked.remove(&own).unwrap_or_default().problem {
+        Some(problem) => Err(ClientError::GaveUp(problem)),
+        None => Ok(true),
+    }
 }
 
 async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), ClientError> {

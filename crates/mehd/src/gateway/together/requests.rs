@@ -29,14 +29,19 @@ pub fn routes() -> Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::{shared::api::Listed, updates};
     use std::{fs, path::Path};
 
     const WRITE: &str = "MEH_WRITE_TYPES";
     const LIST: &str = "src/gateway/together/requests.txt";
 
+    fn all() -> Vec<Listed> {
+        routes().and(updates::routes()).all().to_vec()
+    }
+
     #[test]
     fn the_list_has_each_request_with_its_scope() {
-        let mut all = routes().all().to_vec();
+        let mut all = all();
         all.sort_by_key(|it| (it.path, it.method.to_string()));
         let lines = all.iter().map(|it| {
             let (method, path, scope) = (it.method.as_str(), it.path, it.scope.name());
@@ -64,7 +69,7 @@ mod tests {
             let names = code.split("\nendpoint!(").skip(1);
             said.extend(names.map(|it| it.split(':').next().unwrap().trim().to_owned()));
         }
-        let mut answered: Vec<_> = routes().all().iter().map(|it| it.name.to_owned()).collect();
+        let mut answered: Vec<_> = all().iter().map(|it| it.name.to_owned()).collect();
         said.sort();
         answered.sort();
         assert!(!said.is_empty());

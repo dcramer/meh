@@ -10,8 +10,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        BuildPart, BuildTaken, News, OfferBuilds, Offered, WorkerInfo, devices::FollowNews,
-        for_worker,
+        News, WorkerInfo,
+        devices::FollowNews,
+        updates::{GiveBuildPart, OfferBuilds},
     },
     build::{Build, MOST_REPEATS, PART, pack},
     pairing::Bytes,
@@ -27,15 +28,12 @@ use tokio::{
 
 const LONG_ENOUGH: Duration = Duration::from_secs(10 * 60);
 
-async fn part(file: &mut File, at: u64, size: u64, pack_it: bool) -> Result<Bytes> {
+async fn part(file: &mut File, at: u64, size: u64) -> Result<Bytes> {
     file.seek(SeekFrom::Start(at)).await?;
     let left = size.saturating_sub(at).min(PART as u64);
     let mut bytes = vec![0; usize::try_from(left).unwrap_or(PART)];
     file.read_exact(&mut bytes).await?;
-    Ok(Bytes(match pack_it {
-        true => pack(&bytes)?,
-        false => bytes,
-    }))
+    Ok(Bytes(pack(&bytes)?))
 }
 
 async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result<()> {
@@ -43,44 +41,26 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
         builds: vec![build.clone()],
         asked_for: Some(id),
     };
-    let Offered { wants } = reach.post("/v1/builds", &offer).await?;
-    if wants.is_empty() {
+    let offered = reach.ask(offer).await?;
+    if offered.wants.is_empty() {
         return Ok(());
     }
     let mut file = File::open(from).await?;
     let (mut at, mut repeats) = (0, 0);
     while at < build.size {
-        let bytes = part(&mut file, at, build.size, true).await?;
-        let packed = true;
-        let part = BuildPart { at, bytes, packed };
-        let taken: BuildTaken = reach
-            .post(&format!("/v1/builds/{}", build.sum), &part)
-            .await?;
+        let part = GiveBuildPart {
+            sum: build.sum.clone(),
+            at,
+            bytes: part(&mut file, at, build.size).await?,
+            packed: true,
+            skips_v2: !offered.takes_v2,
+        };
+        let taken = reach.ask(part).await?;
         repeats += u32::from(taken.at <= at);
         if repeats > MOST_REPEATS {
             return Err("your gateway didn't take all of it. Try again".into());
         }
         at = taken.at;
-    }
-    Ok(())
-}
-
-async fn send_directly(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
-    let gateway = reach.gateway();
-    let info = reach.index.workers.get(&gateway);
-    let running = info.and_then(|info| info.update.build.as_ref());
-    let packed = running.is_some_and(|running| running.unpacks);
-    let begin = for_worker::TakeBuild {
-        build: build.clone(),
-    };
-    reach.worker(gateway, begin).await?;
-    let mut file = File::open(from).await?;
-    let mut at = 0;
-    while at < build.size {
-        let bytes = part(&mut file, at, build.size, packed).await?;
-        let take = for_worker::TakePart { at, bytes, packed };
-        reach.worker(gateway, take).await?;
-        at += PART as u64;
     }
     Ok(())
 }
@@ -143,14 +123,6 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     let installs = "installs it once nothing's running";
     if is_running {
         out.say(format!("{name} runs {shown} already."));
-    } else if reach.index.handouts.is_none() {
-        if id != reach.gateway() {
-            let gateway = reach.device_name(reach.gateway());
-            let first = format!("your gateway has to be updated before {name}");
-            return Err(Problem::from(first).hint(format!("meh update {gateway} --from <mehd>")));
-        }
-        send_directly(&reach, &build, from).await?;
-        out.say(format!("{name} has {shown}, and {installs}."));
     } else {
         give(&reach, id, &build, from).await?;
         let followed = tokio::time::timeout(LONG_ENOUGH, follow(&reach, id, &build.sum)).await;
@@ -183,10 +155,10 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let mut file = File::open(&path).await.unwrap();
             let size = bytes.len() as u64;
-            let last = part(&mut file, PART as u64, size, false).await.unwrap();
-            assert_eq!(last.0, bytes[PART..]);
-            let first = part(&mut file, 0, size, true).await.unwrap();
-            assert_eq!(meh_link::build::unpack(&first.0).unwrap(), bytes[..PART]);
+            for (at, its) in [(PART, &bytes[PART..]), (0, &bytes[..PART])] {
+                let read = part(&mut file, at as u64, size).await.unwrap();
+                assert_eq!(meh_link::build::unpack(&read.0).unwrap(), its);
+            }
         });
     }
 }

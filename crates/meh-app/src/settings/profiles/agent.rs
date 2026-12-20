@@ -11,6 +11,7 @@ use meh_client::{
     agents::{self, Act, Behind},
     words,
 };
+use meh_link::api::updates::{CheckAgent, UpdateAgent};
 use meh_proto::{id::ProfileId, profile::Harness};
 
 impl Shell {
@@ -78,7 +79,7 @@ impl Shell {
         cx.notify();
         match act {
             Act::Check => self.ask_either(
-                link.check_agent(of),
+                link.ask(CheckAgent { agent: of }),
                 window,
                 cx,
                 move |shell, checked, _, cx| {
@@ -89,7 +90,7 @@ impl Shell {
                 },
             ),
             Act::Update => self.ask_either(
-                link.update_agent(of),
+                link.ask(UpdateAgent { agent: of }),
                 window,
                 cx,
                 move |shell, updated, _, cx| {

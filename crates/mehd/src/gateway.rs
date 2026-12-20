@@ -29,6 +29,7 @@ mod search;
 mod shared;
 mod store;
 mod together;
+mod updates;
 
 pub use builds::folder as builds_folder;
 pub use components::connectors::icons;

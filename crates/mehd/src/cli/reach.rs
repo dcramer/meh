@@ -4,8 +4,7 @@ use crate::{
     problem::{Exit, Problem, Result},
 };
 use meh_link::{
-    answer::Request,
-    api::{Endpoint, ErrorCode, Index, WorkerCommand, devices::GetIndex, endpoint::Live},
+    api::{Endpoint, ErrorCode, Index, devices::GetIndex, endpoint::Live},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
@@ -227,14 +226,6 @@ impl Reach {
         answer.map_err(|error| problem(error, self.way.gateway_is_here))
     }
 
-    pub async fn post<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &impl serde::Serialize,
-    ) -> Result<T> {
-        self.told(self.client.post(path, body).await)
-    }
-
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
         self.told(self.client.ask(asked).await)
     }
@@ -245,14 +236,6 @@ impl Reach {
         T: DeserializeOwned,
     {
         self.told(self.client.follow(asked).await)
-    }
-
-    pub async fn worker<R: Request + Into<WorkerCommand>>(
-        &self,
-        worker: DeviceId,
-        request: R,
-    ) -> Result<R::Reply> {
-        self.told(self.client.tell_worker(worker, &request.into()).await)
     }
 
     pub async fn change<E: Endpoint<Answer = ()> + Clone>(&self, asked: E) -> Result<()> {

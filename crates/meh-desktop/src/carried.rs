@@ -42,7 +42,7 @@ impl Carried {
 }
 
 impl Parts {
-    pub async fn plain(&mut self, at: u64) -> io::Result<Vec<u8>> {
+    async fn plain(&mut self, at: u64) -> io::Result<Vec<u8>> {
         self.file.seek(SeekFrom::Start(at)).await?;
         let left = self.size.saturating_sub(at).min(PART as u64);
         let mut bytes = vec![0; usize::try_from(left).unwrap_or(PART)];

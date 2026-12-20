@@ -5,7 +5,7 @@ mod load;
 
 use crate::{
     groups::Grouped,
-    hub::{Hub, HubEvent},
+    hub::HubEvent,
     logos,
     look::look,
     names::Named as _,
@@ -21,18 +21,19 @@ use meh_client::{
     asks::{self, About, Answer, Ask},
     board::Problem,
     compose,
-    devices::{self, Act, Sending, Shows, Sign, Update},
+    devices::{self, Act, Shows, Sign, Update},
     limits::capital,
     reach::Reach,
     sidebar::Page,
     words,
 };
-use meh_desktop::{moving, newer};
+use meh_desktop::moving;
 use meh_link::{
     api::{
-        WorkerInfo, for_worker,
+        WorkerInfo,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
+        updates::{LookForRelease, UpdateDevices},
     },
     client::is_on_a_tailnet,
     concern::{Concern, Suspended},
@@ -184,22 +185,14 @@ impl Shell {
 
     fn update_all(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let workers: Vec<_> = self.hub.read(cx).index.workers.keys().copied().collect();
-        let act = |id: DeviceId| {
-            let sign = self.sign(id, &self.update_of(id, cx), cx)?;
-            Some((id, sign.act.filter(|_| sign.shows == Shows::Ready)?))
+        let is_ready = |id: &DeviceId| {
+            let sign = self.sign(*id, &self.update_of(*id, cx), cx);
+            sign.is_some_and(|sign| sign.shows == Shows::Ready && sign.act.is_some())
         };
-        let ready: Vec<_> = workers.into_iter().filter_map(act).collect();
-        let sends = ready.iter().any(|(_, act)| *act == Act::Send);
-        let theirs = ready.iter().filter(|(_, act)| *act != Act::Send);
-        let theirs: Vec<_> = theirs.map(|(id, _)| *id).collect();
+        let ready: Vec<_> = workers.into_iter().filter(is_ready).collect();
         (ready.len() > 1).then(|| {
             ui::button("update-all", "Update all", Weight::Plain, cx).on_click(cx.listener(
-                move |shell, _, window, cx| {
-                    if sends {
-                        shell.hub.update(cx, Hub::update_from_here);
-                    }
-                    shell.update_devices(theirs.clone(), window, cx);
-                },
+                move |shell, _, window, cx| shell.update_devices(ready.clone(), window, cx),
             ))
         })
     }
@@ -210,9 +203,7 @@ impl Shell {
     }
 
     fn update_of(&self, id: DeviceId, cx: &App) -> Update {
-        let hub = self.hub.read(cx);
-        let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        newer::update(&hub.index, gateway, id, &hub.updates.carried, now)
+        devices::update(&self.hub.read(cx).index, id, meh_client::now_ms())
     }
 
     fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
@@ -220,11 +211,7 @@ impl Shell {
         if hub.updates.trials.passed_at(id, Instant::now()).is_some() {
             return Some(Sign::updated());
         }
-        let asked = hub.updates.is_asked(id).then_some(Sending::Asked);
-        let is_sent_here = hub.index.handouts.is_none() && self.gateway(cx) == Some(id);
-        let sent = hub.updates.giving.sent().filter(|_| is_sent_here);
-        let sending = sent.map(Sending::Now).or(asked);
-        devices::sign(update, sending, &hub.device_name(id))
+        devices::sign(update, hub.updates.is_asked(id), &hub.device_name(id))
     }
 
     fn has_failed_to_update(&self, id: DeviceId, update: &Update, cx: &App) -> bool {
@@ -239,10 +226,10 @@ impl Shell {
             passed_at: trials.passed_at(id, now),
         };
         let ring = update_ring::draw(sign.shows, along, format!("ring-{id}"), cx);
-        if let Some(act) = sign.act {
+        if sign.act.is_some() {
             let key = SharedString::from(format!("start-{id}"));
             return ui::icon_button_with(ring, key, sign.words, &self.holes, cx)
-                .on_click(self.starts_update(id, act, cx));
+                .on_click(self.starts_update(id, cx));
         }
         let key = SharedString::from(format!("updating-{id}"));
         update_ring::still(ring, key, sign.words, &self.holes)
@@ -251,15 +238,11 @@ impl Shell {
     fn starts_update(
         &self,
         id: DeviceId,
-        act: Act,
         cx: &Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
-            match act {
-                Act::Send => shell.hub.update(cx, Hub::update_from_here),
-                Act::Update | Act::TryAgain => shell.update_devices(vec![id], window, cx),
-            }
+            shell.update_devices(vec![id], window, cx);
         })
     }
 
@@ -398,12 +381,12 @@ impl Shell {
         if matches!(self.fields.check, Some(Check::Looking)) {
             return;
         }
-        let (Some(link), Some(gateway)) = (self.link(cx), self.gateway(cx)) else {
+        let Some(link) = self.link(cx) else {
             return;
         };
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
-        let asked = link.ask_worker(gateway, for_worker::LookForUpdate {});
+        let asked = link.ask(LookForRelease {});
         self.ask_either(asked, window, cx, |shell, found, _, cx| {
             let at = words::clock(meh_client::now_ms());
             shell.fields.check = Some(Check::Done(match found {
@@ -661,7 +644,7 @@ impl Shell {
             _ => "Update",
         };
         let key = SharedString::from(format!("update-{id}"));
-        ui::button(key, words, Weight::Plain, cx).on_click(self.starts_update(id, act, cx))
+        ui::button(key, words, Weight::Plain, cx).on_click(self.starts_update(id, cx))
     }
 
     pub fn update_devices(
@@ -707,8 +690,8 @@ impl Shell {
         let Some(link) = self.link(cx).filter(|_| !ids.is_empty()) else {
             return;
         };
-        let gateway_decides = self.hub.read(cx).index.handouts.is_some();
-        let asked = link.update_devices(ids.to_vec(), gateway_decides);
+        let devices = ids.to_vec();
+        let asked = link.ask(UpdateDevices { devices });
         self.hub.update(cx, |hub, cx| {
             ids.iter().for_each(|id| hub.asked_to_start(*id, cx));
         });

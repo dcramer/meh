@@ -68,6 +68,10 @@ pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + seale
     fn before_v2(&self) -> Option<BeforeV2> {
         None
     }
+
+    fn skips_v2(&self) -> bool {
+        false
+    }
 }
 
 macro_rules! endpoint {

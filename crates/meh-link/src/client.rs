@@ -661,6 +661,11 @@ impl Client {
     }
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        if asked.skips_v2()
+            && let Some(BeforeV2 { path, body }) = asked.before_v2()
+        {
+            return self.post(&path, &body).await;
+        }
         let answer = read(self.asks(&asked).await?.0).await;
         let Err(ClientError::Refused {
             code: ErrorCode::UnknownRequest,
@@ -677,7 +682,10 @@ impl Client {
                 }) if E::SCOPE == Scope::Read => answer,
                 known => known,
             },
-            Some(BeforeV2 { path, body }) => self.post(&path, &body).await,
+            Some(BeforeV2 { path, body }) => {
+                let gateway = self.paired().gateway.to_string();
+                self.post(&path.replace("{gateway}", &gateway), &body).await
+            }
             None => answer,
         }
     }

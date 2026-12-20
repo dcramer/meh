@@ -157,12 +157,6 @@ impl Hub {
         .detach();
     }
 
-    pub fn update_from_here(&mut self, cx: &mut Context<Self>) {
-        self.updates.giving.ask();
-        self.give_builds(cx);
-        cx.notify();
-    }
-
     pub fn keep_giving(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             while hub.update(cx, |hub, cx| hub.give_builds(cx)).is_ok() {
@@ -182,11 +176,11 @@ impl Hub {
             giving, carried, ..
         } = &mut self.updates;
         let next = giving.next(&self.board.index, gateway, carried, meh_client::now_ms());
-        let Some(give) = next else {
+        let Some(carried) = next else {
             return;
         };
         let (tells, mut told) = unbounded_channel();
-        let given = giving::give(&link, give, None, move |percent| {
+        let given = giving::give(&link, carried, None, move |percent| {
             let _ = tells.send(percent);
         });
         cx.spawn(async move |hub, cx| {
@@ -198,22 +192,15 @@ impl Hub {
                 });
             }
             let given = given.await;
-            let _ = hub.update(cx, |hub, cx| hub.has_given(gateway, given.err(), cx));
+            let _ = hub.update(cx, |hub, cx| hub.has_given(given.err(), cx));
         })
         .detach();
     }
 
-    fn has_given(&mut self, gateway: DeviceId, error: Option<ClientError>, cx: &mut Context<Self>) {
-        let was_asked = self.updates.giving.ended(meh_client::now_ms());
+    fn has_given(&mut self, error: Option<ClientError>, cx: &mut Context<Self>) {
+        self.updates.giving.ended(meh_client::now_ms());
         if let Some(error) = error {
             tracing::warn!("exception.message" = %error, "couldn't give the gateway its new mehd");
-            if was_asked {
-                cx.emit(HubEvent::Problem(Problem {
-                    what: format!("Couldn't update {}", self.device_name(gateway)),
-                    why: self.why(&error),
-                    again: None,
-                }));
-            }
         }
         self.leave_if_done(cx);
         self.give_builds(cx);

@@ -8,11 +8,11 @@ use super::{
     shared::{
         access,
         api::{
-            Admitted, LARGEST_BODY, bearer, event as sent, hears_the_answer_while_sending,
+            Admitted, LARGEST_BODY, Routes, bearer, event as sent, hears_the_answer_while_sending,
             kept_forever, let_in, problem, stream,
         },
     },
-    together,
+    together, updates,
 };
 use crate::{
     moving::{self, moving_out, stepping_in},
@@ -31,11 +31,10 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ConnectorUse, ErrorCode, Expect,
-        Expected, FinishSignIn, ForThread, Linked, MoveGateway, Moved, NewestAgent, OLDEST_API,
-        OfferBuilds, Offered, Problem, Report, SetSecret, Settle, SignInStarted, SignedOut,
-        StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices, WhichAgent,
-        WorkerCommand, mcp, tools::ConnectorTools,
+        BecomeWorker, ConnectorUse, ErrorCode, Expect, Expected, FinishSignIn, ForThread, Linked,
+        MoveGateway, Moved, OLDEST_API, Problem, Report, SetSecret, Settle, SignInStarted,
+        SignedOut, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, mcp,
+        tools::ConnectorTools,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
@@ -50,7 +49,6 @@ use meh_proto::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
     io,
     net::SocketAddr,
     sync::Arc,
@@ -209,12 +207,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
-        .route("/v1/workers/{worker}", post(worker))
-        .route("/v1/builds", post(offer_builds))
-        .route("/v1/builds/{sum}", post(take_build_part))
-        .route("/v1/updates", post(update_devices))
-        .route("/v1/agents/check", post(check_agent))
-        .route("/v1/agents/update", post(update_agent))
         .route(
             "/v1/connectors/{connector}/secrets",
             post(set_connector_secret),
@@ -250,7 +242,7 @@ pub fn router(gateway: Gateway) -> Router {
         .layer(DefaultBodyLimit::max(LARGEST_BODY));
     open.merge(members)
         .merge(expected)
-        .merge(together::requests::routes().into_router())
+        .merge(routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
         .layer(from_fn(hears_the_answer_while_sending))
@@ -297,8 +289,12 @@ async fn traced(request: Request, next: Next) -> Response {
     response
 }
 
+fn routes() -> Routes {
+    together::requests::routes().and(updates::routes())
+}
+
 pub fn requests() -> Vec<Listed> {
-    together::requests::routes().all().to_vec()
+    routes().all().to_vec()
 }
 
 async fn nothing_here(uri: Uri) -> Response {
@@ -353,70 +349,6 @@ async fn command(
     let telling = async move { gateway.command(device, thread, command).await };
     let told = tokio::spawn(telling.in_current_span()).await;
     told.map_err(io::Error::other)?.map(Json)
-}
-
-async fn worker(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(worker): Path<DeviceId>,
-    Json(command): Json<WorkerCommand>,
-) -> Result<Json<Value>> {
-    Span::current().record("rpc.method", command.method());
-    gateway.may_tell_worker(device, &command)?;
-    gateway
-        .command_worker(device, worker, command)
-        .await
-        .map(Json)
-}
-
-async fn offer_builds(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(offer): Json<OfferBuilds>,
-) -> Result<Json<Offered>> {
-    gateway.offer_builds(device, offer).map(Json)
-}
-
-async fn take_build_part(
-    State(gateway): State<Gateway>,
-    _: Caller,
-    Path(sum): Path<String>,
-    Json(part): Json<BuildPart>,
-) -> Result<Json<BuildTaken>> {
-    let taking = async move { gateway.take_build_part(&sum, &part).await };
-    let taken = tokio::spawn(taking.in_current_span()).await;
-    taken.map_err(io::Error::other)?.map(Json)
-}
-
-async fn update_devices(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(UpdateDevices { devices }): Json<UpdateDevices>,
-) -> Result<Json<BTreeMap<DeviceId, AskedUpdate>>> {
-    gateway.may_update(device, &devices)?;
-    let updating = async move { gateway.update_devices(device, devices).await };
-    let updated = tokio::spawn(updating.in_current_span()).await;
-    updated.map_err(io::Error::other)?.map(Json)
-}
-
-async fn check_agent(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(WhichAgent { harness }): Json<WhichAgent>,
-) -> Result<Json<NewestAgent>> {
-    let checking = async move { gateway.check_agent(device, harness).await };
-    let checked = tokio::spawn(checking.in_current_span()).await;
-    checked.map_err(io::Error::other)?.map(Json)
-}
-
-async fn update_agent(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(WhichAgent { harness }): Json<WhichAgent>,
-) -> Result<Json<BTreeMap<DeviceId, String>>> {
-    let updating = async move { gateway.update_agent(device, harness).await };
-    let updated = tokio::spawn(updating.in_current_span()).await;
-    updated.map_err(io::Error::other)?.map(Json)
 }
 
 async fn move_gateway(
@@ -837,6 +769,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
 
     const DOCS: &str = include_str!("../../../../web/site/src/content/docs/docs/api.mdx");
 
