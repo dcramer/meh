@@ -43,10 +43,15 @@ struct PairScreen: View {
                         trouble = nil
                     }
                 }
-                Text("The code works once, for 10 minutes. It's never sent: both sides prove they know it.")
-                    .font(.note)
-                    .foregroundStyle(look.faint)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Icon(name: "lock")
+                        .foregroundStyle(look.quiet)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    Text("Whoever unlocks this \(Platform.device) can then run things on your devices.")
+                        .font(.control)
+                        .foregroundStyle(look.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
