@@ -23,9 +23,9 @@ import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
 <script is:inline>
   function tellTime() {
     const hour = new Date().getHours();
-    const time = hour >= 6 && hour < 20 ? "day" : "night";
-    document.documentElement.dataset.time = time;
-    document.documentElement.dataset.greeting = hour >= 5 && hour <= 11 ? "morning" : hour >= 12 && hour <= 16 ? "afternoon" : "evening";
+    const greeting = hour >= 5 && hour <= 11 ? "morning" : hour >= 12 && hour <= 16 ? "afternoon" : "evening";
+    const time = greeting === "evening" ? "night" : "day";
+    Object.assign(document.documentElement.dataset, { greeting, time });
     document.querySelector("meta[name=theme-color]").content = time === "day" ? "#f0b341" : "#161719";
     return time;
   }

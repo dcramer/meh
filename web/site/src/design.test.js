@@ -53,11 +53,17 @@ test("the files the design names are there", () => {
   assert.deepEqual([...brand, ...linked].filter((path) => !existsSync(at(path))), []);
 });
 
-test("the site greets people as the app does", () => {
+test("the site greets people as the app does, with the moon in the evening and the sun before it", () => {
   const page = read("web/site/src/pages/index.astro");
   const app = [...read("crates/meh-client/src/pleasantries.rs").matchAll(/\(Self::NewThread, (?:(\d+)\.\.=(\d+)|_)\) => &\["Good (\w+)\."\]/g)];
-  const hours = app.map(([, from, to, name]) => (from ? `hour >= ${from} && hour <= ${to} ? "${name}"` : `"${name}"`));
-  assert.equal(hours.length, 3);
-  assert.ok(page.includes(`dataset.greeting = ${hours.join(" : ")};`));
+  assert.equal(app.length, 3);
   for (const [, , , name] of app) assert.ok(page.includes(`<span class="${name}">${name}.</span>`), name);
+  const script = page.match(/<script is:inline>(.*?)<\/script>/s)[1];
+  for (let hour = 0; hour < 24; hour++) {
+    const dataset = {};
+    const clock = class { getHours() { return hour; } };
+    new Function("document", "Date", script)({ documentElement: { dataset }, querySelector: () => ({}) }, clock);
+    const [, , , greeting] = app.find(([, from, to]) => !from || (hour >= from && hour <= to));
+    assert.deepEqual(dataset, { greeting, time: greeting === "evening" ? "night" : "day" }, `at ${hour}`);
+  }
 });
