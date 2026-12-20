@@ -34,12 +34,12 @@ use meh_link::{
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
-            ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, CancelWait,
+            ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
             ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
-            HoldMessage, KeepNote, KeepThread, LetTrialRun, ListEvents, ListPanels, ListScreens,
+            KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens,
             ListTurns, ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
-            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SendMessage, StartedThread,
-            StopTask, StopThread, StopTrial,
+            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SendMessage, SendPaused,
+            StartedThread, StopTask, StopThread, StopTrial,
         },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
@@ -675,7 +675,9 @@ impl Mock {
             | DontResume::NAME
             | DropFolder::NAME
             | EditMessage::NAME
-            | HoldMessage::NAME
+            | BeginEdit::NAME
+            | LeaveEdit::NAME
+            | SendPaused::NAME
             | KeepNote::NAME
             | KeepThread::NAME
             | LetTrialRun::NAME

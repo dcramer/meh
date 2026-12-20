@@ -34,7 +34,7 @@ use meh_proto::{
     content::Block,
     event::{CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     gist,
-    id::{DeviceId, MessageId, QuestionId, ThreadId},
+    id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Arrival, Fact, State, What, arrives, had_nothing_for_you, look_again_at};
@@ -503,9 +503,15 @@ impl Actor {
                 self.is_in_time(device, seen)?;
                 self.hear(id, content, device, from, traceparent)?;
             }
-            Command::Edit { message, content } => self.reword(message, content)?,
+            Command::Edit {
+                message,
+                content,
+                edit,
+            } => self.reword(message, content, edit)?,
             Command::Remove(id) => self.take_back(id)?,
-            Command::Hold { message, held } => self.hold_message(message, held)?,
+            Command::BeginEdit { message, edit } => self.begin_edit(message, edit)?,
+            Command::LeaveEdit { message, edit } => self.leave_edit(message, edit)?,
+            Command::SendPaused(id) => self.send_paused(id)?,
             Command::Move { message, before } if before != Some(message) => {
                 let id = message;
                 self.log(EventKind::MessageMoved { id, before })?;
@@ -662,32 +668,47 @@ impl Actor {
         why.map_or(Ok(()), |why| Err(WorkerError::TooLate(why)))
     }
 
-    fn reword(&mut self, id: MessageId, content: Vec<Block>) -> Result<()> {
+    fn reword(&mut self, id: MessageId, content: Vec<Block>, edit: Option<EditId>) -> Result<()> {
         if content.is_empty() {
             return Err(WorkerError::Empty);
         }
         if !self.knows(Some(id))? {
             return Err(WorkerError::NoMessage);
         }
+        if edit.is_some_and(|edit| self.next_local().edits.has_ended(edit)) {
+            return Ok(());
+        }
         let store = &self.shared.store;
-        let is_held = store.with(|store| store.holds(self.thread, id))?;
         let says_it = store.with(|store| store.says(self.thread, id, &content))?;
         let edited = (!says_it).then_some(EventKind::MessageEdited { id, content });
-        if is_held {
-            return self.send_again(id, edited);
-        }
-        edited.map_or(Ok(()), |edited| self.log(edited))
+        self.send_again(id, edited, edit)
     }
 
-    fn send_again(&mut self, id: MessageId, edited: Option<EventKind>) -> Result<()> {
+    fn send_paused(&mut self, id: MessageId) -> Result<()> {
+        if !self.knows(Some(id))? {
+            return Err(WorkerError::NoMessage);
+        }
+        self.send_again(id, None, None)
+    }
+
+    fn send_again(
+        &mut self,
+        id: MessageId,
+        edited: Option<EventKind>,
+        edit: Option<EditId>,
+    ) -> Result<()> {
+        let store = &self.shared.store;
+        let is_held = store.with(|store| store.holds(self.thread, id))?;
         let mut local = self.next_local();
-        let resumes = self.hears_a_person(&mut local);
-        let restored = self.summary.archived.map(|_| EventKind::Restored);
+        local.edits.send(id, edit);
+        let resumes = is_held && self.hears_a_person(&mut local);
+        let restored = self.summary.archived.filter(|_| is_held);
+        let restored = restored.map(|_| EventKind::Restored);
         let resumed = resumes.then_some(EventKind::Resumed);
-        let sent = EventKind::MessageHeld { id, held: false };
+        let sent = is_held.then_some(EventKind::MessageHeld { id, held: false });
         let tries_again = resumes && self.summary.sign_in.is_some();
         self.commit(Change {
-            events: [restored, resumed, edited, Some(sent)]
+            events: [restored, resumed, edited, sent]
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -698,17 +719,28 @@ impl Actor {
         Ok(())
     }
 
-    fn hold_message(&mut self, id: MessageId, held: bool) -> Result<()> {
-        if !self.knows(Some(id))? {
-            return Err(WorkerError::NoMessage);
-        }
-        let store = &self.shared.store;
-        let is_held = store.with(|store| store.holds(self.thread, id))?;
-        let would_only_lie_there = !held && self.local.hold.why().is_some();
-        if held == is_held || would_only_lie_there {
-            return Ok(());
-        }
-        self.log(EventKind::MessageHeld { id, held })
+    fn begin_edit(&mut self, id: MessageId, edit: EditId) -> Result<()> {
+        let mut local = self.next_local();
+        local.edits.begin(id, edit);
+        self.pauses(id, local)
+    }
+
+    fn leave_edit(&mut self, id: MessageId, edit: EditId) -> Result<()> {
+        let mut local = self.next_local();
+        let would_only_lie_there = local.hold.why().is_some();
+        local.edits.leave(id, edit, would_only_lie_there);
+        self.pauses(id, local)
+    }
+
+    fn pauses(&mut self, id: MessageId, local: Local) -> Result<()> {
+        let (was_paused, held) = (self.next_local().edits.pause(id), local.edits.pause(id));
+        let changes = was_paused != held && self.knows(Some(id))?;
+        let events = changes.then_some(EventKind::MessageHeld { id, held });
+        self.commit(Change {
+            events: events.into_iter().collect(),
+            local: Some(local),
+            ..Change::default()
+        })
     }
 
     fn hears_a_person(&self, local: &mut Local) -> bool {
@@ -718,15 +750,20 @@ impl Actor {
     }
 
     fn take_back(&mut self, id: MessageId) -> Result<()> {
+        let mut local = self.next_local();
+        local.edits.forget(id);
         let store = &self.shared.store;
-        match store.with(|store| store.message(self.thread, id))? {
-            Known::TakenBack => Ok(()),
-            Known::Came => self.log(EventKind::MessageRemoved { id }),
-            Known::Never => self.commit(Change {
-                items: vec![ItemChange::TakeBack(id)],
-                ..Change::default()
-            }),
-        }
+        let (events, items) = match store.with(|store| store.message(self.thread, id))? {
+            Known::TakenBack => return Ok(()),
+            Known::Came => (vec![EventKind::MessageRemoved { id }], vec![]),
+            Known::Never => (vec![], vec![ItemChange::TakeBack(id)]),
+        };
+        self.commit(Change {
+            events,
+            items,
+            local: Some(local),
+            ..Change::default()
+        })
     }
 
     fn hear(
@@ -737,23 +774,29 @@ impl Actor {
         from: Option<Sender>,
         traceparent: Option<String>,
     ) -> Result<()> {
+        let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
         let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();
         let mut local = self.next_local();
-        let resumes = from_a_person && self.hears_a_person(&mut local);
+        let held = local.edits.pause(id);
+        let resumes = !held && from_a_person && self.hears_a_person(&mut local);
         if !from_a_person {
             local.hold.hears(false);
         }
         let said = EventKind::UserMessage {
-            id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
+            id,
             content,
             device,
-            queued: self.is_queued(What::Message { from_a_person }, resumes, &mut local),
+            queued: held || self.is_queued(What::Message { from_a_person }, resumes, &mut local),
             from,
         };
-        let events = resumes.then_some(EventKind::Resumed).into_iter();
+        let resumed = resumes.then_some(EventKind::Resumed);
+        let paused = held.then_some(EventKind::MessageHeld { id, held });
         let change = Change {
-            events: events.chain([said]).collect(),
+            events: [resumed, Some(said), paused]
+                .into_iter()
+                .flatten()
+                .collect(),
             local: Some(local),
             ..Change::default()
         };

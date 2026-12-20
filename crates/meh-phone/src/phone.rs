@@ -2357,7 +2357,7 @@ mod tests {
     struct Bench {
         actor: Actor,
         happened: UnboundedReceiver<Happened>,
-        _came: UnboundedReceiver<Came>,
+        came: UnboundedReceiver<Came>,
         heard: Receiver<String>,
         token: String,
         home: meh_testing::Folder,
@@ -2432,7 +2432,7 @@ mod tests {
         let mut bench = Bench {
             actor,
             happened,
-            _came: came,
+            came,
             heard,
             token: String::new(),
             home,
@@ -2470,10 +2470,11 @@ mod tests {
             self.show_with(thread, &json!([]));
         }
 
-        fn show_with(&mut self, thread: ThreadId, content: &Value) {
+        fn show_with(&mut self, thread: ThreadId, content: &Value) -> MessageId {
+            let id = MessageId::made_at(3);
             let summary = self.actor.board.index.threads[&thread].summary.clone();
             let event = serde_json::from_value(json!({
-                "seq": 1, "at_ms": 1, "kind": "user_message", "id": MessageId::made_at(3),
+                "seq": 1, "at_ms": 1, "kind": "user_message", "id": id,
                 "content": content, "device": self.actor.own(),
             }));
             let mut copy = meh_client::copies::Copy::starting(summary);
@@ -2482,6 +2483,7 @@ mod tests {
             self.actor.page.open(&self.actor.board, thread, None);
             self.is_ready();
             self.heard();
+            id
         }
 
         fn is_ready(&mut self) {
@@ -2649,6 +2651,49 @@ mod tests {
         assert_eq!(last(&bench), Some(chosen));
         bench.ask(json!({"ask": "covered", "on": false}));
         assert_eq!(last(&bench), None, "it's only told when it changes");
+    }
+
+    #[test]
+    fn a_message_you_edit_waits_also_when_the_app_was_closed_meanwhile() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.show(thread);
+        bench.say(thread, "One");
+        let message = bench.last_told("sending")["messages"][0]["id"].clone();
+        let about = |call: &str| json!({"call": call, "message": message});
+        let is_held = |bench: &Bench| bench.last_told("sending")["messages"][0]["held"].clone();
+        says(&mut bench, thread, about("beginEdit"));
+        assert_eq!(is_held(&bench), true);
+        says(&mut bench, thread, about("leaveEdit"));
+        assert_eq!(is_held(&bench), false);
+
+        says(&mut bench, thread, about("beginEdit"));
+        let left = Outbox::open(outbox::folder(&bench.home));
+        let id = serde_json::from_value(message.clone()).expect("an ID");
+        assert!(left.is_held(id), "it's on disk");
+
+        let mut edit = about("editMessage");
+        edit["text"] = "Two".into();
+        says(&mut bench, thread, edit);
+        let heard = bench.last_told("sending")["messages"][0].clone();
+        assert_eq!(heard["held"], false);
+        assert_eq!(heard["content"][0]["text"], "Two");
+    }
+
+    #[test]
+    fn the_page_hears_that_what_it_asked_for_didnt_get_through() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        let id = bench.show_with(thread, &json!([{"type": "text", "text": "One"}]));
+        says(
+            &mut bench,
+            thread,
+            json!({"call": "sendNow", "message": id}),
+        );
+        bench.page_comes();
+        let settled = bench.last_told("settled");
+        assert_eq!(settled["ended"], "refused");
+        assert_eq!(settled["message"], json!(id));
     }
 
     #[test]
@@ -3194,6 +3239,12 @@ mod tests {
             let happened = self._runtime.block_on(happens).expect("it runs");
             self.actor.happened(happened);
             self.actor.settle();
+        }
+
+        fn page_comes(&mut self) {
+            let came = meh_testing::soon(self.came.recv());
+            let came = self._runtime.block_on(came).expect("it runs");
+            self.actor.page.came(came, &self.actor.board);
         }
 
         fn isnt_going(&mut self, message: MessageId) {

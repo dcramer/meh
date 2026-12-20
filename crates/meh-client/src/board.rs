@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Endpoint, News, StartThread,
+        Endpoint, ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
         threads::{AnswerQuestion, ReadThread},
@@ -20,10 +20,14 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{DeviceId, MessageId, ProjectId, ThreadId},
+    id::{DeviceId, EditId, MessageId, ProjectId, ThreadId},
 };
+use serde::Serialize;
 use std::time::Duration;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::{
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    oneshot,
+};
 use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
@@ -62,6 +66,28 @@ struct Answered {
     shown: Option<u64>,
     times_back: u64,
     answer: Result<(), ClientError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum Ended {
+    Done,
+    Taken,
+    Refused,
+}
+
+impl Ended {
+    fn of(answer: &Result<(), ClientError>) -> Self {
+        match answer {
+            Ok(()) => Self::Done,
+            Err(ClientError::Refused {
+                code: ErrorCode::Taken,
+                ..
+            }) => Self::Taken,
+            Err(_) => Self::Refused,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -221,7 +247,17 @@ impl Board {
     }
 
     pub fn tell(&mut self, told: impl Into<ToThread>) {
-        let told = match told.into() {
+        self.tells(told.into(), None);
+    }
+
+    pub fn tell_and_hear(&mut self, told: ToThread) -> oneshot::Receiver<Ended> {
+        let (hears, ended) = oneshot::channel();
+        self.tells(told, Some(hears));
+        ended
+    }
+
+    fn tells(&mut self, told: ToThread, hears: Option<oneshot::Sender<Ended>>) {
+        let told = match told {
             ToThread::AnswerQuestion(asked) => {
                 self.answer(asked, None);
                 return;
@@ -233,7 +269,7 @@ impl Board {
                 return self.send_what_waits();
             }
             let asked = told.clone().send(&link);
-            self.show_early(&link, asked, Change::Thread(told));
+            self.show_early(&link, asked, Change::Thread(told), hears);
         }
     }
 
@@ -324,7 +360,7 @@ impl Board {
     fn ask_early<E: Endpoint + Clone>(&mut self, wanted: E, change: impl FnOnce(E) -> Change) {
         if let Some(link) = self.link.clone() {
             let asked = link.ask(wanted.clone());
-            self.show_early(&link, asked, change(wanted));
+            self.show_early(&link, asked, change(wanted), None);
         }
     }
 
@@ -448,11 +484,12 @@ impl Board {
         &self.outbox
     }
 
-    pub fn change_unsent(&mut self, said: &Said) -> Option<Changed> {
+    pub fn change_unsent(&mut self, said: &Said, edit: Option<EditId>) -> Option<Changed> {
         let id = match said {
             Said::EditMessage { message, .. }
             | Said::RemoveMessage { message }
-            | Said::HoldMessage { message, .. }
+            | Said::BeginEdit { message }
+            | Said::LeaveEdit { message }
             | Said::SendNow { message }
             | Said::TakeBack { message } => *message,
             _ => return None,
@@ -465,6 +502,8 @@ impl Board {
             To::NewThread(start) => Some(start.project),
             To::Thread { .. } => None,
         };
+        let thread = unsent.thread();
+        let may_be_there = outbox.may_be_in_its_thread(id);
         self.has_changed = true;
         let now = now_ms();
         match said {
@@ -476,14 +515,19 @@ impl Board {
                 });
             }
             Said::EditMessage { text, .. } => {
-                outbox.reword(id, text, now);
                 if outbox.is_held(id) {
                     outbox.send_now(id, &self.index, now);
                 }
+                outbox.reword(id, text, edit, now);
             }
-            Said::HoldMessage { held, .. } => outbox.hold(id, *held),
+            Said::BeginEdit { .. } => outbox.begin_edit(id, edit?),
+            Said::LeaveEdit { .. } => outbox.leave_edit(id, edit?),
             Said::SendNow { .. } => outbox.send_now(id, &self.index, now),
             _ => outbox.remove(id, now),
+        }
+        if may_be_there && matches!(said, Said::BeginEdit { .. } | Said::LeaveEdit { .. }) {
+            let told = said.tells(thread, &[], edit);
+            told.into_iter().for_each(|told| self.tell(told));
         }
         self.send_what_waits();
         let is_gone = !self.outbox.holds(id);
@@ -576,13 +620,22 @@ impl Board {
         notice.into_iter().collect()
     }
 
-    fn show_early<T: Send + 'static>(&mut self, link: &Link, asked: Asked<T>, change: Change) {
+    fn show_early<T: Send + 'static>(
+        &mut self,
+        link: &Link,
+        asked: Asked<T>,
+        change: Change,
+        hears: Option<oneshot::Sender<Ended>>,
+    ) {
         self.has_changed = true;
         let failed = change.didnt_happen(&self.index);
         let shown = self.index.add(change.clone(), now_ms());
         let (happens, times_back) = (self.happens.clone(), self.times_back);
         link.spawn(async move {
             let answer = asked.await.map(drop);
+            if let Some(hears) = hears {
+                let _ = hears.send(Ended::of(&answer));
+            }
             if answer.is_ok() && shown.is_some() {
                 tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
             }
@@ -652,6 +705,11 @@ impl Board {
                 Some(shown) if times_back < self.times_back => drop(self.index.forget(shown)),
                 shown => self.unread_again.extend(shown),
             }
+            return vec![];
+        }
+        let is_shown_by_its_page = matches!(&change, Change::Thread(ToThread::BeginEdit(_)))
+            && Ended::of(&answer) == Ended::Taken;
+        if is_shown_by_its_page {
             return vec![];
         }
         let was_there = shown.is_some_and(|it| self.index.forget(it));

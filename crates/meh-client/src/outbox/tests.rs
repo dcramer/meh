@@ -170,6 +170,7 @@ fn its_refusal(thread: ThreadId, message: MessageId) -> (ToThread, String) {
         thread,
         message,
         content,
+        edit: None,
     };
     (
         edit.into(),
@@ -475,7 +476,7 @@ fn rewording_keeps_the_id_and_the_picture() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go onn");
-    trial.outbox.reword(id, " Go on ", WRITTEN);
+    trial.outbox.reword(id, " Go on ", None, WRITTEN);
     trial.reopen();
     let errand = trial.only(WRITTEN);
     assert_eq!((errand.id, errand.content), (id, said("Go on")));
@@ -625,7 +626,7 @@ fn a_change_made_while_it_goes_follows_it_across_a_restart() {
         let thread = trial.thread();
         let id = trial.say(thread, "Delete the old tests");
         assert!(!trial.only(WRITTEN).is_reworded);
-        trial.outbox.reword(id, "Keep the old tests", WRITTEN);
+        trial.outbox.reword(id, "Keep the old tests", None, WRITTEN);
         if !reply_was_lost {
             trial.outbox.went(id, arrived(), WRITTEN);
         }
@@ -646,10 +647,10 @@ fn a_change_made_while_the_last_one_goes_goes_too() {
     let thread = trial.thread();
     let id = trial.say(thread, "One");
     trial.only(WRITTEN);
-    trial.outbox.reword(id, "Two", WRITTEN);
+    trial.outbox.reword(id, "Two", None, WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
-    trial.outbox.reword(id, "Three", WRITTEN);
+    trial.outbox.reword(id, "Three", None, WRITTEN);
     let said_so = trial.outbox.went(id, not_reworded(thread, id), WRITTEN);
     assert_eq!(said_so, None, "the last one says it");
     assert_eq!(trial.only(WRITTEN).content, said("Three"));
@@ -664,7 +665,7 @@ fn a_change_that_was_refused_is_told_about() {
     let thread = trial.thread();
     let id = trial.say(thread, "One");
     trial.only(WRITTEN);
-    trial.outbox.reword(id, "Two", WRITTEN);
+    trial.outbox.reword(id, "Two", None, WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
     let said_so = trial.outbox.went(id, not_reworded(thread, id), WRITTEN);
@@ -678,11 +679,11 @@ fn a_change_before_it_went_is_all_that_goes() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "One");
-    trial.outbox.reword(id, "Two", WRITTEN);
+    trial.outbox.reword(id, "Two", None, WRITTEN);
     assert!(!trial.only(WRITTEN).is_reworded);
     let archived = Outcome::NotSent(NotSent::Archived);
     trial.outbox.went(id, archived, WRITTEN);
-    trial.outbox.reword(id, "Three", WRITTEN);
+    trial.outbox.reword(id, "Three", None, WRITTEN);
     trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
     assert!(!trial.only(WRITTEN).is_reworded, "that one never came");
 }
@@ -857,7 +858,7 @@ fn what_you_change_in_a_thread_that_did_start_is_changed_there() {
     real.summary.seq = 2;
     trial.bench.index.threads.insert(thread, real);
     trial.only(WRITTEN);
-    trial.outbox.reword(id, "Fix the tests", WRITTEN);
+    trial.outbox.reword(id, "Fix the tests", None, WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
     let edit = trial.only(WRITTEN);
     assert_eq!((edit.id, edit.is_reworded), (id, true));
@@ -1096,7 +1097,7 @@ fn a_new_thread_shows_the_title_and_notes_it_was_given() {
     (start.title, start.notes) = (Some("A race".into()), notes.clone());
     assert!(!trial.row(thread).goes_back, "a new one wouldn't have them");
     let id = trial.outbox.all[0].id;
-    trial.outbox.reword(id, "Fix it", WRITTEN);
+    trial.outbox.reword(id, "Fix it", None, WRITTEN);
     trial.outbox.show(&mut trial.bench.index);
     let summary = &trial.bench.index.threads[&thread].summary;
     assert_eq!((&*summary.title, &summary.notes), ("A race", &notes));
@@ -1213,7 +1214,7 @@ fn an_edit_to_a_held_message_that_did_arrive_isnt_lost_by_send() {
         .unwrap()
         .summary
         .seq = 9;
-    trial.outbox.reword(second, "Keep it", WRITTEN + 2000);
+    trial.outbox.reword(second, "Keep it", None, WRITTEN + 2000);
     trial
         .outbox
         .send_now(second, &trial.bench.index, WRITTEN + 2000);
@@ -1357,23 +1358,27 @@ fn what_an_older_app_left_as_yours_to_send_stays_yours() {
     assert_eq!(trial.only(WRITTEN).id, id);
 }
 
+fn edit() -> EditId {
+    "00000000000000000000000001".parse().unwrap()
+}
+
 #[test]
 fn what_you_edit_stays_until_you_send_it_and_others_go_past_it() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let first = trial.say(thread, "First");
     let second = trial.say(thread, "Second");
-    trial.outbox.hold(first, true);
+    trial.outbox.begin_edit(first, edit());
     trial.reopen();
     assert!(trial.outbox.is_held(first) && !trial.outbox.is_held(second));
     assert_eq!(trial.only(WRITTEN).id, second);
     trial.outbox.went(second, arrived(), WRITTEN);
     assert!(trial.next(WRITTEN + MINUTE).is_empty());
 
-    trial.outbox.hold(first, false);
+    trial.outbox.leave_edit(first, edit());
     assert_eq!(trial.only(WRITTEN + MINUTE).id, first);
     trial.outbox.went(first, Outcome::Unsure, WRITTEN);
-    trial.outbox.hold(first, true);
+    trial.outbox.begin_edit(first, edit());
     assert!(trial.next(WRITTEN + 2 * MINUTE).is_empty());
     let index = &trial.bench.index;
     trial.outbox.send_now(first, index, WRITTEN + 2 * MINUTE);
@@ -1385,10 +1390,10 @@ fn what_follows_a_new_thread_waits_while_you_edit_how_it_starts() {
     let mut trial = Trial::new();
     let (thread, start) = trial.start("Fix the race");
     trial.outbox.show(&mut trial.bench.index);
-    trial.outbox.hold(start, true);
+    trial.outbox.begin_edit(start, edit());
     let second = trial.say(thread, "And the tests");
     assert!(trial.next(WRITTEN).is_empty());
-    trial.outbox.hold(start, false);
+    trial.outbox.leave_edit(start, edit());
     let went: Vec<_> = trial.next(WRITTEN).iter().map(|it| it.id).collect();
     assert_eq!(went, [start]);
     assert!(trial.outbox.holds(second));
@@ -1401,9 +1406,31 @@ fn a_message_you_edit_that_did_arrive_is_its_threads_to_hold() {
     let id = trial.say(thread, "Go on");
     trial.only(WRITTEN);
     trial.outbox.went(id, Outcome::Unsure, WRITTEN);
-    trial.outbox.hold(id, true);
+    trial.outbox.begin_edit(id, edit());
     trial.outbox.has_arrived(id, WRITTEN);
     assert!(!trial.outbox.holds(id));
     assert!(trial.next(WRITTEN + MINUTE).is_empty());
     assert_eq!(trial.files(), [""; 0]);
+}
+
+#[test]
+fn what_its_thread_may_hold_is_let_go_there_once_you_send_it() {
+    for new_words in [None, Some("Better")] {
+        let mut trial = Trial::new();
+        let thread = trial.thread();
+        let id = trial.say(thread, "Go on");
+        trial.only(WRITTEN);
+        assert!(trial.outbox.may_be_in_its_thread(id));
+        trial.outbox.begin_edit(id, edit());
+        trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+        if let Some(text) = new_words {
+            trial.outbox.reword(id, text, Some(edit()), WRITTEN);
+        }
+        trial.outbox.went(id, arrived(), WRITTEN);
+        let again = trial.only(WRITTEN);
+        assert!(again.is_reworded, "that's what lets it go");
+        assert_eq!(again.reworded_by, new_words.map(|_| edit()));
+        trial.outbox.went(id, arrived(), WRITTEN);
+        assert!(!trial.outbox.holds(id));
+    }
 }

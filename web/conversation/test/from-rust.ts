@@ -222,6 +222,7 @@ export const tells: Tell[] = [
   {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text"}},
   {"tell":"reply","text":"text"},
   {"tell":"find","seq":1,"words":["text"]},
+  {"tell":"settled","about":"message","message":"00000000000000000000000001","ended":"taken"},
   {"tell":"latest"},
   {"tell":"copyMessage"},
   {"tell":"dismiss"},

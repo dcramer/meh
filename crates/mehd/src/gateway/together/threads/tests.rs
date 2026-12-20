@@ -1,4 +1,7 @@
-use super::{delete_thread, hold_message, mark_unread, read_thread, remove_message, sends, starts};
+use super::{
+    begin_edit, delete_thread, edit_message, mark_unread, read_thread, remove_message, sends,
+    starts,
+};
 use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{Bench, Laptop, Worker, allow_writes, at_once, summary},
@@ -13,7 +16,7 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            DeleteThread, FollowThread, Held, HoldMessage, Line, MarkUnread, ReadThread,
+            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, Line, MarkUnread, ReadThread,
             RemoveMessage, There,
         },
     },
@@ -22,7 +25,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, ModelChoice},
-    id::{DeviceId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
 use meh_testing::soon;
@@ -118,7 +121,7 @@ impl Home {
         };
         info.threads.hears_once = !self.is_older;
         info.threads.takes_files = !self.is_older;
-        info.threads.holds_messages = !self.is_older;
+        info.threads.knows_edits = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -304,31 +307,55 @@ async fn files_only_go_to_a_device_that_takes_them() {
 }
 
 #[tokio::test]
-async fn a_message_is_only_paused_on_a_device_that_can() {
+async fn an_edit_gets_through_a_link_that_drops_and_only_to_a_device_that_knows_them() {
     let mut home = Home::new();
     home.lists();
-    let (thread, message) = (home.start.id, MessageId::made_at(1));
-    let hold = |home: &Home| {
-        let held = true;
-        let asked = HoldMessage {
-            thread,
+    let (message, edit) = (MessageId::made_at(1), EditId::made_at(1));
+    let begins = |home: &Home| {
+        let asked = BeginEdit {
+            thread: home.start.id,
             message,
-            held,
+            edit,
         };
-        tokio::spawn(hold_message(home.gateway.clone(), home.someone(), asked))
+        tokio::spawn(begin_edit(home.gateway.clone(), home.someone(), asked))
     };
-    let holding = hold(&home);
-    let told = is_told(ThreadCommand::Hold {
-        message,
-        held: true,
-    });
-    let order = home.near.is_asked(told).await;
+    let begin = || is_told(ThreadCommand::BeginEdit { message, edit });
+    let beginning = begins(&home);
+    home.near.is_asked(begin()).await;
+    home.link_drops();
+    let order = home.near.is_asked(begin()).await;
+    assert!(!beginning.is_finished());
     home.near.answers(&home.gateway, order, &Value::Null);
-    soon(holding).await.unwrap().unwrap();
+    soon(beginning).await.unwrap().unwrap();
+    home.lists();
+
+    let content = vec![Block::text("better")];
+    let asked = EditMessage {
+        thread: home.start.id,
+        message,
+        content: content.clone(),
+        edit: Some(edit),
+    };
+    let sending = tokio::spawn(edit_message(home.gateway.clone(), home.someone(), asked));
+    let edits = || {
+        is_told(ThreadCommand::Edit {
+            message,
+            content: content.clone(),
+            edit: Some(edit),
+        })
+    };
+    home.near.is_asked(edits()).await;
+    home.link_drops();
+    let order = home.near.is_asked(edits()).await;
+    let result = Err(Failure::new(FailureKind::Taken, "the agent has it"));
+    home.near
+        .reports(&home.gateway, Report::Answer { order, result });
+    assert_eq!(kind(soon(sending).await.unwrap()), FailureKind::Taken);
 
     home.is_not_updated();
-    let refused = soon(hold(&home)).await.unwrap();
+    let refused = soon(begins(&home)).await.unwrap();
     assert_eq!(kind(refused), FailureKind::TooOld);
+    assert!(home.near.wasnt_asked(begin()));
 }
 
 #[tokio::test]

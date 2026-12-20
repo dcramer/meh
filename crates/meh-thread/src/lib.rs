@@ -1,3 +1,4 @@
+mod edits;
 mod facts;
 mod for_nobody;
 mod hold;
@@ -8,6 +9,7 @@ mod pull_request;
 mod waits;
 mod worktree;
 
+pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};

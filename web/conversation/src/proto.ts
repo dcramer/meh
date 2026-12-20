@@ -1,3 +1,5 @@
+export type About = "edit" | "message" | "place" | "stop";
+
 export type Answering = { question: Id, text: string };
 
 export type AppReply = { "result": unknown } | { "error": string };
@@ -36,7 +38,8 @@ export type Call =
   | { "call": "signIn" }
   | { "call": "editMessage", message: Id, text: string }
   | { "call": "removeMessage", message: Id }
-  | { "call": "holdMessage", message: Id, held: boolean }
+  | { "call": "beginEdit", message: Id }
+  | { "call": "leaveEdit", message: Id }
   | { "call": "sendNow", message: Id }
   | { "call": "takeBack", message: Id }
   | { "call": "moveMessage", message: Id, before: Id | null }
@@ -69,6 +72,8 @@ export type Checks = "none" | "pending" | "passing" | "failing";
 export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
+
+export type Ended = "done" | "taken" | "refused";
 
 export type Event = { seq: number, at_ms: number } & EventKind;
 
@@ -292,6 +297,7 @@ export type Tell =
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
+  | { "tell": "settled", about: About, message: Id | null, ended: Ended }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
   | { "tell": "dismiss" }

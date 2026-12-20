@@ -1805,14 +1805,16 @@ async fn a_queued_message_can_be_changed_or_taken_back() {
     let ids = queued(&bench.worker.after(thread, 0, 100).unwrap());
     let worker = &bench.worker;
     let better = vec![Block::text("two, but better")];
-    worker.edit(thread, ids[0], better).await.unwrap();
+    worker.edit(thread, ids[0], better, None).await.unwrap();
     worker.remove(thread, ids[1]).await.unwrap();
     bench.restart();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
     assert!(heard.starts_with("send two, but better+four+<meh-note>"));
     let worker = &bench.worker;
-    let all_gone = worker.edit(thread, ids[2], vec![Block::text("x")]).await;
+    let all_gone = worker
+        .edit(thread, ids[2], vec![Block::text("x")], None)
+        .await;
     assert!(matches!(all_gone, Err(WorkerError::Taken)));
 }
 
@@ -3237,7 +3239,7 @@ async fn a_new_session_hears_messages_in_the_order_the_last_one_did() {
         panic!("{log:?}")
     };
     let better = vec![Block::text("two, but better")];
-    bench.worker.edit(thread, two, better).await.unwrap();
+    bench.worker.edit(thread, two, better, None).await.unwrap();
     bench.worker.remove(thread, never_mind).await.unwrap();
     bench.says("First.").await;
     bench.finish().await;

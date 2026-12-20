@@ -109,8 +109,10 @@ GET    /v2/threads/{thread}/log         read     ListEvents
 POST   /v2/threads/{thread}/messages    operate  SendMessage
 DELETE /v2/threads/{thread}/messages/{message} operate  RemoveMessage
 PATCH  /v2/threads/{thread}/messages/{message} operate  EditMessage
-PUT    /v2/threads/{thread}/messages/{message}/held operate  HoldMessage
+DELETE /v2/threads/{thread}/messages/{message}/edits/{edit} operate  LeaveEdit
+PUT    /v2/threads/{thread}/messages/{message}/edits/{edit} operate  BeginEdit
 POST   /v2/threads/{thread}/messages/{message}/move operate  MoveMessage
+POST   /v2/threads/{thread}/messages/{message}/send operate  SendPaused
 PUT    /v2/threads/{thread}/model       operate  ChooseModel
 PUT    /v2/threads/{thread}/notes/{by}  admin    KeepNote
 GET    /v2/threads/{thread}/panels      admin    ListPanels

@@ -31,7 +31,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Hold, ItsPullRequest, TooLate};
+use meh_thread::{Edits, Hold, ItsPullRequest, TooLate};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
 pub use reads::{Reader, Reads};
@@ -191,6 +191,8 @@ pub struct Local {
     pub made_with: Option<Setup>,
     #[serde(flatten)]
     pub hold: Hold,
+    #[serde(default)]
+    pub edits: Edits,
     #[serde(default)]
     pub port: Option<u16>,
     #[serde(default)]

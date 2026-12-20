@@ -10,7 +10,9 @@ use meh_proto::{
     event::{Event, ModelChoice},
     extension::Tried,
     folder::{Look, Seen, Watched},
-    id::{BlobId, DeviceId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId},
+    id::{
+        BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId,
+    },
     outline::Turn,
     ui::{Shown, Tab},
 };
@@ -73,7 +75,7 @@ pub struct ThreadsThere {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub takes_files: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub holds_messages: bool,
+    pub knows_edits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,13 +265,15 @@ pub struct EditMessage {
     pub thread: ThreadId,
     pub message: MessageId,
     pub content: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditId>,
 }
 
 asks_a_thread!(
     EditMessage: PATCH "/v2/threads/{thread}/messages/{message}" (thread, message), Operate => (),
     ThreadCommand: |it| {
-        let (message, content) = (it.message, it.content);
-        ThreadCommand::Edit { message, content }
+        let (message, content, edit) = (it.message, it.content, it.edit);
+        ThreadCommand::Edit { message, content, edit }
     },
     at most WITH_FILES
 );
@@ -286,15 +290,38 @@ asks_a_thread!(
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HoldMessage {
+pub struct BeginEdit {
     pub thread: ThreadId,
     pub message: MessageId,
-    pub held: bool,
+    pub edit: EditId,
 }
 
 asks_a_thread!(
-    HoldMessage: PUT "/v2/threads/{thread}/messages/{message}/held" (thread, message), Operate => (),
-    ThreadCommand: |it| ThreadCommand::Hold { message: it.message, held: it.held }
+    BeginEdit: PUT "/v2/threads/{thread}/messages/{message}/edits/{edit}" (thread, message, edit), Operate => (),
+    ThreadCommand: |it| ThreadCommand::BeginEdit { message: it.message, edit: it.edit }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaveEdit {
+    pub thread: ThreadId,
+    pub message: MessageId,
+    pub edit: EditId,
+}
+
+asks_a_thread!(
+    LeaveEdit: DELETE "/v2/threads/{thread}/messages/{message}/edits/{edit}" (thread, message, edit), Operate => (),
+    ThreadCommand: |it| ThreadCommand::LeaveEdit { message: it.message, edit: it.edit }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendPaused {
+    pub thread: ThreadId,
+    pub message: MessageId,
+}
+
+asks_a_thread!(
+    SendPaused: POST "/v2/threads/{thread}/messages/{message}/send" (thread, message), Operate => (),
+    ThreadCommand: |it| ThreadCommand::SendPaused { message: it.message }
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

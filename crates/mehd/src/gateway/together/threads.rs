@@ -12,8 +12,8 @@ pub use marking::{Unheard, hear, mark_unread, read, read_thread};
 pub use reported::{happened, is_gone, says, says_hello};
 pub use searching::{search_threads, searches};
 pub use sending::{
-    GIVES_UP_AFTER, edit_message, hold_message, passes, remove_message, send_message, sends,
-    takes_files, use_panel,
+    GIVES_UP_AFTER, begin_edit, edit_message, leave_edit, passes, remove_message, send_message,
+    send_paused, sends, takes_files, use_panel,
 };
 pub use starting::{start_thread, starts};
 
@@ -33,7 +33,9 @@ pub fn routes() -> Routes {
         .on(start_thread)
         .on(send_message)
         .on(edit_message)
-        .on(hold_message)
+        .on(begin_edit)
+        .on(leave_edit)
+        .on(send_paused)
         .on(remove_message)
         .on(use_panel)
         .on(read_thread)

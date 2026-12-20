@@ -117,7 +117,8 @@ async fn new_words_for_a_message_are_taken_once_and_only_if_it_came() {
     let (mut bench, thread) = busy().await;
     let id: MessageId = the(ID);
     let words = |text: &str| vec![Block::text(text)];
-    let edit = async |bench: &Bench, text: &str| bench.worker.edit(thread, id, words(text)).await;
+    let edit =
+        async |bench: &Bench, text: &str| bench.worker.edit(thread, id, words(text), None).await;
     let never_came = edit(&bench, "three").await;
     assert!(matches!(never_came, Err(WorkerError::NoMessage)));
 
@@ -151,7 +152,11 @@ async fn new_words_with_a_big_picture_are_known_again() {
     bench.worker.hear(thread, said).await.unwrap();
     let after = bench.worker.after(thread, 0, 100).unwrap();
     let id: MessageId = the(ID);
-    bench.worker.edit(thread, id, words("two")).await.unwrap();
+    bench
+        .worker
+        .edit(thread, id, words("two"), None)
+        .await
+        .unwrap();
     assert_eq!(bench.worker.after(thread, 0, 100).unwrap(), after);
 }
 

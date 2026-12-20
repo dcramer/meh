@@ -1,6 +1,7 @@
 mod looks;
 
 use crate::{
+    board::Ended,
     column::Column,
     holds::Held,
     look::{Look, Theme},
@@ -9,7 +10,7 @@ use crate::{
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
     pull_request::{Drawn, Tone, icon, tests::every as every_pull_request, tone},
-    said::{BlockRef, Place, Said, ScreenRef},
+    said::{About, BlockRef, Place, Said, ScreenRef},
     sidebar, subthreads,
     tells::{Answering, AppReply, Host, Platform, Tells},
 };
@@ -610,6 +611,11 @@ fn tells() -> String {
         Tells::Find {
             seq,
             words: &["text".into()],
+        },
+        Tells::Settled {
+            about: About::Message,
+            message: Some(id(1)),
+            ended: Ended::Taken,
         },
         Tells::Latest,
         Tells::CopyMessage,

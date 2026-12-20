@@ -2,19 +2,20 @@ use crate::{
     answers::Answer,
     asking::Asking,
     blocks::{self, decode},
-    board::{Board, Changed},
+    board::{Board, Changed, Ended},
     copies::{Copies, Copy, OLDER_TURNS},
     frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
     look::Look,
     names::Names,
+    now_ms,
     on_page::OnPage,
     opening::{Opening, Screen},
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, BlockRef, Heard, Opens, Place, Said, ScreenRef},
+    said::{self, About, BlockRef, Heard, Opens, Place, Said, ScreenRef},
     sending::Sending,
     subthreads,
     tabs::Things,
@@ -30,7 +31,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind, Live, Step},
-    id::{BlobId, DeviceId, MessageId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, EditId, MessageId, QuestionId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
 };
@@ -148,6 +149,7 @@ enum What {
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
     AppAnswered(u64, Result<Value, ClientError>),
+    Settled(Option<(About, Option<MessageId>)>, Ended),
 }
 
 struct Mail {
@@ -336,6 +338,7 @@ pub struct Conversation<V> {
     drawing: Option<Span>,
     asking: Option<Asking>,
     printed: BTreeMap<String, Printed>,
+    edits: BTreeMap<MessageId, EditId>,
 }
 
 impl<V: View> Conversation<V> {
@@ -389,6 +392,7 @@ impl<V: View> Conversation<V> {
             drawing: None,
             asking: None,
             printed: BTreeMap::new(),
+            edits: BTreeMap::new(),
         };
         (conversation, came)
     }
@@ -930,6 +934,7 @@ impl<V: View> Conversation<V> {
                 let events = whole.as_deref();
                 self.tell(&Tells::Turn { seq, events });
             }
+            What::Settled(about, ended) => self.settled(about, ended),
             What::AppAnswered(id, answer) => {
                 let reply = &match answer {
                     Ok(result) => AppReply::Result(result),
@@ -1122,13 +1127,15 @@ impl<V: View> Conversation<V> {
     }
 
     fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
-        if let Said::HoldMessage { message, .. } = &said
+        let edit = self.edit_of(&said);
+        if let Said::BeginEdit { message } | Said::LeaveEdit { message } = &said
             && said::has(self.lock().events(), *message)
         {
             board.has_arrived(*message);
         }
-        if let Some(changed) = board.change_unsent(&said) {
+        if let Some(changed) = board.change_unsent(&said, edit) {
             self.shows(board);
+            self.settled(said.about(), Ended::Done);
             return (changed != Changed::Stays).then_some(Wants::Unsent(changed));
         }
         let link = self.link()?;
@@ -1156,13 +1163,14 @@ impl<V: View> Conversation<V> {
             | Said::StopAndSend
             | Said::EditMessage { .. }
             | Said::RemoveMessage { .. }
-            | Said::HoldMessage { .. }
+            | Said::BeginEdit { .. }
+            | Said::LeaveEdit { .. }
             | Said::SendNow { .. }
             | Said::MoveMessage { .. }
             | Said::CancelWait { .. }
             | Said::Suggestion { .. }
             | Said::StopTask { .. } => {
-                self.asks_for(thread, &said, board);
+                self.asks_for(thread, &said, edit, board);
                 return None;
             }
             Said::Resume | Said::AskToFix { .. } => {
@@ -1270,11 +1278,40 @@ impl<V: View> Conversation<V> {
         })
     }
 
-    fn asks_for(&mut self, thread: ThreadId, said: &Said, board: &mut Board) {
-        let told = said.tells(thread, self.lock().events());
-        if let Some(told) = told {
-            board.tell(told);
-            self.shows(board);
+    fn edit_of(&mut self, said: &Said) -> Option<EditId> {
+        let new = || EditId::made_at(now_ms());
+        match said {
+            Said::BeginEdit { message } => Some(*self.edits.entry(*message).or_insert_with(new)),
+            Said::LeaveEdit { message }
+            | Said::EditMessage { message, .. }
+            | Said::SendNow { message }
+            | Said::RemoveMessage { message } => self.edits.remove(message),
+            _ => None,
+        }
+    }
+
+    fn asks_for(&mut self, thread: ThreadId, said: &Said, edit: Option<EditId>, board: &mut Board) {
+        let about = said.about();
+        let told = said.tells(thread, self.lock().events(), edit);
+        let Some((told, link)) = told.zip(self.link()) else {
+            return self.settled(about, Ended::Refused);
+        };
+        let ended = board.tell_and_hear(told);
+        let mail = self.mail();
+        link.spawn(async move {
+            let ended = ended.await.unwrap_or(Ended::Refused);
+            let _ = mail.send(What::Settled(about, ended));
+        });
+        self.shows(board);
+    }
+
+    fn settled(&self, about: Option<(About, Option<MessageId>)>, ended: Ended) {
+        if let Some((about, message)) = about {
+            self.tell(&Tells::Settled {
+                about,
+                message,
+                ended,
+            });
         }
     }
 

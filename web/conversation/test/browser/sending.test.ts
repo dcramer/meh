@@ -80,12 +80,13 @@ test("a message that waits says for whom, and can be changed or removed", async 
   assert.match(await seen(tab, ".tray"), /^Now teh tests\s+Waiting for atlas$/);
   assert.equal(await tab.run("return [...document.querySelectorAll('.tray button')].filter((b) => !b.hidden && b.className !== 'grip').map((b) => b.title).join()"), "Edit,Remove");
   await press(tab, "Edit");
-  assert.deepEqual((await last(tab)).call, "holdMessage");
+  assert.deepEqual((await last(tab)).call, "beginEdit");
   await send(tab, { ...waiting, held: true });
   await tab.run("const field = document.querySelector('.tray textarea'); field.value = 'Now the tests'; field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))");
   const { call, message: id, text } = await last(tab);
   assert.deepEqual([call, id, text], ["editMessage", "a", "Now the tests"]);
   await send(tab, { ...waiting, content: [{ type: "text", text: "Now the tests" }] });
+  await tab.run("meh.hear({ tell: 'settled', about: 'message', message: 'a', ended: 'done' })");
   assert.match(await seen(tab, ".tray"), /Now the tests/);
   await press(tab, "Remove");
   const removed = await last(tab);

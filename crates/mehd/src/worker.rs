@@ -38,8 +38,8 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{
-        BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
-        WaitId,
+        BlobId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
+        ThreadId, WaitId,
     },
     outline::Turn,
     pr::PrDetail,
@@ -237,12 +237,18 @@ enum Command {
     Edit {
         message: MessageId,
         content: Vec<Block>,
+        edit: Option<EditId>,
     },
     Remove(MessageId),
-    Hold {
+    BeginEdit {
         message: MessageId,
-        held: bool,
+        edit: EditId,
     },
+    LeaveEdit {
+        message: MessageId,
+        edit: EditId,
+    },
+    SendPaused(MessageId),
     Move {
         message: MessageId,
         before: Option<MessageId>,
@@ -1009,8 +1015,14 @@ impl Worker {
         thread: ThreadId,
         message: MessageId,
         content: Vec<Block>,
+        edit: Option<EditId>,
     ) -> Result<()> {
-        self.ask(thread, Command::Edit { message, content }).await
+        let command = Command::Edit {
+            message,
+            content,
+            edit,
+        };
+        self.ask(thread, command).await
     }
 
     pub async fn remove(&self, thread: ThreadId, message: MessageId) -> Result<()> {
@@ -1021,13 +1033,26 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.holds_any(thread))?)
     }
 
-    pub async fn hold_message(
+    pub async fn begin_edit(
         &self,
         thread: ThreadId,
         message: MessageId,
-        held: bool,
+        edit: EditId,
     ) -> Result<()> {
-        self.ask(thread, Command::Hold { message, held }).await
+        self.ask(thread, Command::BeginEdit { message, edit }).await
+    }
+
+    pub async fn leave_edit(
+        &self,
+        thread: ThreadId,
+        message: MessageId,
+        edit: EditId,
+    ) -> Result<()> {
+        self.ask(thread, Command::LeaveEdit { message, edit }).await
+    }
+
+    pub async fn send_paused(&self, thread: ThreadId, message: MessageId) -> Result<()> {
+        self.ask(thread, Command::SendPaused(message)).await
     }
 
     pub async fn move_before(

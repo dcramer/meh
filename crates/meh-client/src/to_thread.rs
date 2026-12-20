@@ -1,9 +1,9 @@
 use crate::link::{Asked, Link};
 use meh_link::api::threads::{
-    ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, CancelWait, ChooseModel,
-    DeleteThread, DontResume, DropFolder, EditMessage, HoldMessage, KeepNote, KeepThread,
-    LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread,
-    RestoreThread, StopTask, StopThread, StopTrial,
+    ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
+    ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, KeepNote, KeepThread,
+    LeaveEdit, LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage,
+    RenameThread, RestoreThread, SendPaused, StopTask, StopThread, StopTrial,
 };
 use meh_proto::id::ThreadId;
 
@@ -30,6 +30,13 @@ macro_rules! to_thread {
             #[expect(clippy::disallowed_methods, reason = "the board shows it")]
             pub fn send(self, link: &Link) -> Asked<()> {
                 match self {
+                    Self::BeginEdit(asked) => return link.set_now(asked),
+                    Self::LeaveEdit(asked) => return link.set_now(asked),
+                    Self::EditMessage(asked) => return link.set_now(asked),
+                    Self::RemoveMessage(asked) => return link.set_now(asked),
+                    _ => {}
+                }
+                match self {
                     $(Self::$request(asked) => link.set(asked)),*
                 }
             }
@@ -40,7 +47,9 @@ macro_rules! to_thread {
 to_thread!(
     EditMessage,
     RemoveMessage,
-    HoldMessage,
+    BeginEdit,
+    LeaveEdit,
+    SendPaused,
     MoveMessage,
     StopThread,
     StopTask,

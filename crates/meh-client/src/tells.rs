@@ -1,18 +1,18 @@
 use crate::{
+    board::Ended,
     holds::Held,
     look::Look,
     names::Names,
     on_page::OnPage,
     outbox::Item,
     printed::Printed,
-    said::BlockRef,
-    said::{Place, ScreenRef},
+    said::{About, BlockRef, Place, ScreenRef},
     subthreads,
 };
 use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
-    id::{QuestionId, ThreadId},
+    id::{MessageId, QuestionId, ThreadId},
     pr::PrCard,
 };
 use serde::Serialize;
@@ -153,6 +153,11 @@ pub enum Tells<'a> {
     Find {
         seq: u64,
         words: &'a [String],
+    },
+    Settled {
+        about: About,
+        message: Option<MessageId>,
+        ended: Ended,
     },
     Latest,
     CopyMessage,

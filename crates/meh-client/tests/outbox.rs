@@ -443,7 +443,7 @@ fn a_message_that_waits_can_be_changed_or_removed() {
     app.is_cut_off();
     let first = app.say(thread, "Use tabs");
     let second = app.say(thread, "Delete it");
-    app.outbox.reword(first, "Use spaces", atlas.now_ms());
+    app.outbox.reword(first, "Use spaces", None, atlas.now_ms());
     app.outbox.remove(second, atlas.now_ms());
     atlas.is_back();
     app.has_nothing_left();
@@ -487,7 +487,8 @@ fn a_change_made_after_its_reply_was_lost_follows_it_there() {
         atlas.lose_replies();
         let id = app.say(thread, "Delete everything");
         app.until("it arrives", |_| atlas.told(thread).len() == 2);
-        app.outbox.reword(id, "Keep everything", atlas.now_ms());
+        app.outbox
+            .reword(id, "Keep everything", None, atlas.now_ms());
         app.is_cut_off();
         if quits {
             app = app.quit_and_open();
@@ -528,7 +529,7 @@ fn a_change_to_a_new_thread_that_did_start_is_for_its_first_message() {
     let thread = app.start(TAKES_LONG);
     app.until("it starts", |_| atlas.told(thread).len() == 1);
     let its = app.outbox.rows(thread, &app.index, "atlas", true)[0].id;
-    app.outbox.reword(its, "Be quick", atlas.now_ms());
+    app.outbox.reword(its, "Be quick", None, atlas.now_ms());
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
@@ -583,9 +584,9 @@ fn two_messages_edited_and_removed_while_replies_are_lost() {
     app.until("it arrives", |_| atlas.told(thread).len() == 2);
     app.is_cut_off();
     let two = app.say(thread, "Two");
-    app.outbox.reword(one, "One, changed", atlas.now_ms());
+    app.outbox.reword(one, "One, changed", None, atlas.now_ms());
     let mut app = app.quit_and_open();
-    app.outbox.reword(two, "Two, changed", atlas.now_ms());
+    app.outbox.reword(two, "Two, changed", None, atlas.now_ms());
     app.outbox.remove(one, atlas.now_ms());
     let mut app = app.quit_and_open();
     atlas.is_back();
@@ -610,7 +611,7 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
     atlas.lose_replies();
     let id = app.say(thread, "One");
     app.until("it arrives", |_| atlas.told(thread).len() == 2);
-    app.outbox.reword(id, "Changed here", atlas.now_ms());
+    app.outbox.reword(id, "Changed here", None, atlas.now_ms());
     app.is_cut_off();
     atlas.is_back();
     let is_edit = |kind: &EventKind| matches!(kind, EventKind::MessageEdited { .. });
@@ -760,10 +761,13 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     write(&mut driven, "Now the tests");
     let second = write(&mut driven, "And the docs");
     let text = "And the site".to_owned();
-    let changed = driven.board.change_unsent(&Said::EditMessage {
-        message: second,
-        text,
-    });
+    let changed = driven.board.change_unsent(
+        &Said::EditMessage {
+            message: second,
+            text,
+        },
+        None,
+    );
     assert_eq!(changed, Some(Changed::Stays));
     atlas.is_back();
     driven.until("they arrive", |_| atlas.told(thread).len() == 3);
@@ -824,7 +828,10 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
         ["First", "Now the tests", "And the docs"]
     );
     let send = Said::SendNow { message: came_back };
-    assert_eq!(driven.board.change_unsent(&send), Some(Changed::Stays));
+    assert_eq!(
+        driven.board.change_unsent(&send, None),
+        Some(Changed::Stays)
+    );
     driven.until("it arrives", |_| atlas.told(thread).len() == 4);
     assert_eq!(atlas.told(thread)[3], "And the site");
 }

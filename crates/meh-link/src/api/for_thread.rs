@@ -5,7 +5,7 @@ use meh_proto::{
     event::{ModelChoice, Sender},
     extension::Tried,
     folder::{Look, Seen, Watched},
-    id::{MessageId, QuestionId, SuggestionId, WaitId},
+    id::{EditId, MessageId, QuestionId, SuggestionId, WaitId},
     ui::{Shown, Tab},
 };
 use serde::{Deserialize, Serialize};
@@ -27,13 +27,22 @@ pub enum ThreadCommand {
     Edit {
         message: MessageId,
         content: Vec<Block>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<EditId>,
     },
     Remove {
         message: MessageId,
     },
-    Hold {
+    BeginEdit {
         message: MessageId,
-        held: bool,
+        edit: EditId,
+    },
+    LeaveEdit {
+        message: MessageId,
+        edit: EditId,
+    },
+    SendPaused {
+        message: MessageId,
     },
     Move {
         message: MessageId,
@@ -98,8 +107,9 @@ impl ThreadCommand {
             Self::Send { .. } => "sent a message to",
             Self::Edit { .. } => "changed a queued message in",
             Self::Remove { .. } => "removed a queued message from",
-            Self::Hold { held: true, .. } => "paused a queued message in",
-            Self::Hold { held: false, .. } => "put a message back in the queue of",
+            Self::BeginEdit { .. } => "began to edit a queued message in",
+            Self::LeaveEdit { .. } => "left a queued message as it was in",
+            Self::SendPaused { .. } => "sent a paused message in",
             Self::Move { .. } => "moved a queued message in",
             Self::CancelWait { .. } => "cancelled a wait in",
             Self::StopTask { .. } => "stopped something in the background of",

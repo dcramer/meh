@@ -138,7 +138,7 @@ const onItsWay = new SendingView(context);
 const waits = new Waits(send);
 const heldLine = new HeldLine(send);
 const going = new GoingBox(context);
-const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
+const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }), () => host.platform !== "mobile");
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
@@ -440,7 +440,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
     frames.clear();
-    tray.clear();
+    if (id !== thread) tray.clear();
     menu.close();
     if (viewer.open) viewer.close();
     wholePage.close();
@@ -578,6 +578,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   choose({ number }) {
     dock.choose(number);
+  },
+  settled(told) {
+    tray.settled(told);
   },
   latest() {
     scroll.toBottom();

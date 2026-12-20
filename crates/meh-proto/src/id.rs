@@ -92,6 +92,7 @@ ids! {
     ConnectorId,
     ThreadId,
     MessageId,
+    EditId,
     QuestionId,
     SuggestionId,
     WaitId,

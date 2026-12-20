@@ -2,14 +2,14 @@ use crate::{blocks::reworded, to_thread::ToThread};
 use meh_link::api::{
     SuggestionAct,
     threads::{
-        ActOnSuggestion, CancelWait, DontResume, EditMessage, HoldMessage, MoveMessage,
-        RemoveMessage, StopTask, StopThread,
+        ActOnSuggestion, BeginEdit, CancelWait, DontResume, EditMessage, LeaveEdit, MoveMessage,
+        RemoveMessage, SendPaused, StopTask, StopThread,
     },
 };
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
-    id::{MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
+    id::{EditId, MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,9 +83,11 @@ pub enum Said {
     RemoveMessage {
         message: MessageId,
     },
-    HoldMessage {
+    BeginEdit {
         message: MessageId,
-        held: bool,
+    },
+    LeaveEdit {
+        message: MessageId,
     },
     SendNow {
         message: MessageId,
@@ -177,6 +179,16 @@ pub enum Said {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum About {
+    Edit,
+    Message,
+    Place,
+    Stop,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Heard {
     Ready,
@@ -202,7 +214,12 @@ pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard
 }
 
 impl Said {
-    pub fn tells(&self, thread: ThreadId, events: &[Event]) -> Option<ToThread> {
+    pub fn tells(
+        &self,
+        thread: ThreadId,
+        events: &[Event],
+        edit: Option<EditId>,
+    ) -> Option<ToThread> {
         Some(match self {
             Self::DontResume => DontResume { thread }.into(),
             Self::StopAndSend => StopThread { thread }.into(),
@@ -214,27 +231,32 @@ impl Said {
                         thread,
                         message,
                         content,
+                        edit,
                     }
                     .into(),
                 }
             }
-            Self::HoldMessage { message, held } => {
-                let (message, held) = (*message, *held);
-                HoldMessage {
+            Self::BeginEdit { message } => {
+                let (message, edit) = (*message, edit?);
+                BeginEdit {
                     thread,
                     message,
-                    held,
+                    edit,
+                }
+                .into()
+            }
+            Self::LeaveEdit { message } => {
+                let (message, edit) = (*message, edit?);
+                LeaveEdit {
+                    thread,
+                    message,
+                    edit,
                 }
                 .into()
             }
             Self::SendNow { message } => {
-                let (message, content) = (*message, queued(events, *message)?.to_vec());
-                EditMessage {
-                    thread,
-                    message,
-                    content,
-                }
-                .into()
+                let message = *message;
+                SendPaused { thread, message }.into()
             }
             Self::RemoveMessage { message } => {
                 let message = *message;
@@ -266,6 +288,19 @@ impl Said {
                 let task = task.clone();
                 StopTask { thread, task }.into()
             }
+            _ => return None,
+        })
+    }
+
+    pub fn about(&self) -> Option<(About, Option<MessageId>)> {
+        Some(match self {
+            Self::BeginEdit { message } => (About::Edit, Some(*message)),
+            Self::EditMessage { message, .. }
+            | Self::RemoveMessage { message }
+            | Self::SendNow { message }
+            | Self::TakeBack { message } => (About::Message, Some(*message)),
+            Self::MoveMessage { message, .. } => (About::Place, Some(*message)),
+            Self::StopAndSend => (About::Stop, None),
             _ => return None,
         })
     }
@@ -392,7 +427,7 @@ mod tests {
         ];
         let edits = |message, text: &str| {
             let text = text.to_owned();
-            Said::EditMessage { message, text }.tells(thread, &events)
+            Said::EditMessage { message, text }.tells(thread, &events, None)
         };
         let content = vec![picture(), Block::text("Look here")];
         let edit = |content| {
@@ -400,6 +435,7 @@ mod tests {
                 thread,
                 message,
                 content,
+                edit: None,
             };
             Some(edit.into())
         };
@@ -414,7 +450,7 @@ mod tests {
         let (thread, message) = (ThreadId::made_at(1), MessageId::made_at(1));
         let events = [event(1, sent(message, vec![Block::text("Look")]))];
         let text = " ".to_owned();
-        let told = Said::EditMessage { message, text }.tells(thread, &events);
+        let told = Said::EditMessage { message, text }.tells(thread, &events, None);
         assert_eq!(told, Some(RemoveMessage { thread, message }.into()));
     }
 

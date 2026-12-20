@@ -259,7 +259,7 @@ impl Desk {
             threads: ThreadsThere {
                 hears_once: true,
                 takes_files: true,
-                holds_messages: true,
+                knows_edits: true,
                 ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
@@ -1058,11 +1058,19 @@ impl Desk {
                 }
                 Ok(())
             }
-            ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
+            ThreadCommand::Edit {
+                message,
+                content,
+                edit,
+            } => worker.edit(thread, message, content, edit).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,
-            ThreadCommand::Hold { message, held } => {
-                worker.hold_message(thread, message, held).await
+            ThreadCommand::BeginEdit { message, edit } => {
+                worker.begin_edit(thread, message, edit).await
             }
+            ThreadCommand::LeaveEdit { message, edit } => {
+                worker.leave_edit(thread, message, edit).await
+            }
+            ThreadCommand::SendPaused { message } => worker.send_paused(thread, message).await,
             ThreadCommand::Move { message, before } => {
                 worker.move_before(thread, message, before).await
             }

@@ -102,8 +102,11 @@ function received(message: Posted) {
     case "removeMessage":
       push({ kind: "message_removed", id: message.message });
       break;
-    case "holdMessage":
-      push({ kind: "message_held", id: message.message, held: message.held });
+    case "beginEdit":
+      push({ kind: "message_held", id: message.message, held: true });
+      break;
+    case "leaveEdit":
+      push({ kind: "message_held", id: message.message, held: false });
       break;
     case "sendNow":
       push({ kind: "message_held", id: message.message, held: false });
@@ -122,6 +125,14 @@ function received(message: Posted) {
     case "app":
       page.meh.hear({ tell: "appReply", id: message.id, reply: { result: { content: [{ type: "text", text: "The dev host did nothing." }] } } });
   }
+  settles(message);
+}
+
+function settles(message: Posted) {
+  if (message.call === "beginEdit") return page.meh.hear({ tell: "settled", about: "edit", message: message.message, ended: "done" });
+  if (message.call === "moveMessage") return page.meh.hear({ tell: "settled", about: "place", message: message.message, ended: "done" });
+  if (message.call === "stopAndSend") return page.meh.hear({ tell: "settled", about: "stop", message: null, ended: "done" });
+  if (message.call === "editMessage" || message.call === "removeMessage" || message.call === "sendNow") page.meh.hear({ tell: "settled", about: "message", message: message.message, ended: "done" });
 }
 
 function waiting(): string[] {

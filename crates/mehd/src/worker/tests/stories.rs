@@ -415,7 +415,7 @@ impl Story {
                     return;
                 };
                 let content = vec![Block::text(&word)];
-                if worker.edit(thread, old.id, content).await.is_ok() {
+                if worker.edit(thread, old.id, content, None).await.is_ok() {
                     self.may_be_in_a_lost_session(&old.word);
                     let mut its = self.told.messages.iter_mut();
                     its.find(|it| it.id == old.id).unwrap().word = word;

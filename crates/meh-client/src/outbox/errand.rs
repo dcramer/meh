@@ -9,7 +9,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{MessageId, ThreadId},
+    id::{EditId, MessageId, ThreadId},
 };
 
 #[derive(Debug, PartialEq)]
@@ -32,6 +32,7 @@ pub struct Errand {
     pub(super) content: Vec<Block>,
     pub(super) has_waited: bool,
     pub(super) is_reworded: bool,
+    pub(super) reworded_by: Option<EditId>,
     pub(super) owed: Option<Owed>,
 }
 
@@ -110,6 +111,7 @@ impl Errand {
             thread: self.thread(),
             message: self.id,
             content: self.content.clone(),
+            edit: self.reworded_by,
         };
         edit.into()
     }

@@ -4,6 +4,12 @@ fn id() -> MessageId {
     "00000000000000000000000011".parse().unwrap()
 }
 
+fn edit(which: u64) -> EditId {
+    format!("000000000000000000000000{which:02}")
+        .parse()
+        .unwrap()
+}
+
 fn words(text: &str) -> Vec<Block> {
     vec![Block::text(text)]
 }
@@ -18,9 +24,25 @@ impl Bench {
         self.worker.hear(thread, said).await.unwrap();
     }
 
-    async fn holds(&self, thread: ThreadId, held: bool) {
-        let held = self.worker.hold_message(thread, id(), held);
-        held.await.unwrap();
+    async fn begins(&self, thread: ThreadId, which: u64) {
+        let begun = self.worker.begin_edit(thread, id(), edit(which));
+        begun.await.unwrap();
+    }
+
+    async fn leaves(&self, thread: ThreadId, which: u64) {
+        let left = self.worker.leave_edit(thread, id(), edit(which));
+        left.await.unwrap();
+    }
+
+    async fn sends(&self, thread: ThreadId, text: &str, which: u64) {
+        let sent = self
+            .worker
+            .edit(thread, id(), words(text), Some(edit(which)));
+        sent.await.unwrap();
+    }
+
+    fn log(&self, thread: ThreadId) -> Vec<Event> {
+        self.worker.after(thread, 0, 100).unwrap()
     }
 
     fn holds_it(&self, thread: ThreadId) -> bool {
@@ -31,7 +53,7 @@ impl Bench {
         let thread = self.thread("one").await;
         self.started().await;
         self.queues(thread, "two").await;
-        self.holds(thread, true).await;
+        self.begins(thread, 1).await;
         thread
     }
 }
@@ -55,8 +77,7 @@ async fn a_message_being_edited_isnt_heard_until_its_sent_again() {
     bench.finish().await;
     assert_eq!(bench.how_often_it_heard("two"), 0);
 
-    let better = bench.worker.edit(thread, id(), words("better"));
-    better.await.unwrap();
+    bench.sends(thread, "better", 1).await;
     bench.started().await;
     assert_eq!(bench.how_often_it_heard("better"), 1);
     assert_eq!(bench.how_often_it_heard("two"), 0);
@@ -71,7 +92,7 @@ async fn a_working_agent_doesnt_get_a_message_being_edited_between_two_tool_call
     bench.fake.say(step("a", StepStatus::Running));
     bench.queues(thread, "two").await;
     bench.tell(thread, "three").await;
-    bench.holds(thread, true).await;
+    bench.begins(thread, 1).await;
     bench.fake.say(step("a", StepStatus::Done));
     bench
         .until(|kind| matches!(kind, EventKind::Delivered { .. }))
@@ -85,7 +106,7 @@ async fn a_message_put_back_goes_in_its_old_place() {
     let mut bench = Bench::new();
     let thread = bench.works_with_one_held().await;
     bench.say_as_a_person(thread, "three").await;
-    bench.holds(thread, false).await;
+    bench.leaves(thread, 1).await;
     bench.finish().await;
     bench.started().await;
     assert_eq!(bench.fake.heard()[1], "send two+three");
@@ -102,10 +123,13 @@ async fn stopping_a_thread_doesnt_send_a_message_being_edited() {
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
 
-    bench.holds(thread, false).await;
+    bench.leaves(thread, 1).await;
     assert!(bench.holds_it(thread), "it would only lie in the queue");
-    let same = bench.worker.edit(thread, id(), words("two"));
-    same.await.unwrap();
+    bench.begins(thread, 2).await;
+    bench.leaves(thread, 2).await;
+    assert!(bench.holds_it(thread), "it was paused before");
+    let sent = bench.worker.send_paused(thread, id());
+    sent.await.unwrap();
     bench.started().await;
     assert_eq!(bench.how_often_it_heard("two"), 1);
 }
@@ -118,38 +142,84 @@ async fn sending_an_edited_message_again_restores_its_archived_thread() {
     let archived = bench.worker.archive(thread, Archived::ByHand);
     archived.await.unwrap();
     assert!(bench.holds_it(thread));
-    let sent = bench.worker.edit(thread, id(), words("better"));
-    sent.await.unwrap();
+    bench.sends(thread, "better", 1).await;
     bench.started().await;
     assert!(bench.worker.summary(thread).unwrap().archived.is_none());
     assert_eq!(bench.how_often_it_heard("better"), 1);
 }
 
 #[tokio::test]
-async fn asking_again_to_hold_a_message_changes_nothing() {
+async fn whats_asked_twice_or_late_changes_nothing() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let never_came = bench.worker.hold_message(thread, id(), true).await;
-    assert!(matches!(never_came, Err(WorkerError::NoMessage)));
     bench.queues(thread, "two").await;
-    let log = |bench: &Bench| bench.worker.after(thread, 0, 100).unwrap();
-    for held in [true, false] {
-        bench.holds(thread, held).await;
-        let after = log(&bench);
-        bench.holds(thread, held).await;
-        assert_eq!(log(&bench), after);
-    }
-    bench.holds(thread, true).await;
-    bench.worker.remove(thread, id()).await.unwrap();
-    assert!(!bench.holds_it(thread));
+    bench.begins(thread, 1).await;
+    let begun = bench.log(thread);
+    bench.begins(thread, 1).await;
+    assert_eq!(bench.log(thread), begun);
 
+    bench.sends(thread, "better", 1).await;
+    bench.begins(thread, 2).await;
+    let begun_again = bench.log(thread);
+    bench.begins(thread, 1).await;
+    bench.sends(thread, "better", 1).await;
+    bench.leaves(thread, 1).await;
+    assert_eq!(bench.log(thread), begun_again);
+    assert!(bench.holds_it(thread), "another edit still pauses it");
+
+    bench.leaves(thread, 2).await;
+    bench.leaves(thread, 3).await;
+    let left = bench.log(thread);
+    bench.restart();
+    for which in 1..=3 {
+        bench.begins(thread, which).await;
+    }
+    assert_eq!(bench.log(thread)[..left.len()], left);
+    assert!(!bench.holds_it(thread));
+}
+
+#[tokio::test]
+async fn a_message_edited_before_it_came_is_paused_once_it_comes() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    bench.begins(thread, 1).await;
+    bench.queues(thread, "two").await;
+    bench.is_settled().await;
+    assert!(bench.holds_it(thread));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.leaves(thread, 1).await;
+    bench.started().await;
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+}
+
+#[tokio::test]
+async fn editing_one_the_agent_has_is_refused() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.queues(thread, "two").await;
     bench.finish().await;
     bench.started().await;
-    let too_late = bench.worker.hold_message(thread, id(), true).await;
-    assert!(matches!(too_late, Err(WorkerError::Taken)));
+    let late = bench.worker.begin_edit(thread, id(), edit(1)).await;
+    assert!(matches!(late, Err(WorkerError::Taken)));
+    let late = bench
+        .worker
+        .edit(thread, id(), words("better"), Some(edit(1)));
+    assert!(matches!(late.await, Err(WorkerError::Taken)));
+}
+
+#[tokio::test]
+async fn a_paused_message_can_be_removed() {
+    let mut bench = Bench::new();
+    let thread = bench.works_with_one_held().await;
+    bench.worker.remove(thread, id()).await.unwrap();
+    assert!(!bench.holds_it(thread));
+    bench.finish().await;
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
 }
