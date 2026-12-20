@@ -34,6 +34,36 @@ final class LayoutTests: XCTestCase {
         }
     }
 
+    func testSwipingFromTheEdgePopsAPushedScreenBeforeOpeningTheSidebar() throws {
+        let phone = Phone(paired: true)
+        try XCTSkipIf(phone.hasColumns, "only a drawer competes with the left edge")
+        let sidebar = phone.named("Jump to anything")
+        phone.tap("Settings")
+        phone.gone(sidebar, "the sidebar, once settings is open")
+        phone.tap("Usage")
+        phone.see(phone.named("Back"), "the back button on a pushed screen")
+        phone.shoot("pushed-usage")
+
+        let edge = phone.app.windows.firstMatch
+            .coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 4, dy: phone.window.height * 0.45))
+        edge.press(
+            forDuration: 0.05,
+            thenDragTo: edge.withOffset(CGVector(dx: phone.window.width * 0.65, dy: 0)),
+            withVelocity: .fast,
+            thenHoldForDuration: 0
+        )
+
+        phone.shown(phone.named("Usage"), "settings after swiping back from usage")
+        phone.shown(phone.named("Show the sidebar"), "the sidebar button on settings root")
+        XCTAssertFalse(sidebar.isHittable, "swiping back pops the pushed screen instead of opening the sidebar")
+        phone.shoot("popped-to-settings")
+
+        phone.swipeFromLeftEdge()
+        phone.shown(sidebar, "the sidebar, from settings root")
+        phone.shoot("sidebar-from-settings")
+    }
+
     func testTheSidebarStaysPutWhileYouTypeInTheComposer() throws {
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")

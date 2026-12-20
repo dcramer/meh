@@ -10,6 +10,11 @@ enum Place: Hashable {
     case nothing
 }
 
+private enum SettingsRoute: Hashable {
+    case usage
+    case profile(String)
+}
+
 struct Layout {
     static let sidebar: ClosedRange<CGFloat> = 280...320
     static let readable: CGFloat = 320
@@ -66,7 +71,7 @@ struct Shell: View {
     let acts: Acts
     @State var sidebarOut: Bool
     @Binding var place: Place
-    @State private var profileReturn: Place = .settings
+    @State private var navPath = NavigationPath()
     @State private var promptedSignIn: SignInPrompt?
     @State private var panel: OpenPanel?
     @State private var panelWide = false
@@ -159,21 +164,82 @@ struct Shell: View {
         .animation(Motion.usual, value: sidebarOut)
         .animation(Motion.usual, value: panel != nil)
         .onChange(of: place) { _, now in
-            if case .thread(let thread) = now {
-                if panel?.thread != thread { closePanel() }
-                gateway.open = thread
-                gateway.tell(["ask": "open", "thread": thread])
-            } else {
-                closePanel()
-                gateway.open = nil
-                gateway.tell(["ask": "close"])
+            syncPlace(now)
+        }
+        .onChange(of: navPath.count) { _, count in
+            if count == 0 {
+                switch place {
+                case .usage, .profile:
+                    place = .settings
+                default:
+                    break
+                }
             }
         }
         .onAppear {
-            if case .thread(let thread) = place {
-                gateway.open = thread
-                gateway.tell(["ask": "open", "thread": thread])
+            syncPlace(place)
+        }
+    }
+
+    private var isPushed: Bool {
+        !navPath.isEmpty
+    }
+
+    private func choose(_ chosen: Place) {
+        if chosen == .settings, !navPath.isEmpty {
+            navPath = NavigationPath()
+        }
+        place = chosen
+    }
+
+    private func setNavPath(_ routes: [SettingsRoute], animated: Bool) {
+        var next = NavigationPath()
+        for route in routes {
+            next.append(route)
+        }
+        if animated {
+            navPath = next
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                navPath = next
             }
+        }
+    }
+
+    private func syncPlace(_ now: Place) {
+        switch now {
+        case .thread(let thread):
+            if !navPath.isEmpty { setNavPath([], animated: false) }
+            if panel?.thread != thread { closePanel() }
+            gateway.open = thread
+            gateway.tell(["ask": "open", "thread": thread])
+        case .usage:
+            closePanel()
+            gateway.open = nil
+            gateway.tell(["ask": "close"])
+            setNavPath([.usage], animated: false)
+        case .profile(let id):
+            closePanel()
+            gateway.open = nil
+            gateway.tell(["ask": "close"])
+            setNavPath([.profile(id)], animated: false)
+        case .settings:
+            closePanel()
+            gateway.open = nil
+            gateway.tell(["ask": "close"])
+        default:
+            if !navPath.isEmpty { setNavPath([], animated: false) }
+            closePanel()
+            gateway.open = nil
+            gateway.tell(["ask": "close"])
+        }
+    }
+
+    private func popNav() {
+        if !navPath.isEmpty {
+            navPath.removeLast()
         }
     }
 
@@ -190,7 +256,7 @@ struct Shell: View {
                 .onTapGesture { slide(out: false) }
                 .accessibilityHidden(true)
             Sidebar(place: place, hide: nil) { chosen in
-                place = chosen
+                choose(chosen)
                 slide(out: false)
             }
             .frame(width: width)
@@ -238,7 +304,7 @@ struct Shell: View {
         let showMainCol = !(showingPanel && panelWide && layout.seam == nil)
         return HStack(spacing: 0) {
             if showSidebarCol {
-                Sidebar(place: place, hide: { slide(out: false) }) { chosen in place = chosen }
+                Sidebar(place: place, hide: { slide(out: false) }) { chosen in choose(chosen) }
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)
@@ -286,51 +352,55 @@ struct Shell: View {
             .frame(width: Layout.margin)
             .contentShape(Rectangle())
             .gesture(drag(width: width))
-            .allowsHitTesting(!sidebarOut)
+            .allowsHitTesting(!sidebarOut && !isPushed)
             .accessibilityHidden(true)
     }
 
     private func main(showSidebar: @escaping () -> Void) -> some View {
-        Group {
-            switch place {
-            case .thread(let thread):
-                ThreadScreen(
-                    thread: thread, host: host,
-                    showSidebar: showSidebar,
-                    go: { place = .thread($0) },
-                    openPanel: { kind in
-                        if panel?.thread == thread && panel?.panel == kind {
-                            closePanel()
-                        } else {
-                            gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
+        NavigationStack(path: $navPath) {
+            Group {
+                switch place {
+                case .thread(let thread):
+                    ThreadScreen(
+                        thread: thread, host: host,
+                        showSidebar: showSidebar,
+                        go: { place = .thread($0) },
+                        openPanel: { kind in
+                            if panel?.thread == thread && panel?.panel == kind {
+                                closePanel()
+                            } else {
+                                gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
+                            }
+                        },
+                        panelIsOpen: panel?.thread == thread
+                    )
+                case .newThread:
+                    NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
+                case .settings, .usage, .profile:
+                    SettingsScreen(
+                        showSidebar: showSidebar,
+                        openProfile: { navPath.append(SettingsRoute.profile($0)) },
+                        openUsage: { navPath.append(SettingsRoute.usage) }
+                    )
+                case .notifications:
+                    NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
+                case .nothing:
+                    Empty(showSidebar: showSidebar) { place = .newThread }
+                }
+            }
+            .nativeStackRoot(depth: navPath.count)
+            .navigationDestination(for: SettingsRoute.self) { route in
+                Group {
+                    switch route {
+                    case .usage:
+                        UsageScreen(showSidebar: showSidebar, back: popNav) { id in
+                            navPath.append(SettingsRoute.profile(id))
                         }
-                    },
-                    panelIsOpen: panel?.thread == thread
-                )
-            case .newThread:
-                NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
-            case .usage:
-                UsageScreen(showSidebar: showSidebar, back: { place = .settings }) { id in
-                    profileReturn = .usage
-                    place = .profile(id)
+                    case .profile(let id):
+                        ProfileScreen(id: id, showSidebar: showSidebar, back: popNav)
+                    }
                 }
-            case .settings:
-                SettingsScreen(
-                    showSidebar: showSidebar,
-                    openProfile: { id in
-                        profileReturn = .settings
-                        place = .profile(id)
-                    },
-                    openUsage: { place = .usage }
-                )
-            case .profile(let id):
-                ProfileScreen(id: id, showSidebar: showSidebar) {
-                    place = profileReturn
-                }
-            case .notifications:
-                NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
-            case .nothing:
-                Empty(showSidebar: showSidebar) { place = .newThread }
+                .nativePushDestination()
             }
         }
     }
@@ -420,7 +490,7 @@ struct TopBar<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.leading, sidebarIsBeside ? column.margin : column.margin - IconButton.around)
+        .padding(.leading, back != nil || !sidebarIsBeside ? column.margin - IconButton.around : column.margin)
         .padding(.trailing, column.margin - IconButton.around)
         .frame(height: Size.bar)
     }

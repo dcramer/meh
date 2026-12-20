@@ -268,10 +268,107 @@ private struct PanelResponse: Decodable, Sendable {
     }
 }
 
+private struct PanelDestination: Hashable, Sendable {
+    let panel: String
+    let atJSON: String?
+}
+
 struct PanelPane: View {
     @Binding var panel: OpenPanel
     let canExpand: Bool
     @Binding var isWide: Bool
+    let close: () -> Void
+
+    @State private var stack: [PanelDestination] = []
+    @Environment(\.look) private var look
+
+    private var isInline: Bool {
+        panel.inlineImage != nil || panel.inlineViewJSON != nil
+    }
+
+    var body: some View {
+        NavigationStack(path: $stack) {
+            PanelPage(
+                thread: panel.thread,
+                panelName: panel.panel,
+                atJSON: nil,
+                inlineTitle: panel.inlineTitle,
+                inlineImage: panel.inlineImage,
+                inlineViewJSON: panel.inlineViewJSON,
+                isPushed: false,
+                canExpand: canExpand,
+                isWide: $isWide,
+                switchPanel: { next in
+                    if next != panel.panel {
+                        stack = []
+                        panel = OpenPanel(thread: panel.thread, panel: next)
+                    }
+                },
+                push: { nextAt in
+                    stack.append(PanelDestination(panel: panel.panel, atJSON: nextAt))
+                },
+                back: {},
+                close: close
+            )
+            .nativeStackRoot(depth: stack.count)
+            .navigationDestination(for: PanelDestination.self) { dest in
+                PanelPage(
+                    thread: panel.thread,
+                    panelName: dest.panel,
+                    atJSON: dest.atJSON,
+                    inlineTitle: nil,
+                    inlineImage: nil,
+                    inlineViewJSON: nil,
+                    isPushed: true,
+                    canExpand: canExpand,
+                    isWide: $isWide,
+                    switchPanel: { _ in },
+                    push: { nextAt in
+                        stack.append(PanelDestination(panel: dest.panel, atJSON: nextAt))
+                    },
+                    back: {
+                        if !stack.isEmpty { stack.removeLast() }
+                    },
+                    close: close
+                )
+                .nativePushDestination()
+            }
+        }
+        .background(look.ink)
+        .onAppear { seedStack(for: panel) }
+        .onChange(of: panel) { _, next in seedStack(for: next) }
+    }
+
+    private func seedStack(for target: OpenPanel) {
+        let nextStack: [PanelDestination] =
+            if !isInline, let atJSON = target.atJSON, !atJSON.isEmpty {
+                [PanelDestination(panel: target.panel, atJSON: atJSON)]
+            } else {
+                []
+            }
+        if stack != nextStack {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                stack = nextStack
+            }
+        }
+    }
+}
+
+private struct PanelPage: View {
+    let thread: String
+    let panelName: String
+    let atJSON: String?
+    let inlineTitle: String?
+    let inlineImage: Data?
+    let inlineViewJSON: String?
+    let isPushed: Bool
+    let canExpand: Bool
+    @Binding var isWide: Bool
+    let switchPanel: (String) -> Void
+    let push: (String) -> Void
+    let back: () -> Void
     let close: () -> Void
 
     @State private var loaded: PanelResponse?
@@ -281,7 +378,11 @@ struct PanelPane: View {
     @Environment(\.look) private var look
 
     private var isCodeLookup: Bool {
-        panel.panel == "changes" || panel.panel == "files"
+        panelName == "changes" || panelName == "files"
+    }
+
+    private var loadKey: String {
+        "\(thread)|\(panelName)|\(atJSON ?? "")|\(inlineTitle ?? "")|\(inlineImage?.count ?? 0)|\(inlineViewJSON ?? "")"
     }
 
     var body: some View {
@@ -291,31 +392,25 @@ struct PanelPane: View {
             bodyContent
         }
         .background(look.ink)
-        .task(id: panel) { await load() }
+        .task(id: loadKey) { await load() }
     }
 
     private var header: some View {
         HStack(spacing: 4) {
-            if let up = loaded?.upJSON {
-                IconButton(icon: "chevron-left", name: "Back") {
-                    panel = OpenPanel(thread: panel.thread, panel: panel.panel, atJSON: up == "null" ? nil : up)
-                }
+            if isPushed {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
             }
-            if isCodeLookup && loaded?.upJSON == nil {
+            if isCodeLookup && !isPushed && inlineImage == nil && inlineViewJSON == nil {
                 Segments(
                     choices: [("changes", "Changes"), ("files", "Files")],
                     chosen: Binding(
-                        get: { panel.panel },
-                        set: { next in
-                            if next != panel.panel {
-                                panel = OpenPanel(thread: panel.thread, panel: next)
-                            }
-                        }
+                        get: { panelName },
+                        set: { switchPanel($0) }
                     )
                 )
             } else {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(loaded?.title ?? panel.inlineTitle ?? panel.panel.capitalized)
+                    Text(loaded?.title ?? inlineTitle ?? panelName.capitalized)
                         .font(.heading)
                         .foregroundStyle(look.text)
                         .lineLimit(1)
@@ -327,7 +422,7 @@ struct PanelPane: View {
                             .truncationMode(.middle)
                     }
                 }
-                .padding(.leading, loaded?.upJSON == nil ? 8 : 0)
+                .padding(.leading, isPushed ? 0 : 8)
             }
             Spacer(minLength: 8)
             if canExpand {
@@ -341,7 +436,7 @@ struct PanelPane: View {
 
     @ViewBuilder
     private var bodyContent: some View {
-        if let data = panel.inlineImage, let image = UIImage(data: data) {
+        if let data = inlineImage, let image = UIImage(data: data) {
             ZoomableImage(image: image)
         } else if loading && loaded == nil {
             VStack {
@@ -360,7 +455,7 @@ struct PanelPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if let loaded {
             PanelNodeScroll(node: loaded.view) { nextAt in
-                panel = OpenPanel(thread: panel.thread, panel: panel.panel, atJSON: nextAt)
+                push(nextAt)
             }
         } else {
             Spacer()
@@ -369,29 +464,29 @@ struct PanelPane: View {
 
     private func load() async {
         trouble = nil
-        if let inlineViewJSON = panel.inlineViewJSON,
+        if let inlineViewJSON,
            let data = inlineViewJSON.data(using: .utf8),
            let node = try? JSONDecoder().decode(PanelNode.self, from: data)
         {
             loaded = PanelResponse(
-                title: panel.inlineTitle ?? "Attachment",
+                title: inlineTitle ?? "Attachment",
                 subtitle: nil,
                 upJSON: nil,
                 view: node
             )
             return
         }
-        if panel.inlineImage != nil {
+        if inlineImage != nil {
             loaded = nil
             return
         }
         loading = true
         var ask: [String: Any] = [
             "ask": "panel",
-            "thread": panel.thread,
-            "panel": panel.panel,
+            "thread": thread,
+            "panel": panelName,
         ]
-        if let atJSON = panel.atJSON,
+        if let atJSON,
            let atData = atJSON.data(using: .utf8),
            let atObj = try? JSONSerialization.jsonObject(with: atData)
         {

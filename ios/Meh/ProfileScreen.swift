@@ -44,6 +44,9 @@ struct ProfileScreen: View {
                             .frame(width: Size.row, height: Size.row)
                             .contentShape(Rectangle())
                     }
+                    .menuIndicator(.hidden)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .accessibilityLabel("More")
                     .named("More")
                 }

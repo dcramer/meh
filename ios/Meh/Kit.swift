@@ -29,6 +29,84 @@ extension View {
     func named(_ name: String) -> some View {
         accessibilityIdentifier(name)
     }
+
+    func nativeStackRoot(depth: Int) -> some View {
+        modifier(NativeStackRoot(depth: depth))
+    }
+
+    func nativePushDestination() -> some View {
+        toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+private struct NativeStackRoot: ViewModifier {
+    let depth: Int
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .navigationBar)
+            .background(InteractivePop(ground: look.ink, depth: depth))
+    }
+}
+
+private struct InteractivePop: UIViewControllerRepresentable {
+    let ground: Color
+    let depth: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.coordinator = context.coordinator
+        controller.ground = UIColor(ground)
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: Controller, context: Context) {
+        uiViewController.ground = UIColor(ground)
+        uiViewController.enable()
+        DispatchQueue.main.async { [weak uiViewController] in
+            uiViewController?.enable()
+        }
+    }
+
+    final class Controller: UIViewController {
+        weak var coordinator: Coordinator?
+        var ground: UIColor?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            enable()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            enable()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            enable()
+        }
+
+        func enable() {
+            guard let nav = navigationController else { return }
+            if let ground { nav.view.backgroundColor = ground }
+            coordinator?.navigationController = nav
+            nav.interactivePopGestureRecognizer?.isEnabled = true
+            nav.interactivePopGestureRecognizer?.delegate = coordinator
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var navigationController: UINavigationController?
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav = navigationController else { return false }
+            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+        }
+    }
 }
 
 struct Press: ButtonStyle {
