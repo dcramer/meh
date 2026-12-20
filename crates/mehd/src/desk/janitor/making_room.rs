@@ -5,11 +5,15 @@ use crate::{
     worker::{Cleanup, WorkerError},
     worktree,
 };
-use meh_link::shared::advanced::WorktreeLimit;
+use meh_link::{
+    disk::{Taken, Why},
+    shared::advanced::WorktreeLimit,
+};
 use meh_proto::{
     id::{ProjectId, ThreadId},
-    thread::{Doing, OnItsDevice, Status, Summary},
+    thread::Summary,
 };
+use meh_thread::is_finished;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -46,8 +50,7 @@ fn may_go(summary: &Summary, now_ms: u64) -> bool {
         return folder_can_go(archived_at_ms, now_ms);
     }
     let idle_ms = now_ms.saturating_sub(summary.last_active_ms);
-    let status = Status::of(summary, OnItsDevice::default());
-    summary.now().doing == Doing::Over && status.needs.is_none() && idle_ms >= MAY_STILL_BE_USED_MS
+    is_finished(summary) && idle_ms >= MAY_STILL_BE_USED_MS
 }
 
 fn sort_by_use(folders: &mut [Folder]) {
@@ -80,6 +83,11 @@ impl Desk {
                     continue;
                 }
             }
+            let why = match (is_short, limit) {
+                (false, _) => Why::Unused,
+                (true, WorktreeLimit::Bytes(_)) => Why::OverLimit,
+                (true, _) => Why::LowDisk,
+            };
             let cleaned = self
                 .worker()
                 .make_room(thread, self.cleanup_of(folder.project));
@@ -87,7 +95,7 @@ impl Desk {
                 Ok(Cleanup::Removed) => {
                     all_bytes = all_bytes.saturating_sub(folder.bytes);
                     is_short = self.is_short(limit, all_bytes).await?;
-                    self.has_cleaned_up(thread);
+                    self.has_cleaned_up(thread, why)?;
                     tracing::info!("gen_ai.conversation.id" = %thread, bytes = folder.bytes, is_over, "cleaned up a worktree");
                 }
                 Ok(_) => drop(stayed.0.insert(thread, Instant::now())),
@@ -106,10 +114,10 @@ impl Desk {
         now_ms: u64,
     ) -> Result<(u64, Vec<Folder>), WorkerError> {
         let sizes = self.folder_sizes().unwrap_or_default();
-        let (mut all_bytes, mut folders) = (0, vec![]);
+        let all_bytes = sizes.values().map(Taken::all_bytes).sum();
+        let mut folders = vec![];
         for (thread, project, summary) in self.worker().look_up(|reads| reads.with_a_worktree())? {
-            let bytes = sizes.get(&thread).copied().unwrap_or(0);
-            all_bytes += bytes;
+            let bytes = sizes.get(&thread).map_or(0, Taken::goes_bytes);
             let is_used = self.is_open(thread) || self.known_memory_of(thread) != Some(0);
             if !is_used && !stayed.has_just(thread) && may_go(&summary, now_ms) {
                 folders.push(Folder {
@@ -134,6 +142,9 @@ impl Desk {
         let tree = self.worker().local(thread)?.worktree;
         let last_ms = meh_telemetry::blocking(move || worktree::last_worked_in_ms(&tree)).await?;
         let last_ms = log_error("couldn't tell when a worktree was used", last_ms);
+        if let Some(last_ms) = last_ms {
+            self.is_worked_in_since(thread, last_ms);
+        }
         let unused_ms = last_ms.map(|last_ms| now_ms.saturating_sub(last_ms));
         Ok(unused_ms.is_none_or(|unused_ms| stays_ms.is_none_or(|stays_ms| unused_ms < stays_ms)))
     }

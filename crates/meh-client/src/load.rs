@@ -4,7 +4,7 @@ use crate::{
 };
 use meh_link::{
     api::Index,
-    load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, disk_size, memory_size},
+    load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, memory_size},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -97,51 +97,34 @@ pub fn agents_running(index: &Index, id: DeviceId, load: &Load) -> String {
     format!("{running} of {} agents running", load.most_turns)
 }
 
-pub fn heaviest(index: &Index, load: &Load, report: &LoadReport) -> Vec<Heavy> {
-    let share = |bytes: u64, all: u64| bytes.saturating_mul(1_000) / all.max(1);
-    let mut all: Vec<_> = report
-        .threads
-        .iter()
-        .filter_map(|its| {
-            let sizes = [
-                (its.memory_bytes, memory_size(its.memory_bytes), "memory"),
-                (its.disk_bytes, disk_size(its.disk_bytes), "disk"),
-            ];
-            let said = sizes.iter().filter(|(bytes, ..)| *bytes >= WORTH_SAYING);
-            let said: Vec<_> = said
-                .map(|(_, size, what)| format!("{size} of {what}"))
-                .collect();
-            let listed = index.threads.get(&its.thread)?;
-            let project = project_name(index, listed.project);
-            let about = match listed.summary.archived {
+pub fn heaviest(index: &Index, report: &LoadReport) -> Vec<Heavy> {
+    let mut threads: Vec<_> = report.threads.iter().collect();
+    threads.retain(|its| its.memory_bytes >= WORTH_SAYING);
+    threads.sort_by_key(|its| Reverse(its.memory_bytes));
+    let heavy = threads.into_iter().filter_map(|its| {
+        let listed = index.threads.get(&its.thread)?;
+        let project = project_name(index, listed.project);
+        Some(Heavy {
+            thread: its.thread,
+            title: listed.summary.title.clone(),
+            about: match listed.summary.archived {
                 Some(_) => format!("{project}, archived"),
                 None => project,
-            };
-            let weight = share(its.memory_bytes, load.memory.all_bytes)
-                + share(its.disk_bytes, load.disk.all_bytes);
-            let heavy = Heavy {
-                thread: its.thread,
-                title: listed.summary.title.clone(),
-                about,
-                uses: said.join(", "),
-            };
-            (!said.is_empty()).then_some((weight, heavy))
+            },
+            uses: format!("{} of memory", memory_size(its.memory_bytes)),
         })
-        .collect();
-    all.sort_by_key(|(weight, _)| Reverse(*weight));
-    all.truncate(HEAVIEST);
-    all.into_iter().map(|(_, heavy)| heavy).collect()
+    });
+    heavy.take(HEAVIEST).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{cache::tests::Folder, sidebar::tests::Bench};
-    use meh_link::load::{Room, ThreadLoad};
+    use meh_link::{disk::Taken, load::ThreadLoad};
     use meh_proto::event::Archived;
 
     const GIB: u64 = 1 << 30;
-    const GB: u64 = 1_000_000_000;
 
     #[test]
     fn a_day_has_a_step_for_every_quarter_and_gaps_where_it_was_off() {
@@ -219,34 +202,25 @@ mod tests {
     }
 
     #[test]
-    fn the_threads_that_take_the_biggest_share_come_first() {
+    fn the_threads_that_take_the_most_memory_come_first() {
         let mut bench = Bench::new();
-        let load = Load {
-            memory: Room {
-                left_bytes: 0,
-                all_bytes: 64 * GIB,
-            },
-            disk: Room {
-                left_bytes: 0,
-                all_bytes: 1_000 * GB,
-            },
-            ..Load::default()
-        };
         let small = bench.thread("Fix a typo", |_| {});
         let big = bench.thread("Port the parser", |_| {});
         let old = bench.thread("Try pnpm", |it| it.archived = Some(Archived::Merged));
         let gone = ThreadId::made_at(9);
-        let uses = |thread, memory_bytes, disk_bytes| ThreadLoad {
+        let uses = |thread, memory_bytes| ThreadLoad {
             thread,
             memory_bytes,
-            disk_bytes,
+            disk_bytes: 0,
+            taken: Taken::default(),
+            goes_at_ms: None,
         };
         let report = LoadReport {
             threads: vec![
-                uses(small, 40_000_000, 0),
-                uses(old, 0, 90 * GB),
-                uses(big, 9 * GIB, 12 * GB),
-                uses(gone, 20 * GIB, 0),
+                uses(small, 40_000_000),
+                uses(old, 2 * GIB),
+                uses(big, 9 * GIB),
+                uses(gone, 20 * GIB),
             ],
             ..LoadReport::default()
         };
@@ -257,14 +231,9 @@ mod tests {
             uses: uses.into(),
         };
         let told = [
-            heavy(
-                big,
-                "Port the parser",
-                "api-server",
-                "9 GB of memory, 12 GB of disk",
-            ),
-            heavy(old, "Try pnpm", "api-server, archived", "90 GB of disk"),
+            heavy(big, "Port the parser", "api-server", "9 GB of memory"),
+            heavy(old, "Try pnpm", "api-server, archived", "2 GB of memory"),
         ];
-        assert_eq!(heaviest(&bench.index, &load, &report), told);
+        assert_eq!(heaviest(&bench.index, &report), told);
     }
 }

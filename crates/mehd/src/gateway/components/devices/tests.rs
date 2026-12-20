@@ -29,7 +29,14 @@ fn busy(cores: u32) -> Measured {
         },
         moments: vec![moment],
         memory: [(ThreadId::made_at(1), 5)].into(),
-        disk: Some([(ThreadId::made_at(1), 7)].into()),
+        taken: Some(
+            [(
+                ThreadId::made_at(1),
+                meh_link::disk::Taken::by_a_worktree(7),
+            )]
+            .into(),
+        ),
+        cleaned: None,
     }
 }
 

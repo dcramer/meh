@@ -1,6 +1,7 @@
 use super::*;
 use meh_link::{
     api::devices::GetLoad,
+    disk::{Taken, Why},
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
     shared::advanced::{Limit, WorktreeLimit},
 };
@@ -49,13 +50,15 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
     remote.desk.set_load(load.clone());
     remote
         .desk
-        .has_measured_folders([(thread, 12 * GIB)].into());
+        .has_measured_folders([(thread, Taken::by_a_worktree(12 * GIB))].into());
     remote.desk.has_measured(at[0], &load, memory(9 * GIB));
     let first = until_moments(&remote, &at[..1]).await;
     let its = |memory_bytes| ThreadLoad {
         thread,
         memory_bytes,
         disk_bytes: 12 * GIB,
+        taken: Taken::by_a_worktree(12 * GIB),
+        goes_at_ms: None,
     };
     let moment = Moment {
         at_ms: at[0],
@@ -88,7 +91,9 @@ async fn what_a_thread_uses_goes_once_its_stopped_or_deleted() {
     let (thread, load) = (remote.start("hello").await, nearly_out_of_memory());
     settled(remote.desk.worker()).await;
     remote.desk.set_load(load.clone());
-    remote.desk.has_measured_folders([(thread, GIB)].into());
+    remote
+        .desk
+        .has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into());
     remote
         .desk
         .has_measured(now_ms(), &load, [(thread, GIB)].into());
@@ -134,7 +139,12 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     }
     settled(worker).await;
     const GB: u64 = 1_000_000_000;
-    desk.has_measured_folders(threads.iter().map(|it| (*it, 2 * GB)).collect());
+    desk.has_measured_folders(
+        threads
+            .iter()
+            .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
+            .collect(),
+    );
     desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
     let removed = async || {
@@ -176,6 +186,8 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     };
     until(&mut news, &mut index, finished).await;
     settled(worker).await;
+    desk.set_load(nearly_out_of_memory());
+    desk.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into());
     desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
     let folder = worker.local(thread).unwrap().worktree.path;
     let edited = folder.join("notes.txt");
@@ -191,8 +203,24 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     file.unwrap().set_modified(in_a_day).unwrap();
     assert!(!is_removed_in(23).await);
     assert!(!is_removed_in(25).await, "someone changed a file since");
+    let report = async || load_of(&remote.app, remote.worker).await;
+    let worked_in_ms = in_a_day.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let goes_at_ms = worked_in_ms.as_millis() as u64 + 24 * 60 * 60 * 1000;
+    let is_then = |at_ms: Option<u64>| at_ms.is_some_and(|it| it.abs_diff(goes_at_ms) < 1000);
+    let has_said = |it: &LoadReport| it.threads.iter().any(|its| is_then(its.goes_at_ms));
+    meh_testing::until(report, has_said).await;
+
     assert!(is_removed_in(49).await);
     assert!(!folder.exists());
+    let cleaned = meh_testing::until(report, |it| !it.cleaned.is_empty()).await;
+    let its = &cleaned.cleaned[0];
+    let said = (its.thread, its.why, its.bytes, its.came_back);
+    assert_eq!(said, (thread, Why::Unused, GIB, false));
+    assert_eq!(cleaned.threads, [], "nothing is left");
     remote.send(thread, "Go on").await.unwrap();
     meh_testing::until(async || edited.exists(), |it| *it).await;
+    let is_back = async || !worker.local(thread).unwrap().removed;
+    meh_testing::until(is_back, |it| *it).await;
+    desk.note_what_came_back().unwrap();
+    meh_testing::until(report, |it| it.cleaned[0].came_back).await;
 }

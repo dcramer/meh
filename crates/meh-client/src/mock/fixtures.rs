@@ -9,6 +9,7 @@ use meh_link::{
         usage::{UsageKept, Used},
     },
     client::Paired,
+    disk::{CleanUp, Held, Taken, Why},
     keys::DeviceKey,
     load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad},
     pairing::{Bytes, DeviceKind},
@@ -1166,7 +1167,7 @@ fn worker_info(
     }
 }
 
-fn sample_load_report(load: Load, threads: &[ThreadId], now: u64) -> LoadReport {
+fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadReport {
     let moments = (0..24u64)
         .rev()
         .map(|back| {
@@ -1176,23 +1177,52 @@ fn sample_load_report(load: Load, threads: &[ThreadId], now: u64) -> LoadReport 
                 at_ms,
                 cpu_percent: load.cpu_percent.saturating_sub(15).saturating_add(wave),
                 memory_bytes: load.memory.used_bytes(),
-                threads_bytes: (threads.len() as u64) * 320 * (1 << 20),
+                threads_bytes: (thread_ids.len() as u64) * 320 * (1 << 20),
             }
         })
         .collect();
-    let threads = threads
+    let threads = thread_ids
         .iter()
         .enumerate()
-        .map(|(i, &thread)| ThreadLoad {
-            thread,
-            memory_bytes: (240 + i as u64 * 90) * (1 << 20),
-            disk_bytes: (85 + i as u64 * 40) * (1 << 20),
+        .map(|(i, &thread)| {
+            let i = i as u64;
+            let mut taken = Taken::by_a_worktree((9 + i * 14) * 1_000_000_000);
+            let phone = Held {
+                goes_bytes: (1 - i.min(1)) * 1_200_000_000,
+                stays_bytes: 0,
+            };
+            taken.extensions.insert("ios-simulator".to_owned(), phone);
+            ThreadLoad {
+                thread,
+                memory_bytes: (240 + i * 90) * (1 << 20),
+                disk_bytes: taken.all_bytes(),
+                goes_at_ms: (i > 0).then(|| now + 8 * 60 * 60 * 1000),
+                taken,
+            }
         })
         .collect();
+    let cleaned = [
+        (9, Why::LowDisk),
+        (4, Why::Unused),
+        (3, Why::Archived),
+        (1, Why::Unused),
+    ];
+    let cleaned = cleaned
+        .into_iter()
+        .enumerate()
+        .map(|(at, (back, why))| CleanUp {
+            thread: thread_ids[at % thread_ids.len()],
+            at_ms: now.saturating_sub(back * DAY),
+            why,
+            bytes: (6 + at as u64 * 5) * 1_000_000_000,
+            extensions: vec![],
+            came_back: at == 1,
+        });
     LoadReport {
         load,
         moments,
         threads,
+        cleaned: cleaned.collect(),
     }
 }
 

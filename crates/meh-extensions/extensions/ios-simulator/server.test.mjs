@@ -460,7 +460,8 @@ const tests = () => {
     const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true };
     const isOn = { ...its, buttons: "home,lock,rotate,more" };
     assert.deepEqual(seen, [{ ...its, buttons: "" }, isOn, { ...isOn, used: 1 }, { ...isOn, used: 2 }]);
-    assert.ok(existsSync(join(folder, "data/clean-up")));
+    const leaves = readFileSync(join(folder, "data/clean-up"), "utf8");
+    assert.match(leaves, /^\/.*\/CoreSimulator\/Devices\/ID-0\n$/);
     await works("open");
     assert.equal(states().length, 1);
   });

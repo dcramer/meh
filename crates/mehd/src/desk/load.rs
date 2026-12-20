@@ -2,19 +2,27 @@ use super::{Desk, TRY_AGAIN};
 use crate::{load::Day, words::say};
 use meh_link::{
     api::{Report, ask},
+    disk::{CleanUp, Taken},
     load::Load,
 };
 use meh_proto::id::ThreadId;
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
-type Sizes = BTreeMap<ThreadId, u64>;
+type Sizes = BTreeMap<ThreadId, Taken>;
 
 #[derive(Default)]
 pub(super) struct Measured {
     day: Day,
-    memory: Option<Sizes>,
+    memory: Option<BTreeMap<ThreadId, u64>>,
     folders: Option<Sizes>,
+    cleaned: Option<Vec<CleanUp>>,
+}
+
+#[derive(Default)]
+struct Had {
+    folders: Option<Sizes>,
+    cleaned: Option<Vec<CleanUp>>,
 }
 
 impl Desk {
@@ -66,10 +74,30 @@ impl Desk {
         });
     }
 
-    pub fn has_measured_folders(&self, sizes: BTreeMap<ThreadId, u64>) {
-        self.0
-            .measured
-            .send_modify(|measured| measured.folders = Some(sizes));
+    pub fn has_measured_folders(&self, mut sizes: Sizes) {
+        self.0.measured.send_modify(|measured| {
+            for (thread, had) in measured.folders.take().unwrap_or_default() {
+                if let Some(its) = sizes.get_mut(&thread) {
+                    its.worked_in_ms = had.worked_in_ms;
+                }
+            }
+            measured.folders = Some(sizes);
+        });
+        self.says_whats_taken();
+    }
+
+    fn says_whats_taken(&self) {
+        let sizes = self.folder_sizes().unwrap_or_default();
+        let all_bytes = sizes.values().map(Taken::all_bytes).sum();
+        self.set_info(|info| info.threads.disk_bytes = all_bytes);
+    }
+
+    pub(super) fn is_worked_in_since(&self, thread: ThreadId, at_ms: u64) {
+        self.0.measured.send_if_modified(|measured| {
+            let folders = measured.folders.as_mut();
+            let its = folders.and_then(|folders| folders.get_mut(&thread));
+            its.is_some_and(|its| its.worked_in_ms.replace(at_ms) != Some(at_ms))
+        });
     }
 
     pub(super) fn folder_sizes(&self) -> Option<Sizes> {
@@ -78,15 +106,33 @@ impl Desk {
 
     pub(super) fn has_removed_the_folder_of(&self, thread: ThreadId) {
         self.0.measured.send_if_modified(|measured| {
-            let folders = measured.folders.as_mut();
-            folders.is_some_and(|folders| folders.remove(&thread).is_some())
+            let Some(folders) = measured.folders.as_mut() else {
+                return false;
+            };
+            let Some(its) = folders.remove(&thread) else {
+                return false;
+            };
+            let left = its.once_cleaned_up();
+            if left.all_bytes() > 0 {
+                folders.insert(thread, left);
+            }
+            true
+        });
+        self.says_whats_taken();
+    }
+
+    pub(super) fn has_cleaned(&self, cleaned: Vec<CleanUp>) {
+        self.0.measured.send_if_modified(|measured| {
+            let is_news = measured.cleaned.as_ref() != Some(&cleaned);
+            measured.cleaned = Some(cleaned);
+            is_news
         });
     }
 
     pub(super) async fn hand_over_load(&self, gateway: mpsc::Sender<Report>) {
         let mut measured = self.0.measured.subscribe();
         let handing_over = async {
-            let mut had = None;
+            let mut had = Had::default();
             loop {
                 match self.hand_over_measured(&mut had).await {
                     Ok(()) if measured.changed().await.is_err() => return,
@@ -104,26 +150,32 @@ impl Desk {
         }
     }
 
-    async fn hand_over_measured(&self, had: &mut Option<Sizes>) -> Result<(), String> {
+    async fn hand_over_measured(&self, had: &mut Had) -> Result<(), String> {
         let Some(load) = self.0.held.lock().unwrap().load.clone() else {
             return Ok(());
         };
         let measured = {
             let measured = self.0.measured.borrow();
-            let folders = measured.folders.as_ref();
+            let (folders, cleaned) = (measured.folders.as_ref(), measured.cleaned.as_ref());
             ask::Measured {
                 load,
                 moments: measured.day.moments().to_vec(),
                 memory: measured.memory.clone().unwrap_or_default(),
-                disk: folders.filter(|now| had.as_ref() != Some(now)).cloned(),
+                taken: folders
+                    .filter(|now| had.folders.as_ref() != Some(now))
+                    .cloned(),
+                cleaned: cleaned
+                    .filter(|now| had.cleaned.as_ref() != Some(now))
+                    .cloned(),
             }
         };
         let Some(last) = measured.moments.last().map(|it| it.at_ms) else {
             return Ok(());
         };
-        let disk = measured.disk.clone();
+        let (taken, cleaned) = (measured.taken.clone(), measured.cleaned.clone());
         self.ask(measured).await.map_err(say)?;
-        *had = disk.or(had.take());
+        had.folders = taken.or(had.folders.take());
+        had.cleaned = cleaned.or(had.cleaned.take());
         self.0.measured.send_if_modified(|measured| {
             measured.day.is_handed_over_until(last);
             false

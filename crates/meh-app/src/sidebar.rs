@@ -290,7 +290,7 @@ impl Shell {
         lines.collect()
     }
 
-    fn extension_name(&self, id: &str, cx: &App) -> String {
+    pub(crate) fn extension_name(&self, id: &str, cx: &App) -> String {
         let mut all = self.listed_extensions(cx).into_iter();
         let its = all.find(|it| it.id == id);
         its.map_or_else(|| name_of(id).to_owned(), |it| it.name)

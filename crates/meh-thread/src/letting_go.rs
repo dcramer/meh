@@ -1,8 +1,41 @@
-use meh_proto::{id::ThreadId, thread::Summary};
+use meh_proto::{
+    id::ThreadId,
+    thread::{Doing, OnItsDevice, Status, Summary},
+};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
+
+pub const WORKTREE_STAYS_ARCHIVED_MS: u64 = 5 * 60 * 1000;
+pub const UNSAVED_STAYS_ARCHIVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+#[must_use]
+pub fn worktree_goes_at_ms(
+    summary: &Summary,
+    has_unsaved: bool,
+    finished_stays_ms: Option<u64>,
+) -> Option<u64> {
+    if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
+        let stays_ms = match has_unsaved {
+            true => UNSAVED_STAYS_ARCHIVED_MS,
+            false => WORKTREE_STAYS_ARCHIVED_MS,
+        };
+        return Some(archived_at_ms.saturating_add(stays_ms));
+    }
+    if summary.pinned {
+        return None;
+    }
+    let is_finished = is_finished(summary) && !summary.restored;
+    let stays_ms = finished_stays_ms.filter(|_| is_finished)?;
+    Some(summary.last_active_ms.saturating_add(stays_ms))
+}
+
+#[must_use]
+pub fn is_finished(summary: &Summary) -> bool {
+    let needs = Status::of(summary, OnItsDevice::default()).needs;
+    summary.now().doing == Doing::Over && needs.is_none()
+}
 
 #[must_use]
 pub fn may_let_go(summary: &Summary, stays_ms: Option<u64>, now_ms: u64) -> bool {

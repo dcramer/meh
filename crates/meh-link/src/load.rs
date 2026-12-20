@@ -1,3 +1,4 @@
+use crate::disk::{CleanUp, Taken};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -47,6 +48,7 @@ pub struct LoadReport {
     pub load: Load,
     pub moments: Vec<Moment>,
     pub threads: Vec<ThreadLoad>,
+    pub cleaned: Vec<CleanUp>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,13 +60,17 @@ pub struct Moment {
     pub threads_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadLoad {
     pub thread: ThreadId,
     #[serde(default)]
     pub memory_bytes: u64,
     #[serde(default)]
     pub disk_bytes: u64,
+    #[serde(default)]
+    pub taken: Taken,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_at_ms: Option<u64>,
 }
 
 pub fn moment_of(at_ms: u64) -> u64 {

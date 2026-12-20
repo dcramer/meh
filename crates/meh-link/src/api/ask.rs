@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     answer::{Request, requests},
+    disk::{CleanUp, Taken},
     load::{Load, Moment},
     place::Computer,
     search,
@@ -75,7 +76,9 @@ requests! {
             moments: Vec<Moment>,
             memory: BTreeMap<ThreadId, u64>,
             #[serde(default)]
-            disk: Option<BTreeMap<ThreadId, u64>>,
+            taken: Option<BTreeMap<ThreadId, Taken>>,
+            #[serde(default)]
+            cleaned: Option<Vec<CleanUp>>,
         } => ();
         Describe;
         Commits;

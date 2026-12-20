@@ -161,7 +161,15 @@ fn asks() -> Vec<Value> {
                 "disk": {"left_bytes": 3, "all_bytes": 4}
             },
             "moments": [{"at_ms": 900_000, "cpu_percent": 5, "memory_bytes": 1, "threads_bytes": 1}],
-            "memory": {T: 1}, "disk": {T: 2}
+            "memory": {T: 1},
+            "taken": {T: {
+                "worktree_bytes": 2, "files_bytes": 3,
+                "extensions": {"toy": {"goes_bytes": 4, "stays_bytes": 5}}
+            }},
+            "cleaned": [{
+                "thread": T, "at_ms": 900_000, "why": "low_disk", "bytes": 6,
+                "extensions": ["toy"], "came_back": false
+            }]
         }),
     ]
 }

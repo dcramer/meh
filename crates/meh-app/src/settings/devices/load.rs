@@ -8,8 +8,8 @@ use crate::{
 use gpui_kit::*;
 use meh_client::load::agents_running;
 use meh_link::{
-    api::{WorkerInfo, devices::DeviceState},
-    load::{Load, Short, disk_size},
+    api::devices::DeviceState,
+    load::{Load, Short},
 };
 use meh_proto::id::DeviceId;
 
@@ -52,12 +52,7 @@ fn wanted(load: &Load) -> String {
 }
 
 impl Shell {
-    pub(super) fn render_load(
-        &self,
-        id: DeviceId,
-        info: &WorkerInfo,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn render_load(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let load = hub.loads.last_load(&hub.index, id)?.clone();
         let is_now = hub.index.loads.contains_key(&id);
@@ -67,17 +62,13 @@ impl Shell {
         }
         let turns = agents_running(&self.hub.read(cx).index, id, &load);
         let its = self.hub.read(cx).index.device(id).into_owned();
-        let meters = meters(&load, info, &its, cx);
+        let meters = meters(&load, &its, cx);
         let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
         Some(section_with("Load", ui::quiet(turns, cx), rows))
     }
 }
 
-fn meters(load: &Load, info: &WorkerInfo, its: &DeviceState, cx: &App) -> Stateful<Div> {
-    let folders = match info.threads.disk_bytes {
-        0 => format!("Of {}", load.disk_in_all()),
-        taken => format!("Worktrees take up {}", disk_size(taken)),
-    };
+fn meters(load: &Load, its: &DeviceState, cx: &App) -> Stateful<Div> {
     let meters = [
         (Short::Cpu, "CPU", "", wanted(load)),
         (
@@ -86,7 +77,12 @@ fn meters(load: &Load, info: &WorkerInfo, its: &DeviceState, cx: &App) -> Statef
             " left",
             format!("Of {}", load.memory_in_all()),
         ),
-        (Short::Disk, "Disk", " left", folders),
+        (
+            Short::Disk,
+            "Disk",
+            " left",
+            format!("Of {}", load.disk_in_all()),
+        ),
     ];
     let meters = meters.map(|(what, name, left, note)| {
         let look = look(cx);

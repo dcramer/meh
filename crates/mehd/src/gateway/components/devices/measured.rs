@@ -4,10 +4,12 @@ use crate::gateway::{
 };
 use meh_link::{
     api::ask,
+    disk::{CleanUp, Taken},
     load::{DAY_MS, Load, LoadReport, Moment, ThreadLoad, day_until, moment_of},
     pairing::DeviceKind,
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use meh_thread::worktree_goes_at_ms;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,10 +28,14 @@ pub const TABLES: &str = "CREATE TABLE measured (
          PRIMARY KEY (worker, at_ms)
      ) STRICT, WITHOUT ROWID;";
 
+pub const CLEAN_UPS: &str = "UPDATE measured SET disk = '{}';
+     ALTER TABLE measured ADD COLUMN cleaned TEXT NOT NULL DEFAULT '[]';";
+
 struct Measured {
     load: Load,
     memory: BTreeMap<ThreadId, u64>,
-    disk: BTreeMap<ThreadId, u64>,
+    taken: BTreeMap<ThreadId, Taken>,
+    cleaned: Vec<CleanUp>,
 }
 
 pub fn takes(step: &mut Step, worker: DeviceId, its: &ask::Measured) -> Result<()> {
@@ -48,22 +54,45 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
     let Some(measured) = view.read(|db| measured(db, worker))? else {
         return Ok(LoadReport::default());
     };
-    let (memory, disk) = (&measured.memory, &measured.disk);
-    let threads: BTreeSet<ThreadId> = memory.keys().chain(disk.keys()).copied().collect();
+    let (memory, taken) = (&measured.memory, &measured.taken);
+    let threads: BTreeSet<ThreadId> = memory.keys().chain(taken.keys()).copied().collect();
+    let stays_ms = view.index().state.advanced.finished_stays_ms();
+    let goes_at_ms = |thread: &ThreadId, taken: &Taken| {
+        let listed = view.index().threads.get(thread)?;
+        let is_archived = listed.summary.archived.is_some();
+        let is_chat = view.index().state.is_for_chats(listed.project);
+        let is_used = is_chat || memory.get(thread).is_some_and(|bytes| *bytes > 0);
+        if taken.goes_bytes() == 0 || (is_used && !is_archived) {
+            return None;
+        }
+        let unsaved = listed.there.unsaved.is_some();
+        let goes_at_ms = worktree_goes_at_ms(&listed.summary, unsaved, stays_ms)?;
+        let worked_in_ms = taken.worked_in_ms.filter(|_| !is_archived);
+        let until_unused_ms = worked_in_ms.zip(stays_ms).map(|(at, stays)| at + stays);
+        Some(goes_at_ms.max(until_unused_ms.unwrap_or(0)))
+    };
     let runs_there = |thread: &ThreadId| {
         let listed = view.index().threads.get(thread);
         listed.is_some_and(|listed| listed.worker == worker)
     };
     let threads = threads.into_iter().filter(runs_there);
-    let threads = threads.map(|thread| ThreadLoad {
-        thread,
-        memory_bytes: memory.get(&thread).copied().unwrap_or(0),
-        disk_bytes: disk.get(&thread).copied().unwrap_or(0),
+    let threads = threads.map(|thread| {
+        let taken = taken.get(&thread).cloned().unwrap_or_default();
+        ThreadLoad {
+            thread,
+            memory_bytes: memory.get(&thread).copied().unwrap_or(0),
+            disk_bytes: taken.all_bytes(),
+            goes_at_ms: goes_at_ms(&thread, &taken),
+            taken,
+        }
     });
+    let mut cleaned = measured.cleaned;
+    cleaned.retain(|it| runs_there(&it.thread));
     Ok(LoadReport {
         threads: threads.collect(),
         moments: view.read(|db| moments(db, worker, now_ms))?,
         load: measured.load,
+        cleaned,
     })
 }
 
@@ -72,13 +101,15 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
     let day = day_until(now_ms);
     let kept = *day.start()..=day.end().saturating_add(DAY_MS);
     let is_kept = |it: &&Moment| kept.contains(&it.at_ms) && moment_of(it.at_ms) == it.at_ms;
-    let disk = its.disk.as_ref().map(json);
+    let taken = its.taken.as_ref().map(json);
+    let cleaned = its.cleaned.as_ref().map(json);
     db.execute(
-        "INSERT INTO measured (worker, load, memory, disk)
-         VALUES (?1, ?2, ?3, coalesce(?4, '{}'))
+        "INSERT INTO measured (worker, load, memory, disk, cleaned)
+         VALUES (?1, ?2, ?3, coalesce(?4, '{}'), coalesce(?5, '[]'))
          ON CONFLICT (worker) DO UPDATE SET
-             load = excluded.load, memory = excluded.memory, disk = coalesce(?4, disk)",
-        params![id, json(&its.load), json(&its.memory), disk],
+             load = excluded.load, memory = excluded.memory, disk = coalesce(?4, disk),
+             cleaned = coalesce(?5, cleaned)",
+        params![id, json(&its.load), json(&its.memory), taken, cleaned],
     )?;
     for moment in its.moments.iter().filter(is_kept) {
         db.execute(
@@ -106,16 +137,18 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
 }
 
 fn measured(db: &Connection, worker: DeviceId) -> Stored<Option<Measured>> {
-    let mut query = db.prepare("SELECT load, memory, disk FROM measured WHERE worker = ?1")?;
-    let columns = |row: &rusqlite::Row| <(String, String, String)>::try_from(row);
+    let mut query =
+        db.prepare("SELECT load, memory, disk, cleaned FROM measured WHERE worker = ?1")?;
+    let columns = |row: &rusqlite::Row| <(String, String, String, String)>::try_from(row);
     let found = query.query_row([worker.to_string()], columns).optional()?;
-    let Some((load, memory, disk)) = found else {
+    let Some((load, memory, taken, cleaned)) = found else {
         return Ok(None);
     };
     Ok(Some(Measured {
         load: parse(&load)?,
         memory: parse(&memory)?,
-        disk: parse(&disk)?,
+        taken: parse(&taken)?,
+        cleaned: parse(&cleaned)?,
     }))
 }
 

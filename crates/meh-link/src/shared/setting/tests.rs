@@ -254,7 +254,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             Change::Advanced {
                 limit: Limit::Worktrees(WorktreeLimit::Bytes(100_000_000_000)),
             },
-            "limited each device's worktrees to 100 GB",
+            "limited each device's temporary work to 100 GB",
         ),
     ] {
         assert_eq!(all.does(&change), words);

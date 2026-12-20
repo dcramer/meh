@@ -163,21 +163,21 @@ fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
 pub fn storage(now: &Advanced) -> [Row; 5] {
     let about_finished = match now.finished_days {
         Some(_) => {
-            "After this long without use, a finished thread's worktree goes. Your next message brings it back, without files git ignores."
+            "After this long without use, a finished thread's worktree goes, and what extensions made for it, such as a simulator. Your next message brings the worktree back, without files git ignores."
         }
         None => {
-            "A finished thread keeps its worktree until you archive it, or the limit below is reached."
+            "A finished thread keeps its worktree, and what extensions made for it, until you archive it or the limit below is reached."
         }
     };
     let about_worktrees = match now.worktrees {
         WorktreeLimit::Automatic => {
-            "When a disk is low, or past a size you type, they go sooner: archived threads' first, then finished ones', least recently used first."
+            "Counts all of it on each device. When a disk is low, or past a size you type, archived threads' goes first, then finished ones', least recently used first."
         }
         WorktreeLimit::Bytes(_) => {
-            "The most on each device. Past it, they go sooner: archived threads' first, then finished ones', least recently used first."
+            "The most on each device. Past it, archived threads' goes first, then finished ones', least recently used first."
         }
         WorktreeLimit::Unlimited => {
-            "None go sooner, even when the disk is full. Or type a size, or Automatic."
+            "Nothing goes sooner, even when the disk is full. Or type a size, or Automatic."
         }
     };
     let about_archived = match now.archived_bytes {
@@ -194,16 +194,12 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
     let finished = finished.map(Some).chain([None]);
     [
         Row::among(
-            [
-                "finished-worktrees",
-                "Keep finished worktrees",
-                about_finished,
-            ],
+            ["temporary-work", "Keep temporary work", about_finished],
             Limit::FinishedDays(now.finished_days),
             finished.map(Limit::FinishedDays),
         ),
         Row::typed(
-            ["worktree-limit", "Worktree limit", about_worktrees],
+            ["temporary-limit", "Temporary work limit", about_worktrees],
             Limit::Worktrees(now.worktrees),
             Sized::Worktrees,
         ),

@@ -1,5 +1,6 @@
 mod agent_limit;
 mod day;
+mod disk;
 mod list;
 mod load;
 
@@ -408,8 +409,9 @@ impl Shell {
         content.extend(self.moves_the_gateway(id, cx));
         let waiting = self.what_needs_you(id, &info, &its, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
-        content.extend(self.render_load(id, &info, cx));
+        content.extend(self.render_load(id, cx));
         content.extend(self.render_heaviest(id, cx));
+        content.extend(self.render_disk(id, cx));
         content.push(group(self.device_settings(id, &device, &info, cx)));
         if gateway == Some(id) {
             let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();

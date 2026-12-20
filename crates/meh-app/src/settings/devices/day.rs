@@ -236,9 +236,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let load = hub.loads.last_load(&hub.index, id)?;
         let report = hub.loads.of(id)?;
-        let threads = load::heaviest(&hub.index, load, report);
+        let threads = load::heaviest(&hub.index, report);
         let rows = threads.into_iter().enumerate().map(|(at, heavy)| {
             let to = At::Thread(heavy.thread);
             Row::new(heavy.title)

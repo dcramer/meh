@@ -18,11 +18,11 @@ impl Shell {
         let now = self.hub.read(cx).index.state.advanced;
         let storage = storage(&now).map(|row| self.limit_row(row, window, cx));
         let agents = agents(&now).map(|row| self.limit_row(row, window, cx));
-        vec![
-            Head::new("Advanced").render(),
-            section("Storage", storage),
-            section("Agents", agents),
-        ]
+        let mut content = vec![Head::new("Advanced").render(), section("Storage", storage)];
+        let taken = self.temporary_work_rows(cx);
+        content.extend((!taken.is_empty()).then(|| section("Temporary work now", taken)));
+        content.push(section("Agents", agents));
+        content
     }
 
     fn limit_row(

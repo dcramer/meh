@@ -137,21 +137,23 @@ impl Advanced {
 impl Limit {
     pub fn describe(self) -> String {
         match self {
-            Self::FinishedDays(Some(1)) => "kept finished threads' worktrees for 1 day".to_owned(),
+            Self::FinishedDays(Some(1)) => {
+                "kept finished threads' temporary work for 1 day".to_owned()
+            }
             Self::FinishedDays(Some(days)) => {
-                format!("kept finished threads' worktrees for {days} days")
+                format!("kept finished threads' temporary work for {days} days")
             }
             Self::FinishedDays(None) => {
-                "kept finished threads' worktrees until they're archived".to_owned()
+                "kept finished threads' temporary work until they're archived".to_owned()
             }
             Self::Worktrees(WorktreeLimit::Automatic) => {
-                "let worktrees be cleaned up when a disk is low".to_owned()
+                "let temporary work be cleaned up when a disk is low".to_owned()
             }
             Self::Worktrees(WorktreeLimit::Bytes(bytes)) => {
-                format!("limited each device's worktrees to {}", words(bytes))
+                format!("limited each device's temporary work to {}", words(bytes))
             }
             Self::Worktrees(WorktreeLimit::Unlimited) => {
-                "took the limit off how big worktrees can get".to_owned()
+                "took the limit off temporary work".to_owned()
             }
             Self::ArchivedDays(Some(1)) => "kept archived work for 1 day".to_owned(),
             Self::ArchivedDays(Some(days)) => format!("kept archived work for {days} days"),

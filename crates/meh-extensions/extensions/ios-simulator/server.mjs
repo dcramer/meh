@@ -45,6 +45,7 @@ const IDB = {
 
 const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP } = process.env;
 const known = join(data, "phones.json");
+const devicesFolder = join(homedir(), "Library/Developer/CoreSimulator/Devices");
 const idb = join(cache, `idb-${IDB.version}`);
 const companion = join(idb, "idb_companion");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -991,10 +992,13 @@ const makes = async ({ system, type }) => {
   const kept = all[`${type.name}, ${system.version}`];
   const { devices } = await list("devices");
   if (kept && Object.values(devices).flat().some(({ udid }) => udid === kept)) return kept;
-  writeFileSync(join(data, "clean-up"), "");
+  const leaves = (ids) => writeFileSync(join(data, "clean-up"), ids.map((id) => `${join(devicesFolder, id)}\n`).join(""));
+  leaves(Object.values(all));
   const thread = basename(process.cwd()).slice(0, 40);
   const id = (await simctl("create", `${type.name} (meh, ${thread})`, type.identifier, system.identifier)).trim();
-  writeFileSync(known, JSON.stringify({ ...all, [`${type.name}, ${system.version}`]: id }));
+  const now = { ...all, [`${type.name}, ${system.version}`]: id };
+  writeFileSync(known, JSON.stringify(now));
+  leaves(Object.values(now));
   return id;
 };
 

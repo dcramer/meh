@@ -168,12 +168,10 @@ impl Row {
             FontWeight::MEDIUM
         };
         let words = div()
-            .flex_1()
-            .min_w(if self.stays_on_one_line {
-                px(0.)
-            } else {
-                px(200.)
-            })
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(px(if self.stays_on_one_line { 0. } else { 200. }))
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(1.))

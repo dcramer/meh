@@ -1,4 +1,6 @@
+mod cleaned;
 mod making_room;
+mod measuring;
 
 use crate::{
     desk::Desk,
@@ -8,8 +10,10 @@ use crate::{
     worktree,
 };
 pub use making_room::Stayed;
+pub use measuring::{Owners, Part};
 use meh_link::{
     api::{Threads, family, root},
+    disk::Why,
     shared::Archiving,
 };
 use meh_proto::{
@@ -17,17 +21,16 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::{Doing, Later, Summary},
 };
-use meh_thread::Due;
+use meh_thread::{
+    Due, UNSAVED_STAYS_ARCHIVED_MS as KEEP_UNSAVED_MS, WORKTREE_STAYS_ARCHIVED_MS as KEEP_FOLDER_MS,
+};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    os::unix::fs::MetadataExt as _,
-    path::{Path, PathBuf},
+    collections::{BTreeSet, HashSet},
+    path::Path,
     time::{Duration, Instant},
 };
 
 const EVERY: Duration = Duration::from_secs(60);
-const KEEP_FOLDER_MS: u64 = 5 * 60 * 1000;
-const KEEP_UNSAVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
 const MEASURE: Duration = Duration::from_secs(60 * 60);
@@ -96,6 +99,7 @@ impl Desk {
                 "couldn't make room for worktrees",
                 self.make_room(&mut stayed, now_ms()).await,
             );
+            log_error("couldn't note what came back", self.note_what_came_back());
             log_error("couldn't clean up after chats", self.clean_chats().await);
             log_error("couldn't clean up old files", self.clean_files().await);
             log_error(
@@ -128,24 +132,6 @@ impl Desk {
             }
             tokio::time::sleep(EVERY).await;
         }
-    }
-
-    async fn measure_folders(&self) -> Result<(), WorkerError> {
-        let (mut owners, files) = (HashMap::new(), self.home().files());
-        for (thread, folder) in self.worker().look_up(|reads| reads.folders())? {
-            owners.insert(folder, thread);
-            owners.insert(files.of(thread), thread);
-        }
-        let folders = vec![
-            self.home().worktrees(),
-            self.home().chats(),
-            files.folder().to_owned(),
-        ];
-        let sizes = meh_telemetry::blocking(move || sizes(folders, &owners)).await;
-        let (all, each) = sizes.unwrap_or_default();
-        self.has_measured_folders(each);
-        self.set_info(|info| info.threads.disk_bytes = all);
-        Ok(())
     }
 
     fn find_stale(&self) -> Result<(), WorkerError> {
@@ -291,7 +277,7 @@ impl Desk {
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
             let cleaned = self.worker().clean(thread, cleanup, merged_at, on_unsaved);
             match cleaned.await {
-                Ok(Cleanup::Removed) => self.has_cleaned_up(thread),
+                Ok(Cleanup::Removed) => self.has_cleaned_up(thread, Why::Archived)?,
                 Ok(_) => {}
                 Err(error) => {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
@@ -306,9 +292,11 @@ impl Desk {
         state.projects.get(&project)?.setup.cleanup.clone()
     }
 
-    fn has_cleaned_up(&self, thread: ThreadId) {
+    fn has_cleaned_up(&self, thread: ThreadId, why: Why) -> Result<(), WorkerError> {
+        self.note_a_clean_up(thread, why, now_ms())?;
         self.has_removed_the_folder_of(thread);
         self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
+        Ok(())
     }
 }
 
@@ -334,35 +322,6 @@ fn remove_unused(
     Ok(())
 }
 
-fn sizes(
-    within: Vec<PathBuf>,
-    owners: &HashMap<PathBuf, ThreadId>,
-) -> (u64, BTreeMap<ThreadId, u64>) {
-    const BLOCK: u64 = 512;
-    let (mut all, mut each) = (0, BTreeMap::new());
-    let mut linked = HashSet::new();
-    let mut folders: Vec<_> = within.into_iter().map(|folder| (folder, None)).collect();
-    while let Some((folder, within)) = folders.pop() {
-        let owner = within.or_else(|| owners.get(&folder).copied());
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            let Ok(info) = entry.metadata() else { continue };
-            if info.is_dir() {
-                folders.push((entry.path(), owner));
-                continue;
-            }
-            if info.nlink() > 1 && !linked.insert((info.dev(), info.ino())) {
-                continue;
-            }
-            let bytes = info.blocks() * BLOCK;
-            all += bytes;
-            if let Some(owner) = owner {
-                *each.entry(owner).or_default() += bytes;
-            }
-        }
-    }
-    (all, each)
-}
-
 fn keeps_its_family(summary: &Summary) -> bool {
     let now = summary.now();
     let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
@@ -385,26 +344,6 @@ mod tests {
     use meh_testing::Pretend as _;
 
     pub const HOUR: u64 = 60 * 60 * 1000;
-
-    #[test]
-    fn a_folder_counts_for_its_thread_and_a_file_linked_twice_counts_once() {
-        let folder = meh_testing::Folder::new();
-        let (tree, other) = (folder.join("meh/fix"), folder.join("meh/left-behind"));
-        std::fs::create_dir_all(tree.join("target/deps")).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let big = vec![7; 1_000_000];
-        std::fs::write(tree.join("target/deps/app"), &big).unwrap();
-        std::fs::hard_link(tree.join("target/deps/app"), tree.join("target/app")).unwrap();
-        std::fs::write(other.join("notes"), &big).unwrap();
-
-        let thread = ThreadId::made_at(1);
-        let owners = HashMap::from([(tree, thread)]);
-        let (all, each) = sizes(vec![folder.clone()], &owners);
-        let about = |bytes: u64, wanted: u64| bytes.abs_diff(wanted) < 100_000;
-        assert!(about(all, 2_000_000), "{all}");
-        assert_eq!(each.len(), 1);
-        assert!(about(each[&thread], 1_000_000), "{each:?}");
-    }
 
     pub fn a_wait() -> Wait {
         Wait {

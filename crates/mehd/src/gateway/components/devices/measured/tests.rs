@@ -1,11 +1,15 @@
 use super::*;
-use meh_link::load::{MOMENT_MS, MOMENTS};
+use meh_link::{
+    disk::Why,
+    load::{MOMENT_MS, MOMENTS},
+};
 
 const NOW: u64 = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
 
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(TABLES).unwrap();
+    db.execute_batch(CLEAN_UPS).unwrap();
     db
 }
 
@@ -26,7 +30,8 @@ fn with(moments: Vec<Moment>) -> ask::Measured {
         },
         moments,
         memory: BTreeMap::new(),
-        disk: None,
+        taken: None,
+        cleaned: None,
     }
 }
 
@@ -71,15 +76,62 @@ fn folders_stay_as_they_were_until_theyre_measured_again() {
     let sends = |memory: u64, disk: Option<u64>| {
         let its = ask::Measured {
             memory: [(one, memory)].into(),
-            disk: disk.map(|bytes| [(other, bytes)].into()),
+            taken: disk.map(|bytes| [(other, Taken::by_a_worktree(bytes))].into()),
             ..with(vec![])
         };
         put(&db, worker, &its, NOW).unwrap();
         let kept = measured(&db, worker).unwrap().unwrap();
-        (kept.memory[&one], kept.disk.get(&other).copied())
+        (
+            kept.memory[&one],
+            kept.taken.get(&other).map(Taken::all_bytes),
+        )
     };
     assert_eq!(sends(1, None), (1, None));
     assert_eq!(sends(2, Some(7)), (2, Some(7)));
     assert_eq!(sends(3, None), (3, Some(7)));
     assert_eq!(sends(3, Some(5)), (3, Some(5)));
+}
+
+#[test]
+fn clean_ups_stay_until_a_device_sends_others() {
+    let (db, worker) = (database(), DeviceId::made_at(1));
+    let thread = ThreadId::made_at(1);
+    let clean_up = |at_ms| CleanUp {
+        thread,
+        at_ms,
+        why: Why::Unused,
+        bytes: 7,
+        extensions: vec![],
+        came_back: false,
+    };
+    let sends = |cleaned: Option<Vec<CleanUp>>| {
+        let its = ask::Measured {
+            cleaned,
+            ..with(vec![])
+        };
+        put(&db, worker, &its, NOW).unwrap();
+        measured(&db, worker).unwrap().unwrap().cleaned
+    };
+    assert_eq!(sends(None), []);
+    assert_eq!(sends(Some(vec![clean_up(1)])), [clean_up(1)]);
+    assert_eq!(sends(None), [clean_up(1)]);
+    assert_eq!(sends(Some(vec![])), []);
+}
+
+#[test]
+fn sizes_from_before_extensions_counted_are_measured_again() {
+    let (db, worker) = (Connection::open_in_memory().unwrap(), DeviceId::made_at(1));
+    db.execute_batch(TABLES).unwrap();
+    let load = json(&Load::default());
+    let old = params![
+        worker.to_string(),
+        load,
+        "{}",
+        format!("{{\"{}\":7}}", ThreadId::made_at(1))
+    ];
+    db.execute("INSERT INTO measured VALUES (?1, ?2, ?3, ?4)", old)
+        .unwrap();
+    db.execute_batch(CLEAN_UPS).unwrap();
+    let kept = measured(&db, worker).unwrap().unwrap();
+    assert!(kept.taken.is_empty() && kept.cleaned.is_empty());
 }

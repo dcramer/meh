@@ -239,8 +239,9 @@ If a server notices later that this changed, it sends the same line to `MEH_SCRE
 
 ### Cleaning up
 
-meh deletes `PLUGIN_DATA`, and ends every program the server started. For anything else it leaves on the device, put an empty
-file called `clean-up` in `PLUGIN_DATA`. Before that folder goes, or once a finished thread's
+meh deletes `PLUGIN_DATA`, and ends every program the server started. For anything else it leaves on the device, put a
+file called `clean-up` in `PLUGIN_DATA`, and list the full path of each folder it made there, one per line. meh counts them
+as temporary work, and shows how much of a disk your extension uses. Before that folder goes, or once a finished thread's
 [worktree](/docs/worktrees/#deleting-it-without-losing-work) went, meh starts the server once more with `MEH_CLEAN_UP` set. It
 has a minute, and then has to exit. meh deletes `clean-up` afterwards, so ask again if the thread goes on.
 

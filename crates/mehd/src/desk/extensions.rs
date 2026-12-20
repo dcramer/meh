@@ -2,7 +2,10 @@ mod here;
 
 pub use here::{Here, wanted_by};
 
-use super::Desk;
+use super::{
+    Desk,
+    janitor::{Owners, Part},
+};
 use crate::{
     connectors, log_error,
     mcp::{self, Start},
@@ -18,7 +21,7 @@ use meh_proto::{
     id::ThreadId,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -173,6 +176,15 @@ impl Desk {
         self.worker().set_setting(GONE, &gone)
     }
 
+    pub(super) fn finds_what_extensions_leave(&self) -> impl FnOnce() -> Owners + use<> {
+        let (state, home) = (self.state(), self.home().clone());
+        let ids = state.extensions.keys();
+        let ids: HashMap<_, _> = ids
+            .map(|id| (here::folder_of(&state, id), id.clone()))
+            .collect();
+        move || left_in(&home.extensions().join(DATA), &home.0, &ids)
+    }
+
     pub async fn tidy_extensions(&self) -> Result<(), WorkerError> {
         self.forget_trials_that_are_over()?;
         let Some(state) = self.heard_state() else {
@@ -323,6 +335,26 @@ fn to_clean_up(
     Ok(all)
 }
 
+fn left_in(data: &Path, home: &Path, ids: &HashMap<String, String>) -> Owners {
+    let mut owners = Owners::new();
+    let all = within(data).unwrap_or_default().into_iter();
+    let all = all.filter_map(|(thread, folder)| Some((thread.parse().ok()?, folder)));
+    for (thread, folder) in all {
+        for (name, data) in within(&folder).unwrap_or_default() {
+            let id = ids.get(&name).cloned();
+            let id = id.unwrap_or_else(|| here::name_in(&name).to_owned());
+            let made = fs::read_to_string(data.join(CLEAN_UP)).unwrap_or_default();
+            let made = made.lines().map(|line| PathBuf::from(line.trim()));
+            for path in made.filter(|path| path.is_absolute() && !home.starts_with(path)) {
+                let its = (thread, Part::MadeBy(id.clone()));
+                owners.entry(path).or_insert(its);
+            }
+            owners.insert(data, (thread, Part::KeptBy(id)));
+        }
+    }
+    owners
+}
+
 fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
     let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     for (outer, folder) in within(folder)? {
@@ -396,6 +428,25 @@ mod tests {
             let its = fs::read_to_string(root.join("server.mjs")).unwrap();
             assert_eq!(its.len(), 1 << 16);
         }
+    }
+
+    #[test]
+    fn what_an_extension_says_it_made_counts_apart_from_what_it_keeps() {
+        let all = meh_testing::Folder::new();
+        let (thread, data) = (ThreadId::made_at(1), all.join("data"));
+        let its = data.join(thread.to_string()).join("phone.7");
+        fs::create_dir_all(&its).unwrap();
+        let home = all.join("home");
+        let lists = format!("/devices/one\n\nrelative\n/\n{}\n", all.display());
+        fs::write(its.join(CLEAN_UP), lists).unwrap();
+        let ids = HashMap::from([("phone.7".to_owned(), "from/phone".to_owned())]);
+        let id = || "from/phone".to_owned();
+        let left = left_in(&data, &home, &ids);
+        let wanted = [
+            (PathBuf::from("/devices/one"), (thread, Part::MadeBy(id()))),
+            (its, (thread, Part::KeptBy(id()))),
+        ];
+        assert_eq!(left, wanted.into());
     }
 
     #[test]
