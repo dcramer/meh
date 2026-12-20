@@ -1,3 +1,4 @@
+mod limits;
 mod session;
 mod terms;
 mod translator;
@@ -20,7 +21,7 @@ use crate::{
     search_path,
 };
 use meh_link::release::Version;
-use meh_proto::{profile::Harness, skills::Skill};
+use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
 use reqwest::Client;
 use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
@@ -206,6 +207,20 @@ impl ProbesTrait for Probes {
         _: &'a Asks,
     ) -> Reply<'a, Known> {
         Box::pin(async { Err("Antigravity can't say what it heard".to_owned()) })
+    }
+
+    fn limits<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Option<Vec<Reading>>> {
+        Box::pin(async move {
+            if !limits::has_any(sign_in) {
+                return Ok(None);
+            }
+            let program = shop.programs.ready(HARNESS)?;
+            limits::ask(&program.path).await.map(Some)
+        })
     }
 
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck {

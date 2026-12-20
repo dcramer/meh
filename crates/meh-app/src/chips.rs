@@ -107,10 +107,11 @@ impl Shell {
     pub fn room_left(&self, cx: &App) -> Option<(String, Room)> {
         let index = &self.hub.read(cx).index;
         let id = self.profile(cx)?;
-        let profile = index.state.profiles.get(&id)?;
-        let readings = index.quotas.get(&id).map_or(&[][..], |readings| readings);
-        let room = Room::of(profile, readings, meh_client::now_ms());
-        Some((profile.name.clone(), room))
+        let model = self
+            .choice(cx)
+            .map_or_else(String::new, |choice| choice.model);
+        let room = Room::with_model(index, id, &model, meh_client::now_ms())?;
+        Some((index.state.profiles.get(&id)?.name.clone(), room))
     }
 
     fn chips_at(&self, fit: Fit, cx: &App) -> Vec<Chip> {

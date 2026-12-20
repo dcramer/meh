@@ -38,14 +38,10 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
     } else if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
         elsewhere.about.to_owned()
     } else {
-        match &harness::about(profile.harness).limits {
-            harness::Limits::OnlyOnceHit { about } => (*about).to_owned(),
-            harness::Limits::Reported { elsewhere } => {
-                match latest.iter().map(|r| r.as_of_ms).max() {
-                    None => "Its limits show here after its first reply.".to_owned(),
-                    Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
-                }
-            }
+        let elsewhere = harness::about(profile.harness).limits_elsewhere;
+        match latest.iter().map(|r| r.as_of_ms).max() {
+            None => "Its limits show here after its first reply.".to_owned(),
+            Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
         }
     };
     Limits {
@@ -119,7 +115,7 @@ fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
     let window = if words::is_general(latest) {
         latest.window.clone()
     } else {
-        format!("{} {}", capital(&latest.limit), latest.window)
+        format!("{} {}", capital(latest.limit_name()), latest.window)
     };
     Some(format!(
         "At this pace the {window} runs out around {}, {} before it resets.",
@@ -129,9 +125,8 @@ fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
 }
 
 pub fn meters(readings: &[Reading], now: u64) -> Vec<(String, f64, bool)> {
-    let mut general: Vec<_> = readings
-        .iter()
-        .filter(|reading| words::is_general(reading))
+    let mut general: Vec<_> = words::for_any_model(readings, now)
+        .into_iter()
         .filter_map(|reading| {
             let left = reading.left_percent(now)?;
             Some((reading.window.clone(), left, is_old(reading.as_of_ms, now)))

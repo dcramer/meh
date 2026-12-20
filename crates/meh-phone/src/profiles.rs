@@ -1,6 +1,6 @@
 use meh_client::{
     compose,
-    harness::{By, Limits, about},
+    harness::{By, about},
     system::{System, device_icon},
     words,
 };
@@ -102,13 +102,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     } else if let Some(elsewhere) = meh_client::harness::limits_seen_elsewhere(&profile.account) {
         Some(format!("{} doesn't tell meh what's left.", elsewhere.on))
     } else {
-        Some(match about(profile.harness).limits {
-            Limits::Reported { .. } => "Shown after its first reply.".to_owned(),
-            Limits::OnlyOnceHit { .. } => format!(
-                "{} only tells you once you've hit a limit.",
-                profile.harness.name()
-            ),
-        })
+        Some("Shown after its first reply.".to_owned())
     };
     json!({
         "id": id,

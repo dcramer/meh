@@ -1,6 +1,7 @@
 use crate::{
     desk::Desk,
     log_error,
+    store::ends_a_turn,
     worker::{Update, WorkerError},
 };
 use meh_proto::{
@@ -28,6 +29,9 @@ impl Desk {
                             log_error("couldn't write a title", titled);
                         })
                     });
+                }
+                Ok(Update::Event { event, summary, .. }) if ends_a_turn(&event.kind) => {
+                    self.0.limits_due.add([summary.profile]);
                 }
                 Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
                 Ok(_) | Err(RecvError::Lagged(_)) => {}

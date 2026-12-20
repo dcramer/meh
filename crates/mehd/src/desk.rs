@@ -8,6 +8,7 @@ mod found_servers;
 mod guarded;
 mod janitor;
 mod known_folders;
+mod limits;
 mod load;
 pub mod models;
 mod new_projects;
@@ -125,6 +126,7 @@ struct Inner {
     asked: Mutex<Asked>,
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
+    limits_due: limits::Due,
     cloning: tokio::sync::Mutex<()>,
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
@@ -309,6 +311,7 @@ impl Desk {
             asked: Mutex::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
+            limits_due: limits::Due::default(),
             cloning: tokio::sync::Mutex::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),

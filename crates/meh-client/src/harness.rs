@@ -6,7 +6,7 @@ pub struct About {
     pub key: Key,
     pub site: &'static Site,
     pub accounts: Accounts,
-    pub limits: Limits,
+    pub limits_elsewhere: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,11 +69,6 @@ pub struct Accounts {
     pub signed_in_nameless: Option<&'static str>,
 }
 
-pub enum Limits {
-    Reported { elsewhere: &'static str },
-    OnlyOnceHit { about: &'static str },
-}
-
 const BILLED: &str = "Billed per use";
 
 const CLAUDE_CODE: About = About {
@@ -100,9 +95,7 @@ const CLAUDE_CODE: About = About {
         nameless: "Subscription",
         signed_in_nameless: None,
     },
-    limits: Limits::Reported {
-        elsewhere: "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-    },
+    limits_elsewhere: "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
 };
 
 const CODEX: About = About {
@@ -129,9 +122,7 @@ const CODEX: About = About {
         nameless: "Subscription",
         signed_in_nameless: None,
     },
-    limits: Limits::Reported {
-        elsewhere: "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-    },
+    limits_elsewhere: "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
 };
 
 const ANTIGRAVITY: About = About {
@@ -163,9 +154,7 @@ const ANTIGRAVITY: About = About {
         nameless: "Google account",
         signed_in_nameless: Some("Signed in with Google"),
     },
-    limits: Limits::OnlyOnceHit {
-        about: "Antigravity only tells you once you've hit a limit, and when it resets.",
-    },
+    limits_elsewhere: "Antigravity on other devices uses the same limits, and shows up here after this profile's next reply.",
 };
 
 pub fn about(of: Harness) -> &'static About {

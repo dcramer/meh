@@ -12,14 +12,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    compose,
-    harness::{self, Limits},
-    limits,
-    sidebar::Page,
-    usage::DAYS_SHOWN,
-    words,
-};
+use meh_client::{compose, harness, limits, sidebar::Page, usage::DAYS_SHOWN, words};
 use meh_link::{
     api::{
         profiles::RemoveProfile,
@@ -220,14 +213,7 @@ impl Shell {
                 let words = format!("{on} doesn't tell meh what's left.");
                 row.child(ui::quiet(words, cx)).child(see)
             } else {
-                let words = match harness::about(profile.harness).limits {
-                    Limits::Reported { .. } => "Shown after its first reply.".to_owned(),
-                    Limits::OnlyOnceHit { .. } => {
-                        let agent = profile.harness.name();
-                        format!("{agent} only tells you once you've hit a limit.")
-                    }
-                };
-                row.child(ui::quiet(words, cx))
+                row.child(ui::quiet("Shown after its first reply.", cx))
             }
         };
         Some(section("Limits", [row]))

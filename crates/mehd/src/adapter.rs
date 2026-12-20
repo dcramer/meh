@@ -98,6 +98,10 @@ pub fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
     Box::pin(async { Err("this agent runs nothing in the background".to_owned()) })
 }
 
+pub fn says_its_limits_as_it_works<'a>() -> Reply<'a, Option<Vec<Reading>>> {
+    Box::pin(async { Ok(None) })
+}
+
 pub struct Launch {
     pub thread: ThreadId,
     pub title: Option<String>,
@@ -168,6 +172,9 @@ pub trait Catalog: Send + Sync {
     }
     fn check_key<'a>(&'a self, _: Harness, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
+    }
+    fn limits(&self, _: ProfileId) -> Reply<'_, Option<Vec<Reading>>> {
+        says_its_limits_as_it_works()
     }
     fn title<'a>(&'a self, _: ProfileId, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("this agent can't write titles".to_owned()) })

@@ -19,7 +19,7 @@ use crate::{
     search_path,
 };
 use meh_link::release::Version;
-use meh_proto::{profile::Harness, skills::Skill};
+use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
 use reqwest::Client;
 use serde_json::Value;
 use std::{
@@ -293,6 +293,14 @@ impl ProbesTrait for Probes {
             let asked = lease.sidecar.what_it_heard(sign_in, asks).await;
             asked.map_err(|error| error.to_string())
         })
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+    ) -> Reply<'a, Option<Vec<Reading>>> {
+        adapter::says_its_limits_as_it_works()
     }
 
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck {

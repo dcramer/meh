@@ -197,17 +197,29 @@ impl Room {
         if profile.account.pays_per_use() {
             return Self::PerUse;
         }
-        Self::tightest(readings.iter().filter(|r| is_general(r)), now)
+        Self::tightest(for_any_model(readings, now).into_iter(), now)
+    }
+
+    pub fn with_model(index: &Index, id: ProfileId, model: &str, now: u64) -> Option<Self> {
+        let profile = index.state.profiles.get(&id)?;
+        let readings = index.quotas.get(&id).map_or(&[][..], |readings| readings);
+        let whole = Self::of(profile, readings, now);
+        if whole == Self::PerUse || readings.iter().any(is_general) {
+            return Some(whole);
+        }
+        let mut all = index.models.get(&id).into_iter().flat_map(|its| &its.all);
+        let own = all.find(|its| its.model.id == model);
+        let own = own.map(|its| Self::of_model(&its.model, readings, now));
+        Some(own.filter(|own| *own != Self::Unknown).unwrap_or(whole))
     }
 
     pub fn of_model(model: &Model, readings: &[Reading], now: u64) -> Self {
         let words = [model.id.to_lowercase(), model.name.to_lowercase()];
         let own = readings.iter().filter(|reading| {
             let limit = reading.limit_name().to_lowercase();
-            !is_general(reading)
-                && words
-                    .iter()
-                    .any(|word| !word.is_empty() && (limit.contains(word) || word.contains(&limit)))
+            let names = || limit.split(" and ");
+            let is_in = |word: &String| names().any(|its| its.contains(word) || word.contains(its));
+            !is_general(reading) && words.iter().any(|word| !word.is_empty() && is_in(word))
         });
         Self::tightest(own, now)
     }
@@ -265,6 +277,21 @@ pub fn is_general(reading: &Reading) -> bool {
     matches!(limit, "" | "all") || Harness::ALL.iter().any(|of| of.main_limit() == limit)
 }
 
+pub fn for_any_model(readings: &[Reading], now: u64) -> Vec<&Reading> {
+    let general: Vec<_> = readings.iter().filter(|r| is_general(r)).collect();
+    if !general.is_empty() {
+        return general;
+    }
+    let room = |limit: &str| Room::tightest(limited_by(readings, limit), now).rank();
+    let limits = readings.iter().map(|r| r.limit.as_str());
+    let most = limits.reduce(|a, b| if room(b) > room(a) { b } else { a });
+    most.map_or_else(Vec::new, |most| limited_by(readings, most).collect())
+}
+
+fn limited_by<'a>(readings: &'a [Reading], limit: &str) -> impl Iterator<Item = &'a Reading> {
+    readings.iter().filter(move |r| r.limit == limit)
+}
+
 pub fn same_day(a: u64, b: u64) -> bool {
     local(a).date() == local(b).date()
 }
@@ -289,6 +316,7 @@ pub fn sentence(why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::agents::ModelsOf;
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -417,6 +445,54 @@ mod tests {
             Room::of(&profile, &readings, NOW).say(NOW),
             "90% of week left"
         );
+    }
+
+    #[test]
+    fn where_each_limit_is_for_some_models_only_the_one_you_picked_is_out() {
+        let mut bench = crate::sidebar::tests::Bench::new();
+        let id = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let google = Profile {
+            harness: Harness::Antigravity,
+            ..profile(account)
+        };
+        let group = |limit: &str, name: &str, window: &str, used: f64| Reading {
+            name: Some(name.into()),
+            ..reading(limit, window, used, NOW + HOUR)
+        };
+        let readings = vec![
+            group("gemini", "Gemini", "5-hour", 100.0),
+            group("gemini", "Gemini", "week", 40.0),
+            group("3p", "Claude and GPT", "5-hour", 30.0),
+            group("3p", "Claude and GPT", "week", 10.0),
+        ];
+        assert_eq!(
+            Room::of(&google, &readings, NOW).say(NOW),
+            "70% of 5-hour left",
+            "something can still be used"
+        );
+        let shown = crate::limits::meters(&readings, NOW);
+        assert_eq!(
+            shown,
+            [("5-hour".into(), 70.0, false), ("week".into(), 90.0, false)]
+        );
+        bench.index.state.profiles.insert(id, google);
+        bench.index.quotas.insert(id, readings);
+        let offered = ["Gemini-Neon", "Claude-Opus-5-5", "GPT-OSS", "Orchestrator"]
+            .map(crate::models::tests::model);
+        let models = ModelsOf {
+            all: offered.into(),
+            ..ModelsOf::default()
+        };
+        bench.index.models.insert(id, models);
+        let with = |model| Room::with_model(&bench.index, id, model, NOW).unwrap();
+        assert!(with("gemini-neon").is_out());
+        for other in ["claude-opus-5-5", "gpt-oss", "orchestrator", "unlisted"] {
+            assert_eq!(with(other).say(NOW), "70% of 5-hour left", "{other}");
+        }
     }
 
     #[test]

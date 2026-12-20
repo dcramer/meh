@@ -6,6 +6,13 @@ use meh_proto::id::ProfileId;
 
 pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
     const NARROWEST: f32 = 170.;
+    const TWO_IN_A_ROW: f32 = 240.;
+    let come_in_pairs = limits.len().is_multiple_of(2);
+    let narrowest = if come_in_pairs {
+        TWO_IN_A_ROW
+    } else {
+        NARROWEST
+    };
     let meters = limits.into_iter().map(|limit| {
         let look = look(cx);
         let left = limit.left.map(|left| format!("{left:.0}% left"));
@@ -33,7 +40,7 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
             .role(Role::Meter)
             .aria_label(label)
             .flex_1()
-            .min_w(px(NARROWEST))
+            .min_w(px(narrowest))
             .flex()
             .flex_col()
             .gap(px(6.))

@@ -24,8 +24,24 @@ if (process.argv.includes('--login')) {
     console.log('Logged in as you@example.com.');
     process.exit();
   });
+} else if (process.argv.includes('usage')) {
+  usage();
 } else {
   serve();
+}
+
+function usage() {
+  if (!fs.existsSync(token)) {
+    console.error('Error: Please sign in to view account usage.');
+    process.exit(1);
+  }
+  const at = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const bucket = (id, window, remaining_fraction, reset_time) => ({ id, window, remaining_fraction, reset_time });
+  const groups = [
+    { name: 'Gemini Models', buckets: [bucket('gemini-weekly', 'weekly', 0.71, at(90)), bucket('gemini-5h', '5h', 0.18, at(2))] },
+    { name: 'Claude and GPT models', buckets: [bucket('3p-weekly', 'weekly', 1), bucket('3p-5h', '5h', 1)] },
+  ];
+  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups } } }));
 }
 
 function serve() {

@@ -14,6 +14,7 @@ use meh_link::release::Version;
 use meh_proto::{
     id::{ProfileId, ThreadId},
     profile::Harness,
+    quota::Reading,
     skills::Skill,
 };
 use reqwest::StatusCode;
@@ -92,6 +93,13 @@ impl Agents {
         let answer = tokio::time::timeout(title::WAIT, asking).await;
         let said = answer.unwrap_or_else(|_| Err("the model took too long".to_owned()))?;
         title::read(&said).ok_or_else(|| format!("the model answered {said:?}"))
+    }
+
+    async fn read_limits(&self, profile: ProfileId) -> Result<Option<Vec<Reading>>, String> {
+        let (harness, sign_in) = self.profile(profile)?;
+        let asking = self.probes.of(harness).limits(&self.shop, &sign_in);
+        let answer = tokio::time::timeout(ANSWERS_WITHIN, asking).await;
+        answer.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
     }
 
     async fn look_at(&self, harness: Harness, sign_in: &SignInSpec) -> Result<Inspected, String> {
@@ -263,6 +271,10 @@ impl Catalog for Agents {
 
     fn is_ready(&self, id: ProfileId) -> bool {
         self.profiles.lock().unwrap().contains_key(&id)
+    }
+
+    fn limits(&self, profile: ProfileId) -> Reply<'_, Option<Vec<Reading>>> {
+        Box::pin(self.read_limits(profile))
     }
 
     fn title<'a>(&'a self, profile: ProfileId, asked: &'a str) -> Reply<'a, String> {

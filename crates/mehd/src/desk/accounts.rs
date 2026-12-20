@@ -458,6 +458,7 @@ impl Desk {
             self.report(Report::Info { info });
         }
         if !back.is_empty() {
+            self.0.limits_due.add(back.iter().copied());
             self.0.worker.signed_in(back);
         }
         self.say_models(held);

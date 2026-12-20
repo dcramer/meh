@@ -50,16 +50,19 @@ pub fn worker() -> Worker {
 }
 
 pub fn desk(folder: &Path) -> Desk {
+    desk_with(folder, Arc::new(NoAgents))
+}
+
+pub fn desk_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Desk {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
-    let none = Arc::new(NoAgents);
     Desk::new(
         DeviceId::made_at(1),
         home,
         user,
         worker(),
-        none.clone(),
-        none,
+        catalog,
+        Arc::new(NoAgents),
     )
     .unwrap()
 }

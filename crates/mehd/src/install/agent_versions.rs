@@ -19,20 +19,20 @@ pub fn read(said: &str) -> Option<Version> {
 }
 
 pub async fn version(program: &Path) -> Option<Version> {
-    let asked = tokio::time::timeout(PATIENCE, ask_once_written(program));
+    let mut asked = Command::new(program);
+    asked
+        .arg("--version")
+        .envs(search_path::latest())
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let asked = tokio::time::timeout(PATIENCE, once_written(asked));
     let said = asked.await.ok()?.ok();
     let said = said.filter(|said| said.status.success())?;
     read(&String::from_utf8_lossy(&said.stdout))
 }
 
-async fn ask_once_written(program: &Path) -> std::io::Result<Output> {
+pub async fn once_written(mut asked: Command) -> std::io::Result<Output> {
     loop {
-        let mut asked = Command::new(program);
-        asked
-            .arg("--version")
-            .envs(search_path::latest())
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
         match asked.output().await {
             Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
                 tokio::time::sleep(A_MOMENT).await;

@@ -21,7 +21,7 @@ use crate::{
     search_path,
 };
 use meh_link::{release::Version, shared::McpServer};
-use meh_proto::{profile::Harness, skills::Skill};
+use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
 use reqwest::Client;
 use serde_json::Value;
 use session::{Codex, Meh, Options, Session, SessionError};
@@ -281,6 +281,14 @@ impl ProbesTrait for Probes {
             process.end().await;
             known
         })
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+    ) -> Reply<'a, Option<Vec<Reading>>> {
+        adapter::says_its_limits_as_it_works()
     }
 
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck {

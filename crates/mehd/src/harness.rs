@@ -20,6 +20,7 @@ use meh_proto::{
     event::ModelChoice,
     id::QuestionId,
     profile::{Harness, Model},
+    quota::Reading,
     skills::Skill,
 };
 use reqwest::{Client, RequestBuilder};
@@ -142,6 +143,11 @@ pub trait Probes: Send + Sync {
         sign_in: &'a SignInSpec,
         asks: &'a Asks,
     ) -> Reply<'a, Known>;
+    fn limits<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Option<Vec<Reading>>>;
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck;
 }
 
