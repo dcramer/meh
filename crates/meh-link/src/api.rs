@@ -117,6 +117,8 @@ pub struct Index {
     pub skills: BTreeMap<String, KnownSkills>,
     #[serde(default)]
     pub updates: Option<updates::Updates>,
+    #[serde(default)]
+    pub underway: Vec<updates::Underway>,
     #[serde(default, skip_serializing)]
     pub handouts: Option<Handouts>,
     #[serde(default)]
@@ -414,7 +416,9 @@ impl Index {
                 None => drop(self.work.remove(&key)),
             },
             News::Waiting { waiting } => self.waiting = waiting,
-            News::Updates { updates } => self.updates = Some(updates),
+            News::Updates { updates, underway } => {
+                (self.updates, self.underway) = (Some(updates), underway);
+            }
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -525,6 +529,8 @@ pub enum News {
     },
     Updates {
         updates: updates::Updates,
+        #[serde(default)]
+        underway: Vec<updates::Underway>,
     },
     Handouts {
         handouts: Handouts,

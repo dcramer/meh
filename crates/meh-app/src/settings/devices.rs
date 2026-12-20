@@ -13,7 +13,7 @@ use crate::{
     rows::{Head, Row, failed, group, panel, section},
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
-    update_ring::{self, Along},
+    update_ring,
     updates::Standing,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,6 +26,7 @@ use meh_client::{
     limits::capital,
     reach::Reach,
     sidebar::Page,
+    underway::has_updated,
     words,
 };
 use meh_desktop::moving;
@@ -35,8 +36,7 @@ use meh_link::{
         devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
-        updates::UpdateState,
-        updates::{LookForRelease, UpdateDevices},
+        updates::{LookForRelease, Of, UpdateDevices, UpdateState},
     },
     client::is_on_a_tailnet,
     concern::{Concern, Suspended},
@@ -203,7 +203,7 @@ impl Shell {
 
     fn sign(&self, id: DeviceId, update: &UpdateState, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
-        if hub.updates.trials.passed_at(id, Instant::now()).is_some() {
+        if has_updated(&hub.index, &Of::Device { device: id }) {
             return Some(Sign::updated());
         }
         let waits = self.what_it_waits_for(update, cx);
@@ -217,12 +217,8 @@ impl Shell {
     }
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
-        let (trials, now) = (&self.hub.read(cx).updates.trials, Instant::now());
-        let along = Along {
-            proven: trials.share(id, now),
-            passed_at: trials.passed_at(id, now),
-        };
-        let ring = update_ring::draw(sign.shows, along, format!("ring-{id}"), cx);
+        let proven = self.hub.read(cx).updates.trials.share(id, Instant::now());
+        let ring = update_ring::draw(sign.shows, proven, format!("ring-{id}"), cx);
         if sign.act.is_some() {
             let key = SharedString::from(format!("start-{id}"));
             return ui::icon_button_with(ring, key, sign.words, &self.holes, cx)

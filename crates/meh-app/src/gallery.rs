@@ -4,14 +4,13 @@ use crate::{
     places::Places,
     toasts,
     ui::{self, Holes, Weight},
-    update_ring::{self, Along},
+    update_ring,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use meh_client::look::Theme;
 use meh_client::{devices::Shows, pleasantries::Moment};
 use meh_proto::thread::State;
-use std::time::Instant;
 
 const MARKS: [(State, bool, &str); 7] = [
     (State::Working, true, "Working"),
@@ -49,7 +48,6 @@ struct Gallery {
     level: f32,
     mark: usize,
     update: usize,
-    updated: Instant,
     leaving: bool,
     pinned: Vec<usize>,
     news: News,
@@ -76,7 +74,6 @@ pub fn open(cx: &mut App) {
             level: 0.3,
             mark: 0,
             update: 0,
-            updated: Instant::now(),
             leaving: false,
             pinned: vec![],
             news: News::default(),
@@ -114,7 +111,6 @@ impl Gallery {
                 "Play again",
                 |gallery, _| {
                     gallery.round += 1;
-                    gallery.updated = Instant::now();
                     gallery.leaving = false;
                 },
                 cx,
@@ -224,17 +220,13 @@ impl Gallery {
     }
 
     fn updating(&self, cx: &mut Context<Self>) -> Div {
-        let along = Along {
-            proven: 0.5,
-            passed_at: Some(self.updated),
-        };
         let all = UPDATES.map(|(shows, name)| {
             let id = format!("{name}-{}", self.round);
-            let ring = update_ring::draw(shows, along, id, cx);
+            let ring = update_ring::draw(shows, 0.5, id, cx);
             row().gap(px(7.)).child(ring).child(ui::quiet(name, cx))
         });
         let (shows, name) = UPDATES[self.update];
-        let live = update_ring::draw(shows, along, "one", cx);
+        let live = update_ring::draw(shows, 0.5, "one", cx);
         div()
             .flex()
             .flex_col()
@@ -246,7 +238,6 @@ impl Gallery {
                         "Next step",
                         |gallery, _| {
                             gallery.update = (gallery.update + 1) % UPDATES.len();
-                            gallery.updated = Instant::now();
                         },
                         cx,
                     ))

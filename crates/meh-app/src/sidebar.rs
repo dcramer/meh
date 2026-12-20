@@ -1,6 +1,8 @@
+mod underway;
+
 use crate::{
     edge::Edge,
-    hub::{Hub, Status},
+    hub::Status,
     logos,
     look::{Look, look},
     names::Named as _,
@@ -9,7 +11,6 @@ use crate::{
     shell::{At, Shell, logo},
     titlebar,
     ui::{self, Lit as _, Ring as _, shortcut},
-    updates::Standing,
     zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -147,6 +148,7 @@ impl Shell {
             .children(self.render_asks(cx))
             .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
+            .children(self.render_underway(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
             .into_any_element()
@@ -170,7 +172,6 @@ impl Shell {
             .is_some_and(|section| section.group == Group::Pinned);
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
-        let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let waits = Page::ALL
             .into_iter()
@@ -213,16 +214,10 @@ impl Shell {
                 ),
             )
             .child(list)
-            .children(ready.then(|| {
-                div().px(px(8.)).pt(px(6.)).child(
-                    line("restart", "rotate-cw", "Restart to update", "", false, cx).on_click(
-                        cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::restart_to_update)),
-                    ),
-                )
-            }))
             .children(self.render_asks(cx))
             .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
+            .children(self.render_underway(cx))
             .child(
                 div()
                     .flex()
@@ -295,16 +290,18 @@ impl Shell {
         lines.collect()
     }
 
+    fn extension_name(&self, id: &str, cx: &App) -> String {
+        let mut all = self.listed_extensions(cx).into_iter();
+        let its = all.find(|it| it.id == id);
+        its.map_or_else(|| name_of(id).to_owned(), |it| it.name)
+    }
+
     fn render_what_extensions_need(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shows_extensions() {
             return None;
         }
-        let name = |id: &str| {
-            let all = self.listed_extensions(cx).into_iter();
-            let its = all.into_iter().find(|it| it.id == id);
-            its.map_or_else(|| name_of(id).to_owned(), |it| it.name)
-        };
-        let words = extensions::alert(&self.hub.read(cx).index, name)?;
+        let index = &self.hub.read(cx).index;
+        let words = extensions::alert(index, |id| self.extension_name(id, cx))?;
         let line =
             line("extensions-need", "puzzle", words, "", false, cx).on_click(cx.listener(
                 |shell, _, window, cx| shell.go(At::Settings(Page::Extensions), window, cx),
@@ -313,12 +310,11 @@ impl Shell {
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let words = self.trouble(cx).filter(|_| self.at != At::Nothing)?;
-        let icon = match self.hub.read(cx).is_gateway_updating() {
-            true => "refresh-cw",
-            false => "unplug",
-        };
-        let line = line("trouble", icon, words, "", self.shows_trouble, cx)
+        if self.at == At::Nothing || self.hub.read(cx).is_gateway_updating() {
+            return None;
+        }
+        let words = self.trouble(cx)?;
+        let line = line("trouble", "unplug", words, "", self.shows_trouble, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
         Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }

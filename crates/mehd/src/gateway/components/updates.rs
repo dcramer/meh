@@ -4,6 +4,7 @@ mod handing;
 mod newest_agents;
 mod requests;
 mod sending;
+mod underway;
 
 use crate::{
     gateway::{
@@ -32,6 +33,7 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Notify;
+use underway::Following;
 
 use ages::is_current;
 pub use ages::{is_outdated, who_is_outdated};
@@ -50,6 +52,7 @@ pub struct State {
     is_proven: bool,
     offers_release: bool,
     notice: Option<String>,
+    following: Following,
     changed: Arc<Notify>,
 }
 
@@ -67,6 +70,7 @@ pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
         is_proven: false,
         offers_release: false,
         notice: None,
+        following: Following::default(),
         changed: Arc::default(),
     })
 }
@@ -102,8 +106,12 @@ fn states(view: &View) -> Updates {
 
 pub fn show(view: &mut View) {
     let updates = states(view);
-    if view.index().updates.as_ref() != Some(&updates) {
-        view.show(News::Updates { updates });
+    let mut following = std::mem::take(&mut view.mine_mut::<State>().following);
+    let underway = following.follow(view.index(), &updates, view.own(), now_ms());
+    view.mine_mut::<State>().following = following;
+    let index = view.index();
+    if index.updates.as_ref() != Some(&updates) || index.underway != underway {
+        view.show(News::Updates { updates, underway });
     }
 }
 

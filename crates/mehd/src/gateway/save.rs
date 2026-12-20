@@ -611,6 +611,7 @@ impl Core {
             }
         }
         let is_a_device = news.iter().any(|news| matches!(news, News::Worker { .. }));
+        let has_skills = news.iter().any(|news| matches!(news, News::Skills { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
         if are_new_settings {
             self.show_settings();
@@ -618,6 +619,8 @@ impl Core {
         }
         if differs {
             follow::follow(&mut self.view());
+        } else if has_skills {
+            updates::changed(&mut self.view());
         }
         if is_a_device || are_new_settings {
             follow::who_they_were(&mut self.view());

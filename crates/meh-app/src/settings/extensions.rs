@@ -11,13 +11,14 @@ use crate::{
     settings::Page,
     shell::{At, Shell},
     ui::{self, Weight},
-    update_ring::{self, Along},
+    update_ring,
 };
 use gpui_kit::*;
-use meh_client::{devices::Shows, extensions, link::needs_a_newer_mehd};
+use meh_client::{devices::Shows, extensions, link::needs_a_newer_mehd, underway::has_updated};
 use meh_link::api::{
     extensions::{CheckExtension, OfferedExtension, Yours},
     settings::Change,
+    updates::Of,
 };
 use meh_proto::{
     extension::{Needs, is_own},
@@ -218,25 +219,23 @@ impl Shell {
     }
 
     fn extension_sign(&self, id: &str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let ring =
-            |shows, along, cx: &App| update_ring::draw(shows, along, format!("ring-{id}"), cx);
-        if let Some(at) = self.hub.read(cx).updates.extension_updated_at(id) {
-            let along = Along {
-                passed_at: Some(at),
-                ..Along::default()
-            };
+        let ring = |shows, cx: &App| update_ring::draw(shows, 0., format!("ring-{id}"), cx);
+        let of = Of::Extension {
+            extension: id.to_owned(),
+        };
+        if has_updated(&self.hub.read(cx).index, &of) {
             let key = SharedString::from(format!("updated-{id}"));
-            let ring = ring(Shows::Updated, along, cx);
+            let ring = ring(Shows::Updated, cx);
             return Some(update_ring::still(ring, key, "Updated", &self.holes));
         }
         let updates = self.extension_updates(cx).into_iter();
         let offer = updates.into_iter().find(|offer| offer.extension == id)?;
         let key = SharedString::from(format!("update-{id}"));
         if self.fields.extensions.is_going(id) {
-            let ring = ring(Shows::Restarting, Along::default(), cx);
+            let ring = ring(Shows::Restarting, cx);
             return Some(update_ring::still(ring, key, "Updating", &self.holes));
         }
-        let ring = ring(Shows::Ready, Along::default(), cx);
+        let ring = ring(Shows::Ready, cx);
         let words = format!("Update {}", offer.name);
         let update = cx.listener(move |shell, _, window, cx| {
             shell.update_extensions(vec![offer.clone()], window, cx);

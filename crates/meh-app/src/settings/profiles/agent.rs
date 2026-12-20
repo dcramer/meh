@@ -3,7 +3,7 @@ use crate::{
     rows::{Row, section},
     shell::Shell,
     ui::{self, Weight},
-    update_ring::{self, Along},
+    update_ring,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,7 +23,7 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         let index = &self.hub.read(cx).index;
         let (shows, words) = agents::mark(index, of, meh_client::now_ms())?;
-        let ring = update_ring::draw(shows, Along::default(), format!("agent-ring-{id}"), cx);
+        let ring = update_ring::draw(shows, 0., format!("agent-ring-{id}"), cx);
         let key = SharedString::from(format!("agent-{id}"));
         Some(update_ring::still(ring, key, words, &self.holes))
     }

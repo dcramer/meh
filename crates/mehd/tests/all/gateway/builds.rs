@@ -10,8 +10,8 @@ use meh_link::{
         AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo, for_worker, order,
         settings::Change,
         updates::{
-            Again, CheckAgent, Failing, GiveBuildPart, LookForRelease, OfferBuilds, UpdateAgent,
-            UpdateDevices, UpdateState, Updating,
+            Again, CheckAgent, Failing, GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage,
+            Underway, UpdateAgent, UpdateDevices, UpdateState, Updating,
         },
     },
     build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
@@ -331,6 +331,15 @@ async fn a_device_shows_its_update_while_the_app_still_sends_anothers() {
     assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(0)));
     part(&group.app, &darwin, 0).await.unwrap();
     assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(50)));
+    let going = |device, percent| Underway {
+        of: Of::Device { device },
+        is: Stage::Going {
+            percent: Some(percent),
+        },
+    };
+    let index = group.app.ask(GetIndex {}).await.unwrap();
+    let first_the_gateway = [going(group.own.id, 0), going(mac.id, 50)];
+    assert_eq!(index.underway, first_the_gateway);
 }
 
 #[tokio::test(flavor = "multi_thread")]

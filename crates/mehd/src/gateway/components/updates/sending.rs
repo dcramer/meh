@@ -93,7 +93,8 @@ fn next(gateway: &Gateway) -> std::result::Result<Handing, Duration> {
         });
         let Ok(Handing { to, build, .. }) = &next else {
             show(&mut view);
-            return next;
+            let clears = view.mine::<State>().following.clears_in(now_ms());
+            return next.map_err(|wait| clears.map_or(wait, |clears| wait.min(clears)));
         };
         let (own, starts) = (view.own(), |handed: &mut Handed| {
             handed.starts(build, now_ms())

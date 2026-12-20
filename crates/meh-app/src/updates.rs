@@ -19,7 +19,7 @@ use meh_link::{
     client::ClientError,
     release::{LOOK, Version},
 };
-use meh_proto::{extension::Kept, id::DeviceId};
+use meh_proto::id::DeviceId;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -48,7 +48,6 @@ pub struct AppUpdates {
     pub carried: Vec<Carried>,
     pub giving: Giving,
     pub trials: Trials,
-    updated: BTreeMap<String, Instant>,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
@@ -67,7 +66,6 @@ impl AppUpdates {
             carried: vec![],
             giving: Giving::default(),
             trials: Trials::default(),
-            updated: BTreeMap::new(),
             asked: BTreeMap::new(),
             prepared: None,
             work: None,
@@ -76,52 +74,18 @@ impl AppUpdates {
 }
 
 impl AppUpdates {
-    pub fn extension_updated_at(&self, id: &str) -> Option<Instant> {
-        let at = *self.updated.get(id)?;
-        (at.elapsed() < Trials::SHOWN_FOR).then_some(at)
-    }
-
     pub fn is_asked(&self, id: DeviceId) -> bool {
         self.asked.contains_key(&id)
     }
 
-    fn follow(&mut self, index: &Index) -> bool {
+    pub fn follow(&mut self, index: &Index) {
         self.asked
             .retain(|id, (asked, _)| asked.goes_on(index, *id));
-        self.trials.follow(index, Instant::now())
+        self.trials.follow(index, Instant::now());
     }
 }
 
 impl Hub {
-    pub fn show_updated_extensions(
-        &mut self,
-        had: &BTreeMap<String, Kept>,
-        cx: &mut Context<Self>,
-    ) {
-        let updated: Vec<_> = updated(had, &self.board.index.state.extensions).collect();
-        if updated.is_empty() {
-            return;
-        }
-        let now = Instant::now();
-        let updated = updated.into_iter().map(|id| (id, now));
-        self.updates.updated.extend(updated);
-        self.draw_again_once_shown(cx);
-    }
-
-    pub fn follow_updates(&mut self, cx: &mut Context<Self>) {
-        if self.updates.follow(&self.board.index) {
-            self.draw_again_once_shown(cx);
-        }
-    }
-
-    fn draw_again_once_shown(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |hub, cx| {
-            cx.background_executor().timer(Trials::SHOWN_FOR).await;
-            let _ = hub.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
-    }
-
     pub fn asked_to_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
         let Some(asked) = Asked::to_start(&self.index, id) else {
             return;
@@ -377,16 +341,6 @@ impl Hub {
     }
 }
 
-fn updated(
-    had: &BTreeMap<String, Kept>,
-    now: &BTreeMap<String, Kept>,
-) -> impl Iterator<Item = String> {
-    let is_updated = |(id, now): &(&String, &Kept)| {
-        now.release.is_some() && had.get(*id).is_some_and(|had| had.mark != now.mark)
-    };
-    now.iter().filter(is_updated).map(|(id, _)| id.clone())
-}
-
 fn is_still_right(ready: Version, found: &Result<Option<Version>, UpdateError>) -> bool {
     let offered = found.as_ref().ok();
     offered.is_none_or(|offered| *offered == Some(ready))
@@ -463,31 +417,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{BTreeMap, Kept, UpdateError, Version, is_still_right, updated};
-    use meh_proto::extension::Package;
-
-    #[test]
-    fn an_extension_was_updated_if_you_had_another_and_this_ones_from_meh() {
-        let kept = |code: &str, release: Option<&str>| {
-            let release = release.map(str::to_owned);
-            let package = Package {
-                release,
-                ..Package::new("{}", code)
-            };
-            BTreeMap::from([("own:toy".to_owned(), Kept::without_files(&package))])
-        };
-        let (old, new) = (kept("1", Some("0.1.0")), kept("2", Some("0.2.0")));
-        let is_updated =
-            |had: &BTreeMap<_, _>, now: &BTreeMap<_, _>| updated(had, now).next().is_some();
-        assert!(is_updated(&old, &new));
-        assert!(!is_updated(&new, &new));
-        assert!(!is_updated(&BTreeMap::new(), &new), "it was added");
-        assert!(!is_updated(&old, &kept("mine", None)), "it was replaced");
-        assert!(
-            !is_updated(&kept("1", None), &old),
-            "only its release is known now"
-        );
-    }
+    use super::{UpdateError, Version, is_still_right};
 
     #[test]
     fn a_version_thats_withdrawn_isnt_started() {

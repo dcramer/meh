@@ -5,11 +5,8 @@ use crate::{
     ui::{self, Holes},
 };
 use gpui_kit::*;
-use meh_client::devices::{Shows, Trials};
-use std::{
-    f32::consts::TAU,
-    time::{Duration, Instant},
-};
+use meh_client::devices::Shows;
+use std::{f32::consts::TAU, time::Duration};
 
 const SIZE: f32 = 16.;
 const UNIT: f32 = SIZE / 24.;
@@ -23,13 +20,7 @@ const TURNS_IN: Duration = Duration::from_millis(1600);
 const ARROW: [&[[f32; 2]]; 2] = [&[[-4., 0.], [0., -4.], [4., 0.]], &[[0., 4.], [0., -4.]]];
 const TICK: [[f32; 2]; 3] = [[-4., 0.], [-1.5, 2.5], [4., -3.]];
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Along {
-    pub proven: f32,
-    pub passed_at: Option<Instant>,
-}
-
-pub fn draw(shows: Shows, along: Along, id: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub fn draw(shows: Shows, proven: f32, id: impl Into<SharedString>, cx: &App) -> AnyElement {
     let look = look(cx);
     let id = id.into();
     let whole = |colour| Ring {
@@ -52,8 +43,8 @@ pub fn draw(shows: Shows, along: Along, id: impl Into<SharedString>, cx: &App) -
         Shows::Waiting => whole(look.faint).dashed(),
         Shows::Sending(percent) => going(f32::from(percent) / 100., false),
         Shows::Restarting => going(OPEN, true),
-        Shows::Proving => going(OPEN + (1. - OPEN) * along.proven, true),
-        Shows::Updated => whole(look.text).tick(id.clone(), along.passed_at, cx),
+        Shows::Proving => going(OPEN + (1. - OPEN) * proven, true),
+        Shows::Updated => whole(look.text).tick(&id, cx),
     }
 }
 
@@ -125,29 +116,20 @@ impl Ring {
         motion::follow(div().flex_none(), id, share, draw, cx)
     }
 
-    fn tick(self, id: SharedString, passed_at: Option<Instant>, cx: &App) -> AnyElement {
-        let all = Trials::SHOWN_FOR;
-        let passed_at = passed_at.unwrap_or_else(Instant::now);
-        let curve = motion::curve();
-        let draw = move |place: Div, _: f32| {
-            let gone = passed_at.elapsed();
-            let drawn = share_of(gone, motion::SLOW);
-            let leaves = share_of(all.saturating_sub(gone), motion::USUAL);
-            let ring = Self {
-                size: 1. + GROWS * (drawn * TAU / 2.).sin(),
-                inside: Inside::Tick(curve(drawn)),
-                ..self
-            };
-            place.opacity(leaves).child(ring.render())
+    fn tick(self, id: &str, cx: &App) -> AnyElement {
+        let ticked = move |drawn: f32| Self {
+            size: 1. + GROWS * (drawn * TAU / 2.).sin(),
+            inside: Inside::Tick(drawn),
+            ..self
         };
         if cx.reduce_motion() {
-            let inside = Inside::Tick(1.);
-            return Self { inside, ..self }.render();
+            return ticked(1.).render();
         }
-        let id = SharedString::from(format!("{id}-tick"));
+        let ticking = Animation::new(motion::paced(motion::SLOW, cx)).with_easing(motion::curve());
+        let draw = move |place: Div, drawn: f32| place.child(ticked(drawn).render());
         div()
             .flex_none()
-            .with_animation(id, Animation::new(all), draw)
+            .with_animation(SharedString::from(format!("{id}-tick")), ticking, draw)
             .into_any_element()
     }
 
@@ -203,10 +185,6 @@ impl Ring {
             keep(path, self.colour);
         }
     }
-}
-
-fn share_of(gone: Duration, length: Duration) -> f32 {
-    (gone.as_secs_f32() / length.as_secs_f32()).min(1.)
 }
 
 fn first_part(line: &[[f32; 2]], share: f32) -> Vec<[f32; 2]> {

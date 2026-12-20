@@ -614,15 +614,11 @@ impl Hub {
                         *said = Said::NotYet;
                     }
                 }
-                let had = (settings && !is_back).then(|| self.board.index.state.extensions.clone());
                 let crowd = &self.crowd;
                 self.board.hears(news);
                 self.board
                     .index
                     .beneath(|index| crowd.iter().for_each(|crowd| crowd.join(index)));
-                if let Some(had) = had {
-                    self.show_updated_extensions(&had, cx);
-                }
                 if is_back {
                     self.bring_packages_again(cx);
                 } else if settings {
@@ -633,7 +629,7 @@ impl Hub {
                     self.follow_asks(cx);
                 }
                 self.follow_the_door(cx);
-                self.follow_updates(cx);
+                self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
                 self.give_builds(cx);
