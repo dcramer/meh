@@ -1,6 +1,6 @@
 ---
 name: upkeep
-description: Finds what makes the meh codebase hard to maintain, and picks fixes that remove the cause without wasting compute. Use when asked to explore ways to manage the codebase better, make it more maintainable, look for prior art or new practices for working with agents, speed up builds or checks, stop flaky tests, cut duplication or clutter, or tighten AGENTS.md. Not for fixing one known bug, reviewing a diff or designing a feature.
+description: Finds what makes the meh codebase hard to maintain, and picks fixes that remove the cause without wasting compute. Use when asked to explore ways to manage the codebase better, make it more maintainable, look for prior art or new practices for working with agents, speed up builds or checks, stop flaky tests, find duplication or clutter across the codebase, or tighten AGENTS.md. Not for tidying one area after a run of changes (consolidate), fixing one known bug, reviewing a diff or designing a feature.
 ---
 
 # Upkeep
