@@ -12,7 +12,7 @@ use super::{
     *,
 };
 use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
-use crate::aside::tests::goes_on_while_locked;
+use crate::aside::tests::{goes_on_while_locked, locked};
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
     NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
@@ -1350,6 +1350,24 @@ async fn a_slow_database_holds_up_nothing_else() {
     let database = bench.dir.join("threads.db");
     goes_on_while_locked(&database, vec![writes("one"), writes("two")]).await;
     assert_eq!(bench.worker.setting::<u32>("two").unwrap(), 1);
+}
+
+#[tokio::test]
+async fn looking_something_up_never_waits_for_what_is_being_saved() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("sharpen the axe").await;
+    bench.started().await;
+    let worker = &bench.worker;
+    let _saving = worker.shared.store.lock();
+    let _saves_too = locked(&bench.dir.join("threads.db"));
+    let search = SearchThreads {
+        words: "axe".into(),
+        project: None,
+        file: None,
+    };
+    assert_eq!(worker.search(&search).unwrap()[0].thread, thread);
+    assert_eq!(worker.turn_page(thread, None, 5).unwrap().turns.len(), 1);
+    assert!(worker.all().unwrap().contains_key(&thread));
 }
 
 #[tokio::test]

@@ -1,11 +1,12 @@
-use super::{Failure, Result, Store, StoreError, read_summary};
+use super::{Failure, Reads, Result, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
     event::{Event, EventKind},
     id::ThreadId,
-    outline::{Turn, outline},
+    outline::{Skipped, Turn, outline},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 pub const TABLE: &str = "CREATE TABLE turns (
          thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
@@ -17,13 +18,56 @@ pub const TABLE: &str = "CREATE TABLE turns (
 
 const LONGEST: i64 = i64::MAX;
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Logged(u64),
+    Whole(Box<Event>),
+}
+
+impl Line {
+    fn of(event: Event) -> Self {
+        match event.kind {
+            EventKind::Skipped(_) => Self::Whole(event.into()),
+            _ => Self::Logged(event.seq),
+        }
+    }
+
+    fn read_or_skip(self, db: &Connection, thread: ThreadId, at_ms: u64) -> Result<Event> {
+        let seq = match self {
+            Self::Logged(seq) => seq,
+            Self::Whole(event) => return Ok(*event),
+        };
+        match in_brief_at(db, thread, seq) {
+            Err(StoreError::Json(error)) => {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "skipped a line that can't be read");
+                let last = seq;
+                let kind = EventKind::Skipped(Skipped {
+                    last,
+                    ..Skipped::default()
+                });
+                Ok(Event { seq, at_ms, kind })
+            }
+            read => read,
+        }
+    }
+}
+
+fn in_brief_at(db: &Connection, thread: ThreadId, seq: u64) -> Result<Event> {
+    let mut query = db.prepare_cached("SELECT body FROM events WHERE thread = ?1 AND seq = ?2")?;
+    let its = params![thread.to_string(), seq.cast_signed()];
+    let body: String = query.query_row(its, |row| row.get(0))?;
+    Ok(serde_json::from_str::<Event>(&body)?.brief())
+}
+
 pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     if !matches!(event.kind, EventKind::TurnFinished { .. }) {
         return Ok(());
     }
     let first = last_finished(db, thread)? + 1;
     let events = between(db, thread, first, event.seq as i64)?;
-    keep(db, thread, events)
+    let lines = |outline: Vec<Event>| outline.into_iter().map(Line::of).collect::<Vec<_>>();
+    keep(db, thread, events, lines)
 }
 
 pub fn outline_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
@@ -40,19 +84,52 @@ pub fn outline_whats_there(tx: &Transaction) -> std::result::Result<(), Failure>
             continue;
         };
         let first = last_finished(tx, thread)? + 1;
-        keep(tx, thread, between(tx, thread, first, end)?)?;
+        keep(tx, thread, between(tx, thread, first, end)?, |whole| whole)?;
     }
     Ok(())
 }
 
-fn keep(db: &Connection, thread: ThreadId, events: Vec<Event>) -> Result<()> {
+fn keep<T: Serialize>(
+    db: &Connection,
+    thread: ThreadId,
+    events: Vec<Event>,
+    as_kept: impl FnOnce(Vec<Event>) -> T,
+) -> Result<()> {
     let (Some(first), Some(last)) = (events.first(), events.last()) else {
         return Ok(());
     };
     let (first, last) = (first.seq as i64, last.seq as i64);
-    let outline = serde_json::to_string(&outline(events))?;
+    let outline = serde_json::to_string(&as_kept(outline(events)))?;
     db.prepare_cached("INSERT INTO turns (thread, first, last, outline) VALUES (?1, ?2, ?3, ?4)")?
         .execute(params![thread.to_string(), first, last, outline])?;
+    Ok(())
+}
+
+pub fn number_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let turns = {
+        let mut query = tx.prepare("SELECT thread, first FROM turns")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<(String, i64)>>>()?
+    };
+    let mut read = tx.prepare("SELECT outline FROM turns WHERE thread = ?1 AND first = ?2")?;
+    let mut write = tx.prepare("UPDATE turns SET outline = ?3 WHERE thread = ?1 AND first = ?2")?;
+    for (thread, first) in turns {
+        let outline: String = read.query_row(params![thread, first], |row| row.get(0))?;
+        let (Ok(id), Ok(outline)) = (thread.parse(), serde_json::from_str::<Vec<Event>>(&outline))
+        else {
+            tracing::warn!("left the outline of a turn that can't be read as it was");
+            continue;
+        };
+        let numbered = outline.into_iter().map(|event| {
+            let is_logged = in_brief_at(tx, id, event.seq).is_ok_and(|logged| logged == event);
+            match is_logged {
+                true => Line::Logged(event.seq),
+                false => Line::Whole(event.into()),
+            }
+        });
+        let numbered = serde_json::to_string(&numbered.collect::<Vec<_>>())?;
+        write.execute(params![thread, first, numbered])?;
+    }
     Ok(())
 }
 
@@ -81,14 +158,14 @@ fn in_brief(events: Vec<Event>) -> Option<Turn> {
     })
 }
 
-impl Store {
+impl Reads<'_> {
     pub fn turn_page(
-        &mut self,
+        &self,
         thread: ThreadId,
         before: Option<u64>,
         limit: usize,
     ) -> Result<TurnPage> {
-        let tx = self.db.transaction()?;
+        let tx = self.db.unchecked_transaction()?;
         let summary = read_summary(&tx, thread)?.ok_or(StoreError::NoThread)?;
         let mut turns = vec![];
         if before.is_none() {
@@ -108,10 +185,16 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<(i64, i64, String)>>>()?
         };
         for (first, last, outline) in finished {
+            let lines: Vec<Line> = serde_json::from_str(&outline)?;
+            let mut events: Vec<Event> = vec![];
+            for line in lines {
+                let at_ms = events.last().map_or(0, |event| event.at_ms);
+                events.push(line.read_or_skip(&tx, thread, at_ms)?);
+            }
             turns.push(Turn {
                 first: first as u64,
                 last: last as u64,
-                events: serde_json::from_str(&outline)?,
+                events,
             });
         }
         turns.reverse();
@@ -123,8 +206,8 @@ impl Store {
         })
     }
 
-    pub fn turn(&mut self, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
-        let tx = self.db.transaction()?;
+    pub fn turn(&self, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
+        let tx = self.db.unchecked_transaction()?;
         read_summary(&tx, thread)?.ok_or(StoreError::NoThread)?;
         let at = at.try_into().unwrap_or(LONGEST);
         let finished: Option<(i64, i64)> = {
@@ -147,7 +230,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        STEPS, insert_event,
+        STEPS, Store, insert_event,
         tests::{with_old_thread, with_thread},
     };
     use super::*;
@@ -208,16 +291,16 @@ mod tests {
         }
         store.append(thread, 1, EventKind::TurnStarted).unwrap();
 
-        let newest = store.turn_page(thread, None, 2).unwrap();
+        let newest = store.reads().turn_page(thread, None, 2).unwrap();
         assert_eq!(ranges(&newest), [(10, 13), (14, 14)]);
         assert_eq!((newest.summary.seq, newest.before), (14, Some(10)));
-        let older = store.turn_page(thread, newest.before, 2).unwrap();
+        let older = store.reads().turn_page(thread, newest.before, 2).unwrap();
         assert_eq!(ranges(&older), [(1, 5), (6, 9)]);
         assert_eq!(older.before, None);
         has_all_events(&newest);
         has_all_events(&older);
         assert!(matches!(
-            store.turn_page(ThreadId::made_at(9), None, 2),
+            store.reads().turn_page(ThreadId::made_at(9), None, 2),
             Err(StoreError::NoThread)
         ));
     }
@@ -243,7 +326,10 @@ mod tests {
         store.append(thread, 30, EventKind::TurnStarted).unwrap();
         let unread = "UPDATE events SET body = 'unread' WHERE seq NOT IN (SELECT last FROM turns)";
         store.db.execute(unread, []).unwrap();
-        assert_eq!(store.turns(thread).unwrap(), [(10, used(5)), (20, used(7))]);
+        assert_eq!(
+            store.reads().turns(thread).unwrap(),
+            [(10, used(5)), (20, used(7))]
+        );
     }
 
     #[test]
@@ -254,20 +340,20 @@ mod tests {
         let mut going = 0;
         for kind in turn("one") {
             going = store.append(thread, 1, kind).unwrap().0.seq;
-            let page = store.turn_page(thread, None, 5).unwrap();
+            let page = store.reads().turn_page(thread, None, 5).unwrap();
             let skips = page.turns[0].events.iter().any(is_skipped);
             assert_eq!(skips, going == 5, "only once it's over");
         }
         store.append(thread, 1, EventKind::TurnStarted).unwrap();
         for at in [1, 3, going] {
-            let whole = store.turn(thread, at).unwrap().unwrap();
+            let whole = store.reads().turn(thread, at).unwrap().unwrap();
             assert_eq!((whole.first, whole.last), (1, 5));
             assert!(!whole.events.iter().any(is_skipped));
         }
-        let last = store.turn(thread, 6).unwrap().unwrap();
+        let last = store.reads().turn(thread, 6).unwrap().unwrap();
         assert_eq!((last.first, last.last), (6, 6));
         store.append(thread, 1, turn("two")[3].clone()).unwrap();
-        assert_eq!(store.turn(thread, 99).unwrap(), None);
+        assert_eq!(store.reads().turn(thread, 99).unwrap(), None);
     }
 
     #[test]
@@ -285,7 +371,7 @@ mod tests {
             insert_event(&store.db, thread, &event).unwrap();
         }
         migrate(&mut store.db, None, &STEPS).unwrap();
-        let page = store.turn_page(thread, None, 5).unwrap();
+        let page = store.reads().turn_page(thread, None, 5).unwrap();
         assert_eq!(ranges(&page), [(1, 5), (6, 9)]);
         has_all_events(&page);
         store.delete(thread, 1).unwrap();

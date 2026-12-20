@@ -62,11 +62,7 @@ impl Desk {
             return Ok(());
         };
         let (mut all_bytes, mut folders) = (0, vec![]);
-        for (thread, (project, summary)) in self.worker().all()? {
-            let local = self.worker().local(thread)?;
-            if local.removed || local.is_chat {
-                continue;
-            }
+        for (thread, project, summary) in self.worker().look_up(|reads| reads.with_a_worktree())? {
             let bytes = sizes.get(&thread).copied().unwrap_or(0);
             all_bytes += bytes;
             let is_used = self.is_open(thread) || self.known_memory_of(thread) != Some(0);

@@ -1,4 +1,4 @@
-use super::{Failure, Result, Store, StoreError};
+use super::{Failure, Reads, Result, StoreError};
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -145,7 +145,7 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
     Ok(found)
 }
 
-impl Store {
+impl Reads<'_> {
     pub fn ledger(&self) -> Result<String> {
         let id = self
             .db
@@ -176,7 +176,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Change, STEPS, insert_event, tests::with_thread};
+    use super::super::{Change, STEPS, Store, insert_event, tests::with_thread};
     use super::*;
     use crate::migrate::migrate;
     use meh_link::api::usage::Ended;
@@ -236,7 +236,7 @@ mod tests {
         for (at_ms, kind) in said() {
             store.append(thread, at_ms, kind).unwrap();
         }
-        let turns = store.used_after(0, 10).unwrap();
+        let turns = store.reads().used_after(0, 10).unwrap();
         assert_eq!(in_brief(&turns), EXPECTED);
         let numbers: Vec<_> = turns.iter().map(|turn| turn.number).collect();
         assert_eq!(numbers, [1, 2]);
@@ -244,10 +244,10 @@ mod tests {
         assert_eq!((turns[0].seq, turns[0].end), (4, Ended::Finished));
 
         store.delete(thread, 40).unwrap();
-        assert_eq!(store.used_after(0, 10).unwrap(), turns);
-        assert_eq!(store.used_after(1, 10).unwrap(), turns[1..]);
-        assert_eq!(store.used_after(0, 1).unwrap(), turns[..1]);
-        assert_eq!(store.used_after(2, 10).unwrap(), []);
+        assert_eq!(store.reads().used_after(0, 10).unwrap(), turns);
+        assert_eq!(store.reads().used_after(1, 10).unwrap(), turns[1..]);
+        assert_eq!(store.reads().used_after(0, 1).unwrap(), turns[..1]);
+        assert_eq!(store.reads().used_after(2, 10).unwrap(), []);
     }
 
     #[test]
@@ -268,7 +268,7 @@ mod tests {
             ..Change::default()
         };
         assert!(store.commit(thread, 1, &change).is_err());
-        assert_eq!(store.used_after(0, 10).unwrap(), []);
+        assert_eq!(store.reads().used_after(0, 10).unwrap(), []);
     }
 
     #[test]
@@ -289,8 +289,11 @@ mod tests {
             store.db.execute(insert, odd).unwrap();
         }
         migrate(&mut store.db, None, &STEPS).unwrap();
-        assert_eq!(in_brief(&store.used_after(0, 10).unwrap()), EXPECTED);
-        assert!(!store.ledger().unwrap().is_empty());
+        assert_eq!(
+            in_brief(&store.reads().used_after(0, 10).unwrap()),
+            EXPECTED
+        );
+        assert!(!store.reads().ledger().unwrap().is_empty());
     }
 
     #[test]
@@ -332,7 +335,7 @@ mod tests {
         db.execute(old, []).unwrap();
         migrate(&mut db, None, &STEPS).unwrap();
         let store = Store::of(db, None);
-        let parents = store.used_after(0, 10).unwrap();
+        let parents = store.reads().used_after(0, 10).unwrap();
         let parents: Vec<_> = parents.iter().map(|turn| turn.parent).collect();
         assert_eq!(parents, [None, Some(parent), None]);
         let kept = "SELECT group_concat(key) FROM settings";
@@ -343,13 +346,13 @@ mod tests {
     #[test]
     fn a_database_thats_put_back_goes_by_the_ledger_it_had() {
         let store = Store::in_memory().unwrap();
-        let before = store.ledger().unwrap();
+        let before = store.reads().ledger().unwrap();
         renew_after_a_change(&store.db).unwrap();
-        assert_eq!(store.ledger().unwrap(), before, "nothing changed");
+        assert_eq!(store.reads().ledger().unwrap(), before, "nothing changed");
         let changes = |to: i64| {
             store.db.pragma_update(None, "user_version", to).unwrap();
             renew_after_a_change(&store.db).unwrap();
-            store.ledger().unwrap()
+            store.reads().ledger().unwrap()
         };
         let next = STEPS.len() as i64 + 1;
         let (first, second) = (changes(next), changes(next + 1));
@@ -366,7 +369,7 @@ mod tests {
         }
         store.append(thread, 1, EventKind::TurnStarted).unwrap();
         store.append(thread, 2, finished(5)).unwrap();
-        let turns = store.used_after(0, 1).unwrap();
+        let turns = store.reads().used_after(0, 1).unwrap();
         assert_eq!((turns.len(), turns[0].number), (1, 4));
     }
 }

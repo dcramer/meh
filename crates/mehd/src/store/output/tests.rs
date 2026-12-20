@@ -164,7 +164,7 @@ impl Kept {
 }
 
 fn reads(store: &mut Store, thread: ThreadId) -> Reads {
-    let short = store.after(thread, 0, 1000).unwrap();
+    let short = store.reads().after(thread, 0, 1000).unwrap();
     let whole = short.iter().map(|event| {
         let opened = store.opened(thread, event.seq - 1).unwrap().unwrap();
         assert_eq!(opened.seq, event.seq);
@@ -184,7 +184,7 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
     let files = whole.iter().flat_map(blobs);
     let files = files.map(|id| store.blob(id, thread).unwrap().expect("it's there"));
     let files = files.collect();
-    let turns = store.turn_page(thread, None, 100).unwrap().turns;
+    let turns = store.reads().turn_page(thread, None, 100).unwrap().turns;
     Reads {
         whole,
         short,
@@ -451,8 +451,15 @@ fn without_its_output_the_conversation_is_still_there() {
         }
 
         let mut store = old.open();
-        assert_eq!(store.after(old.thread, 0, 1000).unwrap(), before.short);
-        let turns = store.turn_page(old.thread, None, 100).unwrap().turns;
+        assert_eq!(
+            store.reads().after(old.thread, 0, 1000).unwrap(),
+            before.short
+        );
+        let turns = store
+            .reads()
+            .turn_page(old.thread, None, 100)
+            .unwrap()
+            .turns;
         assert_eq!(turns, before.turns);
         for whole in &before.whole {
             let now = store.opened(old.thread, whole.seq - 1).unwrap().unwrap();
@@ -488,7 +495,10 @@ fn damage_in_the_middle_costs_neither_the_conversation_nor_what_comes_after() {
     fs::write(&output, bytes).unwrap();
 
     let mut store = old.open();
-    assert_eq!(store.after(old.thread, 0, 1000).unwrap(), before.short);
+    assert_eq!(
+        store.reads().after(old.thread, 0, 1000).unwrap(),
+        before.short
+    );
     let whole = before.whole.iter().find(|event| has_output(event)).unwrap();
     let opened = store.opened(old.thread, whole.seq - 1);
     assert!(matches!(opened, Err(StoreError::Output(_))));
@@ -515,7 +525,10 @@ fn what_cant_be_opened_now_isnt_called_gone() {
     fs::create_dir(&output).unwrap();
 
     let mut store = old.open();
-    assert_eq!(store.after(old.thread, 0, 1000).unwrap(), before.short);
+    assert_eq!(
+        store.reads().after(old.thread, 0, 1000).unwrap(),
+        before.short
+    );
     let whole = before.whole.iter().find(|event| has_output(event)).unwrap();
     let opened = store.opened(old.thread, whole.seq - 1);
     assert!(matches!(opened, Err(StoreError::Output(_))));
@@ -559,7 +572,12 @@ fn deleting_a_thread_deletes_its_output_and_gives_the_room_back() {
         worktree: Worktree::default(),
         ..Default::default()
     };
-    let created = store.after(old.thread, 0, 1).unwrap().remove(0).kind;
+    let created = store
+        .reads()
+        .after(old.thread, 0, 1)
+        .unwrap()
+        .remove(0)
+        .kind;
     let picture = EventKind::Shown {
         content: vec![picture(&noise(40_000))],
         by: "show".into(),
@@ -738,7 +756,10 @@ fn once_it_works_output_is_apart_also_while_a_later_one_is_on_trial() {
     drop(store);
     let old = trial.goes_back();
     let mut store = old.open();
-    assert!(store.after(old.thread, 0, 10).is_err(), "it stays deleted");
+    assert!(
+        store.reads().after(old.thread, 0, 10).is_err(),
+        "it stays deleted"
+    );
     assert_eq!(now.whole.len(), 20);
     while store.forget_some_of_deleted().unwrap() {}
     assert_eq!(kept(&store), (0, 0));
@@ -772,7 +793,7 @@ fn what_a_version_that_went_back_printed_never_shows_up_in_another_step() {
 fn threads_are_made_small_once_everything_moved() {
     let old = Kept::old();
     let mut store = old.open();
-    let last = store.after(old.thread, 0, 1000).unwrap().len() as u64;
+    let last = store.reads().after(old.thread, 0, 1000).unwrap().len() as u64;
     let tx = store.db.unchecked_transaction().unwrap();
     for seq in last + 1..last + 701 {
         let mut event = Event {
@@ -799,10 +820,18 @@ fn threads_are_made_small_once_everything_moved() {
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .unwrap();
     let full = size();
+    let reader = store.reader().unwrap().unwrap();
+    let all = || reader.reads().after(old.thread, 0, 1000).unwrap();
+    let seen = all();
     small.make().unwrap();
+    assert_eq!(all(), seen, "someone reading it goes on");
     store.is_small().unwrap();
     assert!(size() * 5 < full, "{} of {full}", size());
     assert_eq!(old.reads(&mut store), before);
+    let frees = store
+        .db
+        .pragma_query_value(None, "auto_vacuum", |row| row.get::<_, i64>(0));
+    assert_eq!(frees.unwrap(), 2, "a little at a time from now on");
     assert!(store.could_be_smaller().unwrap().is_none(), "only once");
     let found: i64 = store
         .db

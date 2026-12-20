@@ -90,7 +90,7 @@ impl Daemon {
         ));
         let mut store = Store::open(&home.0.join("threads.db"))?;
         store.keep_only_tool_calls(&attached.pending_calls)?;
-        let threads = store.all()?;
+        let threads = store.reads().all()?;
         let mut live_servers = Vec::with_capacity(attached_servers.len());
         for server in attached_servers {
             if server

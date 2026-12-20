@@ -217,7 +217,7 @@ fn each_stop() -> Vec<(&'static str, House)> {
     for later in &STEPS[WITH_IT..] {
         match later {
             migrate::Step::Sql(sql) => tx.execute_batch(sql).unwrap(),
-            migrate::Step::Code(step) => step(&tx).unwrap(),
+            migrate::Step::Code(step) | migrate::Step::Rewrite(step) => step(&tx).unwrap(),
         }
     }
     tx.pragma_update(None, "user_version", STEPS.len() as i64)

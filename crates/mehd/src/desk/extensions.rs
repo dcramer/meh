@@ -201,9 +201,8 @@ impl Desk {
             _ => None,
         });
         let code: BTreeSet<_> = code.chain(newest).collect();
-        let threads = self.worker().all()?.into_iter();
-        let threads = threads.filter(|(_, (_, summary))| summary.archived_at_ms.is_none());
-        let threads: BTreeSet<_> = threads.map(|(thread, _)| thread.to_string()).collect();
+        let threads = self.worker().look_up(|reads| reads.open())?.into_iter();
+        let threads: BTreeSet<_> = threads.map(|thread| thread.to_string()).collect();
         let all = self.home().extensions();
         let stays = |thread: &str, name: &str| threads.contains(thread) && kept.contains(name);
         for (thread, name) in to_clean_up(&all.join(DATA), stays)? {

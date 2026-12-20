@@ -1,0 +1,125 @@
+use super::{Local, Reads, Result, Store, StoreError};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::Summary,
+};
+use rusqlite::{Params, Row, params};
+use serde::de::DeserializeOwned;
+use std::{collections::BTreeSet, path::PathBuf};
+
+pub const STEP: &str = include_str!("tidying.sql");
+
+const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
+const OPEN_AND_KEPT: &str = "SELECT id, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
+const OF_CHATS: &str =
+    "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
+const WITH_A_FOLDER: &str = "SELECT id, archived_at_ms, project FROM threads
+     WHERE archived_at_ms IS NOT NULL AND removed IS NOT 1 ORDER BY archived_at_ms, id";
+const WITH_A_WORKTREE: &str = "SELECT id, project, summary, local
+     FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
+const TO_FORGET: &str = "SELECT id, summary FROM threads
+     WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
+     AND archived_at_ms <= ?1 ORDER BY id";
+const OF_THESE: &str = "SELECT id, summary, local FROM threads
+     WHERE id IN (SELECT value FROM json_each(?1))";
+
+fn json<T: DeserializeOwned>(row: &Row, at: usize) -> Result<T> {
+    Ok(serde_json::from_str(&row.get::<_, String>(at)?)?)
+}
+
+fn project(row: &Row, at: usize) -> Result<ProjectId> {
+    let project: String = row.get(at)?;
+    project.parse().map_err(|_| StoreError::NoThread)
+}
+
+fn id(row: &Row) -> Result<ThreadId> {
+    let id: String = row.get(0)?;
+    id.parse().map_err(|_| StoreError::NoThread)
+}
+
+impl Reads<'_> {
+    fn each<T>(
+        &self,
+        query: &str,
+        its: impl Params,
+        read: impl Fn(&Row) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut query = self.db.prepare_cached(query)?;
+        let mut rows = query.query(its)?;
+        let mut all = vec![];
+        while let Some(row) = rows.next()? {
+            all.push(read(row)?);
+        }
+        Ok(all)
+    }
+
+    pub fn open(&self) -> Result<BTreeSet<ThreadId>> {
+        Ok(self.each(OPEN, [], id)?.into_iter().collect())
+    }
+
+    pub fn open_and_kept(&self) -> Result<Vec<(ThreadId, Summary, u64)>> {
+        self.each(OPEN_AND_KEPT, [], |row| {
+            Ok((
+                id(row)?,
+                json(row, 1)?,
+                row.get::<_, i64>(2)?.cast_unsigned(),
+            ))
+        })
+    }
+
+    pub fn repos_of_chats(&self) -> Result<Vec<PathBuf>> {
+        let all = self.each(OF_CHATS, [], |row| json::<Local>(row, 1))?;
+        let chats = all
+            .into_iter()
+            .filter(|local| local.is_chat && !local.forgotten);
+        Ok(chats.map(|local| local.repo).collect())
+    }
+
+    pub fn archived_with_a_folder(&self) -> Result<Vec<(u64, ThreadId, ProjectId)>> {
+        self.each(WITH_A_FOLDER, [], |row| {
+            let at_ms = row.get::<_, i64>(1)?.cast_unsigned();
+            Ok((at_ms, id(row)?, project(row, 2)?))
+        })
+    }
+
+    pub fn with_a_worktree(&self) -> Result<Vec<(ThreadId, ProjectId, Summary)>> {
+        let all = self.each(WITH_A_WORKTREE, [], |row| {
+            let its = (id(row)?, project(row, 1)?, json(row, 2)?);
+            Ok((its, json::<Local>(row, 3)?.is_chat))
+        })?;
+        let all = all.into_iter().filter(|(_, is_chat)| !is_chat);
+        Ok(all.map(|(its, _)| its).collect())
+    }
+
+    pub fn to_forget(&self, archived_by_ms: u64) -> Result<Vec<(ThreadId, Summary)>> {
+        let by = i64::try_from(archived_by_ms).unwrap_or(i64::MAX);
+        self.each(TO_FORGET, [by], |row| Ok((id(row)?, json(row, 1)?)))
+    }
+
+    pub fn these(&self, threads: &BTreeSet<ThreadId>) -> Result<Vec<(ThreadId, Summary, Local)>> {
+        let threads: Vec<_> = threads.iter().map(ToString::to_string).collect();
+        let threads = serde_json::to_string(&threads)?;
+        self.each(OF_THESE, [threads], |row| {
+            Ok((id(row)?, json(row, 1)?, json(row, 2)?))
+        })
+    }
+
+    pub fn folders(&self) -> Result<Vec<(ThreadId, PathBuf)>> {
+        self.each("SELECT id, local FROM threads", [], |row| {
+            Ok((id(row)?, json::<Local>(row, 1)?.worktree.path))
+        })
+    }
+}
+
+impl Store {
+    pub fn keep(&self, thread: ThreadId, at_ms: u64) -> Result<()> {
+        self.db.execute(
+            "UPDATE threads SET kept_ms = ?2 WHERE id = ?1",
+            params![thread.to_string(), at_ms.cast_signed()],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

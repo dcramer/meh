@@ -80,10 +80,6 @@ fn on_unsaved(archived_at_ms: u64, now_ms: u64) -> OnUnsaved {
     }
 }
 
-fn kept_name(thread: ThreadId) -> String {
-    format!("kept/{thread}")
-}
-
 impl Desk {
     pub async fn tidy(self) {
         tokio::join!(self.tidy_threads(), self.tidy_folders());
@@ -136,8 +132,8 @@ impl Desk {
 
     async fn measure_folders(&self) -> Result<(), WorkerError> {
         let (mut owners, files) = (HashMap::new(), self.home().files());
-        for thread in self.worker().all()?.into_keys() {
-            owners.insert(self.worker().local(thread)?.worktree.path, thread);
+        for (thread, folder) in self.worker().look_up(|reads| reads.folders())? {
+            owners.insert(folder, thread);
             owners.insert(files.of(thread), thread);
         }
         let folders = vec![
@@ -154,8 +150,7 @@ impl Desk {
 
     fn find_stale(&self) -> Result<(), WorkerError> {
         let mut found = BTreeSet::new();
-        for (thread, (_, summary)) in self.worker().all()? {
-            let kept = self.worker().setting(&kept_name(thread))?;
+        for (thread, summary, kept) in self.worker().look_up(|reads| reads.open_and_kept())? {
             if stale(&summary, kept, now_ms()) && !self.nothing_to_keep(thread).unwrap_or(true) {
                 found.insert(thread);
             }
@@ -165,7 +160,7 @@ impl Desk {
     }
 
     pub fn keep(&self, thread: ThreadId) -> Result<(), WorkerError> {
-        self.worker().set_setting(&kept_name(thread), &now_ms())?;
+        self.worker().keep(thread, now_ms())?;
         self.set_info(|info| {
             info.threads.stale.remove(&thread);
         });
@@ -221,13 +216,8 @@ impl Desk {
     }
 
     pub async fn clean_chats(&self) -> Result<(), WorkerError> {
-        let mut used = HashSet::new();
-        for thread in self.worker().all()?.into_keys() {
-            let local = self.worker().local(thread)?;
-            if local.is_chat && !local.forgotten {
-                used.insert(local.repo);
-            }
-        }
+        let used = self.worker().look_up(|reads| reads.repos_of_chats())?;
+        let used: HashSet<_> = used.into_iter().collect();
         let folder = self.home().chat_repositories();
         let clean = move || {
             remove_unused(&folder, |one| {
@@ -239,10 +229,11 @@ impl Desk {
 
     pub async fn clean_files(&self) -> Result<(), WorkerError> {
         let files = self.home().files();
+        let there = files.clone();
+        let there = meh_telemetry::blocking(move || there.threads()).await??;
         let (mut used, mut over) = (HashSet::new(), HashSet::new());
-        for (thread, (_, summary)) in self.worker().all()? {
-            let has_no_folder = self.worker().local(thread)?.removed;
-            match summary.archived.is_some() && has_no_folder {
+        for (thread, summary, local) in self.worker().look_up(|reads| reads.these(&there))? {
+            match summary.archived.is_some() && local.removed {
                 true => over.insert(files.of(thread)),
                 false => used.insert(files.of(thread)),
             };
@@ -257,28 +248,31 @@ impl Desk {
     }
 
     async fn clean_folders(&self, due: &mut Due) -> Result<(), WorkerError> {
-        let mut archived = vec![];
-        let all = self.worker().all()?;
-        let stays_ms = self.worker().advanced().archived_stays_ms();
-        let summaries = all.iter().map(|(thread, (_, summary))| (*thread, summary));
-        let made_room = self.worker().threads_that_make_room()?;
-        let due = due.look(summaries, stays_ms, now_ms(), Instant::now());
-        for (thread, (project, summary)) in all {
-            let local = self.worker().local(thread)?;
-            if local.removed {
-                if !local.forgotten
-                    && (due.contains(&thread) || made_room.contains(&thread))
-                    && let Err(error) = self.worker().forget_folder(thread, now_ms()).await
-                {
-                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
-                }
-                continue;
-            }
-            if let Some(at_ms) = summary.archived_at_ms {
-                archived.push((at_ms, thread, project));
+        let (now, worker) = (now_ms(), self.worker());
+        let stays_ms = worker.advanced().archived_stays_ms();
+        let old = match stays_ms {
+            Some(stays) => worker.look_up(|reads| reads.to_forget(now.saturating_sub(stays)))?,
+            None => vec![],
+        };
+        let old = old.iter().map(|(thread, summary)| (*thread, summary));
+        let due = due.look(old, stays_ms, now, Instant::now());
+        let made_room = worker.threads_that_make_room()?;
+        let made_room = worker.look_up(|reads| reads.these(&made_room))?;
+        let made_room = made_room
+            .into_iter()
+            .filter(|(_, _, local)| local.removed && !local.forgotten);
+        let goes: BTreeSet<_> = due
+            .into_iter()
+            .chain(made_room.map(|(thread, ..)| thread))
+            .collect();
+        for thread in goes {
+            if let Err(error) = worker.forget_folder(thread, now_ms()).await {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
             }
         }
-        archived.sort_unstable();
+        let archived = self
+            .worker()
+            .look_up(|reads| reads.archived_with_a_folder())?;
         let unsaved = self.unsaved_among(archived.iter().map(|it| it.1)).await;
         let stays: BTreeSet<_> = unsaved.iter().map(|it| it.thread).collect();
         self.set_info(|info| info.threads.unsaved = unsaved);

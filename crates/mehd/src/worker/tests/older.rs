@@ -9,8 +9,7 @@ fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
     let t = ThreadId::made_at(now_ms());
     let folder = meh_testing::Folder::new();
     let path = folder.join("threads.db");
-    drop(Store::open(&path).unwrap());
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = crate::store::tests::made_by_an_older_mehd(&path, 11);
     db.execute(
         "INSERT INTO threads (id, project, summary, local) VALUES (?1, ?2, ?3, ?4)",
         [
@@ -31,17 +30,6 @@ fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
     if !inbox.is_empty() {
         db.execute(inbox, [t.to_string()]).unwrap();
     }
-    db.execute_batch(
-        "ALTER TABLE said DROP COLUMN by;
-         DROP INDEX one_thread_to_a_port;
-         DROP TABLE pull_requests;
-         DROP TABLE connector_calls;
-         DROP TABLE connector_days;
-         DROP TABLE connector_names;
-         DROP TABLE tool_calls;
-         PRAGMA user_version = 11",
-    )
-    .unwrap();
     Kept { folder, thread: t }
 }
 

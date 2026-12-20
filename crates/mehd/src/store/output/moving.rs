@@ -5,7 +5,7 @@ use super::{
 use crate::{
     log_error,
     spare::has_room,
-    store::{APART, File, OUTPUT_APART, Result, Store, StoreError, exists},
+    store::{APART, File, OUTPUT_APART, Result, Store, StoreError, WAITS, exists},
     update::trial,
 };
 use meh_proto::{
@@ -29,7 +29,6 @@ const MOST_BYTES: usize = 256 * 1024;
 const MOST_EVENTS: usize = 200;
 const WORTH_IT: u64 = 16 * 1024 * 1024;
 const STAYS_FREE: u64 = 256 * 1024 * 1024;
-const WAITS: Duration = Duration::from_secs(5);
 const VACUUMS_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -322,7 +321,7 @@ impl Store {
     }
 
     pub fn threads_with_output(&self) -> Result<Vec<ThreadId>> {
-        Ok(self.all()?.into_keys().collect())
+        Ok(self.reads().all()?.into_keys().collect())
     }
 
     pub fn forget_what_has_no_event(&self, threads: &[ThreadId]) -> Result<()> {
@@ -408,6 +407,7 @@ impl MadeSmall {
         fits(&temporary, self.size)?;
         let db = Connection::open(&self.path)?;
         db.busy_timeout(WAITS)?;
+        db.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         db.execute_batch("VACUUM")?;
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())

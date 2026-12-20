@@ -1,20 +1,19 @@
-use super::{Failure, Result, Store};
+pub mod begin;
+
+use super::{Failure, Reads, Result};
+use crate::log_error;
 use meh_link::{
     api::threads::SearchThreads,
     search::{By, Hit, Words},
 };
 use meh_proto::{
-    brief::MOST_OF_A_COMMAND,
     content::Block,
     event::{Event, EventKind, Step, StepKind, StepStatus},
     gist,
     id::{MessageId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use std::{
-    collections::HashMap,
-    ops::{Range, RangeInclusive},
-};
+use std::{cell::OnceCell, collections::HashMap, ops::Range};
 
 const MOST_THREADS: usize = 20;
 const MOST_LINES: usize = 3;
@@ -24,58 +23,7 @@ const LONGEST_LINE: usize = 200;
 const START: char = '\u{1}';
 const END: char = '\u{2}';
 
-pub const TABLES: &str = "CREATE TABLE said (
-         id INTEGER PRIMARY KEY,
-         thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-         seq INTEGER NOT NULL,
-         at_ms INTEGER NOT NULL,
-         message TEXT,
-         words TEXT NOT NULL,
-         files TEXT
-     ) STRICT;
-     CREATE INDEX said_by_thread ON said (thread, message);
-     CREATE INDEX said_by_file ON said (files, thread) WHERE files IS NOT NULL;
-     CREATE VIRTUAL TABLE said_index USING fts5 (
-         words, content = 'said', content_rowid = 'id',
-         tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
-     );
-     CREATE TRIGGER said_comes AFTER INSERT ON said BEGIN
-         INSERT INTO said_index (rowid, words) VALUES (new.id, new.words);
-     END;
-     CREATE TRIGGER said_goes AFTER DELETE ON said BEGIN
-         INSERT INTO said_index (said_index, rowid, words) VALUES ('delete', old.id, old.words);
-     END;
-     CREATE TRIGGER said_changes AFTER UPDATE ON said BEGIN
-         INSERT INTO said_index (said_index, rowid, words) VALUES ('delete', old.id, old.words);
-         INSERT INTO said_index (rowid, words) VALUES (new.id, new.words);
-     END;";
-
-pub const WHO: &str = "ALTER TABLE said ADD COLUMN by TEXT NOT NULL DEFAULT 'unknown';
-     DROP TRIGGER said_changes;
-     CREATE TRIGGER said_changes AFTER UPDATE OF words ON said BEGIN
-         INSERT INTO said_index (said_index, rowid, words) VALUES ('delete', old.id, old.words);
-         INSERT INTO said_index (rowid, words) VALUES (new.id, new.words);
-     END;
-     UPDATE said SET by = coalesce((
-         SELECT CASE body ->> '$.kind'
-             WHEN 'user_message' THEN iif(body ->> '$.from' IS NULL, 'you', 'thread')
-             WHEN 'message_edited' THEN 'you'
-             WHEN 'answered' THEN 'you'
-             WHEN 'agent_message' THEN 'agent'
-             WHEN 'replied' THEN 'agent'
-             WHEN 'asked' THEN 'agent'
-             WHEN 'suggested' THEN 'agent'
-             WHEN 'pr_changed' THEN 'pull_request'
-             WHEN 'step' THEN CASE body ->> '$.action'
-                 WHEN 'read' THEN 'read'
-                 WHEN 'edit' THEN 'changed'
-                 WHEN 'run' THEN 'ran'
-                 WHEN 'search' THEN 'searched'
-                 ELSE 'used'
-             END
-         END
-         FROM events WHERE events.thread = said.thread AND events.seq = said.seq
-     ), 'unknown');";
+const TOKENS: &str = "tokenize = 'unicode61 remove_diacritics 2'";
 
 enum Change {
     Says(By, Option<MessageId>, String),
@@ -160,90 +108,117 @@ fn changed_files(kind: &EventKind) -> Option<String> {
     (!files.is_empty()).then_some(files)
 }
 
+fn words(event: Event) -> Option<String> {
+    match change(&event.brief().kind)? {
+        Change::Says(_, _, words) | Change::Edits(_, words) => Some(words),
+        Change::TakesBack(_) => None,
+    }
+}
+
 pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
-    if let Some((id, by)) = note_words(db, thread, event)? {
-        let mut says_who = db.prepare_cached("UPDATE said SET by = ?2 WHERE id = ?1")?;
-        says_who.execute(params![id, written(by)?])?;
-    }
-    Ok(())
-}
-
-pub fn long_lines(
-    db: &Connection,
-    thread: ThreadId,
-    steps: RangeInclusive<u64>,
-) -> Result<Vec<(i64, u64)>> {
-    let mut query = db.prepare_cached(
-        "SELECT id, seq FROM said
-         WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3 AND octet_length(words) > ?4",
-    )?;
-    let (first, last) = (steps.start().cast_signed(), steps.end().cast_signed());
-    let its = params![thread.to_string(), first, last, MOST_OF_A_COMMAND as i64];
-    let lines = query.query_map(its, |row| {
-        Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
-    })?;
-    Ok(lines.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn note_again(db: &Connection, line: i64, event: &Event) -> Result<()> {
-    if let Some(Change::Says(_, _, words)) = change(&event.kind) {
-        db.prepare_cached("UPDATE said SET words = ?2 WHERE id = ?1 AND words <> ?2")?
-            .execute(params![line, words])?;
-    }
-    Ok(())
-}
-
-fn note_words(db: &Connection, thread: ThreadId, event: &Event) -> Result<Option<(i64, By)>> {
-    let thread = thread.to_string();
-    let (seq, at_ms) = (event.seq as i64, event.at_ms as i64);
-    match change(&event.kind) {
-        Some(Change::Says(by, message, words)) if !words.trim().is_empty() => {
-            let mut add = db.prepare_cached(
-                "INSERT INTO said (thread, seq, at_ms, message, words, files)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            let message = message.map(|id| id.to_string());
-            let files = changed_files(&event.kind);
-            let id = add.insert(params![thread, seq, at_ms, message, words, files])?;
-            return Ok(Some((id, by)));
-        }
+    match change(&event.clone().brief().kind) {
+        Some(Change::Says(by, message, words)) => put(db, thread, event, (by, message), &words),
         Some(Change::Edits(message, words)) => {
-            db.execute(
-                "UPDATE said SET seq = ?3, words = ?4 WHERE thread = ?1 AND message = ?2",
-                params![thread, message.to_string(), seq, words],
+            let mut edits = db.prepare_cached(
+                "UPDATE said SET seq = ?3 WHERE thread = ?1 AND message = ?2 RETURNING id",
             )?;
+            let its = params![thread.to_string(), message.to_string(), event.seq as i64];
+            let ids = edits.query_map(its, |row| row.get(0))?;
+            let ids = ids.collect::<rusqlite::Result<Vec<i64>>>()?;
+            for id in &ids {
+                index(db, *id, &words)?;
+            }
+            match ids.is_empty() {
+                true => put(db, thread, event, (By::You, Some(message)), &words),
+                false => Ok(()),
+            }
         }
         Some(Change::TakesBack(message)) => {
             db.execute(
                 "DELETE FROM said WHERE thread = ?1 AND message = ?2",
-                [thread, message.to_string()],
+                [thread.to_string(), message.to_string()],
             )?;
+            Ok(())
         }
-        Some(Change::Says(..)) | None => {}
+        None => Ok(()),
     }
-    Ok(None)
 }
 
-pub fn note_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
-    let all = {
-        let mut query = tx.prepare(
-            "SELECT thread, seq FROM events
-             WHERE body ->> '$.kind' IN (
-                 'user_message', 'message_edited', 'message_removed', 'agent_message', 'replied',
-                 'asked', 'answered', 'step', 'pr_changed'
+fn put(
+    db: &Connection,
+    thread: ThreadId,
+    event: &Event,
+    (by, message): (By, Option<MessageId>),
+    words: &str,
+) -> Result<()> {
+    if words.trim().is_empty() {
+        return Ok(());
+    }
+    let mut add = db.prepare_cached(
+        "INSERT INTO said (thread, seq, at_ms, message, files, by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    let id = add.insert(params![
+        thread.to_string(),
+        event.seq as i64,
+        event.at_ms as i64,
+        message.map(|id| id.to_string()),
+        changed_files(&event.kind),
+        written(by)?
+    ])?;
+    index(db, id, words)
+}
+
+fn index(db: &Connection, id: i64, words: &str) -> Result<()> {
+    db.prepare_cached("INSERT OR REPLACE INTO said_index (rowid, words) VALUES (?1, ?2)")?
+        .execute(params![id, words])?;
+    Ok(())
+}
+
+pub fn index_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let mut all = tx.prepare(
+        "SELECT said.id, events.body FROM said
+         LEFT JOIN events ON events.thread = said.thread AND events.seq = said.seq
+         ORDER BY said.id",
+    )?;
+    let mut all = all.query([])?;
+    let mut unreadable = 0;
+    while let Some(row) = all.next()? {
+        let body: Option<String> = row.get(1)?;
+        let event = body.and_then(|body| serde_json::from_str(&body).ok());
+        match event.and_then(words) {
+            Some(words) => index(tx, row.get(0)?, &words)?,
+            None => unreadable += 1,
+        }
+    }
+    if unreadable > 0 {
+        tracing::warn!(unreadable, "left what can't be read out of the search");
+    }
+    note_what_only_an_edit_said(tx)?;
+    Ok(())
+}
+
+fn note_what_only_an_edit_said(tx: &Transaction) -> Result<()> {
+    let mut query = tx.prepare(
+        "SELECT thread, body FROM (
+             SELECT thread, body, row_number() OVER (
+                 PARTITION BY thread, body ->> '$.id' ORDER BY seq DESC
+             ) AS age
+             FROM events WHERE iif(
+                 json_valid(body), body ->> '$.kind' IN ('message_edited', 'message_removed'), 0
              )
-             ORDER BY body ->> '$.at_ms', thread, seq",
-        )?;
-        let rows = query.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut read = tx.prepare("SELECT body FROM events WHERE thread = ?1 AND seq = ?2")?;
-    for (thread, seq) in all {
-        let body: String = read.query_row(params![thread, seq], |row| row.get(0))?;
+         ) AS last
+         WHERE age = 1 AND body ->> '$.kind' = 'message_edited' AND NOT EXISTS (
+             SELECT 1 FROM said
+             WHERE said.thread = last.thread AND said.message = last.body ->> '$.id'
+         ) ORDER BY body ->> '$.at_ms'",
+    )?;
+    let rows = query.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for (thread, body) in rows.collect::<rusqlite::Result<Vec<_>>>()? {
         if let (Ok(thread), Ok(event)) = (thread.parse(), serde_json::from_str(&body)) {
-            note_words(tx, thread, &event)?;
+            note(tx, thread, &event)?;
         }
     }
     Ok(())
@@ -273,6 +248,8 @@ const CHANGED: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.b
      WHERE ?1 IS NULL AND (?2 IS NULL OR threads.project = ?2)
          AND files IS NOT NULL AND instr(lower(files), lower(?3))
      ORDER BY said.id DESC";
+
+type Line = (String, Vec<Range<usize>>);
 
 struct Match {
     id: i64,
@@ -330,17 +307,47 @@ impl Found {
     }
 }
 
-impl Store {
+#[derive(Default)]
+pub struct Marks(OnceCell<Connection>);
+
+impl Marks {
+    fn db(&self) -> Result<&Connection> {
+        if let Some(db) = self.0.get() {
+            return Ok(db);
+        }
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(&format!(
+            "CREATE VIRTUAL TABLE marked USING fts5 (words, {TOKENS})"
+        ))?;
+        Ok(self.0.get_or_init(|| db))
+    }
+
+    fn mark(&self, words: &str, wanted: &str) -> Result<Option<String>> {
+        let only_for_now = self.db()?.unchecked_transaction()?;
+        only_for_now
+            .prepare_cached("INSERT INTO marked (words) VALUES (?1)")?
+            .execute([words])?;
+        let mut query = only_for_now.prepare_cached(
+            "SELECT highlight(marked, 0, ?2, ?3) FROM marked WHERE marked MATCH ?1",
+        )?;
+        let its = params![wanted, START.to_string(), END.to_string()];
+        Ok(query.query_row(its, |row| row.get(0)).optional()?)
+    }
+}
+
+impl Reads<'_> {
     pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
         let wanted = query(&search.words);
         let file = search.file.as_deref().map(str::trim);
         let file = file.filter(|file| !file.is_empty());
         let project = search.project.map(|project| project.to_string());
-        let mut all = self.db.prepare_cached(match (&wanted, file) {
+        let all = match (&wanted, file) {
             (Some(_), _) => SAID,
             (None, Some(_)) => CHANGED,
             (None, None) => return Ok(vec![]),
-        })?;
+        };
+        let _at_one_moment = self.db.unchecked_transaction()?;
+        let mut all = self.db.prepare_cached(all)?;
         let mut rows = all.query(params![wanted, project, file])?;
         let mut found = Found::default();
         while !found.is_enough()
@@ -364,9 +371,12 @@ impl Store {
                 if lines.len() == MOST_LINES {
                     break;
                 }
-                let (line, found) = match (&wanted, file) {
-                    (None, Some(file)) => self.path_with(its.id, file)?,
-                    _ => self.line_with(its.id, wanted.as_deref(), its.by)?,
+                let shown = match (&wanted, file) {
+                    (Some(wanted), _) => self.line_with(matches.thread, &its, wanted)?,
+                    (None, file) => Some(self.path_with(its.id, file.unwrap_or_default())?),
+                };
+                let Some((line, found)) = shown else {
+                    continue;
                 };
                 if lines.iter().all(|other| other.line != line) {
                     lines.push(Words {
@@ -388,22 +398,22 @@ impl Store {
         Ok(hits)
     }
 
-    fn line_with(
-        &self,
-        id: i64,
-        wanted: Option<&str>,
-        by: By,
-    ) -> Result<(String, Vec<Range<usize>>)> {
-        let mut query = self.db.prepare_cached(
-            "SELECT highlight(said_index, 0, ?3, ?4) FROM said_index
-             WHERE said_index MATCH ?1 AND rowid = ?2",
-        )?;
-        let its = params![wanted, id, START.to_string(), END.to_string()];
-        let marked: Option<String> = query.query_row(its, |row| row.get(0)).optional()?;
-        Ok(best_line(&marked.unwrap_or_default(), by))
+    fn line_with(&self, thread: ThreadId, its: &Match, wanted: &str) -> Result<Option<Line>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT body FROM events WHERE thread = ?1 AND seq = ?2")?;
+        let at = params![thread.to_string(), its.seq as i64];
+        let body: Option<String> = query.query_row(at, |row| row.get(0)).optional()?;
+        let event = body.map(|body| serde_json::from_str(&body)).transpose();
+        let event = log_error("couldn't read what was found", event).flatten();
+        let Some(words) = event.and_then(words) else {
+            return Ok(None);
+        };
+        let marked = self.marks.mark(&words, wanted)?;
+        Ok(Some(best_line(&marked.unwrap_or(words), its.by)))
     }
 
-    fn path_with(&self, id: i64, file: &str) -> Result<(String, Vec<Range<usize>>)> {
+    fn path_with(&self, id: i64, file: &str) -> Result<Line> {
         let mut query = self
             .db
             .prepare_cached("SELECT files FROM said WHERE id = ?1")?;
@@ -419,7 +429,7 @@ impl Store {
     }
 }
 
-fn best_line(marked: &str, by: By) -> (String, Vec<Range<usize>>) {
+fn best_line(marked: &str, by: By) -> Line {
     let marks = |line: &&str| line.matches(START).count();
     let mut lines = marked.lines();
     let first = lines.next().unwrap_or_default();
@@ -455,7 +465,7 @@ fn around_the_word(line: &str) -> String {
     format!("{lead}{}{trail}", &rest[..end.unwrap_or(rest.len())])
 }
 
-fn found_in(marked: &str) -> (String, Vec<Range<usize>>) {
+fn found_in(marked: &str) -> Line {
     let (mut line, mut found) = (String::new(), vec![]);
     let mut from = None;
     for letter in marked.chars() {

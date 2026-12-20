@@ -714,7 +714,7 @@ impl Instance {
         let mut store = Store::open(&home.0.join("threads.db")).unwrap();
         store.keep_only_tool_calls(&attached.pending_calls).unwrap();
         let mut store_acked = BTreeMap::new();
-        for thread in store.all().unwrap().into_keys() {
+        for thread in store.reads().all().unwrap().into_keys() {
             if let Ok(local) = store.local(thread)
                 && let Some(run) = local.run
             {

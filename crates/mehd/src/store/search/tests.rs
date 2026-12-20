@@ -1,7 +1,10 @@
-use super::*;
+use super::{
+    begin::{WHO, note_words},
+    *,
+};
 use crate::{
     migrate::migrate,
-    store::{Local, STEPS},
+    store::{Local, STEPS, Store},
 };
 use meh_proto::{
     event::{Checks, FileChange, ModelChoice, PrState, PullRequest, StepKind},
@@ -53,7 +56,7 @@ impl Bench {
             project: None,
             file: None,
         };
-        let hits = self.store.search(&search).unwrap().into_iter();
+        let hits = self.store.reads().search(&search).unwrap().into_iter();
         hits.map(|hit| (hit.thread, hit.best.seq, hit.best.line))
             .collect()
     }
@@ -186,7 +189,7 @@ fn what_was_said_comes_before_what_was_done() {
         project: None,
         file: None,
     };
-    let hits = bench.store.search(&search).unwrap();
+    let hits = bench.store.reads().search(&search).unwrap();
     let lines = |hit: &Hit| {
         let all = std::iter::once(&hit.best).chain(&hit.more);
         let all = all.map(|its| (its.by, its.line.clone()));
@@ -248,7 +251,7 @@ fn a_file_narrows_it_to_the_threads_that_changed_it() {
             project: None,
             file: Some(file.into()),
         };
-        bench.store.search(&search).unwrap()
+        bench.store.reads().search(&search).unwrap()
     };
     let found = search("token", "Refresh_Token.rs");
     assert_eq!(found.len(), 1);
@@ -279,6 +282,44 @@ fn a_message_is_found_as_it_was_sent() {
 }
 
 #[test]
+fn a_message_edited_to_nothing_is_found_again_once_it_says_something() {
+    let mut bench = Bench::new();
+    let thread = bench.thread(1);
+    let ids = [1, 2].map(MessageId::made_at);
+    bench.log(thread, asks(ids[0], "Use tabs"));
+    bench.log(thread, asks(ids[1], " "));
+    let edit = |id, text: &str| EventKind::MessageEdited {
+        id,
+        content: vec![Block::text(text)],
+    };
+    bench.log(thread, edit(ids[0], ""));
+    assert!(bench.found("tabs").is_empty());
+    for id in ids {
+        let edited = bench.log(thread, edit(id, "Use spaces"));
+        assert_eq!(bench.found("spaces")[0].1, edited);
+    }
+    assert_eq!(who_said(&bench.store.db), [By::You, By::You]);
+}
+
+#[test]
+fn a_long_command_is_found_by_what_is_shown_of_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread(1);
+    let command = format!("varnish {} sandpaper", "é ".repeat(500));
+    bench.log(thread, ran(&command));
+    assert!(bench.lines("varnish")[0].starts_with("varnish é"));
+    assert!(bench.found("sandpaper").is_empty());
+}
+
+#[test]
+fn what_is_found_is_marked_the_way_it_was_looked_for() {
+    let store = Store::in_memory().unwrap();
+    let index = "SELECT sql FROM sqlite_schema WHERE name = 'said_index'";
+    let index: String = store.db.query_row(index, [], |row| row.get(0)).unwrap();
+    assert!(index.contains(TOKENS), "{index}");
+}
+
+#[test]
 fn a_deleted_thread_isnt_found() {
     let mut bench = Bench::new();
     let (gone, kept) = (bench.thread(1), bench.thread(2));
@@ -289,7 +330,14 @@ fn a_deleted_thread_isnt_found() {
     let found = bench.found("sqlx");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, kept);
-    let check = "INSERT INTO said_index (said_index, rank) VALUES ('integrity-check', 1)";
+    let left = "SELECT count(*) FROM said_index_docsize";
+    let left: i64 = bench
+        .store
+        .db
+        .query_row(left, [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 1);
+    let check = "INSERT INTO said_index (said_index) VALUES ('integrity-check')";
     bench.store.db.execute_batch(check).unwrap();
 }
 
@@ -307,7 +355,7 @@ fn an_agent_finds_only_its_own_project() {
         project: Some(project),
         file: None,
     };
-    let found = bench.store.search(&search).unwrap();
+    let found = bench.store.reads().search(&search).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].thread, own);
 }
@@ -337,7 +385,7 @@ fn the_line_starts_near_the_word_and_says_where_it_is() {
         project: None,
         file: None,
     };
-    let hit = bench.store.search(&search).unwrap().remove(0).best;
+    let hit = bench.store.reads().search(&search).unwrap().remove(0).best;
     assert!(hit.line.starts_with("…before "), "{}", hit.line);
     assert!(hit.line.ends_with('…'), "{}", hit.line);
     assert!(hit.line.chars().count() <= LONGEST_LINE + 2);

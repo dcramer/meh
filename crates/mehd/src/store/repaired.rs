@@ -120,7 +120,7 @@ mod tests {
     }
 
     fn outputs(store: &Store, thread: ThreadId) -> Vec<u64> {
-        let turns = store.turns(thread).unwrap().into_iter();
+        let turns = store.reads().turns(thread).unwrap().into_iter();
         turns.map(|(_, usage)| usage.output).collect()
     }
 
@@ -128,9 +128,9 @@ mod tests {
     fn a_turn_with_the_whole_thread_in_it_keeps_only_its_own() {
         let turn = |output| used(output, Some(output * 10));
         let turns = [turn(100), turn(20), turn(127), turn(3), turn(131)];
-        let (mut store, thread) = repaired(&turns);
+        let (store, thread) = repaired(&turns);
         assert_eq!(outputs(&store, thread), [100, 20, 7, 3, 1]);
-        let page = store.turn_page(thread, None, 10).unwrap();
+        let page = store.reads().turn_page(thread, None, 10).unwrap();
         assert_eq!(page.summary.usage, turn(131));
         let ends = page.turns.iter().filter_map(|turn| turn.events.last());
         let ends = ends.map(|event| match &event.kind {

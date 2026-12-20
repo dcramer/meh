@@ -249,7 +249,7 @@ fn is_damaged(error: &MigrateError) -> bool {
     let code = match error {
         MigrateError::Sqlite(error) => error.sqlite_error_code(),
         MigrateError::Step { why, .. } => code_of(why),
-        MigrateError::TooNew(_) | MigrateError::Dangling(_) => None,
+        MigrateError::TooNew(_) | MigrateError::Dangling(_) | MigrateError::NoRoom { .. } => None,
     };
     matches!(
         code,

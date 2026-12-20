@@ -7,8 +7,11 @@ pub mod news;
 mod output;
 mod ports;
 pub mod pull_requests;
+mod reads;
 mod repaired;
 mod search;
+mod smaller;
+pub mod tidying;
 mod turns;
 
 use crate::{
@@ -22,9 +25,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
 use meh_link::shared::{Setup, advanced::Advanced};
 use meh_proto::{
-    brief::in_brief,
     content::{Block, Data, INLINE_LIMIT, Size},
-    event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
+    event::{self, Event, EventKind, StepStatus, Suggestion},
     id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
@@ -32,13 +34,15 @@ use meh_proto::{
 use meh_thread::{Hold, ItsPullRequest, TooLate};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
+pub use reads::{Reader, Reads};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use serde::de::DeserializeOwned;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 const ADVANCED: &str = "advanced";
@@ -98,7 +102,9 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 19] = [
+const WAITS: Duration = Duration::from_secs(5);
+
+const STEPS: [Step; 21] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -124,8 +130,8 @@ const STEPS: [Step; 19] = [
              STRICT, WITHOUT ROWID;",
     ),
     Step::Code(keep_whats_big_apart),
-    Step::Sql(search::TABLES),
-    Step::Code(search::note_whats_there),
+    Step::Sql(search::begin::TABLES),
+    Step::Code(search::begin::note_whats_there),
     Step::Sql(turns::TABLE),
     Step::Code(turns::outline_whats_there),
     Step::Code(counted::count_whats_there),
@@ -138,7 +144,7 @@ const STEPS: [Step; 19] = [
     Step::Sql(ports::STEP),
     Step::Sql(pull_requests::STEP),
     Step::Sql(connector_calls::STEP),
-    Step::Sql(search::WHO),
+    Step::Sql(search::begin::WHO),
     Step::Sql(connector_names::STEP),
     Step::Sql(
         "CREATE TABLE tool_calls (
@@ -149,6 +155,8 @@ const STEPS: [Step; 19] = [
              PRIMARY KEY (thread, id)
          ) STRICT, WITHOUT ROWID;",
     ),
+    Step::Rewrite(smaller::make),
+    Step::Sql(tidying::STEP),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -284,6 +292,7 @@ pub struct Store {
     is_settled: bool,
     letting_go: LettingGo,
     spare: Option<Spare>,
+    marks: search::Marks,
     #[cfg(test)]
     breaks: Option<Breaks>,
 }
@@ -310,13 +319,14 @@ impl Store {
             is_settled: false,
             letting_go: LettingGo::default(),
             spare: path.map(Spare::beside),
+            marks: search::Marks::default(),
             #[cfg(test)]
             breaks: None,
         }
     }
 
     fn prepare(mut db: Connection, path: Option<&Path>) -> Result<Self> {
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.busy_timeout(WAITS)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
@@ -334,6 +344,18 @@ impl Store {
         let settled = store.settles();
         log_error("couldn't save that output is kept apart", settled);
         Ok(store)
+    }
+
+    pub fn reads(&self) -> Reads<'_> {
+        Reads {
+            db: &self.db,
+            marks: &self.marks,
+        }
+    }
+
+    pub fn reader(&self) -> Result<Option<Reader>> {
+        let path = self.db.path().filter(|path| !path.is_empty());
+        path.map(|path| Reader::open(Path::new(path))).transpose()
     }
 
     pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
@@ -372,7 +394,7 @@ impl Store {
 
     #[cfg(test)]
     pub fn gives_up_on_locks(&self) {
-        self.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        self.db.busy_timeout(Duration::ZERO).unwrap();
     }
 
     #[cfg(test)]
@@ -454,21 +476,6 @@ impl Store {
         let written = write(&tx, &self.output, thread, at_ms, change)?;
         tx.commit()?;
         Ok(written)
-    }
-
-    pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
-        if self.summary(thread)?.is_none() {
-            return Err(StoreError::NoThread);
-        }
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
-        )?;
-        let rows = query.query_map(
-            params![thread.to_string(), after as i64, limit as i64],
-            |row| row.get::<_, String>(0),
-        )?;
-        let events = rows.map(|body| Ok(serde_json::from_str(&body?)?));
-        Ok(in_brief(events.collect::<Result<_>>()?))
     }
 
     pub fn too_late(
@@ -610,54 +617,8 @@ impl Store {
         Ok(running.into_iter().map(|step| step.subject).collect())
     }
 
-    pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT events.body FROM turns
-             JOIN events ON events.thread = turns.thread AND events.seq = turns.last
-             WHERE turns.thread = ?1 ORDER BY turns.first",
-        )?;
-        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
-        let mut turns = vec![];
-        for body in rows {
-            let event: Event = serde_json::from_str(&body?)?;
-            if let EventKind::TurnFinished { usage, .. } = event.kind {
-                turns.push((event.at_ms, usage.all));
-            }
-        }
-        Ok(turns)
-    }
-
     pub fn summary(&self, thread: ThreadId) -> Result<Option<Summary>> {
         read_summary(&self.db, thread)
-    }
-
-    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT id, project, summary FROM threads")?;
-        let rows = query.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (id, project, summary) = row?;
-            let id = id.parse().map_err(|_| StoreError::NoThread)?;
-            let project = project.parse().map_err(|_| StoreError::NoThread)?;
-            Ok((id, (project, serde_json::from_str(&summary)?)))
-        })
-        .collect()
-    }
-
-    pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
-        let mut query = self
-            .db
-            .prepare_cached("SELECT DISTINCT project FROM threads")?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|id| id?.parse().map_err(|_| StoreError::NoThread))
-            .collect()
     }
 
     pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
@@ -675,17 +636,6 @@ impl Store {
             params![from.to_string_lossy(), to.to_string_lossy()],
         )?;
         Ok(())
-    }
-
-    pub fn worktrees_of(&self, repo: &Path) -> Result<Vec<Worktree>> {
-        let mut query = self.db.prepare(
-            "SELECT local -> '$.worktree' FROM threads
-             WHERE iif(json_valid(local), local ->> '$.repo' = ?1, 0)",
-        )?;
-        let rows = query.query_map([repo.to_string_lossy()], |row| row.get::<_, String>(0))?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        let trees = rows.iter().map(|tree| serde_json::from_str(tree));
-        Ok(trees.collect::<serde_json::Result<_>>()?)
     }
 
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
@@ -1212,7 +1162,7 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
 pub mod tests {
     use super::*;
     use meh_proto::{
-        event::{ModelChoice, TurnEnd},
+        event::{ModelChoice, TurnEnd, Usage},
         id::{MessageId, ProfileId},
         thread::Mark,
     };
@@ -1249,6 +1199,13 @@ pub mod tests {
         (thread, project)
     }
 
+    pub fn made_by_an_older_mehd(path: &Path, version: usize) -> Connection {
+        let mut db = Connection::open(path).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        migrate(&mut db, None, &STEPS[..version]).unwrap();
+        db
+    }
+
     pub fn with_old_thread(store: &Store) -> ThreadId {
         let thread = ThreadId::made_at(1);
         let created = Event {
@@ -1276,7 +1233,7 @@ pub mod tests {
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
-                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d"
+                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1292,18 +1249,18 @@ pub mod tests {
                 .unwrap();
         }
         assert_eq!(
-            seqs(&store.after(thread, 0, 100).unwrap()),
+            seqs(&store.reads().after(thread, 0, 100).unwrap()),
             [1, 2, 3, 4, 5, 6]
         );
-        assert_eq!(seqs(&store.after(thread, 4, 100).unwrap()), [5, 6]);
+        assert_eq!(seqs(&store.reads().after(thread, 4, 100).unwrap()), [5, 6]);
         assert_eq!(
-            seqs(&store.after(thread, 0, 2).unwrap()),
+            seqs(&store.reads().after(thread, 0, 2).unwrap()),
             [1, 2],
             "a page at a time"
         );
-        assert!(store.after(thread, 6, 100).unwrap().is_empty());
+        assert!(store.reads().after(thread, 6, 100).unwrap().is_empty());
         assert!(matches!(
-            store.after(ThreadId::made_at(2), 0, 1),
+            store.reads().after(ThreadId::made_at(2), 0, 1),
             Err(StoreError::NoThread)
         ));
     }
@@ -1324,6 +1281,19 @@ pub mod tests {
     }
 
     #[test]
+    fn a_reader_sees_each_change_and_can_make_none() {
+        let dir = meh_testing::Folder::new();
+        let mut store = Store::open(&dir.join("threads.db")).unwrap();
+        let reader = store.reader().unwrap().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        store.append(thread, 2, EventKind::note("x")).unwrap();
+        assert_eq!(seqs(&reader.reads().after(thread, 0, 9).unwrap()), [1, 2]);
+        let write = reader.reads().db.execute("DELETE FROM events", []);
+        assert!(write.is_err());
+        assert!(Store::in_memory().unwrap().reader().unwrap().is_none());
+    }
+
+    #[test]
     fn numbering_and_state_continue_after_a_restart() {
         let dir = meh_testing::Folder::new();
         let path = dir.join("threads.db");
@@ -1333,7 +1303,10 @@ pub mod tests {
         drop(store);
 
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.all().unwrap()[&thread].1.mark(), Mark::Running);
+        assert_eq!(
+            store.reads().all().unwrap()[&thread].1.mark(),
+            Mark::Running
+        );
         let end = EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
             usage: Usage::default().into(),
@@ -1359,7 +1332,10 @@ pub mod tests {
         second.db.busy_handler(Some(gets_ahead)).unwrap();
         let (event, summary) = second.append(thread, 3, note()).unwrap();
         assert_eq!((event.seq, summary.seq), (3, 3));
-        assert_eq!(seqs(&second.after(thread, 0, 10).unwrap()), [1, 2, 3]);
+        assert_eq!(
+            seqs(&second.reads().after(thread, 0, 10).unwrap()),
+            [1, 2, 3]
+        );
     }
 
     fn seen(picture: &[u8]) -> EventKind {
@@ -1406,7 +1382,7 @@ pub mod tests {
         let blob = store.blob(lifted(&event), thread).unwrap();
         assert_eq!(blob, Some(("image/png".into(), big.to_vec())));
         assert_eq!(
-            store.after(thread, 1, 10).unwrap(),
+            store.reads().after(thread, 1, 10).unwrap(),
             std::slice::from_ref(&event)
         );
 
@@ -1516,11 +1492,11 @@ pub mod tests {
         drop(store);
 
         let store = Store::open(&path).unwrap();
-        let event = store.after(thread, 1, 10).unwrap().remove(0);
+        let event = store.reads().after(thread, 1, 10).unwrap().remove(0);
         assert!(store.blob(lifted(&event), thread).unwrap().is_some());
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.after(thread, 1, 10).unwrap(), [event]);
+        assert_eq!(store.reads().after(thread, 1, 10).unwrap(), [event]);
     }
 
     #[test]

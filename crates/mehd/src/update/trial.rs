@@ -382,18 +382,27 @@ pub fn put_secrets_aside(home: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn has_a_copy(file: &Path) -> bool {
+    let (Some(home), Some(name)) = (file.parent(), file.file_name()) else {
+        return false;
+    };
+    let home = Home(home.to_owned());
+    is_on(&home)
+        && before(&home, &Version::own().to_string())
+            .join(name)
+            .is_file()
+}
+
 pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let (Some(home), Some(name)) = (path.parent(), path.file_name()) else {
         return Ok(());
     };
     let updates = home.join("updates");
-    let folder = updates.join(format!("before-{}", Version::own()));
+    let its = Home(home.to_owned());
+    let folder = before(&its, &Version::own().to_string());
     let cannot = |error: io::Error| rusqlite::Error::ToSqlConversionFailure(error.into());
     fs::create_dir_all(&folder).map_err(cannot)?;
-    let its = Home(home.to_owned());
-    let is_on = is_on(&its);
-    let goes_back_to = |name: &Path| is_on && folder.join(name).is_file();
-    if !goes_back_to(Path::new(name)) {
+    if !has_a_copy(path) {
         let partial = updates.join(name).with_extension(PARTIAL);
         private::remove(&partial).map_err(cannot)?;
         has_room(&updates, size_of(db)?).map_err(|error| {
@@ -410,14 +419,14 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
         log_error("couldn't date a copy of a database", dated);
         put_whole(&partial, &folder.join(name)).map_err(cannot)?;
     }
-    if name == GATEWAY && !goes_back_to(Path::new(SECRETS)) {
+    if name == GATEWAY && !has_a_copy(&home.join(SECRETS)) {
         back_up_secrets(home, &folder).map_err(cannot)?;
     }
     tracing::info!("kept {} as it was", name.to_string_lossy());
     Ok(())
 }
 
-fn size_of(db: &Connection) -> rusqlite::Result<u64> {
+pub fn size_of(db: &Connection) -> rusqlite::Result<u64> {
     let about = |what| db.pragma_query_value(None, what, |row| row.get::<_, i64>(0));
     let pages = about("page_count")? - about("freelist_count")?;
     Ok((pages * about("page_size")?).cast_unsigned())

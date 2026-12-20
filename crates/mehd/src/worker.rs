@@ -13,7 +13,7 @@ use crate::{
     log_error, now_ms,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
-        Local, SavedToolCall, Store, StoreError,
+        Local, Reader, Reads, SavedToolCall, Store, StoreError,
         connector_calls::Called,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
@@ -317,6 +317,7 @@ type Threads = Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>;
 
 struct Shared {
     store: Aside<Store>,
+    reader: Option<Aside<Reader>>,
     slots: Slots,
     rests_after: Duration,
     advanced: Mutex<Advanced>,
@@ -339,6 +340,13 @@ struct Shared {
 }
 
 impl Shared {
+    fn look_up<T>(&self, work: impl FnOnce(Reads<'_>) -> T) -> T {
+        match &self.reader {
+            Some(reader) => reader.with(|reader| work(reader.reads())),
+            None => self.store.with(|store| work(store.reads())),
+        }
+    }
+
     fn in_repo<T>(&self, thread: ThreadId, work: impl FnOnce(&Path) -> T) -> Result<T> {
         let _stays = self
             .repos_stay
@@ -470,10 +478,11 @@ impl Worker {
         mut attached: Attached,
     ) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
-        let threads = store.all()?;
+        let threads = store.reads().all()?;
         let advanced = store.advanced()?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
+            reader: store.reader()?.map(Aside::new),
             store: Aside::new(store),
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
@@ -606,6 +615,7 @@ impl Worker {
 
     pub fn is_broken(&self) -> bool {
         self.shared.store.is_poisoned()
+            || self.shared.reader.as_ref().is_some_and(Aside::is_poisoned)
     }
 
     pub fn threads(&self) -> Vec<ThreadId> {
@@ -714,8 +724,7 @@ impl Worker {
     pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
         Ok(self
             .shared
-            .store
-            .with(|store| store.after(thread, after, limit))?)
+            .look_up(|reads| reads.after(thread, after, limit))?)
     }
 
     pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
@@ -729,12 +738,13 @@ impl Worker {
         before: Option<u64>,
         limit: usize,
     ) -> Result<TurnPage> {
-        let store = &self.shared.store;
-        Ok(store.with(|store| store.turn_page(thread, before, limit))?)
+        Ok(self
+            .shared
+            .look_up(|reads| reads.turn_page(thread, before, limit))?)
     }
 
     pub fn turn(&self, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
-        Ok(self.shared.store.with(|store| store.turn(thread, at))?)
+        Ok(self.shared.look_up(|reads| reads.turn(thread, at))?)
     }
 
     pub fn summary(&self, thread: ThreadId) -> Result<Summary> {
@@ -743,11 +753,22 @@ impl Worker {
     }
 
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
-        Ok(self.shared.store.with(|store| store.all())?)
+        Ok(self.shared.look_up(|reads| reads.all())?)
+    }
+
+    pub fn look_up<T>(
+        &self,
+        work: impl FnOnce(Reads<'_>) -> std::result::Result<T, StoreError>,
+    ) -> Result<T> {
+        Ok(self.shared.look_up(work)?)
+    }
+
+    pub fn keep(&self, thread: ThreadId, at_ms: u64) -> Result<()> {
+        Ok(self.shared.store.with(|store| store.keep(thread, at_ms))?)
     }
 
     pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
-        Ok(self.shared.store.with(|store| store.projects())?)
+        Ok(self.shared.look_up(|reads| reads.projects())?)
     }
 
     pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
@@ -771,7 +792,7 @@ impl Worker {
     }
 
     pub fn worktrees_of(&self, repo: &Path) -> Result<Vec<Worktree>> {
-        Ok(self.shared.store.with(|store| store.worktrees_of(repo))?)
+        Ok(self.shared.look_up(|reads| reads.worktrees_of(repo))?)
     }
 
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
@@ -787,7 +808,7 @@ impl Worker {
     }
 
     pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
-        Ok(self.shared.store.with(|store| store.search(search))?)
+        Ok(self.shared.look_up(|reads| reads.search(search))?)
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -799,18 +820,17 @@ impl Worker {
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
-        Ok(self.shared.store.with(|store| store.turns(thread))?)
+        Ok(self.shared.look_up(|reads| reads.turns(thread))?)
     }
 
     pub fn ledger(&self) -> Result<String> {
-        Ok(self.shared.store.with(|store| store.ledger())?)
+        Ok(self.shared.look_up(|reads| reads.ledger())?)
     }
 
     pub fn used_after(&self, number: u64, limit: usize) -> Result<Vec<TurnUsed>> {
         Ok(self
             .shared
-            .store
-            .with(|store| store.used_after(number, limit))?)
+            .look_up(|reads| reads.used_after(number, limit))?)
     }
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {

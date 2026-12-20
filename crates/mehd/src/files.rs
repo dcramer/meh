@@ -3,7 +3,7 @@ use meh_proto::{
     id::{ParcelId, ThreadId},
 };
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{DirBuilder, remove_dir_all},
     io,
     os::unix::fs::DirBuilderExt,
@@ -66,6 +66,15 @@ impl Files {
 
     pub fn folder(&self) -> &Path {
         &self.0
+    }
+
+    pub fn threads(&self) -> io::Result<BTreeSet<ThreadId>> {
+        let all = match std::fs::read_dir(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            all => all?,
+        };
+        let names = all.map(|one| Ok(one?.file_name().to_string_lossy().parse().ok()));
+        names.filter_map(io::Result::transpose).collect()
     }
 
     pub fn of(&self, thread: ThreadId) -> PathBuf {

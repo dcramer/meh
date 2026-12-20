@@ -183,7 +183,9 @@ impl Actor {
         };
         let mut after = 0;
         loop {
-            let page = store.with(|store| store.after(self.thread, after, 500))?;
+            let page = self
+                .shared
+                .look_up(|reads| reads.after(self.thread, after, 500))?;
             let Some(last) = page.last() else { break };
             after = last.seq;
             for event in page {

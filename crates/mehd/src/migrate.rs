@@ -1,19 +1,20 @@
-use crate::update::trial;
+use crate::{log_error, spare::has_room, update::trial};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use std::path::Path;
+use std::{io::ErrorKind, path::Path};
 
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 pub enum Step {
     Sql(&'static str),
     Code(fn(&Transaction) -> Result<(), Failure>),
+    Rewrite(fn(&Transaction) -> Result<(), Failure>),
 }
 
 impl Step {
     fn take(&self, tx: &Transaction) -> Result<(), Failure> {
         match self {
             Self::Sql(sql) => tx.execute_batch(sql)?,
-            Self::Code(code) => code(tx)?,
+            Self::Code(code) | Self::Rewrite(code) => code(tx)?,
         }
         if tx.is_autocommit() {
             return Err("it ended the transaction, which isn't its own".into());
@@ -34,6 +35,10 @@ pub enum MigrateError {
     },
     #[error("bringing {0} up to date would leave rows that point at nothing")]
     Dangling(String),
+    #[error(
+        "the disk is too full to bring {name} up to date: it needs {megabytes} MB of free space"
+    )]
+    NoRoom { name: String, megabytes: u64 },
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -48,16 +53,47 @@ pub fn migrate(db: &mut Connection, path: Option<&Path>, steps: &[Step]) -> Resu
     if done == steps.len() {
         return Ok(());
     }
-    if let Some(path) = path
-        && done > 0
-    {
+    let old = path.filter(|_| done > 0);
+    let is_rewritten = steps[done..]
+        .iter()
+        .any(|step| matches!(step, Step::Rewrite(_)));
+    if let Some(path) = old {
+        if is_rewritten {
+            find_room(db, path, &name)?;
+        }
         trial::back_up(db, path)?;
     }
     let enforced: bool = db.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
     db.pragma_update(None, "foreign_keys", false)?;
     let ran = run(db, &name, steps);
     db.pragma_update(None, "foreign_keys", enforced)?;
+    if old.is_some() && is_rewritten && ran.is_ok() {
+        log_error("couldn't give back what a rewrite took", empty_the_log(db));
+    }
     ran
+}
+
+fn empty_the_log(db: &Connection) -> rusqlite::Result<()> {
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+}
+
+fn find_room(db: &Connection, path: &Path, name: &str) -> Result<()> {
+    empty_the_log(db)?;
+    can_grow(path, name, trial::size_of(db)?)
+}
+
+fn can_grow(path: &Path, name: &str, size: u64) -> Result<()> {
+    let copy = if trial::has_a_copy(path) { 0 } else { size };
+    let needed = copy + size * 5 / 2;
+    match has_room(path.parent().unwrap_or(path), needed) {
+        Err(error) if error.kind() == ErrorKind::StorageFull => Err(MigrateError::NoRoom {
+            name: name.to_owned(),
+            megabytes: needed.div_ceil(1_000_000),
+        }),
+        other => {
+            other.map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()).into())
+        }
+    }
 }
 
 pub fn look<T>(
@@ -220,6 +256,23 @@ pub mod tests {
         let db = folder.migrate(&[LISTS]).unwrap();
         assert_eq!((version(&db), count(&db, "items")), (1, 1));
         folder.migrate(&[LISTS, NOTES]).unwrap();
+    }
+
+    #[test]
+    fn a_rewrite_that_wont_fit_isnt_begun() {
+        let folder = Folder::new();
+        let error = can_grow(&folder.db(), "lists.db", 1 << 60).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the disk is too full to bring lists.db up to date: it needs 4035225266124 MB of free space"
+        );
+        can_grow(&folder.db(), "lists.db", 1).unwrap();
+        folder.migrate(&[LISTS]).unwrap();
+        let rewrite = Step::Rewrite(|tx| Ok(tx.execute_batch("CREATE TABLE notes (said TEXT)")?));
+        let db = folder.migrate(&[LISTS, rewrite]).unwrap();
+        assert_eq!((version(&db), count(&db, "notes")), (2, 0));
+        let log = std::fs::metadata(folder.0.join("lists.db-wal")).unwrap();
+        assert_eq!(log.len(), 0, "and gives back what it took");
     }
 
     #[test]

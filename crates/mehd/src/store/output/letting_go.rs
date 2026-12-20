@@ -1,14 +1,14 @@
 use super::{Output, Result as Outcome};
 use crate::{
     log_error,
-    store::{APART, Result, Store, StoreError, read_summary, search},
+    store::{Result, Store, StoreError, read_summary},
 };
 use meh_proto::{
     id::{BlobId, ThreadId},
     thread::Summary,
 };
 use meh_thread::{Due, makes_room, may_let_go, may_make_room};
-use rusqlite::{CachedStatement, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{CachedStatement, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
@@ -153,7 +153,7 @@ impl Store {
         let looked = self.letting_go.looked;
         let looks = looked.is_none_or(|last| at.saturating_duration_since(last) >= Due::STAYS_FOR);
         if self.letting_go.threads.is_empty() && looks {
-            let threads = self.all()?;
+            let threads = self.reads().all()?;
             let makes_room = self.plan_room(now_ms)?;
             let all = threads
                 .iter()
@@ -182,7 +182,7 @@ impl Store {
         let Some(sizes) = sizes else {
             return Ok(vec![]);
         };
-        let threads = self.all()?;
+        let threads = self.reads().all()?;
         let size = |thread: &ThreadId| sizes.get(thread).copied().unwrap_or(0);
         begun.retain(|thread| {
             let its = threads.get(thread);
@@ -229,7 +229,6 @@ impl Store {
             stays.map_err(StoreError::Output)?;
             part.files.retain(|id| !words.contains(id));
         }
-        self.find_only_what_stays(thread, &part.steps)?;
         self.output
             .forget_some(thread, &part)
             .map_err(StoreError::Output)?;
@@ -255,27 +254,6 @@ impl Store {
              ) AND its.key = 'id' AND its.type = 'text'",
         )?;
         ids(&mut query, thread)
-    }
-
-    fn find_only_what_stays(&mut self, thread: ThreadId, steps: &[u64]) -> Result<()> {
-        let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
-            return Ok(());
-        };
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (line, seq) in search::long_lines(&tx, thread, *first..=*last)? {
-            let is_apart = format!(
-                "SELECT body FROM events
-                 WHERE thread = ?1 AND seq = ?2 AND body ->> '$.{APART}'"
-            );
-            let its = params![thread.to_string(), seq.cast_signed()];
-            let body = tx.query_row(&is_apart, its, |row| row.get::<_, String>(0));
-            if let Some(body) = body.optional()?.filter(|_| steps.contains(&seq)) {
-                search::note_again(&tx, line, &serde_json::from_str(&body)?)?;
-            }
-        }
-        Ok(tx.commit()?)
     }
 }
 
