@@ -375,6 +375,15 @@ impl Shell {
         let group = SharedString::from(format!("section-{id}"));
         let is_folded = section.is_folded;
         let does = if is_folded { "Unfold" } else { "Fold" };
+        let hides = section.hides;
+        let says = hides.map(|hidden| format!(", {}", hidden.says));
+        let says = says.unwrap_or_default();
+        let is_for_you = hides.is_some_and(|hidden| hidden.state.is_for_you());
+        let mark = hides.map(|hidden| {
+            let id = format!("mark-{id}");
+            let (state, is_working) = (hidden.state, hidden.is_working);
+            in_marks(ui::live_mark(state, is_working, id, &self.news, &look, cx)).ml_auto()
+        });
         let name = |arrow: Option<&'static str>| {
             let arrow = arrow.map(|name| ui::icon(name).size(px(12.)).text_color(look.faint));
             div()
@@ -388,6 +397,8 @@ impl Shell {
                 .children(arrow)
         };
         let at_rest = name(is_folded.then_some("chevron-right"))
+            .pr(px(7.))
+            .children(mark)
             .group_hover(group.clone(), |style| style.invisible());
         let pointed_at = name(Some(if is_folded {
             "chevron-right"
@@ -426,13 +437,14 @@ impl Shell {
                 div()
                     .id(SharedString::from(format!("fold-{id}")))
                     .role(Role::Button)
-                    .named(format!("{does} {}", section.name))
+                    .named(format!("{does} {}{says}", section.name))
                     .tab_index(0)
                     .relative()
                     .size_full()
                     .rounded(px(6.))
                     .cursor_pointer()
                     .ring(look.focus)
+                    .when(is_for_you, |name| name.text_color(look.text))
                     .child(at_rest)
                     .child(pointed_at)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
@@ -528,15 +540,7 @@ impl Shell {
             ui::live_mark(row.state, row.is_working, id, &self.news, &look, cx)
         };
         let has_mark = is_archiving || is_pin || row.state != State::Quiet;
-        let mark = has_mark.then(|| {
-            div()
-                .w(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark)
-        });
+        let mark = has_mark.then(|| in_marks(mark));
         let detail = (!row.detail.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -845,6 +849,16 @@ impl Shell {
 
 fn height(row: &Row) -> Pixels {
     if row.depth() == 0 { ROW } else { SUBTHREAD }
+}
+
+fn in_marks(mark: AnyElement) -> Div {
+    div()
+        .w(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(mark)
 }
 
 fn branches(row: &Row, look: &Look) -> Vec<Div> {

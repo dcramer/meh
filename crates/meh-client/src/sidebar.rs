@@ -32,7 +32,7 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadState"))]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -64,10 +64,6 @@ impl State {
     pub fn is_for_you(self) -> bool {
         matches!(self, Self::NeedsYou | Self::Failed | Self::Unread)
     }
-
-    fn shows_when_folded(self) -> bool {
-        self.is_for_you() || self == Self::Working
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +72,62 @@ pub struct Section {
     pub name: String,
     pub rows: Vec<Row>,
     pub is_folded: bool,
+    pub hides: Option<Hidden>,
+}
+
+impl Section {
+    fn new(group: Group, name: String, rows: Vec<Row>) -> Self {
+        Self {
+            group,
+            name,
+            rows,
+            is_folded: false,
+            hides: None,
+        }
+    }
+
+    fn folded(mut self, open: Option<ThreadId>) -> Self {
+        let mut kept_depth = None;
+        let (mut kept, mut hidden) = (vec![], vec![]);
+        for row in self.rows.into_iter().rev() {
+            let depth = row.depth();
+            if open != Some(row.thread) && kept_depth != Some(depth + 1) {
+                hidden.push(row);
+                continue;
+            }
+            kept_depth = Some(depth);
+            kept.push(Row {
+                branches_go_on: vec![false; depth],
+                can_fold: false,
+                is_folded: false,
+                ..row
+            });
+        }
+        kept.reverse();
+        self.rows = kept;
+        self.is_folded = true;
+        self.hides = Hidden::most_urgent(&hidden);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hidden {
+    pub state: State,
+    pub is_working: bool,
+    pub says: &'static str,
+}
+
+impl Hidden {
+    fn most_urgent(rows: &[Row]) -> Option<Self> {
+        let marked = rows.iter().filter(|row| row.state != State::Quiet);
+        let row = marked.min_by_key(|row| (row.state, !row.is_working))?;
+        Some(Self {
+            state: row.state,
+            is_working: row.is_working,
+            says: row.says,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,34 +206,16 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
                 row.project = Some(project_name(index, project));
             }
         }
-        sections.push(Section {
-            group: Group::Pinned,
-            name: "Pinned".into(),
-            rows,
-            is_folded: false,
-        });
+        sections.push(Section::new(Group::Pinned, "Pinned".into(), rows));
     }
-    let shows_when_folded = |top: &ThreadId| {
-        families[top].iter().chain([top]).any(|id| {
-            let summary = &index.threads[id].summary;
-            let is_listed = summary.archived.is_none() || showing.unsent.contains(id);
-            let shows = is_listed && showing.state(*id, summary).shows_when_folded();
-            shows || showing.open == Some(*id)
-        })
-    };
     for (&project, shared) in index.state.real_projects() {
-        let Some(mut threads) = by_project.remove(&project) else {
+        let Some(threads) = by_project.remove(&project) else {
             continue;
         };
-        let is_folded = showing.folded.contains(&project);
-        if is_folded {
-            threads.retain(shows_when_folded);
-        }
-        sections.push(Section {
-            group: Group::Project(project),
-            name: shared.name.clone(),
-            is_folded,
-            rows: rows(threads),
+        let section = Section::new(Group::Project(project), shared.name.clone(), rows(threads));
+        sections.push(match showing.folded.contains(&project) {
+            true => section.folded(showing.open),
+            false => section,
         });
     }
     let chats: Vec<_> = index.state.chats().collect();
@@ -191,15 +225,10 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         return sections;
     }
     threads.sort_unstable_by_key(|top| Reverse(*top));
-    let is_folded = chats.iter().any(|id| showing.folded.contains(id));
-    if is_folded {
-        threads.retain(shows_when_folded);
-    }
-    sections.push(Section {
-        group: Group::Chats,
-        name: "Chats".to_owned(),
-        is_folded,
-        rows: rows(threads),
+    let section = Section::new(Group::Chats, "Chats".to_owned(), rows(threads));
+    sections.push(match chats.iter().any(|id| showing.folded.contains(id)) {
+        true => section.folded(showing.open),
+        false => section,
     });
     sections
 }
@@ -977,25 +1006,68 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn folding_a_project_hides_only_what_is_quiet() {
+    fn folding_a_project_hides_all_but_the_open_thread() {
         let mut bench = Bench::new();
-        let quiet = bench.thread("Quiet", |_| {});
-        bench.thread("Merged", |s| s.pr = Some(pr(9)));
-        bench.thread("Working", |s| s.pretend("running", true));
+        bench.thread("Asks", |s| s.question = Some(QuestionId::made_at(1)));
+        let top = bench.thread("Top", |_| {});
+        let working = |s: &mut Summary| {
+            s.parent = Some(top);
+            s.pretend("running", true);
+        };
+        let open = bench.thread("Open", working);
+        bench.thread("Beside", working);
         let mut showing = Showing {
             folded: [bench.project].into(),
             ..Showing::default()
         };
-        assert_eq!(
-            lines(&sections(&bench.index, &showing)),
-            ["api-server (folded)", "  Working"]
+        let folded = |showing: &Showing| sections(&bench.index, showing);
+        assert_eq!(lines(&folded(&showing)), ["api-server (folded)"]);
+
+        showing.open = Some(top);
+        let sections = folded(&showing);
+        assert_eq!(lines(&sections), ["api-server (folded)", "  Top"]);
+        assert!(
+            !sections[0].rows[0].can_fold,
+            "its subthreads are away already"
         );
-        showing.open = Some(quiet);
+
+        showing.open = Some(open);
+        let sections = folded(&showing);
         assert_eq!(
-            lines(&sections(&bench.index, &showing)),
-            ["api-server (folded)", "  Working", "  Quiet"],
-            "nor what you're reading"
+            lines(&sections),
+            ["api-server (folded)", "  Top", "    Open"],
+            "what it's under stays with it"
         );
+        assert_eq!(sections[0].rows[1].branches_go_on, [false]);
+    }
+
+    #[test]
+    fn a_folded_project_has_the_most_urgent_mark_it_hides() {
+        let mut bench = Bench::new();
+        let mut showing = Showing {
+            folded: [bench.project].into(),
+            ..Showing::default()
+        };
+        let hides = |bench: &Bench, showing: &Showing| {
+            let hidden = sections(&bench.index, showing).remove(0).hides;
+            hidden.map(|it| (it.state, it.is_working, it.says))
+        };
+        bench.thread("Quiet", |_| {});
+        assert_eq!(hides(&bench, &showing), None);
+        bench.thread("Working", |s| s.pretend("running", true));
+        let working = Some((State::Working, true, "running"));
+        assert_eq!(hides(&bench, &showing), working);
+        let asks = bench.thread("Asks", |s| s.question = Some(QuestionId::made_at(1)));
+        let needs_you = Some((State::NeedsYou, false, "needs you"));
+        assert_eq!(hides(&bench, &showing), needs_you);
+        showing.open = Some(asks);
+        assert_eq!(
+            hides(&bench, &showing),
+            working,
+            "the open thread has its own mark"
+        );
+        showing.folded.clear();
+        assert_eq!(hides(&bench, &showing), None);
     }
 
     #[test]
