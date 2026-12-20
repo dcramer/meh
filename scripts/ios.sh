@@ -33,10 +33,12 @@ usage() {
                                  or an iPhone Duo. Each is the checkout's own
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
+  --browser                      with the browser extension on. It needs Chrome, and @playwright/mcp in npm's cache
+  --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, sidebar, jump, thread, new, usage, settings, profile, devices or
+                                 pair, sidebar, jump, thread, live, new, usage, settings, profile, devices or
                                  notifications, the look dark or light. All but pair need ./dev ios look start first
-  --thread words                 the thread whose title has these words, for thread
+  --thread words                 the thread whose title has these words, for thread and live
   --typed words                  what's typed in Jump to anything, or in a new thread
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
@@ -154,7 +156,7 @@ build() {
   mkdir -p "$built"
   make_project
   if ! compile; then
-    if grep -qiE 'compilation cache|\bCAS\b|llvm-?cas' "$built/build.log"; then
+    if grep 'error:' "$built/build.log" | grep -qiE 'compilation cache|\bCAS\b|llvm-?cas'; then
       echo 'the compilation cache looks broken, so this deletes it and builds again'
       rm -rf "$cache"
       compile || { cat "$built/build.log" >&2; fail "the build failed. All of it is in $built/build.log"; }
@@ -220,7 +222,7 @@ phone_build() {
 look_start() {
   cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-look
   host=${CARGO_TARGET_DIR:-$repo/target}/debug
-  node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look"
+  node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look" "$@"
 }
 
 own_simulator() {
@@ -448,7 +450,7 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     phone_ready
     own_simulator
     node scripts/ios-look.mjs stop > /dev/null
-    look_start
+    look_start --browser
     look_at=$(node scripts/ios-look.mjs where)
     out=$repo/target/ios-uitest
     rm -rf "$out"
@@ -465,8 +467,8 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
   look)
     case "${1:-}" in
       start)
-        [ $# = 1 ] || fail 'look start takes nothing else'
-        look_start
+        shift
+        look_start "$@"
         ;;
       stop) exec node scripts/ios-look.mjs stop ;;
       *) fail 'look takes start or stop' ;;

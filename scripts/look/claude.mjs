@@ -43,7 +43,7 @@ const covered = [
 ];
 const signIn = `<!doctype html><title>Sign in</title>
   <body style="font:20px system-ui;height:1800px;margin:0;background:linear-gradient(#eef,#fee)">
-  <form style="position:absolute;top:240px;left:0;right:0;text-align:center" onsubmit="event.preventDefault();said.textContent='Hello '+who.value">
+  <form style="position:absolute;top:240px;left:0;right:0;text-align:center" onsubmit="event.preventDefault();document.title=said.textContent='Hello '+who.value">
     <h1>Calculator</h1><input id="who" placeholder="Your name" style="font:inherit;padding:14px;width:420px">
     <p><select style="font:inherit;padding:10px;margin-right:10px"><option>Personal</option><optgroup label="Teams"><option>Calculators</option><option>Abacus</option></optgroup></select><button style="font:inherit;padding:10px 30px">Sign in</button></p><p id="said"></p></form>`;
 let served;
@@ -359,7 +359,16 @@ async function turn(run, words, handover) {
         await server(run, 'browser', 'browser_tabs', { action: 'new' });
         await server(run, 'browser', 'browser_navigate', { url: await site() });
       }
+      if (/\bbrief\b/.test(words)) {
+        await think(15_000);
+        await server(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });
+      }
       await say('The page is open. Sign in there, and I will carry on.');
+      return end();
+    }
+    if (what === 'phone') {
+      await server(run, 'ios-simulator', 'open', {});
+      await say('The phone is on. Try it.');
       return end();
     }
     if (what === 'tools') {

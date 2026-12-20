@@ -26,7 +26,8 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `connector 40` * | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. `connector 40 of linear` calls Linear's. |
 | `wide` * | A page wider than a phone, with a button that makes it taller. |
 | `escape` * | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. |
-| `browser` * | A page open in the browser extension, with a form. Needs `--browser`, and `@playwright/mcp` in npm's cache. Add the extension first. |
+| `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, and `browser brief` closes its own after 15 seconds. Needs `--browser`, and `@playwright/mcp` in npm's cache. In `./dev look`, add the extension first. |
+| `phone` * | A simulated phone on, from the iOS Simulator extension. Needs `--simulator`. |
 | `offer` * | A question if the task gets its own thread. |
 | `suggest` * | A plan, and a card with two suggested threads. |
 | `panel` * | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another. `panel tools` brings a program with a tool for the agent, which asks first. |

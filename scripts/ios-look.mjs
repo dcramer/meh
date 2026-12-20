@@ -2,14 +2,15 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as github from './look/github.mjs';
+import { npmOfThisComputer } from './look/npm.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const look = join(repo, 'scripts/look');
-export const base = join(tmpdir(), `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
+const SHORT_ENOUGH_FOR_A_SOCKET = '/tmp';
+export const base = join(SHORT_ENOUGH_FOR_A_SOCKET, `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
 const home = join(base, 'home');
 const second = join(base, 'second');
 const pid = join(base, 'mehd.pid');
@@ -17,6 +18,8 @@ const secondPid = join(base, 'second.pid');
 const githubPid = join(base, 'github.pid');
 const itsGitHub = join(base, 'github');
 const invitation = join(base, 'invitation');
+const itsNpm = join(base, 'npm.json');
+const EXTENSIONS = { '--browser': 'browser', '--simulator': 'ios-simulator' };
 
 const fail = (words) => {
   console.error(words);
@@ -38,6 +41,7 @@ const environment = (home) => ({
   MEH_NODE: process.execPath,
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
   MEH_PRETEND_ICONS: '127.0.0.1:9',
+  ...(fs.existsSync(itsNpm) && JSON.parse(fs.readFileSync(itsNpm, 'utf8'))),
 });
 
 function furnishBoth(mehd) {
@@ -99,7 +103,6 @@ function stay(program, args, options, pid, name) {
 const run = (mehd, args, home, pid, name) => stay(resolve(mehd), args, { cwd: home, env: environment(home) }, pid, name);
 
 async function startGitHub() {
-  fs.mkdirSync(base, { recursive: true });
   stay(process.execPath, [import.meta.filename, 'github'], { cwd: base }, githubPid, 'github');
   for (let tries = 0; tries < 100 && !fs.existsSync(itsGitHub); tries++) await sleep(50);
   if (!fs.existsSync(itsGitHub)) fail(`the pretend GitHub never started. What it said is in ${join(base, 'github.log')}`);
@@ -112,10 +115,21 @@ async function serveGitHub() {
 
 const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
 
+function deletePhones() {
+  const data = join(home, '.meh/extensions/data');
+  if (!fs.existsSync(data)) return;
+  const server = join(repo, 'crates/meh-extensions/extensions/ios-simulator/server.mjs');
+  const all = fs.readdirSync(data).map((thread) => join(data, thread, 'ios-simulator'));
+  for (const its of all.filter((its) => fs.existsSync(join(its, 'phones.json')))) {
+    execFileSync(process.execPath, [server], { env: { ...process.env, PLUGIN_DATA: its, MEH_CACHE: base, MEH_CLEAN_UP: '1' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  }
+}
+
 async function stop() {
   const all = [secondPid, pid, githubPid];
   all.forEach(end);
   for (let tries = 0; tries < 100 && all.some(running); tries++) await sleep(50);
+  deletePhones();
   fs.rmSync(base, { recursive: true, force: true });
 }
 
@@ -140,8 +154,11 @@ async function freePort() {
   fail(`ports ${AWAY_FROM_YOURS.join(' to ')} are all taken`);
 }
 
-async function start(mehd, director) {
+async function start(mehd, director, ...options) {
+  const extensions = options.map((option) => EXTENSIONS[option] ?? fail(`${option} is none of ${Object.keys(EXTENSIONS).join(', ')}`));
   await stop();
+  fs.mkdirSync(base, { mode: 0o700 });
+  if (extensions.includes('browser')) put(itsNpm, JSON.stringify(npmOfThisComputer()));
   await startGitHub();
   furnishBoth(resolve(mehd));
   const port = await freePort();
@@ -164,7 +181,7 @@ async function start(mehd, director) {
     await stop();
     fail(`mehd chose another port than ${port}, so it was stopped: ${link}`);
   }
-  const phone = execFileSync(resolve(director), [link, join(second, '.meh')], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  const phone = execFileSync(resolve(director), [link, join(second, '.meh'), ...extensions], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   startSecond(mehd);
   put(invitation, phone);
   if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
@@ -179,5 +196,5 @@ if (process.argv[1] === import.meta.filename) {
   else if (command === 'second-on') startSecond(...rest);
   else if (command === 'github') await serveGitHub();
   else if (command === 'where') console.log(base);
-  else fail('start <mehd> <director>, stop, second-off, second-on <mehd> or where');
+  else fail('start <mehd> <director> [--browser] [--simulator], stop, second-off, second-on <mehd> or where');
 }

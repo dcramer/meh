@@ -2,11 +2,12 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as connectors from './connectors.mjs';
 import * as github from './github.mjs';
+import { npmOfThisComputer } from './npm.mjs';
 import { png } from './png.mjs';
 
 const USAGE = `./dev look start            build meh and open it as someone new would
@@ -249,7 +250,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_PRETEND_NEWEST_AGENT, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: beside ?? (wsl ? 'desk' : 'atlas'), ...(beside && { MEH_PRETEND_NEARBY: nearby() }), MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && { npm_config_cache: join(homedir(), '.npm'), npm_config_prefer_offline: 'true' }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
+    const env = { ...environment(display), MEH_PRETEND: beside ?? (wsl ? 'desk' : 'atlas'), ...(beside && { MEH_PRETEND_NEARBY: nearby() }), MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && npmOfThisComputer()), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
     if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_ICONS: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };

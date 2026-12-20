@@ -8,6 +8,7 @@ use meh_link::{
     api::{
         Index, StartThread,
         connectors::{AddConnector, AddFrom},
+        extensions::{AddExtension, ExtensionFrom, GetOfferedExtensions},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
         settings::{Change, ChangeSettings},
@@ -19,7 +20,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::Notes,
+    extension::{Notes, Works, own_id},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     skills::Picked,
 };
@@ -55,6 +56,7 @@ async fn main() -> Result<()> {
     let mut said = std::env::args().skip(1);
     let invitation = said.next().ok_or("say the link from meh setup code")?;
     let second = said.next().ok_or("say the second device's MEH_HOME")?;
+    let extensions: Vec<_> = said.collect();
     let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
     let code: Code = code.ok_or("the link has no code")?;
     let address = addresses.first().ok_or("the link has no address")?;
@@ -100,6 +102,9 @@ async fn main() -> Result<()> {
     };
     link.ask_again(tickets).await?;
     add_skills(&link).await?;
+    for extension in &extensions {
+        add_extension(&link, gateway, extension).await?;
+    }
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -147,6 +152,23 @@ async fn add_skills(link: &Link) -> Result<()> {
         known.all(|known| known.is_some_and(|known| !known.skills.is_empty()))
     };
     wait_until(link, are_known, "the gateway never read the skills").await
+}
+
+async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()> {
+    let id = own_id(name);
+    let offers = link.ask(GetOfferedExtensions {}).await?.offers;
+    let offer = offers.into_iter().find(|offer| offer.extension == id);
+    let offer = offer.ok_or("meh doesn't ship that extension")?;
+    let (extension, mark) = (offer.extension, offer.mark);
+    let from = ExtensionFrom::Offer { extension, mark };
+    link.ask(AddExtension { from }).await?;
+    let works = |index: &Index| {
+        let all = index.workers.get(&gateway);
+        let all = all.and_then(|worker| worker.extensions.checked.as_ref());
+        let its = all.and_then(|all| all.get(&id));
+        its.is_some_and(|its| its.works == Works::Ready)
+    };
+    wait_until(link, works, "the extension doesn't work on this computer").await
 }
 
 async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
