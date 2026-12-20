@@ -71,7 +71,9 @@ struct SidePane<Content: View>: View {
             .environment(\.column, column)
             .padding(.bottom, step == .threads || isTyping ? 0 : -column.besideGround)
             .frame(width: width)
-            .clipShape(Cut(corners: corners(of: span), beyond: isSheet ? 0 : 1000))
+            .mask {
+                Cut(corners: corners(of: span), beyond: isSheet ? 0 : 1000).ignoresSafeArea(.container, edges: .bottom)
+            }
             .background {
                 if isSheet {
                     Cut(corners: corners(of: span)).fill(look.ink).ignoresSafeArea(.container, edges: .bottom)
