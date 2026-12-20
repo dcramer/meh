@@ -365,6 +365,7 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
     await writeProgram(join(mehds, 'mehd-darwin-arm64'), 'echo "mehd 0.1.0"');
     await writeProgram(join(mehds, 'mehd-darwin-x64'), 'echo "mehd 0.1.0"');
     await writeProgram(join(mehds, 'mehd-linux-x64'), 'echo "mehd 0.1.0"');
+    await writeProgram(join(mehds, 'mehd-linux-arm64'), 'echo "mehd 0.1.0"');
 
     await mkdir(join(folder, 'target/aarch64-apple-darwin/release'), { recursive: true });
     await writeFile(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), 'fake-app', { mode: 0o755 });

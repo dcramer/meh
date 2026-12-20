@@ -73,7 +73,9 @@ beforeEach(async () => {
     rustup: `printf '%s\\n' ${TARGETS.join(" ")}`,
     dsymutil: "exit 0",
     strip: "exit 0",
-    codesign: 'for program in "$@"; do :; done\nprintf "\\n# signed as %s\\n" "$3" >> "$program"',
+    otool: 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"',
+    codesign:
+      'case "$1" in\n  --verify) exit 0 ;;\n  --display) echo "Identifier=tools.meh.mehd" ;;\n  *) for program in "$@"; do :; done; printf "\\n# signed as %s\\n" "$3" >> "$program" ;;\nesac',
     rustc: `echo "${folder}/rust/lib"`,
     cargo: `[ "$1" = metadata ] && echo '{"target_directory":"${folder}/target"}' || echo "cargo $*"`,
     "cargo-zigbuild": `echo "cargo-zigbuild ${ZIGBUILD}"`,
