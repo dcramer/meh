@@ -289,13 +289,34 @@ impl Bench {
 
 pub fn processes_of(thread: ThreadId) -> Vec<String> {
     let mark = format!("MEH_THREAD={thread}");
+    let mut all = environments();
+    all.retain(|(_, variables)| variables.contains(&mark));
+    all.into_iter().map(|(pid, _)| pid).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn environments() -> Vec<(String, Vec<String>)> {
     let all = std::fs::read_dir("/proc").unwrap();
     let all = all.filter_map(|entry| {
         let pid = entry.ok()?.file_name().into_string().ok()?;
         let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-        let mut variables = environment.split(|byte| *byte == 0);
-        variables.find(|variable| *variable == mark.as_bytes())?;
-        Some(pid)
+        let variables = String::from_utf8_lossy(&environment);
+        let variables = variables.split('\0').map(str::to_owned).collect();
+        Some((pid, variables))
+    });
+    all.collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn environments() -> Vec<(String, Vec<String>)> {
+    let listed = std::process::Command::new("ps")
+        .args(["-AEwwo", "pid=,command="])
+        .output();
+    let listed = listed.unwrap().stdout;
+    let listed = String::from_utf8_lossy(&listed);
+    let all = listed.lines().filter_map(|process| {
+        let mut words = process.split_whitespace().map(str::to_owned);
+        Some((words.next()?, words.collect()))
     });
     all.collect()
 }
