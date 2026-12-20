@@ -2,28 +2,20 @@ use super::{
     adding::{ByHand, uses},
     *,
 };
-use meh_link::api::{FoundRepository, ProjectsThere, Report, Unstarted, What, WorkerInfo};
+use meh_link::api::{
+    ProjectsThere, Report, Unstarted, What, WorkerInfo,
+    projects::{AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject},
+};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
-#[derive(Clone, serde::Serialize)]
-struct NewProject {
-    worker: DeviceId,
-    name: String,
-    path: Option<String>,
-    commit: Option<String>,
-}
-
-fn new(worker: DeviceId, name: &str) -> NewProject {
-    NewProject {
-        worker,
+fn new(device: DeviceId, name: &str) -> StartProject {
+    StartProject {
+        project: ProjectId::made_at(1),
+        device,
         name: name.to_owned(),
         path: None,
         commit: None,
     }
-}
-
-fn asked(from: &impl serde::Serialize) -> Value {
-    json!({"id": ProjectId::made_at(1), "from": from})
 }
 
 impl Remote {
@@ -31,30 +23,30 @@ impl Remote {
         self.net.dir.join("user").canonicalize().unwrap()
     }
 
-    async fn make(&self, new: &NewProject) -> ProjectId {
-        self.app.post("/v1/projects", &asked(new)).await.unwrap()
+    async fn make(&self, new: &StartProject) -> ProjectId {
+        self.app.ask(new.clone()).await.unwrap().project
     }
 
-    async fn why_not(&self, new: &NewProject) -> String {
-        refusal(self.app.post("/v1/projects", &asked(new)).await)
+    async fn why_not(&self, new: &StartProject) -> String {
+        refusal(self.app.ask(new.clone()).await)
     }
 
     async fn add_folder(&self, path: &str) -> Result<ProjectId, ClientError> {
-        let folder = json!({"worker": self.worker, "path": path});
-        self.app.post("/v1/projects", &asked(&folder)).await
+        let (device, path) = (self.worker, path.to_owned());
+        let added = self.app.ask(AddProject {
+            project: ProjectId::made_at(1),
+            from: AddProjectFrom::Folder { device, path },
+        });
+        Ok(added.await?.project)
     }
 
-    async fn on_worker<T: serde::de::DeserializeOwned + Send + 'static>(
-        &self,
-        what: Value,
-    ) -> Result<T, ClientError> {
-        let path = format!("/v1/workers/{}", self.worker);
-        self.app.post(&path, &what).await
+    async fn looks(&self, path: &str) -> Result<Unstarted, ClientError> {
+        let (device, path) = (self.worker, path.to_owned());
+        self.app.ask(GetUnstarted { device, path }).await
     }
 
     async fn look(&self, path: &str) -> Unstarted {
-        let look = json!({"do": "look_for_new", "path": path});
-        self.on_worker(look).await.unwrap()
+        self.looks(path).await.unwrap()
     }
 
     fn checkout(&self, project: ProjectId) -> PathBuf {
@@ -82,9 +74,9 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
     let mut r = remote().await;
     drop(r.ready().await);
     let clones = r.net.dir.join("gpu-01/repositories");
-    let asked = asked(&new(r.worker, " My App "));
-    let id: ProjectId = r.app.post("/v1/projects", &asked).await.unwrap();
-    let again: ProjectId = r.app.post("/v1/projects", &asked).await.unwrap();
+    let asked = new(r.worker, " My App ");
+    let id = r.make(&asked).await;
+    let again = r.make(&asked).await;
     assert_eq!(again, id, "the answer was lost");
     let project = &r.net.gateway.index().state.projects[&id];
     assert_eq!((&*project.name, &project.remote), ("My App", &None));
@@ -102,10 +94,15 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
 
     let second = r.make(&new(r.worker, "My App")).await;
     assert!(r.checkout(second).ends_with("my-app-2"));
-    let known = json!({"do": "known_repositories"});
-    let known: Vec<FoundRepository> = r.on_worker(known).await.unwrap();
-    let its = known.iter().find(|it| it.name == "my-app").unwrap();
-    assert_eq!(its.used_for, Some(id), "it isn't one to add");
+    let offers = GetProjectOffers {
+        device: Some(r.worker),
+        look: Some(LookIn::Device),
+    };
+    let offers = r.app.ask(offers).await.unwrap().offers;
+    assert!(
+        offers.iter().all(|it| !it.name.starts_with("my-app")),
+        "it isn't one to add"
+    );
     for name in ["", "a/b"] {
         assert!(r.why_not(&new(r.worker, name)).await.contains("name"));
     }
@@ -148,7 +145,7 @@ async fn a_path_without_a_repository_becomes_one_only_when_asked() {
         assert_eq!(has_files, expected, "{name}");
 
         let mark = seen.files.and_then(|files| files.mark);
-        let made = NewProject {
+        let made = StartProject {
             path: Some(path.clone()),
             commit: mark.filter(|_| commits),
             ..new(r.worker, &seen.name)
@@ -180,7 +177,7 @@ async fn files_are_only_committed_as_they_were_shown() {
     let mark = r.look("~/notes").await.files.unwrap().mark;
     assert!(mark.is_some());
     fs::write(folder.join(".env"), "KEY=1").unwrap();
-    let made = NewProject {
+    let made = StartProject {
         path: Some("~/notes".to_owned()),
         commit: mark,
         ..new(r.worker, "notes")
@@ -213,10 +210,9 @@ async fn some_places_cant_be_a_project() {
         ("new", "type a whole path"),
         (&own, "where meh keeps its own files"),
     ] {
-        let look = json!({"do": "look_for_new", "path": path});
-        let said = refusal(r.on_worker(look).await);
+        let said = refusal(r.looks(path).await);
         assert!(said.contains(why), "{path}: {said}");
-        let made = NewProject {
+        let made = StartProject {
             path: Some(path.to_owned()),
             ..new(r.worker, "new")
         };
@@ -225,7 +221,7 @@ async fn some_places_cant_be_a_project() {
     }
     let id = r.add_folder("~/src/api").await.unwrap();
     fs::remove_dir_all(user.join("src/api")).unwrap();
-    let made = NewProject {
+    let made = StartProject {
         path: Some("~/src/api".to_owned()),
         ..new(r.worker, "other")
     };
@@ -254,20 +250,27 @@ async fn only_the_device_its_made_on_can_say_a_new_projects_remote() {
     let other = ByHand::new(&net).await;
     let id = its.worker;
     let group = Some("Work".to_owned());
-    change(&app, [Op::DeviceGroup { id, group }]).await;
-    let project = asked(&new(its.worker, "api"));
+    change(
+        &app,
+        [Asks::Set(Change::Group {
+            of: Grouped::Device(id),
+            group,
+        })],
+    )
+    .await;
+    let project = new(its.worker, "api");
     let adding = {
         let (app, project) = (app.clone(), project.clone());
-        tokio::spawn(async move { app.post::<ProjectId>("/v1/projects", &project).await })
+        tokio::spawn(async move { app.ask(project).await })
     };
     let order = its.asked().await;
     let What::MakeProject(make) = &order.what else {
         panic!("{order:?}");
     };
-    assert_eq!(json!(make.project), project["id"]);
+    assert_eq!(make.project, project.project);
     assert!(net.projects().is_empty(), "not before it's made");
     its.answers(&order, Ok(json!("/srv/api")));
-    let id = soon(adding).await.unwrap().unwrap();
+    let id = soon(adding).await.unwrap().unwrap().project;
     assert_eq!(net.projects()[&id].group.as_deref(), Some("Work"));
 
     let says = |by: &ByHand| {
@@ -275,14 +278,21 @@ async fn only_the_device_its_made_on_can_say_a_new_projects_remote() {
         by.gateway.report(by.worker, by.link, report).unwrap();
         net.projects()[&id].remote.clone()
     };
-    change(&app, [Op::ProjectGroup { id, group: None }]).await;
+    change(
+        &app,
+        [Asks::Set(Change::Group {
+            of: Grouped::Project(id),
+            group: None,
+        })],
+    )
+    .await;
     assert_eq!(says(&other), None);
     change(
         &app,
-        [Op::DeviceGroup {
-            id: its.worker,
+        [Asks::Set(Change::Group {
+            of: Grouped::Device(its.worker),
             group: None,
-        }],
+        })],
     )
     .await;
     assert!(says(&its).is_some());
@@ -301,13 +311,13 @@ async fn a_phone_starts_one_as_the_desktop_app_does() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("a.txt"), "a").unwrap();
     let seen = r.look("~/files").await;
-    let made = NewProject {
+    let made = StartProject {
+        project: ProjectId::made_at(2),
         path: Some("~/files".into()),
         commit: seen.files.and_then(|files| files.mark),
         ..new(r.worker, &seen.name)
     };
-    let asked = json!({"id": ProjectId::made_at(2), "from": made});
-    let id: ProjectId = r.app.post("/v1/projects", &asked).await.unwrap();
+    let id = r.make(&made).await;
     assert_eq!(r.checkout(id), folder);
     assert_eq!(committed(&folder), "a.txt");
 

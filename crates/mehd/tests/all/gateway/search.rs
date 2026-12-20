@@ -15,14 +15,9 @@ async fn two() -> Two {
     let id = own.own();
     let online = |index: &Index| index.workers.get(&id).is_some_and(|w| w.online);
     until(&mut news, &mut index, online).await;
-    let path = remote.net.dir.join("repo").display().to_string();
-    for command in [
-        json!({"do": "find_accounts"}),
-        json!({"do": "checkout", "project": remote.project, "path": path}),
-    ] {
-        let to = format!("/v1/workers/{id}");
-        remote.app.post::<Value>(&to, &command).await.unwrap();
-    }
+    finds_accounts(&remote.app, id).await;
+    let path = remote.net.dir.join("repo");
+    checks_out(&remote.app, id, remote.project, &path).await;
     let is_ready = |index: &Index| {
         let info = &index.workers[&id];
         info.projects.has.contains(&remote.project)

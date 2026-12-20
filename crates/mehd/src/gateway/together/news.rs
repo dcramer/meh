@@ -66,7 +66,6 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
     });
     Index {
         state: index.state.clone(),
-        newest: index.newest,
         threads: threads.map(|(id, its)| (*id, its.clone())).collect(),
         workers: info
             .map(|(id, info)| (*id, info.clone()))

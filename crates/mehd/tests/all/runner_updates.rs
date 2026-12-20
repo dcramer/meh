@@ -1,4 +1,7 @@
-use crate::place::{Place, Said};
+use crate::{
+    asks::{Asks, change, itself},
+    place::{Place, Said},
+};
 use meh_link::{release::Version, shared::Setup};
 use meh_proto::{
     content::Block,
@@ -2161,10 +2164,7 @@ async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
     use mehd::{
         desk::Desk,
         door::Door,
-        gateway::{
-            Gateway,
-            changes::{Op, Signed},
-        },
+        gateway::{Gateway, http},
         link,
         runner::{engine::Engine, server::runner_socket},
         tools::Tools,
@@ -2382,23 +2382,21 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         args: vec![mcp_server.display().to_string()],
         secrets: vec![],
     };
-    let changes = Signed::all(
-        [
-            Op::Project {
-                id: project_id,
-                name: "Proj".into(),
-            },
-            Op::Connector {
-                id: connector_id,
-                name: "counter".into(),
-                server,
-            },
-        ],
-        gateway.index().newest,
-        own,
-        gateway.key(),
-    );
-    gateway.change(own, &changes).unwrap();
+    let any_port = ["127.0.0.1:0".parse().unwrap()];
+    let address = http::serve(gateway.clone(), &any_port).await.unwrap()[0].to_string();
+    let added = [
+        Asks::Project {
+            id: project_id,
+            name: "Proj".into(),
+        },
+        Asks::Connector {
+            id: connector_id,
+            name: "counter".into(),
+            server,
+        },
+    ];
+    let working = tokio::spawn(gateway.clone().works());
+    change(&itself(&gateway, address), added).await;
     meh_testing::until(
         async || {
             desk.state().projects.contains_key(&project_id)
@@ -2548,6 +2546,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     );
 
     stay.abort();
+    working.abort();
     worker.stop().await;
     desk.proxy().stop(runners.runtime()).await;
     runners.shutdown_all().await;

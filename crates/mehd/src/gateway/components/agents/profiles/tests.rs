@@ -1,44 +1,30 @@
 use super::*;
 use crate::gateway::{
     Gateway, Keep, While,
-    bench::{Bench, allow},
-    changes::Op,
+    bench::{Adds, Bench, allow, project},
 };
-use meh_link::api::{Report, WorkerInfo};
-use std::sync::LazyLock;
+use meh_link::api::{Report, WorkerInfo, profiles::RemoveProfile};
+use meh_proto::id::ProjectId;
 
 const CLAUDE: Harness = Harness::ClaudeCode;
 
-fn app() -> DeviceId {
-    static APP: LazyLock<DeviceId> = LazyLock::new(|| DeviceId::made_at(9));
-    *APP
-}
-
-fn person(email: &str) -> NewAccount {
-    let account = Account::Subscription {
+fn person(email: &str) -> Account {
+    Account::Subscription {
         email: Some(email.into()),
         plan: Some("max".into()),
-    };
-    NewAccount {
-        id: ProfileId::made_at(1),
-        harness: Harness::ClaudeCode,
-        account,
     }
 }
 
-fn asks(bench: &Bench, accounts: &[NewAccount], group: Option<&str>) -> Result<Vec<ProfileId>> {
-    let add = AddProfiles {
-        accounts: accounts.to_vec(),
-        group: group.map(str::to_owned),
+fn adds(bench: &Bench, id: ProfileId, account: Account, key: Option<&str>) -> Result<ProfileId> {
+    let new = New {
+        id,
+        group: Some("Work".into()),
+        harness: CLAUDE,
+        account,
+        secret: key.map(|key| Secret::new(key.into())),
     };
     let mut core = bench.gateway.core();
-    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        add_profiles(step, app(), add)
-    })
-}
-
-fn add(bench: &Bench, accounts: &[NewAccount], group: Option<&str>) -> Vec<ProfileId> {
-    asks(bench, accounts, group).unwrap()
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| takes(step, new))
 }
 
 #[test]
@@ -46,16 +32,20 @@ fn each_account_becomes_one_profile_with_a_name_of_its_own() {
     let bench = Bench::new();
     let state = || bench.gateway.index().state.clone();
     let accounts = [
-        person("dana@acme.dev"),
-        person("dana@client.co"),
-        person("sam@client.co"),
-        person("Dana@acme.dev"),
+        "dana@acme.dev",
+        "dana@client.co",
+        "sam@client.co",
+        "Dana@acme.dev",
     ];
-    let ids = add(&bench, &accounts, Some("Work"));
-    assert_eq!(
-        ids[..3],
-        accounts[..3].iter().map(|it| it.id).collect::<Vec<_>>()
-    );
+    let new = || accounts.map(|_| ProfileId::made_at(1));
+    let all = |new: [ProfileId; 4]| {
+        let all = new.into_iter().zip(accounts.map(person));
+        all.map(|(id, account)| adds(&bench, id, account, None).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let first = new();
+    let ids = all(first);
+    assert_eq!(ids[..3], first[..3]);
     assert_eq!(ids[3], ids[0], "one account, twice in the list");
     let of = |id: &ProfileId| {
         (
@@ -69,12 +59,8 @@ fn each_account_becomes_one_profile_with_a_name_of_its_own() {
     assert_eq!(of(&ids[2]), work("Claude (sam@client.co)"));
 
     let before = state();
-    assert_eq!(add(&bench, &accounts, None), ids);
-    let others = accounts.map(|it| NewAccount {
-        id: ProfileId::made_at(2),
-        ..it
-    });
-    assert_eq!(add(&bench, &others, None), ids, "they're there already");
+    assert_eq!(all(first), ids);
+    assert_eq!(all(new()), ids, "they're there already");
     assert_eq!(state(), before);
 }
 
@@ -85,11 +71,12 @@ fn a_brought_profile_keeps_its_name_unless_another_has_it() {
     let brought = |name: &str| Profile {
         name: name.into(),
         harness: Harness::ClaudeCode,
-        account: person("sam@client.co").account,
+        account: person("sam@client.co"),
         group: None,
     };
     assert_eq!(free_name(&state(), &brought("Claude")), "Claude");
-    add(&bench, &[person("dana@acme.dev")], None);
+    let dana = person("dana@acme.dev");
+    adds(&bench, ProfileId::made_at(1), dana, None).unwrap();
     assert_eq!(free_name(&state(), &brought("Sam's")), "Sam's");
     assert_eq!(
         free_name(&state(), &brought("Claude")),
@@ -129,12 +116,8 @@ fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
     assert_eq!(bench.after_a_restart(), bench.shown());
 }
 
-fn with_a_key(at: u64, key: &str) -> NewAccount {
-    NewAccount {
-        id: ProfileId::made_at(at),
-        harness: CLAUDE,
-        account: Account::key(key),
-    }
+fn adds_a_key(bench: &Bench, id: ProfileId, key: &str) -> Result<ProfileId> {
+    adds(bench, id, Account::key(key), Some(key))
 }
 
 fn key_of(bench: &Bench, profile: ProfileId) -> Option<String> {
@@ -142,7 +125,7 @@ fn key_of(bench: &Bench, profile: ProfileId) -> Option<String> {
 }
 
 fn is_removed(gateway: &Gateway, id: ProfileId) {
-    gateway.set(Op::ProfileGone { id }).unwrap();
+    gateway.set(RemoveProfile { profile: id }).unwrap();
 }
 
 #[test]
@@ -150,10 +133,8 @@ fn keys_that_end_alike_are_profiles_of_their_own() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
     let keys = ["sk-one-4f2a", "sk-two-4f2a", "sk-six-4f2a"];
-    let ids = keys.map(|key| {
-        bench.tries(app(), CLAUDE, key).unwrap();
-        add(&bench, &[with_a_key(1, key)], None)[0]
-    });
+    let new = || ProfileId::made_at(1);
+    let ids = keys.map(|key| adds_a_key(&bench, new(), key).unwrap());
     for (id, key) in ids.iter().zip(keys) {
         assert_eq!(key_of(&bench, *id).as_deref(), Some(key));
     }
@@ -163,9 +144,8 @@ fn keys_that_end_alike_are_profiles_of_their_own() {
         ["Claude", "Claude (key 4f2a)", "Claude (key 4f2a) 2"]
     );
 
-    bench.tries(app(), CLAUDE, keys[1]).unwrap();
-    let again = add(&bench, &[with_a_key(2, keys[1])], None);
-    assert_eq!(again, [ids[1]], "that key has a profile");
+    let again = adds_a_key(&bench, new(), keys[1]).unwrap();
+    assert_eq!(again, ids[1], "that key has a profile");
     is_removed(gateway, ids[1]);
     let left = ids.map(|id| key_of(&bench, id));
     assert_eq!(left, [Some(keys[0].into()), None, Some(keys[2].into())]);
@@ -174,78 +154,89 @@ fn keys_that_end_alike_are_profiles_of_their_own() {
 #[test]
 fn a_profile_and_its_key_are_one_save() {
     let bench = Bench::new();
-    let new = with_a_key(1, "sk-one-4f2a");
-    bench.tries(app(), CLAUDE, "sk-one-4f2a").unwrap();
-    let adds = || asks(&bench, std::slice::from_ref(&new), None).map(drop);
+    let id = ProfileId::made_at(1);
+    let adds = || adds_a_key(&bench, id, "sk-one-4f2a").map(drop);
     assert!(bench.refused_at_each_write(adds) >= 2);
-    assert_eq!(key_of(&bench, new.id).as_deref(), Some("sk-one-4f2a"));
+    assert_eq!(key_of(&bench, id).as_deref(), Some("sk-one-4f2a"));
     adds().unwrap();
 }
 
 #[test]
-fn a_key_only_goes_to_a_profile_of_who_tried_it() {
+fn the_key_of_an_unread_profile_is_kept() {
     let bench = Bench::new();
-    let new = with_a_key(1, "sk-one-4f2a");
-    bench
-        .tries(DeviceId::made_at(8), CLAUDE, "sk-one-4f2a")
-        .unwrap();
-    bench.tries(app(), Harness::Codex, "sk-one-4f2a").unwrap();
-    let refused = asks(&bench, std::slice::from_ref(&new), None).unwrap_err();
-    assert!(refused.to_string().contains("tried first"), "{refused}");
-    assert!(!format!("{:?}", bench.everything()).contains("sk-one"));
-}
-
-#[test]
-fn a_key_thats_changed_from_elsewhere_never_stays_with_another_account() {
-    let bench = Bench::new();
-    let gateway = &bench.gateway;
-    let id = ProfileId::made_at(1);
-    let becomes = |key: &str| Op::Profile {
+    let gateway = bench.gateway.clone();
+    let (unread, twin) = (ProfileId::made_at(1), ProfileId::made_at(2));
+    let harness = Harness::Codex;
+    let with_the_key = |id| Adds::Profile {
         id,
-        harness: CLAUDE,
-        account: Account::key(key),
+        harness,
+        account: Account::key("sk-made-up-4f2a"),
     };
-    let own = gateway.id();
-    bench.tries(own, CLAUDE, "sk-one-4f2a").unwrap();
-    gateway.set(becomes("sk-one-4f2a")).unwrap();
-    assert_eq!(key_of(&bench, id).as_deref(), Some("sk-one-4f2a"));
-    bench.tries(own, CLAUDE, "sk-two-9c1d").unwrap();
-    gateway.set(becomes("sk-two-9c1d")).unwrap();
-    assert_eq!(key_of(&bench, id).as_deref(), Some("sk-two-9c1d"));
-    gateway.set(becomes("sk-six-0ff1")).unwrap();
-    assert_eq!(key_of(&bench, id), None);
-    bench.tries(own, CLAUDE, "sk-six-0ff1").unwrap();
-    assert_eq!(key_of(&bench, id).as_deref(), Some("sk-six-0ff1"));
+    gateway.set(with_the_key(unread)).unwrap();
+    let name = SecretId::Key { profile: unread };
+    bench.is_given(&name, "sk-made-up-4f2a").unwrap();
+    let db = rusqlite::Connection::open(bench.database()).unwrap();
+    let newer = "UPDATE settings SET json = json_set(json, '$.harness', 'a newer one')
+                     WHERE id = ?1";
+    assert_eq!(db.execute(newer, [unread.to_string()]).unwrap(), 1);
+    let gateway = bench.opened_again();
+    assert!(!gateway.index().state.profiles.contains_key(&unread));
+    gateway.set(with_the_key(twin)).unwrap();
+    gateway.set(RemoveProfile { profile: twin }).unwrap();
+    assert!(gateway.core().secrets.get(&name).is_some());
 }
 
 #[test]
-fn a_profile_that_shares_a_key_from_elsewhere_gets_it_unless_that_brings_it_to_more_devices() {
+fn a_profile_of_an_agent_from_a_newer_meh_keeps_its_key() {
     let bench = Bench::new();
-    let gateway = &bench.gateway;
-    let key = "sk-one-4f2a";
-    let named = |at| {
-        let id = ProfileId::made_at(at);
-        let account = Account::key(key);
-        let harness = CLAUDE;
-        gateway
-            .set(Op::Profile {
-                id,
-                harness,
-                account,
-            })
-            .unwrap();
-        id
+    let db = rusqlite::Connection::open(bench.database()).unwrap();
+    let id = ProfileId::made_at(1).to_string();
+    let profile =
+        r#"{"name":"","harness":"later","account":{"type":"api_key","ends":"4f2a"},"group":null}"#;
+    let add = "INSERT INTO settings VALUES ('profile', ?1, ?2)";
+    db.execute(add, [&*id, profile]).unwrap();
+    let add = "INSERT INTO secrets (name, value) VALUES ('later-key-4f2a', 'hush')";
+    db.execute(add, []).unwrap();
+    let gateway = bench.opened_again();
+    gateway.set(project(ProjectId::made_at(1), "api")).unwrap();
+    let count = |table: &str, what: &str| -> i64 {
+        let sql = format!("SELECT count(*) FROM {table} WHERE {what}");
+        db.query_row(&sql, [], |row| row.get(0)).unwrap()
     };
-    bench.tries(app(), CLAUDE, key).unwrap();
-    let first = add(&bench, &[with_a_key(1, key)], None)[0];
-    assert_eq!(key_of(&bench, named(2)).as_deref(), Some(key));
-    is_removed(gateway, first);
-    assert_eq!(key_of(&bench, named(3)).as_deref(), Some(key));
+    assert_eq!(count("settings", "kind = 'profile'"), 1);
+    assert_eq!(count("secrets", "name = 'later-key-4f2a'"), 1);
+}
 
-    let into_work = |state: &mut State| {
-        let all = state.profiles.values_mut();
-        all.for_each(|its| its.group = Some("work".into()));
-    };
-    bench.edits(into_work).unwrap();
-    assert_eq!(key_of(&bench, named(4)), None);
+#[test]
+fn a_removed_profile_takes_its_key_along_beside_one_that_cant_be_read() {
+    let bench = Bench::new();
+    let db = rusqlite::Connection::open(bench.database()).unwrap();
+    let add = "INSERT INTO settings VALUES ('profile', ?1, '{\"from\": \"a newer one\"}')";
+    let unread = ProfileId::made_at(2);
+    db.execute(add, [unread.to_string()]).unwrap();
+    let gateway = bench.opened_again();
+    let id = ProfileId::made_at(1);
+    let harness = Harness::Codex;
+    let name = SecretId::Key { profile: id };
+    let the_unreads = SecretId::Key { profile: unread };
+    let account = Account::key("sk-made-up-4f2a");
+    gateway
+        .set(Adds::Profile {
+            id,
+            harness,
+            account,
+        })
+        .unwrap();
+    gateway
+        .core()
+        .save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let secrets = step.secrets();
+            secrets.set(&name, "sk-made-up-4f2a".into(), None)?;
+            Ok(secrets.set(&the_unreads, "sk-made-up-9c1d".into(), None)?)
+        })
+        .unwrap();
+    gateway.set(RemoveProfile { profile: id }).unwrap();
+    let core = gateway.core();
+    assert!(core.secrets.get(&name).is_none());
+    assert!(core.secrets.get(&the_unreads).is_some());
 }

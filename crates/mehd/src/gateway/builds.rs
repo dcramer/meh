@@ -310,10 +310,7 @@ impl Gateway {
         }
         drop(core);
         self.0.builds_changed.notify_one();
-        Ok(Offered {
-            wants,
-            takes_v2: true,
-        })
+        Ok(Offered { wants })
     }
 
     pub async fn take_build_part(&self, part: &GiveBuildPart) -> Result<BuildTaken> {

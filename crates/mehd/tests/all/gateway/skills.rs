@@ -9,7 +9,7 @@ use axum::{
 };
 use flate2::{Compression, write::GzEncoder};
 use meh_link::api::{
-    KnownSkills, SkillsThere, WantSkills, Whose,
+    KnownSkills, SkillsThere, Whose,
     skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
     work::{Key, Kind},
 };
@@ -154,9 +154,12 @@ async fn answer(Shared(repository): Shared<Repository>, headers: HeaderMap, uri:
     }
 }
 
-fn skills(repository: &str, picked: Option<Picked>) -> Op {
+fn skills(repository: &str, picked: Option<Picked>) -> Asks {
     let repository = repository.to_owned();
-    Op::Skills { repository, picked }
+    Asks::Set(match picked {
+        Some(picked) => Change::PickSkills { repository, picked },
+        None => Change::RemoveSkills { repository },
+    })
 }
 
 fn only(skill: &str) -> Picked {
@@ -165,6 +168,14 @@ fn only(skill: &str) -> Picked {
 
 fn known(index: &Index) -> Option<&KnownSkills> {
     index.skills.get("acme/skills")
+}
+
+fn trouble(index: &Index, name: &str) -> Option<String> {
+    index.look_at_skills_of(name).trouble
+}
+
+fn checked_ms(index: &Index, name: &str) -> u64 {
+    index.look_at_skills_of(name).last_ms.unwrap_or_default()
 }
 
 async fn look_again(remote: &Remote, once_it_rests: &str) {
@@ -239,16 +250,11 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
         repository: "acme/skills".into(),
         to: to.to_string().repeat(40),
     };
-    let stale = app.post::<Value>("/v1/skills/update", &update('1')).await;
+    let stale = app.ask(update('1')).await;
     assert!(refusal(stale).contains("changed again"));
-    let by_worker = remote
-        .client
-        .post::<Value>("/v1/skills/update", &update('2'))
-        .await;
+    let by_worker = remote.client.ask(update('2')).await;
     assert!(refusal(by_worker).contains("only a client can"));
-    app.post::<()>("/v1/skills/update", &update('2'))
-        .await
-        .unwrap();
+    app.ask(update('2')).await.unwrap();
     has_in_time(&remote.desk, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('2'))
     })
@@ -256,7 +262,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
 
     repository.0.lock().unwrap().is_gone = true;
     look_again(&remote, "acme/skills").await;
-    let has_trouble = |index: &Index| known(index).is_some_and(|its| its.trouble.is_some());
+    let has_trouble = |index: &Index| trouble(index, "acme/skills").is_some();
     until(&mut news, &mut index, has_trouble).await;
     assert_eq!(known(&index).unwrap().skills.len(), 2);
     assert!(has(&remote.desk, thread, "ship").await.is_some());
@@ -283,31 +289,22 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
         let names = there.skills.into_iter().map(|its| its.name);
         names.collect::<Vec<_>>()
     };
-    let ask = async |by: &Client, of: &Whose, wait| {
-        let want = WantSkills {
-            of: of.clone(),
-            wait,
-        };
-        let before = by.post::<SkillsThere>("/v1/skills", &want).await;
-        let now = match of.clone() {
-            Whose::Thread { thread } => by.ask(GetThreadSkills { thread, wait }).await,
-            Whose::New {
+    let ask = async |by: &Client, of: &Whose, wait| match of.clone() {
+        Whose::Thread { thread } => by.ask(GetThreadSkills { thread, wait }).await,
+        Whose::New {
+            project,
+            profile,
+            on,
+        } => {
+            let on = On(on);
+            let new = GetProjectSkills {
                 project,
                 profile,
                 on,
-            } => {
-                let on = On(on);
-                let new = GetProjectSkills {
-                    project,
-                    profile,
-                    on,
-                    wait,
-                };
-                by.ask(new).await
-            }
-        };
-        assert_eq!(now.as_ref().ok(), before.as_ref().ok());
-        now
+                wait,
+            };
+            by.ask(new).await
+        }
     };
     let new = Whose::New {
         project: remote.project,
@@ -358,25 +355,21 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     let app = &remote.app;
     let check = async |by: &Client, only: Option<&str>| {
         let repository = only.map(str::to_owned);
-        by.post::<Value>("/v1/skills/check", &CheckSkills { repository })
-            .await
+        by.ask(CheckSkills { repository }).await
     };
     change(app, [skills("acme/skills", Some(Picked::All))]).await;
     check(app, None).await.unwrap();
-    let is_known = |index: &Index| known(index).is_some_and(|its| its.checked_ms > 0);
+    let last = |index: &Index| checked_ms(index, "acme/skills");
+    let is_known = |index: &Index| known(index).is_some() && last(index) > 0;
     until(&mut news, &mut index, is_known).await;
     let first = known(&index).unwrap().clone();
-    assert!(first.checked_ms >= first.updated_ms);
+    let at_first = last(&index);
+    assert!(at_first >= first.updated_ms);
 
     check(app, Some("acme/skills")).await.unwrap();
-    let checked_again = |index: &Index| known(index).unwrap().checked_ms > first.checked_ms;
+    let checked_again = |index: &Index| last(index) > at_first;
     until(&mut news, &mut index, checked_again).await;
-    let again = known(&index).unwrap().clone();
-    let same = KnownSkills {
-        checked_ms: again.checked_ms,
-        ..first.clone()
-    };
-    assert_eq!(again, same, "nothing else changed");
+    assert_eq!(*known(&index).unwrap(), first, "nothing else changed");
 
     repository.push('2', SHIP_CHANGED);
     check(app, Some("acme/other")).await.unwrap();
@@ -395,7 +388,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
         repository: "acme/skills".into(),
         to: "2".repeat(40),
     };
-    app.post::<()>("/v1/skills/update", &update).await.unwrap();
+    app.ask(update).await.unwrap();
     let is_updated = |index: &Index| known(index).unwrap().updated_ms > first.updated_ms;
     until(&mut news, &mut index, is_updated).await;
 
@@ -419,11 +412,10 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     );
 
     repository.0.lock().unwrap().is_gone = true;
-    let before = known(&index).unwrap().checked_ms;
+    let before = last(&index);
     check(app, None).await.unwrap();
     until(&mut news, &mut index, |index| {
-        let its = known(index).unwrap();
-        its.trouble.is_some() && its.checked_ms > before
+        trouble(index, "acme/skills").is_some() && last(index) > before
     })
     .await;
     watching.abort();
@@ -470,7 +462,6 @@ async fn a_repository_that_cant_be_used_says_why() {
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let add = |name: &str| skills(name, Some(Picked::default()));
     change(&remote.app, [add("acme/skills"), add("acme/private")]).await;
-    let trouble = |index: &Index, name: &str| index.skills.get(name)?.trouble.clone();
     let all = ["acme/skills", "acme/private"];
     let said = |index: &Index| all.iter().all(|name| trouble(index, name).is_some());
     until(&mut news, &mut index, said).await;
@@ -499,24 +490,24 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     let group = |name: &str| Some(name.to_owned());
     let (project, worker) = (remote.project, remote.worker);
     let apart = [
-        Op::ProjectGroup {
-            id: project,
+        Asks::Set(Change::Group {
+            of: Grouped::Project(project),
             group: group("acme"),
-        },
-        Op::DeviceGroup {
-            id: worker,
+        }),
+        Asks::Set(Change::Group {
+            of: Grouped::Device(worker),
             group: group("home"),
-        },
+        }),
     ];
     change(&remote.app, apart).await;
     let why = remote.client.bytes(&pack).await.unwrap_err().to_string();
     assert!(why.contains("doesn't use those skills"), "{why}");
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
 
-    let together = Op::DeviceGroup {
-        id: worker,
+    let together = Asks::Set(Change::Group {
+        of: Grouped::Device(worker),
         group: group("acme"),
-    };
+    });
     change(&remote.app, [together]).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
     remote.client.bytes(&pack).await.unwrap();
@@ -531,12 +522,7 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
     let (mut news, mut index) = remote.ready().await;
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let app = &remote.app;
-    let has_trouble = |name: &'static str| {
-        move |index: &Index| {
-            let its = index.skills.get(name);
-            its.is_some_and(|its| its.trouble.is_some())
-        }
-    };
+    let has_trouble = |name: &'static str| move |index: &Index| trouble(index, name).is_some();
     change(app, [skills("acme/skills", Some(Picked::All))]).await;
     until(&mut news, &mut index, has_trouble("acme/skills")).await;
     for name in ["acme/one", "acme/two", "acme/three"] {
@@ -674,10 +660,9 @@ async fn a_slow_repository_doesnt_hold_up_a_check_of_all() {
     let app = &remote.app;
     let both = ["acme/skills", "acme/small"];
     change(app, both.map(|its| skills(its, Some(Picked::All)))).await;
-    let is_checked =
-        |index: &Index, name: &str| index.skills.get(name).is_some_and(|its| its.checked_ms > 0);
+    let is_checked = |index: &Index, name: &str| checked_ms(index, name) > 0;
     let all = CheckSkills { repository: None };
-    let checking = app.post::<Value>("/v1/skills/check", &all);
+    let checking = app.ask(all);
     let small_is_checked = async {
         until(&mut news, &mut index, |index| {
             is_checked(index, "acme/small")

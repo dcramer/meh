@@ -9,19 +9,11 @@ use meh_link::{
     release::Version,
     shared::setting::CantSet,
 };
-use meh_proto::extension::{Kept, Package, own_id};
+use meh_proto::extension::{Package, own_id};
 use std::collections::BTreeSet;
 
 fn refused(why: &str) -> GatewayError {
     GatewayError::Worker(why.into())
-}
-
-pub fn package(step: &Step, kept: &Kept) -> Result<Option<Package>> {
-    let package = store::package(step.tx(), &kept.mark)?;
-    Ok(package.map(|package| Package {
-        release: kept.release.clone(),
-        ..package
-    }))
 }
 
 pub fn put_files(step: &mut Step, package: &Package) -> Result<()> {

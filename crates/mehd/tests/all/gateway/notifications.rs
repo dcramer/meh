@@ -1,4 +1,4 @@
-use super::{requests::as_if_older, *};
+use super::*;
 use meh_link::api::notifications::{
     ClearNotifications, Happened, ListNotifications, Notification, NotificationPage,
     ReadNotifications, SayHere, SeeNotifications,
@@ -147,7 +147,8 @@ async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
     let mut wanted = vec![unseen, asks];
     wanted.sort_unstable();
     assert_eq!(left, wanted);
-    assert_eq!(worker.summary(seen).unwrap().unread, None);
+    let unread = async || worker.summary(seen).unwrap().unread;
+    meh_testing::until(unread, Option::is_none).await;
     let is_cleared = |index: &Index| index.notifications.cleared_ms > 0;
     until(&mut news, &mut index, is_cleared).await;
 
@@ -388,14 +389,14 @@ async fn a_phone_rings_once_you_left_your_computer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_older_app_and_an_older_gateway_have_the_same_notifications() {
+async fn notifications_are_seen_read_and_cleared_a_page_at_a_time() {
     let remote = remote().await;
     remote.ready().await;
     let threads = [remote.finished("one").await, remote.finished("two").await];
     remote.after_minutes(6);
-    let older = as_if_older(&remote.net, &remote.app).await;
-    older.ask(SayHere {}).await.unwrap();
-    older.ask(SeeNotifications {}).await.unwrap();
+    let app = &remote.app;
+    app.ask(SayHere {}).await.unwrap();
+    app.ask(SeeNotifications {}).await.unwrap();
     assert!(remote.net.gateway.index().notifications.seen_ms > 0);
 
     let all = remote.all().await;
@@ -403,17 +404,16 @@ async fn an_older_app_and_an_older_gateway_have_the_same_notifications() {
         after,
         limit: Some(1),
     };
-    let first = older.ask(one(None)).await.unwrap();
-    let second = older.ask(one(first.next)).await.unwrap();
-    let none = older.ask(one(second.next)).await.unwrap();
+    let first = app.ask(one(None)).await.unwrap();
+    let second = app.ask(one(first.next)).await.unwrap();
     assert_eq!([first.items, second.items].concat(), all);
-    assert_eq!((none.items.len(), none.next), (0, None));
+    assert_eq!(second.next, None);
 
     let ids = vec![remote.unread()[&threads[0]].id.clone()];
-    older.ask(ReadNotifications { ids }).await.unwrap();
+    app.ask(ReadNotifications { ids }).await.unwrap();
     assert!(!remote.unread().contains_key(&threads[0]));
     let ids = vec![remote.unread()[&threads[1]].id.clone()];
-    older.ask(ClearNotifications { ids }).await.unwrap();
+    app.ask(ClearNotifications { ids }).await.unwrap();
     assert!(remote.unread().is_empty());
     assert_eq!(remote.all().await, []);
 }

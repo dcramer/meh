@@ -1,8 +1,5 @@
 use super::*;
-use crate::gateway::{
-    bench::{Bench, Laptop, Worker, allow},
-    changes::Op,
-};
+use crate::gateway::bench::{Bench, Laptop, Worker, allow};
 use aws_lc_rs::{
     rand::SystemRandom,
     rsa::{KeyPair, KeySize},
@@ -14,7 +11,14 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use meh_link::{api::What, shared::Profile};
+use meh_link::{
+    api::{
+        What,
+        profiles::RemoveProfile,
+        settings::{Change, Grouped},
+    },
+    shared::Profile,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -310,7 +314,12 @@ impl Office {
         let group = Some(group.to_owned());
         let id = self.atlas.id;
         let gateway = &self.bench.gateway;
-        gateway.set(Op::DeviceGroup { id, group }).unwrap();
+        gateway
+            .set(Change::Group {
+                of: Grouped::Device(id),
+                group,
+            })
+            .unwrap();
     }
 
     fn lent(&self, client: &str) -> Option<String> {
@@ -326,7 +335,10 @@ impl Office {
     }
 
     fn is_removed(&self, id: ProfileId) {
-        self.bench.gateway.set(Op::ProfileGone { id }).unwrap();
+        self.bench
+            .gateway
+            .set(RemoveProfile { profile: id })
+            .unwrap();
     }
 }
 
@@ -489,32 +501,6 @@ async fn a_device_of_another_group_isnt_given_one_to_try() {
     let finishes = office.finishes(&back, id, Some("Home"));
     office.it_works().await;
     meh_testing::soon(finishes).await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn what_an_older_app_signs_in_to_waits_for_its_profile() {
-    let mut office = Office::new().await;
-    let _works = office.works();
-    let back = office.starts(None, "oaiapp_one").await;
-    let asked = FinishChatGpt {
-        back,
-        worker: office.atlas.id,
-    };
-    let gateway = office.bench.gateway.clone();
-    let finishes = finish_before_v2(gateway.clone(), office.caller(), asked);
-    let finishes = tokio::spawn(finishes);
-    office.it_works().await;
-    let found = meh_testing::soon(finishes).await.unwrap().unwrap();
-    assert!(office.profiles().is_empty());
-    let (id, harness) = (ProfileId::made_at(1), agent());
-    let account = found.account;
-    let op = Op::Profile {
-        id,
-        harness,
-        account,
-    };
-    office.laptop.changes(&gateway, op);
-    assert_eq!(office.lent("oaiapp_one").as_deref(), Some("access-1"));
 }
 
 #[tokio::test]

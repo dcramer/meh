@@ -6,7 +6,7 @@ use crate::{
     migrate::Failure,
 };
 use meh_proto::extension::{Kept, Package};
-use rusqlite::{OptionalExtension as _, Transaction};
+use rusqlite::Transaction;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -47,12 +47,6 @@ pub(super) fn packages(tx: &Tx) -> Stored<BTreeMap<String, Package>> {
         Ok((mark, parse(&package)?))
     })
     .collect()
-}
-
-pub(super) fn package(tx: &Tx, mark: &str) -> Stored<Option<Package>> {
-    let one = "SELECT package FROM packages WHERE mark = ?1";
-    let found = tx.query_row(one, [mark], |row| row.get::<_, String>(0));
-    found.optional()?.map(|its| parse(&its)).transpose()
 }
 
 pub(super) fn put(tx: &Transaction, mark: &str, package: &Package) -> rusqlite::Result<()> {

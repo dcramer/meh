@@ -5,7 +5,6 @@ mod base;
 #[cfg(test)]
 mod bench;
 mod builds;
-pub mod changes;
 mod commands;
 mod components;
 mod connectors;
@@ -40,13 +39,13 @@ use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ConnectorKey, GitHub as Account, Index, Moved, Notifications,
+        GitHub as Account, Index, Moved, Notifications,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
     pairing::{Code, DeviceKind, PairError},
     release::Version,
-    shared::{Device, Refused, setting::CantSet},
+    shared::{Device, setting::CantSet},
     tls::GatewayCertificate,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -96,8 +95,8 @@ pub enum GatewayError {
     Moved(Box<Moved>),
     #[error(transparent)]
     Pairing(#[from] PairError),
-    #[error(transparent)]
-    Refused(#[from] Refused),
+    #[error("that device was removed. Pair it again to use it")]
+    Removed,
     #[error(transparent)]
     CantSet(#[from] CantSet),
     #[error("{0} took too long to answer")]
@@ -151,7 +150,6 @@ struct Inner {
 struct Core {
     within: Weak<Inner>,
     settings: Settings,
-    dates: changes::Dates,
     store: Store,
     index: Board,
     parts: Components,
@@ -161,7 +159,6 @@ struct Core {
     links: Links,
     devices: Devices,
     secrets: Secrets,
-    new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
     access: Access,
     is_proven: bool,
@@ -229,11 +226,8 @@ impl Gateway {
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
         };
-        let newest = changes::newest(None, settings.state());
         let mut index = Index {
-            remembers_starts: true,
             state: settings.state().clone(),
-            newest,
             threads: store.threads()?,
             workers: known.workers,
             quotas: store.quotas()?,
@@ -270,7 +264,6 @@ impl Gateway {
         let core = Core {
             within: Weak::new(),
             settings,
-            dates: changes::Dates::default(),
             store,
             index: Board::new(index),
             parts,
@@ -280,7 +273,6 @@ impl Gateway {
             links: Links::default(),
             devices: Devices::default(),
             secrets,
-            new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
             access: Access::new(identity, Challenges::new()?),
             is_proven: false,

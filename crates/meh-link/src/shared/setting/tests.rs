@@ -11,7 +11,7 @@ use crate::{
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device, Diagnostics, For, McpServer, Project, Setup},
+    shared::{Device, Diagnostics, For, McpServer, Profile, Project, Setup},
 };
 use meh_proto::{
     extension::Package,
@@ -53,7 +53,13 @@ impl All {
         };
         state.projects.insert(project, api);
         let profile = ProfileId::made_at(1);
-        state.put_profile(profile, Harness::Codex, Account::key("sk-1234"));
+        let codex = Profile {
+            name: "Codex".into(),
+            harness: Harness::Codex,
+            account: Account::key("sk-1234"),
+            group: None,
+        };
+        state.profiles.insert(profile, codex);
         state.settle(NOW);
         let chats = state.chats().next().unwrap();
         let mut all = Self {

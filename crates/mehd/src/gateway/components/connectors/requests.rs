@@ -178,10 +178,7 @@ pub async fn get_connector_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::{
-        bench::{Bench, Laptop, Worker, connector},
-        changes::Op,
-    };
+    use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
     use meh_link::{
         api::{ConnectorUse, ConnectorsThere, Report, Scope, What, WorkerInfo},
         shared::McpServer,
@@ -258,7 +255,8 @@ mod tests {
             secrets: vec![],
         };
         let (id, name) = (connector(), "Notes".into());
-        Laptop::joins(gateway).changes(gateway, Op::Connector { id, name, server });
+        Laptop::joins(gateway);
+        gateway.set(Adds::Connector { id, name, server }).unwrap();
         let mut all: Vec<_> = (2..=4).map(|at| Worker::joins(gateway, at)).collect();
         let (mut never, mut other, mut one) =
             (all.pop().unwrap(), all.pop().unwrap(), all.pop().unwrap());

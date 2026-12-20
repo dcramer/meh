@@ -128,7 +128,6 @@ type Changes<K = String, V = Kept> = BTreeMap<K, Option<V>>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Secrets {
     held: All,
-    nobodys: All,
     ending: BTreeMap<EndingId, Ending>,
 }
 
@@ -159,7 +158,6 @@ impl Secrets {
         })?;
         Ok(Self {
             held: rows.collect::<rusqlite::Result<_>>()?,
-            nobodys: All::new(),
             ending: ending(db)?,
         })
     }
@@ -176,17 +174,12 @@ impl Secrets {
         self.held.get(name).map(|kept| &kept.value)
     }
 
-    pub fn waits(&self, name: &str) -> bool {
-        self.nobodys.contains_key(name)
-    }
-
     pub fn chatgpts(&self) -> impl Iterator<Item = String> {
         self.held.keys().filter_map(|name| chatgpt_account(name))
     }
 
     pub fn take(&mut self, changed: Changed) {
         put(&mut self.held, changed.held);
-        put(&mut self.nobodys, changed.nobodys);
         put(&mut self.ending, changed.ending);
     }
 }
@@ -202,7 +195,6 @@ fn put<K: Ord, V>(all: &mut BTreeMap<K, V>, changes: Changes<K, V>) {
 
 pub struct Changed {
     held: Changes,
-    nobodys: Changes,
     ending: Changes<EndingId, Ending>,
     takes_away: bool,
 }
@@ -217,7 +209,6 @@ pub struct StagedSecrets<'a> {
     before: &'a Secrets,
     now_ms: u64,
     held: Changes,
-    nobodys: Changes,
     ending: Changes<EndingId, Ending>,
 }
 
@@ -227,7 +218,6 @@ impl<'a> StagedSecrets<'a> {
             before,
             now_ms,
             held: Changes::new(),
-            nobodys: Changes::new(),
             ending: Changes::new(),
         }
     }
@@ -251,7 +241,6 @@ impl<'a> StagedSecrets<'a> {
         let kept = self.kept(value, given)?;
         let name = id.to_string();
         self.is_no_longer(&name, Some(&kept.value));
-        self.nobodys.insert(name.clone(), None);
         self.held.insert(name, Some(kept));
         Ok(())
     }
@@ -294,21 +283,9 @@ impl<'a> StagedSecrets<'a> {
             .insert(name.to_owned(), Some(Kept { value, ..before }));
     }
 
-    pub fn set_once_its_named(
-        &mut self,
-        id: &SecretId,
-        value: String,
-        given: Option<Given>,
-    ) -> Stored<()> {
-        let kept = self.kept(value, given)?;
-        self.nobodys.insert(id.to_string(), Some(kept));
-        Ok(())
-    }
-
     pub fn remove(&mut self, id: &SecretId) -> Option<EndingId> {
         let name = id.to_string();
         let ending = self.is_no_longer(&name, None);
-        self.nobodys.insert(name.clone(), None);
         self.held.insert(name, None);
         ending
     }
@@ -328,9 +305,7 @@ impl<'a> StagedSecrets<'a> {
         let is_new =
             |all: &All, (name, change): (&String, &Option<Kept>)| all.get(name) != change.as_ref();
         let mut held = self.held.iter();
-        let mut nobodys = self.nobodys.iter();
         held.any(|it| is_new(&self.before.held, it))
-            || nobodys.any(|it| is_new(&self.before.nobodys, it))
             || self
                 .ending
                 .iter()
@@ -338,14 +313,6 @@ impl<'a> StagedSecrets<'a> {
     }
 
     pub fn keep_only(&mut self, is_named: impl Fn(&str) -> bool) {
-        let mut nobodys = self.before.nobodys.clone();
-        put(&mut nobodys, self.nobodys.clone());
-        for (name, kept) in nobodys {
-            if is_named(&name) {
-                self.nobodys.insert(name.clone(), None);
-                self.held.insert(name, Some(kept));
-            }
-        }
         let names = self.before.held.keys().chain(self.held.keys());
         let unused = names.filter(|name| !is_named(name)).cloned();
         for name in unused.collect::<BTreeSet<_>>() {
@@ -390,7 +357,6 @@ impl<'a> StagedSecrets<'a> {
         }
         Ok(Changed {
             held: self.held,
-            nobodys: self.nobodys,
             ending: self.ending,
             takes_away,
         })

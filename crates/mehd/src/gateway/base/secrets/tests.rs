@@ -28,7 +28,6 @@ impl Kept {
         tx.commit().unwrap();
         let again = Changed {
             held: changed.held.clone(),
-            nobodys: changed.nobodys.clone(),
             ending: changed.ending.clone(),
             takes_away: changed.takes_away,
         };
@@ -126,34 +125,6 @@ fn one_from_the_file_has_no_date_and_nobodys_name() {
 }
 
 #[test]
-fn one_nobody_names_waits_in_memory_and_goes_once_nothing_names_it() {
-    let kept = Kept::new();
-    let mut held = Secrets::default();
-    let name = token().to_string();
-    kept.save(&mut held, |staged| {
-        staged
-            .set_once_its_named(&token(), "it".into(), None)
-            .unwrap();
-        staged.keep_only(|_| false);
-    });
-    assert!(held.waits(&name));
-    assert_eq!(held.called(&name), None);
-
-    kept.save(&mut held, |staged| staged.keep_only(|named| named == name));
-    assert!(!held.waits(&name));
-    assert_eq!(held.called(&name).unwrap().reveal(), "it");
-
-    let tx = begin(&kept.db).unwrap();
-    let mut staged = StagedSecrets::new(&held, 9);
-    staged.keep_only(|_| false);
-    let changed = staged.write(&tx).unwrap();
-    tx.commit().unwrap();
-    assert!(changed.took_any_away());
-    held.take(changed);
-    assert_eq!(held, Secrets::load(&kept.db).unwrap());
-}
-
-#[test]
 fn one_set_and_removed_in_a_save_was_never_there() {
     let kept = Kept::new();
     let mut held = Secrets::default();
@@ -185,7 +156,7 @@ fn printing_them_never_says_one() {
     kept.save(&mut held, |staged| {
         staged.set(&token(), "sk-hush".into(), None).unwrap();
         staged
-            .set_once_its_named(&SecretId::GitHub, "sk-hush".into(), None)
+            .set(&SecretId::GitHub, "sk-hush".into(), None)
             .unwrap();
     });
     let shown = format!("{held:?} {:?}", held.get(&token()));

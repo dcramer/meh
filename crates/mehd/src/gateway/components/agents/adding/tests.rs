@@ -2,9 +2,12 @@ use super::*;
 use crate::gateway::{
     base::secrets::SecretId,
     bench::{Bench, Laptop, Worker},
-    changes::Op,
 };
-use meh_link::api::{Report, What, WorkerCommand};
+use meh_link::api::{
+    Report, What, WorkerCommand,
+    profiles::RemoveProfile,
+    settings::{Change, Grouped},
+};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
@@ -119,7 +122,12 @@ impl Office {
         let group = Some(group.to_owned());
         let id = self.atlas.id;
         let gateway = &self.bench.gateway;
-        gateway.set(Op::DeviceGroup { id, group }).unwrap();
+        gateway
+            .set(Change::Group {
+                of: Grouped::Device(id),
+                group,
+            })
+            .unwrap();
     }
 }
 
@@ -334,7 +342,11 @@ async fn a_removed_profile_never_comes_back_by_its_id() {
     let mut office = Office::new();
     let id = ProfileId::made_at(1);
     office.adds_a_key(id, KEY).await.unwrap();
-    office.bench.gateway.set(Op::ProfileGone { id }).unwrap();
+    office
+        .bench
+        .gateway
+        .set(RemoveProfile { profile: id })
+        .unwrap();
     let refused = why(office.adds_a_key(id, KEY).await);
     assert!(refused.contains("was removed"), "{refused}");
     assert_eq!(office.key_of(id), None);

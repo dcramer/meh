@@ -4,17 +4,21 @@ use super::{
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Worker, at_once},
-    changes::Op,
+    bench::{Adds, Bench, Worker, at_once},
     components::agents::have_some_leftover,
     shared::access::Caller,
 };
-use meh_link::api::{
-    News, Scope,
-    members::{Leave, RemoveDevice, SuspendDevice},
+use meh_link::{
+    api::{
+        News, Order, Report, Scope, WorkerInfo,
+        members::{Leave, RemoveDevice, SuspendDevice},
+    },
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 type Asks = fn(&Home) -> Result<()>;
 
@@ -37,11 +41,7 @@ fn leaves(home: &Home) -> Result<()> {
     ))
 }
 
-fn is_removed_by_an_older_app(home: &Home) -> Result<()> {
-    home.gateway().set(Op::DeviceGone { id: home.old.id })
-}
-
-const WAYS: [Asks; 3] = [is_removed, leaves, is_removed_by_an_older_app];
+const WAYS: [Asks; 2] = [is_removed, leaves];
 
 #[tokio::test]
 async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
@@ -95,8 +95,6 @@ async fn removed_twice_its_gone_once() {
     let before = home.bench.everything();
     is_removed(&home).unwrap();
     assert_eq!(home.bench.everything(), before);
-    is_removed_by_an_older_app(&home).unwrap();
-    assert_eq!(home.bench.shown(), home.bench.after_a_restart());
     assert_eq!(
         home.bench.audited().len(),
         2,
@@ -159,7 +157,7 @@ async fn a_device_is_out_at_once_whichever_way_it_went() {
             at_once(suspend_device(bench.gateway.clone(), by, asked)).unwrap();
         },
         |bench, _, device| {
-            bench.gateway.set(Op::DeviceGone { id: device }).unwrap();
+            bench.gateway.set(RemoveDevice { device }).unwrap();
         },
         |bench, _, device| {
             bench.edits(|state| state.remove_device(device)).unwrap();
@@ -195,4 +193,60 @@ async fn a_suspended_device_keeps_its_threads() {
     assert!(!bench.gateway.index().workers[&id].online);
     let again = bench.opened_again();
     assert!(again.index().workers[&id].gone_ms.is_some());
+}
+
+fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, UnboundedReceiver<Order>) {
+    let device = Introduction {
+        id: DeviceId::made_at(at),
+        key: DeviceKey::generate().public(),
+        name: format!("device {at}"),
+        kind: DeviceKind::Computer,
+    };
+    let id = device.id;
+    bench.gateway.set(Adds::Device { device }).unwrap();
+    (id, link_on_one_machine(bench, id))
+}
+
+fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> UnboundedReceiver<Order> {
+    let (link, orders) = bench.gateway.link(worker);
+    let info = WorkerInfo {
+        machine: Some("one-machine".into()),
+        ..WorkerInfo::default()
+    };
+    let hello = Report::Hello {
+        info,
+        threads: BTreeMap::new(),
+        projects: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    bench.gateway.report(worker, link, vec![hello]).unwrap();
+    orders
+}
+
+#[test]
+fn the_other_worker_on_a_removed_devices_machine_is_offline_until_it_links_again() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let (first, _first_orders) = pair_on_one_machine(&bench, 2);
+    let (second, mut orders) = pair_on_one_machine(&bench, 3);
+    let is_online = || {
+        let shown = gateway.index().workers[&second].online;
+        assert_eq!(shown, gateway.is_linked(second));
+        shown
+    };
+    assert!(is_online());
+
+    let (_, mut news) = gateway.news();
+    gateway.set(RemoveDevice { device: first }).unwrap();
+    while orders.try_recv().is_ok() {}
+    assert!(orders.is_closed(), "it has to link again");
+    assert!(!is_online());
+    assert!(gateway.index().workers[&second].gone_ms.is_some());
+    let mut all = std::iter::from_fn(|| news.try_recv().ok());
+    let went =
+        |(_, it)| matches!(it, News::Worker { worker, info } if worker == second && !info.online);
+    assert!(all.any(went), "apps hear of it");
+
+    let _orders = link_on_one_machine(&bench, second);
+    assert!(is_online());
 }

@@ -1,12 +1,11 @@
-use super::*;
+use super::{requests::check, *};
 use crate::gateway::{
     Keep, While,
     base::work::Next,
-    bench::{Bench, Worker, project},
-    changes::Op,
+    bench::{Bench, Worker, at_once, project},
 };
 use axum::{Router, extract::State as Shared, http::Uri};
-use meh_link::api::{Scope, skills::CheckSkills};
+use meh_link::api::{Scope, settings::Change, skills::CheckSkills};
 use meh_proto::id::ProjectId;
 use serde_json::json;
 use std::{
@@ -78,12 +77,18 @@ fn the_first_version_and_every_one_of_yours_is_used() {
     assert_eq!(decided, yours);
 }
 
-fn adds(bench: &Bench, picked: Option<Picked>) {
+fn adds(bench: &Bench, picked: Picked) {
     let repository = ITS.to_owned();
     bench
         .gateway
-        .set(Op::Skills { repository, picked })
+        .set(Change::PickSkills { repository, picked })
         .unwrap();
+}
+
+fn removes(bench: &Bench) {
+    let repository = ITS.to_owned();
+    let gateway = &bench.gateway;
+    gateway.set(Change::RemoveSkills { repository }).unwrap();
 }
 
 fn finds(bench: &Bench, newest: &Version) {
@@ -105,7 +110,7 @@ fn known(bench: &Bench) -> Known {
 #[test]
 fn rows_from_before_are_read_as_they_were() {
     let bench = Bench::new();
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     let its = version("1", false, &[("a", "1")]);
     let newest = version("2", false, &[("a", "2")]);
     let waits = Version {
@@ -161,10 +166,10 @@ fn rows_from_before_lose_what_nobody_reads_now() {
 #[test]
 fn whats_no_longer_shared_goes_with_its_rows_and_its_job() {
     let bench = Bench::new();
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     finds(&bench, &version("1", false, &[("a", "1")]));
     assert!(bench.gateway.index().work.contains_key(&key(ITS)));
-    adds(&bench, None);
+    removes(&bench);
     assert_eq!(known(&bench), Known::default());
     let index = bench.gateway.index();
     assert!(index.skills.is_empty() && index.work.is_empty());
@@ -178,7 +183,7 @@ fn whats_no_longer_shared_goes_with_its_rows_and_its_job() {
 #[test]
 fn whats_kept_is_all_or_nothing() {
     let bench = Bench::new();
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     finds(&bench, &version("1", false, &[("a", "1")]));
     let before = bench.everything();
     let database = bench.refuse_write(2);
@@ -200,7 +205,7 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
     gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     let mut worker = Worker::joins(gateway, 2);
     let is_told = |what: &meh_link::api::What| matches!(what, meh_link::api::What::Skills(_));
     worker.is_asked(is_told).await;
@@ -216,7 +221,7 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
 async fn only_what_no_version_names_is_tidied_away() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     let its = Version {
         sum: "named".into(),
         ..version("1", false, &[])
@@ -285,7 +290,7 @@ async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() 
     repository.push('1', "README.md");
     let bench = Bench::with_github(&at);
     let gateway = &bench.gateway;
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     let look = async |gateway: &crate::gateway::Gateway| {
         let did = looking::look(gateway.clone(), ITS.into()).await;
         did.map_err(|failed| {
@@ -300,7 +305,8 @@ async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() 
         assert_eq!(repository.archives(), 1);
     }
     let itself = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
-    drop(check_now(gateway, &itself, CheckSkills::default()).unwrap());
+    let checks = check(gateway.clone(), itself, CheckSkills::default());
+    at_once(checks).unwrap();
     assert!(look(gateway).await.is_err());
     assert_eq!(repository.archives(), 2, "somebody asked");
 
@@ -322,12 +328,12 @@ async fn a_pack_that_comes_too_late_is_tidied_away() {
     repository.push('1', "skills/ship/SKILL.md");
     let bench = Bench::with_github(&at);
     let gateway = &bench.gateway;
-    adds(&bench, Some(Picked::All));
+    adds(&bench, Picked::All);
     let tidied = || gateway.core().view().mine::<State>().tidied.clone();
     looking::look(gateway.clone(), ITS.into()).await.unwrap();
     packs::tidy(gateway.clone(), String::new()).await.unwrap();
     assert_eq!(tidied(), Some(known(&bench).packs()));
-    adds(&bench, None);
+    removes(&bench);
     packs::tidy(gateway.clone(), String::new()).await.unwrap();
     looking::look(gateway.clone(), ITS.into()).await.unwrap();
     assert_eq!(tidied(), None, "it's wanted again");

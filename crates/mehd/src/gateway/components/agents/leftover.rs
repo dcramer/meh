@@ -2,13 +2,10 @@
 mod tests;
 
 use super::State;
-use crate::{
-    gateway::{
-        Result, Step, View,
-        base::{Tx, db, log},
-        shared::devices::others_on_its_computer,
-    },
-    harness::{AlsoTakes, one_that_takes},
+use crate::gateway::{
+    Result, Step, View,
+    base::{Tx, db, log},
+    shared::devices::others_on_its_computer,
 };
 use meh_link::{
     api::{OwnSignIn, WorkerCommand, WorkerInfo, for_worker, order},
@@ -70,16 +67,6 @@ impl Leftover {
 fn has_a_copy_of_mehs_own(info: &WorkerInfo, of: Harness) -> bool {
     let version = info.agents.versions.get(of.name());
     presence(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
-}
-
-pub fn sets_up(command: &WorkerCommand) -> Option<Harness> {
-    match command {
-        WorkerCommand::UseAgent(its) => its.on.then_some(its.harness),
-        WorkerCommand::SignIn(its) => Some(its.harness),
-        WorkerCommand::SetKey(its) => Some(its.harness),
-        WorkerCommand::UseAgentPlatform(_) => Some(one_that_takes(AlsoTakes::CloudProject)),
-        _ => None,
-    }
 }
 
 fn is_sure_whose_it_was(info: &WorkerInfo, of: Harness) -> bool {

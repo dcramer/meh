@@ -8,16 +8,11 @@ mod requests;
 mod store;
 #[cfg(test)]
 mod tests;
-mod tried;
 
-pub use chatgpt::{
-    Error as ChatGptError, OpenAi, finish_before_v2, keep_unsaved, renew_now,
-    start as start_chatgpt, token_to_lend,
-};
-pub use leftover::sets_up;
+pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_to_lend};
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
-pub use profiles::{add_profiles, brings_profiles, fit};
+pub use profiles::brings_profiles;
 pub use quotas::quota_read;
 pub use requests::routes;
 
@@ -43,8 +38,6 @@ use chatgpt::ChatGpt;
 use handoff::Handoffs;
 use leftover::Leftover;
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
-use tried::Tried;
-pub use tried::{key_works, takes_what_works};
 
 const MOST_MODELS: usize = 100;
 const MOST_EFFORTS: usize = 20;
@@ -58,7 +51,6 @@ pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
     found: Vec<FoundModels>,
-    tried: Vec<Tried>,
     chatgpt: ChatGpt,
     handoffs: Handoffs,
 }
@@ -90,7 +82,6 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
         found: vec![],
-        tried: vec![],
         chatgpt: ChatGpt::at(openai),
         handoffs: Handoffs::default(),
     })
@@ -128,7 +119,6 @@ pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     leftover::replace_device(step, old, new)?;
-    tried::forget(step, &[old]);
     forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
     handoff::forget(step, &[old]);
@@ -137,7 +127,6 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     leftover::forget(step, devices, profiles)?;
-    tried::forget(step, devices);
     forget_found(step, devices);
     chatgpt::forget(step, devices);
     handoff::forget(step, devices);

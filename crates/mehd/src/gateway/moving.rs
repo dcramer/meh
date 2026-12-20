@@ -1,6 +1,6 @@
 mod requests;
 
-pub use requests::{expect_gateway, join_gateway, move_gateway, move_out, routes, settle_move};
+pub use requests::routes;
 
 use super::{
     Core, Gateway, GatewayError, Keep, Result,

@@ -189,7 +189,7 @@ fn what_went_cant_come_back() {
         })
     };
     let refused = adds(id).unwrap_err();
-    assert!(matches!(refused, GatewayError::Refused(Refused::Removed)));
+    assert!(matches!(refused, GatewayError::Removed));
     let other = DeviceId::made_at(1);
     adds(other).unwrap();
     staged

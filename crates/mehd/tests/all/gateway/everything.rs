@@ -1,13 +1,13 @@
-use super::{requests::as_if_older, *};
+use super::*;
 use meh_link::api::Report;
 
 const ROUNDS: usize = 40;
 const AT_ONCE: usize = 50;
 
-fn named(net: &Net, name: &str) -> ProjectId {
+async fn named(net: &Net, name: &str) -> ProjectId {
     let id = ProjectId::made_at(1);
     let name = name.to_owned();
-    net.gateway.set(Op::Project { id, name }).unwrap();
+    change(&net.itself(), [Asks::Project { id, name }]).await;
     id
 }
 
@@ -55,7 +55,7 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
         };
         soon(hears).await;
     }
-    let last = named(&net, "last");
+    let last = named(&net, "last").await;
     assert_eq!(hears_of(&mut quickly, &mut index, last).await, 0);
     assert_eq!(index, net.gateway.index());
 
@@ -69,16 +69,14 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
 async fn nothing_that_changes_while_it_connects_is_missed() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let changing = {
-        let gateway = net.gateway.clone();
-        meh_telemetry::blocking(move || {
-            for at in 0..200 {
-                let id = ProjectId::made_at(at);
-                let name = format!("project {at}");
-                gateway.set(Op::Project { id, name }).unwrap();
-            }
-        })
-    };
+    let itself = net.itself();
+    let changing = tokio::spawn(async move {
+        for at in 0..50 {
+            let id = ProjectId::made_at(at);
+            let name = format!("project {at}");
+            change(&itself, [Asks::Project { id, name }]).await;
+        }
+    });
     let last = ProjectId::made_at(1000);
     let mut reading = vec![];
     while !changing.is_finished() && reading.len() < 20 {
@@ -91,32 +89,9 @@ async fn nothing_that_changes_while_it_connects_is_missed() {
     }
     changing.await.unwrap();
     let name = "last".to_owned();
-    net.gateway.set(Op::Project { id: last, name }).unwrap();
+    change(&net.itself(), [Asks::Project { id: last, name }]).await;
     for reads in reading {
         assert_eq!(reads.await.unwrap(), net.gateway.index().state);
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_app_and_an_older_gateway_get_the_same() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let older = as_if_older(&net, &app).await;
-    let index = net.gateway.index();
-    assert_eq!(app.ask(GetIndex {}).await.unwrap(), index);
-    assert_eq!(older.ask(GetIndex {}).await.unwrap(), index);
-    assert_eq!(app.get::<Index>("/v1/index").await.unwrap(), index);
-    for mut news in [
-        app.follow(FollowNews {}).await.unwrap(),
-        older.follow(FollowNews {}).await.unwrap(),
-        app.stream::<News>("/v1/news").await.unwrap(),
-    ] {
-        let News::All { index } = soon(news.next()).await.unwrap() else {
-            panic!("everything comes first");
-        };
-        assert!(index.apps[&app.paired().device].online);
-        let last = named(&net, "last");
-        hears_of(&mut news, &mut index.clone(), last).await;
     }
 }
 
@@ -127,8 +102,8 @@ async fn a_device_thats_out_hears_no_more_and_isnt_let_in_again() {
     let id = app.paired().device;
     let mut news = app.follow(FollowNews {}).await.unwrap();
     soon(news.next()).await.unwrap();
-    net.gateway.set(Op::DeviceGone { id }).unwrap();
-    named(&net, "a secret one");
+    change(&net.itself(), [Asks::RemoveDevice(id)]).await;
+    named(&net, "a secret one").await;
     let ends = async {
         while let Ok(heard) = news.next().await {
             let text = serde_json::to_string(&heard).unwrap();

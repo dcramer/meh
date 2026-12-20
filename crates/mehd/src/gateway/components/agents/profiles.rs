@@ -1,14 +1,12 @@
 #[cfg(test)]
 mod tests;
 
-use super::tried;
 use crate::gateway::{
     GatewayError, Result, Step,
     base::secrets::{Given, Secret, SecretId},
 };
 use meh_link::{
     answer::Failure,
-    api::{AddProfiles, NewAccount},
     place::could_use_one_in,
     shared::{Profile, State},
 };
@@ -45,46 +43,6 @@ pub(super) fn no_keys_for(
         false => format!("{name} doesn't get any keys. Use another device"),
     };
     Some(Failure::from(why).into())
-}
-
-pub fn add_profiles(step: &mut Step, by: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
-    let AddProfiles { accounts, group } = add;
-    let accounts = accounts.into_iter();
-    let all = accounts.map(|new| add_one(step, by, new, group.clone()));
-    all.collect()
-}
-
-fn add_one(
-    step: &mut Step,
-    by: DeviceId,
-    new: NewAccount,
-    group: Option<String>,
-) -> Result<ProfileId> {
-    let NewAccount {
-        id,
-        harness,
-        account,
-    } = new;
-    if step.settings().profiles.contains_key(&id) {
-        return Ok(id);
-    }
-    let secret = tried::waits(step, by, harness, &account).cloned();
-    if account.is_shared() && secret.is_none() && !step.is_gone(id) {
-        let there = step.settings().profile_of(harness, &account);
-        let why = match account {
-            Account::ApiKey { .. } => "that key has to be tried first. Enter it again",
-            _ => "that sign-in isn't open any more. Start again",
-        };
-        return there.ok_or_else(|| Failure::from(why).into());
-    }
-    let new = New {
-        id,
-        group,
-        harness,
-        account,
-        secret,
-    };
-    takes(step, new)
 }
 
 pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
@@ -124,7 +82,6 @@ pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
         let given = Some(Given::ByYou);
         let value = secret.reveal().to_owned();
         step.secrets().set(&its, value, given)?;
-        tried::is_taken(step, secret);
     }
     Ok(id)
 }
@@ -285,24 +242,6 @@ pub fn brings_profiles(
             state.profiles.insert(id, profile);
             Ok(())
         })?;
-    }
-    Ok(())
-}
-
-pub fn fit(step: &mut Step) -> Result<()> {
-    let (before, now) = (&step.index().state.profiles, &step.settings().profiles);
-    let is_another = |(id, was): (&ProfileId, &Profile)| {
-        let is = now.get(id)?;
-        let is_same = was.account == is.account || was.account.is(&is.account);
-        (!is_same).then(|| (*id, is.account.clone()))
-    };
-    let others: Vec<_> = before.iter().filter_map(is_another).collect();
-    for (profile, account) in others {
-        let id = SecretId::Key { profile };
-        let held = step.secrets().get(&id);
-        if held.is_some_and(|held| !Account::key(held.reveal()).is(&account)) {
-            step.secrets().remove(&id);
-        }
     }
     Ok(())
 }

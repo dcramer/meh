@@ -162,10 +162,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         certificate: Bytes(vec![0; 32]),
     };
 
-    let mut index = Index {
-        remembers_starts: true,
-        ..Index::default()
-    };
+    let mut index = Index { ..Index::default() };
 
     let mut macbook = Device::new("macbook".into(), DeviceKind::Computer, gateway_key.public());
     macbook.gateway = Some(Gateway {
@@ -362,8 +359,6 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             ],
             changed: vec![],
             newest: "a1b2c3d".into(),
-            trouble: None,
-            checked_ms: now.saturating_sub(20 * MINUTE),
             updated_ms: now.saturating_sub(DAY),
         },
     );

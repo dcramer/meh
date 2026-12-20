@@ -1,4 +1,4 @@
-use super::endpoint::{BeforeV2, endpoint};
+use super::endpoint::endpoint;
 use meh_proto::{
     event::{ModelChoice, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -147,25 +147,14 @@ pub struct GetUsage {
     pub since: Periods,
 }
 
-endpoint!(GetUsage: GET "/v2/usage" (), Read => UsageKept {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let since = String::from(self.since.clone());
-        let path = format!("/v1/usage?since={since}");
-        Some(BeforeV2 { path, body: None })
-    }
-});
+endpoint!(GetUsage: GET "/v2/usage" (), Read => UsageKept);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetThreadUsage {
     pub thread: ThreadId,
 }
 
-endpoint!(GetThreadUsage: GET "/v2/threads/{thread}/usage" (thread), Read => ThreadUsed {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let path = format!("/v1/threads/{}/usage", self.thread);
-        Some(BeforeV2 { path, body: None })
-    }
-});
+endpoint!(GetThreadUsage: GET "/v2/threads/{thread}/usage" (thread), Read => ThreadUsed);
 
 #[cfg(test)]
 mod tests {

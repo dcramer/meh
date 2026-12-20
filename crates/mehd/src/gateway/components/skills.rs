@@ -28,9 +28,8 @@ use std::{
 };
 
 pub use packs::pack_for;
-pub use requests::{check_now, routes, update};
+pub use requests::routes;
 pub use store::WITHOUT_MARKS;
-pub use there::there;
 
 const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);
@@ -146,7 +145,6 @@ fn shown(version: &Version, newest: &str) -> KnownSkills {
         changed: version.waiting.iter().cloned().collect(),
         newest: newest.to_owned(),
         updated_ms: version.since_ms,
-        ..KnownSkills::default()
     }
 }
 
@@ -154,7 +152,6 @@ impl Known {
     fn shown<'a>(
         &self,
         repositories: impl Iterator<Item = &'a String>,
-        before: &BTreeMap<String, KnownSkills>,
     ) -> BTreeMap<String, KnownSkills> {
         let shown = repositories.map(|repository| {
             let newest = self.newest.get(repository).and_then(|its| its.is.as_ref());
@@ -162,13 +159,7 @@ impl Known {
                 let newest = newest.map_or(&*its.commit, |newest| &*newest.commit);
                 shown(its, newest)
             });
-            let before = before.get(repository).cloned().unwrap_or_default();
-            let its = KnownSkills {
-                trouble: before.trouble,
-                checked_ms: before.checked_ms,
-                ..its.unwrap_or_default()
-            };
-            (repository.clone(), its)
+            (repository.clone(), its.unwrap_or_default())
         });
         shown.collect()
     }
@@ -197,7 +188,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
         let version = since(had, version, &its.picked, step.now_ms());
         known.in_use.insert(repository.clone(), version);
     }
-    let shown = known.shown(listed.keys(), &step.index().skills);
+    let shown = known.shown(listed.keys());
     if known != *before {
         store::put(step.tx(), before, &known)?;
         step.change(move |state: &mut State| state.known = known);
@@ -214,7 +205,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
 
 pub fn show(view: &mut View) {
     let (index, state) = (view.index(), view.mine::<State>());
-    let skills = state.known.shown(index.state.skills.keys(), &index.skills);
+    let skills = state.known.shown(index.state.skills.keys());
     view.show(News::Skills { skills });
     follow(view);
 }
@@ -254,7 +245,6 @@ pub fn follow(view: &mut View) {
         work.want(tidy, packs::tidy);
     });
     changed_versions(view);
-    tell_older_apps(view);
 }
 
 pub fn github_changed(view: &mut View) {
@@ -312,28 +302,4 @@ fn packs_for(view: &View, worker: DeviceId) -> Packs {
     let its = in_use.filter(|(repository, _)| wanted.contains(repository.as_str()));
     its.map(|(repository, version)| (repository.clone(), version.sum.clone()))
         .collect()
-}
-
-pub fn tell_older_apps(view: &mut View) {
-    let mut skills = view.index().skills.clone();
-    let mut checked_ms = BTreeMap::new();
-    let mut has_news = false;
-    for (repository, known) in &mut skills {
-        let doing = view.index().work.get(&key(repository));
-        let Some(doing) = doing.filter(|doing| doing.since_ms.is_none()) else {
-            continue;
-        };
-        has_news |= known.trouble != doing.trouble;
-        known.trouble.clone_from(&doing.trouble);
-        let last_ms = doing.last_ms.unwrap_or_default();
-        if known.checked_ms != last_ms {
-            known.checked_ms = last_ms;
-            checked_ms.insert(repository.clone(), last_ms);
-        }
-    }
-    if has_news {
-        view.show(News::Skills { skills });
-    } else if !checked_ms.is_empty() {
-        view.show(News::SkillsChecked { checked_ms });
-    }
 }

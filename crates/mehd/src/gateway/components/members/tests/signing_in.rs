@@ -1,8 +1,7 @@
 use super::super::sign_in;
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, allow_writes, at_once},
-    changes::Op,
+    bench::{Adds, Bench, allow_writes, at_once},
     shared::access::Moving,
 };
 use meh_link::{
@@ -32,7 +31,7 @@ impl Member {
             name: "laptop".into(),
             kind: DeviceKind::App,
         };
-        bench.gateway.set(Op::Device { device }).unwrap();
+        bench.gateway.set(Adds::Device { device }).unwrap();
         Self { bench, id, key }
     }
 

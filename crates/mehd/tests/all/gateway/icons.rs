@@ -92,10 +92,10 @@ fn server_at(url: &str) -> McpServer {
     }
 }
 
-fn connector(server: McpServer) -> (ConnectorId, Op) {
+fn connector(server: McpServer) -> (ConnectorId, Asks) {
     let id = ConnectorId::made_at(1);
     let name = format!("One {id}");
-    (id, Op::Connector { id, name, server })
+    (id, Asks::Connector { id, name, server })
 }
 
 async fn news_of(app: &Client) -> (Stream<News>, Index) {
@@ -139,10 +139,6 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
         panic!("there's no such icon");
     };
     assert_eq!(code, ErrorCode::Gone);
-    let older = app.bytes(&format!("/v1/icons/{}", icon.sum)).await;
-    assert_eq!(older.unwrap(), (picture.mime, picture.bytes.0));
-    app.post::<()>("/v1/icons", &()).await.unwrap();
-
     let (own, key) = (net.gateway.id(), net.gateway.key().clone());
     let there = Elsewhere {
         icons: sites.web(),
@@ -198,7 +194,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
     change(&app, [add_acme, add_linear]).await;
     until(&mut news, &mut index, |index| index.icons.len() == 2).await;
     let sum = index.icons["linear.app"].sum.clone();
-    let gone = [acme, linear].map(|id| Op::ConnectorGone { id });
+    let gone = [acme, linear].map(Asks::RemoveConnector);
     change(&app, gone).await;
     until(&mut news, &mut index, |index| index.icons.len() == 1).await;
     assert!(index.icons.contains_key("linear.app"), "it's on our list");
@@ -209,7 +205,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
     let (slow, add) = connector(server_at("https://mcp.slow.dev/mcp"));
     change(&app, [add]).await;
     sites.were_asked("mcp.slow.dev").await;
-    change(&app, [Op::ConnectorGone { id: slow }]).await;
+    change(&app, [Asks::RemoveConnector(slow)]).await;
     sites.is_open.send_replace(true);
     sites.put("mcp.last.dev");
     change(&app, [connector(server_at("https://mcp.last.dev/mcp")).1]).await;
@@ -244,7 +240,7 @@ async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
     meh_testing::until(asked, |asked| *asked == 6).await;
     let (waits, add) = connector(server_at("https://mcp.waits.dev/mcp"));
     change(&app, [add]).await;
-    change(&app, [Op::ConnectorGone { id: waits }]).await;
+    change(&app, [Asks::RemoveConnector(waits)]).await;
     sites.is_open.send_replace(true);
     let all = ours().len();
     until(&mut news, &mut index, |index| index.icons.len() == all).await;
@@ -268,7 +264,7 @@ async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
     let (slow, first) = add();
     change(&app, [first]).await;
     sites.were_asked("mcp.slow.dev").await;
-    change(&app, [Op::ConnectorGone { id: slow }]).await;
+    change(&app, [Asks::RemoveConnector(slow)]).await;
     change(&app, [add().1]).await;
     sites.is_open.send_replace(true);
     until(&mut news, &mut index, |index| !index.icons.is_empty()).await;

@@ -75,7 +75,7 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
 
     leaves(&remote, &mut news, &mut index).await;
     assert_eq!(load_of(&remote.app, worker).await, all);
-    change(&remote.app, [Op::DeviceGone { id: worker }]).await;
+    change(&remote.app, [Asks::RemoveDevice(worker)]).await;
     assert_eq!(load_of(&remote.app, worker).await, LoadReport::default());
 }
 

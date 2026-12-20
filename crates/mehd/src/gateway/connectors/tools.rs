@@ -138,11 +138,12 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, Laptop, Worker, connector};
-    use crate::gateway::changes::Op;
-    use meh_link::api::ConnectorsThere;
+    use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
     use meh_link::{
-        api::{ConnectorUse, Report, What, WorkerInfo, tools::ConnectorTool},
+        api::{
+            ConnectorUse, ConnectorsThere, Report, What, WorkerInfo, connectors::RemoveConnector,
+            settings::Change, tools::ConnectorTool,
+        },
         shared::McpServer,
     };
     use meh_proto::id::ProjectId;
@@ -178,16 +179,16 @@ mod tests {
         matches!(what, What::DescribeConnector(_))
     }
 
-    fn has_it_at(laptop: &mut Laptop, gateway: &Gateway, command: &str) {
+    fn has_it_at(_laptop: &mut Laptop, gateway: &Gateway, command: &str) {
         let (id, name, server) = (connector(), "Notes".into(), at(command));
-        laptop.changes(gateway, Op::Connector { id, name, server });
+        gateway.set(Adds::Connector { id, name, server }).unwrap();
     }
 
-    fn uses_it_in_a_project(laptop: &mut Laptop, gateway: &Gateway) {
+    fn uses_it_in_a_project(_laptop: &mut Laptop, gateway: &Gateway) {
         let id = ProjectId::made_at(1);
         let (name, remote) = ("api".into(), Some("git@github.com:acme/api.git".into()));
-        laptop.changes(gateway, Op::Project { id, name });
-        laptop.changes(gateway, Op::ProjectRemote { id, remote });
+        gateway.set(Adds::Project { id, name }).unwrap();
+        gateway.set(Adds::Remote { id, remote }).unwrap();
     }
 
     fn has_a_connector(gateway: &Gateway) -> Laptop {
@@ -232,7 +233,7 @@ mod tests {
         let bench = Bench::new();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
-        let mut laptop = has_a_connector(gateway);
+        let _laptop = has_a_connector(gateway);
         assert!(gateway.tools_of(connector()).is_err());
         one.has(gateway, "a", 5);
         one.has(gateway, "a", 6);
@@ -256,7 +257,11 @@ mod tests {
         until_known(gateway, "c").await;
         until_known(&bench.opened_again(), "c").await;
 
-        laptop.changes(gateway, Op::ConnectorGone { id: connector() });
+        gateway
+            .set(RemoveConnector {
+                connector: connector(),
+            })
+            .unwrap();
         assert!(gateway.index().connector_tools.is_empty());
         assert!(gateway.tools_of(connector()).is_err());
         assert!(bench.opened_again().index().connector_tools.is_empty());
@@ -305,7 +310,9 @@ mod tests {
         let mut laptop = has_a_connector(gateway);
         uses_it_in_a_project(&mut laptop, gateway);
         let (id, on) = (other.id, false);
-        laptop.changes(gateway, Op::DeviceThreads { id, on });
+        gateway
+            .set(Change::DeviceThreads { device: id, on })
+            .unwrap();
         other.has(gateway, "strange", u64::MAX);
         let strange = other.is_asked(to_describe).await;
         one.has(gateway, "a", crate::now_ms());

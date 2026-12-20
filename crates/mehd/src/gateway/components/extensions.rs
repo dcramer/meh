@@ -6,7 +6,7 @@ mod store;
 mod tests;
 mod updating;
 
-pub use keeping::{fit, package, put_files};
+pub use keeping::fit;
 pub use requests::routes;
 pub use store::packages_of_their_own;
 pub use updating::follow;

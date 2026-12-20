@@ -11,14 +11,12 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     SignIn,
-    Change,
 }
 
 impl Purpose {
     fn wrap(self, message: &[u8]) -> Vec<u8> {
         let label: &[u8] = match self {
             Self::SignIn => b"meh sign-in v1\0",
-            Self::Change => b"meh change v1\0",
         };
         [label, message].concat()
     }
@@ -182,7 +180,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_signature_is_only_good_for_its_message_purpose_and_key() {
+    fn a_signature_is_only_good_for_its_message_and_key() {
         let key = DeviceKey::generate();
         let signature = key.sign(Purpose::SignIn, b"hello");
         let public = key.public();
@@ -190,11 +188,6 @@ mod tests {
         assert!(
             public
                 .verify(Purpose::SignIn, b"hullo", &signature)
-                .is_err()
-        );
-        assert!(
-            public
-                .verify(Purpose::Change, b"hello", &signature)
                 .is_err()
         );
         assert!(public.verify(Purpose::SignIn, b"hello", b"short").is_err());

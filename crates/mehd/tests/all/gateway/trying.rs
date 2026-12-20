@@ -1,21 +1,20 @@
-use super::{
-    Net, Remote, change, remote_in, requests::as_if_older, sign_in_to, tracker::Tracker, until,
-};
+use super::{Asks, Net, Remote, change, remote_in, sets_key, sign_in_to, tracker::Tracker, until};
 use meh_link::{
     api::{
         ConnectorUse, Index, News,
         connectors::{ConnectorState, TryConnector},
+        settings::{Change, Grouped},
         tools::GetConnectorTools,
     },
-    client::{ClientError, Stream},
+    client::Stream,
     shared::McpServer,
 };
 use meh_proto::{
     event::EventKind,
     id::{ConnectorId, DeviceId},
 };
-use mehd::{desk::At, gateway::changes::Op};
-use serde_json::{Value, json};
+use mehd::desk::At;
+use serde_json::json;
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
 const KEY: &str = "ntn-secret-4f2a";
@@ -40,18 +39,13 @@ impl Bench {
         let (news, index) = remote.ready().await;
         let id = ConnectorId::made_at(1);
         let name = "Notes".to_owned();
-        change(&remote.app, [Op::Connector { id, name, server }]).await;
+        change(&remote.app, [Asks::Connector { id, name, server }]).await;
         Self {
             remote,
             id,
             news,
             index,
         }
-    }
-
-    async fn check(&self) -> Result<Value, ClientError> {
-        let look = format!("/v1/connectors/{}/look", self.id);
-        self.remote.app.post(&look, &json!(null)).await
     }
 
     async fn is_tried(&self) -> ConnectorState {
@@ -93,18 +87,21 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     })
     .await;
     let there = bench.remote.worker;
-    let secret = json!({"name": "NOTES_KEY", "value": KEY});
-    let path = format!("/v1/connectors/{}/secrets", bench.id);
-    bench.remote.app.post::<()>(&path, &secret).await.unwrap();
+    sets_key(&bench.remote.app, bench.id, "NOTES_KEY", KEY).await;
 
     let here = bench.remote.net.own_desk().own();
     let is_online = |index: &Index| index.workers.get(&here).is_some_and(|its| its.online);
     until(&mut bench.news, &mut bench.index, is_online).await;
-    let only_for = |group: Option<&str>| Op::DeviceGroup {
-        id: here,
-        group: group.map(str::to_owned),
+    let only_for = |group: Option<&str>| {
+        Asks::Set(Change::Group {
+            of: Grouped::Device(here),
+            group: group.map(str::to_owned),
+        })
     };
     change(&bench.remote.app, [only_for(Some("Work"))]).await;
+    bench.is_tried().await;
+    let taken = bench.remote.net.dir.join("user/taken");
+    std::fs::remove_dir(&taken).unwrap();
     let tried = bench.is_tried().await;
     assert!(tried.trouble.is_empty() && !tried.is_being_tried);
     bench.until_it(there, works).await;
@@ -117,16 +114,11 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let names: Vec<_> = its.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find", "ask", "slow", "grow"]);
     assert_eq!(its.sum, described);
-    let older = as_if_older(&bench.remote.net, &bench.remote.app).await;
-    assert_eq!(
-        older.ask(GetConnectorTools { connector }).await.unwrap(),
-        its
-    );
     let on_the_other = bench.index.workers[&here].connectors.used.get(&bench.id);
     assert_eq!(on_the_other, None, "it's only for other projects");
 
     change(&bench.remote.app, [only_for(None)]).await;
-    bench.check().await.unwrap_err();
+    bench.is_tried().await;
     for worker in [here, there] {
         bench.until_it(worker, has_failed).await;
         let its = bench.on(worker);
@@ -135,8 +127,8 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     }
     assert!(!bench.on(there).tools.is_empty(), "it's what it had before");
 
-    std::fs::remove_dir(bench.remote.net.dir.join("user/taken")).unwrap();
-    bench.check().await.unwrap();
+    std::fs::remove_dir(&taken).unwrap();
+    bench.is_tried().await;
     let one_works = |index: &Index| {
         let on = |worker| &index.workers[&worker].connectors.used[&bench.id];
         works(on(here)) != works(on(there))
@@ -234,9 +226,7 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
         secrets: vec!["NOTES_KEY".into()],
     })
     .await;
-    let secret = json!({"name": "NOTES_KEY", "value": KEY});
-    let path = format!("/v1/connectors/{}/secrets", bench.id);
-    bench.remote.app.post::<()>(&path, &secret).await.unwrap();
+    sets_key(&bench.remote.app, bench.id, "NOTES_KEY", KEY).await;
     let desk = bench.remote.desk.clone();
     let thread = bench.remote.start("One").await;
     let is_lent = async || desk.mcp_server(thread, &At::called("Notes")).is_ok();

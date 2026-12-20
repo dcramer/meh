@@ -78,7 +78,6 @@ impl Trial {
         let (gateway, project) = (self.gateway(), self.bench.project);
         let info = self.bench.index.workers.get_mut(&gateway).unwrap();
         (info.projects.has, info.agents.profiles) = ([project].into(), [profile].into());
-        self.bench.index.remembers_starts = true;
         let state = &mut self.bench.index.state;
         let device = Device {
             name: "atlas".into(),
@@ -1328,31 +1327,6 @@ fn a_start_put_away_is_remembered_while_a_device_that_may_have_it_is_off() {
         .outbox
         .tidy(&trial.bench.index, here, WRITTEN + 31 * day);
     assert_eq!(trial.files(), [""; 0]);
-}
-
-#[test]
-fn a_gateway_that_forgets_where_a_start_went_is_told_the_device() {
-    let mut trial = Trial::new();
-    let (_, id) = trial.start("Fix the race");
-    trial.bench.index.remembers_starts = false;
-    let here = trial.gateway();
-    let goes_to = |errand: Errand| match errand.to {
-        To::NewThread(start) => start.on,
-        To::Thread { .. } => panic!(),
-    };
-    let named = Where::Computer { id: here };
-    assert_eq!(goes_to(trial.only(WRITTEN)), named);
-    trial.reopen();
-    trial.bench.index.remembers_starts = true;
-    assert_eq!(
-        goes_to(trial.only(WRITTEN + MINUTE)),
-        named,
-        "it may be there"
-    );
-    let To::NewThread(start) = &trial.outbox.get(id).unwrap().to else {
-        panic!()
-    };
-    assert_eq!(start.on, Where::Anywhere, "what they picked");
 }
 
 #[test]

@@ -182,7 +182,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::{
-        gateway::{Elsewhere, changes::Op, github::Places, icons::Web},
+        gateway::{Elsewhere, bench::Adds, github::Places, icons::Web},
         install::tests::Npm,
     };
     use meh_link::{
@@ -248,7 +248,7 @@ mod tests {
                 name: format!("gpu-{id}"),
                 kind: DeviceKind::Computer,
             };
-            self.gateway.set(Op::Device { device }).unwrap();
+            self.gateway.set(Adds::Device { device }).unwrap();
             self.gateway
                 .core()
                 .index

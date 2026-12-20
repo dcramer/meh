@@ -12,14 +12,12 @@ you need to get in, start threads and follow them. For the rest, read the code:
 
 | | |
 | --- | --- |
-| [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every `/v2` request |
-| [`http/v1.rs`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/http/v1.rs) | The `/v1` requests |
+| [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every request |
 | [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) | What each takes and answers |
 | [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) | Threads, events, messages and settings |
 | [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) | A complete client in Rust |
 
-The API moves from `/v1` to `/v2`, a part at a time, and both work with the same token. A gateway understands clients one release
-older than itself. Ignore fields, events and news you don't know.
+A gateway understands clients one release older than itself. Ignore fields, events and news you don't know.
 
 ## The basics
 
@@ -30,18 +28,16 @@ older than itself. Ignore fields, events and news you don't know.
 - Times end in `_ms`: milliseconds since 1970.
 - Nothing gives a key or a sign-in back.
 
-An error has a status of 400 or higher, a `code`, and a sentence to show as it is. That's `error` under `/v1`, and `detail` under
-`/v2`, which answers with [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457). Decide by `code`, never by the sentence. If you don't
-know the code, go by the status.
+An error has a status of 400 or higher, a `code`, and a sentence to show as it is, in `detail`. It's an
+[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem. Decide by `code`, never by the sentence. If you don't know the code, go
+by the status.
 
 | Code | Status | Means |
 | --- | --- | --- |
 | `unreadable` | 400 | The gateway can't read the request. It may be older than your client |
 | `bad_code` | 400 | That isn't a pairing code |
-| `change_refused` | 400 | Only from `/v1/changes`: the gateway can't take that change. `error` says why |
 | `signed_out` | 401 | The token is missing or has run out. Sign in again |
 | `not_paired` | 403 | This device isn't paired, or was removed. Pair again, as a new device |
-| `bad_signature` | 403 | Only from `/v1/changes`: the change's signature is wrong |
 | `wrong_code` | 403 | The pairing code didn't match |
 | `unknown_request` | 404 | No such request in this release |
 | `no_thread` | 404 | No such thread |
@@ -52,7 +48,7 @@ know the code, go by the status.
 | `asked` | 409 | Only for a message with `seen`: the thread asked something since |
 | `no_message` | 409 | The message you want to change never came |
 | `taken` | 409 | The agent has that message already, so it can't be changed or removed |
-| `refused` | 409 | The device said no. `error` says why |
+| `refused` | 409 | The device said no. `detail` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
 | `gone` | 410 | What you asked for, or want to change, was removed |

@@ -1,7 +1,6 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    access::scopes_of,
     components::{connectors, skills},
     moving,
     shared::{
@@ -25,10 +24,10 @@ use axum::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, mcp},
+    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, mcp},
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
-    shared::{Refused, setting::CantSet},
+    shared::setting::CantSet,
 };
 use meh_proto::id::DeviceId;
 use serde::Deserialize;
@@ -44,7 +43,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, field::Empty};
 
 mod extract;
-mod v1;
+mod for_updates;
 
 use extract::{Json, Path, Query};
 
@@ -65,14 +64,8 @@ impl GatewayError {
             Self::TooLarge => ErrorCode::TooLarge,
             Self::TooOld => ErrorCode::TooOld,
             Self::SignedOut => ErrorCode::SignedOut,
-            Self::NotPaired | Self::Refused(Refused::NotAMember | Refused::Removed) => {
-                ErrorCode::NotPaired
-            }
+            Self::NotPaired | Self::Removed => ErrorCode::NotPaired,
             Self::Suspended => ErrorCode::Suspended,
-            Self::Refused(Refused::BadSignature) => ErrorCode::BadSignature,
-            Self::Refused(Refused::Unreadable | Refused::TooFarAhead(_)) => {
-                ErrorCode::ChangeRefused
-            }
             Self::Pairing(PairError::BadCode) => ErrorCode::BadCode,
             Self::Pairing(PairError::Mismatch) => ErrorCode::WrongCode,
             Self::Pairing(PairError::Expired) => ErrorCode::CodeOver,
@@ -125,12 +118,9 @@ struct Member {
     session: watch::Receiver<()>,
 }
 
-async fn only_members(State(gateway): State<Gateway>, request: Request, next: Next) -> Response {
+async fn only_workers(State(gateway): State<Gateway>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
-    let route = parts.extensions.get::<MatchedPath>();
-    let route = route.map_or("", MatchedPath::as_str);
-    let scopes = scopes_of(&parts.method, route);
-    let Admitted { caller, until_out } = match let_in(&gateway, &parts, scopes) {
+    let Admitted { caller, until_out } = match let_in(&gateway, &parts, &[Scope::Work]) {
         Ok(admitted) => admitted,
         Err(error) => return error.into_response(),
     };
@@ -181,8 +171,8 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 }
 
 pub fn router(gateway: Gateway) -> Router {
-    let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
-    let members = v1::for_members()
+    let for_updates = for_updates::routes().layer(DefaultBodyLimit::max(SMALL));
+    let workers = Router::new()
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
         .route("/link/screens/{to}", post(screen))
@@ -191,10 +181,9 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
-        .route_layer(from_fn_with_state(gateway.clone(), only_members));
-    let expected = v1::for_tickets().layer(DefaultBodyLimit::max(LARGEST_BODY));
-    open.merge(members)
-        .merge(expected)
+        .route_layer(from_fn_with_state(gateway.clone(), only_workers));
+    for_updates
+        .merge(workers)
         .merge(routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)

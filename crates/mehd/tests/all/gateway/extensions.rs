@@ -9,7 +9,7 @@ use meh_link::{
     client::Stream,
     place,
 };
-use meh_proto::extension::{CODE, InFolder, MANIFEST, Package, SERVERS, Tried, Works};
+use meh_proto::extension::{CODE, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
 
 const TOY: &str = "own:toy";
 
@@ -27,14 +27,14 @@ fn package(server: &str) -> Package {
     }
 }
 
-fn kept(package: Option<Package>) -> Op {
-    let id = TOY.to_owned();
-    Op::ExtensionKept { id, package }
+fn is_removed() -> Asks {
+    let extension = TOY.to_owned();
+    Asks::Set(Change::RemoveExtension { extension })
 }
 
-fn turned(on: bool) -> Op {
+fn turned(on: bool) -> Asks {
     let id = TOY.to_owned();
-    Op::Extension { id, on }
+    Asks::Set(Change::TurnExtension { extension: id, on })
 }
 
 impl Remote {
@@ -94,7 +94,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     let remote = remote().await;
     remote.ready().await;
     let code = include_str!("toy.mjs");
-    change(&remote.app, [kept(Some(package(code)))]).await;
+    change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     assert!(remote.follows(thread, false).await.is_none());
@@ -145,7 +145,11 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
 async fn who_takes_video_gets_it_from_a_whole_picture_on() {
     let remote = remote().await;
     remote.ready().await;
-    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"jpeg": "still", "title": "a", "video": true});
@@ -207,7 +211,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     let remote = remote().await;
     remote.ready().await;
     let code = include_str!("toy.mjs");
-    change(&remote.app, [kept(Some(package(code)))]).await;
+    change(&remote.app, [Asks::Extension(package(code))]).await;
     let [asks, uses] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(asks, true).await;
     let tools = async |thread| {
@@ -238,7 +242,11 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
 async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     let remote = remote().await;
     remote.ready().await;
-    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
     let [thread, other] = [remote.start("One").await, remote.start("Two").await];
     remote.serves(thread, true).await;
     let titles = |open: &Open| {
@@ -277,7 +285,11 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
 async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used() {
     let remote = remote().await;
     remote.ready().await;
-    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
@@ -307,7 +319,11 @@ async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
     let remote = remote().await;
     remote.ready().await;
     tokio::spawn(remote.desk.clone().follow_what_is_used());
-    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let kept = async || {
@@ -345,7 +361,7 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     let remote = remote().await;
     remote.ready().await;
     let code = include_str!("toy.mjs");
-    change(&remote.app, [kept(Some(package(code)))]).await;
+    change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"jpeg": "one", "title": "a"});
@@ -359,14 +375,14 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     assert!(screen.next().await.is_err());
 
     let newer = code.replace("return process.env.PLUGIN_DATA", "return \"newer\"");
-    change(&remote.app, [kept(Some(package(&newer)))]).await;
+    change(&remote.app, [Asks::Extension(package(&newer))]).await;
     meh_testing::until(
         async || remote.calls(thread, "show", show.clone()).await,
         |said| said.as_deref() == Ok("newer"),
     )
     .await
     .unwrap();
-    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [is_removed()]).await;
     remote.serves(thread, false).await;
 }
 
@@ -381,8 +397,18 @@ impl Remote {
     }
 
     async fn has_heard_all(&self) {
-        let told = async || self.app.get::<Index>("/v1/index").await.unwrap().state;
-        let is_heard = async || self.desk.state() == told().await;
+        let without_files = |mut state: State| {
+            for kept in state.extensions.values_mut() {
+                let Some(package) = kept.package() else {
+                    continue;
+                };
+                let installation = kept.installation.take();
+                *kept = Kept::without_files(&package);
+                kept.installation = installation;
+            }
+            state
+        };
+        let is_heard = async || without_files(self.desk.state()) == self.net.gateway.index().state;
         meh_testing::until(is_heard, |is_heard| *is_heard).await;
     }
 
@@ -411,12 +437,12 @@ impl Remote {
         state.projects[&self.project].choices.get(TOY).cloned()
     }
 
-    fn chooses(&self, what: &str) -> Op {
-        Op::ProjectChoice {
-            id: self.project,
+    fn chooses(&self, what: &str) -> Asks {
+        Asks::Set(Change::ProjectChoice {
+            project: self.project,
             by: TOY.to_owned(),
             choice: Some(json!(what)),
-        }
+        })
     }
 }
 
@@ -424,7 +450,7 @@ impl Remote {
 async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     let mut remote = remote().await;
     remote.ready().await;
-    change(&remote.app, [kept(Some(package("1")))]).await;
+    change(&remote.app, [Asks::Extension(package("1"))]).await;
     change(&remote.app, [remote.chooses("acme/calc")]).await;
     let (one, two) = (remote.start("One").await, remote.start("Two").await);
     remote.notes(one, json!(1)).await;
@@ -432,7 +458,7 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     let archive = ArchiveThread { thread: two };
     remote.app.ask(archive).await.unwrap();
 
-    for op in [kept(Some(package("2"))), turned(false), turned(true)] {
+    for op in [Asks::Extension(package("2")), turned(false), turned(true)] {
         change(&remote.app, [op]).await;
         remote.has_heard_all().await;
     }
@@ -440,19 +466,19 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     assert_eq!(remote.noted(two), Some(json!(2)));
     assert_eq!(remote.chosen(), Some(json!("acme/calc")));
 
-    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [is_removed()]).await;
     remote.has_forgotten(&[one, two]).await;
     assert_eq!(remote.chosen(), None);
     let summary = remote.desk.worker().summary(two).unwrap();
     assert!(summary.archived.is_some());
 
-    change(&remote.app, [kept(Some(package("2")))]).await;
+    change(&remote.app, [Asks::Extension(package("2"))]).await;
     assert_eq!(remote.chosen(), None);
     remote.notes(one, json!(3)).await;
     remote.link.abort();
     remote.is_offline().await;
-    change(&remote.app, [kept(None)]).await;
-    change(&remote.app, [kept(Some(package("2")))]).await;
+    change(&remote.app, [is_removed()]).await;
+    change(&remote.app, [Asks::Extension(package("2"))]).await;
     assert_eq!(remote.noted(one), Some(json!(3)));
     remote.stays_linked();
     remote.has_forgotten(&[one]).await;
@@ -480,7 +506,7 @@ async fn one_that_needs_a_mac_only_brings_its_tools_there() {
         manifest: needs.to_string().into(),
         ..package(include_str!("toy.mjs"))
     };
-    change(&remote.app, [kept(Some(toy))]).await;
+    change(&remote.app, [Asks::Extension(toy)]).await;
     remote.has_heard_all().await;
     let thread = remote.start("One").await;
     let is_mac = cfg!(target_os = "macos");
@@ -540,7 +566,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     remote.ready().await;
     tokio::spawn(remote.desk.clone().follow_extensions());
     let code = include_str!("toy.mjs");
-    change(&remote.app, [kept(Some(checking(code)))]).await;
+    change(&remote.app, [Asks::Extension(checking(code))]).await;
     remote.is_tagged(true).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
@@ -573,7 +599,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     remote.is_tagged(false).await;
 
     change(&remote.app, [turned(false)]).await;
-    remote.is_tagged(false).await;
+    remote.has_heard_all().await;
     change(&remote.app, [turned(true)]).await;
     remote.is_tagged(true).await;
 
@@ -585,11 +611,11 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     remote.is_tagged(false).await;
 
     let first = remote.there().installation;
-    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [is_removed()]).await;
     let is_gone = |there: &ExtensionThere| *there == ExtensionThere::default();
     meh_testing::until(async || remote.there(), is_gone).await;
     remote.answers(r#"{"ready": true}"#);
-    change(&remote.app, [kept(Some(checking(code)))]).await;
+    change(&remote.app, [Asks::Extension(checking(code))]).await;
     remote.is_tagged(true).await;
     let again = remote.there().installation;
     assert_eq!((first, again.is_some()), (None, true));
@@ -604,7 +630,11 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
 async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let remote = remote().await;
     remote.ready().await;
-    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
     let mut data = vec![];
     for title in ["Archived", "Removed", "Never asks"] {
         let thread = remote.start(title).await;
@@ -627,7 +657,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     assert_eq!(cleaned(), format!("{}\n", first.display()));
     assert!(!first.exists() && second.exists() && all.join("cache/toy").is_dir());
 
-    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [is_removed()]).await;
     remote.has_heard_all().await;
     remote.desk.tidy_extensions().await.unwrap();
     let both = format!("{}\n{}\n", first.display(), second.display());
@@ -820,7 +850,7 @@ async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
     let app = &remote.app;
     let code = include_str!("toy.mjs");
     let older = code.replace("String(process.pid)", "`old ${process.pid}`");
-    change(app, [kept(Some(package(&older)))]).await;
+    change(app, [Asks::Extension(package(&older))]).await;
     remote.serves(thread, true).await;
     let old = trial.who().await.unwrap();
     let old = old.strip_prefix("old ").unwrap();
@@ -832,7 +862,7 @@ async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
     let elsewhere = remote.calls(other, "who", Value::Null).await.unwrap();
     assert!(elsewhere.starts_with("old "), "{elsewhere}");
 
-    change(app, [kept(Some(package(code)))]).await;
+    change(app, [Asks::Extension(package(code))]).await;
     let is_new = |who: &Result<String, String>| who.as_ref().is_ok_and(|who| !who.contains("old"));
     let elsewhere = async || remote.calls(other, "who", Value::Null).await;
     meh_testing::until(elsewhere, is_new).await.unwrap();
@@ -896,7 +926,7 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
     let remote = remote().await;
     remote.ready().await;
     let code = include_str!("toy.mjs");
-    change(&remote.app, [kept(Some(package(code)))]).await;
+    change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let show = json!({"jpeg": "one", "title": "a"});
@@ -910,32 +940,22 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
 
     cleans_up_once(&remote.desk).await;
     assert!(signed_in.exists());
-    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [is_removed()]).await;
     remote.serves(thread, false).await;
     cleans_up_once(&remote.desk).await;
     assert!(!signed_in.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_an_older_app_gets_an_extensions_files_with_the_settings() {
+async fn an_app_gets_an_extensions_mark_and_not_its_files() {
     let remote = remote().await;
     let its = package("1");
-    let mut older = remote.app.stream::<News>("/v1/news").await.unwrap();
-    let mut newer = remote.app.follow(FollowNews {}).await.unwrap();
-    let (mut before, mut now) = (Index::default(), Index::default());
-    change(&remote.app, [kept(Some(its.clone()))]).await;
+    let mut news = remote.app.follow(FollowNews {}).await.unwrap();
+    let mut index = Index::default();
+    change(&remote.app, [Asks::Extension(its.clone())]).await;
     let has_it = |index: &Index| index.state.extensions.contains_key(TOY);
-    until(&mut older, &mut before, has_it).await;
-    until(&mut newer, &mut now, has_it).await;
-    let mut again = remote.app.stream::<News>("/v1/news").await.unwrap();
-    let News::All { index: again } = again.next().await.unwrap() else {
-        panic!("all comes first");
-    };
-    let index: Index = remote.app.get("/v1/index").await.unwrap();
-    for index in [before, *again, index] {
-        assert_eq!(index.state.extensions[TOY].package(), Some(its.clone()));
-    }
-    for index in [now, remote.app.ask(GetIndex {}).await.unwrap()] {
+    until(&mut news, &mut index, has_it).await;
+    for index in [index, remote.app.ask(GetIndex {}).await.unwrap()] {
         let kept = &index.state.extensions[TOY];
         assert_eq!((kept.package(), &kept.mark), (None, &its.mark()));
     }

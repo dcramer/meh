@@ -37,6 +37,7 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
+const OLDER_GATEWAY_LOOK: Duration = Duration::from_secs(5);
 const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const FRAMES_WAITING: usize = 2;
 
@@ -733,10 +734,23 @@ async fn listen(
     patience: &mut Patience,
     absence: &mut Absence,
 ) -> ClientError {
-    let connecting = client.follow(FollowNews {});
-    let mut stream = match absence.during(connecting).await {
-        Ok(stream) => stream,
-        Err(error) => return error,
+    let mut stream = loop {
+        let connecting = client.follow(FollowNews {});
+        match absence.during(connecting).await {
+            Ok(stream) => break stream,
+            Err(error) if error.is_unknown_request() => {}
+            Err(error) => return error,
+        }
+        let index = match absence.during(client.ask(GetIndex {})).await {
+            Ok(index) => Box::new(index),
+            Err(error) => return error,
+        };
+        patience.connected();
+        absence.is_over();
+        if out.send(Told::News(News::All { index })).is_err() {
+            return ClientError::Lost;
+        }
+        tokio::time::sleep(OLDER_GATEWAY_LOOK).await;
     };
     loop {
         match absence.during(stream.next()).await {

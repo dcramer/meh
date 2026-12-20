@@ -12,12 +12,10 @@ pub enum ErrorCode {
     SignedOut,
     NotPaired,
     Suspended,
-    BadSignature,
     BadCode,
     WrongCode,
     CodeOver,
     AlreadySetUp,
-    ChangeRefused,
     NoThread,
     Gone,
     NotARepository,
@@ -41,9 +39,9 @@ impl ErrorCode {
 
     pub fn status(self) -> u16 {
         match self {
-            Self::Unreadable | Self::BadCode | Self::ChangeRefused => 400,
+            Self::Unreadable | Self::BadCode => 400,
             Self::SignedOut => 401,
-            Self::NotPaired | Self::BadSignature | Self::WrongCode => 403,
+            Self::NotPaired | Self::WrongCode => 403,
             Self::UnknownRequest | Self::NoThread => 404,
             Self::AlreadySetUp
             | Self::NotARepository
@@ -63,27 +61,6 @@ impl ErrorCode {
             Self::Failed => 500,
             Self::Offline | Self::Moving => 503,
             Self::TooSlow => 504,
-        }
-    }
-
-    pub fn guessed(status: u16, route: &str) -> Self {
-        let is_pairing = route.starts_with("/v1/pair/");
-        match status {
-            401 => Self::SignedOut,
-            403 if is_pairing => Self::WrongCode,
-            403 => Self::NotPaired,
-            404 if route.starts_with("/v1/threads/") => Self::NoThread,
-            404 | 405 => Self::UnknownRequest,
-            410 => Self::CodeOver,
-            413 => Self::TooLarge,
-            421 => Self::Moved,
-            422 => Self::Unreadable,
-            423 => Self::Suspended,
-            426 => Self::TooOld,
-            502 | 503 => Self::Offline,
-            504 => Self::TooSlow,
-            500.. => Self::Failed,
-            _ => Self::Refused,
         }
     }
 
@@ -156,20 +133,5 @@ mod tests {
         let read: Problem = serde_json::from_value(json!(detailed)).unwrap();
         assert_eq!(read.error, "it's archived");
         assert_eq!(read.code, Some(ErrorCode::Refused));
-    }
-
-    #[test]
-    fn an_older_gateways_status_is_the_best_guess_there_is() {
-        let guess = ErrorCode::guessed;
-        assert_eq!(guess(404, "/v1/threads/{thread}/log"), ErrorCode::NoThread);
-        assert_eq!(guess(404, "/v1/projects"), ErrorCode::UnknownRequest);
-        assert_eq!(guess(403, "/v1/index"), ErrorCode::NotPaired);
-        assert_eq!(guess(423, "/v1/index"), ErrorCode::Suspended);
-        assert_eq!(guess(403, "/v1/pair/finish"), ErrorCode::WrongCode);
-        assert_eq!(guess(418, "/v1/index"), ErrorCode::Refused);
-        for status in 400..600 {
-            let code = guess(status, "/v1/index");
-            assert_eq!(code.is_certain(), status < 500, "{status}");
-        }
     }
 }

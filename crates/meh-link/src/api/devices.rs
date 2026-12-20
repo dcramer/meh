@@ -2,7 +2,7 @@ use super::{
     CloneFolders, Diagnosis, Index, News,
     agents::AgentsThere,
     connectors::ConnectorsThere,
-    endpoint::{BeforeV2, Live, endpoint},
+    endpoint::{Live, endpoint},
     extensions::ExtensionsThere,
     projects::ProjectsThere,
     threads::{Held, There, ThreadsThere},
@@ -14,52 +14,31 @@ use meh_proto::{
     profile::Harness,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetIndex {}
 
-endpoint!(GetIndex: GET "/v2/index" (), Member => Index {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::read_at("/v1/index"))
-    }
-});
+endpoint!(GetIndex: GET "/v2/index" (), Member => Index);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowNews {}
 
-endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::read_at("/v1/news"))
-    }
-});
-
-fn asked_before_v2(device: DeviceId, command: serde_json::Value) -> BeforeV2 {
-    BeforeV2::sent_to(&format!("/v1/workers/{device}"), command)
-}
+endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLoad {
     pub device: DeviceId,
 }
 
-endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Admin => LoadReport {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::read_at(&format!("/v1/workers/{}/load", self.device)))
-    }
-});
+endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Admin => LoadReport);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetReport {
     pub device: DeviceId,
 }
 
-endpoint!(GetReport: GET "/v2/devices/{device}/report" (device), Admin => Diagnosis {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(asked_before_v2(self.device, json!({"do": "diagnose"})))
-    }
-});
+endpoint!(GetReport: GET "/v2/devices/{device}/report" (device), Admin => Diagnosis);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetDebugReport {}
@@ -72,11 +51,7 @@ pub struct GetCloneFolders {
 }
 
 endpoint!(GetCloneFolders:
-    GET "/v2/devices/{device}/clone-folders" (device), Admin => CloneFolders {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(asked_before_v2(self.device, json!({"do": "known_clone_folders"})))
-    }
-});
+    GET "/v2/devices/{device}/clone-folders" (device), Admin => CloneFolders);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UseCloneFolder {
@@ -85,12 +60,7 @@ pub struct UseCloneFolder {
     pub folder: Option<String>,
 }
 
-endpoint!(UseCloneFolder: PUT "/v2/devices/{device}/clone-folder" (device), Admin => String {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let command = json!({"do": "clone_to", "folder": self.folder});
-        Some(asked_before_v2(self.device, command))
-    }
-});
+endpoint!(UseCloneFolder: PUT "/v2/devices/{device}/clone-folder" (device), Admin => String);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

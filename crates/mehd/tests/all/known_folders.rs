@@ -1,8 +1,17 @@
-use crate::{an_agent_worked_in, place::Place};
-use meh_link::{api::devices::GetIndex, client::Client};
+use crate::{
+    an_agent_worked_in,
+    asks::{Asks, change},
+    place::Place,
+};
+use meh_link::{
+    api::{
+        CloneFolder,
+        devices::{GetCloneFolders, GetIndex, UseCloneFolder},
+        projects::{AddProject, AddProjectFrom, GetProjectOffers, LookIn},
+    },
+    client::Client,
+};
 use meh_proto::id::{DeviceId, ProjectId};
-use mehd::gateway::changes::Op;
-use serde_json::{Value, json};
 use std::{
     fs::{File, FileTimes},
     os::unix::fs::symlink,
@@ -77,7 +86,7 @@ fn repository(folder: &Path, name: &str) {
 }
 
 struct Mac {
-    place: Place,
+    _place: Place,
     home: PathBuf,
     client: Client,
     worker: DeviceId,
@@ -107,7 +116,7 @@ impl Mac {
         let (client, index) = place.client("furnisher").await;
         let worker = *index.workers.keys().next().unwrap();
         Self {
-            place,
+            _place: place,
             home,
             client,
             worker,
@@ -121,23 +130,13 @@ impl Mac {
 
     async fn add(&self, name: &str, at: u64) -> ProjectId {
         let id = ProjectId::made_at(at);
-        let ops = [
-            Op::Project {
-                id,
-                name: name.into(),
-            },
-            Op::ProjectRemote {
-                id,
-                remote: Some(remote(name)),
-            },
-        ];
-        self.place.change(&self.client, ops).await;
+        let ops = [Asks::Cloned {
+            id,
+            name: name.into(),
+            remote: remote(name),
+        }];
+        change(&self.client, ops).await;
         id
-    }
-
-    async fn ask(&self, command: Value) -> Value {
-        let path = format!("/v1/workers/{}", self.worker);
-        self.client.post::<Value>(&path, &command).await.unwrap()
     }
 
     async fn has(&self) -> Vec<ProjectId> {
@@ -169,31 +168,31 @@ async fn a_missing_project_is_only_looked_for_where_an_agent_worked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_older_apps_questions_dont_search_the_disk_either() {
+async fn whats_offered_opens_no_guarded_folder() {
     let mac = Mac::new().await;
     let watch = mac.watch();
-    let found = mac.ask(json!({"do": "find_repositories"})).await;
-    let folders = mac.ask(json!({"do": "find_clone_folders"})).await;
-    assert_eq!(watch.opened(), Vec::<PathBuf>::new());
-    let found = found.as_array().unwrap();
-    let at = |path: &str| {
-        let path = mac.home.join(path).display().to_string();
-        found.iter().find(|it| it["path"] == path)
+    let asked = GetProjectOffers {
+        device: Some(mac.worker),
+        look: Some(LookIn::Device),
     };
-    assert_eq!(at("code/api").unwrap()["remote"], remote("api"));
-    assert_eq!(at("code/tool"), None, "no agent worked there");
-    let papers = at("Documents/web").expect("shown from its path alone");
-    assert_eq!(
-        (&papers["name"], &papers["remote"]),
-        (&json!("web"), &Value::Null)
-    );
-    for never_one in ["Documents", "Documents/web/.claude/worktrees/one"] {
+    let offers = async || mac.client.ask(asked).await.unwrap().offers;
+    let offers = meh_testing::until(offers, |offers| !offers.is_empty()).await;
+    let at = |shown: &str| offers.iter().find(|it| it.shown.as_deref() == Some(shown));
+    assert_eq!(at("~/code/api").unwrap().remote, Some(remote("api")));
+    assert_eq!(at("~/code/tool"), None, "no agent worked there");
+    let papers = at("~/Documents/web").expect("shown from its path alone");
+    assert_eq!((papers.name.as_str(), &papers.remote), ("web", &None));
+    for never_one in ["~/Documents", "~/Documents/web/.claude/worktrees/one"] {
         assert_eq!(at(never_one), None);
     }
-    assert_eq!(
-        folders["found"],
-        json!([{"path": "~/code", "repositories": 1}])
-    );
+    let folders = GetCloneFolders { device: mac.worker };
+    let folders = mac.client.ask(folders).await.unwrap().found;
+    let code = CloneFolder {
+        path: "~/code".into(),
+        repositories: 1,
+    };
+    assert_eq!(folders, [code]);
+    assert_eq!(watch.opened(), Vec::<PathBuf>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -224,7 +223,11 @@ async fn a_missing_project_is_found_in_the_folder_for_clones() {
     let elsewhere = mac.home.join("Documents/web/.git");
     let elsewhere = format!("gitdir: {}", elsewhere.display());
     std::fs::write(src.join("web/.git"), elsewhere).unwrap();
-    mac.ask(json!({"do": "clone_to", "folder": "~/src"})).await;
+    let clones_to = UseCloneFolder {
+        device: mac.worker,
+        folder: Some("~/src".into()),
+    };
+    mac.client.ask(clones_to).await.unwrap();
     let watch = mac.watch();
     for (at, name) in ["late", "docs", "web"].into_iter().enumerate() {
         mac.add(name, at as u64 + 1).await;
@@ -239,18 +242,15 @@ async fn a_missing_project_is_found_in_the_folder_for_clones() {
 async fn a_guarded_folder_is_used_once_its_typed() {
     let mac = Mac::new().await;
     let web = mac.add("web", 1).await;
-    let typed = json!({"worker": mac.worker, "path": "~/Documents/web"});
-    let add = json!({"id": ProjectId::made_at(2), "from": typed});
-    let added: ProjectId = mac.client.post("/v1/projects", &add).await.unwrap();
-    assert_eq!(added, web);
+    let added = mac.client.ask(AddProject {
+        project: ProjectId::made_at(2),
+        from: AddProjectFrom::Folder {
+            device: mac.worker,
+            path: "~/Documents/web".into(),
+        },
+    });
+    assert_eq!(added.await.unwrap().project, web);
     mac.until_it_has(web).await;
-    let found = mac.ask(json!({"do": "known_repositories"})).await;
-    for path in ["Documents/web", "Documents/web/src"] {
-        let path = mac.home.join(path).display().to_string();
-        let mut found = found.as_array().unwrap().iter();
-        let its = found.find(|it| it["path"] == path).unwrap();
-        assert_eq!(its["remote"], remote("web"), "its project's");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -275,6 +275,19 @@ async fn a_repository_is_found_from_its_worktree_or_a_folder_thats_gone() {
     let worked_in = [work.join("site-two/src"), work.join("docs-two"), gone];
     an_agent_worked_in(&mac.home, worked_in);
     let watch = mac.watch();
+    let found = async || {
+        let asked = GetProjectOffers {
+            device: Some(mac.worker),
+            look: Some(LookIn::Device),
+        };
+        let offers = mac.client.ask(asked).await.unwrap().offers;
+        let shown = offers.into_iter().filter_map(|it| it.shown);
+        shown.collect::<Vec<_>>()
+    };
+    let found = meh_testing::until(found, |found| found.len() == 2).await;
+    for own in ["~/work/notes", "~/work/site"] {
+        assert!(found.iter().any(|it| it == own), "by its own folder");
+    }
     mac.add("docs", 1).await;
     let site = mac.add("site", 2).await;
     let notes = mac.add("notes", 3).await;
@@ -282,12 +295,4 @@ async fn a_repository_is_found_from_its_worktree_or_a_folder_thats_gone() {
     mac.until_it_has(notes).await;
     assert_eq!(watch.opened(), Vec::<PathBuf>::new());
     assert_eq!(mac.has().await, [site, notes]);
-    let found = mac.ask(json!({"do": "known_repositories"})).await;
-    let found = found.as_array().unwrap().iter();
-    let found: std::collections::BTreeSet<_> = found.map(|it| it["shown"].as_str()).collect();
-    assert_eq!(
-        found,
-        [Some("~/work/notes"), Some("~/work/site")].into(),
-        "each once, by its own folder"
-    );
 }

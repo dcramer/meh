@@ -1,14 +1,24 @@
-use super::super::is_set_up_again;
+use super::super::{adding, is_set_up_again};
 use super::*;
-use crate::gateway::{Gateway, Keep, bench::Bench, changes::Op, save::While};
-use meh_link::api::AgentsThere;
+use crate::gateway::{
+    Gateway, Keep,
+    bench::{Adds, Bench, Laptop},
+    save::While,
+    shared::access::Caller,
+};
 use meh_link::{
-    api::{AgentFailure, AgentVersion, Hidden, Order, Report, members::ReplaceDevice, order::What},
+    api::{
+        AgentFailure, AgentVersion, AgentsThere, Hidden, Order, Report, Scope,
+        agents::InstallAgent,
+        members::{RemoveDevice, ReplaceDevice},
+        order::What,
+        profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, StartAgentSignIn},
+    },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::profile::Account;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::{sync::mpsc::UnboundedReceiver, task::JoinHandle};
 
 const CODEX: Harness = Harness::Codex;
 
@@ -20,7 +30,7 @@ fn join(gateway: &Gateway, at: u64) -> DeviceId {
         name: format!("gpu-{at}"),
         kind: DeviceKind::Computer,
     };
-    gateway.set(Op::Device { device }).unwrap();
+    gateway.set(Adds::Device { device }).unwrap();
     id
 }
 
@@ -30,7 +40,7 @@ fn add(gateway: &Gateway, at: u64) -> ProfileId {
         email: Some(format!("{at}@acme.dev")),
         plan: None,
     };
-    let profile = Op::Profile {
+    let profile = Adds::Profile {
         id,
         harness,
         account,
@@ -40,7 +50,7 @@ fn add(gateway: &Gateway, at: u64) -> ProfileId {
 }
 
 fn remove(gateway: &Gateway, id: ProfileId) {
-    gateway.set(Op::ProfileGone { id }).unwrap();
+    gateway.set(RemoveProfile { profile: id }).unwrap();
 }
 
 fn noted(gateway: &Gateway) -> Vec<DeviceId> {
@@ -80,7 +90,7 @@ fn has(profiles: &[ProfileId]) -> WorkerInfo {
     }
 }
 
-type Change<'a> = &'a dyn Fn(&mut WorkerInfo);
+type Changed<'a> = &'a dyn Fn(&mut WorkerInfo);
 
 struct Linked {
     worker: DeviceId,
@@ -184,7 +194,7 @@ async fn an_agent_stays_when_its_unclear_why_it_has_no_profile() {
         let failed = (CODEX.name().to_owned(), AgentFailure::default());
         info.agents.failed_agents = Some([failed].into());
     };
-    let cases: [(&str, Change); 7] = [
+    let cases: [(&str, Changed); 7] = [
         ("it never had the profile", &|info| {
             info.agents.profiles.clear()
         }),
@@ -272,44 +282,54 @@ async fn an_agent_goes_only_once_no_profile_is_left_for_it() {
 
 #[tokio::test]
 async fn an_agent_someone_sets_up_again_stays() {
-    let on = for_worker::UseAgent {
-        harness: CODEX,
-        on: true,
+    type Asks = fn(Gateway, Caller, DeviceId) -> JoinHandle<()>;
+    let installs: Asks = |gateway, caller, device| {
+        let harness = CODEX;
+        let asked = InstallAgent { device, harness };
+        tokio::spawn(async move { drop(adding::install(gateway, caller, asked).await) })
     };
-    let sign_in = for_worker::SignIn {
-        harness: CODEX,
-        profile: None,
+    let signs_in: Asks = |gateway, caller, device| {
+        let asked = StartAgentSignIn {
+            device,
+            harness: CODEX,
+            profile: None,
+        };
+        tokio::spawn(async move { drop(adding::start(gateway, caller, asked).await) })
     };
-    let key = for_worker::SetKey {
-        harness: CODEX,
-        key: Hidden("sk-1234".into()),
+    let adds_a_key: Asks = |gateway, caller, device| {
+        let from = ProfileSource::Key {
+            device,
+            harness: CODEX,
+            key: Hidden("sk-1234".into()),
+        };
+        let (id, group) = (ProfileId::made_at(9), None);
+        let asked = AddProfile { id, group, from };
+        tokio::spawn(async move { drop(adding::add(gateway, caller, asked).await) })
     };
-    let finds = for_worker::FindAccounts {};
-    let google = for_worker::UseAgentPlatform {
-        project: "p".into(),
-        location: "l".into(),
+    let looks: Asks = |gateway, caller, device| {
+        let asked = GetAccounts { device };
+        tokio::spawn(async move { drop(adding::get_accounts(gateway, caller, asked).await) })
     };
-    let commands: [(WorkerCommand, bool); 5] = [
-        (on.into(), true),
-        (sign_in.into(), true),
-        (key.into(), true),
-        (finds.into(), false),
-        (google.into(), false),
-    ];
-    for (command, stays) in commands {
+    for (asks, stays) in [
+        (installs, true),
+        (signs_in, true),
+        (adds_a_key, true),
+        (looks, false),
+    ] {
         let bench = Bench::new();
         let gateway = &bench.gateway;
+        let laptop = Laptop::joins(gateway);
+        let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
         let (id, profile) = (join(gateway, 2), add(gateway, 1));
         Linked::that_has(gateway, id, &[profile]).leaves(gateway);
         remove(gateway, profile);
         let mut its = Linked::new(gateway, id);
-        let (asks, own) = (gateway.clone(), gateway.id());
-        let asked = tokio::spawn(async move { asks.command_worker(own, id, command).await });
         let is_passed_on = async || {
             let core = gateway.core();
             core.links.get(&id).unwrap().pending.len()
         };
         let before = is_passed_on().await;
+        let asked = asks(gateway.clone(), caller, id);
         meh_testing::until(is_passed_on, |pending| *pending > before).await;
         asked.abort();
         its.says(gateway, has(&[]));
@@ -585,7 +605,7 @@ async fn a_removed_device_leaves_no_note_behind() {
     Linked::that_has(gateway, id, &[profile]).leaves(gateway);
     remove(gateway, profile);
     assert_eq!(noted(gateway).len(), 1);
-    gateway.set(Op::DeviceGone { id }).unwrap();
+    gateway.set(RemoveDevice { device: id }).unwrap();
     assert!(noted(gateway).is_empty());
     assert!(noted(&bench.opened_again()).is_empty());
 }
@@ -596,7 +616,7 @@ async fn a_profile_goes_together_with_the_note_of_who_had_its_agent() {
     let gateway = &bench.gateway;
     let (id, profile) = (join(gateway, 2), add(gateway, 1));
     Linked::that_has(gateway, id, &[profile]).leaves(gateway);
-    let removes = || gateway.set(Op::ProfileGone { id: profile });
+    let removes = || gateway.set(RemoveProfile { profile });
     assert!(bench.refused_at_each_write(removes) > 1);
     assert_eq!(noted(&bench.opened_again()), [id]);
 }

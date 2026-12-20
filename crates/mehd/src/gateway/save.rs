@@ -7,7 +7,6 @@ use super::{
         log,
         secrets::{self, Secrets, StagedSecrets},
     },
-    changes,
     components::{
         agents, connectors, extensions, github, members, notifications, projects, skills, threads,
         usage,
@@ -32,7 +31,7 @@ use meh_link::{
     pairing::Bytes,
     shared::{self, setting::Setting},
 };
-use meh_proto::{hlc::Stamp, id::DeviceId};
+use meh_proto::id::DeviceId;
 use rusqlite::Connection;
 use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
@@ -179,14 +178,9 @@ pub struct Step<'a> {
     news: Vec<News>,
     lines: Vec<String>,
     is_told_anyway: bool,
-    newest: Option<Stamp>,
 }
 
 impl<'a> Step<'a> {
-    pub fn dated(&mut self, stamp: Stamp) {
-        self.newest = self.newest.max(Some(stamp));
-    }
-
     pub fn index(&self) -> &'a Index {
         self.index
     }
@@ -326,7 +320,6 @@ impl<'a> Step<'a> {
             later: self.later,
             after: self.after,
             news: self.news,
-            newest: self.newest,
         })
     }
 }
@@ -338,7 +331,6 @@ struct Kept {
     later: Vec<Later>,
     after: Vec<After>,
     news: Vec<News>,
-    newest: Option<Stamp>,
 }
 
 pub struct View<'a> {
@@ -557,7 +549,6 @@ impl Core {
                 news: vec![],
                 lines: vec![],
                 is_told_anyway: false,
-                newest: None,
             };
             let answer = work(&mut step)?;
             Result::Ok((answer, step.keep(by, before)?))
@@ -574,9 +565,7 @@ impl Core {
             later,
             after,
             news,
-            newest,
         } = kept;
-        let known = self.index.newest;
         let went = differs.then(|| Went::from(self, settings.as_ref()));
         later.into_iter().for_each(|change| change(&mut self.parts));
         if secrets.took_any_away() {
@@ -586,10 +575,6 @@ impl Core {
         if let Some(changed) = settings {
             self.index.index_mut().state = changed.state.clone();
             self.settings.take(changed);
-        }
-        let newest = changes::newest(known.max(newest), &self.index.state);
-        if newest != known {
-            self.index.index_mut().newest = newest;
         }
         if let Some(gateway) = self.within.upgrade().map(Gateway) {
             for device in follow::who_is_out(&mut self.view()) {
@@ -603,9 +588,6 @@ impl Core {
         if let Some(went) = went {
             self.follow(went);
         }
-        if newest != known && !are_shown {
-            self.show_settings();
-        }
         if is_a_device || are_shown {
             follow::who_they_were(&mut self.view());
         }
@@ -613,12 +595,10 @@ impl Core {
 
     pub(super) fn show_settings(&mut self) {
         let state = Box::new(self.index.state.clone());
-        let newest = self.index.newest;
         self.index.show(News::State {
             questions: members::questions(&state),
             may_answer: members::may_answer(&state),
             state,
-            newest,
         });
     }
 
@@ -631,8 +611,6 @@ impl Core {
             self.show_settings();
             follow::settings(&mut self.view());
         }
-        self.keep_new_keys();
-        self.forget_unused_new_keys();
         follow::follow(&mut self.view());
         if let Some(gateway) = &gateway {
             gateway.follow_whats_not_redone(self, went);
@@ -657,17 +635,23 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::changes::Op;
+    use crate::aside::tests::goes_on_while_locked;
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
-        bench::{self, Bench},
+        bench::{self, Adds, Bench},
         shared::access::Moving,
         together::{removal, reports},
     };
     use meh_link::{
         answer::Failure,
-        api::{Scope, agents::ModelsSaid},
+        api::{
+            Scope,
+            agents::ModelsSaid,
+            members::RemoveDevice,
+            profiles::RemoveProfile,
+            settings::{Change, Grouped},
+        },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
         shared::{Connector, For, McpServer},
@@ -718,7 +702,7 @@ mod tests {
                     name: format!("gpu-0{at}"),
                     kind: DeviceKind::Computer,
                 };
-                bench.gateway.set(Op::Device { device }).unwrap();
+                bench.gateway.set(Adds::Device { device }).unwrap();
                 bench.gateway.link(id);
                 id
             });
@@ -729,7 +713,7 @@ mod tests {
                     plan: None,
                 };
                 let harness = Harness::Codex;
-                let profile = Op::Profile {
+                let profile = Adds::Profile {
                     id,
                     harness,
                     account,
@@ -819,26 +803,20 @@ mod tests {
 
     #[test]
     fn removing_a_device_and_a_profile_is_all_or_nothing() {
-        let mut office = Office::new();
-        let gone = [
-            Op::DeviceGone {
-                id: office.workers[0],
-            },
-            Op::DeviceGone {
-                id: office.workers[1],
-            },
-            Op::ProfileGone {
-                id: office.profiles[0],
-            },
-        ];
-        let gone = gone.map(|op| office.bench.sign(op, crate::now_ms()));
+        let office = Office::new();
+        let [first, second] = office.workers;
+        let profile = office.profiles[0];
         let removes = || {
-            let gateway = office.gateway();
-            gateway.change(gateway.id(), &gone).map(drop)
+            let mut core = office.gateway().core();
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                step.set(&RemoveDevice { device: first })?;
+                step.set(&RemoveDevice { device: second })?;
+                step.set(&RemoveProfile { profile })
+            })
         };
         let lists = office.workers.len() * office.profiles.len();
-        let each = ["its settings", "that it's gone", "a line in the log"].len();
-        let writes = lists + gone.len() * each;
+        let each = ["its settings", "that it's gone"].len();
+        let writes = lists + 3 * each;
         assert_eq!(office.bench.refused_at_each_write(removes), writes);
         assert!(office.gateway().index().models.is_empty());
     }
@@ -878,7 +856,7 @@ mod tests {
             Ok(())
         };
         let own = office.gateway().id();
-        let by = office.gateway().core().may(own, Scope::Admin).unwrap();
+        let by = office.gateway().lets_in(own, &[Scope::Admin]).unwrap();
         let act = |work: &dyn Fn(&mut Step) -> Result<()>| {
             let mut core = office.gateway().core();
             core.act(&by, Keep::ForSure, work)
@@ -965,8 +943,8 @@ mod tests {
         assert!(again.index().state.devices.contains_key(&own));
         assert_eq!(row(), odd);
 
-        let group = |group: &str| Op::DeviceGroup {
-            id: own,
+        let group = |group: &str| Change::Group {
+            of: Grouped::Device(own),
             group: Some(group.to_owned()),
         };
         let refused = again.set(group("Home")).unwrap_err();
@@ -1075,5 +1053,19 @@ mod tests {
         assert_eq!(why, Some(true));
         then(|_| Ok(())).unwrap();
         assert_ne!(office.bench.everything(), before);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_slow_database_holds_up_nothing_else() {
+        let bench = Bench::new();
+        let adds = |at| {
+            let gateway = bench.gateway.clone();
+            async move {
+                let project = bench::project(meh_proto::id::ProjectId::made_at(at), "api");
+                gateway.set(project).unwrap();
+            }
+        };
+        goes_on_while_locked(&bench.database(), vec![adds(1), adds(2)]).await;
+        assert_eq!(bench.gateway.index().state.projects.len(), 2);
     }
 }

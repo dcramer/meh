@@ -4,7 +4,9 @@ mod relay;
 mod tests;
 mod unread;
 
-pub use live::{Goes, Listener, Software, event, listens, once, stream};
+#[cfg(test)]
+pub use live::listens;
+pub use live::{Goes, Listener, Software, event, once, stream};
 pub use relay::{
     DeviceRelay, Reached, Relay, ThreadRelay, Words, asks, asks_about, relayed, tells,
     where_it_runs, words,

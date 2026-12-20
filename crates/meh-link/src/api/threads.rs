@@ -1,7 +1,7 @@
 use super::{
     Endpoint, Fetch, Fetched, ForThread, Input, Listed, Open, PutAway, StartThread, SuggestionAct,
     ThreadCommand, ThreadNews, TurnPage,
-    endpoint::{BeforeV2, File, Live, Means, endpoint},
+    endpoint::{File, Live, Means, endpoint},
     for_thread,
 };
 use crate::{answer::Request, search::Results};
@@ -17,9 +17,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-#[cfg(test)]
-mod tests;
 
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
@@ -89,14 +86,6 @@ pub trait AsksAThread: Endpoint + Clone {
     fn command(self) -> Self::Command;
 }
 
-fn told<R: AsksAThread>(asked: &R) -> Option<BeforeV2> {
-    let command: ForThread = asked.clone().command().into();
-    Some(BeforeV2 {
-        path: format!("/v1/threads/{}", asked.thread()),
-        body: serde_json::to_value(command).ok(),
-    })
-}
-
 macro_rules! asks_a_thread {
     (
         $request:ident: $method:ident $path:literal ($($field:ident),*), $scope:ident => $answer:ty,
@@ -104,10 +93,6 @@ macro_rules! asks_a_thread {
     ) => {
         endpoint!($request: $method $path ($($field),*), $scope => $answer {
             $(const MOST: usize = $most;)?
-
-            fn before_v2(&self) -> Option<BeforeV2> {
-                told(self)
-            }
         });
 
         impl AsksAThread for $request {
@@ -154,43 +139,15 @@ pub struct ThreadList {
 endpoint!(ListThreads: GET "/v2/threads" (), Read => ThreadList);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "EitherStarted")]
 pub struct StartedThread {
     pub thread: ThreadId,
+    #[serde(default)]
     pub device: Option<DeviceId>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum EitherStarted {
-    Started {
-        thread: ThreadId,
-        #[serde(default)]
-        device: Option<DeviceId>,
-    },
-    BeforeV2(ThreadId),
-}
-
-impl From<EitherStarted> for StartedThread {
-    fn from(either: EitherStarted) -> Self {
-        let (thread, device) = match either {
-            EitherStarted::Started { thread, device } => (thread, device),
-            EitherStarted::BeforeV2(thread) => (thread, None),
-        };
-        Self { thread, device }
-    }
 }
 
 endpoint!(StartThread: POST "/v2/threads" (), Operate => StartedThread {
     const MOST: usize = WITH_FILES;
     const MEANS: Means = Means::Made;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2 {
-            path: "/v1/threads".to_owned(),
-            body: serde_json::to_value(self).ok(),
-        })
-    }
 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,15 +159,7 @@ pub struct FollowThread {
     pub turns: Option<usize>,
 }
 
-endpoint!(FollowThread: GET "/v2/threads/{thread}/events" (thread), Read => Live<ThreadNews> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { thread, after, turns } = self;
-        let turns = turns.map(|turns| format!("&turns={turns}"));
-        let turns = turns.unwrap_or_default();
-        let path = format!("/v1/threads/{thread}/events?after={after}&brief=true{turns}");
-        Some(BeforeV2::read_at(&path))
-    }
-});
+endpoint!(FollowThread: GET "/v2/threads/{thread}/events" (thread), Read => Live<ThreadNews>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListTurns {
@@ -221,16 +170,7 @@ pub struct ListTurns {
     pub limit: Option<usize>,
 }
 
-endpoint!(ListTurns: GET "/v2/threads/{thread}/turns" (thread), Read => TurnPage {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { thread, before, limit } = self;
-        let limit = limit.map(|limit| format!("limit={limit}"));
-        let before = before.map(|before| format!("before={before}"));
-        let asked: Vec<_> = limit.into_iter().chain(before).collect();
-        let path = format!("/v1/threads/{thread}/turns?{}", asked.join("&"));
-        Some(BeforeV2::read_at(&path))
-    }
-});
+endpoint!(ListTurns: GET "/v2/threads/{thread}/turns" (thread), Read => TurnPage);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadTurn {
@@ -238,12 +178,7 @@ pub struct ReadTurn {
     pub seq: u64,
 }
 
-endpoint!(ReadTurn: GET "/v2/threads/{thread}/turns/{seq}" (thread, seq), Read => Turn {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { thread, seq } = self;
-        Some(BeforeV2::read_at(&format!("/v1/threads/{thread}/turns/{seq}")))
-    }
-});
+endpoint!(ReadTurn: GET "/v2/threads/{thread}/turns/{seq}" (thread, seq), Read => Turn);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListEvents {
@@ -257,43 +192,13 @@ pub struct ListEvents {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(from = "EitherEvents")]
 pub struct EventList {
     pub items: Vec<Event>,
+    #[serde(default)]
     pub next: Option<u64>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum EitherEvents {
-    List {
-        items: Vec<Event>,
-        #[serde(default)]
-        next: Option<u64>,
-    },
-    BeforeV2(Vec<Event>),
-}
-
-impl From<EitherEvents> for EventList {
-    fn from(either: EitherEvents) -> Self {
-        let (items, next) = match either {
-            EitherEvents::List { items, next } => (items, next),
-            EitherEvents::BeforeV2(items) => (items, None),
-        };
-        Self { items, next }
-    }
-}
-
-endpoint!(ListEvents: GET "/v2/threads/{thread}/log" (thread), Read => EventList {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { thread, after, limit, whole } = self;
-        let limit = if *whole { Some(1) } else { *limit };
-        let limit = limit.map(|limit| format!("&limit={limit}"));
-        let limit = limit.unwrap_or_default();
-        let path = format!("/v1/threads/{thread}/log?after={after}{limit}");
-        Some(BeforeV2::read_at(&path))
-    }
-});
+endpoint!(ListEvents: GET "/v2/threads/{thread}/log" (thread), Read => EventList);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetBlob {
@@ -301,12 +206,7 @@ pub struct GetBlob {
     pub blob: BlobId,
 }
 
-endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => File {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { thread, blob } = self;
-        Some(BeforeV2::read_at(&format!("/v1/threads/{thread}/blobs/{blob}")))
-    }
-});
+endpoint!(GetBlob: GET "/v2/threads/{thread}/blobs/{blob}" (thread, blob), Read => File);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchThreads {
@@ -318,12 +218,7 @@ pub struct SearchThreads {
     pub file: Option<String>,
 }
 
-endpoint!(SearchThreads: GET "/v2/search" (), Read => Live<Results> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let asked = serde_urlencoded::to_string(self).ok()?;
-        Some(BeforeV2::read_at(&format!("/v1/search?{asked}")))
-    }
-});
+endpoint!(SearchThreads: GET "/v2/search" (), Read => Live<Results>);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendMessage {

@@ -1,9 +1,13 @@
-use super::{super::trying::again, *};
-use crate::gateway::{
-    bench::{Bench, Laptop, Worker, connector},
-    changes::Op,
+use super::{
+    super::trying::{again, try_connector},
+    *,
 };
-use meh_link::api::{ConnectorsThere, Report, connectors::GetConnector, settings::Grouped};
+use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
+use meh_link::api::{
+    ConnectorsThere, Report, Scope,
+    connectors::{GetConnector, RemoveConnector, TryConnector},
+    settings::Grouped,
+};
 use meh_proto::id::ProjectId;
 
 const LINEAR: &str = "https://mcp.linear.app/mcp";
@@ -229,15 +233,15 @@ struct Office {
 fn office() -> Office {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    let mut laptop = Laptop::joins(gateway);
+    let laptop = Laptop::joins(gateway);
     let workers = [2, 3].map(|at| Worker::joins(gateway, at));
     let (id, name) = (connector(), "Tickets".into());
     let server = command(&[]);
-    laptop.changes(gateway, Op::Connector { id, name, server });
+    gateway.set(Adds::Connector { id, name, server }).unwrap();
     let id = ProjectId::made_at(1);
     let (name, remote) = ("api".into(), Some("git@github.com:acme/api.git".into()));
-    laptop.changes(gateway, Op::Project { id, name });
-    laptop.changes(gateway, Op::ProjectRemote { id, remote });
+    gateway.set(Adds::Project { id, name }).unwrap();
+    gateway.set(Adds::Remote { id, remote }).unwrap();
     for worker in &workers {
         let info = WorkerInfo::default();
         worker.reports(gateway, Report::Info { info });
@@ -250,6 +254,13 @@ fn office() -> Office {
 }
 
 impl Office {
+    fn tries(&self) -> impl Future<Output = crate::gateway::Result<ConnectorState>> + use<> {
+        let gateway = self.bench.gateway.clone();
+        let caller = gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap();
+        let connector = connector();
+        try_connector(gateway, caller, TryConnector { connector })
+    }
+
     fn says(&self, worker: &Worker, its: ConnectorUse) {
         let connectors = [
             (connector(), its),
@@ -297,7 +308,7 @@ fn worked(at_ms: u64) -> ConnectorUse {
 
 #[tokio::test]
 async fn the_page_says_how_it_goes_on_each_device_and_the_index_when_it_changes() {
-    let mut office = office();
+    let office = office();
     let [one, other] = [office.workers[0].id, office.workers[1].id];
     assert_eq!(office.how_it_is().await, [How::NotTried, How::NotTried]);
     let before = office.shown();
@@ -344,8 +355,10 @@ async fn the_page_says_how_it_goes_on_each_device_and_the_index_when_it_changes(
     let all = office.how_it_is().await;
     assert_eq!(all.len(), 2, "another that knows it stands in");
 
-    let gone = Op::ConnectorGone { id: connector() };
-    office.laptop.changes(&office.bench.gateway, gone);
+    let gone = RemoveConnector {
+        connector: connector(),
+    };
+    office.bench.gateway.set(gone).unwrap();
     assert!(office.bench.gateway.index().connectors.is_empty());
 }
 
@@ -355,9 +368,8 @@ async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
     let gateway = office.bench.gateway.clone();
     let working = tokio::spawn(gateway.clone().works());
     let looks = {
-        let gateway = gateway.clone();
-        let own = gateway.id();
-        tokio::spawn(async move { gateway.look_at_connector(own, connector()).await })
+        let tries = office.tries();
+        tokio::spawn(tries)
     };
     let asks = |what: &meh_link::api::What| matches!(what, meh_link::api::What::LookAtConnector(_));
     let mut orders = vec![];
@@ -383,11 +395,7 @@ async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
     for worker in &office.workers {
         gateway.unlink(worker.id, worker.link);
     }
-    let own = gateway.id();
-    gateway
-        .look_at_connector(own, connector())
-        .await
-        .unwrap_err();
+    office.tries().await.unwrap();
     let trouble = Trouble {
         what: "no device that could use it is online".into(),
         ..Trouble::default()

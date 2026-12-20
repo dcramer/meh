@@ -2,7 +2,6 @@ use super::{State, changed_versions, key, settle, there::there};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result,
-        base::work::Asking,
         shared::{access::Caller, api::Routes},
     },
     now_ms,
@@ -50,14 +49,10 @@ async fn get_project_skills(
     there(gateway, caller, of, wait).await
 }
 
-async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
-    check_now(&gateway, &caller, asked).map(drop)
-}
-
-pub fn check_now(gateway: &Gateway, caller: &Caller, asked: CheckSkills) -> Result<Vec<Asking>> {
+pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
     let CheckSkills { repository: only } = asked;
     gateway.with(|core| {
-        let asked = core.act(caller, Keep::Soon, |step| {
+        let asked = core.act(&caller, Keep::Soon, |step| {
             let listed = step.settings().skills.keys();
             let asked = listed.filter(|its| only.as_ref().is_none_or(|only| only == *its));
             let asked: Vec<_> = asked.cloned().collect();
@@ -71,8 +66,9 @@ pub fn check_now(gateway: &Gateway, caller: &Caller, asked: CheckSkills) -> Resu
             Ok(asked)
         })?;
         let looks = asked.iter().map(|repository| key(repository));
-        let mut view = core.view();
-        Ok(view.work(|work| looks.map(|look| work.now(&look, now_ms())).collect()))
+        core.view()
+            .work(|work| looks.for_each(|look| drop(work.now(&look, now_ms()))));
+        Ok(())
     })
 }
 

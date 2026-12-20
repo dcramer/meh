@@ -127,12 +127,12 @@ async fn on_one_device_a_file_stays_where_it_is() {
         let all = office.own.worker().all().unwrap().into_keys();
         all.filter(|id| *id != office.parent).collect::<Vec<_>>()
     };
-    let tag = Op::DeviceTag {
-        id: office.own.own(),
+    let tag = Asks::Set(Change::DeviceTag {
+        device: office.own.own(),
         tag: "here".into(),
         on: true,
-    };
-    office.remote.net.gateway.set(tag).unwrap();
+    });
+    change(&office.remote.app, [tag]).await;
     let placed = json!({"prompt": TASK, "on": "here", "files": ["app.bin"]});
     let started = soon(office.uses("thread_start", placed)).await.unwrap();
     started.unwrap();
@@ -208,7 +208,14 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     assert_eq!(count(&received(&office)), 0, "and nothing is left of it");
 
     let id = office.remote.worker;
-    change(&office.remote.app, [Op::DeviceThreads { id, on: false }]).await;
+    change(
+        &office.remote.app,
+        [Asks::Set(Change::DeviceThreads {
+            device: id,
+            on: false,
+        })],
+    )
+    .await;
     let is_off = async || office.remote.desk.state().devices[&id].no_threads;
     meh_testing::until(is_off, |is_off| *is_off).await;
     fs::write(own.join("app.bin"), "built").unwrap();

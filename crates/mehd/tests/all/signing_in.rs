@@ -1,10 +1,10 @@
+use crate::asks::{Asks, change};
 use crate::place::{Place, Said, is_signed_in, now_ms};
 use meh_proto::{
     id::ProfileId,
     profile::{Account, Harness},
     thread::{Mark, Summary},
 };
-use mehd::gateway::changes::Op;
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -16,7 +16,7 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
     let mut place = place.start_as_a_gateway().await;
     let (client, _) = place.client("app").await;
     place.person = Some(client.clone());
-    let profile = Op::Profile {
+    let profile = Asks::Profile {
         id: ProfileId::made_at(now_ms()),
         harness: Harness::ClaudeCode,
         account: Account::Subscription {
@@ -24,7 +24,7 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
             plan: Some("max".into()),
         },
     };
-    place.change(&client, [profile]).await;
+    change(&client, [profile]).await;
     let heard = async || {
         let heard = std::fs::read_to_string(place.folder.join("home/heard"));
         heard.unwrap_or_default()

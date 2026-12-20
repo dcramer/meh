@@ -189,8 +189,10 @@ fn why_not_now(index: &Index, own: DeviceId) -> Option<String> {
 }
 
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
-    if link.ask(LookForRelease {}).await?.is_none() {
-        return Ok(false);
+    match link.ask(LookForRelease {}).await {
+        Ok(None) => return Ok(false),
+        Ok(Some(_)) | Err(ClientError::OlderGateway { .. }) => {}
+        Err(error) => return Err(error),
     }
     let devices = vec![own];
     let mut asked = link.ask(UpdateDevices { devices }).await?;

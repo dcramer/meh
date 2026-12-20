@@ -14,6 +14,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::id::DeviceId;
+use std::collections::BTreeMap;
 
 pub fn code() -> Code {
     "K7Q4M2".parse().unwrap()
@@ -104,6 +105,26 @@ fn a_device_is_never_there_without_the_question_about_it() {
         }
     }
     assert_eq!(asked, 1, "both come at once");
+}
+
+#[test]
+fn nobody_is_asked_about_a_device_while_the_only_app_may_be_a_copy() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let laptop = Laptop::joins(gateway);
+    bench
+        .edits(|state| {
+            let its = state.devices.get_mut(&laptop.id).unwrap();
+            its.concerns.insert(Concern::CopiedKey, 2);
+        })
+        .unwrap();
+    gateway.offer(code());
+    let device = device("gpu-01");
+    pairs(gateway, &device).unwrap();
+    assert_eq!(
+        gateway.index().state.devices[&device.id].concerns,
+        BTreeMap::new()
+    );
 }
 
 #[test]

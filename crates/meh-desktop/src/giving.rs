@@ -127,7 +127,7 @@ async fn offer(
 ) -> Result<(), ClientError> {
     let builds = carried.iter().map(|it| it.build.clone()).collect();
     let offer = OfferBuilds { builds, asked_for };
-    let Offered { wants, takes_v2 } = link.ask(offer).await?;
+    let Offered { wants } = link.ask(offer).await?;
     let find = |sum: &String| carried.iter().find(|it| it.build.sum == *sum);
     let wanted: Vec<_> = wants.iter().filter_map(find).collect();
     let whole: u64 = wanted.iter().map(|it| it.build.size).sum();
@@ -145,7 +145,6 @@ async fn offer(
                 at,
                 bytes: Bytes(bytes),
                 packed: true,
-                skips_v2: !takes_v2,
             };
             let taken: BuildTaken = link.ask(part).await?;
             repeats += u32::from(taken.at <= at);

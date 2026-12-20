@@ -15,36 +15,6 @@ async fn a_worker_only_runs_threads_and_sees_its_own() {
         &remote.client,
         &remote.net.join("gpu-02", DeviceKind::Computer).await,
     );
-    let its = format!("/v1/threads/{thread}");
-    for path in [
-        "/v1/news".to_owned(),
-        "/v1/audit".to_owned(),
-        "/v1/search?words=one".to_owned(),
-        "/v1/notifications".to_owned(),
-        "/v1/repositories".to_owned(),
-        "/v1/pulls/acme/api/1".to_owned(),
-        format!("{its}/log"),
-        format!("{its}/events"),
-        format!("{its}/turns"),
-    ] {
-        let why = refusal(worker.get(&path).await);
-        assert!(why.contains("only a client"), "{path}: {why}");
-    }
-    for path in [
-        "/v1/codes".to_owned(),
-        "/v1/threads".to_owned(),
-        its,
-        format!("/v1/workers/{}", remote.worker),
-        "/v1/builds".to_owned(),
-        "/v1/projects".to_owned(),
-        "/v1/profiles".to_owned(),
-        "/v1/gateway".to_owned(),
-        "/v1/github/leave".to_owned(),
-    ] {
-        let why = refusal(worker.post(&path, &json!({})).await);
-        assert!(why.contains("only a client"), "{path}: {why}");
-    }
-
     let own: Index = worker.ask(GetIndex {}).await.unwrap();
     assert!(own.threads.contains_key(&thread));
     assert_eq!(own.workers.keys().collect::<Vec<_>>(), [&remote.worker]);
@@ -56,12 +26,13 @@ async fn a_worker_only_runs_threads_and_sees_its_own() {
     let update = async |id| {
         let devices = vec![id];
         let asked = UpdateDevices { devices };
-        other.post::<Value>("/v1/updates", &asked).await
+        other.ask(asked).await
     };
     other.ask(UpdateItself {}).await.unwrap();
-    update(other.paired().device).await.unwrap();
-    let why = refusal(update(remote.worker).await);
-    assert!(why.contains("only a client"), "{why}");
+    for device in [other.paired().device, remote.worker] {
+        let why = refusal(update(device).await);
+        assert!(why.contains("only a client"), "{why}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -155,14 +126,14 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     assert!(why.contains("isn't for that project"), "{why}");
 
     let groups = [
-        Op::ProjectGroup {
-            id: project,
+        Asks::Set(Change::Group {
+            of: Grouped::Project(project),
             group: Some("acme".into()),
-        },
-        Op::DeviceGroup {
-            id: remote.worker,
+        }),
+        Asks::Set(Change::Group {
+            of: Grouped::Device(remote.worker),
             group: Some("home".into()),
-        },
+        }),
     ];
     change(&remote.app, groups).await;
     for why in [
@@ -186,7 +157,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let gone = desk.ask(part).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
 
-    change(&remote.app, [Op::ProjectGone { id: project }]).await;
+    change(&remote.app, [Asks::RemoveProject(project)]).await;
     let why = threads().await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");
     let commits = order::Commits { thread: two };

@@ -90,15 +90,17 @@ async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
     let name = "Mine".to_owned();
     let group = Some("Work".to_owned());
     for op in [
-        Op::Project { id, name },
-        Op::ProjectGone { id },
-        Op::ProjectGroup { id, group },
-        Op::ProjectForChats {
-            id: ProjectId::made_at(1),
-        },
+        Asks::Set(Change::Name {
+            of: Named::Project(id),
+            name,
+        }),
+        Asks::RemoveProject(id),
+        Asks::Set(Change::Group {
+            of: Grouped::Project(id),
+            group,
+        }),
     ] {
-        let changes = signed(&c.remote.app, [op]).await;
-        let refused = refusal(c.remote.app.post("/v1/changes", &changes).await);
+        let refused = refusal(op.by(&c.remote.app).await);
         assert_eq!(
             refused,
             "that's where meh keeps chats, so it can't be changed"
@@ -119,7 +121,14 @@ async fn a_new_group_gets_chats_that_only_its_profiles_can_use() {
     let c = chats().await;
     let group = Some("Work".to_owned());
     let id = c.remote.profile;
-    change(&c.remote.app, [Op::ProfileGroup { id, group }]).await;
+    change(
+        &c.remote.app,
+        [Asks::Set(Change::Group {
+            of: Grouped::Profile(id),
+            group,
+        })],
+    )
+    .await;
     let state = c.remote.net.gateway.index().state.clone();
     let of_work = state.chats_of(id).unwrap();
     assert_ne!(of_work, c.project);

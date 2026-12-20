@@ -1,7 +1,7 @@
 use crate::{
     api::{
-        DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem, Scope,
-        endpoint::{self, BeforeV2, File, Live, Written},
+        DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem,
+        endpoint::{self, File, Live, Written},
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
@@ -17,6 +17,7 @@ use crate::{
     tls,
 };
 use meh_proto::id::DeviceId;
+use older_gateway::Known;
 use reqwest::{
     Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -24,7 +25,10 @@ use reqwest::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     convert::Infallible,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -34,6 +38,7 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use ways::{Way, Ways};
 
+mod older_gateway;
 mod ways;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,6 +133,10 @@ pub enum ClientError {
 type Result<T> = std::result::Result<T, ClientError>;
 
 impl ClientError {
+    pub fn is_unknown_request(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if *code == ErrorCode::UnknownRequest)
+    }
+
     pub fn is_no_answer(&self) -> bool {
         match self {
             Self::Unreachable { .. } | Self::Lost => true,
@@ -244,13 +253,12 @@ fn refused_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
 
 struct Answer {
     response: Response,
-    route: String,
     span: Span,
 }
 
 impl Answer {
     async fn body(self) -> Result<Vec<u8>> {
-        let Self { response, span, .. } = self;
+        let Self { response, span } = self;
         let body = response.bytes().await.map_err(|_| {
             meh_telemetry::failed(&span, "_OTHER");
             ClientError::Lost
@@ -274,9 +282,8 @@ async fn check(answer: Answer) -> Result<Answer> {
     if status.is_success() {
         return Ok(answer);
     }
-    let guess = ErrorCode::guessed(status.as_u16(), &answer.route);
     let body = answer.body().await.unwrap_or_default();
-    Err(refusal(status, guess, &body))
+    Err(refusal(status, &body))
 }
 
 fn mime_of(answer: &Answer) -> String {
@@ -285,13 +292,15 @@ fn mime_of(answer: &Answer) -> String {
     said.unwrap_or("application/octet-stream").to_owned()
 }
 
-fn refusal(status: StatusCode, guess: ErrorCode, body: &[u8]) -> ClientError {
+fn refusal(status: StatusCode, body: &[u8]) -> ClientError {
     let problem = serde_json::from_slice(body).unwrap_or_else(|_| Problem {
         error: format!("the gateway answered {status}"),
         code: None,
         moved: None,
     });
-    match (problem.moved, problem.code.unwrap_or(guess)) {
+    let code = problem.code;
+    let code = code.unwrap_or_else(|| older_gateway::code_for(status.as_u16()));
+    match (problem.moved, code) {
         (Some(moved), _) => ClientError::Moved(moved),
         (None, ErrorCode::TooOld) => ClientError::TooOld,
         (None, code) => ClientError::Refused {
@@ -375,11 +384,7 @@ async fn send(request: reqwest::RequestBuilder, asks: &Asks<'_>, address: &str) 
         Err(_) => meh_telemetry::failed(&span, "_OTHER"),
     }
     let response = result.map_err(|error| failed(&error, address))?;
-    Ok(Answer {
-        response,
-        route: route.clone(),
-        span,
-    })
+    Ok(Answer { response, span })
 }
 
 fn gateway_took(headers: &HeaderMap) -> Option<f64> {
@@ -394,9 +399,8 @@ fn template(path: &str) -> String {
     for part in path.split('/').skip(1) {
         out.push('/');
         match above {
-            "threads" | "blobs" | "workers" | "terminals" | "icons" => {
-                out.push_str(&format!("{{{}}}", above.trim_end_matches('s')));
-            }
+            "skills" => out.push_str("{sum}"),
+            "screens" => out.push_str("{to}"),
             "git" => out.push_str("{owner}"),
             _ if out.ends_with("/git/{owner}/") => out.push_str("{repository}"),
             _ => out.push_str(part),
@@ -412,30 +416,21 @@ async fn ask_as_a_stranger<E: Endpoint>(
     asked: &E,
 ) -> Result<E::Answer> {
     let Written { path, body } = written(asked)?;
-    let asks = Asks::for_one_of::<E>(&path);
-    let post = async |asks: &Asks<'_>, body| {
-        let request = http.request(
-            asks.method.clone(),
-            format!("https://{address}{}", asks.path),
-        );
-        let request = request
+    let post = async |asks: Asks<'_>, body: Option<Vec<u8>>| {
+        let url = format!("https://{address}{}", asks.path);
+        let request = http
+            .request(asks.method.clone(), url)
             .header("content-type", "application/json")
-            .body(body);
-        read(send(request, asks, address).await?).await
+            .body(body.unwrap_or_default());
+        read(send(request, &asks, address).await?).await
     };
-    let answer = post(&asks, body.unwrap_or_default()).await;
-    let Err(ClientError::Refused {
-        code: ErrorCode::UnknownRequest,
-        ..
-    }) = answer
-    else {
-        return answer;
-    };
-    let Some(BeforeV2 { path, body }) = asked.before_v2() else {
-        return answer;
-    };
-    let body = serde_json::to_vec(&body).expect("requests always serialize");
-    post(&Asks::new(Method::POST, &path), body).await
+    let known = older_gateway::knows(&path, body.as_deref());
+    match (post(Asks::for_one_of::<E>(&path), body).await, known) {
+        (Err(error), Some(Known { path, body })) if error.is_unknown_request() => {
+            post(Asks::new(E::METHOD, &path), body).await
+        }
+        (answer, _) => answer,
+    }
 }
 
 fn written<E: Endpoint>(asked: &E) -> Result<Written> {
@@ -626,6 +621,7 @@ struct Inner {
     key: DeviceKey,
     patient: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
+    is_older: AtomicBool,
 }
 
 impl Client {
@@ -640,6 +636,7 @@ impl Client {
             paired,
             key,
             token,
+            is_older: AtomicBool::new(false),
         })))
     }
 
@@ -708,49 +705,34 @@ impl Client {
     }
 
     pub async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
-        let answer = match check(self.asks(&asked).await?.0).await {
-            Err(ClientError::Refused {
-                code: ErrorCode::UnknownRequest,
-                ..
-            }) if let Some(BeforeV2 { path, .. }) = asked.before_v2() => {
-                let (mime, bytes) = self.bytes(&path).await?;
-                let bytes = Bytes(bytes);
-                return Ok(File { mime, bytes });
-            }
-            answer => answer?,
-        };
+        let answer = check(self.asks(&asked).await?.0).await?;
         let mime = mime_of(&answer);
         let bytes = Bytes(answer.body().await?);
         Ok(File { mime, bytes })
     }
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
-        if asked.skips_v2()
-            && let Some(BeforeV2 { path, body }) = asked.before_v2()
-        {
-            return self.post(&path, &body).await;
-        }
-        let answer = read(self.asks(&asked).await?.0).await;
-        let Err(ClientError::Refused {
-            code: ErrorCode::UnknownRequest,
-            ..
-        }) = answer
-        else {
-            return answer;
+        let Written { path, body } = written(&asked)?;
+        let known = older_gateway::knows(&path, body.as_deref());
+        let Some(Known { path, body }) = known else {
+            return read(self.asks(&asked).await?.0).await;
         };
-        match asked.before_v2() {
-            Some(BeforeV2 { path, body: None }) => match self.get(&path).await {
-                Err(ClientError::Refused {
-                    code: ErrorCode::Refused,
-                    ..
-                }) if E::SCOPE == Scope::Read => answer,
-                known => known,
-            },
-            Some(BeforeV2 { path, body }) => {
-                let gateway = self.paired().gateway.to_string();
-                self.post(&path.replace("{gateway}", &gateway), &body).await
+        let as_it_was = async || {
+            let asks = Asks::new(E::METHOD, &path);
+            read(self.request(&asks, body.clone()).await?.0).await
+        };
+        if self.0.is_older.load(Relaxed) {
+            match as_it_was().await {
+                Err(ClientError::TooOld) => self.0.is_older.store(false, Relaxed),
+                answer => return answer,
             }
-            None => answer,
+        }
+        match read(self.asks(&asked).await?.0).await {
+            Err(error) if error.is_unknown_request() => {
+                self.0.is_older.store(true, Relaxed);
+                as_it_was().await
+            }
+            answer => answer,
         }
     }
 
@@ -802,17 +784,7 @@ impl Client {
         E: Endpoint<Answer = Live<T>>,
         T: DeserializeOwned,
     {
-        let stream = self.streams(self.asks(&asked).await?).await;
-        match (stream, asked.before_v2()) {
-            (
-                Err(ClientError::Refused {
-                    code: ErrorCode::UnknownRequest,
-                    ..
-                }),
-                Some(BeforeV2 { path, .. }),
-            ) => self.stream(&path).await,
-            (stream, _) => stream,
-        }
+        self.streams(self.asks(&asked).await?).await
     }
 
     async fn streams<T>(&self, (answer, way): (Answer, Arc<Way>)) -> Result<Stream<T>> {
@@ -1009,37 +981,31 @@ mod tests {
 
     #[test]
     fn what_a_gateway_says_went_wrong_goes_before_its_status() {
-        let said = |status: u16, route: &str, body: &str| {
-            let guess = ErrorCode::guessed(status, route);
+        let said = |status: u16, body: &str| {
             let status = StatusCode::from_u16(status).unwrap();
-            match refusal(status, guess, body.as_bytes()) {
+            match refusal(status, body.as_bytes()) {
                 ClientError::Refused { code, message } => (code, message),
                 other => panic!("{other}"),
             }
         };
-        let (log, no) = ("/v1/threads/{thread}/log", "no".to_owned());
-        let newer = r#"{"error": "no", "code": "unknown_request"}"#;
-        assert_eq!(
-            said(404, log, newer),
-            (ErrorCode::UnknownRequest, no.clone())
-        );
-        let older = r#"{"error": "no"}"#;
-        assert_eq!(said(404, log, older), (ErrorCode::NoThread, no.clone()));
+        let no = "no".to_owned();
+        let newer = r#"{"error": "no", "code": "no_thread"}"#;
+        assert_eq!(said(404, newer), (ErrorCode::NoThread, no.clone()));
         let newest = r#"{"error": "no", "code": "on_fire"}"#;
-        assert_eq!(said(503, log, newest), (ErrorCode::Offline, no));
-        let (code, words) = said(422, "/v1/workers/{worker}", "Failed to deserialize");
-        assert_eq!(code, ErrorCode::Unreadable);
-        assert!(words.starts_with("the gateway answered 422"), "{words}");
-        let too_old = refusal(StatusCode::UPGRADE_REQUIRED, ErrorCode::TooOld, b"");
+        assert_eq!(said(503, newest), (ErrorCode::Failed, no));
+        let (code, words) = said(404, "");
+        assert_eq!(code, ErrorCode::UnknownRequest);
+        assert!(words.starts_with("the gateway answered 404"), "{words}");
+        let too_old = refusal(StatusCode::UPGRADE_REQUIRED, b"");
         assert!(matches!(too_old, ClientError::TooOld), "{too_old:?}");
     }
 
     #[test]
-    fn a_route_never_says_which_icon_or_thread_it_was() {
+    fn a_route_never_says_which_repository_it_was() {
         for (path, route) in [
-            ("/v1/icons/6f96dca9", "/v1/icons/{icon}"),
-            ("/v1/icons", "/v1/icons"),
-            ("/v1/threads/abc/log?after=1", "/v1/threads/{thread}/log"),
+            ("/link/git/acme/api", "/link/git/{owner}/{repository}"),
+            ("/link/skills/6f96dca9", "/link/skills/{sum}"),
+            ("/link/orders?as=1", "/link/orders"),
         ] {
             assert_eq!(template(path), route);
         }

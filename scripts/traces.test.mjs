@@ -14,19 +14,19 @@ const logged = (trace, parent, body, level = 'info') => [
 ];
 const git = span('3', '2', 'git fetch', 0.1, 6.1, { op: 'process', status: 'internal_error', data: { 'process.exit.code': 128, 'code.line.number': 50 } });
 const slow = [
-  sent('mehd', '/tmp/meh-moving-01M9', span('2', '1', 'POST /v1/threads', 0.01, 6.2), [git]),
-  sent('meh-app', '', span('1', undefined, 'POST /v1/threads', 0, 6.25)),
+  sent('mehd', '/tmp/meh-moving-01M9', span('2', '1', 'POST /v2/threads', 0.01, 6.2), [git]),
+  sent('meh-app', '', span('1', undefined, 'POST /v2/threads', 0, 6.25)),
   logged('aa11', '2', 'made the folder'),
 ];
-const quick = sent('meh-app', '', { ...span('9', undefined, 'GET /v1/news', 10, 10.1), trace_id: 'bb22' });
+const quick = sent('meh-app', '', { ...span('9', undefined, 'GET /v2/news', 10, 10.1), trace_id: 'bb22' });
 
 test('one trace holds what every program did, in order, with its log', () => {
   const { traces } = collect(slow);
   assert.equal(traces.length, 1);
   const lines = tree(traces[0]).split('\n').map((text) => text.trim());
   assert.deepEqual(lines.slice(1), [
-    '+0 ms  meh-app: POST /v1/threads  6250 ms',
-    '+10 ms    mehd: POST /v1/threads  6190 ms',
+    '+0 ms  meh-app: POST /v2/threads  6250 ms',
+    '+10 ms    mehd: POST /v2/threads  6190 ms',
     '+100 ms      ! mehd: git fetch  6000 ms  process.exit.code=128',
     '+5000 ms      mehd: info: made the folder',
   ]);
@@ -40,10 +40,10 @@ test('a program that says no is not a failed trace, but an error in the log is',
 test('routine requests only show when asked for', () => {
   const { traces } = collect([...slow, quick]);
   const names = (args) => pick(traces, read(args)).shown.map(({ name }) => name);
-  assert.deepEqual(names([]), ['POST /v1/threads']);
-  assert.deepEqual(names(['news']), ['GET /v1/news']);
-  assert.deepEqual(names(['FETCH', 'threads']), ['POST /v1/threads']);
-  assert.deepEqual(names(['--home', 'meh-moving-01M9']), ['POST /v1/threads']);
+  assert.deepEqual(names([]), ['POST /v2/threads']);
+  assert.deepEqual(names(['news']), ['GET /v2/news']);
+  assert.deepEqual(names(['FETCH', 'threads']), ['POST /v2/threads']);
+  assert.deepEqual(names(['--home', 'meh-moving-01M9']), ['POST /v2/threads']);
   assert.deepEqual(names(['--home', 'meh-moving-02']), []);
 });
 

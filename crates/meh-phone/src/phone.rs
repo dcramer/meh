@@ -2643,7 +2643,6 @@ mod tests {
             state.install = Some(Uuid::from_u128(7));
             Told::News(News::State {
                 state: Box::new(state),
-                newest: None,
                 questions: vec![],
                 may_answer: Default::default(),
             })

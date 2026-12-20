@@ -1,5 +1,11 @@
 use super::*;
-use meh_link::shared::Diagnostics;
+use meh_link::{
+    api::{
+        connectors::SetConnectorKey,
+        devices::{GetDebugReport, GetReport},
+    },
+    shared::Diagnostics,
+};
 use std::sync::{Arc, Mutex};
 
 const SECRET: &str = "hush-4f2a-hush";
@@ -43,17 +49,18 @@ async fn a_secret_is_only_in_the_gateways_database() {
         dsn: Some(sentry.address.clone()),
         full: true,
     };
-    net.change(&app, Op::Diagnostics { diagnostics })
-        .await
-        .unwrap();
+    change(&app, [Asks::Set(Change::Diagnostics { diagnostics })]).await;
     let id = net.with_secret().await;
 
     let index = app.ask(GetIndex {}).await.unwrap();
     let connector = *index.state.connectors.keys().next().unwrap();
-    let path = format!("/v1/connectors/{connector}/secrets");
     let sets = async |value: &str| {
-        let secret = json!({"name": "TOKEN", "value": value});
-        app.post::<()>(&path, &secret).await
+        app.ask(SetConnectorKey {
+            connector,
+            name: "TOKEN".into(),
+            value: Hidden(value.to_owned()),
+        })
+        .await
     };
     sets(SECRET).await.unwrap();
     let too_long = sets(&SECRET.repeat(2000)).await.unwrap_err();
@@ -68,21 +75,21 @@ async fn a_secret_is_only_in_the_gateways_database() {
     assert!(net.atlas.keeps(SECRET));
 
     let name = "the last one".to_owned();
-    net.change(&app, Op::Project { id, name }).await.unwrap();
+    let of = Named::Project(id);
+    change(&app, [Asks::Set(Change::Name { of, name })]).await;
     let mut said = format!("{too_long} {refused} {refused:?}");
     while !said.contains("the last one") {
         said += &serde_json::to_string(&news.next().await.unwrap()).unwrap();
     }
-    let ask = |of: &Computer| format!("/v1/workers/{}", of.device());
-    let report = json!({"do": "debug_report"});
+    let report = app.ask(GetDebugReport {}).await.unwrap();
+    assert!(report.contains("mehd"), "{report}");
+    said += &report;
     for computer in [&net.atlas, &net.gpu] {
-        let report: String = app.post(&ask(computer), &report).await.unwrap();
-        assert!(report.contains("mehd"), "{report}");
-        said += &report;
+        let device = computer.device();
+        said += &json!(app.ask(GetReport { device }).await.unwrap()).to_string();
     }
-    for asked in ["/v1/index", "/v1/audit?limit=100"] {
-        said += &app.get::<Value>(asked).await.unwrap().to_string();
-    }
+    said += &json!(app.ask(GetIndex {}).await.unwrap()).to_string();
+    said += &json!(app.ask(GetLog::default()).await.unwrap()).to_string();
     assert!(said.contains("set TOKEN for docs"), "it says who set it");
     assert!(!said.contains(SECRET));
 

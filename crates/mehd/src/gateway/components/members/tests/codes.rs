@@ -7,7 +7,10 @@ use super::{
     pairing::{code, is_over},
     why,
 };
-use crate::{gateway::bench::at_once, now_ms};
+use crate::{
+    gateway::{Gateway, Result, bench::at_once},
+    now_ms,
+};
 use meh_link::{
     api::{
         Hidden,
@@ -70,6 +73,14 @@ fn a_code_goes_with_any_device_that_goes() {
     assert!(!its.gateway().core().parts.members.holds().0);
 }
 
+fn starts_with_its_own(gateway: &Gateway) -> Result<()> {
+    let asked = StartPairing {
+        message: Joining::start(&code()).1,
+        own_code: true,
+    };
+    at_once(start_pairing(gateway.clone(), asked)).map(drop)
+}
+
 #[test]
 fn a_code_doesnt_count_while_who_opened_it_is_out() {
     let its = Members::new();
@@ -83,13 +94,7 @@ fn a_code_doesnt_count_while_who_opened_it_is_out() {
         edits.unwrap();
     };
     let opens = || gateway.with(|core| takes(&mut core.view(), by, code(), None, now_ms()));
-    let starts = || {
-        let asked = StartPairing {
-            message: Joining::start(&code()).1,
-            own_code: true,
-        };
-        at_once(start_pairing(gateway.clone(), asked)).map(drop)
-    };
+    let starts = || starts_with_its_own(&gateway);
     opens();
     starts().unwrap();
     suspends(Some(Suspended {
@@ -102,6 +107,16 @@ fn a_code_doesnt_count_while_who_opened_it_is_out() {
     removed.unwrap();
     opens();
     assert!(is_over(starts()));
+}
+
+#[test]
+fn a_code_doesnt_count_once_who_opened_it_may_be_a_copy() {
+    let its = Members::new();
+    let gateway = its.gateway();
+    gateway.with(|core| takes(&mut core.view(), its.laptop, code(), None, now_ms()));
+    starts_with_its_own(&gateway).unwrap();
+    its.is_asked_about(its.laptop, Concern::CopiedKey);
+    assert!(is_over(starts_with_its_own(&gateway)));
 }
 
 #[test]

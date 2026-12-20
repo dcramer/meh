@@ -1,16 +1,16 @@
-use super::{requests::as_if_older, *};
+use super::*;
 use meh_link::api::{
     devices::{GetCloneFolders, GetDebugReport, GetLoad, GetReport, UseCloneFolder},
     members::GetLog,
 };
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_devices_report_and_clone_folder_come_from_an_older_gateway_too() {
+async fn a_device_says_how_it_is_and_where_it_clones_to() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let device = remote.worker;
-    let older = as_if_older(&remote.net, &remote.app).await;
-    for (app, name) in [(&remote.app, "one"), (&older, "other")] {
+    let app = &remote.app;
+    for name in ["one", "other"] {
         let its = app.ask(GetReport { device }).await.unwrap();
         assert!(its.report.starts_with("meh "), "{}", its.report);
         app.ask(GetLoad { device }).await.unwrap();
@@ -53,7 +53,7 @@ async fn a_devices_report_and_clone_folder_come_from_an_older_gateway_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_debug_report_has_every_device_and_an_older_gateway_says_its_older() {
+async fn a_debug_report_has_every_device() {
     let remote = remote().await;
     let (_, index) = remote.ready().await;
     let report = remote.app.ask(GetDebugReport {}).await.unwrap();
@@ -62,10 +62,4 @@ async fn a_debug_report_has_every_device_and_an_older_gateway_says_its_older() {
         assert!(report.contains(&its), "{report}");
     }
     assert!(report.contains("Latest from the log:"), "{report}");
-    let older = as_if_older(&remote.net, &remote.app).await;
-    let refused = older.ask(GetDebugReport {}).await.unwrap_err();
-    let ClientError::Refused { code, .. } = refused else {
-        panic!("{refused}");
-    };
-    assert_eq!(code, ErrorCode::UnknownRequest);
 }

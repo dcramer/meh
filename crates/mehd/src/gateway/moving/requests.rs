@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Hidden, Lent, Moved,
+        Hidden, Moved,
         moving::{
             CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
             SendGateway, SettleMove,
@@ -76,7 +76,6 @@ async fn send_gateway(
         from,
         name,
         database,
-        secrets: Lent::default(),
     };
     moving_out::take_in(gateway, ticket, incoming).await
 }

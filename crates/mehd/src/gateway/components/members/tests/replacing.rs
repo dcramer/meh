@@ -337,7 +337,6 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
         let key = format!("sk-good-{ends}");
         let id = ProfileId::made_at(1);
         let name = SecretId::Key { profile: id };
-        home.bench.is_given(&name, &key).unwrap();
         let account = Account::key(&key);
         let profile = Profile {
             name: group.into(),
@@ -359,6 +358,7 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
             old.no_threads = false;
         });
         added.unwrap();
+        home.bench.is_given(&name, &key).unwrap();
     }
     home.new.reports(&gateway, has("tower", &OURS));
     let new = home.new.id;

@@ -209,8 +209,3 @@ pub async fn try_connector(
         shown.ok_or_else(was_removed)
     })
 }
-
-pub async fn try_now(gateway: &Gateway, caller: &Caller, connector: ConnectorId) -> Result<()> {
-    let tried = gateway.with(|core| now(&mut core.view(), caller, connector));
-    Ok(tried.ends().await?)
-}

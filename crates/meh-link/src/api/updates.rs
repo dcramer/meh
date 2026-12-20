@@ -1,8 +1,4 @@
-use super::{
-    NewestAgent, WorkerCommand,
-    endpoint::{BeforeV2, endpoint},
-    for_worker,
-};
+use super::{NewestAgent, endpoint::endpoint};
 use crate::{
     build::{Build, PART, Running},
     pairing::Bytes,
@@ -10,7 +6,6 @@ use crate::{
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -118,16 +113,10 @@ pub struct OfferBuilds {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offered {
     pub wants: Vec<String>,
-    #[serde(default)]
-    pub takes_v2: bool,
 }
 
 endpoint!(OfferBuilds: POST "/v2/builds" (), Admin => Offered {
     const MOST: usize = MOST_BUILDS;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/builds", json!(self)))
-    }
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,8 +126,6 @@ pub struct GiveBuildPart {
     pub bytes: Bytes,
     #[serde(default)]
     pub packed: bool,
-    #[serde(skip)]
-    pub skips_v2: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,16 +135,6 @@ pub struct BuildTaken {
 
 endpoint!(GiveBuildPart: POST "/v2/builds/{sum}" (sum), Admin => BuildTaken {
     const MOST: usize = 2 * PART;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { sum, at, bytes, packed, .. } = self;
-        let part = json!({"at": at, "bytes": bytes, "packed": packed});
-        Some(BeforeV2::sent_to(&format!("/v1/builds/{sum}"), part))
-    }
-
-    fn skips_v2(&self) -> bool {
-        self.skips_v2
-    }
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,11 +151,7 @@ pub struct AskedUpdate {
     pub problem: Option<String>,
 }
 
-endpoint!(UpdateDevices: POST "/v2/updates" (), Admin => BTreeMap<DeviceId, AskedUpdate> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/updates", json!(self)))
-    }
-});
+endpoint!(UpdateDevices: POST "/v2/updates" (), Admin => BTreeMap<DeviceId, AskedUpdate>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateItself {}
@@ -188,31 +161,18 @@ endpoint!(UpdateItself: POST "/v2/updates/own" (), Member => AskedUpdate);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookForRelease {}
 
-endpoint!(LookForRelease: POST "/v2/updates/look" (), Admin => Option<String> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let look = WorkerCommand::from(for_worker::LookForUpdate {});
-        Some(BeforeV2::sent_to("/v1/workers/{gateway}", json!(look)))
-    }
-});
+endpoint!(LookForRelease: POST "/v2/updates/look" (), Admin => Option<String>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckAgent {
     pub agent: Harness,
 }
 
-endpoint!(CheckAgent: POST "/v2/agents/{agent}/check" (agent), Admin => NewestAgent {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/agents/check", json!({"harness": self.agent})))
-    }
-});
+endpoint!(CheckAgent: POST "/v2/agents/{agent}/check" (agent), Admin => NewestAgent);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAgent {
     pub agent: Harness,
 }
 
-endpoint!(UpdateAgent: POST "/v2/agents/{agent}/update" (agent), Admin => BTreeMap<DeviceId, String> {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/agents/update", json!({"harness": self.agent})))
-    }
-});
+endpoint!(UpdateAgent: POST "/v2/agents/{agent}/update" (agent), Admin => BTreeMap<DeviceId, String>);

@@ -1,13 +1,9 @@
-use super::{
-    Hidden,
-    endpoint::{BeforeV2, endpoint},
-};
+use super::{Hidden, endpoint::endpoint};
 use meh_proto::{
     known::Known,
     pr::{NotAPr, PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 const A_MINUTE: u64 = 60;
 
@@ -37,23 +33,12 @@ fn a_minute() -> u64 {
     A_MINUTE
 }
 
-fn told(path: &str, body: serde_json::Value) -> Option<BeforeV2> {
-    Some(BeforeV2 {
-        path: path.to_owned(),
-        body: Some(body),
-    })
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartGitHubSignIn {
     pub redirect: String,
 }
 
-endpoint!(StartGitHubSignIn: POST "/v2/github/sign-in" (), Admin => GitHubSignInStarted {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told("/v1/github", json!(self))
-    }
-});
+endpoint!(StartGitHubSignIn: POST "/v2/github/sign-in" (), Admin => GitHubSignInStarted);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubSignInStarted {
@@ -65,39 +50,18 @@ pub struct FinishGitHubSignIn {
     pub back: Hidden,
 }
 
-endpoint!(FinishGitHubSignIn: POST "/v2/github/sign-in/finish" (), Admin => () {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told("/v1/github/finish", json!(self))
-    }
-});
+endpoint!(FinishGitHubSignIn: POST "/v2/github/sign-in/finish" (), Admin => ());
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SignOutOfGitHub {}
 
-endpoint!(SignOutOfGitHub: POST "/v2/github/sign-out" (), Admin => SignedOutOfGitHub {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told("/v1/github/leave", json!(self))
-    }
-});
+endpoint!(SignOutOfGitHub: POST "/v2/github/sign-out" (), Admin => SignedOutOfGitHub);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Option<Said>")]
 pub struct SignedOutOfGitHub {
+    #[serde(default)]
     pub may_still_be_live: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Said {
-    may_still_be_live: bool,
-}
-
-impl From<Option<Said>> for SignedOutOfGitHub {
-    fn from(said: Option<Said>) -> Self {
-        let Said { may_still_be_live } = said.unwrap_or_default();
-        Self { may_still_be_live }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,12 +77,7 @@ impl Default for GetRepositories {
 }
 
 endpoint!(
-    GetRepositories: GET "/v2/github/repositories" (), Admin => Known<Vec<GitHubRepository>> {
-        fn before_v2(&self) -> Option<BeforeV2> {
-            let path = format!("/v1/repositories?at_most={}", self.at_most);
-            Some(BeforeV2::read_at(&path))
-        }
-    }
+    GetRepositories: GET "/v2/github/repositories" (), Admin => Known<Vec<GitHubRepository>>
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,20 +108,13 @@ endpoint!(
     GetPullRequest:
         GET "/v2/pulls/{owner}/{repository}/{number}" (owner, repository, number),
         Admin => Known<PrDetail> {
-            fn before_v2(&self) -> Option<BeforeV2> {
-                let id = self.id().ok()?;
-                let (owner, repository, number) = (id.owner(), id.repository(), id.number());
-                let at_most = self.at_most;
-                let path = format!("/v1/pulls/{owner}/{repository}/{number}?at_most={at_most}");
-                Some(BeforeV2::read_at(&path))
-            }
         }
 );
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::endpoint::{self, Endpoint};
+    use crate::api::endpoint;
 
     #[test]
     fn a_pull_request_is_in_the_path_and_how_old_it_may_be_in_the_query() {
@@ -179,27 +131,11 @@ mod tests {
         assert_eq!((read.id().unwrap(), read.at_most), (id.clone(), 0));
         let read: GetPullRequest = endpoint::read(&in_path, "", b"").unwrap();
         assert_eq!(read, GetPullRequest::of(&id));
-        let before = asked.before_v2().unwrap();
-        assert_eq!(before.path, "/v1/pulls/acme/api/482?at_most=0");
         let odd = GetPullRequest {
             owner: "..".into(),
             ..asked
         };
-        assert!(odd.id().is_err() && odd.before_v2().is_none());
-    }
-
-    #[test]
-    fn an_older_gateway_that_says_nothing_signed_you_out() {
-        let out = |said: serde_json::Value| {
-            let read: SignedOutOfGitHub = serde_json::from_value(said).unwrap();
-            read.may_still_be_live
-        };
-        assert!(!out(json!(null)) && !out(json!({})));
-        assert!(out(json!({"may_still_be_live": true})));
-        let live = SignedOutOfGitHub {
-            may_still_be_live: true,
-        };
-        assert_eq!(json!(live), json!({"may_still_be_live": true}));
+        assert!(odd.id().is_err());
     }
 
     #[test]
@@ -208,8 +144,5 @@ mod tests {
             back: Hidden("http://127.0.0.1/?code=c0de".into()),
         };
         assert!(!format!("{asked:?}").contains("c0de"));
-        let BeforeV2 { path, body } = asked.before_v2().unwrap();
-        assert_eq!(path, "/v1/github/finish");
-        assert_eq!(body, Some(json!({"back": "http://127.0.0.1/?code=c0de"})));
     }
 }

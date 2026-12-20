@@ -1,7 +1,7 @@
 use super::removal;
 use crate::gateway::{
     Result, Step,
-    components::{agents, connectors, extensions, members, projects, skills},
+    components::{connectors, extensions, members, projects, skills},
     shared::settings::went,
 };
 
@@ -13,7 +13,6 @@ pub fn fit(step: &mut Step) -> Result<()> {
         Some(replaced) => removal::replace_device(step, replaced.old, replaced.new)?,
         None => removal::forget(step, &devices, &profiles)?,
     }
-    agents::fit(step)?;
     members::fit(step)?;
     projects::fit(step)?;
     connectors::forget(step)?;

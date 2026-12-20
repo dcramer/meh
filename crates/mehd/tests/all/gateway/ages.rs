@@ -90,13 +90,8 @@ async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
     assert!(!old.is_outdated(due + HOUR - 1));
     assert!(old.is_outdated(due + HOUR));
 
-    let itself = Op::DeviceConcern {
-        id: old.id,
-        concern: Concern::Outdated,
-        since_ms: None,
-    };
-    let changes = signed(&old.app, [itself]).await;
-    let refused = old.app.post::<Value>("/v1/changes", &changes).await;
+    let itself = Asks::Settle(old.id, Concern::Outdated);
+    let refused = itself.by(&old.app).await;
     assert!(refusal(refused).contains("once the device is updated"));
 
     old.info.update.release = Version::own().to_string();
@@ -139,10 +134,8 @@ async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_waits_for_an_update_you_have_to_start() {
     let mut old = Old::new().await;
-    old.net
-        .gateway
-        .set(Op::AutomaticUpdates { on: false })
-        .unwrap();
+    let off = Asks::Set(Change::AutomaticUpdates { on: false });
+    change(&old.app, [off]).await;
     old.info.update.next = Some(NewVersion {
         version: Version::own().to_string(),
         ..NewVersion::default()

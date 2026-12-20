@@ -29,28 +29,6 @@ pub struct File {
 #[serde(bound = "")]
 pub struct Live<T>(#[serde(skip)] PhantomData<fn() -> T>);
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BeforeV2 {
-    pub path: String,
-    pub body: Option<Value>,
-}
-
-impl BeforeV2 {
-    pub fn read_at(path: &str) -> Self {
-        Self {
-            path: path.to_owned(),
-            body: None,
-        }
-    }
-
-    pub fn sent_to(path: &str, body: Value) -> Self {
-        Self {
-            path: path.to_owned(),
-            body: Some(body),
-        }
-    }
-}
-
 pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + sealed::Sealed {
     type Answer: Serialize + DeserializeOwned + Send + 'static;
 
@@ -65,14 +43,6 @@ pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + seale
     fn in_path(&self) -> Vec<(&'static str, String)>;
 
     fn read_in_path(name: &str, text: &str) -> Result<Value, String>;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        None
-    }
-
-    fn skips_v2(&self) -> bool {
-        false
-    }
 }
 
 macro_rules! endpoint {
@@ -441,6 +411,5 @@ mod tests {
         assert_eq!((SetSecret::SCOPE, SetSecret::MOST), (Scope::Admin, 4));
         assert_eq!((Find::SCOPE, Find::MOST), (Scope::Read, USUAL_MOST));
         assert_eq!((Leave::NAME, Leave::MEANS), ("Leave", Means::Done));
-        assert!(Leave {}.before_v2().is_none());
     }
 }

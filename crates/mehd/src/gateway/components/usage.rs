@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
 };
 
-pub use requests::{get_thread_usage, get_usage, routes};
+pub use requests::routes;
 
 const MOST_AT_ONCE: u64 = 1 << 50;
 const READINGS_APART_MS: u64 = 15 * 60 * 1000;

@@ -76,73 +76,21 @@ impl Core {
 mod tests {
     use super::*;
     use crate::gateway::{
-        Gateway,
         base::secrets::SecretId,
-        bench::{Bench, allow, summary},
-        changes::{Op, Signed},
+        bench::{Adds, Bench, summary},
     };
     use meh_link::{
-        api::{Report, WorkerInfo},
+        api::{
+            Report, WorkerInfo,
+            settings::{Change, Grouped},
+        },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, For, McpServer},
     };
     use meh_proto::{
-        id::{ConnectorId, ProjectId, ThreadId},
+        id::{ProjectId, ThreadId},
         profile::Harness,
     };
-
-    type Connectors = BTreeMap<ConnectorId, Connector>;
-
-    #[test]
-    fn where_a_key_is_from_outlasts_a_restart_and_goes_with_the_key() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let (id, app) = (ConnectorId::made_at(1), DeviceId::made_at(2));
-        let device = Introduction {
-            id: app,
-            key: DeviceKey::generate().public(),
-            name: "laptop".into(),
-            kind: DeviceKind::App,
-        };
-        gateway.set(Op::Device { device }).unwrap();
-        let server = McpServer::Command {
-            command: "tickets".into(),
-            args: vec![],
-            secrets: vec!["KEY".into()],
-        };
-        let name = "Tickets".to_owned();
-        let connector = Connector {
-            name,
-            server,
-            is_for: For::Every,
-        };
-        let connectors = |change: &dyn Fn(&mut Connectors)| {
-            bench.edits(|state| change(&mut state.connectors)).unwrap();
-        };
-        connectors(&|all| drop(all.insert(id, connector.clone())));
-        gateway.set_connector_secret(app, id, "KEY", "one").unwrap();
-        let since = |gateway: &Gateway| {
-            let keys = gateway.index().keys;
-            keys.get(&id).and_then(|keys| keys["KEY"].since_ms)
-        };
-        let first = since(gateway);
-        assert!(first.is_some());
-
-        let database = bench.refuse("INSERT ON secrets");
-        gateway
-            .set_connector_secret(app, id, "KEY", "two")
-            .unwrap_err();
-        allow(&database);
-        assert_eq!(since(gateway), first, "the old key is still the one");
-
-        let kept = bench.opened_again().core().parts.connectors.keys.clone();
-        assert_eq!(kept.into_values().next().unwrap().since_ms, first);
-        connectors(&|all| drop(all.remove(&id)));
-        assert_eq!(since(gateway), None);
-        assert!(gateway.core().parts.connectors.keys.is_empty());
-        assert!(bench.opened_again().core().parts.connectors.keys.is_empty());
-    }
 
     #[test]
     fn a_device_isnt_lent_a_key_for_saying_it_has_the_account() {
@@ -157,7 +105,7 @@ mod tests {
                 name: format!("{kind:?}"),
                 kind,
             };
-            gateway.set(Op::Device { device }).unwrap();
+            gateway.set(Adds::Device { device }).unwrap();
         }
         let harness = Harness::Codex;
         let person = Account::Subscription {
@@ -170,23 +118,20 @@ mod tests {
         };
         let accounts = [Account::key("sk-good-4f2a"), chatgpt, person];
         let theirs = accounts.each_ref().map(|_| ProfileId::made_at(1));
-        let ops = theirs.into_iter().zip(accounts.clone());
-        let ops = ops.flat_map(|(id, account)| {
-            let group = Some("Home".to_owned());
-            let add = Op::Profile {
+        let puts = |of, group: &str| {
+            let group = Some(group.to_owned());
+            gateway.set(Change::Group { of, group }).unwrap();
+        };
+        for (id, account) in theirs.into_iter().zip(accounts.clone()) {
+            let profile = Adds::Profile {
                 id,
                 harness,
                 account,
             };
-            [add, Op::ProfileGroup { id, group }]
-        });
-        let work = || Some("Work".to_owned());
-        let its_group = Op::DeviceGroup {
-            id: worker,
-            group: work(),
-        };
-        let signed = Signed::all(ops.chain([its_group]), None, app, &key);
-        gateway.change(app, &signed).unwrap();
+            gateway.set(profile).unwrap();
+            puts(Grouped::Profile(id), "Home");
+        }
+        puts(Grouped::Device(worker), "Work");
         let name = SecretId::Key { profile: theirs[0] };
         bench.is_given(&name, "sk-good-4f2a").unwrap();
         assert!(bench.holds(&name).is_some());
@@ -218,7 +163,7 @@ mod tests {
         let [key, chatgpt, person] = claimed.map(|(id, _)| profiles.get(&id));
         assert_eq!((key, chatgpt), (None, None));
         let person = person.expect("it's signed in there itself");
-        assert_eq!(person.group, work());
+        assert_eq!(person.group.as_deref(), Some("Work"));
         assert_eq!(gateway.core().has_a_use_for(worker), Lent::default());
     }
 
@@ -230,7 +175,7 @@ mod tests {
         let adds = |at, key: &str| {
             let profile = ProfileId::made_at(at);
             let account = Account::key(key);
-            let add = Op::Profile {
+            let add = Adds::Profile {
                 id: profile,
                 harness,
                 account,
@@ -260,7 +205,7 @@ mod tests {
         for (at, group, key) in [(1, "work", "sk-one-4f2a"), (2, "home", "sk-two-4f2a")] {
             let id = ProfileId::made_at(at);
             let account = Account::key(key);
-            let add = Op::Profile {
+            let add = Adds::Profile {
                 id,
                 harness,
                 account,

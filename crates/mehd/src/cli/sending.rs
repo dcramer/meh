@@ -11,7 +11,6 @@ use crate::{
 use meh_link::{
     api::{
         News, WorkerInfo,
-        devices::FollowNews,
         updates::{GiveBuildPart, OfferBuilds},
     },
     build::{Build, MOST_REPEATS, PART, pack},
@@ -53,7 +52,6 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
             at,
             bytes: part(&mut file, at, build.size).await?,
             packed: true,
-            skips_v2: !offered.takes_v2,
         };
         let taken = reach.ask(part).await?;
         repeats += u32::from(taken.at <= at);
@@ -130,17 +128,23 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
-        let news = reach.follow(FollowNews {}).await?;
+        let news = reach.news_if_it_tells().await?;
         give(&reach, id, &build, from).await?;
-        let followed = tokio::time::timeout(LONG_ENOUGH, follow(news, id, &build.sum)).await;
+        let followed = match news {
+            Some(news) => {
+                let following = follow(news, id, &build.sum);
+                tokio::time::timeout(LONG_ENOUGH, following).await.ok()
+            }
+            None => None,
+        };
         out.say(match followed {
-            Ok(Ok(Some(after))) => {
+            Some(Ok(Some(after))) => {
                 let after = reach.device_name(after);
                 format!("Your gateway has {shown}. {name} gets it after {after}, and {installs}.")
             }
-            Ok(Ok(None)) => format!("{name} has {shown}, and {installs}."),
-            Ok(Err(problem)) => return Err(problem),
-            Err(_) => format!("Your gateway has {shown}. {name} gets it, and {installs}."),
+            Some(Ok(None)) => format!("{name} has {shown}, and {installs}."),
+            Some(Err(problem)) => return Err(problem),
+            None => format!("Your gateway has {shown}. {name} gets it, and {installs}."),
         });
     }
     let version = &build.version;

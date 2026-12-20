@@ -1,14 +1,11 @@
 use super::*;
-use crate::gateway::{
-    bench::{Bench, Laptop, allow, connector},
-    changes::Op,
-};
+use crate::gateway::bench::{Adds, Bench, Laptop, allow, connector};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use meh_link::api::{Hidden, connectors as api};
+use meh_link::api::{Hidden, connectors as api, members::RemoveDevice};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, sync::Semaphore};
@@ -161,11 +158,14 @@ fn its() -> SecretId {
 impl Office {
     async fn with(header: Option<&str>) -> Self {
         let bench = Bench::new();
-        let mut laptop = Laptop::joins(&bench.gateway);
+        let laptop = Laptop::joins(&bench.gateway);
         let service = Service::start().await;
         let (id, name) = (connector(), "Tracker".to_owned());
         let server = service.server(header);
-        laptop.changes(&bench.gateway, Op::Connector { id, name, server });
+        bench
+            .gateway
+            .set(Adds::Connector { id, name, server })
+            .unwrap();
         Self {
             bench,
             laptop,
@@ -334,7 +334,7 @@ async fn signing_in_takes_the_place_of_the_key_it_had_or_changes_nothing() {
 
 #[tokio::test]
 async fn a_sign_in_isnt_for_an_address_it_got_meanwhile() {
-    let mut office = Office::new().await;
+    let office = Office::new().await;
     let _works = office.works();
     let back = office.starts().await;
     let server = McpServer::Http {
@@ -343,8 +343,8 @@ async fn a_sign_in_isnt_for_an_address_it_got_meanwhile() {
         sign_in: true,
     };
     let (id, name) = (connector(), "Tracker".to_owned());
-    let moved = Op::Connector { id, name, server };
-    office.laptop.changes(&office.bench.gateway, moved);
+    let moved = Adds::Connector { id, name, server };
+    office.bench.gateway.set(moved).unwrap();
     let refused = office.finishes(&back).await.unwrap().unwrap_err();
     assert!(refused.to_string().contains("address"), "{refused}");
     office.service.until_revoked(&["refresh-1"]).await;
@@ -509,14 +509,14 @@ async fn one_that_was_renewed_but_not_saved_is_ended_once_you_sign_in_again() {
 
 #[tokio::test]
 async fn one_for_another_address_is_ended_and_you_can_sign_in_again() {
-    let mut office = Office::new().await;
+    let office = Office::new().await;
     office.holds(office.service.session(0, in_an_hour(), true));
     let _works = office.works();
     let changes = |name: &str, path: &str| {
         let McpServer::Http { url, secrets, .. } = office.service.server(None) else {
             panic!("it has an address");
         };
-        Op::Connector {
+        Adds::Connector {
             id: connector(),
             name: name.to_owned(),
             server: McpServer::Http {
@@ -527,9 +527,9 @@ async fn one_for_another_address_is_ended_and_you_can_sign_in_again() {
         }
     };
     let (renamed, moved) = (changes("Issues", ""), changes("Issues", "/v2"));
-    office.laptop.changes(&office.bench.gateway, renamed);
+    office.bench.gateway.set(renamed).unwrap();
     assert!(matches!(office.way_in(), api::WayIn::SignedIn { .. }));
-    office.laptop.changes(&office.bench.gateway, moved);
+    office.bench.gateway.set(moved).unwrap();
     assert!(matches!(office.way_in(), api::WayIn::NotSignedIn));
     office.service.until_revoked(&["refresh-0"]).await;
     assert_eq!(office.bench.holds(&its()), None);
@@ -713,7 +713,7 @@ async fn a_sign_in_goes_with_the_device_that_began_it() {
         core.parts.connectors.sign_ins.begun.len()
     };
     assert_eq!(begun(), 1);
-    let gone = |id| Op::DeviceGone { id };
+    let gone = |id| RemoveDevice { device: id };
     office.bench.gateway.set(gone(other.id)).unwrap();
     assert_eq!(begun(), 1);
     office.bench.gateway.set(gone(office.laptop.id)).unwrap();

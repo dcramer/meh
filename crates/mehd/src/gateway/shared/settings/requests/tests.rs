@@ -3,7 +3,6 @@ use crate::gateway::{
     GatewayError,
     base::secrets::SecretId,
     bench::{Bench, Laptop, project},
-    changes::Op,
 };
 use meh_link::{
     api::{
@@ -175,28 +174,6 @@ async fn who_a_connector_is_for_changes_unless_they_have_one_with_that_name() {
 }
 
 #[tokio::test]
-async fn an_older_app_renames_one_without_changing_who_its_for() {
-    let mut its = Office::new();
-    let own = its.has(1, tracker(For::Project(its.project)));
-    let gateway = its.bench.gateway.clone();
-    let renames = |id, name: &str| Op::Connector {
-        id,
-        name: name.into(),
-        server: tracker(For::Every).server,
-    };
-    its.laptop.changes(&gateway, renames(own, "Issues"));
-    let connectors = its.state().connectors;
-    let is = (&*connectors[&own].name, &connectors[&own].is_for);
-    assert_eq!(is, ("Issues", &For::Project(its.project)));
-    let new = ConnectorId::made_at(2);
-    its.laptop.changes(&gateway, renames(new, "Issues"));
-    let another = its.laptop.signs(renames(ConnectorId::made_at(3), "issues"));
-    let refused = gateway.change(its.laptop.id, &[another]).unwrap_err();
-    let taken = "every project already has a connector called issues";
-    assert_eq!(refused.to_string(), taken);
-}
-
-#[tokio::test]
 async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_sign_ins() {
     let its = Office::new();
     let own = its.has(1, tracker(For::Project(its.project)));
@@ -254,29 +231,4 @@ async fn a_removed_project_is_gone_for_whoever_changes_it_later() {
     let gone = its.changes([its.renamed("web")]).await.unwrap_err();
     assert!(matches!(gone, GatewayError::CantSet(CantSet::Gone(_))));
     assert_eq!(gone.to_string(), "that project was removed");
-}
-
-#[tokio::test]
-async fn an_older_apps_change_counts_when_its_made_after_a_newer_apps() {
-    let its = Office::new();
-    let gateway = &its.bench.gateway;
-    let id = its.project;
-    let mut old = Laptop::joins(gateway);
-    old.changes(
-        gateway,
-        Op::Project {
-            id,
-            name: "old".into(),
-        },
-    );
-    its.changes([its.renamed("new")]).await.unwrap();
-    assert_eq!(its.name(), "new");
-    old.changes(
-        gateway,
-        Op::Project {
-            id,
-            name: "older".into(),
-        },
-    );
-    assert_eq!(its.name(), "older");
 }

@@ -1,30 +1,31 @@
 mod told;
 
-use crate::kept;
+use crate::{
+    asks::{Asks, change, sets_key},
+    kept,
+};
 use meh_link::{
     api::{
-        ErrorCode, Hidden, Index, Lent, Linked, Moved, Order, Report, Reports, TakeIn, What,
-        WorkerCommand,
+        ErrorCode, Hidden, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand,
         devices::{FollowNews, GetIndex},
         for_worker,
-        members::MakeCode,
+        members::{GetLog, MakeCode},
         moving::{
             CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
-            SettleMove,
         },
         order,
+        settings::{Change, Named},
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
     shared::McpServer,
-    tls::{self, GatewayCertificate},
+    tls::GatewayCertificate,
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use mehd::{
     config::{Before, Config, Role, Taken},
-    gateway::changes::{Op, Signed},
     home::Home,
 };
 use serde_json::{Value, json};
@@ -261,33 +262,24 @@ impl Net {
         }
     }
 
-    async fn change(&mut self, app: &Client, op: Op) -> Result<(), ClientError> {
-        let index: Index = app.ask(GetIndex {}).await?;
-        let own = app.paired().device;
-        let signed = Signed::all([op], index.newest, own, &self.key);
-        app.post("/v1/changes", &signed).await
-    }
-
     async fn with_secret(&mut self) -> ProjectId {
         let app = self.app.clone();
         let id = ProjectId::made_at(1);
         let name = "notes".to_owned();
-        self.change(&app, Op::Project { id, name }).await.unwrap();
+        change(&app, [Asks::Project { id, name }]).await;
         let server = McpServer::Command {
             command: "docs".into(),
             args: vec![],
             secrets: vec!["TOKEN".into()],
         };
         let connector = ConnectorId::made_at(1);
-        let docs = Op::Connector {
+        let docs = Asks::Connector {
             id: connector,
             name: "docs".into(),
             server,
         };
-        self.change(&app, docs).await.unwrap();
-        let secret = json!({"name": "TOKEN", "value": HUSH});
-        let path = format!("/v1/connectors/{connector}/secrets");
-        app.post::<()>(&path, &secret).await.unwrap();
+        change(&app, [docs]).await;
+        sets_key(&app, connector, "TOKEN", HUSH).await;
         assert!(self.atlas.keeps(HUSH));
         id
     }
@@ -366,9 +358,14 @@ async fn another_computer_becomes_the_gateway() {
     let ports = [&there.addresses[0], &old.paired().addresses[0]];
     let wanted = ports.map(|address| Wanted::by_another_program(address));
     let name = "workshop".to_owned();
-    net.change(&old, Op::DeviceName { id: gpu, name })
-        .await
-        .unwrap();
+    change(
+        &old,
+        [Asks::Set(Change::Name {
+            of: Named::Device(gpu),
+            name,
+        })],
+    )
+    .await;
 
     net.atlas.was_updated_with(HUSH);
     let moved = net.move_to(gpu).await;
@@ -399,7 +396,7 @@ async fn another_computer_becomes_the_gateway() {
     assert_eq!(net.atlas.files_with(HUSH), NOWHERE);
 
     let name = "notes-cli".to_owned();
-    net.change(&new, Op::Project { id, name }).await.unwrap();
+    change(&new, [Asks::Project { id, name }]).await;
     assert_eq!(net.gpu.code().await.len(), 6);
 
     let away = Client::new(old.paired().clone(), net.key.clone()).unwrap();
@@ -432,8 +429,8 @@ async fn another_computer_becomes_the_gateway() {
 
     let index: Index = away.ask(GetIndex {}).await.unwrap();
     assert_eq!(index.state.projects[&id].name, "notes-cli");
-    let audit: serde_json::Value = home.get("/v1/audit?limit=100").await.unwrap();
-    let audit = audit.to_string();
+    let audit = home.ask(GetLog::default()).await.unwrap();
+    let audit = json!(audit).to_string();
     for name in ["workshop", "laptop", "atlas"] {
         let asked = format!("asked for {name} to be the gateway");
         assert!(audit.contains(&asked), "{asked}: {audit}");
@@ -469,7 +466,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let atlas = net.atlas.config().role;
     assert!(matches!(atlas, Role::Gateway { to: None, .. }), "{atlas:?}");
     let (id, name) = (ProjectId::made_at(1), "notes".to_owned());
-    net.change(&app, Op::Project { id, name }).await.unwrap();
+    change(&app, [Asks::Project { id, name }]).await;
 
     let own = net.move_to(net.atlas.device()).await.unwrap_err();
     assert!(own.to_string().contains("already"), "{own}");
@@ -502,7 +499,7 @@ async fn a_move_that_would_cut_a_device_off_changes_nothing() {
     assert!(net.atlas.keeps(HUSH) && !net.gpu.keeps(HUSH));
     assert!(!net.gpu.home.join("gateway.db").exists());
     let name = "notes-cli".to_owned();
-    net.change(&app, Op::Project { id, name }).await.unwrap();
+    change(&app, [Asks::Project { id, name }]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -635,10 +632,11 @@ async fn a_new_gateway_is_it_once_the_one_before_works_for_it() {
     net.atlas.run(&[]);
     let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
     linked(&app, &[&net.atlas, &net.gpu]).await;
-    let Role::Gateway { from, .. } = net.gpu.config().role else {
-        panic!("it went back")
+    let from = async || match net.gpu.config().role {
+        Role::Gateway { from, .. } => from,
+        role => panic!("it went back: {role:?}"),
     };
-    assert_eq!(from, None);
+    meh_testing::until(from, Option::is_none).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -662,31 +660,23 @@ struct Another {
 
 impl Another {
     async fn new() -> Self {
-        let (computer, _, app, key) = a_gateway("maximus").await;
+        let (computer, _, app, _) = a_gateway("maximus").await;
         let project = ProjectId::made_at(2);
-        let change = async |op| {
-            let index: Index = app.ask(GetIndex {}).await.unwrap();
-            let own = app.paired().device;
-            let signed = Signed::all([op], index.newest, own, &key);
-            app.post::<()>("/v1/changes", &signed).await.unwrap();
-        };
         let name = "left behind".into();
-        change(Op::Project { id: project, name }).await;
+        change(&app, [Asks::Project { id: project, name }]).await;
         let server = McpServer::Command {
             command: "docs".into(),
             args: vec![],
             secrets: vec!["OLD".into()],
         };
         let connector = ConnectorId::made_at(2);
-        let docs = Op::Connector {
+        let docs = Asks::Connector {
             id: connector,
             name: "docs".into(),
             server,
         };
-        change(docs).await;
-        let secret = json!({"name": "OLD", "value": STALE});
-        let path = format!("/v1/connectors/{connector}/secrets");
-        app.post::<()>(&path, &secret).await.unwrap();
+        change(&app, [docs]).await;
+        sets_key(&app, connector, "OLD", STALE).await;
         assert!(computer.keeps(STALE));
         Self {
             computer,
@@ -755,7 +745,7 @@ async fn everything_moves_to_another_gateway() {
     assert!(net.atlas.config().calls_off.is_empty());
 
     let name = "notes-cli".to_owned();
-    net.change(&new, Op::Project { id, name }).await.unwrap();
+    change(&new, [Asks::Project { id, name }]).await;
     let stranger = Client::new(other.app.paired().clone(), DeviceKey::generate()).unwrap();
     assert!(stranger.ask(GetIndex {}).await.is_err());
     let away = Client::new(old.paired().clone(), net.key.clone()).unwrap();
@@ -1023,49 +1013,4 @@ async fn a_gateway_that_cant_start_with_what_it_was_given_goes_back() {
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     is_called_off(&net.atlas).await;
     assert!(net.atlas.keeps(HUSH));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_gateway_moves_to_a_newer_one_with_its_secrets() {
-    let mut net = Net::new().await;
-    let id = net.with_secret().await;
-    let other = Another::new().await;
-    let expected = other.expects(&net.atlas).await;
-    let old = meh_testing::Folder::new();
-    kept::older(&net.atlas.home, &old);
-    kept::knows(
-        &old,
-        Introduction {
-            id: expected.to.gateway,
-            key: expected.to.key,
-            name: "maximus".into(),
-            kind: DeviceKind::Computer,
-        },
-    );
-    let secrets = std::fs::read(old.join("secrets.json")).unwrap();
-    let take = TakeIn {
-        from: net.atlas.device(),
-        name: "maximus".into(),
-        database: Bytes(std::fs::read(old.join("gateway.db")).unwrap()),
-        secrets: Lent(serde_json::from_slice(&secrets).unwrap()),
-    };
-    let (tls, _) = tls::noting().unwrap();
-    let http = reqwest::Client::builder().tls_backend_preconfigured(tls);
-    let to = format!("https://{}/v1/gateway/take", expected.to.addresses[0]);
-    let asks = http.build().unwrap().post(to).json(&take);
-    let taken = asks.bearer_auth(&expected.ticket.0).send().await.unwrap();
-    assert!(taken.status().is_success(), "{taken:?}");
-    let key = DeviceKey::load_or_create(&net.atlas.home.join("device.key")).unwrap();
-    net.atlas.stop();
-    let atlas = Client::new(expected.to.paired(net.atlas.device()), key).unwrap();
-    let settles = async || atlas.ask(SettleMove { stays: true }).await;
-    meh_testing::until(settles, Result::is_ok).await.unwrap();
-
-    let new = Client::new(net.app.paired().with(&expected.to), net.key.clone()).unwrap();
-    let index = linked(&new, &[&other.computer]).await;
-    assert_eq!(index.state.projects[&id].name, "notes");
-    assert!(other.computer.keeps(HUSH));
-    assert_eq!(other.computer.files_with(STALE), NOWHERE);
-    assert!(!other.computer.home.join("secrets.json").exists());
-    assert!(!other.computer.home.join("moving").exists());
 }

@@ -1,10 +1,6 @@
-use super::{
-    Hidden, Moved,
-    endpoint::{BeforeV2, endpoint},
-};
+use super::{Hidden, Moved, endpoint::endpoint};
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 pub const LARGEST_DATABASE: usize = 64 * 1024 * 1024;
 
@@ -73,8 +69,4 @@ pub struct SettleMove {
     pub stays: bool,
 }
 
-endpoint!(SettleMove: POST "/v2/gateway/settle" (), Member => () {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/gateway/settle", json!(self)))
-    }
-});
+endpoint!(SettleMove: POST "/v2/gateway/settle" (), Member => ());

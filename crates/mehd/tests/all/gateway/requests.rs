@@ -1,11 +1,5 @@
 use super::*;
-use axum::{
-    Router,
-    extract::Request,
-    http::{HeaderMap, StatusCode},
-    middleware::{Next, from_fn},
-    response::{IntoResponse, Response},
-};
+use axum::http::HeaderMap;
 use meh_link::{
     api::{
         Endpoint as _, Problem, Scope,
@@ -14,9 +8,7 @@ use meh_link::{
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
     concern::Concern,
-    listen::{Guest, encrypt},
 };
-use tokio_rustls::TlsAcceptor;
 
 const KINDS: [DeviceKind; 4] = [
     DeviceKind::App,
@@ -44,12 +36,8 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
     for kind in KINDS {
         let member = net.join("one", kind).await;
         let device = member.paired().device;
-        let is_yours = Op::DeviceConcern {
-            id: device,
-            concern: Concern::Joined,
-            since_ms: None,
-        };
-        net.gateway.set(is_yours).unwrap();
+        let is_yours = Asks::Settle(device, Concern::Joined);
+        change(&net.itself(), [is_yours]).await;
         for it in http::requests() {
             let segments = it.path.split('/').map(|part| match part.starts_with('{') {
                 true => "odd",
@@ -78,54 +66,11 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
     }
 }
 
-async fn doesnt_know_v2(request: Request, next: Next) -> Response {
-    if !request.uri().path().starts_with("/v2/") {
-        return next.run(request).await;
-    }
-    let problem = json!({
-        "error": "the gateway doesn't know that request. It may need an update",
-        "code": "unknown_request",
-    });
-    (StatusCode::NOT_FOUND, problem.to_string()).into_response()
-}
-
-async fn keeps_usage_from_phones(request: Request, next: Next) -> Response {
-    if request.uri().path() != "/v1/usage" {
-        return doesnt_know_v2(request, next).await;
-    }
-    let problem = json!({"error": "a phone can only use threads", "code": "refused"});
-    (StatusCode::CONFLICT, problem.to_string()).into_response()
-}
-
-pub(super) async fn as_if_older(net: &Net, app: &Client) -> Client {
-    served_by(net, app, older(net)).await
-}
-
-pub(super) async fn older_at(net: &Net) -> String {
-    listens(net, older(net)).await
-}
-
-fn older(net: &Net) -> Router {
-    http::router(net.gateway.clone()).layer(from_fn(doesnt_know_v2))
-}
-
-async fn served_by(net: &Net, app: &Client, router: Router) -> Client {
-    let mut paired = app.paired().clone();
-    paired.addresses = vec![listens(net, router).await];
-    Client::new(paired, app.key().clone()).unwrap()
-}
-
-async fn listens(net: &Net, router: Router) -> String {
-    let tls = net.gateway.certificate().server_config().unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let older = encrypt(listener, TlsAcceptor::from(Arc::new(tls)), None).unwrap();
-    let address = older.address.to_string();
-    let router = router.into_make_service_with_connect_info::<Guest>();
-    tokio::spawn(async move { axum::serve(older, router).await });
-    address
-}
-
-async fn asks_for_all_five(remote: &Remote, app: &Client, title: &str) {
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
+    let remote = remote().await;
+    remote.ready().await;
+    let (app, title) = (&remote.app, "now");
     let thread = remote.start("one").await;
     let choice = ModelChoice {
         model: title.into(),
@@ -161,27 +106,4 @@ async fn asks_for_all_five(remote: &Remote, app: &Client, title: &str) {
         panic!("{refused}");
     };
     assert_eq!(code, ErrorCode::NoThread);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_app_asks_a_gateway_and_one_thats_older_the_same_way() {
-    let remote = remote().await;
-    remote.ready().await;
-    asks_for_all_five(&remote, &remote.app, "now").await;
-    let older = as_if_older(&remote.net, &remote.app).await;
-    asks_for_all_five(&remote, &older, "a day older").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_that_keeps_usage_from_phones_is_older_not_refusing() {
-    let net = Net::new().await;
-    let phone = net.join("phone", DeviceKind::Phone).await;
-    let router = http::router(net.gateway.clone()).layer(from_fn(keeps_usage_from_phones));
-    let phone = served_by(&net, &phone, router).await;
-    let since = Periods::starting(vec![0]).unwrap();
-    let refused = phone.ask(GetUsage { since }).await.unwrap_err();
-    let ClientError::Refused { code, .. } = refused else {
-        panic!("{refused}");
-    };
-    assert_eq!(code, ErrorCode::UnknownRequest);
 }

@@ -1,11 +1,15 @@
-use super::{Net, Remote, change, remote_in, until};
-use axum::{Json, Router, http::HeaderMap, routing::post};
+use super::{Asks, Net, Remote, change, remote_in, sets_key, until};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
 use meh_link::{
     api::{
         Index, News,
         connectors::{GetConnector, TryConnector},
         mcp::AskConnector,
-        settings::{Change, ChangeSettings, Named},
+        settings::{Change, ChangeSettings, Grouped, Named},
     },
     client::{Client, Stream},
     pairing::DeviceKind,
@@ -15,7 +19,7 @@ use meh_proto::{
     event::{Archived, EventKind},
     id::{ConnectorId, ProjectId, ThreadId},
 };
-use mehd::{desk::Desk, gateway::changes::Op};
+use mehd::desk::Desk;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -40,9 +44,12 @@ impl Service {
             ..Self::default()
         };
         let its = service.clone();
-        let answers = async move |headers: HeaderMap, Json(asked): Json<Value>| {
-            assert_eq!(headers["authorization"], KEY);
-            Json(its.answers(asked).await)
+        let answers = async move |headers: HeaderMap, Json(asked): Json<Value>| match headers
+            .get("authorization")
+            .is_some_and(|it| it == KEY)
+        {
+            true => Ok(Json(its.answers(asked).await)),
+            false => Err(StatusCode::UNAUTHORIZED),
         };
         let router = Router::new().route("/mcp", post(answers));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -124,7 +131,7 @@ impl Bench {
         let (news, index) = remote.ready().await;
         let service = Service::start().await;
         let [tracker, notes] = [1, 2].map(ConnectorId::made_at);
-        let add = |id, name: &str, server| Op::Connector {
+        let add = |id, name: &str, server| Asks::Connector {
             id,
             name: name.to_owned(),
             server,
@@ -154,9 +161,7 @@ impl Bench {
     }
 
     async fn sets_the_key_of(&self, connector: ConnectorId) {
-        let secret = json!({"name": "KEY", "value": KEY});
-        let path = format!("/v1/connectors/{connector}/secrets");
-        self.remote.app.post::<()>(&path, &secret).await.unwrap();
+        sets_key(&self.remote.app, connector, "KEY", KEY).await;
     }
 
     async fn is_for(&self, connector: ConnectorId, is_for: For) {
@@ -172,7 +177,7 @@ impl Bench {
 
     async fn adds_its_own(&self, name: &str) -> (ConnectorId, Service) {
         let (service, connector) = (Service::start().await, ConnectorId::made_at(9));
-        let add = Op::Connector {
+        let add = Asks::Connector {
             id: connector,
             name: "Its own".into(),
             server: service.server(),
@@ -313,7 +318,7 @@ async fn an_app_a_service_shows_goes_on_asking_that_service() {
         .proxy()
         .app(desk, thread, at, "tools/call", call("find"), None);
     assert_eq!(text(&asks.await.unwrap()), "through the gateway");
-    let gone = Op::ConnectorGone { id: bench.tracker };
+    let gone = Asks::RemoveConnector(bench.tracker);
     change(&bench.remote.app, [gone]).await;
     let refused = async || {
         let asks = desk
@@ -329,9 +334,9 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
     let mut bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
     let before = bench.tools(thread).await;
-    let gone = Op::ConnectorGone { id: bench.tracker };
+    let gone = Asks::RemoveConnector(bench.tracker);
     let other = ConnectorId::made_at(9);
-    let another = Op::Connector {
+    let another = Asks::Connector {
         id: other,
         name: "Tracker".into(),
         server: bench.service.server(),
@@ -372,7 +377,14 @@ async fn a_thread_only_has_what_its_project_has() {
     let thread = bench.remote.start("One").await;
     let work = || Some("Work".to_owned());
     let (id, group) = (bench.tracker, work());
-    change(&bench.remote.app, [Op::ConnectorGroup { id, group }]).await;
+    change(
+        &bench.remote.app,
+        [Asks::Set(Change::Group {
+            of: Grouped::Connector(id),
+            group,
+        })],
+    )
+    .await;
     let desk = &bench.remote.desk;
     let names = async || {
         let all = desk.servers(thread).into_iter().map(|its| its.name);
@@ -412,7 +424,7 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
     bench.sets_the_key_of(own).await;
     let other = ProjectId::made_at(9);
     let name = "other".to_owned();
-    change(&bench.remote.app, [Op::Project { id: other, name }]).await;
+    change(&bench.remote.app, [Asks::Project { id: other, name }]).await;
     let thread = bench.remote.start("One").await;
     bench.thread_has(thread, own, true).await;
     let before = bench.tools(thread).await;
@@ -491,7 +503,7 @@ async fn a_service_is_tried_by_the_gateway_and_a_command_on_each_device() {
     let notes = bench.notes;
     let its = TryConnector { connector: notes };
     let its = bench.remote.app.ask(its).await.unwrap();
-    assert!(its.has_answered && its.trouble.is_empty());
+    assert!(its.has_answered && its.trouble.is_empty(), "{its:?}");
     let worker = bench.remote.worker;
     let used = |index: &Index| index.workers[&worker].connectors.used.clone();
     let is_told = |index: &Index| used(index).contains_key(&notes);

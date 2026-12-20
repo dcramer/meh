@@ -266,52 +266,56 @@ mod tests {
     fn a_repository_says_when_it_was_updated_and_checked() {
         const MINUTE: u64 = 60_000;
         let now = 1_000 * MINUTE;
-        let said = |known: KnownSkills| {
-            let standing = one(&index(Picked::All, Some(known))).standing(now);
-            standing.map(|its| (its.title, its.about))
-        };
-        let is = |title: &str, about: &str| Some((title.to_owned(), about.to_owned()));
-        let times = KnownSkills {
-            checked_ms: now - 4 * MINUTE,
+        let known = KnownSkills {
             updated_ms: now - 120 * MINUTE,
             ..known()
         };
-        assert_eq!(
-            said(times.clone()),
-            is(
-                "1 changed",
-                "ship. Last updated 2 hours ago. Checked 4 minutes ago"
-            )
-        );
-        let same = KnownSkills {
-            changed: vec![],
-            ..times
+        let mut index = index(Picked::All, Some(known));
+        let look = |index: &mut Index, trouble: Option<&str>| {
+            let doing = Doing {
+                last_ms: Some(now - 4 * MINUTE),
+                trouble: trouble.map(str::to_owned),
+                ..Doing::default()
+            };
+            index
+                .work
+                .insert(Key::new(Kind::Skills, "acme/skills"), doing);
         };
-        assert_eq!(
-            said(same.clone()),
-            is("Up to date", "Updated 2 hours ago. Checked 4 minutes ago")
-        );
-        let trouble = Some("couldn't reach GitHub".to_owned());
-        assert_eq!(
-            said(KnownSkills { trouble, ..same }),
-            is(
-                "Couldn't reach GitHub.",
-                "Updated 2 hours ago. Checked 4 minutes ago"
-            )
-        );
-        assert_eq!(said(KnownSkills::default()), None, "it's still being read");
+        let said = |index: &Index| {
+            let its = one(index).standing(now).unwrap();
+            (its.title, its.about)
+        };
+        let is = |title: &str, about: &str| (title.to_owned(), about.to_owned());
+        look(&mut index, None);
+        let about = "ship. Last updated 2 hours ago. Checked 4 minutes ago";
+        assert_eq!(said(&index), is("1 changed", about));
+        let its = index.skills.get_mut("acme/skills").unwrap();
+        its.changed.clear();
+        let about = "Updated 2 hours ago. Checked 4 minutes ago";
+        assert_eq!(said(&index), is("Up to date", about));
+        look(&mut index, Some("couldn't reach GitHub"));
+        assert_eq!(said(&index), is("Couldn't reach GitHub.", about));
+        let its = index.skills.get_mut("acme/skills").unwrap();
+        *its = KnownSkills::default();
+        index.work.clear();
+        assert_eq!(one(&index).standing(now), None, "it's still being read");
     }
 
     #[test]
     fn a_new_repository_is_read_until_its_skills_or_a_reason_is_there() {
-        assert!(one(&index(Picked::default(), None)).is_reading());
-        assert!(!one(&index(Picked::default(), Some(known()))).is_reading());
-        let trouble = Some("it has no skills".into());
-        let failed = KnownSkills {
-            trouble,
-            ..KnownSkills::default()
+        let mut index = index(Picked::default(), None);
+        assert!(one(&index).is_reading());
+        let doing = Doing {
+            trouble: Some("it has no skills".into()),
+            ..Doing::default()
         };
-        assert!(!one(&index(Picked::default(), Some(failed))).is_reading());
+        index
+            .work
+            .insert(Key::new(Kind::Skills, "acme/skills"), doing);
+        assert!(!one(&index).is_reading());
+        index.work.clear();
+        index.skills.insert("acme/skills".into(), known());
+        assert!(!one(&index).is_reading());
     }
 
     #[test]

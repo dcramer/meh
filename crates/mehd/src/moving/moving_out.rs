@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Hidden, Lent, Moved,
+        Hidden, Moved,
         moving::{Expected, SendGateway, SettleMove},
     },
     client::{self, Client, ClientError, Paired},
@@ -18,7 +18,6 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 use std::{
-    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -34,7 +33,6 @@ pub struct Incoming {
     pub from: DeviceId,
     pub name: String,
     pub database: Bytes,
-    pub secrets: Lent,
 }
 
 fn folder(home: &Home) -> PathBuf {
@@ -214,8 +212,8 @@ fn keep_all(gateway: &Gateway, ticket: &Hidden, take: &Incoming) -> Result<(), G
 
 fn keep(gateway: &Gateway, home: &Home, take: &Incoming) -> Result<(), GatewayError> {
     let _ = std::fs::remove_dir_all(folder(home));
-    put(&before(home), &gateway.all_it_keeps()?, &BTreeMap::new())?;
-    put(&incoming(home), &take.database, &take.secrets.0)?;
+    put(&before(home), &gateway.all_it_keeps()?)?;
+    put(&incoming(home), &take.database)?;
     gateway.is_known_in(&incoming(home))?;
     Ok(Config::change(home, |config| {
         config.taken = Some(Taken {
@@ -227,10 +225,9 @@ fn keep(gateway: &Gateway, home: &Home, take: &Incoming) -> Result<(), GatewayEr
     })?)
 }
 
-fn put(folder: &Path, database: &Bytes, secrets: &BTreeMap<String, String>) -> io::Result<()> {
+fn put(folder: &Path, database: &Bytes) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    replace_private(&folder.join(DATABASE), &database.0)?;
-    replace_private(&folder.join(SECRETS), &serde_json::to_vec(secrets)?)
+    replace_private(&folder.join(DATABASE), &database.0)
 }
 
 pub fn put_in_place(home: &Home) -> io::Result<()> {

@@ -1,10 +1,17 @@
-use super::*;
+use super::{keys::set_connector_key, *};
 use crate::gateway::{
-    bench::{Bench, Laptop, allow_writes},
-    changes::Op,
+    Gateway,
+    bench::{Adds, Bench, Laptop, allow, allow_writes, at_once},
     together::reports,
 };
-use meh_link::{api::tools::ConnectorTool, shared::McpServer};
+use meh_link::{
+    api::{
+        Hidden, Scope,
+        connectors::{RemoveConnector, SetConnectorKey},
+        tools::ConnectorTool,
+    },
+    shared::McpServer,
+};
 use std::sync::LazyLock;
 
 fn connector() -> ConnectorId {
@@ -22,13 +29,16 @@ fn at(url: &str) -> McpServer {
 
 fn office() -> (Bench, Laptop) {
     let bench = Bench::new();
-    let mut laptop = Laptop::joins(&bench.gateway);
-    laptop.changes(&bench.gateway, moves("https://mcp.linear.app/mcp"));
+    let laptop = Laptop::joins(&bench.gateway);
+    bench
+        .gateway
+        .set(moves("https://mcp.linear.app/mcp"))
+        .unwrap();
     (bench, laptop)
 }
 
-fn moves(url: &str) -> Op {
-    Op::Connector {
+fn moves(url: &str) -> Adds {
+    Adds::Connector {
         id: connector(),
         name: "Linear".into(),
         server: at(url),
@@ -77,19 +87,22 @@ fn what_tools_do_is_kept_as_it_was_said_or_not_at_all() {
 
 #[test]
 fn they_go_with_their_connector_and_when_it_moves() {
-    let (bench, mut laptop) = office();
+    let (bench, _laptop) = office();
     let (here, there) = ("https://mcp.linear.app/mcp", "https://mcp.linear.app/v2");
-    for (from, op) in [
-        (here, moves(there)),
-        (there, Op::ConnectorGone { id: connector() }),
-    ] {
+    let gateway = &bench.gateway;
+    let gone = RemoveConnector {
+        connector: connector(),
+    };
+    let ways: [(_, &dyn Fn() -> Result<()>); 2] = [
+        (here, &|| gateway.set(moves(there))),
+        (there, &|| gateway.set(gone)),
+    ];
+    for (from, asks) in ways {
         describe(&bench, from, &finds("Finds")).unwrap();
         let before = bench.everything();
-        let signed = [laptop.signs(op)];
-        let gateway = &bench.gateway;
         let refused = (1..).take_while(|number| {
             let database = bench.refuse_write(*number);
-            let is_refused = gateway.change(laptop.id, &signed).is_err();
+            let is_refused = asks().is_err();
             allow_writes(&database);
             if is_refused {
                 assert_eq!(bench.everything(), before, "both or neither");
@@ -100,5 +113,47 @@ fn they_go_with_their_connector_and_when_it_moves() {
         assert!(bench.gateway.index().connector_tools.is_empty());
         assert!(bench.gateway.tools_of(connector()).is_err());
         assert!(bench.opened_again().index().connector_tools.is_empty());
+    }
+}
+
+#[test]
+fn where_a_key_is_from_outlasts_a_restart_and_goes_with_the_key() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let app = Laptop::joins(gateway);
+    let (id, name) = (connector(), "Tickets".to_owned());
+    let server = McpServer::Command {
+        command: "tickets".into(),
+        args: vec![],
+        secrets: vec!["KEY".into()],
+    };
+    gateway.set(Adds::Connector { id, name, server }).unwrap();
+    let sets = |value: &str| {
+        let asked = SetConnectorKey {
+            connector: id,
+            name: "KEY".into(),
+            value: Hidden(value.into()),
+        };
+        let caller = gateway.lets_in(app.id, &[Scope::Admin]).unwrap();
+        at_once(set_connector_key(gateway.clone(), caller, asked))
+    };
+    sets("one").unwrap();
+    let since = |gateway: &Gateway| {
+        let keys = gateway.index().keys;
+        keys.get(&id).and_then(|keys| keys["KEY"].since_ms)
+    };
+    let first = since(gateway);
+    assert!(first.is_some());
+
+    let database = bench.refuse("INSERT ON secrets");
+    sets("two").unwrap_err();
+    allow(&database);
+    assert_eq!(since(gateway), first, "the old key is still the one");
+    assert_eq!(since(&bench.opened_again()), first);
+
+    gateway.set(RemoveConnector { connector: id }).unwrap();
+    assert_eq!(since(gateway), None);
+    for gateway in [gateway, &bench.opened_again()] {
+        assert!(gateway.core().parts.connectors.keys.is_empty());
     }
 }

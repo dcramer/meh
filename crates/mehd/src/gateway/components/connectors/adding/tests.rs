@@ -1,12 +1,13 @@
-use super::{super::offers::get_offers, *};
-use crate::gateway::{
-    bench::{Bench, Laptop, Worker, allow_writes, connector},
-    changes::Op,
+use super::{
+    super::{keys::set_connector_key, offers::get_offers},
+    *,
 };
+use crate::gateway::bench::{Adds, Bench, Laptop, Worker, allow_writes, connector};
 use meh_link::{
     api::{
         FoundServer, Hidden, What, WorkerCommand, WorkerInfo,
-        connectors::{GetOffers, Offer, Offers, RemoveConnector},
+        connectors::{GetOffers, Offer, Offers, RemoveConnector, SetConnectorKey},
+        settings::{Change, Grouped},
     },
     shared::{For, Project},
 };
@@ -300,8 +301,8 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     let mut office = Office::new();
     let _works = tokio::spawn(office.bench.gateway.clone().works());
     let atlas = office.atlas.id;
-    let is_for = |group: &str| Op::DeviceGroup {
-        id: atlas,
+    let is_for = |group: &str| Change::Group {
+        of: Grouped::Device(atlas),
         group: Some(group.to_owned()),
     };
     let adds = |number: u64| AddConnector {
@@ -496,8 +497,8 @@ fn a_name_in_use_gets_a_number_whatever_its_case() {
 }
 
 #[tokio::test]
-async fn an_older_apps_key_for_github_is_saved_as_its_sent_too() {
-    let mut office = Office::new();
+async fn a_key_for_github_is_saved_as_its_sent() {
+    let office = Office::new();
     let gateway = office.bench.gateway.clone();
     let (id, name) = (connector(), "GitHub".to_owned());
     let (server, secret) = with_key(
@@ -506,13 +507,16 @@ async fn an_older_apps_key_for_github_is_saved_as_its_sent_too() {
         None,
     )
     .unwrap();
-    office
-        .laptop
-        .changes(&gateway, Op::Connector { id, name, server });
+    gateway.set(Adds::Connector { id, name, server }).unwrap();
     for given in ["github_pat_1", "Bearer github_pat_1"] {
-        let laptop = office.laptop.id;
-        let set = gateway.set_connector_secret(laptop, id, &secret, given);
-        set.unwrap();
+        let asked = SetConnectorKey {
+            connector: id,
+            name: secret.clone(),
+            value: Hidden(given.into()),
+        };
+        set_connector_key(gateway.clone(), office.caller(), asked)
+            .await
+            .unwrap();
         let held = office.held(id, &secret);
         assert_eq!(held.as_deref(), Some("Bearer github_pat_1"));
     }

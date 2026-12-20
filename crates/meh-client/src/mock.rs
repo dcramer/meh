@@ -469,12 +469,10 @@ impl Mock {
                     let _ = world.index.state.show(change, at_ms);
                 }
                 let state = Box::new(world.index.state.clone());
-                let newest = world.index.newest;
                 let questions = world.index.questions.clone();
                 let may_answer = world.index.may_answer.clone();
                 world.broadcast(Told::News(News::State {
                     state,
-                    newest,
                     questions,
                     may_answer,
                 }));

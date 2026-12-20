@@ -60,16 +60,11 @@ impl Office {
         let gateway = remote.net.gateway.clone();
         let own = remote.net.desk(gateway.id(), "own");
         let own_link = tokio::spawn(link::stay_here(gateway.clone(), own.clone()));
-        let of_own = format!("/v1/workers/{}", own.own());
         let its = async || gateway.index().workers.get(&own.own()).cloned();
         meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
-        let path = remote.net.dir.join("repo").display().to_string();
-        for asked in [
-            json!({"do": "find_accounts"}),
-            json!({"do": "checkout", "project": remote.project, "path": path}),
-        ] {
-            remote.app.post::<Value>(&of_own, &asked).await.unwrap();
-        }
+        finds_accounts(&remote.app, own.own()).await;
+        let path = remote.net.dir.join("repo");
+        checks_out(&remote.app, own.own(), remote.project, &path).await;
         let is_ready = |its: &Option<WorkerInfo>| {
             its.as_ref().is_some_and(|its| {
                 its.projects.has.contains(&remote.project)

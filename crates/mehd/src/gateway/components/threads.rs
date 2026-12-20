@@ -8,16 +8,18 @@ mod starts;
 mod store;
 mod terminals;
 
-pub use following::{Wake, follow_thread, has_news};
+#[cfg(test)]
+pub use following::follow_thread;
+pub use following::has_news;
 pub use listing::{
     Due, Left, Listing, delete, device_is, forget, has_deleted, has_to_delete, is_listed, is_read,
     is_to_delete, join, left, owed_reads, owes_no_read, threads_of, whats_new,
 };
-pub use reading::{PAGE, get_blob, list_events, list_turns, read_turn};
-pub use requests::{choose_model, routes};
+pub use reading::{PAGE, list_events};
+pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, didnt_start, goes_to, is_deleted};
-pub use terminals::{has_output, listens_to};
+pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};
 use copies::Copies;

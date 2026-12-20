@@ -1,9 +1,13 @@
 use super::*;
-use crate::gateway::{bench::Bench, bench::with_a_thread, changes::Op, http};
+use crate::gateway::{
+    bench::{Adds, Bench, with_a_thread},
+    http,
+};
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
     api::{
         ErrorCode, Order, Problem, Report,
+        members::RemoveDevice,
         threads::{PinThread, RenameThread},
         usage::{GetUsage, UsageKept},
     },
@@ -30,7 +34,7 @@ fn joins(bench: &Bench, kind: DeviceKind) -> DeviceId {
         name: "one".into(),
         kind,
     };
-    bench.gateway.set(Op::Device { device }).unwrap();
+    bench.gateway.set(Adds::Device { device }).unwrap();
     let mut core = bench.gateway.core();
     core.access.gives(id, TOKEN.into());
     id
@@ -121,7 +125,7 @@ async fn nobody_is_read_before_theyre_let_in() {
     let mut stranger = asks("PUT", title, never_ends());
     stranger.headers_mut().remove("authorization");
     assert_eq!(code(stranger).await, ErrorCode::SignedOut);
-    bench.gateway.set(Op::DeviceGone { id: worker }).unwrap();
+    bench.gateway.set(RemoveDevice { device: worker }).unwrap();
     let gone = code(asks("PUT", title, never_ends())).await;
     assert!(matches!(gone, ErrorCode::NotPaired | ErrorCode::SignedOut));
 }
@@ -192,7 +196,7 @@ async fn who_is_removed_meanwhile_hears_nothing_more() {
         answers(&mut asker, request).await
     });
     meh_testing::soon(slow.began.notified()).await;
-    bench.gateway.set(Op::DeviceGone { id }).unwrap();
+    bench.gateway.set(RemoveDevice { device: id }).unwrap();
     let (status, _, body) = meh_testing::soon(asking).await.unwrap();
     assert_eq!(
         (status.as_u16(), &body["code"]),

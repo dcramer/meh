@@ -1,7 +1,6 @@
-use super::endpoint::{BeforeV2, endpoint};
+use super::endpoint::endpoint;
 use meh_proto::{event::Archived, id::ThreadId};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,47 +62,13 @@ pub struct ListNotifications {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "EitherPage")]
 pub struct NotificationPage {
     pub items: Vec<Notification>,
+    #[serde(default)]
     pub next: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum EitherPage {
-    Page {
-        items: Vec<Notification>,
-        #[serde(default)]
-        next: Option<String>,
-    },
-    BeforeV2(Vec<Notification>),
-}
-
-impl From<EitherPage> for NotificationPage {
-    fn from(either: EitherPage) -> Self {
-        match either {
-            EitherPage::Page { items, next } => Self { items, next },
-            EitherPage::BeforeV2(items) => Self {
-                next: items.last().map(|last| last.id.clone()),
-                items,
-            },
-        }
-    }
-}
-
-endpoint!(ListNotifications: GET "/v2/notifications" (), Read => NotificationPage {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let limit = self.limit.map(|limit| format!("limit={limit}"));
-        let before = self.after.as_ref().map(|id| format!("before={id}"));
-        let query: Vec<_> = limit.into_iter().chain(before).collect();
-        Some(BeforeV2::read_at(&format!("/v1/notifications?{}", query.join("&"))))
-    }
-});
-
-fn told_before_v2(what: Value) -> Option<BeforeV2> {
-    Some(BeforeV2::sent_to("/v1/notifications", what))
-}
+endpoint!(ListNotifications: GET "/v2/notifications" (), Read => NotificationPage);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadNotifications {
@@ -112,10 +77,6 @@ pub struct ReadNotifications {
 
 endpoint!(ReadNotifications: POST "/v2/notifications/read" (), Operate => () {
     const MOST: usize = MOST_IDS;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told_before_v2(json!({"do": "read", "ids": self.ids}))
-    }
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,33 +86,22 @@ pub struct ClearNotifications {
 
 endpoint!(ClearNotifications: POST "/v2/notifications/clear" (), Operate => () {
     const MOST: usize = MOST_IDS;
-
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told_before_v2(json!({"do": "clear", "ids": self.ids}))
-    }
 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeeNotifications {}
 
-endpoint!(SeeNotifications: POST "/v2/notifications/seen" (), Operate => () {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        told_before_v2(json!({"do": "seen"}))
-    }
-});
+endpoint!(SeeNotifications: POST "/v2/notifications/seen" (), Operate => ());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayHere {}
 
-endpoint!(SayHere: POST "/v2/here" (), Read => () {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/here", Value::Null))
-    }
-});
+endpoint!(SayHere: POST "/v2/here" (), Read => ());
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn an_older_app_reads_what_it_doesnt_know_yet() {
@@ -161,18 +111,5 @@ mod tests {
         });
         let read: Notification = serde_json::from_value(newer).unwrap();
         assert_eq!(read.what, Happened::Unknown);
-    }
-
-    #[test]
-    fn an_older_gateways_list_goes_on_until_theres_nothing_left() {
-        let one = json!({
-            "id": "1", "thread": ThreadId::made_at(1), "at_ms": 1, "came_ms": 1,
-            "what": {"is": "finished"},
-        });
-        let page = |sent: Value| serde_json::from_value::<NotificationPage>(sent).unwrap();
-        assert_eq!(page(json!([one])).next.as_deref(), Some("1"));
-        assert_eq!(page(json!([])).next, None);
-        let is_all = page(json!({"items": [one], "next": null}));
-        assert_eq!((is_all.items.len(), is_all.next), (1, None));
     }
 }

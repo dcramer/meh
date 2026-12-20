@@ -40,7 +40,6 @@ fn is_about_the_message(code: ErrorCode) -> bool {
         code,
         ErrorCode::SignedOut
             | ErrorCode::NotPaired
-            | ErrorCode::BadSignature
             | ErrorCode::Suspended
             | ErrorCode::NoThread
             | ErrorCode::UnknownRequest

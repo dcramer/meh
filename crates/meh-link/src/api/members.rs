@@ -1,7 +1,4 @@
-use super::{
-    Hidden,
-    endpoint::{BeforeV2, endpoint},
-};
+use super::{Hidden, endpoint::endpoint};
 use crate::{
     concern::Concern,
     pairing::{Bytes, DeviceKind, Introduction, Welcome},
@@ -12,7 +9,6 @@ use crate::{
 };
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartPairing {
@@ -28,15 +24,10 @@ pub struct PairingStarted {
     pub message: Bytes,
 }
 
-endpoint!(StartPairing: POST "/v2/pairings" (), Anyone => PairingStarted {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/pair/start", json!(self)))
-    }
-});
+endpoint!(StartPairing: POST "/v2/pairings" (), Anyone => PairingStarted);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FinishPairing {
-    #[serde(alias = "attempt")]
     pub pairing: String,
     pub introduction: Introduction,
     pub confirmation: Bytes,
@@ -50,18 +41,7 @@ pub struct PairingFinished {
     pub confirmation: Bytes,
 }
 
-endpoint!(FinishPairing: POST "/v2/pairings/{pairing}/finish" (pairing), Anyone => PairingFinished {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let Self { pairing, introduction, confirmation, machine } = self;
-        let body = json!({
-            "attempt": pairing,
-            "introduction": introduction,
-            "confirmation": confirmation,
-            "machine": machine,
-        });
-        Some(BeforeV2::sent_to("/v1/pair/finish", body))
-    }
-});
+endpoint!(FinishPairing: POST "/v2/pairings/{pairing}/finish" (pairing), Anyone => PairingFinished);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MakeChallenge {}
@@ -71,11 +51,7 @@ pub struct Challenge {
     pub challenge: Bytes,
 }
 
-endpoint!(MakeChallenge: POST "/v2/challenges" (), Anyone => Challenge {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/challenge", json!(null)))
-    }
-});
+endpoint!(MakeChallenge: POST "/v2/challenges" (), Anyone => Challenge);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SignIn {
@@ -94,11 +70,7 @@ pub struct Token {
     pub receipt: Option<Hidden>,
 }
 
-endpoint!(SignIn: POST "/v2/tokens" (), Anyone => Token {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/token", json!(self)))
-    }
-});
+endpoint!(SignIn: POST "/v2/tokens" (), Anyone => Token);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MakeCode {
@@ -113,11 +85,7 @@ pub struct NewCode {
     pub addresses: Vec<String>,
 }
 
-endpoint!(MakeCode: POST "/v2/codes" (), Admin => NewCode {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/codes", json!(self)))
-    }
-});
+endpoint!(MakeCode: POST "/v2/codes" (), Admin => NewCode);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TypeCode {
@@ -126,11 +94,7 @@ pub struct TypeCode {
     pub device: Option<DeviceId>,
 }
 
-endpoint!(TypeCode: POST "/v2/codes/typed" (), Admin => () {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        Some(BeforeV2::sent_to("/v1/codes", json!(self)))
-    }
-});
+endpoint!(TypeCode: POST "/v2/codes/typed" (), Admin => ());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeeGateway {}
@@ -192,39 +156,13 @@ pub struct Did {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "EitherLog")]
 pub struct Log {
     pub items: Vec<Did>,
+    #[serde(default)]
     pub next: Option<u64>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum EitherLog {
-    Page {
-        items: Vec<Did>,
-        #[serde(default)]
-        next: Option<u64>,
-    },
-    BeforeV2(Vec<Did>),
-}
-
-impl From<EitherLog> for Log {
-    fn from(either: EitherLog) -> Self {
-        match either {
-            EitherLog::Page { items, next } => Self { items, next },
-            EitherLog::BeforeV2(items) => Self { items, next: None },
-        }
-    }
-}
-
-endpoint!(GetLog: GET "/v2/log" (), Admin => Log {
-    fn before_v2(&self) -> Option<BeforeV2> {
-        let limit = self.limit.map(|limit| format!("?limit={limit}"));
-        let limit = limit.unwrap_or_default();
-        Some(BeforeV2::read_at(&format!("/v1/audit{limit}")))
-    }
-});
+endpoint!(GetLog: GET "/v2/log" (), Admin => Log);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

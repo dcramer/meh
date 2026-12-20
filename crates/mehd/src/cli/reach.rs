@@ -4,7 +4,10 @@ use crate::{
     problem::{Exit, Problem, Result},
 };
 use meh_link::{
-    api::{Endpoint, ErrorCode, Index, devices::GetIndex, endpoint::Live},
+    api::{
+        Endpoint, ErrorCode, Index, News,
+        devices::{FollowNews, GetIndex},
+    },
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
@@ -12,7 +15,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -143,7 +146,6 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
             ErrorCode::SignedOut
             | ErrorCode::NotPaired
             | ErrorCode::Suspended
-            | ErrorCode::BadSignature
             | ErrorCode::WrongCode => Problem::refused(text),
             ErrorCode::Offline | ErrorCode::Moving => Problem::unreachable(text),
             ErrorCode::TooSlow => Problem::timed_out(text),
@@ -231,12 +233,11 @@ impl Reach {
         self.told(self.client.ask(asked).await)
     }
 
-    pub async fn follow<E, T>(&self, asked: E) -> Result<Stream<T>>
-    where
-        E: Endpoint<Answer = Live<T>>,
-        T: DeserializeOwned,
-    {
-        self.told(self.client.follow(asked).await)
+    pub async fn news_if_it_tells(&self) -> Result<Option<Stream<News>>> {
+        match self.client.follow(FollowNews {}).await {
+            Err(error) if error.is_unknown_request() => Ok(None),
+            told => self.told(told).map(Some),
+        }
     }
 
     pub async fn change<E: Endpoint<Answer = ()> + Clone>(&self, asked: E) -> Result<()> {

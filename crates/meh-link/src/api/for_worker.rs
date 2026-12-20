@@ -12,9 +12,7 @@ use meh_proto::{
 requests! {
     #[serde(tag = "do", rename_all = "snake_case")]
     pub enum WorkerCommand {
-        #[serde(alias = "find_repositories")]
         KnownRepositories {} => Vec<FoundRepository>;
-        #[serde(alias = "find_clone_folders")]
         KnownCloneFolders {} => CloneFolders;
         LookForNew { path: String } => Unstarted;
         CloneTo { folder: Option<String> } => String;

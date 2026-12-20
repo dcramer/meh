@@ -8,10 +8,8 @@ use meh_link::{
     answer::Answer,
     api::{
         AskedUpdate, Handout, NewVersion, Report, Step as Handing, UpdateThere, What, WorkerInfo,
-        for_worker,
-        members::Leave,
-        order,
-        settings::{Change, ChangeSettings},
+        for_worker, order,
+        settings::Change,
         updates::{
             CheckAgent, GiveBuildPart, LookForRelease, OfferBuilds, UpdateAgent, UpdateDevices,
         },
@@ -53,10 +51,6 @@ async fn offer(app: &Client, all: &[&New], asked_for: Option<DeviceId>) -> Vec<S
 }
 
 async fn part(app: &Client, new: &New, at: u64) -> Result<u64, ClientError> {
-    part_for(app, new, at, true).await
-}
-
-async fn part_for(app: &Client, new: &New, at: u64, takes_v2: bool) -> Result<u64, ClientError> {
     let left = &new.bytes[at as usize..];
     let part = &left[..left.len().min(PART)];
     let packed = pack(part).unwrap();
@@ -65,7 +59,6 @@ async fn part_for(app: &Client, new: &New, at: u64, takes_v2: bool) -> Result<u6
         at,
         bytes: Bytes(packed),
         packed: true,
-        skips_v2: !takes_v2,
     };
     Ok(app.ask(part).await?.at)
 }
@@ -302,7 +295,11 @@ impl Handed {
     }
 
     async fn updates_are_off(&self) {
-        change(&self.app, [Op::AutomaticUpdates { on: false }]).await;
+        change(
+            &self.app,
+            [Asks::Set(Change::AutomaticUpdates { on: false })],
+        )
+        .await;
     }
 }
 
@@ -484,68 +481,14 @@ async fn with_updates_off_it_waits_until_someone_asks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_too_old_to_take_settings_is_updated_from_the_app() {
-    for is_off in [false, true] {
-        let group = Handed::new().await;
-        if is_off {
-            group.updates_are_off().await;
-        }
-        let app = requests::as_if_older(&group.net, &group.app).await;
-        let changes = vec![Change::AutomaticUpdates { on: true }];
-        let refused = app.ask(ChangeSettings { changes }).await.unwrap_err();
-        let unknown = ErrorCode::UnknownRequest;
-        assert!(
-            matches!(refused, ClientError::Refused { code, .. } if code == unknown),
-            "{refused:?}"
-        );
-        let newer = new(LINUX, "1.1.0", PART + 9);
-        assert_eq!(give(&app, &[&newer]).await.len(), 1);
-        if is_off {
-            group.is_done().await;
-            let answer = ask(&app, &[group.own.id]).await.remove(&group.own.id);
-            assert_eq!(answer.unwrap().problem, None);
-        }
-        group.own.gets(&["1.1.0"]).await;
-        group.own.restarts_as_new();
-        group.app.ask(Leave {}).await.unwrap();
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_app_with_an_older_gateway_looks_for_updates_too() {
+async fn an_app_looks_for_updates() {
     let group = Handed::new().await;
-    let older = requests::as_if_older(&group.net, &group.app).await;
-    let agent = Harness::Codex;
-    for app in [&group.app, &older] {
-        let found = app.ask(LookForRelease {}).await.unwrap();
-        assert_eq!(found.as_deref(), Some("1.1.0"));
-        let behind = app.ask(UpdateAgent { agent }).await.unwrap();
-        assert!(behind.is_empty());
-        app.ask(CheckAgent { agent }).await.unwrap();
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_gateway_gets_every_part_where_it_took_the_offer() {
-    let group = Handed::new().await;
-    let older = requests::as_if_older(&group.net, &group.app).await;
-    let mut bytes = vec![0; 3 * PART];
-    aws_lc_rs::rand::fill(&mut bytes).unwrap();
-    let new = made_of(LINUX, "1.1.0", bytes);
-    let builds = vec![new.build.clone()];
-    let offer = OfferBuilds {
-        builds,
-        asked_for: None,
-    };
-    let offered = older.ask(offer.clone()).await.unwrap();
-    assert_eq!(offered.wants, std::slice::from_ref(&new.build.sum));
-    assert!(!offered.takes_v2);
-    let mut at = 0;
-    while at < new.build.size {
-        at = part_for(&older, &new, at, offered.takes_v2).await.unwrap();
-    }
-    let newer = group.app.ask(offer).await.unwrap();
-    assert!(newer.wants.is_empty() && newer.takes_v2);
+    let (app, agent) = (&group.app, Harness::Codex);
+    let found = app.ask(LookForRelease {}).await.unwrap();
+    assert_eq!(found.as_deref(), Some("1.1.0"));
+    let behind = app.ask(UpdateAgent { agent }).await.unwrap();
+    assert!(behind.is_empty());
+    app.ask(CheckAgent { agent }).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -602,7 +545,6 @@ async fn takes(gateway: &Gateway, new: &New, at: u64) -> u64 {
         at,
         bytes: Bytes(left[..left.len().min(PART)].to_vec()),
         packed: false,
-        skips_v2: false,
     };
     gateway.take_build_part(&part).await.unwrap().at
 }
@@ -801,37 +743,6 @@ async fn a_gateway_with_release_keys_keeps_only_what_is_signed_and_on_offer() {
     net.gateway.pass_on(notice);
     own.gets(&["1.1.0"]).await;
     handing.abort();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_app_can_still_send_one_to_a_worker_itself() {
-    let group = Handed::new().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
-    worker.is_on(How::Works);
-    let new = new(LINUX, "1.0.0", 10);
-    let to_it = format!("/v1/workers/{}", worker.id);
-    let build = for_worker::TakeBuild {
-        build: new.build.clone(),
-    };
-    let () = group
-        .app
-        .post(&to_it, &WorkerCommand::from(build))
-        .await
-        .unwrap();
-    let part = for_worker::TakePart {
-        at: 0,
-        bytes: Bytes(new.bytes),
-        packed: false,
-    };
-    let whole: bool = group
-        .app
-        .post(&to_it, &WorkerCommand::from(part))
-        .await
-        .unwrap();
-    assert!(whole);
-    worker.gets(&["1.0.0"]).await;
-    group.is_done().await;
-    assert_eq!(worker.versions(), ["1.0.0"], "the gateway leaves it alone");
 }
 
 async fn release_group() -> (Handed, Fake) {

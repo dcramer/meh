@@ -1,10 +1,12 @@
 use super::*;
 use crate::gateway::{
     While,
-    bench::{Bench, Laptop, allow_writes, connector},
-    changes::Op,
+    bench::{Adds, Bench, Laptop, allow_writes, connector},
 };
-use meh_link::api::{Scope, connectors::WayIn};
+use meh_link::api::{
+    Scope,
+    connectors::{RemoveConnector, WayIn},
+};
 
 const HUSH: &str = "hush-4f2a";
 
@@ -16,9 +18,12 @@ struct Office {
 impl Office {
     fn with(server: McpServer) -> Self {
         let bench = Bench::new();
-        let mut laptop = Laptop::joins(&bench.gateway);
+        let laptop = Laptop::joins(&bench.gateway);
         let (id, name) = (connector(), "Tracker".to_owned());
-        laptop.changes(&bench.gateway, Op::Connector { id, name, server });
+        bench
+            .gateway
+            .set(Adds::Connector { id, name, server })
+            .unwrap();
         Self { bench, laptop }
     }
 
@@ -163,10 +168,12 @@ async fn a_key_in_a_header_is_used_instead_of_a_sign_in() {
 
 #[tokio::test]
 async fn nothing_is_kept_for_one_that_was_removed() {
-    let mut office = Office::with(command(&["KEY"]));
+    let office = Office::with(command(&["KEY"]));
     office.sets("KEY", HUSH).await.unwrap();
-    let gone = Op::ConnectorGone { id: connector() };
-    office.laptop.changes(&office.bench.gateway, gone);
+    let gone = RemoveConnector {
+        connector: connector(),
+    };
+    office.bench.gateway.set(gone).unwrap();
     assert_eq!(office.held("KEY"), None);
     assert!(office.sets("KEY", HUSH).await.is_err());
     assert!(office.removes("KEY").await.is_err());

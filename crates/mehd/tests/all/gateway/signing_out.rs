@@ -1,18 +1,17 @@
 use super::{
-    Net, Remote, change, finish_signing_in_to, keeps, remote_in, sign_in_to, start_signing_in_to,
-    tracker::Tracker, until,
+    Asks, Net, Remote, change, finish_signing_in_to, keeps, remote_in, sets_key, sign_in_to,
+    start_signing_in_to, tracker::Tracker, until,
 };
 use meh_link::{
     api::{
         Index, News,
-        connectors::{SignOut, SignedOut},
+        connectors::{RemoveConnectorKey, SignOut, SignedOut},
     },
     client::{Client, ClientError, Stream},
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
-use mehd::{desk::At, gateway::changes::Op};
-use serde_json::{Value, json};
+use mehd::desk::At;
 
 struct Bench {
     remote: Remote,
@@ -35,7 +34,7 @@ impl Bench {
             sign_in: true,
         };
         let name = "Tracker".to_owned();
-        change(&remote.app, [Op::Connector { id, name, server }]).await;
+        change(&remote.app, [Asks::Connector { id, name, server }]).await;
         Self {
             remote,
             tracker,
@@ -133,7 +132,7 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
     bench.until_signed_in(true).await;
     assert!(bench.index.signed_out.is_empty());
     bench.sign_out().await;
-    change(&bench.remote.app, [Op::ConnectorGone { id: bench.id }]).await;
+    change(&bench.remote.app, [Asks::RemoveConnector(bench.id)]).await;
     let gateway = &bench.remote.net.gateway;
     meh_testing::until(async || gateway.index().signed_out, |all| all.is_empty()).await;
 }
@@ -169,7 +168,7 @@ async fn signing_out_works_and_says_so_when_the_service_cant_be_told() {
     assert!(bench.sign_out().await.may_still_be_live);
     assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
 
-    change(&bench.remote.app, [Op::ConnectorGone { id: bench.id }]).await;
+    change(&bench.remote.app, [Asks::RemoveConnector(bench.id)]).await;
     bench.until_nothing_is_let_in().await;
     assert!(!bench.is_remembered_to_be_let_in());
 }
@@ -290,7 +289,7 @@ async fn a_key_says_since_when_until_its_removed() {
         secrets: vec!["KEY".into()],
     };
     let name = "Tickets".to_owned();
-    change(&bench.remote.app, [Op::Connector { id, name, server }]).await;
+    change(&bench.remote.app, [Asks::Connector { id, name, server }]).await;
     let has_a_key = |index: &Index, has: bool| {
         let keys = index.keys.get(&id);
         keys.is_some_and(|keys| keys.contains_key("KEY") == has)
@@ -299,11 +298,16 @@ async fn a_key_says_since_when_until_its_removed() {
         has_a_key(index, false)
     })
     .await;
-    let path = format!("/v1/connectors/{id}/secrets");
     let app = &bench.remote.app;
     for (value, has) in [("hush", true), ("", false)] {
-        let set = json!({"name": "KEY", "value": value});
-        app.post::<Value>(&path, &set).await.unwrap();
+        let (connector, name) = (id, "KEY".to_owned());
+        match value {
+            "" => app
+                .ask(RemoveConnectorKey { connector, name })
+                .await
+                .unwrap(),
+            _ => sets_key(app, id, "KEY", value).await,
+        }
         until(&mut bench.news, &mut bench.index, |index| {
             has_a_key(index, has)
         })

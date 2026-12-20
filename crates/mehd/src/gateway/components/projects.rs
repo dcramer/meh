@@ -6,11 +6,9 @@ mod requests;
 mod starting;
 mod store;
 
-pub use adding::add_project;
 pub use brought::{Reported, heard};
 pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
-pub use starting::start_project;
 #[cfg(test)]
 pub use store::came_from;
 pub use store::{fit, forget_devices, load, replace_device};

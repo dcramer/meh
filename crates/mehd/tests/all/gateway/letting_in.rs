@@ -1,11 +1,8 @@
-use super::{
-    requests::{as_if_older, older_at},
-    *,
-};
+use super::*;
 use meh_link::{
     api::{members::GetLog, proof_of_key},
     keys::Purpose,
-    pairing::{Code, Joining},
+    pairing::Code,
 };
 use tokio::sync::watch;
 
@@ -19,40 +16,33 @@ fn introduces(key: &DeviceKey) -> Introduction {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_pairs_and_signs_in_with_an_older_gateway_too() {
+async fn an_app_pairs_and_signs_in() {
     let net = Net::new().await;
-    let older = older_at(&net).await;
-    for address in [net.address.clone(), older] {
-        let (key, code) = (DeviceKey::generate(), net.gateway.new_code());
-        let code = code.code.0.parse().unwrap();
-        let (paired, _) = client::pair(&address, &code, false, introduces(&key))
-            .await
-            .unwrap();
-        assert_eq!(paired.addresses, [address]);
-        let app = Client::new(paired, key).unwrap();
-        let index = app.ask(GetIndex {}).await.unwrap();
-        assert!(index.state.devices.contains_key(&app.paired().device));
-    }
+    let (key, code) = (DeviceKey::generate(), net.gateway.new_code());
+    let code = code.code.0.parse().unwrap();
+    let (paired, _) = client::pair(&net.address, &code, false, introduces(&key))
+        .await
+        .unwrap();
+    assert_eq!(paired.addresses, std::slice::from_ref(&net.address));
+    let app = Client::new(paired, key).unwrap();
+    let index = app.ask(GetIndex {}).await.unwrap();
+    assert!(index.state.devices.contains_key(&app.paired().device));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_code_and_the_log_come_from_an_older_gateway_too() {
+async fn who_made_a_code_and_who_used_it_is_in_the_log() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let older = as_if_older(&net, &app).await;
-    for app in [&app, &older] {
-        let kind = Some(DeviceKind::Phone);
-        let made = app.ask(MakeCode { kind }).await.unwrap();
-        net.join_with(made, "phone", DeviceKind::Phone).await;
-        let code = Hidden("K7Q4M2".into());
-        app.ask(TypeCode { code, device: None }).await.unwrap();
-        let limit = Some(2);
-        let log = app.ask(GetLog { limit, after: None }).await.unwrap();
-        let did = log.items.iter().map(|it| it.what.as_str());
-        let did: Vec<_> = did.collect();
-        assert_eq!(did, ["asked to add a device", did[1]]);
-        assert!(did[1].starts_with("paired the phone phone"), "{did:?}");
-    }
+    let kind = Some(DeviceKind::Phone);
+    let made = app.ask(MakeCode { kind }).await.unwrap();
+    net.join_with(made, "phone", DeviceKind::Phone).await;
+    let code = Hidden("K7Q4M2".into());
+    app.ask(TypeCode { code, device: None }).await.unwrap();
+    let limit = Some(2);
+    let log = app.ask(GetLog { limit, after: None }).await.unwrap();
+    let did: Vec<_> = log.items.iter().map(|it| it.what.as_str()).collect();
+    assert_eq!(did, ["asked to add a device", did[1]]);
+    assert!(did[1].starts_with("paired the phone phone"), "{did:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -103,29 +93,17 @@ async fn posts(address: &str, path: &str, body: Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_of_the_last_release_still_pairs_and_signs_in() {
+async fn a_worker_from_before_v2_signs_in_for_its_update_and_nothing_else() {
     let net = Net::new().await;
-    let code = net.gateway.new_code().code.0.parse().unwrap();
     let key = DeviceKey::generate();
-    let device = introduces(&key);
-    let (joining, message) = Joining::start(&code);
-    let start = json!({"message": message, "own_code": false});
-    let started = posts(&net.address, "/v1/pair/start", start).await;
-    let seen = net.gateway.certificate().fingerprint();
-    let theirs: Bytes = serde_json::from_value(started["message"].clone()).unwrap();
-    let (proving, confirmation) = joining.prove(&theirs, seen, &device).unwrap();
-    let finish = json!({
-        "attempt": started["attempt"],
-        "introduction": device,
-        "confirmation": confirmation,
-        "machine": null,
-    });
-    let finished = posts(&net.address, "/v1/pair/finish", finish).await;
-    let read = |name: &str| finished[name].clone();
-    let welcome = serde_json::from_value(read("welcome")).unwrap();
-    let confirmation = serde_json::from_value(read("confirmation")).unwrap();
-    proving.check(&welcome, &confirmation).unwrap();
-
+    let device = Introduction {
+        kind: DeviceKind::Computer,
+        ..introduces(&key)
+    };
+    let code = net.gateway.new_code().code.0.parse().unwrap();
+    client::pair(&net.address, &code, false, device.clone())
+        .await
+        .unwrap();
     let mut receipt = json!("");
     for _ in 0..3 {
         let made = posts(&net.address, "/v1/challenge", Value::Null).await;
@@ -142,6 +120,11 @@ async fn an_app_of_the_last_release_still_pairs_and_signs_in() {
         assert!(token["token"].is_string() && token["expires_in_ms"].is_u64());
         receipt = token["receipt"].clone();
         assert_eq!(net.gateway.odd_sign_ins(device.id), 0);
+    }
+    for path in ["/v1/pair/start", "/v1/index", "/v1/changes", "/v1/updates"] {
+        let refused = posts(&net.address, path, json!({})).await;
+        assert_eq!(refused["code"], "too_old", "{path}");
+        assert!(refused["error"].is_string(), "{path}");
     }
 }
 

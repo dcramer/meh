@@ -38,16 +38,16 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     assert_eq!(index.models[&plan].all[0].model.id, "big-1");
     assert!(remote.desk.without_current_models().is_empty());
 
-    let set_key = json!({"do": "set_key", "harness": "codex", "key": "sk-good-4f2a"});
-    let order = format!("/v1/workers/{worker}");
-    remote.app.post::<Value>(&order, &set_key).await.unwrap();
-    let key = ProfileId::made_at(1);
-    let profile = Op::Profile {
-        id: key,
-        harness: Harness::Codex,
-        account: Account::key("sk-good-4f2a"),
+    let typed = AddProfile {
+        id: ProfileId::made_at(1),
+        group: None,
+        from: ProfileSource::Key {
+            device: worker,
+            harness: Harness::Codex,
+            key: Hidden("sk-good-4f2a".into()),
+        },
     };
-    change(&remote.app, [profile]).await;
+    let key = remote.app.ask(typed).await.unwrap();
     until(&mut news, &mut index, |index| {
         said_by(index, key) == [worker]
     })
@@ -95,7 +95,7 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     })
     .await;
     assert_eq!(said_by(&index, key), [worker]);
-    remote.net.gateway.set(Op::ProfileGone { id: key }).unwrap();
+    change(&remote.net.itself(), [Asks::RemoveProfile(key)]).await;
     until(&mut news, &mut index, |index| {
         said_by(index, key).is_empty()
     })
@@ -110,13 +110,7 @@ async fn a_list_the_gateway_couldnt_keep_is_said_again_when_the_device_is_back()
                   BEGIN SELECT RAISE(ABORT, 'disk full'); END";
     database.execute_batch(refuse).unwrap();
     let (mut news, mut index) = remote.ready().await;
-    let order = format!("/v1/workers/{}", remote.worker);
-    let looks_again = json!({"do": "find_accounts"});
-    remote
-        .app
-        .post::<Value>(&order, &looks_again)
-        .await
-        .unwrap();
+    finds_accounts(&remote.app, remote.worker).await;
     assert!(remote.net.gateway.index().models.is_empty());
 
     database.execute_batch("DROP TRIGGER refuse").unwrap();
@@ -131,14 +125,8 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let gateway = &remote.net.gateway;
-    let newer = DeviceId::made_at(5);
-    let device = Introduction {
-        id: newer,
-        key: DeviceKey::generate().public(),
-        name: "gpu-02".into(),
-        kind: DeviceKind::Computer,
-    };
-    gateway.set(Op::Device { device }).unwrap();
+    let newer = remote.net.join("gpu-02", DeviceKind::Computer).await;
+    let newer = newer.paired().device;
     let (link, _orders) = gateway.link(newer);
     let hello = Report::Hello {
         info: WorkerInfo::default(),

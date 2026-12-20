@@ -10,7 +10,6 @@ pub use renewing::{keep_unsaved, renew_now, token_to_lend};
 use super::{
     State,
     profiles::{self, New, no_keys_for},
-    tried,
 };
 use crate::{
     gateway::{
@@ -26,7 +25,7 @@ use crate::{
 use meh_link::{
     answer::read,
     api::{
-        FinishChatGpt, FoundAccount, Hidden, Lent, Scope,
+        FoundAccount, Hidden, Lent, Scope,
         order::TryChatGpt,
         profiles::{ChatGptSignInStarted, FinishChatGptSignIn, StartChatGptSignIn},
         work::{Key, Kind},
@@ -62,22 +61,12 @@ struct Begun {
 struct Finished {
     back: String,
     until_ms: u64,
-    is: SignedIn,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct SignedIn {
-    profile: Option<ProfileId>,
-    found: FoundAccount,
+    is: ProfileId,
 }
 
 struct Back {
     address: String,
     device: DeviceId,
-    to: Option<To>,
-}
-
-struct To {
     profile: ProfileId,
     group: Option<String>,
 }
@@ -187,32 +176,12 @@ pub async fn finish(
         profile,
         group,
     } = asked;
-    let to = Some(To { profile, group });
     let back = Back {
         address,
         device,
-        to,
+        profile,
+        group,
     };
-    let SignedIn { profile, .. } = finishes_once(gateway, caller, back).await?;
-    profile.ok_or_else(|| refused(NOT_OPEN))
-}
-
-pub async fn finish_before_v2(
-    gateway: Gateway,
-    caller: Caller,
-    asked: FinishChatGpt,
-) -> Result<FoundAccount> {
-    let FinishChatGpt { back, worker } = asked;
-    let back = Back {
-        address: back,
-        device: worker,
-        to: None,
-    };
-    let SignedIn { found, .. } = finishes_once(gateway, caller, back).await?;
-    Ok(found)
-}
-
-async fn finishes_once(gateway: Gateway, caller: Caller, back: Back) -> Result<SignedIn> {
     let by = caller.device();
     let mark = sum_of(back.address.as_bytes());
     let key = Key::new(Kind::FinishedSignIns, format!("chatgpt/{by}/{mark}"));
@@ -245,25 +214,22 @@ async fn finishes_once(gateway: Gateway, caller: Caller, back: Back) -> Result<S
         let view = core.view();
         let finished = view.mine::<State>().chatgpt.finished.get(&by);
         let its = finished.filter(|its| its.back == mark);
-        its.map(|its| its.is.clone())
-            .ok_or_else(|| refused(NOT_OPEN))
+        its.map(|its| its.is).ok_or_else(|| refused(NOT_OPEN))
     })
 }
 
 fn again(view: &View, begun: &Begun, back: &Back) -> Result<Option<ProfileId>> {
     let state = &view.index().state;
-    let to = back.to.as_ref();
-    if to.is_some_and(|to| begun.again.is_some_and(|again| again != to.profile)) {
+    let to = back.profile;
+    if begun.again.is_some_and(|again| again != to) {
         return Err(refused(NOT_OPEN));
     }
-    let known = to.map(|to| to.profile);
-    let known = known.filter(|id| state.profiles.contains_key(id));
+    let known = Some(to).filter(|id| state.profiles.contains_key(id));
     let again = begun.again.or(known);
     if again.is_some() {
         return Ok(again);
     }
-    let group = to.and_then(|to| to.group.clone());
-    no_keys_for(state, back.device, &group).map_or(Ok(None), Err)
+    no_keys_for(state, back.device, &back.group).map_or(Ok(None), Err)
 }
 
 async fn finishes(
@@ -305,28 +271,19 @@ fn is_the_same(
     caller: &Caller,
     profile: ProfileId,
     session: &Session,
-) -> Result<SignedIn> {
+) -> Result<ProfileId> {
     let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
-    let account = gateway.with(|core| {
+    gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let (name, account) = whose(step, profile, session)?;
             let given = Some(Given::ByYou);
             let id = secret(&account);
             step.secrets().set(&id, session.kept(), given)?;
             step.log(format!("signed in to {name} again"));
-            let email = session.email.clone();
-            let its = account.clone();
-            step.change(move |state: &mut State| drop(state.chatgpt.unsaved.remove(&its)));
-            Ok(Account::ChatGpt { id: account, email })
+            step.change(move |state: &mut State| drop(state.chatgpt.unsaved.remove(&account)));
+            Ok(profile)
         })
-    })?;
-    let found = FoundAccount {
-        harness: agent(),
-        account,
-        models: vec![],
-    };
-    let profile = Some(profile);
-    Ok(SignedIn { profile, found })
+    })
 }
 
 fn whose(step: &mut Step, profile: ProfileId, session: &Session) -> Result<(String, String)> {
@@ -357,32 +314,27 @@ async fn is_new(
     caller: Caller,
     back: Back,
     session: &Session,
-) -> Result<SignedIn> {
+) -> Result<ProfileId> {
     let (by, account) = (caller.device(), account_of(session));
     super::adding::is_wanted(gateway, &caller, back.device, agent())?;
     let found = tries(gateway, &caller, back.device, account.clone(), session).await?;
     let caller = gateway.lets_in(by, &[Scope::Profiles])?;
     let kept = Secret::new(session.kept());
-    let profile = gateway.with(|core| {
+    gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let harness = agent();
-            let Some(To { profile, group }) = back.to else {
-                tried::works(step, by, harness, account, kept);
-                return Ok(None);
-            };
             let new = New {
-                id: profile,
-                group,
+                id: back.profile,
+                group: back.group,
                 harness,
                 account,
                 secret: Some(kept),
             };
             let id = profiles::takes(step, new)?;
-            super::models_found(step, back.device, id, harness, found.models.clone())?;
-            Ok(Some(id))
+            super::models_found(step, back.device, id, harness, found.models)?;
+            Ok(id)
         })
-    })?;
-    Ok(SignedIn { profile, found })
+    })
 }
 
 async fn tries(

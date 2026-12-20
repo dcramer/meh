@@ -12,7 +12,7 @@ use meh_link::{
     pairing::{
         Attempt, CODE_LIFETIME_MS, Code, DeviceKind, Introduction, Offer, PairError, Welcome,
     },
-    shared::{self, Refused},
+    shared,
 };
 use meh_proto::id::DeviceId;
 use std::collections::HashMap;
@@ -121,7 +121,7 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
     let name = another.unwrap_or_else(|| device.name.clone());
     step.edit(|state| {
         if state.devices.contains_key(&id) {
-            return Err(Refused::Removed.into());
+            return Err(GatewayError::Removed);
         }
         state.add_device(Introduction { name, ..device });
         if let Some(its) = state.devices.get_mut(&id).filter(|_| is_asked_about) {

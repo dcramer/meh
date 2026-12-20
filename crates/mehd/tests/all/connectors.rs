@@ -1,3 +1,4 @@
+use crate::asks::{Asks, change, sets_key};
 use crate::place::{Place, until_heard};
 use axum::{Json, Router, routing::post};
 use meh_link::{
@@ -13,7 +14,6 @@ use meh_proto::{
     event::{Event, EventKind},
     id::{ConnectorId, ThreadId},
 };
-use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -146,12 +146,12 @@ impl Place {
 
     async fn with_a_thread_and_server(server: impl FnOnce(&Self) -> McpServer) -> Self {
         let place = Self::with_a_gateway().await.with_a_project().await;
-        let connector = Op::Connector {
+        let connector = Asks::Connector {
             id: ConnectorId::made_at(1),
             name: "Notes".into(),
             server: server(&place),
         };
-        place.change(place.person(), [connector]).await;
+        change(place.person(), [connector]).await;
         place.start_and_be_heard("Race").await;
         place
     }
@@ -480,25 +480,28 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     site.lock().unwrap().lasts_ms = 600_000;
     let place = Place::with_a_thread_and_server(|_| server).await;
     assert_eq!(Agent::start(&place).tools(), ["notes_one"]);
+    let lists = site.lock().unwrap().lists;
     place.start_and_be_heard("Second").await;
     assert_eq!(Agent::start(&place).tools(), ["notes_one"]);
-    assert_eq!(site.lock().unwrap().lists, 1, "they last ten minutes");
+    let again = site.lock().unwrap().lists;
+    assert_eq!(again, lists, "they last ten minutes");
 
     let (server, site) = a_site().await;
     site.lock().unwrap().tools = vec!["one"];
     let place = Place::with_a_thread_and_server(|_| server).await;
     let mut agent = Agent::start(&place);
     assert_eq!(agent.tools(), ["notes_one"]);
+    let lists = site.lock().unwrap().lists;
     site.lock().unwrap().tools = vec!["one", "two"];
     assert_eq!(agent.tools(), ["notes_one"], "this thread's stay the same");
-    assert_eq!(site.lock().unwrap().lists, 1);
+    assert_eq!(site.lock().unwrap().lists, lists);
 
     place.start_and_be_heard("Second").await;
     let mut agent = Agent::start(&place);
     assert_eq!(agent.tools(), ["notes_one", "notes_two"]);
     let two = agent.ask("tools/call", json!({"name": "notes_two", "arguments": {}}));
     assert!(two["result"].is_object(), "{two}");
-    assert_eq!(site.lock().unwrap().lists, 2);
+    assert_eq!(site.lock().unwrap().lists, lists + 1);
 
     site.lock().unwrap().hangs = true;
     place.start_and_be_heard("Third").await;
@@ -564,9 +567,7 @@ async fn how_each_call_went_is_known_without_what_was_said() {
     };
     assert!(place.events(race).await.iter().any(notes_say));
 
-    let key = json!({"name": "NOTES_KEY", "value": KEY});
-    let path = format!("/v1/connectors/{}/secrets", notes);
-    place.person().post::<Value>(&path, &key).await.unwrap();
+    sets_key(place.person(), notes, "NOTES_KEY", KEY).await;
     place.start_and_be_heard("Other").await;
     let mut agent = Agent::start(&place);
     let closed = agent.ask("tools/call", call("close"));

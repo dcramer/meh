@@ -1,11 +1,14 @@
 use super::*;
+use crate::gateway::bench::{Adds, Bench, allow, project, summary};
 use crate::gateway::components::usage::Book;
-use crate::gateway::{
-    bench::{Bench, allow, project, summary},
-    changes::{Op, Signed},
-};
 use meh_link::{
-    api::{Report, WorkerInfo, agents::Models},
+    api::{
+        Report, WorkerInfo,
+        agents::Models,
+        members::RemoveDevice,
+        profiles::RemoveProfile,
+        settings::{Change, Grouped},
+    },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
@@ -156,7 +159,7 @@ impl Office {
                 name: format!("gpu-0{at}"),
                 kind: DeviceKind::Computer,
             };
-            bench.gateway.set(Op::Device { device }).unwrap();
+            bench.gateway.set(Adds::Device { device }).unwrap();
             links.insert(id, bench.gateway.link(id).0);
             id
         });
@@ -174,7 +177,7 @@ impl Office {
             plan: None,
         };
         let harness = Harness::Codex;
-        let profile = Op::Profile {
+        let profile = Adds::Profile {
             id,
             harness,
             account,
@@ -234,25 +237,17 @@ fn a_device_speaks_only_for_profiles_it_could_use() {
     let [worker, ungrouped] = office.workers;
     let [plan, theirs] = ["dana@acme.dev", "kim@acme.dev"].map(|its| office.profile(its));
     let group = |name: &str| Some(name.to_owned());
-    let (app, key) = (device(9), DeviceKey::generate());
-    let laptop = Introduction {
-        id: app,
-        key: key.public(),
-        name: "laptop".into(),
-        kind: DeviceKind::App,
-    };
     let gateway = &office.bench.gateway;
-    gateway.set(Op::Device { device: laptop }).unwrap();
-    let home = Op::ProfileGroup {
-        id: theirs,
+    let home = Change::Group {
+        of: Grouped::Profile(theirs),
         group: group("Home"),
     };
-    let work = Op::DeviceGroup {
-        id: worker,
+    let work = Change::Group {
+        of: Grouped::Device(worker),
         group: group("Work"),
     };
-    let groups = Signed::all([home, work], None, app, &key);
-    gateway.change(app, &groups).unwrap();
+    gateway.set(home).unwrap();
+    gateway.set(work).unwrap();
     let of = || list("1.0.0", [usual("big")]);
     office.says(worker, [(theirs, of()), (ProfileId::made_at(9), of())]);
     assert!(office.models().is_empty());
@@ -270,15 +265,15 @@ fn a_list_goes_with_its_device_and_with_its_profile() {
         office.says(worker, [(plan, of()), (other, of())]);
     }
     let gateway = office.bench.gateway.clone();
-    gateway.set(Op::ProfileGone { id: other }).unwrap();
+    gateway.set(RemoveProfile { profile: other }).unwrap();
     assert_eq!(office.models().keys().collect::<Vec<_>>(), [&plan]);
-    gateway.set(Op::DeviceGone { id: a }).unwrap();
+    gateway.set(RemoveDevice { device: a }).unwrap();
     assert_eq!(office.models()[&plan].said_by, [b].into());
 
     let of = || list("1.0.0", [usual("big")]);
     office.says(b, [(plan, of()), (other, of())]);
     assert_eq!(office.models().len(), 1, "it's gone for good");
-    gateway.set(Op::DeviceGone { id: b }).unwrap();
+    gateway.set(RemoveDevice { device: b }).unwrap();
     assert!(office.models().is_empty());
 }
 
@@ -331,8 +326,8 @@ fn the_newest_reading_of_each_limit_is_shown_and_only_for_profiles_there_are() {
     let shown = gateway.index().quotas;
     assert_eq!(shown, [(profile, vec![week, five])].into());
     assert_eq!(office.bench.opened_again().index().quotas, shown);
-    let no_threads = Op::DeviceThreads {
-        id: worker,
+    let no_threads = Change::DeviceThreads {
+        device: worker,
         on: false,
     };
     gateway.set(no_threads).unwrap();

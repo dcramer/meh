@@ -1,8 +1,5 @@
 use super::*;
-use meh_link::{
-    client::Paired,
-    concern::{Concern, Suspended},
-};
+use meh_link::{client::Paired, concern::Concern};
 use std::path::Path;
 use tokio::task::JoinSet;
 
@@ -101,18 +98,12 @@ async fn a_copied_key_is_noticed_and_still_let_in() {
 
     let id = paired.device;
     let why = Some(Concern::CopiedKey);
-    let suspended = Some(Suspended { since_ms: 1, why });
-    net.gateway
-        .set(Op::DeviceSuspended { id, suspended })
-        .unwrap();
+    change(&net.itself(), [Asks::Suspend(id)]).await;
     assert!(!net.is_asked_about(&paired), "that was the answer");
     let device = net.gateway.index().state.devices[&id].clone();
     let its = device.suspended.unwrap();
     assert_eq!(its.why, why, "it still says why");
-    let suspended = None;
-    net.gateway
-        .set(Op::DeviceSuspended { id, suspended })
-        .unwrap();
+    change(&net.itself(), [Asks::Resume(id)]).await;
     for (who, odd) in [(&copy, 0), (&own, 1), (&copy, 2)] {
         signs_in(&paired, who).await;
         assert_eq!(net.gateway.odd_sign_ins(id), odd, "it's watched afresh");

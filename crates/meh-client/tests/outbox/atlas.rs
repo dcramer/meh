@@ -2,9 +2,9 @@ use meh_client::{link::Link, now_ms};
 use meh_link::{
     api::{
         Endpoint, Index,
-        devices::GetIndex,
         members::{ResumeDevice, SettleQuestion, SuspendDevice},
-        projects::RemoveProject,
+        profiles::{AddProfile, GetAccounts, ProfileSource},
+        projects::{AddProject, AddProjectFrom, RemoveProject},
         threads::ListEvents,
     },
     client::{self, Client, Paired},
@@ -22,11 +22,7 @@ use meh_testing::Timeline;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
     desk::Desk,
-    gateway::{
-        Gateway,
-        changes::{Op, Signed},
-        http,
-    },
+    gateway::{Gateway, http},
     home::Home,
     link,
     runner::{
@@ -37,7 +33,6 @@ use mehd::{
     store::Store,
     worker::Worker,
 };
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -234,6 +229,7 @@ pub struct Atlas {
     time: Timeline,
     gateway: Gateway,
     line: watch::Sender<Line>,
+    direct: String,
     address: String,
     app: Client,
     pub project: ProjectId,
@@ -291,12 +287,6 @@ async fn stand_between(gateway: String, line: watch::Receiver<Line>) -> String {
     address
 }
 
-async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
-    let index: Index = app.ask(GetIndex {}).await.unwrap();
-    let changes = Signed::all(ops, index.newest, app.paired().device, app.key());
-    app.post::<()>("/v1/changes", &changes).await.unwrap();
-}
-
 impl Atlas {
     pub fn new() -> Self {
         let dir = meh_testing::Folder::new();
@@ -341,31 +331,30 @@ impl Atlas {
             let code = gateway.new_code().code.0.parse().unwrap();
             let paired = client::pair(&direct, &code, false, introduction).await;
             let app = Client::new(paired.unwrap().0, key).unwrap();
-            let named = Op::Project {
-                id: project,
-                name: "api".into(),
-            };
-            let used = Op::Profile {
-                id: profile,
+            let from = ProfileSource::Found {
                 harness: Harness::Codex,
                 account: account(),
             };
-            change(&app, [named, used]).await;
-            let to_worker = format!("/v1/workers/{own}");
-            for asked in [
-                json!({"do": "find_accounts"}),
-                json!({"do": "checkout", "project": project, "path": dir.repository("repo")}),
-            ] {
-                app.post::<Value>(&to_worker, &asked).await.unwrap();
-            }
-            (gateway, app, stand_between(direct, seen).await)
+            let (id, group) = (profile, None);
+            app.ask(AddProfile { id, group, from }).await.unwrap();
+            app.ask(GetAccounts { device: own }).await.unwrap();
+            let path = dir.repository("api").display().to_string();
+            let from = AddProjectFrom::Folder { device: own, path };
+            app.ask(AddProject { project, from }).await.unwrap();
+            (
+                gateway,
+                app,
+                direct.clone(),
+                stand_between(direct, seen).await,
+            )
         };
-        let (gateway, app, address) = time.block_on(set_up);
+        let (gateway, app, direct, address) = time.block_on(set_up);
         let atlas = Self {
             dir,
             time,
             gateway,
             line,
+            direct,
             address,
             app,
             project,
@@ -430,7 +419,10 @@ impl Atlas {
             name: "forge".into(),
             kind: DeviceKind::Computer,
         };
-        self.gateway.set(Op::Device { device }).unwrap();
+        let code = self.gateway.new_code().code.0.parse().unwrap();
+        let direct = self.direct.clone();
+        let pairs = async { client::pair(&direct, &code, false, device).await };
+        self.time.block_on(pairs).unwrap();
         id
     }
 

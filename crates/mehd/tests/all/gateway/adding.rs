@@ -1,21 +1,32 @@
 use super::*;
 use meh_link::{
     answer::Answer,
-    api::{Order, Report, What, order},
+    api::{
+        Order, Report, What, order,
+        projects::{AddProject, AddProjectFrom},
+    },
 };
 
 const API: &str = "https://github.com/acme/api.git";
 
-fn from(remote: &str) -> Value {
-    json!({"id": ProjectId::made_at(1), "from": {"remote": remote}})
+fn from(remote: &str) -> AddProject {
+    let remote = remote.to_owned();
+    AddProject {
+        project: ProjectId::made_at(1),
+        from: AddProjectFrom::Remote { remote },
+    }
 }
 
-fn at(worker: DeviceId, path: &str) -> Value {
-    json!({"id": ProjectId::made_at(1), "from": {"worker": worker, "path": path}})
+fn at(device: DeviceId, path: &str) -> AddProject {
+    let path = path.to_owned();
+    AddProject {
+        project: ProjectId::made_at(1),
+        from: AddProjectFrom::Folder { device, path },
+    }
 }
 
-async fn add(app: &Client, project: &Value) -> ProjectId {
-    app.post("/v1/projects", project).await.unwrap()
+async fn add(app: &Client, project: &AddProject) -> ProjectId {
+    app.ask(project.clone()).await.unwrap().project
 }
 
 impl Net {
@@ -37,12 +48,14 @@ impl Net {
 
 async fn has_in_work(app: &Client, remote: &str) {
     let id = ProjectId::made_at(1);
-    let (name, remote) = ("site".to_owned(), Some(remote.to_owned()));
+    let (name, remote) = ("site".to_owned(), remote.to_owned());
     let group = Some("Work".to_owned());
     let ops = [
-        Op::Project { id, name },
-        Op::ProjectRemote { id, remote },
-        Op::ProjectGroup { id, group },
+        Asks::Cloned { id, name, remote },
+        Asks::Set(Change::Group {
+            of: Grouped::Project(id),
+            group,
+        }),
     ];
     change(app, ops).await;
 }
@@ -90,23 +103,23 @@ async fn adding_again_answers_with_the_project_thats_there() {
     let without = r.net.folder("notes", None);
     for first in [from(API), at(r.worker, &with), at(r.worker, &without)] {
         let id = add(&r.app, &first).await;
-        assert_eq!(json!(id), first["id"]);
+        assert_eq!(id, first.project);
         let there = r.net.projects();
         assert_eq!(add(&r.app, &first).await, id, "the answer was lost");
         let mut later = first;
-        later["id"] = json!(ProjectId::made_at(2));
+        later.project = ProjectId::made_at(2);
         assert_eq!(add(&r.app, &later).await, id, "someone adds it again");
         assert_eq!(r.net.projects(), there);
     }
 
     let gone = from("https://github.com/acme/old");
     let id = add(&r.app, &gone).await;
-    change(&r.app, [Op::ProjectGone { id }]).await;
-    let why = refusal(r.app.post("/v1/projects", &gone).await);
+    change(&r.app, [Asks::RemoveProject(id)]).await;
+    let why = refusal(r.app.ask(gone).await);
     assert!(why.contains("was removed"), "{why}");
 
     let id = add(&r.app, &at(r.worker, &without)).await;
-    change(&r.app, [Op::ProjectGone { id }]).await;
+    change(&r.app, [Asks::RemoveProject(id)]).await;
     let new = add(&r.app, &at(r.worker, &without)).await;
     assert_ne!(new, id, "a removed one isn't what it's used for");
 }
@@ -132,7 +145,7 @@ async fn a_folder_joins_the_group_of_its_owners_projects() {
 
     let nowhere = at(r.worker, "/nowhere/at/all");
     let there = r.net.projects();
-    let refused = r.app.post::<Value>("/v1/projects", &nowhere).await;
+    let refused = r.app.ask(nowhere).await;
     let Err(ClientError::Refused { code, message }) = refused else {
         panic!("{refused:?}");
     };
@@ -143,13 +156,8 @@ async fn a_folder_joins_the_group_of_its_owners_projects() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_a_worker_brings_joins_its_owners_group_too() {
-    let remote = remote().await;
+    let remote = remote_of(Net::new().await, Some(API.to_owned())).await;
     let (mut news, mut index) = remote.ready().await;
-    let its_remote = Op::ProjectRemote {
-        id: remote.project,
-        remote: Some(API.into()),
-    };
-    change(&remote.app, [its_remote]).await;
     let thread = remote.start("one").await;
     let idle = |index: &Index| {
         let its = index.threads.get(&thread);
@@ -239,7 +247,7 @@ async fn a_folder_goes_to_the_project_someone_else_added_meanwhile() {
     let adding = tokio::spawn(async move { add(&asker, &asked).await });
     worker.sees(API).await;
     let (order, first) = worker.told_to_use().await;
-    assert_eq!(json!(first), folder["id"]);
+    assert_eq!(first, folder.project);
     assert!(net.projects().is_empty(), "not before the worker has it");
     let theirs = add(&app, &from("git@github.com:acme/api")).await;
     worker.answers(&order, Ok(Value::Null));
@@ -256,9 +264,9 @@ async fn a_folder_is_added_whole_or_not_at_all() {
     let app = net.join("laptop", DeviceKind::App).await;
     let mut worker = ByHand::new(&net).await;
     let folder = at(worker.worker, "/srv/api");
-    let adding = |folder: &Value| {
+    let adding = |folder: &AddProject| {
         let (app, folder) = (app.clone(), folder.clone());
-        tokio::spawn(async move { app.post::<Value>("/v1/projects", &folder).await })
+        tokio::spawn(async move { app.ask(folder).await })
     };
 
     let asked = adding(&folder);
@@ -280,7 +288,7 @@ async fn a_folder_is_added_whole_or_not_at_all() {
     let asked = adding(&at(worker.worker, "/srv/api"));
     worker.sees("https://github.com/acme/web").await;
     let (order, id) = worker.told_to_use().await;
-    net.gateway.set(Op::DeviceGone { id: device }).unwrap();
+    change(&net.itself(), [Asks::RemoveDevice(device)]).await;
     worker.answers(&order, Ok(Value::Null));
     assert!(soon(asked).await.unwrap().is_err());
     assert!(!net.projects().contains_key(&id), "it was removed by then");
@@ -314,7 +322,7 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
         }
     });
     let folder = at(worker, &net.folder("api", Some(API)));
-    let refused = soon(app.post::<Value>("/v1/projects", &folder)).await;
+    let refused = soon(app.ask(folder)).await;
     let Err(ClientError::Refused { code, message }) = refused else {
         panic!("{refused:?}");
     };
@@ -322,7 +330,7 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
     assert_eq!(message, "that device's meh needs an update first");
     assert!(net.projects().is_empty());
     let away = at(DeviceId::made_at(9), "/srv/api");
-    let error = app.post::<Value>("/v1/projects", &away).await.unwrap_err();
+    let error = app.ask(away).await.unwrap_err();
     assert_eq!(error.to_string(), "that device is offline");
 }
 
@@ -331,25 +339,27 @@ async fn accounts_added_twice_are_one_profile_each() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
     let desktop = net.join("desktop", DeviceKind::App).await;
-    let account = |email: &str| {
-        let account = Account::Subscription {
-            email: Some(email.into()),
-            plan: None,
-        };
-        json!({"id": ProfileId::made_at(1), "harness": Harness::Codex, "account": account})
+    let account = |email: &str, group: Option<&str>| AddProfile {
+        id: ProfileId::made_at(1),
+        group: group.map(str::to_owned),
+        from: ProfileSource::Found {
+            harness: Harness::Codex,
+            account: Account::Subscription {
+                email: Some(email.into()),
+                plan: None,
+            },
+        },
     };
-    let both = |group: Value| {
-        let accounts = ["dana@acme.dev", "sam@client.co"].map(account);
-        json!({"accounts": accounts, "group": group})
+    let both = async |app: &Client, group| {
+        let mut ids = vec![];
+        for email in ["dana@acme.dev", "sam@client.co"] {
+            ids.push(app.ask(account(email, group)).await.unwrap());
+        }
+        ids
     };
-    let post = async |app: &Client, add: &Value| {
-        let ids = app.post::<Vec<ProfileId>>("/v1/profiles", add).await;
-        ids.unwrap()
-    };
-    let (one, other) = (both(json!("Work")), both(json!("Work")));
-    let (ids, same) = tokio::join!(post(&app, &one), post(&desktop, &other));
+    let (ids, same) = tokio::join!(both(&app, Some("Work")), both(&desktop, Some("Work")));
     assert_eq!(ids, same);
-    assert_eq!(post(&app, &both(Value::Null)).await, ids);
+    assert_eq!(both(&app, None).await, ids);
     let profiles = net.gateway.index().state.profiles;
     let of = |id| (profiles[id].name.as_str(), profiles[id].group.as_deref());
     assert_eq!(of(&ids[0]), ("Codex", Some("Work")));
@@ -357,11 +367,12 @@ async fn accounts_added_twice_are_one_profile_each() {
     assert_eq!(profiles.len(), 2);
 
     let id = ids[0];
-    change(&app, [Op::ProfileGone { id }]).await;
-    let mut again = account("dana@acme.dev");
-    again["id"] = json!(id);
-    let again = json!({"accounts": [again]});
-    let why = refusal(app.post("/v1/profiles", &again).await);
+    change(&app, [Asks::RemoveProfile(id)]).await;
+    let again = AddProfile {
+        id,
+        ..account("dana@acme.dev", None)
+    };
+    let why = refusal(app.ask(again).await);
     assert!(why.contains("was removed"), "{why}");
 }
 
@@ -398,25 +409,11 @@ async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_client_adds_projects_and_profiles() {
+async fn a_project_needs_a_real_address() {
     let net = Net::new().await;
-    let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let its_own = at(worker.paired().device, "/srv/api");
-    let new = json!({"worker": worker.paired().device, "name": "api"});
-    let new = json!({"id": ProjectId::made_at(1), "from": new});
-    let none = json!({"accounts": []});
-    for (path, body) in [
-        ("/v1/projects", from(API)),
-        ("/v1/projects", its_own),
-        ("/v1/projects", new),
-        ("/v1/profiles", none),
-    ] {
-        let why = refusal(worker.post(path, &body).await);
-        assert!(why.contains("only a client"), "{path}: {why}");
-    }
     let app = net.join("laptop", DeviceKind::App).await;
     for nothing in [" ", "hello"] {
-        let why = refusal(app.post("/v1/projects", &from(nothing)).await);
+        let why = refusal(app.ask(from(nothing)).await);
         assert!(why.contains("address"), "{why}");
     }
     let id = add(&app, &from(&format!(" {API} "))).await;

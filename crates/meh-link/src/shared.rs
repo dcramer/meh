@@ -36,21 +36,6 @@ impl State {
         self.devices.insert(id, Device::new(name, kind, key));
     }
 
-    pub fn put_profile(&mut self, id: ProfileId, harness: Harness, account: Account) {
-        let known = self.profiles.remove(&id);
-        let (name, group) = known.map_or_else(
-            || (harness.short_name().to_owned(), None),
-            |known| (known.name, known.group),
-        );
-        let profile = Profile {
-            name,
-            harness,
-            account,
-            group,
-        };
-        self.profiles.insert(id, profile);
-    }
-
     pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = (&str, &Picked)> {
         let project = self.projects.get(&project);
         let all = project.into_iter().flat_map(|project| {
@@ -400,22 +385,6 @@ pub struct State {
     pub skills: BTreeMap<String, Skills>,
     #[serde(default)]
     pub install: Option<Uuid>,
-}
-
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum Refused {
-    #[error("that change isn't signed by a device you've paired")]
-    NotAMember,
-    #[error("that change's signature is wrong")]
-    BadSignature,
-    #[error("that change can't be read. The other device may need an update")]
-    Unreadable,
-    #[error("that device was removed. Pair it again to use it")]
-    Removed,
-    #[error(
-        "that change is dated {0} ms in the future; check the clock on the device that made it"
-    )]
-    TooFarAhead(u64),
 }
 
 pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {

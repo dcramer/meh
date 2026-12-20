@@ -1,7 +1,9 @@
+use crate::asks::{Asks, change, checks_out, finds_accounts};
 use meh_link::{
     api::{
         Index, StartThread,
         devices::GetIndex,
+        settings::Change,
         threads::{AnswerQuestion, ArchiveThread, ListEvents},
     },
     client::{Client, Paired},
@@ -17,7 +19,6 @@ use meh_proto::{
     profile::{Account, Harness},
     thread::Summary,
 };
-use mehd::gateway::changes::{Op, Signed};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use std::{
@@ -365,13 +366,6 @@ impl Place {
         (client, index)
     }
 
-    pub async fn change(&self, client: &Client, ops: impl IntoIterator<Item = Op>) {
-        let index: Index = client.ask(GetIndex {}).await.unwrap();
-        let own = client.paired().device;
-        let signed = Signed::all(ops, index.newest, own, client.key());
-        client.post::<Value>("/v1/changes", &signed).await.unwrap();
-    }
-
     pub async fn with_a_project(self) -> Self {
         self.with_a_project_set_up_by(None).await
     }
@@ -383,18 +377,18 @@ impl Place {
         let now = now_ms();
         let (project, profile) = (ProjectId::made_at(now), ProfileId::made_at(now));
         let ops = [
-            Op::Project {
+            Asks::Project {
                 id: project,
                 name: "api".into(),
             },
-            Op::ProjectSetup {
-                id: project,
+            Asks::Set(Change::ProjectSetup {
+                project,
                 setup: Setup {
                     script: script.map(str::to_owned),
                     ..Setup::default()
                 },
-            },
-            Op::Profile {
+            }),
+            Asks::Profile {
                 id: profile,
                 harness: Harness::ClaudeCode,
                 account: Account::Subscription {
@@ -403,15 +397,10 @@ impl Place {
                 },
             },
         ];
-        self.change(&client, ops).await;
+        change(&client, ops).await;
         let worker = index.workers.keys().next().unwrap();
-        let checkout = json!({"do": "checkout", "project": project, "path": repo});
-        let path = format!("/v1/workers/{worker}");
-        client.post::<Value>(&path, &checkout).await.unwrap();
-        client
-            .post::<Value>(&path, &json!({"do": "find_accounts"}))
-            .await
-            .unwrap();
+        checks_out(&client, *worker, project, &repo).await;
+        finds_accounts(&client, *worker).await;
         self.until_index(is_signed_in).await;
         self
     }

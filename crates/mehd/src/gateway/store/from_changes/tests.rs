@@ -2,7 +2,6 @@ use super::{
     super::{STEPS, Store},
     *,
 };
-use crate::gateway::changes::Op;
 use crate::migrate::migrate;
 use meh_link::shared::State;
 use meh_proto::id::{DeviceId, ProjectId};
@@ -12,7 +11,6 @@ use std::{collections::HashSet, mem::discriminant, path::PathBuf};
 
 pub const OLD: &str = include_str!("old.sql");
 const KINDS: usize = 32;
-const KINDS_TODAY: usize = 31;
 
 struct Old {
     _folder: meh_testing::Folder,
@@ -117,11 +115,6 @@ fn the_old_database_has_a_change_of_every_kind() {
     let mut all = db.prepare("SELECT change FROM changes").unwrap();
     let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
     let all: Vec<_> = all.map(Result::unwrap).collect();
-    let known = all
-        .iter()
-        .filter_map(|text| serde_json::from_str(text).ok());
-    let kinds: HashSet<_> = known.map(|op: Op| discriminant(&op)).collect();
-    assert_eq!(kinds.len(), KINDS_TODAY);
     let frozen = all.iter().filter_map(|text| read(text));
     let frozen: HashSet<_> = frozen.map(|change| discriminant(&change.op)).collect();
     assert_eq!(frozen.len(), KINDS);

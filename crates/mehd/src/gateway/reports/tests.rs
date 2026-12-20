@@ -1,10 +1,10 @@
 use super::*;
-use crate::gateway::{
-    bench::{Bench, Worker, allow, summary},
-    changes::Op,
-};
+use crate::gateway::bench::{Bench, Worker, allow, summary};
 use meh_link::{
-    api::{AgentVersion, AgentsThere, Index, Line, ProjectsThere, ThreadsThere, UpdateThere},
+    api::{
+        AgentVersion, AgentsThere, Index, Line, ProjectsThere, ThreadsThere, UpdateThere,
+        members::RemoveDevice,
+    },
     build::Running,
     concern::Concern,
     release::Version,
@@ -225,7 +225,7 @@ fn a_device_that_went_leaves_the_index_of_those_who_only_hear_the_news() {
     worker.reports(gateway, Report::Load { load });
     let (mut index, mut news) = gateway.news();
     assert!(index.loads.contains_key(&worker.id));
-    gateway.set(Op::DeviceGone { id: worker.id }).unwrap();
+    gateway.set(RemoveDevice { device: worker.id }).unwrap();
     while let Ok((_, heard)) = news.try_recv() {
         index.apply(heard);
     }

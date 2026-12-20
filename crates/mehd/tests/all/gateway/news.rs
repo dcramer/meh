@@ -164,7 +164,7 @@ async fn news_for_a_device_you_removed_is_dropped() {
     apart.starts(&apart.here, "Child", Some(parent)).await;
     letters(&apart.here, is_waiting).await;
     let id = apart.there.own();
-    apart.net.gateway.set(Op::DeviceGone { id }).unwrap();
+    change(&apart.net.itself(), [Asks::RemoveDevice(id)]).await;
     letters(&apart.here, <[_]>::is_empty).await;
 }
 
@@ -333,7 +333,7 @@ async fn a_subthread_on_another_device_is_unread_if_nobody_waits_for_it() {
 async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over() {
     let mut apart = Apart::new().await;
     let (id, name) = (apart.project, "api".into());
-    apart.net.gateway.set(Op::Project { id, name }).unwrap();
+    change(&apart.net.itself(), [Asks::Project { id, name }]).await;
     apart.links().await;
     let knows_project = async || apart.there.state().projects.contains_key(&id);
     meh_testing::until(knows_project, |knows| *knows).await;

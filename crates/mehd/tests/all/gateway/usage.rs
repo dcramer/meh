@@ -50,7 +50,7 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
         until_used(&remote.app, 2).await;
         remote.link.abort();
     }
-    let gone = [Op::DeviceGone { id: remote.worker }];
+    let gone = [Asks::RemoveDevice(remote.worker)];
     change(&remote.app, gone).await;
     until_used(&remote.app, 2).await;
 }
@@ -59,7 +59,7 @@ async fn what_was_used_counts_once_even_if_nobody_saw_it_and_its_thread_is_gone(
 async fn a_question_about_usage_needs_periods_in_order() {
     let remote = remote().await;
     for since in ["", "x", "2,1", "1,1"] {
-        let path = format!("/v1/usage?since={since}");
+        let path = format!("/v2/usage?since={since}");
         let refused = remote.app.get::<UsageKept>(&path).await.unwrap_err();
         let ClientError::Refused { code, .. } = refused else {
             panic!("{refused}");

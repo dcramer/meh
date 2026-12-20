@@ -2,13 +2,10 @@ use meh_link::{
     pairing::{Bytes, Introduction},
     shared::{Connector, Device, Project},
 };
-use meh_proto::{
-    hlc::Stamp,
-    id::{ConnectorId, DeviceId, ProjectId},
-};
-use mehd::gateway::changes::{Change, Op};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -68,19 +65,18 @@ fn rows<I: DeserializeOwned, T: DeserializeOwned>(db: &Connection, kind: &str) -
     all.map(read).collect()
 }
 
-fn put(db: &Connection, op: Op) {
-    let slot = op.slot();
-    let stamp = Stamp {
-        ms: 1,
-        count: 0,
-        device: DeviceId::made_at(1),
-    };
-    let change = serde_json::to_string(&Change { stamp, op }).unwrap();
+fn put(db: &Connection, slot: &str, mut change: Value) {
+    change["stamp"] = json!({"ms": 1, "count": 0, "device": DeviceId::made_at(1)});
     db.execute(
         "INSERT INTO changes (slot, change, signature) VALUES (?1, ?2, x'')",
-        params![slot, change],
+        params![slot, change.to_string()],
     )
     .unwrap();
+}
+
+fn put_device(db: &Connection, device: &Introduction) {
+    let change = json!({"set": "device", "device": device});
+    put(db, &format!("device/{}", device.id), change);
 }
 
 pub fn older(from: &Path, to: &Path) {
@@ -102,37 +98,30 @@ pub fn older(from: &Path, to: &Path) {
             gateway,
             ..
         } = device;
-        put(
-            &db,
-            Op::Device {
-                device: Introduction {
-                    id,
-                    key,
-                    name,
-                    kind,
-                },
-            },
-        );
+        let device = Introduction {
+            id,
+            key,
+            name,
+            kind,
+        };
+        put_device(&db, &device);
         let (addresses, certificate) = match gateway {
             Some(gateway) => (gateway.addresses, gateway.certificate),
             None => (vec![], Bytes(vec![])),
         };
-        put(
-            &db,
-            Op::Gateway {
-                id,
-                addresses,
-                certificate,
-            },
-        );
+        let change = json!({
+            "set": "gateway", "id": id, "addresses": addresses, "certificate": certificate,
+        });
+        put(&db, &format!("device/{id}/gateway"), change);
     }
     for (id, project) in rows::<ProjectId, Project>(&now, "project") {
-        let name = project.name;
-        put(&db, Op::Project { id, name });
+        let change = json!({"set": "project", "id": id, "name": project.name});
+        put(&db, &format!("project/{id}"), change);
     }
     for (id, connector) in rows::<ConnectorId, Connector>(&now, "connector") {
         let Connector { name, server, .. } = connector;
-        put(&db, Op::Connector { id, name, server });
+        let change = json!({"set": "connector", "id": id, "name": name, "server": server});
+        put(&db, &format!("connector/{id}"), change);
     }
     let secrets = serde_json::to_string(&secrets(from)).unwrap();
     std::fs::write(to.join("secrets.json"), secrets).unwrap();
@@ -143,7 +132,7 @@ pub fn knows(gateway: &Path, device: Introduction) {
     let older = "SELECT count(*) FROM sqlite_schema WHERE name = 'changes'";
     let is_older: i64 = db.query_row(older, [], |row| row.get(0)).unwrap();
     if is_older > 0 {
-        return put(&db, Op::Device { device });
+        return put_device(&db, &device);
     }
     let its = Device {
         name: device.name,

@@ -60,7 +60,6 @@ use meh_proto::{
     content::Block,
     event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     extension::Notes,
-    hlc::Stamp,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
@@ -74,7 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_PORT: u16 = 7433;
 pub const ANNOUNCED_AS: &str = "_meh._tcp.local.";
-pub const OLDEST_API: u32 = 1;
+pub const OLDEST_API: u32 = 2;
 
 pub fn proof_of_key(gateway: DeviceId, challenge: &Bytes) -> Vec<u8> {
     [gateway.to_string().as_bytes(), b"\0", &challenge.0].concat()
@@ -89,18 +88,9 @@ pub struct Moved {
     pub certificate: Bytes,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct TakeIn {
-    pub from: DeviceId,
-    pub name: String,
-    pub database: Bytes,
-    pub secrets: Lent,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Index {
     pub state: State,
-    pub newest: Option<Stamp>,
     pub threads: Threads,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
@@ -144,8 +134,6 @@ pub struct Index {
     pub waiting: Vec<members::Waiting>,
     #[serde(default)]
     pub may_answer: BTreeSet<DeviceId>,
-    #[serde(default)]
-    pub remembers_starts: bool,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -166,8 +154,6 @@ pub struct KnownSkills {
     pub skills: Vec<KnownSkill>,
     pub changed: Vec<String>,
     pub newest: String,
-    pub trouble: Option<String>,
-    pub checked_ms: u64,
     pub updated_ms: u64,
 }
 
@@ -327,7 +313,6 @@ impl Index {
             News::All { index: all } => *self = *all,
             News::State {
                 state,
-                newest,
                 questions,
                 may_answer,
             } => {
@@ -338,7 +323,6 @@ impl Index {
                 self.workers.retain(|id, _| devices.contains_key(id));
                 self.loads.retain(|id, _| devices.contains_key(id));
                 self.apps.retain(|id, _| devices.contains_key(id));
-                self.newest = self.newest.max(newest);
             }
             News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
             News::ThreadGone { thread } => drop(self.threads.remove(&thread)),
@@ -379,13 +363,6 @@ impl Index {
             },
             News::GitHub { github } => self.github = github,
             News::Skills { skills } => self.skills = skills,
-            News::SkillsChecked { checked_ms } => {
-                for (repository, at) in checked_ms {
-                    if let Some(known) = self.skills.get_mut(&repository) {
-                        known.checked_ms = at;
-                    }
-                }
-            }
             News::Work { key, doing } => match doing {
                 Some(doing) => drop(self.work.insert(key, doing)),
                 None => drop(self.work.remove(&key)),
@@ -413,7 +390,6 @@ pub enum News {
     },
     State {
         state: Box<State>,
-        newest: Option<Stamp>,
         #[serde(default)]
         questions: Vec<members::Question>,
         #[serde(default)]
@@ -476,9 +452,6 @@ pub enum News {
     },
     Skills {
         skills: BTreeMap<String, KnownSkills>,
-    },
-    SkillsChecked {
-        checked_ms: BTreeMap<String, u64>,
     },
     Work {
         key: work::Key,
@@ -753,20 +726,6 @@ pub struct SeenFolder {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AddProfiles {
-    pub accounts: Vec<NewAccount>,
-    #[serde(default)]
-    pub group: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct NewAccount {
-    pub id: ProfileId,
-    pub harness: Harness,
-    pub account: Account,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "report", rename_all = "snake_case")]
 pub enum Report {
     Hello {
@@ -830,54 +789,6 @@ pub enum Report {
 pub struct Reports {
     pub link: u64,
     pub reports: Vec<Report>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct SetSecret {
-    pub name: String,
-    pub value: String,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct TakeSecrets {
-    pub worker: DeviceId,
-    pub found: String,
-    #[serde(default)]
-    pub from: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct StartSignIn {
-    pub redirect: String,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct FinishSignIn {
-    pub back: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SignInStarted {
-    pub url: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SignedOut {
-    pub may_still_be_let_in: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct StartChatGpt {
-    pub redirect: String,
-    #[serde(default)]
-    pub again: Option<ProfileId>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct FinishChatGpt {
-    pub back: String,
-    pub worker: DeviceId,
 }
 
 #[derive(Clone, PartialEq, Serialize)]

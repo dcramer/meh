@@ -1,8 +1,7 @@
 use super::*;
 use crate::gateway::{
     base::secrets::SecretId,
-    bench::{Bench, Worker, project, summary},
-    changes::Op,
+    bench::{Adds, Bench, Worker, project, summary},
 };
 use crate::passage::Errand;
 use axum::{
@@ -266,7 +265,7 @@ fn has_a_project_at(bench: &Bench, repository: &str) -> ProjectId {
     let api = ProjectId::made_at(1);
     bench.gateway.set(project(api, "api")).unwrap();
     let remote = Some(format!("https://github.com/{repository}"));
-    let op = Op::ProjectRemote { id: api, remote };
+    let op = Adds::Remote { id: api, remote };
     bench.gateway.set(op).unwrap();
     api
 }

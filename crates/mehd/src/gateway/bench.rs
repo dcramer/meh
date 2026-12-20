@@ -4,7 +4,6 @@ use super::{
         board::Heard,
         secrets::{SecretId, Secrets},
     },
-    changes::{Change, Op, Signed, after},
     components::{
         agents, connectors, extensions, github, notifications, projects, skills, threads,
     },
@@ -24,13 +23,15 @@ use meh_link::{
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::State,
+    shared::{
+        Connector, McpServer, Profile, State,
+        setting::{CantSet, Setting},
+    },
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
-    hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::Harness,
+    profile::{Account, Harness},
     thread::Summary,
 };
 use rusqlite::{Connection, types::Value};
@@ -47,12 +48,89 @@ use tokio::sync::{broadcast::Receiver, mpsc::UnboundedReceiver};
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
-    signed: Option<Stamp>,
     github: Places,
     openai: String,
 }
 
+pub(super) enum Adds {
+    Device {
+        device: Introduction,
+    },
+    Project {
+        id: ProjectId,
+        name: String,
+    },
+    Remote {
+        id: ProjectId,
+        remote: Option<String>,
+    },
+    Profile {
+        id: ProfileId,
+        harness: Harness,
+        account: Account,
+    },
+    Connector {
+        id: ConnectorId,
+        name: String,
+        server: McpServer,
+    },
+}
+
+impl Setting for Adds {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        match self {
+            Self::Device { device } => state.add_device(device.clone()),
+            Self::Project { id, name } => {
+                state.projects.entry(*id).or_default().name.clone_from(name);
+            }
+            Self::Remote { id, remote } => {
+                let project = state.projects.get_mut(id);
+                let project = project.ok_or(CantSet::Gone("project"))?;
+                project.remote.clone_from(remote);
+            }
+            Self::Profile {
+                id,
+                harness,
+                account,
+            } => {
+                let profile = Profile {
+                    name: harness.short_name().into(),
+                    harness: *harness,
+                    account: account.clone(),
+                    group: None,
+                };
+                state.profiles.insert(*id, profile);
+            }
+            Self::Connector { id, name, server } => {
+                let before = state.connectors.get(id);
+                let is_for = before.map(|it| it.is_for.clone()).unwrap_or_default();
+                let connector = Connector {
+                    name: name.clone(),
+                    server: server.clone(),
+                    is_for,
+                };
+                state.connectors.insert(*id, connector);
+            }
+        }
+        Ok(())
+    }
+
+    fn describe(&self, _: &State) -> String {
+        match self {
+            Self::Device { device } => format!("added {}", device.name),
+            Self::Project { name, .. } | Self::Connector { name, .. } => format!("added {name}"),
+            Self::Remote { id, .. } => format!("set where {id} is cloned from"),
+            Self::Profile { id, .. } => format!("added {id}"),
+        }
+    }
+}
+
 impl Gateway {
+    pub(super) fn set(&self, what: impl Setting) -> super::Result<()> {
+        self.core()
+            .save(While::ItMoves, Keep::ForSure, |step| step.set(&what))
+    }
+
     pub(super) fn news(&self) -> (Index, Receiver<Heard>) {
         self.with(|core| core.view().follow())
     }
@@ -102,7 +180,6 @@ impl Bench {
         Self {
             _folder: folder,
             gateway,
-            signed: None,
             github,
             openai,
         }
@@ -117,12 +194,6 @@ impl Bench {
             ..Elsewhere::usual()
         };
         opened(self.gateway.folder(), own, key, world)
-    }
-
-    pub(super) fn sign(&mut self, op: Op, at_ms: u64) -> Signed {
-        let stamp = after(self.signed, self.gateway.id(), at_ms);
-        self.signed = Some(stamp);
-        Signed::new(&Change { stamp, op }, self.gateway.key())
     }
 
     pub(super) fn database(&self) -> PathBuf {
@@ -261,15 +332,7 @@ impl Bench {
         let mut core = self.gateway.core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let secrets = step.secrets();
-            Ok(secrets.set_once_its_named(id, value.to_owned(), None)?)
-        })
-    }
-
-    pub(super) fn tries(&self, by: DeviceId, harness: Harness, key: &str) -> super::Result<()> {
-        let own = self.gateway.id();
-        let mut core = self.gateway.core();
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            agents::key_works(step, by, own, harness, key.to_owned())
+            Ok(secrets.set(id, value.to_owned(), None)?)
         })
     }
 
@@ -366,8 +429,6 @@ fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewhere) -> Gat
 
 pub(super) struct Laptop {
     pub(super) id: DeviceId,
-    key: DeviceKey,
-    newest: Option<Stamp>,
 }
 
 impl Laptop {
@@ -379,25 +440,8 @@ impl Laptop {
             name: "laptop".into(),
             kind: DeviceKind::App,
         };
-        gateway.set(Op::Device { device }).unwrap();
-        let newest = None;
-        Self { id, key, newest }
-    }
-
-    pub(super) fn knows(self, newest: Option<Stamp>) -> Self {
-        let newest = self.newest.max(newest);
-        Self { newest, ..self }
-    }
-
-    pub(super) fn signs(&mut self, op: Op) -> Signed {
-        let stamp = after(self.newest, self.id, crate::now_ms());
-        self.newest = Some(stamp);
-        Signed::new(&Change { stamp, op }, &self.key)
-    }
-
-    pub(super) fn changes(&mut self, gateway: &Gateway, op: Op) {
-        let signed = self.signs(op);
-        gateway.change(self.id, &[signed]).unwrap();
+        gateway.set(Adds::Device { device }).unwrap();
+        Self { id }
     }
 }
 
@@ -416,7 +460,7 @@ impl Worker {
             name: format!("gpu-{at}"),
             kind: DeviceKind::Computer,
         };
-        gateway.set(Op::Device { device }).unwrap();
+        gateway.set(Adds::Device { device }).unwrap();
         let (link, orders) = gateway.link(id);
         Self { id, link, orders }
     }
@@ -478,9 +522,9 @@ pub(super) fn allow_writes(database: &Connection) {
     database.execute_batch(&undoing).unwrap();
 }
 
-pub(super) fn project(id: ProjectId, name: &str) -> Op {
+pub(super) fn project(id: ProjectId, name: &str) -> Adds {
     let name = name.to_owned();
-    Op::Project { id, name }
+    Adds::Project { id, name }
 }
 
 pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
@@ -492,7 +536,7 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         name: "gpu-01".into(),
         kind: DeviceKind::Computer,
     };
-    gateway.set(Op::Device { device }).unwrap();
+    gateway.set(Adds::Device { device }).unwrap();
     let summary = summary(ProfileId::made_at(1));
     let (link, _) = gateway.link(worker);
     let has_a_thread = Report::Hello {

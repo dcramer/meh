@@ -1,4 +1,5 @@
 use super::{
+    keeping::put_files,
     offers::{Offer, yours},
     requests::{add_extension, get_offers, get_package},
     *,
@@ -6,14 +7,13 @@ use super::{
 use crate::gateway::{
     GatewayError, Keep, While,
     bench::{Bench, Laptop, Worker, project},
-    changes::Op,
     shared::access::Caller,
 };
 use meh_link::{
     api::{
         News, Scope, What,
         extensions::{
-            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions,
+            AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, KeepExtension,
             OfferedExtension, Yours,
         },
         settings::Change,
@@ -83,24 +83,29 @@ impl Office {
     }
 
     fn has(&self, package: Package) {
-        let id = TOY.to_owned();
-        let package = Some(package);
-        self.bench
-            .gateway
-            .set(Op::ExtensionKept { id, package })
-            .unwrap();
+        let extension = TOY.to_owned();
+        let keeps = KeepExtension { extension, package };
+        let mut core = self.bench.gateway.core();
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            put_files(step, &keeps.package)?;
+            step.set(&keeps)
+        })
+        .unwrap();
     }
 
     fn turned(&self, on: bool) {
         let id = TOY.to_owned();
-        self.bench.gateway.set(Op::Extension { id, on }).unwrap();
+        self.bench
+            .gateway
+            .set(Change::TurnExtension { extension: id, on })
+            .unwrap();
     }
 
     fn removes(&self) {
-        let (id, package) = (TOY.to_owned(), None);
+        let extension = TOY.to_owned();
         self.bench
             .gateway
-            .set(Op::ExtensionKept { id, package })
+            .set(Change::RemoveExtension { extension })
             .unwrap();
     }
 
@@ -272,7 +277,11 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
     its.has(from(OLD, toy(&scopes, "1")));
     its.turned(false);
     let (by, choice) = (TOY.to_owned(), Some(json!("this")));
-    let chosen = Op::ProjectChoice { id, by, choice };
+    let chosen = Change::ProjectChoice {
+        project: id,
+        by,
+        choice,
+    };
     its.bench.gateway.set(chosen).unwrap();
 
     let newer = toy(&scopes, "2");

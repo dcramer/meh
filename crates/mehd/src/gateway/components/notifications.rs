@@ -3,7 +3,9 @@ mod requests;
 mod ringing;
 mod store;
 
-pub use requests::{list_notifications, routes, say_here, see_notifications};
+#[cfg(test)]
+pub use requests::list_notifications;
+pub use requests::routes;
 pub use ringing::{Due, due, settle};
 
 use crate::gateway::{

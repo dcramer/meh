@@ -112,8 +112,6 @@ pub struct Unsent {
     #[serde(default)]
     shown_on: Option<DeviceId>,
     #[serde(default)]
-    went_to: Option<DeviceId>,
-    #[serde(default)]
     may_be_there: bool,
     #[serde(default)]
     is_reworded: bool,
@@ -152,14 +150,8 @@ impl Unsent {
         }
     }
 
-    fn goes_to(&self) -> Option<Where> {
-        let start = self.starts()?;
-        let named = self.went_to.map(|id| Where::Computer { id });
-        Some(named.unwrap_or_else(|| start.on.clone()))
-    }
-
     fn shows_on(&self) -> Option<DeviceId> {
-        match self.goes_to()? {
+        match self.starts()?.on {
             Where::Computer { id } => Some(id),
             Where::Anywhere | Where::Tag { .. } => self.shown_on,
         }
@@ -167,7 +159,7 @@ impl Unsent {
 
     fn may_run_on(&self, index: &Index) -> Option<Vec<DeviceId>> {
         let start = self.starts().filter(|start| !is_there(index, start.id))?;
-        place::may(index, start.project, &self.goes_to()?).ok()
+        place::may(index, start.project, &start.on).ok()
     }
 
     fn would_be_listed(&self, index: &Index) -> bool {
@@ -186,10 +178,7 @@ impl Unsent {
     fn can_be_taken(&self, index: &Index) -> bool {
         match self.starts() {
             Some(start) if !is_there(index, start.id) => {
-                let on = self.goes_to();
-                on.is_some_and(|on| {
-                    place::pick(index, start.project, start.profile, None, &on).is_ok()
-                })
+                place::pick(index, start.project, start.profile, None, &start.on).is_ok()
             }
             _ => self.is_reachable(index),
         }
@@ -363,7 +352,6 @@ impl Outbox {
             to: before.to,
             content: before.content,
             shown_on: None,
-            went_to: None,
             may_be_there: true,
             is_reworded: false,
             was_left_over: false,
@@ -403,7 +391,6 @@ impl Outbox {
             to,
             content,
             shown_on,
-            went_to: None,
             may_be_there: false,
             is_reworded: false,
             was_left_over: false,
@@ -601,21 +588,12 @@ impl Outbox {
             if !(is_its_turn && is_free && can_go) {
                 continue;
             }
-            let has_to_name_it = !index.remembers_starts && unsent.went_to.is_none();
-            if has_to_name_it && unsent.shown_on.is_some() {
-                unsent.went_to = unsent.shown_on;
-                keep(&self.shelf, unsent);
-            }
             unsent.now.had_gone_before = unsent.may_be_there;
             unsent.may_be_there = true;
             unsent.now.is_going = true;
-            let mut to = unsent.to.clone();
-            if let (To::NewThread(start), Some(on)) = (&mut to, unsent.goes_to()) {
-                start.on = on;
-            }
             errands.push(Errand {
                 id: unsent.id,
-                to,
+                to: unsent.to.clone(),
                 content: unsent.content.clone(),
                 has_waited: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
                 is_reworded: unsent.is_reworded,
@@ -651,7 +629,6 @@ impl Outbox {
                 (unsent.not_sent, unsent.now.is_new) = (Some(why.clone()), false);
                 unsent.may_be_there = may_be_there;
                 unsent.is_reworded &= may_be_there;
-                unsent.went_to = unsent.went_to.filter(|_| may_be_there);
                 keep(&shelf, unsent);
                 self.hold_what_follows(id, thread);
                 Some(Notice::NotSent(thread, why))

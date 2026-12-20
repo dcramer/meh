@@ -1,8 +1,7 @@
 use super::*;
 use crate::gateway::{
     base::secrets::SecretId,
-    bench::{Bench, Laptop, Worker, connector, project, summary},
-    changes::Op,
+    bench::{Adds, Bench, Worker, connector, project, summary},
 };
 use axum::{
     Json, Router,
@@ -11,7 +10,11 @@ use axum::{
     response::IntoResponse,
     routing::post,
 };
-use meh_link::api::{Report, WorkerInfo, connectors::GetConnector};
+use meh_link::api::{
+    Report, WorkerInfo,
+    connectors::{GetConnector, RemoveConnector},
+    settings::{Change, Grouped},
+};
 use meh_proto::id::ProfileId;
 use std::{
     pin::Pin,
@@ -150,7 +153,6 @@ impl Service {
 
 struct Office {
     bench: Bench,
-    laptop: Laptop,
     workers: [Worker; 2],
     service: Service,
     thread: ThreadId,
@@ -161,12 +163,11 @@ impl Office {
     async fn with(sign_in: bool) -> Self {
         let bench = Bench::new();
         let gateway = &bench.gateway;
-        let mut laptop = Laptop::joins(gateway);
         let workers = [2, 3].map(|at| Worker::joins(gateway, at));
         let service = Service::start().await;
         let [api, private] = [1, 2].map(ProjectId::made_at);
-        laptop.changes(gateway, project(api, "api"));
-        laptop.changes(gateway, project(private, "private"));
+        gateway.set(project(api, "api")).unwrap();
+        gateway.set(project(private, "private")).unwrap();
         let secrets = [("Authorization".to_owned(), "KEY".to_owned())];
         let server = McpServer::Http {
             url: service.at(),
@@ -174,12 +175,22 @@ impl Office {
             sign_in,
         };
         let (id, name) = (connector(), "Tracker".to_owned());
-        laptop.changes(gateway, Op::Connector { id, name, server });
+        gateway.set(Adds::Connector { id, name, server }).unwrap();
         let work = || Some("Work".to_owned());
         let (id, group) = (connector(), work());
-        laptop.changes(gateway, Op::ConnectorGroup { id, group });
+        gateway
+            .set(Change::Group {
+                of: Grouped::Connector(id),
+                group,
+            })
+            .unwrap();
         let (id, group) = (api, work());
-        laptop.changes(gateway, Op::ProjectGroup { id, group });
+        gateway
+            .set(Change::Group {
+                of: Grouped::Project(id),
+                group,
+            })
+            .unwrap();
         drop(tokio::spawn(gateway.clone().works()));
         let [thread, elsewhere] = [1, 2].map(ThreadId::made_at);
         for (thread, project) in [(thread, api), (elsewhere, private)] {
@@ -193,7 +204,6 @@ impl Office {
         }
         let office = Self {
             bench,
-            laptop,
             workers,
             service,
             thread,
@@ -339,7 +349,7 @@ async fn only_a_thread_there_whose_project_has_it_gets_to_a_service() {
 
 #[tokio::test]
 async fn a_call_never_goes_to_another_connector_with_the_same_name() {
-    let mut office = Office::new().await;
+    let office = Office::new().await;
     office.calls("find").await.unwrap();
     let began_with = office.leads();
     let asks = async |office: &Office| {
@@ -349,7 +359,7 @@ async fn a_call_never_goes_to_another_connector_with_the_same_name() {
         let find = json!({"name": "find", "arguments": {}});
         why(ask(gateway, worker, asked, "tools/call", find).await)
     };
-    let add = |id: ConnectorId, at: String| Op::Connector {
+    let add = |id: ConnectorId, at: String| Adds::Connector {
         id,
         name: "Tracker".to_owned(),
         server: McpServer::Http {
@@ -360,14 +370,16 @@ async fn a_call_never_goes_to_another_connector_with_the_same_name() {
     };
     let gateway = office.bench.gateway.clone();
     let moved = add(connector(), format!("{}?moved", office.service.at()));
-    office.laptop.changes(&gateway, moved);
+    gateway.set(moved).unwrap();
     assert_eq!(asks(&office).await, NOT_THERE, "it leads elsewhere");
-    let gone = Op::ConnectorGone { id: connector() };
-    office.laptop.changes(&gateway, gone);
+    let gone = RemoveConnector {
+        connector: connector(),
+    };
+    gateway.set(gone).unwrap();
     assert_eq!(asks(&office).await, NOT_THERE);
     assert!(office.kept().is_empty());
     let another = add(ConnectorId::made_at(9), office.service.at());
-    office.laptop.changes(&gateway, another);
+    gateway.set(another).unwrap();
     assert_eq!(asks(&office).await, NOT_THERE, "another took its name");
     assert_eq!(office.service.called(), ["find"]);
 }
@@ -422,14 +434,16 @@ async fn a_lost_call_isnt_made_again_when_another_had_to_greet_again() {
 
 #[tokio::test]
 async fn a_connector_thats_removed_while_its_greeted_isnt_called() {
-    let mut office = Office::new().await;
+    let office = Office::new().await;
     let greets = office.service.greets.clone();
     greets.forget_permits(1000);
     let find = office.calls_in_the_background("find");
     let greeted = async || office.service.seen.lock().unwrap().greets;
     meh_testing::until(greeted, |times| *times == 1).await;
-    let gone = Op::ConnectorGone { id: connector() };
-    office.laptop.changes(&office.bench.gateway.clone(), gone);
+    let gone = RemoveConnector {
+        connector: connector(),
+    };
+    office.bench.gateway.clone().set(gone).unwrap();
     greets.add_permits(1);
     assert_eq!(why(find.await.unwrap()), NOT_THERE);
     assert!(office.service.called().is_empty());
@@ -466,7 +480,7 @@ async fn a_call_nobody_waits_for_ends_at_the_service() {
 
 #[tokio::test]
 async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
-    let mut office = Office::new().await;
+    let office = Office::new().await;
     let calls: Vec<_> = (0..CALLS_AT_ONCE)
         .map(|_| office.calls_in_the_background("slow"))
         .collect();
@@ -479,7 +493,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
         .unwrap();
 
     let another = ConnectorId::made_at(9);
-    let add = Op::Connector {
+    let add = Adds::Connector {
         id: another,
         name: "Other".to_owned(),
         server: McpServer::Http {
@@ -488,7 +502,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
             sign_in: false,
         },
     };
-    office.laptop.changes(&office.bench.gateway.clone(), add);
+    office.bench.gateway.clone().set(add).unwrap();
     let settings = office.bench.gateway.index().state;
     let connector = of(&settings, another).unwrap().leads();
     let asked = AskConnector {

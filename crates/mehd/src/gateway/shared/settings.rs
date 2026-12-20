@@ -14,7 +14,7 @@ use crate::{
     },
     secrets::{GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles},
 };
-use meh_link::shared::{Device, Diagnostics, Project, Refused, State};
+use meh_link::shared::{Device, Diagnostics, Project, State};
 use meh_proto::{
     extension::Kept,
     hlc::Stamp,
@@ -413,7 +413,7 @@ fn only_its_place_differs(before: &State, after: &State, id: &str) -> bool {
 
 fn cant_come_back(id: Id) -> GatewayError {
     match id {
-        Id::Device(_) => Refused::Removed.into(),
+        Id::Device(_) => GatewayError::Removed,
         Id::Project(_) => GatewayError::Worker("that project was removed. Add it again".into()),
         Id::Profile(_) => GatewayError::Worker("that profile was removed. Add it again".into()),
         Id::Connector(_) => GatewayError::Worker("that connector was removed. Add it again".into()),

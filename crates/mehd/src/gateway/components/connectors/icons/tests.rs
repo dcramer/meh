@@ -1,11 +1,13 @@
 use super::*;
 use crate::gateway::{
-    bench::{Bench, Laptop, allow},
-    changes::Op,
+    bench::{Adds, Bench, allow},
     store::Store,
 };
 use meh_link::{
-    api::{Scope, connectors::NewConnector},
+    api::{
+        Scope,
+        connectors::{NewConnector, RemoveConnector},
+    },
     pairing::Bytes,
 };
 use meh_proto::id::ConnectorId;
@@ -52,15 +54,14 @@ fn is_found(gateway: &Gateway, site: &str, is: Held) {
 async fn an_icon_goes_with_its_connector_and_isnt_kept_if_it_comes_later() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    let mut laptop = Laptop::joins(gateway);
     let id = ConnectorId::made_at(1);
     let server = json!({"type": "http", "url": "https://gone.dev/mcp"});
     let (name, server) = ("One".to_owned(), from_value(server).unwrap());
-    laptop.changes(gateway, Op::Connector { id, name, server });
+    gateway.set(Adds::Connector { id, name, server }).unwrap();
     is_found(gateway, "gone.dev", held(Some(drawn()), 0));
     is_found(gateway, "linear.app", held(Some(drawn()), 0));
     assert_eq!(rows(&bench), ["gone.dev", "linear.app"]);
-    laptop.changes(gateway, Op::ConnectorGone { id });
+    gateway.set(RemoveConnector { connector: id }).unwrap();
     assert_eq!(rows(&bench), ["linear.app"]);
     is_found(gateway, "gone.dev", held(Some(drawn()), 0));
     assert_eq!(rows(&bench), ["linear.app"]);

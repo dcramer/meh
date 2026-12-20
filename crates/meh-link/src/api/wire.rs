@@ -1,5 +1,5 @@
 use super::{
-    Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand,
+    Ask, ForThread, Index, News, Order, Report, What, WorkerCommand,
     calls::ConnectorCalls,
     connectors::{Act, ConnectorState, WayIn},
     tools::{Claim, ConnectorTools, Kind},
@@ -225,17 +225,6 @@ fn every_request_is_sent_as_other_releases_read_it() {
 }
 
 #[test]
-fn what_older_apps_ask_a_device_is_still_read() {
-    for (older, now) in [
-        ("find_repositories", "known_repositories"),
-        ("find_clone_folders", "known_clone_folders"),
-    ] {
-        let read: WorkerCommand = serde_json::from_value(json!({"do": older})).unwrap();
-        assert_eq!(serde_json::to_value(read).unwrap(), json!({"do": now}));
-    }
-}
-
-#[test]
 fn every_answer_is_sent_as_other_releases_read_it() {
     let answered = |result: Value| {
         same::<Report>(&json!({"report": "answer", "order": 1, "result": result}));
@@ -301,9 +290,6 @@ fn sign_ins_and_an_import_are_read_from_and_by_an_older_meh() {
     assert!(keys.is_empty() && signed_out.is_empty() && !its.can_sign_out);
     assert!(may_still_be_let_in.is_empty());
     assert_eq!((its.since_ms, its.scopes.len()), (None, 0));
-
-    let take: TakeSecrets = serde_json::from_value(json!({"worker": T, "found": "f"})).unwrap();
-    assert_eq!(take.from, None);
 }
 
 fn models_said() -> Value {

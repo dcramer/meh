@@ -37,18 +37,6 @@ pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
     info.connectors.used.values_mut().for_each(clean);
 }
 
-pub fn how_it_did(view: &View, id: ConnectorId) -> ConnectorUse {
-    let index = view.index();
-    let looked = match Known::of(index, view.mine()).services.remove(&id) {
-        Some(its) => Some(its),
-        None => {
-            let looked = place::looked_at_the_tools(index, id, |_| true);
-            looked.first().map(|(_, its)| (*its).clone())
-        }
-    };
-    looked.unwrap_or_default()
-}
-
 fn clean(its: &mut ConnectorUse) {
     let cut = |text: &str, most| shortened(&seen::on_one_line(text), most);
     its.tools.truncate(MOST_TOOLS);

@@ -1,12 +1,14 @@
-use crate::place::{Place, Said};
+use crate::{
+    asks::{Asks, change},
+    place::{Place, Said},
+};
 use meh_link::{
-    api::{Index, devices::GetIndex},
+    api::{Index, devices::GetIndex, settings::Change},
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
     problem::Reason,
 };
-use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -69,12 +71,12 @@ async fn a_script_joins_as_a_device_of_its_own() {
     let as_script = [("MEH_APP_HOME", home.as_str())];
     let said = place.run_with("meh device --json", &as_script);
     assert_eq!(said.json()[0]["name"], "atlas", "{}", said.problem);
-    let tag = Op::DeviceTag {
-        id: *index.workers.keys().next().unwrap(),
+    let tag = Asks::Set(Change::DeviceTag {
+        device: *index.workers.keys().next().unwrap(),
         tag: "big".into(),
         on: true,
-    };
-    place.change(&client, [tag]).await;
+    });
+    change(&client, [tag]).await;
     let audited = place.done("meh audit").out;
     assert!(
         audited.contains("\tdeploy-bot\ttagged atlas with big"),
