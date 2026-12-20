@@ -5,6 +5,7 @@ use offers::Take;
 
 use crate::{
     look::look,
+    names::Named as _,
     over::{Line, then},
     panel::{Listed, Permissions, Stands, Wants, in_words},
     rows::{Head, Row, group, needs_you, section},
@@ -100,6 +101,7 @@ impl Shell {
         let row = row
             .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
             .detail(it.about)
+            .beside(it.brings_tools.then(|| self.brings_tools(&it.id, cx)))
             .below(self.on_its_devices(&it.id, cx))
             .show_some(self.lacks(it.needs, cx));
         let row = match is_own(&it.id) {
@@ -109,6 +111,18 @@ impl Shell {
             false => row,
         };
         row.control(switch.on_click(flip)).render(cx)
+    }
+
+    fn brings_tools(&self, id: &str, cx: &App) -> Stateful<Div> {
+        let words = "Tools for your agents";
+        let wrench = ui::icon("wrench").size(px(13.));
+        div()
+            .id(SharedString::from(format!("tools-{id}")))
+            .role(Role::Image)
+            .named(words)
+            .flex_none()
+            .tooltip(ui::tip(words, &self.holes))
+            .child(wrench.text_color(look(cx).quiet))
     }
 
     fn on_its_devices(&self, id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -179,6 +193,8 @@ impl Shell {
         let row = Row::new(offer.name.clone())
             .lead(ui::icon(&offer.icon).text_color(look(cx).quiet))
             .detail(offer.about.clone());
+        let brings_tools = offer.brings.tools.is_some();
+        let row = row.beside(brings_tools.then(|| self.brings_tools(&offer.extension, cx)));
         if self.fields.extensions.is_going(&offer.extension) {
             return row.show(ui::busy("Adding", cx)).render(cx);
         }
@@ -277,7 +293,7 @@ impl Shell {
             };
             Some(match is_one {
                 true => asks,
-                false => asks.titled(offer.name.clone()),
+                false => asks.named(offer.name.clone()),
             })
         });
         let permissions = permissions.collect();

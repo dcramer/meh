@@ -59,6 +59,7 @@ impl Offer {
             icon: text(&panel["icon"]).unwrap_or_default(),
             about: text(&manifest["description"]).unwrap_or_default(),
             site: text(&manifest["homepage"]),
+            brings: self.package.brings(),
             api: its["api"]
                 .as_u64()
                 .and_then(|api| api.try_into().ok())

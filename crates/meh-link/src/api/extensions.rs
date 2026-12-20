@@ -8,7 +8,7 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, Kept, Package, Works},
+    extension::{self, Brings, Kept, Package, Works},
     id::DeviceId,
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,7 @@ pub struct OfferedExtension {
     pub icon: String,
     pub about: String,
     pub site: Option<String>,
+    pub brings: Brings,
     pub api: u32,
     #[serde(alias = "may")]
     pub scopes: Value,

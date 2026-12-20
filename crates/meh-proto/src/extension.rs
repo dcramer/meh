@@ -8,8 +8,10 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+mod brings;
 mod program;
 
+pub use brings::{Brings, Tools};
 pub use program::{Program, in_root};
 
 pub const MANIFEST: &str = "plugin.json";

@@ -1,4 +1,7 @@
+mod gains;
+
 use crate::{look::look, ui};
+use gains::Gain;
 use gpui_kit::*;
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
@@ -8,6 +11,7 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
+    brings: Vec<Gain>,
     scopes: Scopes,
     runs: Option<String>,
 }
@@ -15,6 +19,7 @@ pub struct Wants {
 impl From<&Extension> for Wants {
     fn from(it: &Extension) -> Self {
         Self {
+            brings: Gain::all(it.brings.clone(), it.is.needs),
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
         }
@@ -27,11 +32,17 @@ impl Wants {
             Value::Null => Some(Scopes::default()),
             scopes => Scopes::deserialize(scopes).ok(),
         };
+        let needs = offer.needs.as_deref().and_then(Needs::named);
+        let brings = Gain::all(offer.brings.clone(), needs);
         let runs = offer.runs.clone();
         let knows_needs = |needs: &String| Needs::named(needs).is_some();
         let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
         let scopes = scopes.filter(|_| is_known);
-        scopes.map(|scopes| Self { scopes, runs })
+        scopes.map(|scopes| Self {
+            brings,
+            scopes,
+            runs,
+        })
     }
 }
 
@@ -46,13 +57,13 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(Wants { scopes, runs }: Wants) -> Vec<Self> {
+    fn all(scopes: &Scopes, runs: Option<String>) -> Vec<Self> {
         let Scopes {
             read,
             changes,
             threads,
             say,
-        } = &scopes;
+        } = scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
             Reads::Under(places) if read.is_any() => Some(Self::ReadSome(places.clone())),
@@ -66,99 +77,136 @@ impl Permission {
         all.extend(say.then_some(Self::Say));
         all
     }
+}
 
-    fn icon(&self) -> &'static str {
-        match self {
-            Self::Program(_) => "square-terminal",
-            Self::ReadAll | Self::ReadSome(_) => "file-text",
-            Self::Changes => "diff",
-            Self::Threads => "network",
-            Self::Say => "message-square",
-        }
-    }
-
-    fn words(&self) -> (String, Option<String>) {
-        let only = |words: &str| (words.to_owned(), None);
-        match self {
-            Self::Program(_) => only("Run a program that gives your agents tools"),
-            Self::ReadAll => only("Read any file in a thread's worktree"),
-            Self::ReadSome(places) => (
-                "Read some files in a thread's worktree".to_owned(),
-                Some(places.join(", ")),
-            ),
-            Self::Changes => only("See what a thread changed"),
-            Self::Threads => only("See the threads in a project"),
-            Self::Say => only("Send messages and start threads"),
+impl From<&Permission> for Says {
+    fn from(it: &Permission) -> Self {
+        match it {
+            Permission::Program(_) => Self::new("square-terminal", "Run a program on your devices"),
+            Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
+            Permission::ReadSome(places) => {
+                Self::new("file-text", "Read some files in a thread's worktree")
+                    .which(places.join(", "))
+            }
+            Permission::Changes => Self::new("diff", "See what a thread changed"),
+            Permission::Threads => Self::new("network", "See the threads in a project"),
+            Permission::Say => Self::new("message-square", "Send messages and start threads"),
         }
     }
 }
 
-fn marked(all: Vec<Permission>, had: &[Permission]) -> Vec<(Permission, bool)> {
-    let all = all.into_iter();
-    all.map(|it| {
-        let is_new = !had.contains(&it);
-        (it, is_new)
-    })
-    .collect()
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Says {
+    icon: &'static str,
+    words: &'static str,
+    which: Option<String>,
+}
+
+impl Says {
+    fn new(icon: &'static str, words: &'static str) -> Self {
+        Self {
+            icon,
+            words,
+            which: None,
+        }
+    }
+
+    fn which(self, which: String) -> Self {
+        Self {
+            which: Some(which),
+            ..self
+        }
+    }
+
+    fn render(self, is_new: bool, cx: &App) -> Div {
+        let icon = ui::icon(self.icon).text_color(look(cx).quiet);
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .line_height(px(20.))
+            .child(self.words)
+            .children(
+                self.which
+                    .map(|which| ui::quiet(which, cx).text_size(px(12.))),
+            );
+        div()
+            .flex()
+            .gap(px(10.))
+            .child(icon.mt(px(2.)))
+            .child(words)
+            .children(is_new.then(|| ui::tag("New", false, cx)))
+    }
+}
+
+type Marked = Vec<(Says, bool)>;
+
+fn marked<T: PartialEq>(all: &[T], had: Option<&[T]>) -> Marked
+where
+    for<'a> &'a T: Into<Says>,
+{
+    let is_new = |it: &T| had.is_some_and(|had| !had.contains(it));
+    all.iter().map(|it| (it.into(), is_new(it))).collect()
+}
+
+fn group(title: &'static str, all: &Marked, cx: &App) -> Div {
+    let rows = all.iter().cloned();
+    let rows = rows.map(|(says, is_new)| says.render(is_new, cx));
+    let none = all
+        .is_empty()
+        .then(|| ui::quiet("None", cx).line_height(px(20.)));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(ui::quiet(title, cx).text_size(px(12.)))
+        .children(rows)
+        .children(none)
 }
 
 pub struct Permissions {
-    title: String,
-    all: Vec<(Permission, bool)>,
+    of: Option<String>,
+    brings: Marked,
+    may: Marked,
 }
 
 impl Permissions {
     pub fn of(it: impl Into<Wants>) -> Self {
-        let all = Permission::all(it.into()).into_iter();
-        Self {
-            title: "Permissions".to_owned(),
-            all: all.map(|it| (it, false)).collect(),
-        }
+        Self::beside(&it.into(), None)
     }
 
     pub fn since(it: impl Into<Wants>, had: impl Into<Wants>) -> Self {
-        let it = it.into();
+        Self::beside(&it.into(), Some(&had.into()))
+    }
+
+    fn beside(it: &Wants, had: Option<&Wants>) -> Self {
+        let may = |it: &Wants| Permission::all(&it.scopes, it.runs.clone());
         Self {
-            all: marked(Permission::all(it.clone()), &Permission::all(had.into())),
-            ..Self::of(it)
+            of: None,
+            brings: marked(&it.brings, had.map(|had| &*had.brings)),
+            may: marked(&may(it), had.map(may).as_deref()),
         }
     }
 
-    pub fn titled(self, title: String) -> Self {
-        Self { title, ..self }
+    pub fn named(self, name: String) -> Self {
+        Self {
+            of: Some(name),
+            ..self
+        }
     }
 
     pub fn render(&self, cx: &App) -> AnyElement {
-        let rows = self.all.iter().map(|(permission, is_new)| {
-            let (words, which) = permission.words();
-            let icon = ui::icon(permission.icon()).text_color(look(cx).quiet);
-            let words = div()
-                .flex_1()
-                .min_w_0()
-                .line_height(px(20.))
-                .child(words)
-                .children(which.map(|which| ui::quiet(which, cx).text_size(px(12.))));
-            div()
-                .flex()
-                .gap(px(10.))
-                .child(icon.mt(px(2.)))
-                .child(words)
-                .children(is_new.then(|| ui::tag("New", false, cx)))
-        });
-        let rows: Vec<_> = rows.collect();
-        let none = rows
-            .is_empty()
-            .then(|| ui::quiet("None", cx).line_height(px(20.)));
+        let name = self.of.clone();
+        let name = name.map(|name| div().font_weight(FontWeight::SEMIBOLD).child(name));
+        let brings = (!self.brings.is_empty()).then(|| group("You get", &self.brings, cx));
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(8.))
-            .pt(px(6.))
-            .pb(px(6.))
-            .child(ui::quiet(self.title.clone(), cx).text_size(px(12.)))
-            .children(rows)
-            .children(none)
+            .gap(px(18.))
+            .py(px(6.))
+            .children(name)
+            .children(brings)
+            .child(group("Permissions", &self.may, cx))
             .into_any_element()
     }
 }
@@ -167,73 +215,96 @@ impl Permissions {
 mod tests {
     use super::*;
     use crate::logos::Assets;
-    use std::prelude::v1::test;
+    use meh_proto::extension::{Brings, Tools};
+    use std::{fmt, prelude::v1::test};
 
-    fn all(scopes: &Scopes, runs: Option<String>) -> Vec<Permission> {
-        let scopes = scopes.clone();
-        Permission::all(Wants { scopes, runs })
+    impl fmt::Display for Says {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match &self.which {
+                Some(which) => write!(f, "{}: {which}", self.words),
+                None => f.write_str(self.words),
+            }
+        }
     }
 
-    fn said(scopes: &Scopes, runs: bool) -> Vec<String> {
-        let all = all(scopes, runs.then(|| "node server.mjs".to_owned())).into_iter();
-        all.map(|it| match it.words() {
-            (words, Some(which)) => format!("{words}: {which}"),
-            (words, None) => words,
-        })
-        .collect()
+    fn runs(command: &str) -> Option<String> {
+        Some(command.to_owned())
+    }
+
+    fn said(scopes: &Scopes, runs: Option<String>) -> Vec<String> {
+        let all = Permission::all(scopes, runs).into_iter();
+        all.map(|it| Says::from(&it).to_string()).collect()
     }
 
     #[test]
-    fn everything_one_can_do_has_a_row() {
-        assert!(said(&Scopes::default(), false).is_empty());
-        let all = Scopes {
+    fn everything_one_can_do_has_a_row_and_what_you_get_isnt_among_them() {
+        assert!(said(&Scopes::default(), None).is_empty());
+        let scopes = Scopes {
             read: Reads::All(true),
             changes: true,
             threads: true,
             say: true,
         };
         assert_eq!(
-            said(&all, true),
+            said(&scopes, runs("node server.mjs")),
             [
-                "Run a program that gives your agents tools",
+                "Run a program on your devices",
                 "Read any file in a thread's worktree",
                 "See what a thread changed",
                 "See the threads in a project",
                 "Send messages and start threads",
             ]
         );
-        for it in super::Permission::all(Wants {
-            scopes: all,
-            runs: Some("node server.mjs".to_owned()),
-        }) {
-            let path = format!("icons/{}.svg", it.icon());
+        let server = "toy".to_owned();
+        let brings = Brings {
+            tools: Some(Tools { server }),
+            screens: true,
+            panel: true,
+            page: true,
+        };
+        let all = Permissions::of(Wants {
+            brings: Gain::all(brings, None),
+            scopes,
+            runs: runs("node server.mjs"),
+        });
+        for (it, is_new) in all.brings.iter().chain(&all.may) {
+            let path = format!("icons/{}.svg", it.icon);
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
+            assert!(!is_new);
         }
     }
 
     #[test]
-    fn what_an_update_adds_or_changes_is_marked() {
-        let all = |say: bool, runs: &str| {
-            let scopes = Scopes {
+    fn what_an_update_adds_or_changes_is_marked_in_both() {
+        let it = |say: bool, command: &str, screens: bool| Wants {
+            brings: Gain::all(
+                Brings {
+                    screens,
+                    panel: true,
+                    ..Brings::default()
+                },
+                None,
+            ),
+            scopes: Scopes {
                 changes: true,
                 say,
                 ..Scopes::default()
-            };
-            let runs = Some(runs.to_owned());
-            Permission::all(Wants { scopes, runs })
+            },
+            runs: runs(command),
         };
-        let had = all(false, "node server.mjs");
-        let new = |now| {
-            let marked = marked(now, &had).into_iter().filter(|(_, is_new)| *is_new);
-            marked.map(|(it, _)| it).collect::<Vec<_>>()
+        let had = it(false, "node server.mjs", false);
+        let new = |now: Wants| {
+            let Permissions { brings, may, .. } = Permissions::since(now, had.clone());
+            let all = brings.into_iter().chain(may).filter(|(_, is_new)| *is_new);
+            all.map(|(it, _)| it.words).collect::<Vec<_>>()
         };
-        assert_eq!(new(had.clone()), []);
-        assert_eq!(new(all(true, "node server.mjs")), [Permission::Say]);
-        let other = "node other.mjs";
+        assert!(new(had.clone()).is_empty());
         assert_eq!(
-            new(all(false, other)),
-            [Permission::Program(other.to_owned())]
+            new(it(true, "node server.mjs", true)),
+            ["Live screens", "Send messages and start threads"]
         );
+        let other = it(false, "node other.mjs", false);
+        assert_eq!(new(other), ["Run a program on your devices"]);
     }
 
     #[test]
@@ -243,6 +314,6 @@ mod tests {
             ..Scopes::default()
         };
         let read = "Read some files in a thread's worktree: coverage/, lcov.info";
-        assert_eq!(said(&scopes, false), [read]);
+        assert_eq!(said(&scopes, None), [read]);
     }
 }

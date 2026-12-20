@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, API, CODE, Notes, Ours, Package, Program, Scopes},
+    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Scopes},
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
@@ -193,6 +193,7 @@ pub struct Extension {
     pub is: Ours,
     pub mark: String,
     pub program: Option<Program>,
+    pub brings: Brings,
     pub is_tried: bool,
     code: String,
     wall: Mutex<Option<Wall>>,
@@ -211,6 +212,7 @@ impl Extension {
             is: it.extensions.meh,
             mark: package.mark(),
             program: package.program()?,
+            brings: package.brings(),
             is_tried: false,
             code: strip::without_types(&package.code)?,
             wall: Mutex::default(),

@@ -1478,13 +1478,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let commands_height = (window.viewport_size().height - px(400.)).clamp(px(140.), px(460.));
+        let (width, around) = match dialog.permissions.is_empty() {
+            true => (px(400.), px(400.)),
+            false => (px(480.), px(364.)),
+        };
+        let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
         let box_ = ui::popup(cx)
             .id("over")
             .key_context("List")
             .track_focus(&self.list_focus)
             .role(Role::Dialog)
-            .w(px(400.))
+            .w(width)
             .p(px(18.))
             .gap(px(8.))
             .child(
@@ -1518,7 +1522,7 @@ impl Shell {
                             .child(self.command_box(command.clone(), cx))
                             .into_any_element()
                     });
-                    let (scroll, most) = (&dialog.scroll, commands_height);
+                    let (scroll, most) = (&dialog.scroll, details_height);
                     popup.child(scrolling(
                         "details",
                         permissions.into_iter().chain(commands),

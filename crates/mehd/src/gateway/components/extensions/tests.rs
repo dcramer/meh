@@ -22,7 +22,10 @@ use meh_link::{
     release::Version,
     shared::setting::CantSet,
 };
-use meh_proto::{extension::Kept, id::ProjectId};
+use meh_proto::{
+    extension::{Brings, Kept},
+    id::ProjectId,
+};
 use serde_json::{Value, json};
 
 const TOY: &str = "own:toy";
@@ -214,6 +217,10 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         icon: "box".into(),
         about: "A toy".into(),
         site: Some("https://toy.dev".into()),
+        brings: Brings {
+            panel: true,
+            ..Brings::default()
+        },
         api: 1,
         scopes: json!({"say": true}),
         runs: None,

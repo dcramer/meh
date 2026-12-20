@@ -317,6 +317,7 @@ pub struct Listed {
     pub icon: String,
     pub about: String,
     pub needs: Option<Needs>,
+    pub brings_tools: bool,
     pub stands: Stands,
 }
 
@@ -328,11 +329,12 @@ impl Listed {
             icon: it.is.shown_as().icon.clone(),
             about: it.about.clone(),
             needs: it.is.needs,
+            brings_tools: it.brings.tools.is_some(),
             stands: Stands::Works,
         }
     }
 
-    fn kept(id: &str, kept: &Kept, is_broken: bool) -> Self {
+    fn kept(id: &str, kept: &Kept, package: Option<&Package>, is_broken: bool) -> Self {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
         let says = |what: &str| {
@@ -351,6 +353,7 @@ impl Listed {
                 .unwrap_or_default()
                 .to_owned(),
             needs: its["needs"].as_str().and_then(Needs::named),
+            brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,
@@ -386,7 +389,7 @@ impl Loaded {
         let loaded = self.0.borrow();
         let is_broken = |id: &str| loaded.get(id).is_some_and(|(_, it)| it.is_none());
         let all = kept.iter();
-        all.map(|(id, kept)| Listed::kept(id, kept, is_broken(id)))
+        all.map(|(id, kept)| Listed::kept(id, kept, here.get(&kept.mark), is_broken(id)))
             .collect()
     }
 

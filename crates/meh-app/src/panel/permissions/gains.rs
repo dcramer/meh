@@ -1,0 +1,94 @@
+use super::Says;
+use meh_proto::extension::{Brings, Needs, Tools};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gain {
+    Tools { server: String, runs: Runs },
+    Screens,
+    Panel,
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    Everywhere,
+    OnAMac,
+}
+
+impl Runs {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Everywhere => "on each of your devices",
+            Self::OnAMac => "only on a Mac",
+        }
+    }
+}
+
+impl Gain {
+    pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
+        let Brings {
+            tools,
+            screens,
+            panel,
+            page,
+        } = brings;
+        let runs = match needs {
+            Some(Needs::Mac) => Runs::OnAMac,
+            None => Runs::Everywhere,
+        };
+        let tools = tools.map(|Tools { server }| Self::Tools { server, runs });
+        let mut all: Vec<_> = tools.into_iter().collect();
+        all.extend(screens.then_some(Self::Screens));
+        all.extend(panel.then_some(Self::Panel));
+        all.extend(page.then_some(Self::Page));
+        all
+    }
+}
+
+impl From<&Gain> for Says {
+    fn from(it: &Gain) -> Self {
+        match it {
+            Gain::Tools { server, runs } => Self::new("wrench", "Tools for your agents")
+                .which(format!("The MCP server {server}, {}", runs.words())),
+            Gain::Screens => Self::new("app-window", "Live screens")
+                .which("Watch and use what an agent opens".to_owned()),
+            Gain::Panel => {
+                Self::new("panel-right", "A panel").which("Beside each thread".to_owned())
+            }
+            Gain::Page => {
+                Self::new("layout-dashboard", "A page").which("For each project".to_owned())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn each_thing_you_get_has_a_row_and_tools_say_where_they_run() {
+        let said = |brings: &Brings, needs| {
+            let all = Gain::all(brings.clone(), needs).into_iter();
+            all.map(|it| Says::from(&it).to_string())
+                .collect::<Vec<_>>()
+        };
+        let server = "phone".to_owned();
+        let all = Brings {
+            tools: Some(Tools { server }),
+            screens: true,
+            panel: true,
+            page: true,
+        };
+        let mac = "Tools for your agents: The MCP server phone, only on a Mac";
+        let more = [
+            "Live screens: Watch and use what an agent opens",
+            "A panel: Beside each thread",
+            "A page: For each project",
+        ];
+        assert_eq!(said(&all, Some(Needs::Mac)), [&[mac], &more[..]].concat());
+        assert!(said(&all, None)[0].ends_with("on each of your devices"));
+        assert!(said(&Brings::default(), None).is_empty());
+    }
+}

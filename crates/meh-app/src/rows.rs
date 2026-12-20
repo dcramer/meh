@@ -26,6 +26,7 @@ pub struct Row {
     name: SharedString,
     detail: SharedString,
     lead: Option<AnyElement>,
+    beside: Option<AnyElement>,
     ends: Vec<AnyElement>,
     below: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
@@ -61,6 +62,11 @@ impl Row {
 
     pub fn lead(mut self, lead: impl IntoElement) -> Self {
         self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    pub fn beside(mut self, sign: Option<impl IntoElement>) -> Self {
+        self.beside = sign.map(IntoElement::into_any_element);
         self
     }
 
@@ -175,7 +181,11 @@ impl Row {
                 div()
                     .text_size(ui::CONTROL)
                     .font_weight(weight)
-                    .child(self.name.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().min_w_0().child(self.name.clone()))
+                    .children(self.beside),
             )
             .when(!self.detail.is_empty(), |words| {
                 let mark = self.is_refused.then(|| {
