@@ -70,11 +70,30 @@ device you trust most, with its disk encrypted. [If it's stolen](/docs/moving/#i
 It listens on port 7433, on your local network and Tailscale. It never uses a public address unless you name one.
 `meh audit` shows what each client changed.
 
-## A second gateway
+## Every computer a gateway
 
 <Status is="planned" />
 
 <Plate name="suns" alt="Two suns on one orbit. One is awake, the other sleeps." />
 
-Two gateways would both keep everything and take changes, so one can be off. What's hard is that they have to agree on who
-was let in or removed while one of them was away.
+One gateway is one computer you can't do without. So each of your computers would be one, in a ring, with none to choose,
+move or lose. An app uses the one on its own computer, and a phone any it can reach.
+
+They don't all hold everything:
+
+| Where | What | Why |
+| --- | --- | --- |
+| **On every computer** | Settings, the list of threads, what you used | It's small, and any app can then show and change everything |
+| **On computers of its [group](/docs/profiles/#keeping-work-and-personal-apart)** | Keys and sign-ins | Work's keys stay on Work's computers |
+| **On the computer that ran it** | Conversations and code | It's nearly all of the size. Another gateway fetches it while you look |
+
+**They merge, and nobody is in charge.** Two that can't see each other both take changes. Once they can, the newest change to
+each field wins, and what was removed stays removed. A leader would need you to say who takes over when it's gone.
+
+**What should happen once is done by one of them,** such as renewing a sign-in, asking GitHub or notifying you. If
+that one goes, another carries on.
+
+Threads stay where they are, so when a computer is off, you still can't open its conversations.
+
+**The price is trust.** Today a worker can only do what its projects need. As a gateway, each computer could change settings
+on all of them.
