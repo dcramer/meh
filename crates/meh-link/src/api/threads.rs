@@ -53,12 +53,21 @@ impl Line {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Pushed {
+    pub commit: String,
+    pub turn: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ThreadsThere {
     pub stale: BTreeSet<ThreadId>,
     pub unsaved: Vec<UnsavedFolder>,
     pub disk_bytes: u64,
     pub line: Option<Line>,
     pub branches: BTreeMap<ThreadId, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pushed: BTreeMap<ThreadId, Pushed>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

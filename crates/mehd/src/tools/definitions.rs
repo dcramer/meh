@@ -386,7 +386,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "pr_open",
         about: "Push your branch and open a pull request for it. That's how work lands, unless the \
-                person or the project says otherwise. Use this instead of gh, so meh can watch it.",
+                person or the project says otherwise. Use this instead of gh, so meh watches it at once.",
         arguments: &[
             text("title", "Title").required(),
             text("body", "Description, in Markdown").required(),

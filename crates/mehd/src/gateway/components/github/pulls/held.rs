@@ -1,4 +1,7 @@
-use super::super::{Look, Wanted};
+use super::{
+    super::{Look, Wanted},
+    finding::Finding,
+};
 use crate::gateway::shared::trouble::Trouble;
 use meh_proto::{
     id::DeviceId,
@@ -30,6 +33,7 @@ pub struct Pulls {
     pub looked: BTreeMap<PrId, u64>,
     pub looks_at: BTreeSet<PrId>,
     pub to_tell: BTreeSet<(DeviceId, PrId)>,
+    pub finding: Finding,
 }
 
 pub enum Answer {

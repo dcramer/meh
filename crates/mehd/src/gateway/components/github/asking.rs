@@ -16,9 +16,11 @@ use std::{collections::BTreeMap, fmt::Write};
 
 const PEEKED_AT_ONCE: usize = 20;
 const READ_AT_ONCE: usize = 20;
+const FOUND_AT_ONCE: usize = 20;
 const PAGES: usize = 20;
 const TOO_MUCH_AT_ONCE: &str = "RESOURCE_LIMITS_EXCEEDED";
 const IS_THERE_ALREADY: &str = "already exists";
+const CANT_BE_SEEN: [&str; 2] = ["NOT_FOUND", "FORBIDDEN"];
 
 pub type Each<T> = BTreeMap<PrId, Result<T>>;
 
@@ -74,8 +76,12 @@ pub async fn open(github: &GitHub, new: &NewPr) -> Result<Opened> {
     });
     let opened = match tell(github, "createPullRequest", input).await {
         Err(Trouble::Refused(why)) if why.contains(IS_THERE_ALREADY) => {
-            let there = open_one(github, new, &said).await?;
-            let id = there.ok_or_else(|| refused(why))?;
+            let branch = Branch {
+                repository: new.from.clone(),
+                name: new.branch.clone(),
+            };
+            let there = find(github, &[branch]).await?.into_values().next();
+            let id = there.transpose()?.flatten().ok_or_else(|| refused(why))?;
             return Ok(Opened { id, is_new: false });
         }
         opened => opened?,
@@ -86,21 +92,63 @@ pub async fn open(github: &GitHub, new: &NewPr) -> Result<Opened> {
     Ok(Opened { id, is_new: true })
 }
 
-async fn open_one(github: &GitHub, new: &NewPr, repositories: &Value) -> Result<Option<PrId>> {
-    let query = "query($id: ID!, $base: String!, $branch: String!) { node(id: $id) {
-            ... on Repository { pullRequests(
-                first: 20, states: OPEN, baseRefName: $base, headRefName: $branch
-            ) { nodes { number headRepository { id } } } } } }";
-    let variables = json!({
-        "id": repositories["into"]["id"],
-        "base": repositories["into"]["defaultBranchRef"]["name"],
-        "branch": new.branch,
-    });
-    let (said, _) = github.ask(query, variables).await?;
-    let mut all = nodes(&said["node"]["pullRequests"]);
-    let its = all.find(|pr| pr["headRepository"]["id"] == repositories["from"]["id"]);
-    let number = its.and_then(|pr| pr["number"].as_u64());
-    Ok(number.and_then(|number| PrId::new(&new.repository, number).ok()))
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Branch {
+    pub repository: String,
+    pub name: String,
+}
+
+fn newest_from(repository: &Value, errors: &[Value], path: &str) -> Result<Option<PrId>> {
+    let parent = &repository["parent"];
+    let is_whole = |its: &Value| its["pullRequests"].is_object();
+    let Some(own) = repository["id"].as_str().filter(|_| is_whole(repository)) else {
+        let why = errors.iter().find(|error| error["path"][0] == path);
+        let is_known = why.is_some_and(|why| CANT_BE_SEEN.contains(&&*text(&why["type"])));
+        return match is_known {
+            true => Ok(None),
+            false => Err(Trouble::Unreachable("GitHub")),
+        };
+    };
+    if parent.is_object() && !is_whole(parent) {
+        return Err(Trouble::Unreachable("GitHub"));
+    }
+    let all = nodes(&repository["pullRequests"]).chain(nodes(&parent["pullRequests"]));
+    let its = all.filter(|pr| pr["headRepository"]["id"] == own);
+    let newest = its.max_by_key(|pr| text(&pr["createdAt"]));
+    Ok(newest.and_then(|pr| PrId::of_url(pr["url"].as_str()?)))
+}
+
+pub async fn find(
+    github: &GitHub,
+    branches: &[Branch],
+) -> Result<BTreeMap<Branch, Result<Option<PrId>>>> {
+    let mut found = BTreeMap::new();
+    for some in branches.chunks(FOUND_AT_ONCE) {
+        let mut query = "query {".to_owned();
+        for (at, branch) in some.iter().enumerate() {
+            let (owner, name) = branch.repository.split_once('/').unwrap_or_default();
+            let (owner, name) = (json!(owner), json!(name));
+            let open = format!(
+                "pullRequests(first: 100, states: OPEN, headRefName: {},
+                    orderBy: {{ field: CREATED_AT, direction: DESC }}
+                ) {{ nodes {{ url createdAt headRepository {{ id }} }} }}",
+                json!(branch.name)
+            );
+            let _ = write!(
+                query,
+                " b{at}: repository(owner: {owner}, name: {name}) {{ id {open}
+                    parent {{ {open} }} }}"
+            );
+        }
+        query.push('}');
+        let (said, errors) = github.ask(&query, json!({})).await?;
+        found.extend(some.iter().enumerate().map(|(at, branch)| {
+            let path = format!("b{at}");
+            let newest = newest_from(&said[&path], &errors, &path);
+            (branch.clone(), newest)
+        }));
+    }
+    Ok(found)
 }
 
 pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result<()> {

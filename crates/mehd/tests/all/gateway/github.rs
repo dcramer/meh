@@ -52,6 +52,7 @@ struct How {
     page_asks: Vec<String>,
     yours: Vec<Vec<Value>>,
     listed: u32,
+    sought: u32,
     breaks_git: bool,
 }
 
@@ -330,6 +331,9 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
         let data: serde_json::Map<_, _> = names.collect();
         return say(StatusCode::OK, json!({"data": data}));
     }
+    if query.contains(" b0: ") {
+        return say(StatusCode::OK, how.open_from(query));
+    }
     match query.contains("headRefName") {
         true => how.reads += 1,
         false => how.peeks += 1,
@@ -352,6 +356,21 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
 }
 
 impl How {
+    fn open_from(&mut self, query: &str) -> Value {
+        self.sought += 1;
+        assert!(query.contains(r#"owner: "acme", name: "api""#), "{query}");
+        assert_eq!(query.matches(": repository(").count(), 1);
+        let is_it =
+            |pr: &&Value| pr["state"] == "OPEN" && query.contains(&pr["headRefName"].to_string());
+        let nodes = self.prs.values().filter(is_it).map(|pr| {
+            let created = format!("2026-12-01T00:00:00.{}Z", pr["number"]);
+            json!({"url": pr["url"], "createdAt": created, "headRepository": {"id": "R1"}})
+        });
+        let nodes: Vec<_> = nodes.collect();
+        let its = json!({"id": "R1", "parent": null, "pullRequests": {"nodes": nodes}});
+        json!({"data": {"b0": its}})
+    }
+
     fn repositories(&mut self, asked: &Value) -> Value {
         self.listed += 1;
         assert_eq!(asked["first"], 100);
@@ -727,6 +746,65 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&found.stdout), "", "it's only lent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_opened_without_meh_is_the_threads_too() {
+    let github = GitHub::start().await;
+    let remote = remote_of(
+        Net::with_github(&github.at).await,
+        Some("https://github.com/acme/api.git".into()),
+    )
+    .await;
+    remote.net.works();
+    let (mut news, mut index) = remote.ready().await;
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    tokio::spawn(remote.desk.clone().notice_pushes());
+    let thread = remote.start("one").await;
+    remote.idle_after(thread, 0).await;
+    let tree = remote.desk.worker().local(thread).unwrap().worktree;
+    let there = github.repositories.join("acme/api.git");
+    git(
+        &tree.path,
+        "remote add origin https://github.com/acme/api.git",
+    );
+    let nearby = format!("config remote.origin.pushurl '{}'", there.display());
+    git(&tree.path, &nearby);
+    let pushes = |what: &str| {
+        git(&tree.path, &format!("commit -q --allow-empty -m {what}"));
+        let to = format!("push -q origin 'HEAD:refs/heads/{}'", tree.branch);
+        git(&tree.path, &to);
+    };
+    let has = |number: u64, state: PrState| {
+        move |index: &Index| {
+            let its = index
+                .threads
+                .get(&thread)
+                .and_then(|its| its.summary.pr.as_ref());
+            its.is_some_and(|its| (its.number, its.state) == (number, state))
+        }
+    };
+    let opens = |number| github.change(number, json!({"headRefName": tree.branch}));
+
+    pushes("first");
+    opens(481);
+    opens(482);
+    github.change(483, json!({"headRefName": "meh/another"}));
+    remote.clicks(thread, Value::Null).await.unwrap();
+    until(&mut news, &mut index, has(482, PrState::Open)).await;
+    until(&mut news, &mut index, |index| card(index).is_some()).await;
+    github.change(481, json!({"state": "CLOSED"}));
+    remote.clicks(thread, json!({"do": "merge"})).await.unwrap();
+    until(&mut news, &mut index, has(482, PrState::Merged)).await;
+
+    pushes("second");
+    opens(484);
+    remote.send(thread, "two").await.unwrap();
+    until(&mut news, &mut index, has(484, PrState::Open)).await;
+    let sought = github.how.lock().unwrap().sought;
+    remote.send(thread, "three").await.unwrap();
+    settled(remote.desk.worker()).await;
+    assert_eq!(github.how.lock().unwrap().sought, sought, "it has one");
 }
 
 #[tokio::test(flavor = "multi_thread")]

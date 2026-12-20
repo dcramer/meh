@@ -1,0 +1,112 @@
+use super::Desk;
+use crate::{
+    log_error,
+    store::ends_a_turn,
+    worker::{Update, WorkerError},
+    worktree,
+};
+use meh_link::api::Pushed;
+use meh_proto::{
+    event::{EventKind, StepStatus},
+    id::ThreadId,
+    pr::PrDetail,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use tokio::{sync::broadcast::error::RecvError, time::Instant};
+
+const TOGETHER: Duration = Duration::from_secs(15);
+
+enum When {
+    Now,
+    Soon,
+}
+
+fn when(kind: &EventKind) -> Option<When> {
+    match kind {
+        EventKind::PrChanged { .. } | EventKind::Restored => Some(When::Now),
+        EventKind::Step(step) if step.status != StepStatus::Running => Some(When::Soon),
+        kind => ends_a_turn(kind).then_some(When::Now),
+    }
+}
+
+impl Desk {
+    pub async fn notice_pushes(self) {
+        let mut updates = self.worker().updates();
+        self.look_everywhere_for_pushes().await;
+        let mut soon = BTreeSet::new();
+        let mut looks_at = Instant::now();
+        loop {
+            tokio::select! {
+                update = updates.recv() => match update {
+                    Ok(Update::Event { thread, event, .. }) => match when(&event.kind) {
+                        Some(When::Now) => {
+                            soon.remove(&thread);
+                            self.look_for_pushes(vec![thread]).await;
+                        }
+                        Some(When::Soon) => {
+                            if soon.is_empty() {
+                                looks_at = Instant::now() + TOGETHER;
+                            }
+                            soon.insert(thread);
+                        }
+                        None => {}
+                    },
+                    Ok(Update::Gone { thread }) => self.look_for_pushes(vec![thread]).await,
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => self.look_everywhere_for_pushes().await,
+                    Err(RecvError::Closed) => return,
+                },
+                () = tokio::time::sleep_until(looks_at), if !soon.is_empty() => {
+                    let threads = std::mem::take(&mut soon).into_iter().collect();
+                    self.look_for_pushes(threads).await;
+                }
+            }
+        }
+    }
+
+    async fn look_everywhere_for_pushes(&self) {
+        if let Some(all) = log_error("couldn't list threads", self.worker().all()) {
+            self.look_for_pushes(all.into_keys().collect()).await;
+        }
+    }
+
+    pub async fn look_for_pushes(&self, threads: Vec<ThreadId>) {
+        let desk = self.clone();
+        let look = move || {
+            let look = |thread| (thread, desk.pushed(thread).ok().flatten());
+            threads.into_iter().map(look).collect::<BTreeMap<_, _>>()
+        };
+        let looked = meh_telemetry::blocking(look).await;
+        let looked = log_error("couldn't look for pushes", looked).unwrap_or_default();
+        self.set_info(|info| {
+            let known = &mut info.threads.pushed;
+            for (thread, pushed) in looked {
+                match pushed {
+                    Some(pushed) => drop(known.insert(thread, pushed)),
+                    None => drop(known.remove(&thread)),
+                }
+            }
+        });
+    }
+
+    fn pushed(&self, thread: ThreadId) -> Result<Option<Pushed>, WorkerError> {
+        let worker = self.worker();
+        let has_one = self
+            .known_pr(thread)
+            .as_ref()
+            .is_some_and(PrDetail::is_open);
+        if has_one || worker.summary(thread)?.archived.is_some() {
+            return Ok(None);
+        }
+        let local = worker.local(thread)?;
+        if local.is_chat || local.worktree.branch.is_empty() {
+            return Ok(None);
+        }
+        let turn = worker.last_turn_ended_at(thread)?;
+        let commit = worktree::pushed(&local.repo, &local.worktree.branch);
+        Ok(commit.map(|commit| Pushed { commit, turn }))
+    }
+}

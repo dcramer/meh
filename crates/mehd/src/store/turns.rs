@@ -163,6 +163,12 @@ pub fn mark_those_with_nothing_for_you(tx: &Transaction) -> std::result::Result<
     Ok(())
 }
 
+impl Reads<'_> {
+    pub fn last_turn_ended_at(&self, thread: ThreadId) -> Result<u64> {
+        Ok(last_finished(self.db, thread)?.cast_unsigned())
+    }
+}
+
 fn last_finished(db: &Connection, thread: ThreadId) -> Result<i64> {
     let mut query =
         db.prepare_cached("SELECT last FROM turns WHERE thread = ?1 ORDER BY first DESC LIMIT 1")?;

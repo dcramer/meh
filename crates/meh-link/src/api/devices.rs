@@ -190,6 +190,7 @@ mod tests {
             "is_restarting": false,
             "is_proving": true,
             "branches": named(&thread, json!("fix")),
+            "pushed": named(&thread, json!({ "commit": "0f", "turn": 7 })),
             "connectors": named(&connector, json!({})),
             "machine": "m",
             "versions": { "codex": {} },

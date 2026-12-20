@@ -11,6 +11,7 @@ use crate::{
         components::{
             agents, connectors,
             devices::measured,
+            github,
             projects::{self, Reported},
             threads, updates,
             usage::Book,
@@ -142,6 +143,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     updates::changed(view);
     lending::lend(view);
     connectors::ask_for_new_tools(view);
+    github::plan(view);
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {

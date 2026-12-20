@@ -1,3 +1,4 @@
+mod finding;
 mod held;
 mod looking;
 mod telling;
@@ -30,12 +31,17 @@ use meh_proto::{
 };
 use std::time::Duration;
 
+pub use finding::note_panel;
 pub(super) use held::Pulls;
-pub use looking::plan;
 pub use telling::catch_up;
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
 const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
+
+pub fn plan(view: &mut View) {
+    looking::plan(view);
+    finding::plan(view);
+}
 
 pub(super) fn load(tx: &Tx) -> Result<Pulls> {
     Ok(Pulls::of(kept::kept(tx, KeptKind::PullRequest)?))

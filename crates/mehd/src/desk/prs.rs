@@ -16,7 +16,7 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::Fact;
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 const RECENT: Duration = Duration::from_secs(60);
 
@@ -147,6 +147,28 @@ impl Desk {
 
     pub async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
         let mut heard = self.0.heard_prs.lock().await;
+        self.hears(&mut heard, thread, pr).await
+    }
+
+    pub async fn take_found(
+        &self,
+        thread: ThreadId,
+        pr: &Known<PrDetail>,
+    ) -> Result<(), WorkerError> {
+        let mut heard = self.0.heard_prs.lock().await;
+        let its = self.known_pr(thread).filter(PrDetail::is_open);
+        if its.is_some_and(|its| !its.is_the_same_as(&pr.is)) {
+            return Ok(());
+        }
+        self.hears(&mut heard, thread, pr).await
+    }
+
+    async fn hears(
+        &self,
+        heard: &mut HashMap<ThreadId, u64>,
+        thread: ThreadId,
+        pr: &Known<PrDetail>,
+    ) -> Result<(), WorkerError> {
         let last = heard.entry(thread).or_default();
         if pr.as_of_ms < *last {
             return Ok(());

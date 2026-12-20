@@ -22,6 +22,14 @@ pub(super) fn repositories_for(settings: &State, worker: DeviceId) -> Vec<String
     repositories_of(settings, |id| is_for(settings, worker, id))
 }
 
+pub(super) fn repository_in(
+    settings: &State,
+    worker: DeviceId,
+    project: ProjectId,
+) -> Option<String> {
+    repositories_of(settings, |id| id == project && is_for(settings, worker, id)).pop()
+}
+
 pub(super) fn is_among(
     its: &[String],
     names: &[&str],

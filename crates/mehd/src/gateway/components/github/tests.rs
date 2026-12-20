@@ -33,8 +33,31 @@ pub(super) struct Pretend {
     pub(super) may_answer: Arc<Semaphore>,
 }
 
+pub(super) struct Open {
+    pub(super) number: u64,
+    pub(super) into: &'static str,
+    pub(super) from: &'static str,
+    pub(super) branch: &'static str,
+    pub(super) created: &'static str,
+}
+
+impl Open {
+    pub(super) fn usual(number: u64) -> Self {
+        Self {
+            number,
+            into: "acme/api",
+            from: "acme/api",
+            branch: "meh/fix-it",
+            created: "2026-12-01T00:00:00Z",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Seen {
+    pub(super) open: Vec<Open>,
+    pub(super) parent: Option<&'static str>,
+    pub(super) is_merged_meanwhile: bool,
     pub(super) codes: u32,
     pub(super) renewals: Vec<String>,
     pub(super) revoked: Vec<String>,
@@ -44,7 +67,7 @@ pub(super) struct Seen {
     asked: Vec<Vec<u64>>,
     queries: Vec<String>,
     holds: Option<&'static str>,
-    why: Option<&'static str>,
+    pub(super) why: Option<&'static str>,
     is_open_already: bool,
     most_at_once: Option<usize>,
 }
@@ -79,17 +102,17 @@ impl Pretend {
         change(&mut self.seen.lock().unwrap());
     }
 
-    fn times(&self, what: &str) -> usize {
+    pub(super) fn times(&self, what: &str) -> usize {
         let seen = self.seen.lock().unwrap();
         seen.queries.iter().filter(|its| its.contains(what)).count()
     }
 
-    fn holds_back(&self, what: &'static str) {
+    pub(super) fn holds_back(&self, what: &'static str) {
         self.answers_nothing_yet();
         self.set(|seen| seen.holds = Some(what));
     }
 
-    async fn is_asked(&self, what: &str) {
+    pub(super) async fn is_asked(&self, what: &str) {
         let times = async || self.times(what);
         meh_testing::until(times, |times| *times > 0).await;
     }
@@ -159,9 +182,32 @@ fn about_opening(query: &str, is_open_already: bool) -> Option<Value> {
         let opened = json!({"pullRequest": {"number": 7}});
         return Some(json!({"data": {"createPullRequest": opened}}));
     }
-    let there = json!({"number": 7, "headRepository": {"id": "R1"}});
-    let all = json!({"pullRequests": {"nodes": [there]}});
-    is("node(id: $id)").then(|| json!({"data": {"node": all}}))
+    None
+}
+
+fn about_branches(query: &str, seen: &Seen) -> Value {
+    let quoted = |text: &str, after: &str| {
+        let rest = text.split(after).nth(1).unwrap();
+        rest.split('"').nth(1).unwrap().to_owned()
+    };
+    let each = query.split(": repository(").skip(1).enumerate();
+    let each = each.map(|(at, asked)| {
+        let own = format!("{}/{}", quoted(asked, "owner: "), quoted(asked, "name: "));
+        let branch = quoted(asked, "headRefName: ");
+        let into = |repository: &str| {
+            let its = seen.open.iter();
+            let its = its.filter(|its| its.into == repository && its.branch == branch);
+            let nodes = its.map(|its| {
+                let url = format!("https://github.com/{}/pull/{}", its.into, its.number);
+                json!({"url": url, "createdAt": its.created, "headRepository": {"id": its.from}})
+            });
+            json!({"id": repository, "pullRequests": {"nodes": nodes.collect::<Vec<_>>()}})
+        };
+        let mut its = into(&own);
+        its["parent"] = seen.parent.map_or(Value::Null, into);
+        (format!("b{at}"), its)
+    });
+    json!({"data": each.collect::<serde_json::Map<_, _>>()})
 }
 
 async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Response {
@@ -200,14 +246,28 @@ async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> R
     if let Some(said) = about_opening(query, is_open_already) {
         return Json(said).into_response();
     }
+    if query.contains(" b0: ") {
+        let said = about_branches(query, &github.seen.lock().unwrap());
+        return Json(said).into_response();
+    }
     if query.contains(" r0: ") {
         let now = json!({"r0": {"nameWithOwner": "acme/api"}});
         return Json(json!({"data": now})).into_response();
     }
+    let is_merged = github.seen.lock().unwrap().is_merged_meanwhile;
+    let state = if is_merged { "MERGED" } else { "OPEN" };
+    let into = |number: &str| {
+        let seen = github.seen.lock().unwrap();
+        let its = seen
+            .open
+            .iter()
+            .find(|its| number == its.number.to_string());
+        its.map_or("acme/api", |its| its.into)
+    };
     let each = numbers.iter().enumerate().map(|(at, number)| {
         let pr = json!({
-            "id": format!("PR_{number}"), "number": number, "title": title, "state": "OPEN",
-            "url": format!("https://github.com/acme/api/pull/{number}"), "isDraft": false,
+            "id": format!("PR_{number}"), "number": number, "title": title, "state": state,
+            "url": format!("https://github.com/{}/pull/{number}", into(&number.to_string())), "isDraft": false,
             "headRefName": "meh/fix-it", "headRefOid": "a".repeat(40),
             "headRepository": {"nameWithOwner": "acme/api"}, "mergeable": "MERGEABLE",
             "mergeStateStatus": "CLEAN", "viewerDidAuthor": true,
@@ -248,7 +308,7 @@ fn id(number: u64) -> PrId {
     PrId::new("acme/api", number).unwrap()
 }
 
-fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
+pub(super) fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
     let mut summary = summary(ProfileId::made_at(1));
     summary.pr = Some(PullRequest {
         number,
@@ -268,11 +328,11 @@ fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
     summary
 }
 
-fn has_a_project(bench: &Bench) -> ProjectId {
+pub(super) fn has_a_project(bench: &Bench) -> ProjectId {
     has_a_project_at(bench, "acme/api")
 }
 
-fn has_a_project_at(bench: &Bench, repository: &str) -> ProjectId {
+pub(super) fn has_a_project_at(bench: &Bench, repository: &str) -> ProjectId {
     let api = ProjectId::made_at(1);
     bench.gateway.set(project(api, "api")).unwrap();
     let remote = Some(format!("https://github.com/{repository}"));
@@ -578,7 +638,9 @@ async fn whats_opened_is_logged_and_answered_though_a_move_begins() {
 #[tokio::test]
 async fn one_thats_open_already_is_read_and_nobody_is_said_to_have_opened_it() {
     let desk = Desk::for_a_project_at("acme/api").await;
-    desk.github.set(|seen| seen.is_open_already = true);
+    let there = vec![Open::usual(7)];
+    desk.github
+        .set(|seen| (seen.is_open_already, seen.open) = (true, there));
     assert_eq!(desk.opens().await.unwrap().is.number, 7);
     assert!(!desk.says_it_opened());
 }

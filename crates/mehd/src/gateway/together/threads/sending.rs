@@ -2,7 +2,7 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View,
         components::{
-            github::note_click,
+            github::{note_click, note_panel},
             threads::{self, PAGE, list_events},
         },
         shared::{
@@ -304,6 +304,7 @@ pub async fn use_panel(gateway: Gateway, caller: Caller, asked: UsePanel) -> Res
         let mut view = core.view();
         let device = where_it_runs(&view, thread)?;
         note_click(&mut view, device, &asked);
+        note_panel(&mut view, &asked);
         Result::Ok(device)
     })?;
     let what = order::Thread::new(thread, asked.command()).into();

@@ -308,6 +308,8 @@ impl Daemon {
             its.clone().bring_facts_to_threads()
         });
         let its = desk.clone();
+        keep("noticing pushes", move || its.clone().notice_pushes());
+        let its = desk.clone();
         keep("looking for programs", move || {
             look_for_programs(its.clone())
         });

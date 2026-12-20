@@ -807,6 +807,12 @@ impl Worker {
         Ok(self.shared.look_up(|reads| reads.turns(thread))?)
     }
 
+    pub fn last_turn_ended_at(&self, thread: ThreadId) -> Result<u64> {
+        Ok(self
+            .shared
+            .look_up(|reads| reads.last_turn_ended_at(thread))?)
+    }
+
     pub fn ledger(&self) -> Result<String> {
         Ok(self.shared.look_up(|reads| reads.ledger())?)
     }

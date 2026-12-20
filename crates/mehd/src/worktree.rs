@@ -420,12 +420,14 @@ pub fn has_nothing_saved(repo: &Path, tree: &Worktree) -> Result<bool> {
     Ok(has_uncommitted.is_err() && ended_at == tree.base)
 }
 
-pub fn has_pushed_since(dir: &Path, branch: &str, commit: &str) -> bool {
+pub fn pushed(dir: &Path, branch: &str) -> Option<String> {
     let branch = format!("refs/remotes/origin/{branch}");
-    let pushed = git(dir, ["rev-parse", "--verify", "--quiet", &branch]);
-    pushed.is_ok_and(|pushed| {
-        let pushed = pushed.trim();
-        pushed != commit && has_commit(dir, commit) && !is_ancestor(dir, pushed, commit)
+    git(dir, ["rev-parse", "--verify", "--quiet", &branch]).ok()
+}
+
+pub fn has_pushed_since(dir: &Path, branch: &str, commit: &str) -> bool {
+    pushed(dir, branch).is_some_and(|pushed| {
+        pushed != commit && has_commit(dir, commit) && !is_ancestor(dir, &pushed, commit)
     })
 }
 

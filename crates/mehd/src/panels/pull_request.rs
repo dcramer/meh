@@ -75,6 +75,7 @@ impl Panel for PullRequest {
             if !action.is_null() {
                 perform(&context, serde_json::from_value(action).map_err(say)?).await?;
             }
+            context.desk.look_for_pushes(vec![context.thread]).await;
             overview(&context).await.map(show)
         })
     }

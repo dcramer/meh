@@ -555,3 +555,32 @@ async fn you_dont_hear_that_checks_still_fail_on_a_thread_you_stopped() {
     assert!(!worker.summary(its.thread).unwrap().now().is_running());
     assert_eq!(its.times_logged(says_they_still_fail), 0);
 }
+
+#[tokio::test]
+async fn one_thats_found_is_only_news_if_the_thread_has_no_open_one() {
+    let its = Watched::new().await;
+    let finds = async |pr: PrDetail| {
+        let desk = &its.world.devices[HERE];
+        its.world.github.change(&pr);
+        let now = its.world.github.look().unwrap();
+        desk.take_found(its.thread, &now).await.unwrap();
+        let worker = desk.worker();
+        worker.summary(its.thread).unwrap().pr.unwrap().number
+    };
+    let changes = || its.times_logged(|kind| matches!(kind, EventKind::PrChanged { .. }));
+    let another = PrDetail {
+        number: 483,
+        url: "https://github.com/acme/api/pull/483".into(),
+        ..opened()
+    };
+    assert_eq!(finds(opened()).await, 482);
+    assert_eq!(finds(another.clone()).await, 482);
+    assert_eq!(changes(), 1, "pr_open said so already");
+    its.hears(&PrDetail {
+        state: PrState::Closed,
+        ..opened()
+    })
+    .await;
+    assert_eq!(finds(another).await, 483);
+    assert_eq!(changes(), 3);
+}

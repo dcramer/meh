@@ -15,6 +15,7 @@ mod new_projects;
 mod offers;
 pub mod parcels;
 mod prs;
+mod pushes;
 mod repos;
 mod skills;
 mod tags;
@@ -1773,6 +1774,12 @@ impl Session {
             }),
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
+            What::FoundPr(found) => {
+                answer(found, async |its| {
+                    desk.take_found(its.thread, &its.pr).await
+                })
+                .await
+            }
             What::Start(start) => {
                 pin!(answer(start, async |its| {
                     if let Some(extension) = &its.extension {
