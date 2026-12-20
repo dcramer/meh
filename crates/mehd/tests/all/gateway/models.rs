@@ -207,4 +207,59 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     };
     let chosen = remote.app.post::<Value>(&path, &choose(has_it)).await;
     chosen.unwrap();
+
+    let default = ModelChoice {
+        model: agents::EVERY_DEVICE_TAKES.into(),
+        effort: None,
+    };
+    let start = StartThread {
+        id: ThreadId::made_at(2),
+        on: Where::Computer { id: remote.worker },
+        project: remote.project,
+        profile: remote.profile,
+        choice: default.clone(),
+        content: vec![Block::text("Default")],
+        parent: None,
+        sender: None,
+        title: None,
+        notes: Default::default(),
+        message: None,
+    };
+    let started: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    until(&mut news, &mut index, |index| {
+        index.threads.contains_key(&started)
+    })
+    .await;
+    assert_eq!(index.threads[&started].summary.choice.model, "big-1");
+    assert_eq!(
+        index.threads[&started].summary.choice.effort.as_deref(),
+        Some("high")
+    );
+
+    let back = format!("/v1/threads/{started}");
+    remote
+        .app
+        .post::<Value>(
+            &back,
+            &choose(ModelChoice {
+                model: "big-1".into(),
+                effort: Some("low".into()),
+            }),
+        )
+        .await
+        .unwrap();
+    until(&mut news, &mut index, |index| {
+        index.threads[&started].summary.choice.effort.as_deref() == Some("low")
+    })
+    .await;
+    remote
+        .app
+        .post::<Value>(&back, &choose(default))
+        .await
+        .unwrap();
+    until(&mut news, &mut index, |index| {
+        index.threads[&started].summary.choice.effort.as_deref() == Some("high")
+    })
+    .await;
+    assert_eq!(index.threads[&started].summary.choice.model, "big-1");
 }

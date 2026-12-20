@@ -206,6 +206,26 @@ fn whatever_the_agent_picks() -> ModelChoice {
     }
 }
 
+pub fn resolved(
+    index: &Index,
+    device: DeviceId,
+    profile: ProfileId,
+    choice: ModelChoice,
+) -> ModelChoice {
+    if !choice.model.is_empty() && choice.model != EVERY_DEVICE_TAKES {
+        return choice;
+    }
+    let offered = offered_on(index, device, profile);
+    let Some(its) = first_choice(&offered, |_| true) else {
+        return choice;
+    };
+    let effort = its.model.effort(choice.effort.as_deref());
+    ModelChoice {
+        model: its.model.id.clone(),
+        effort,
+    }
+}
+
 pub fn usual(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> ModelChoice {
     let last = recent::choice(index, project, profile);
     let Some(models) = index.models.get(&profile) else {
@@ -474,5 +494,41 @@ mod tests {
         desk.has(&[a], vec![model("big", None)]);
         desk.used("big", "low");
         assert_eq!(usual(&desk, &on(b)), "big", "an older meh may have it");
+    }
+
+    #[test]
+    fn default_choice_resolves_to_what_that_device_has() {
+        let mut desk = Desk::new();
+        let [a, b] = desk.both;
+        let pick = |desk: &Desk, device, model: &str, effort: Option<&str>| {
+            let choice = ModelChoice {
+                model: model.into(),
+                effort: effort.map(str::to_owned),
+            };
+            let got = resolved(&desk.index, device, desk.profile, choice);
+            (got.model, got.effort)
+        };
+        assert_eq!(
+            pick(&desk, a, EVERY_DEVICE_TAKES, None),
+            (EVERY_DEVICE_TAKES.into(), None),
+            "nothing listed yet"
+        );
+        desk.has(&[a, b], vec![model("big", Some(a)), model("small", None)]);
+        assert_eq!(
+            pick(&desk, a, EVERY_DEVICE_TAKES, None),
+            ("big".into(), Some("high".into()))
+        );
+        assert_eq!(
+            pick(&desk, a, "", Some("low")),
+            ("big".into(), Some("low".into()))
+        );
+        assert_eq!(
+            pick(&desk, b, EVERY_DEVICE_TAKES, Some("gone")),
+            ("small".into(), Some("high".into()))
+        );
+        assert_eq!(
+            pick(&desk, a, "small", Some("low")),
+            ("small".into(), Some("low".into()))
+        );
     }
 }

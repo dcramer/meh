@@ -1,41 +1,46 @@
 use crate::gateway::{
-    Result,
-    shared::api::{Routes, ThreadRelay},
+    Gateway, GatewayError, Result,
+    shared::{
+        access::Caller,
+        api::{Routes, ThreadRelay, words_for},
+    },
 };
 use meh_link::{
-    answer::Failure,
+    answer::{Failure, read},
     api::{
-        Index, Listed, ThreadCommand,
+        ThreadCommand, agents, order,
         threads::{ChooseModel, PinThread, RenameThread},
     },
     place,
 };
 use meh_proto::id::ThreadId;
+use std::time::Duration;
+
+const CHOOSE_WAITS: Duration = Duration::from_secs(2 * 60);
 
 pub fn routes() -> Routes {
     Routes::default()
-        .relay::<ChooseModel, _>()
+        .on(choose_model)
         .relay::<RenameThread, _>()
         .relay::<PinThread, _>()
 }
 
-impl ThreadRelay for ChooseModel {
-    type Command = ThreadCommand;
-
-    fn thread(&self) -> ThreadId {
-        self.thread
-    }
-
-    fn fits(&self, index: &Index, listed: &Listed) -> Result<()> {
+pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {
+    let thread = asked.thread;
+    let (worker, words, command) = gateway.with(|core| {
+        let index = &core.index;
+        let listed = index.threads.get(&thread).ok_or(GatewayError::NoThread)?;
         let (worker, profile) = (listed.worker, listed.summary.profile);
-        let takes = place::takes_model(index, worker, profile, &self.choice.model);
-        Ok(takes.map_err(Failure::from)?)
-    }
-
-    fn command(&self) -> ThreadCommand {
-        let choice = self.choice.clone();
-        ThreadCommand::Choose { choice }
-    }
+        place::takes_model(index, worker, profile, &asked.choice.model).map_err(Failure::from)?;
+        let choice = agents::resolved(index, worker, profile, asked.choice);
+        let command = ThreadCommand::Choose { choice }.into();
+        let words = words_for(index, thread, &command);
+        Result::Ok((worker, words, command))
+    })?;
+    let what = order::Thread { thread, command }.into();
+    let told = gateway.ask_device(&caller, worker, words, what, CHOOSE_WAITS);
+    read::<ThreadCommand>(told.await?)?;
+    Ok(())
 }
 
 impl ThreadRelay for RenameThread {

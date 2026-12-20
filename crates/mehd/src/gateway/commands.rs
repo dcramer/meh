@@ -17,8 +17,8 @@ use crate::{desk::extensions::wanted_by, log_error, now_ms, worker::WorkerError}
 use meh_link::{
     answer::{Failure, FailureKind, Request, read},
     api::{
-        Commits, ForThread, Listed, StartThread, ThreadCommand, WorkerCommand, family, for_worker,
-        order,
+        Commits, ForThread, Listed, StartThread, ThreadCommand, WorkerCommand, agents, family,
+        for_worker, order,
         threads::{ChooseModel, PinThread, RenameThread},
     },
     place,
@@ -68,6 +68,7 @@ impl Gateway {
         };
         let (worker, is_new) = self.place(&start)?;
         start.on = Where::Computer { id: worker };
+        start.choice = agents::resolved(&self.core().index, worker, start.profile, start.choice);
         let order = order::Start {
             start: Box::new(start),
             from,
@@ -132,7 +133,9 @@ impl Gateway {
         let caller = self.may_command(device, &command)?;
         let command = match command {
             ForThread::ThreadCommand(ThreadCommand::Choose { choice }) => {
-                return self.done(caller, ChooseModel { thread, choice }).await;
+                return threads::choose_model(self.clone(), caller, ChooseModel { thread, choice })
+                    .await
+                    .map(|()| Value::Null);
             }
             ForThread::ThreadCommand(ThreadCommand::Rename { title }) => {
                 return self.done(caller, RenameThread { thread, title }).await;
