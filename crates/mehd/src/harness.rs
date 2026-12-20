@@ -165,6 +165,10 @@ impl ProbesSet {
             Harness::Antigravity => &self.antigravity,
         }
     }
+
+    pub async fn stop(&self) {
+        self.claude_code.stop().await;
+    }
 }
 
 pub struct OneShotShop {

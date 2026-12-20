@@ -1,7 +1,8 @@
 use crate::{
     desk::Desk,
     log_error, now_ms,
-    tools::{find, state, work},
+    store::SavedToolCall,
+    tools::{find, ok_answer, state, work},
     words::say,
     worker::{Update, WorkerError},
 };
@@ -67,7 +68,12 @@ fn quoted(titles: &[String]) -> String {
 }
 
 impl Desk {
-    pub async fn begin_wait(&self, thread: ThreadId, wait: WaitFor) -> Result<String, Failure> {
+    pub async fn begin_wait(
+        &self,
+        thread: ThreadId,
+        wait: WaitFor,
+        call_id: Option<&str>,
+    ) -> Result<String, Failure> {
         let now = now_ms();
         let minutes = wait.minutes.unwrap_or(USUAL_MINUTES);
         if !minutes.is_finite() || minutes <= 0.0 {
@@ -111,7 +117,14 @@ impl Desk {
             text,
             until_ms,
         };
-        self.worker().wait(thread, wait).await.map_err(say)?;
+        let tool_call = call_id.map(|id| SavedToolCall {
+            id: id.to_owned(),
+            answer: ok_answer(&ends),
+        });
+        self.worker()
+            .wait_tool(thread, wait, tool_call)
+            .await
+            .map_err(say)?;
         Ok(ends)
     }
 

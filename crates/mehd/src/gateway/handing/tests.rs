@@ -404,12 +404,12 @@ fn asking_for_a_worker_never_stops_what_runs_on_the_gateway() {
     group.hands(gateway, Ended::Took);
     assert_eq!(group.next(), None);
 
-    let waits = NewVersion {
-        by_ms: Some(START + HOUR),
+    let sent = NewVersion {
+        was_sent: true,
         ..told("1.1.0")
     };
-    group.tells(gateway, Some(waits));
-    assert_eq!(group.next(), None, "it waits for its turns to finish");
+    group.tells(gateway, Some(sent));
+    assert_eq!(group.next(), None, "it already has the update");
     assert_eq!(group.fleet().ask(mac), hand(None));
 }
 

@@ -137,14 +137,6 @@ export function icon(name: MarkName): SVGSVGElement {
   return svg;
 }
 
-export function ring() {
-  const circle = (is: string) => make("circle", { cx: "12", cy: "12", r: "8", "stroke-width": "3", pathLength: "1", class: is });
-  const soFar = circle("so-far");
-  const svg = make("svg", { width: "14", height: "14", viewBox: "0 0 24 24", class: "icon ring", "aria-hidden": "true" });
-  svg.append(circle("whole"), soFar);
-  return { el: svg, fill: (share: number) => soFar.style.setProperty("stroke-dashoffset", String(1 - share)) };
-}
-
 export function iconButton(name: IconName, label: string, act: () => void): HTMLButtonElement {
   const onclick = ({ detail }: MouseEvent) => {
     const isTheRestOfADoubleClick = detail > 1;

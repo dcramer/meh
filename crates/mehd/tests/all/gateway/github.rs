@@ -969,7 +969,7 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let thread = remote.idle_with_a_pull_request().await;
     let wait = async || {
         let review = serde_json::from_value(json!({"for": "review"})).unwrap();
-        remote.desk.begin_wait(thread, review).await.unwrap();
+        remote.desk.begin_wait(thread, review, None).await.unwrap();
     };
     wait().await;
 

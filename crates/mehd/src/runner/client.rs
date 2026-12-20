@@ -1,0 +1,2710 @@
+use super::{
+    Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
+    HostCall, InterruptOutcome, LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, RunId,
+    RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
+    StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
+    server::{cleanup_files, runner_pid_file, runner_socket},
+    transport::Connection,
+    wire::{
+        AttachRequest, HostReply, HostRequest, Inventory, PROTOCOL_VERSION, RunnerPush,
+        RunnerReply, RunnerRequest, WireRefusal,
+    },
+};
+use crate::{
+    adapter::{ItsSkills, Reply, Work},
+    home::Home,
+    log,
+    mcp::Refusal,
+    now_ms, ports,
+    screens::{Followed, Sending},
+    search_path,
+};
+use axum::body::Bytes as Raw;
+use meh_link::{
+    api::{Input, OnScreen, Open},
+    pairing::Bytes,
+    release::Version,
+};
+use meh_proto::{
+    content::Block,
+    event::ModelChoice,
+    extension::Works,
+    id::{QuestionId, ThreadId},
+    profile::Harness,
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs::{self, OpenOptions},
+    io,
+    os::unix::fs::PermissionsExt,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::{
+    net::UnixStream,
+    sync::{Notify, broadcast, mpsc, oneshot, watch},
+};
+
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
+const AFTER_ATTACH_LINK_WAIT: Duration = Duration::from_secs(5);
+const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
+const DETACH_WAIT: Duration = Duration::from_secs(15);
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+const KILL_GRACE: Duration = Duration::from_secs(2);
+const SCREENS_WAIT: Duration = Duration::from_secs(25);
+
+struct ConnectedRunner {
+    id: String,
+    version: Version,
+    pid: u32,
+    conn: Connection,
+}
+
+struct SessionHandle {
+    runner_id: String,
+    harness: Harness,
+    ended_seq: Option<u64>,
+    outputs: mpsc::UnboundedSender<SessionOutput>,
+}
+
+struct ScriptHandle {
+    runner_id: String,
+    done: Option<oneshot::Sender<Result<(), String>>>,
+}
+
+struct LocalServerHandle {
+    runner_id: String,
+    thread: Option<ThreadId>,
+    tools_changed: bool,
+    is_closed: bool,
+}
+
+#[derive(Default)]
+struct ScreenCache {
+    by_runner: HashMap<String, Open>,
+    at: u64,
+}
+
+impl ScreenCache {
+    fn merged(&self) -> Open {
+        let mut all: Vec<OnScreen> = self
+            .by_runner
+            .values()
+            .flat_map(|open| open.all.iter().cloned())
+            .collect();
+        all.sort_by(|a, b| a.by.cmp(&b.by).then_with(|| a.id.cmp(&b.id)));
+        Open { at: self.at, all }
+    }
+
+    fn runner_for(&self, by: &str, id: &str) -> Option<String> {
+        self.by_runner.iter().find_map(|(runner_id, open)| {
+            open.all
+                .iter()
+                .any(|screen| screen.by == by && screen.id == id)
+                .then(|| runner_id.clone())
+        })
+    }
+}
+
+#[derive(Default)]
+struct RunnersState {
+    runners: HashMap<String, Arc<ConnectedRunner>>,
+    own_runner: Option<String>,
+    sessions: HashMap<RunId, SessionHandle>,
+    scripts: HashMap<ScriptId, ScriptHandle>,
+    servers: HashMap<String, LocalServerHandle>,
+    screens: HashMap<ThreadId, ScreenCache>,
+    screen_watches: HashMap<String, (String, mpsc::UnboundedSender<Raw>)>,
+    terminals: HashMap<String, String>,
+    succeeded_terminals: HashMap<String, String>,
+    early_outputs: HashMap<RunId, Vec<SessionOutput>>,
+    early_scripts: HashMap<ScriptId, Result<(), String>>,
+    early_closed_terminals: BTreeSet<String>,
+    starting_sessions: usize,
+    starting_scripts: usize,
+    starting_terminals: usize,
+    using_paths: HashMap<String, Vec<PathBuf>>,
+    tokens: BTreeMap<String, String>,
+    in_flight_host_calls: usize,
+    detaching: bool,
+    attached_until: Option<Instant>,
+    spawned_pids: Vec<u32>,
+}
+
+pub struct Runners {
+    home: Home,
+    run_dir: PathBuf,
+    program: PathBuf,
+    host: Arc<dyn HostCall>,
+    own_version: Version,
+    spawn_lock: tokio::sync::Mutex<()>,
+    state: Mutex<RunnersState>,
+    host_calls_idle: Notify,
+    screens_news: watch::Sender<()>,
+    next_screen_at: AtomicU64,
+    terminal_output_tx: broadcast::Sender<(String, u64, Bytes)>,
+    extension_works_tx: mpsc::UnboundedSender<(String, Works)>,
+    extension_works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
+    detaching: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Runners {
+    pub fn new(home: Home, program: PathBuf, host: Arc<dyn HostCall>) -> Arc<Self> {
+        Self::with_version(home, program, host, Version::own())
+    }
+
+    pub fn with_version(
+        home: Home,
+        program: PathBuf,
+        host: Arc<dyn HostCall>,
+        own_version: Version,
+    ) -> Arc<Self> {
+        let run_dir = home.0.join("run");
+        let (terminal_output_tx, _) = broadcast::channel(1024);
+        let (extension_works_tx, extension_works_rx) = mpsc::unbounded_channel();
+        Arc::new(Self {
+            home,
+            run_dir,
+            program,
+            host,
+            own_version,
+            spawn_lock: tokio::sync::Mutex::default(),
+            state: Mutex::default(),
+            host_calls_idle: Notify::new(),
+            screens_news: watch::Sender::default(),
+            next_screen_at: AtomicU64::new(now_ms()),
+            terminal_output_tx,
+            extension_works_tx,
+            extension_works_rx: Arc::new(tokio::sync::Mutex::new(extension_works_rx)),
+            detaching: Arc::default(),
+        })
+    }
+
+    pub async fn attach_all(self: &Arc<Self>, threads_restored: bool) -> Result<Attached, String> {
+        self.attach_all_within(threads_restored, ATTACH_TIMEOUT)
+            .await
+    }
+
+    pub async fn attach_all_within(
+        self: &Arc<Self>,
+        threads_restored: bool,
+        within: Duration,
+    ) -> Result<Attached, String> {
+        let mut attached = Attached::default();
+        let Ok(entries) = fs::read_dir(&self.run_dir) else {
+            return Ok(attached);
+        };
+        let mut sockets: Vec<(String, PathBuf)> = vec![];
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(id) = name
+                .strip_prefix("r-")
+                .and_then(|rest| rest.strip_suffix(".sock"))
+            {
+                sockets.push((id.to_owned(), entry.path()));
+            }
+        }
+        sockets.sort();
+
+        let mut best_own: Option<(u64, String)> = None;
+        let mut runner_started = HashMap::<String, u64>::new();
+        for (file_id, path) in sockets {
+            let stream = match connect_runner(&path, within).await {
+                Ok(stream) => stream,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    cleanup_files(&self.run_dir, &file_id);
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        runner = %file_id,
+                        "exception.message" = %error,
+                        "ending unresponsive runner after connect failed"
+                    );
+                    end_unresponsive_runner(&self.run_dir, &file_id, None).await;
+                    continue;
+                }
+            };
+            let peer_pid = stream
+                .peer_cred()
+                .ok()
+                .and_then(|cred| cred.pid())
+                .and_then(|pid| u32::try_from(pid).ok());
+            let runner_id_cell = Arc::new(OnceLock::<String>::new());
+            let conn = self.spawn_connection(stream, runner_id_cell.clone());
+            let attach_req = RunnerRequest::Attach(AttachRequest {
+                protocol_version: PROTOCOL_VERSION,
+                mehd_version: self.own_version,
+            });
+            let reply = tokio::time::timeout(
+                within,
+                conn.request::<RunnerRequest, RunnerReply>(&attach_req),
+            )
+            .await;
+            let inv = match reply {
+                Ok(Ok(RunnerReply::Inventory(inv))) => *inv,
+                Ok(Ok(other)) => {
+                    tracing::warn!(
+                        runner = %file_id,
+                        reply = ?other,
+                        "ending runner after unexpected attach reply"
+                    );
+                    conn.close();
+                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    continue;
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        runner = %file_id,
+                        "exception.message" = %error,
+                        "ending unresponsive runner after attach failed"
+                    );
+                    conn.close();
+                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    continue;
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        runner = %file_id,
+                        wait_secs = within.as_secs_f64(),
+                        "ending unresponsive runner after attach timed out"
+                    );
+                    conn.close();
+                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    continue;
+                }
+            };
+            let _ = runner_id_cell.set(inv.runner_id.clone());
+            let runner_pid = (inv.pid != 0).then_some(inv.pid).or(peer_pid).unwrap_or(0);
+
+            if inv.version > self.own_version {
+                let _ = tokio::time::timeout(
+                    SHUTDOWN_WAIT,
+                    conn.request::<RunnerRequest, RunnerReply>(&RunnerRequest::Shutdown),
+                )
+                .await;
+                conn.close();
+                spawn_reap_if_child(runner_pid);
+                continue;
+            }
+
+            if threads_restored {
+                let _ = tokio::time::timeout(
+                    DETACH_WAIT,
+                    conn.request::<RunnerRequest, RunnerReply>(&RunnerRequest::EndAllSessions),
+                )
+                .await;
+                let _ = tokio::time::timeout(
+                    SHUTDOWN_WAIT,
+                    conn.request::<RunnerRequest, RunnerReply>(&RunnerRequest::ShutdownIfEmpty),
+                )
+                .await;
+                conn.close();
+                spawn_reap_if_child(runner_pid);
+                continue;
+            }
+
+            let runner = Arc::new(ConnectedRunner {
+                id: inv.runner_id.clone(),
+                version: inv.version,
+                pid: runner_pid,
+                conn: conn.clone(),
+            });
+            if inv.version == self.own_version
+                && best_own
+                    .as_ref()
+                    .is_none_or(|(started, _)| inv.started_at_ms >= *started)
+            {
+                best_own = Some((inv.started_at_ms, inv.runner_id.clone()));
+            }
+            runner_started.insert(inv.runner_id.clone(), inv.started_at_ms);
+            self.register_connected(runner.clone(), inv.using_paths.clone());
+            self.collect_inventory(&runner, inv, &runner_started, &mut attached);
+        }
+
+        if let Some((_, own_id)) = best_own {
+            self.state.lock().unwrap().own_runner = Some(own_id);
+        }
+        Ok(attached)
+    }
+
+    fn collect_inventory(
+        self: &Arc<Self>,
+        runner: &Arc<ConnectedRunner>,
+        inv: Inventory,
+        runner_started: &HashMap<String, u64>,
+        attached: &mut Attached,
+    ) {
+        let mut stale_runs = vec![];
+        {
+            let mut state = self.state.lock().unwrap();
+            for session in inv.sessions {
+                let (tx, rx) = mpsc::unbounded_channel();
+                state.sessions.insert(
+                    session.run_id.clone(),
+                    SessionHandle {
+                        runner_id: runner.id.clone(),
+                        harness: session.harness,
+                        ended_seq: session.ended.then_some(session.last_seq),
+                        outputs: tx,
+                    },
+                );
+                let remote = RemoteSession {
+                    run_id: session.run_id.clone(),
+                    runner_id: runner.id.clone(),
+                    has_skills: session.has_skills,
+                    conn: runner.conn.clone(),
+                    runners: Arc::downgrade(self),
+                };
+                let attached_session = AttachedSession {
+                    run_id: session.run_id,
+                    runner_id: runner.id.clone(),
+                    thread: session.thread,
+                    harness: session.harness,
+                    session: Box::new(remote),
+                    session_id: session.session_id,
+                    program_version: session.program_version,
+                    program_match: session.program_match,
+                    capabilities: session.capabilities,
+                    in_turn: session.in_turn,
+                    ended: session.ended,
+                    pending_question: session.pending_question,
+                    in_flight: session.in_flight,
+                    sent: session.sent,
+                    last_seq: session.last_seq,
+                    outputs: rx,
+                };
+                if let Some(existing) = attached.sessions.get(&session.thread) {
+                    let existing_started = runner_started
+                        .get(&existing.runner_id)
+                        .copied()
+                        .unwrap_or_default();
+                    if session_rank(&attached_session, inv.started_at_ms)
+                        > session_rank(existing, existing_started)
+                    {
+                        if let Some(previous) =
+                            attached.sessions.insert(session.thread, attached_session)
+                        {
+                            stale_runs.push(previous.session);
+                        }
+                    } else {
+                        stale_runs.push(attached_session.session);
+                    }
+                } else {
+                    attached.sessions.insert(session.thread, attached_session);
+                }
+            }
+            for script in inv.scripts {
+                let (done_tx, done_rx) = oneshot::channel();
+                let handle = if let Some(result) = script.finished {
+                    let _ = done_tx.send(result);
+                    ScriptHandle {
+                        runner_id: runner.id.clone(),
+                        done: None,
+                    }
+                } else {
+                    ScriptHandle {
+                        runner_id: runner.id.clone(),
+                        done: Some(done_tx),
+                    }
+                };
+                state.scripts.insert(script.script_id.clone(), handle);
+                let running = self.make_running_script(
+                    runner.id.clone(),
+                    runner.conn.clone(),
+                    script.script_id.clone(),
+                    done_rx,
+                );
+                attached.scripts.insert(
+                    script.thread,
+                    AttachedScript {
+                        script_id: script.script_id,
+                        thread: script.thread,
+                        kind: script.kind,
+                        script: script.script,
+                        running,
+                    },
+                );
+            }
+            for server in inv.servers {
+                state.servers.insert(
+                    server.slot.clone(),
+                    LocalServerHandle {
+                        runner_id: runner.id.clone(),
+                        thread: server.thread,
+                        tools_changed: server.tools_changed,
+                        is_closed: server.is_closed,
+                    },
+                );
+                attached.servers.push(server);
+            }
+            for call in inv.pending_calls {
+                attached.pending_calls.insert((call.thread, call.call_id));
+            }
+            for screen in inv.screens {
+                let cache = state.screens.entry(screen.thread).or_default();
+                cache.by_runner.insert(runner.id.clone(), screen.open);
+                cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
+            }
+            for terminal in inv.terminals {
+                state.terminals.insert(terminal.id, runner.id.clone());
+            }
+            for id in inv.succeeded_terminals {
+                state.succeeded_terminals.insert(id, runner.id.clone());
+            }
+        }
+        self.screens_news.send_replace(());
+        for stale in stale_runs {
+            tokio::spawn(async move {
+                let _ = stale.end(false, false, false, None).await;
+            });
+        }
+    }
+
+    pub async fn begin_all(
+        self: &Arc<Self>,
+        acked: BTreeMap<RunId, u64>,
+        tokens: BTreeMap<String, String>,
+    ) {
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            state.tokens = tokens.clone();
+            if !state.runners.is_empty() {
+                state.attached_until = Some(Instant::now() + AFTER_ATTACH_LINK_WAIT);
+            }
+            state.runners.values().cloned().collect()
+        };
+        for runner in runners {
+            let req = RunnerRequest::Begin {
+                tokens: tokens.clone(),
+                acked: acked.clone(),
+            };
+            if !matches!(
+                tokio::time::timeout(
+                    ATTACH_TIMEOUT,
+                    runner.conn.request::<RunnerRequest, RunnerReply>(&req),
+                )
+                .await,
+                Ok(Ok(RunnerReply::Ok))
+            ) {
+                tracing::warn!(runner = %runner.id, "runner didn't confirm begin");
+            }
+            if self.is_runner_old(&runner.id) {
+                self.spawn_drain_check(runner.id.clone());
+            }
+        }
+    }
+
+    pub async fn prepare_detach(&self) {
+        self.detaching.store(true, Ordering::SeqCst);
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            state.detaching = true;
+            state.runners.values().cloned().collect()
+        };
+        for runner in &runners {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::PrepareDetach),
+            )
+            .await;
+        }
+        let wait_idle = async {
+            loop {
+                let idle = self.host_calls_idle.notified();
+                if self.state.lock().unwrap().in_flight_host_calls == 0 {
+                    return;
+                }
+                idle.await;
+            }
+        };
+        let _ = tokio::time::timeout(DETACH_WAIT, wait_idle).await;
+    }
+
+    pub fn close_connections(&self) {
+        self.detaching.store(true, Ordering::SeqCst);
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            state.detaching = true;
+            state.runners.values().cloned().collect()
+        };
+        for runner in runners {
+            runner.conn.close();
+        }
+    }
+
+    pub async fn shutdown_all(&self) {
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            state.detaching = true;
+            state.runners.values().cloned().collect()
+        };
+        for runner in &runners {
+            let _ = tokio::time::timeout(
+                SHUTDOWN_WAIT,
+                runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::Shutdown),
+            )
+            .await;
+        }
+        for runner in runners {
+            runner.conn.close();
+            spawn_reap_if_child(runner.pid);
+        }
+    }
+
+    pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
+        Arc::new(self.clone())
+    }
+
+    pub fn kill_spawned_now(&self) {
+        let pids = std::mem::take(&mut self.state.lock().unwrap().spawned_pids);
+        for &pid in &pids {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            }
+        }
+        let deadline = Instant::now() + KILL_GRACE;
+        while Instant::now() < deadline {
+            let alive = pids.iter().any(|&pid| process_alive(pid));
+            if !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for pid in pids {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+            let _ = try_reap_child(pid);
+        }
+    }
+
+    fn spawn_connection(
+        self: &Arc<Self>,
+        stream: UnixStream,
+        runner_id: Arc<OnceLock<String>>,
+    ) -> Connection {
+        let runners_req = Arc::downgrade(self);
+        let runners_push = Arc::downgrade(self);
+        Connection::spawn(
+            stream,
+            Arc::new(move |_, body| {
+                let runners = runners_req.upgrade();
+                Box::pin(async move {
+                    let Some(runners) = runners else {
+                        return serde_json::to_value(HostReply::Error {
+                            message: "mehd stopped".to_owned(),
+                        })
+                        .unwrap_or(Value::Null);
+                    };
+                    runners.handle_host_request(body).await
+                })
+            }),
+            Arc::new(move |body| {
+                let Some(runners) = runners_push.upgrade() else {
+                    return;
+                };
+                let id = runner_id.get().map(String::as_str).unwrap_or_default();
+                runners.handle_push(id, body);
+            }),
+        )
+    }
+
+    fn register_connected(
+        self: &Arc<Self>,
+        runner: Arc<ConnectedRunner>,
+        using_paths: Vec<PathBuf>,
+    ) {
+        let id = runner.id.clone();
+        let conn = runner.conn.clone();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.using_paths.insert(id.clone(), using_paths);
+            state.runners.insert(id.clone(), runner);
+        }
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            conn.closed().await;
+            if let Some(runners) = weak.upgrade() {
+                runners.on_runner_closed(&id);
+            }
+        });
+    }
+
+    fn on_runner_closed(&self, runner_id: &str) {
+        let closed_terminals: Vec<String>;
+        let mut screens_changed = false;
+        let removed_pid;
+        {
+            let mut state = self.state.lock().unwrap();
+            removed_pid = state.runners.remove(runner_id).map(|r| r.pid).unwrap_or(0);
+            state.using_paths.remove(runner_id);
+            if state.own_runner.as_deref() == Some(runner_id) {
+                state.own_runner = None;
+            }
+            if state.detaching {
+                return;
+            }
+            state
+                .sessions
+                .retain(|_, handle| handle.runner_id != runner_id);
+            state
+                .scripts
+                .retain(|_, handle| handle.runner_id != runner_id);
+            state
+                .servers
+                .retain(|_, handle| handle.runner_id != runner_id);
+            state
+                .succeeded_terminals
+                .retain(|_, owner| owner != runner_id);
+            closed_terminals = state
+                .terminals
+                .iter()
+                .filter(|(_, owner)| owner.as_str() == runner_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &closed_terminals {
+                state.terminals.remove(id);
+            }
+            for cache in state.screens.values_mut() {
+                if cache.by_runner.remove(runner_id).is_some() {
+                    cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
+                    screens_changed = true;
+                }
+            }
+            state.screens.retain(|_, cache| !cache.by_runner.is_empty());
+            state
+                .screen_watches
+                .retain(|_, (owner, _)| owner != runner_id);
+        }
+        if screens_changed {
+            self.screens_news.send_replace(());
+        }
+        for id in closed_terminals {
+            let _ = self.terminal_output_tx.send((id, 0, Bytes(vec![])));
+        }
+        spawn_reap_if_child(removed_pid);
+    }
+
+    async fn handle_host_request(&self, body: Value) -> Value {
+        let req = match serde_json::from_value::<HostRequest>(body) {
+            Ok(req) => req,
+            Err(error) => {
+                return serde_json::to_value(HostReply::Error {
+                    message: error.to_string(),
+                })
+                .unwrap_or(Value::Null);
+            }
+        };
+        struct FlightGuard<'a>(&'a Runners);
+        impl Drop for FlightGuard<'_> {
+            fn drop(&mut self) {
+                let mut state = self.0.state.lock().unwrap();
+                state.in_flight_host_calls = state.in_flight_host_calls.saturating_sub(1);
+                if state.in_flight_host_calls == 0 {
+                    self.0.host_calls_idle.notify_waiters();
+                }
+            }
+        }
+        let after_attach = {
+            let mut state = self.state.lock().unwrap();
+            state.in_flight_host_calls += 1;
+            state
+                .attached_until
+                .is_some_and(|until| Instant::now() < until)
+        };
+        let _guard = FlightGuard(self);
+        let reply = match req {
+            HostRequest::ToolCall {
+                call_id,
+                thread,
+                run_id,
+                after_seq,
+                replayed,
+                name,
+                arguments,
+            } => {
+                let ctx = CallContext {
+                    call_id: Some(call_id),
+                    run_id: (!run_id.is_empty()).then_some(run_id),
+                    after_seq,
+                    replayed,
+                    after_attach,
+                };
+                let value = self.host.call(thread, ctx, name, arguments).await;
+                HostReply::Tool { value }
+            }
+            HostRequest::ServerCall {
+                call_id,
+                thread,
+                run_id,
+                after_seq,
+                replayed,
+                name,
+                method,
+                params,
+            } => {
+                let ctx = CallContext {
+                    call_id: Some(call_id),
+                    run_id: (!run_id.is_empty()).then_some(run_id),
+                    after_seq,
+                    replayed,
+                    after_attach,
+                };
+                let result = self
+                    .host
+                    .ask_server(thread, ctx, name, method, params)
+                    .await
+                    .map_err(WireRefusal::from);
+                HostReply::Server { result }
+            }
+        };
+        serde_json::to_value(reply).unwrap_or(Value::Null)
+    }
+
+    fn handle_push(&self, runner_id: &str, body: Value) {
+        let Ok(push) = serde_json::from_value::<RunnerPush>(body) else {
+            return;
+        };
+        match push {
+            RunnerPush::SessionOutput { run_id, output, .. } => {
+                let mut state = self.state.lock().unwrap();
+                let ended_seq = match &output {
+                    SessionOutput::Durable(NumberedOutput {
+                        seq,
+                        output: DurableOutput::Ended { .. },
+                    }) => Some(*seq),
+                    _ => None,
+                };
+                if let Some(handle) = state.sessions.get_mut(&run_id) {
+                    if let Some(seq) = ended_seq {
+                        handle.ended_seq = Some(seq);
+                    }
+                    let _ = handle.outputs.send(output);
+                } else if state.starting_sessions > 0 {
+                    state.early_outputs.entry(run_id).or_default().push(output);
+                }
+            }
+            RunnerPush::ScriptFinished {
+                script_id, result, ..
+            } => {
+                let mut state = self.state.lock().unwrap();
+                if let Some(handle) = state.scripts.get_mut(&script_id) {
+                    if let Some(done) = handle.done.take() {
+                        let _ = done.send(result);
+                    }
+                } else if state.starting_scripts > 0 {
+                    state.early_scripts.insert(script_id, result);
+                }
+            }
+            RunnerPush::UsingPaths { paths } => {
+                if !runner_id.is_empty() {
+                    self.state
+                        .lock()
+                        .unwrap()
+                        .using_paths
+                        .insert(runner_id.to_owned(), paths);
+                }
+            }
+            RunnerPush::ScreensChanged { thread, open } => {
+                if runner_id.is_empty() {
+                    return;
+                }
+                let mut state = self.state.lock().unwrap();
+                let cache = state.screens.entry(thread).or_default();
+                let before = cache.merged().all;
+                if open.all.is_empty() {
+                    cache.by_runner.remove(runner_id);
+                } else {
+                    cache.by_runner.insert(runner_id.to_owned(), open);
+                }
+                let after = cache.merged().all;
+                let changed = before != after || cache.at == 0;
+                if changed {
+                    cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
+                }
+                let is_empty = cache.by_runner.is_empty();
+                if is_empty {
+                    state.screens.remove(&thread);
+                }
+                drop(state);
+                if changed {
+                    self.screens_news.send_replace(());
+                }
+                if is_empty && self.is_old(runner_id) {
+                    let runner_id = runner_id.to_owned();
+                    let runner = self.state.lock().unwrap().runners.get(&runner_id).cloned();
+                    if let Some(runner) = runner {
+                        tokio::spawn(async move {
+                            if let Ok(Ok(RunnerReply::Bool { value: true })) = tokio::time::timeout(
+                                SHUTDOWN_WAIT,
+                                runner.conn.request::<RunnerRequest, RunnerReply>(
+                                    &RunnerRequest::ShutdownIfEmpty,
+                                ),
+                            )
+                            .await
+                            {
+                                runner.conn.close();
+                                spawn_reap_if_child(runner.pid);
+                            }
+                        });
+                    }
+                }
+            }
+            RunnerPush::ScreenFrame { watch_id, line } => {
+                let mut state = self.state.lock().unwrap();
+                if line.0.is_empty() {
+                    state.screen_watches.remove(&watch_id);
+                } else if let Some((_, tx)) = state.screen_watches.get(&watch_id)
+                    && tx.send(Raw::from(line.0)).is_err()
+                {
+                    state.screen_watches.remove(&watch_id);
+                }
+            }
+            RunnerPush::TerminalOutput { id, at, bytes } => {
+                if bytes.0.is_empty() {
+                    let mut drain_runner = None;
+                    {
+                        let mut state = self.state.lock().unwrap();
+                        if let Some(owner) = state.terminals.remove(&id) {
+                            drain_runner = Some(owner);
+                        } else if state.starting_terminals > 0 {
+                            state.early_closed_terminals.insert(id.clone());
+                        }
+                    }
+                    if let Some(owner) = drain_runner
+                        && self.is_old(&owner)
+                        && let Some(runner) =
+                            self.state.lock().unwrap().runners.get(&owner).cloned()
+                    {
+                        tokio::spawn(async move {
+                            if let Ok(Ok(RunnerReply::Bool { value: true })) = tokio::time::timeout(
+                                SHUTDOWN_WAIT,
+                                runner.conn.request::<RunnerRequest, RunnerReply>(
+                                    &RunnerRequest::ShutdownIfEmpty,
+                                ),
+                            )
+                            .await
+                            {
+                                runner.conn.close();
+                                spawn_reap_if_child(runner.pid);
+                            }
+                        });
+                    }
+                }
+                let _ = self.terminal_output_tx.send((id, at, bytes));
+            }
+            RunnerPush::TerminalSucceeded { id } => {
+                if !runner_id.is_empty() {
+                    self.state
+                        .lock()
+                        .unwrap()
+                        .succeeded_terminals
+                        .insert(id, runner_id.to_owned());
+                }
+            }
+            RunnerPush::LocalServerToolsChanged { slot } => {
+                if let Some(handle) = self.state.lock().unwrap().servers.get_mut(&slot) {
+                    handle.tools_changed = true;
+                }
+            }
+            RunnerPush::LocalServerClosed { slot } => {
+                if let Some(handle) = self.state.lock().unwrap().servers.get_mut(&slot) {
+                    handle.is_closed = true;
+                }
+            }
+            RunnerPush::ExtensionWorks { extension, works } => {
+                let _ = self.extension_works_tx.send((extension, works));
+            }
+            RunnerPush::CallDone { thread, call_id } => {
+                self.host.call_done(thread, call_id);
+            }
+        }
+    }
+
+    fn make_running_script(
+        self: &Arc<Self>,
+        runner_id: String,
+        conn: Connection,
+        script_id: ScriptId,
+        done_rx: oneshot::Receiver<Result<(), String>>,
+    ) -> RunningScript {
+        let detaching = self.detaching.clone();
+        let runners = Arc::downgrade(self);
+        let cancel_id = script_id.clone();
+        RunningScript::new(
+            async move { done_rx.await.unwrap_or_else(|_| Err("stopped".to_owned())) },
+            move || {
+                if detaching.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(runners) = runners.upgrade() {
+                    runners.state.lock().unwrap().scripts.remove(&cancel_id);
+                    tokio::spawn(async move {
+                        let _ = conn
+                            .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CancelScript {
+                                script_id: cancel_id,
+                            })
+                            .await;
+                        if runners.is_runner_old(&runner_id) {
+                            runners.spawn_drain_check(runner_id);
+                        }
+                    });
+                } else {
+                    tokio::spawn(async move {
+                        let _ = conn
+                            .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CancelScript {
+                                script_id: cancel_id,
+                            })
+                            .await;
+                    });
+                }
+            },
+        )
+        .with_id(script_id)
+    }
+
+    async fn ensure_own_runner(self: &Arc<Self>) -> Result<Arc<ConnectedRunner>, String> {
+        if let Some(runner) = self.current_own_runner() {
+            return Ok(runner);
+        }
+        let _spawn_guard = self.spawn_lock.lock().await;
+        if let Some(runner) = self.current_own_runner() {
+            return Ok(runner);
+        }
+        fs::create_dir_all(&self.run_dir).map_err(|error| error.to_string())?;
+        let _ = fs::set_permissions(&self.run_dir, fs::Permissions::from_mode(0o700));
+
+        let runner_id = format!("{:016x}", rand::random::<u64>());
+        let sock_path = runner_socket(&self.run_dir, &runner_id);
+        let log_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log::file(&self.home))
+            .map_err(|error| error.to_string())?;
+
+        let mut command = std::process::Command::new(&self.program);
+        command
+            .args(["runner", "--detach", "--home"])
+            .arg(&self.home.0)
+            .arg("--id")
+            .arg(&runner_id)
+            .arg("--program")
+            .arg(&self.program)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(log_file)
+            .process_group(0);
+        if let Some((key, value)) = search_path::latest() {
+            command.env(key, value);
+        }
+        ports::not_handed_on(&mut command);
+
+        let mut tokio_command = tokio::process::Command::from(command);
+        tokio_command.kill_on_drop(true);
+        let child = tokio_command
+            .spawn()
+            .map_err(|error| format!("couldn't start mehd runner: {error}"))?;
+        let output = tokio::time::timeout(SPAWN_TIMEOUT, child.wait_with_output())
+            .await
+            .map_err(|_| "mehd runner didn't start in time".to_owned())?
+            .map_err(|error| format!("couldn't start mehd runner: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "mehd runner exited before starting ({})",
+                output.status
+            ));
+        }
+        let runner_pid: u32 = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| "mehd runner didn't report its pid".to_owned())?;
+        self.state.lock().unwrap().spawned_pids.push(runner_pid);
+
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        let stream = loop {
+            match UnixStream::connect(&sock_path).await {
+                Ok(stream) => break stream,
+                Err(_) => {
+                    if !process_alive(runner_pid) {
+                        return Err("mehd runner exited before starting".to_owned());
+                    }
+                    if Instant::now() >= deadline {
+                        end_pid(runner_pid).await;
+                        return Err("mehd runner didn't start in time".to_owned());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        };
+
+        let runner_id_cell = Arc::new(OnceLock::new());
+        let _ = runner_id_cell.set(runner_id.clone());
+        let conn = self.spawn_connection(stream, runner_id_cell);
+        let attach_req = RunnerRequest::Attach(AttachRequest {
+            protocol_version: PROTOCOL_VERSION,
+            mehd_version: self.own_version,
+        });
+        let inv = match tokio::time::timeout(
+            ATTACH_TIMEOUT,
+            conn.request::<RunnerRequest, RunnerReply>(&attach_req),
+        )
+        .await
+        {
+            Ok(Ok(RunnerReply::Inventory(inv))) => *inv,
+            Ok(Ok(other)) => {
+                conn.close();
+                return Err(format!("unexpected attach reply: {other:?}"));
+            }
+            Ok(Err(error)) => {
+                conn.close();
+                return Err(error);
+            }
+            Err(_) => {
+                conn.close();
+                return Err("timed out attaching to mehd runner".to_owned());
+            }
+        };
+        let tokens = self.state.lock().unwrap().tokens.clone();
+        let begin_req = RunnerRequest::Begin {
+            tokens,
+            acked: BTreeMap::new(),
+        };
+        match tokio::time::timeout(
+            ATTACH_TIMEOUT,
+            conn.request::<RunnerRequest, RunnerReply>(&begin_req),
+        )
+        .await
+        {
+            Ok(Ok(RunnerReply::Ok)) => {}
+            Ok(Ok(RunnerReply::Error { message })) => {
+                conn.close();
+                return Err(message);
+            }
+            Ok(Ok(other)) => {
+                conn.close();
+                return Err(format!("unexpected begin reply: {other:?}"));
+            }
+            Ok(Err(error)) => {
+                conn.close();
+                return Err(error);
+            }
+            Err(_) => {
+                conn.close();
+                return Err("timed out starting mehd runner".to_owned());
+            }
+        }
+        let pid = if inv.pid != 0 { inv.pid } else { runner_pid };
+        let runner = Arc::new(ConnectedRunner {
+            id: inv.runner_id.clone(),
+            version: inv.version,
+            pid,
+            conn,
+        });
+        self.register_connected(runner.clone(), inv.using_paths);
+        self.state.lock().unwrap().own_runner = Some(runner.id.clone());
+        Ok(runner)
+    }
+
+    fn is_old(&self, runner_id: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        let Some(runner) = state.runners.get(runner_id) else {
+            return false;
+        };
+        runner.version < self.own_version || state.own_runner.as_deref() != Some(runner_id)
+    }
+
+    fn current_own_runner(&self) -> Option<Arc<ConnectedRunner>> {
+        let state = self.state.lock().unwrap();
+        let id = state.own_runner.as_ref()?;
+        let runner = state.runners.get(id)?;
+        (!runner.conn.is_closed()).then(|| runner.clone())
+    }
+
+    fn spawn_drain_check(self: &Arc<Self>, runner_id: String) {
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let runner = {
+                let state = runners.state.lock().unwrap();
+                state.runners.get(&runner_id).cloned()
+            };
+            let Some(runner) = runner else { return };
+            if !runners.is_runner_old(&runner_id) {
+                return;
+            }
+            let reply = tokio::time::timeout(
+                SHUTDOWN_WAIT,
+                runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::ShutdownIfEmpty),
+            )
+            .await;
+            if let Ok(Ok(RunnerReply::Bool { value: true })) = reply {
+                runner.conn.close();
+                spawn_reap_if_child(runner.pid);
+            }
+        });
+    }
+
+    fn remove_session_and_maybe_drain(self: &Arc<Self>, run_id: &str) {
+        let runner_id = {
+            let mut state = self.state.lock().unwrap();
+            state.sessions.remove(run_id).map(|h| h.runner_id)
+        };
+        if let Some(runner_id) = runner_id
+            && self.is_runner_old(&runner_id)
+        {
+            self.spawn_drain_check(runner_id);
+        }
+    }
+}
+
+struct RemoteSession {
+    run_id: RunId,
+    runner_id: String,
+    has_skills: bool,
+    conn: Connection,
+    runners: Weak<Runners>,
+}
+
+impl Session for RemoteSession {
+    fn send<'a>(
+        &'a self,
+        handover: &'a str,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        let req = RunnerRequest::Send {
+            run_id: self.run_id.clone(),
+            handover: handover.to_owned(),
+            content: content.to_vec(),
+            choice: choice.clone(),
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::SendResult { result }) => result,
+                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
+                Ok(_) => Err(NotSent::Unsure),
+                Err(_) => Err(NotSent::Unsure),
+            }
+        })
+    }
+
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        let req = RunnerRequest::Steer {
+            run_id: self.run_id.clone(),
+            handover: handover.to_owned(),
+            content: content.to_vec(),
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::SendResult { result }) => result,
+                Ok(RunnerReply::Error { message }) => Err(NotSent::Refused(message)),
+                Ok(_) => Err(NotSent::Unsure),
+                Err(_) => Err(NotSent::Unsure),
+            }
+        })
+    }
+
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
+        let req = RunnerRequest::Answer {
+            run_id: self.run_id.clone(),
+            question,
+            answer: answer.to_owned(),
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Ok) => Ok(()),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
+        let req = RunnerRequest::Interrupt {
+            run_id: self.run_id.clone(),
+            has_unread,
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Interrupt { outcome }) => Ok(outcome),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+        let req = RunnerRequest::StopTask {
+            run_id: self.run_id.clone(),
+            task: task.to_owned(),
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Ok) => Ok(()),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
+        let req = RunnerRequest::Close {
+            run_id: self.run_id.clone(),
+            when,
+        };
+        Box::pin(async move {
+            let result = self.conn.request::<RunnerRequest, RunnerReply>(&req).await;
+            let outcome = match result {
+                Ok(RunnerReply::Close { outcome }) => Ok(outcome),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            };
+            if !matches!(outcome, Ok(CloseOutcome::Busy))
+                && let Some(runners) = self.runners.upgrade()
+            {
+                runners.remove_session_and_maybe_drain(&self.run_id);
+            }
+            outcome
+        })
+    }
+
+    fn end(
+        &self,
+        interrupt_if_read: bool,
+        has_unread: bool,
+        stop_all: bool,
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'_, ()> {
+        let req = RunnerRequest::End {
+            run_id: self.run_id.clone(),
+            interrupt_if_read,
+            has_unread,
+            stop_all,
+            program_match,
+        };
+        Box::pin(async move {
+            let result = self.conn.request::<RunnerRequest, RunnerReply>(&req).await;
+            if let Some(runners) = self.runners.upgrade() {
+                runners.remove_session_and_maybe_drain(&self.run_id);
+            }
+            match result {
+                Ok(RunnerReply::Ok) => Ok(()),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    fn skills(&self) -> Option<ItsSkills> {
+        if !self.has_skills {
+            return None;
+        }
+        let conn = self.conn.clone();
+        let req = RunnerRequest::SessionSkills {
+            run_id: self.run_id.clone(),
+        };
+        let _ = &self.runner_id;
+        Some(Box::pin(async move {
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Skills { skills }) => Ok(skills),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        }))
+    }
+}
+
+struct StartSessionGuard<'a>(&'a Runners);
+
+impl Drop for StartSessionGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap();
+        state.starting_sessions = state.starting_sessions.saturating_sub(1);
+        if state.starting_sessions == 0 {
+            state.early_outputs.clear();
+        }
+    }
+}
+
+struct StartScriptGuard<'a>(&'a Runners);
+
+impl Drop for StartScriptGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap();
+        state.starting_scripts = state.starting_scripts.saturating_sub(1);
+        if state.starting_scripts == 0 {
+            state.early_scripts.clear();
+        }
+    }
+}
+
+impl Runtime for Arc<Runners> {
+    fn start_session(
+        &self,
+        spec: StartSession,
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'_, StartResult> {
+        Box::pin(async move {
+            let harness = spec.harness;
+            let runner = self.ensure_own_runner().await?;
+            self.state.lock().unwrap().starting_sessions += 1;
+            let _guard = StartSessionGuard(self);
+            let req = RunnerRequest::StartSession {
+                spec: Box::new(spec),
+                program_match,
+            };
+            let reply = runner
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await?;
+            match reply {
+                RunnerReply::StartSession(StartOutcome::Started {
+                    run_id,
+                    session,
+                    capabilities,
+                    has_skills,
+                }) => {
+                    let (tx, rx) = mpsc::unbounded_channel();
+                    {
+                        let mut state = self.state.lock().unwrap();
+                        let mut ended_seq = None;
+                        if let Some(early) = state.early_outputs.remove(&run_id) {
+                            for item in early {
+                                if let SessionOutput::Durable(NumberedOutput {
+                                    seq,
+                                    output: DurableOutput::Ended { .. },
+                                }) = &item
+                                {
+                                    ended_seq = Some(*seq);
+                                }
+                                let _ = tx.send(item);
+                            }
+                        }
+                        state.sessions.insert(
+                            run_id.clone(),
+                            SessionHandle {
+                                runner_id: runner.id.clone(),
+                                harness,
+                                ended_seq,
+                                outputs: tx,
+                            },
+                        );
+                    }
+                    let remote = RemoteSession {
+                        run_id: run_id.clone(),
+                        runner_id: runner.id.clone(),
+                        has_skills,
+                        conn: runner.conn.clone(),
+                        runners: Arc::downgrade(self),
+                    };
+                    Ok(StartResult::Started(StartedSession {
+                        run_id,
+                        runner_id: runner.id.clone(),
+                        session: Box::new(remote),
+                        id: session,
+                        capabilities,
+                        outputs: rx,
+                    }))
+                }
+                RunnerReply::StartSession(StartOutcome::NotSignedIn) => {
+                    Ok(StartResult::NotSignedIn)
+                }
+                RunnerReply::StartSession(StartOutcome::SessionGone) => {
+                    Ok(StartResult::SessionGone)
+                }
+                RunnerReply::StartSession(StartOutcome::Failed(error)) => {
+                    Ok(StartResult::Failed(error))
+                }
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected start_session reply: {other:?}")),
+            }
+        })
+    }
+
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move {
+            let runner = self.ensure_own_runner().await?;
+            self.state.lock().unwrap().starting_scripts += 1;
+            let _guard = StartScriptGuard(self);
+            let req = RunnerRequest::StartScript { spec };
+            let reply = runner
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await?;
+            match reply {
+                RunnerReply::ScriptStarted { script_id } => {
+                    let (done_tx, done_rx) = oneshot::channel();
+                    {
+                        let mut state = self.state.lock().unwrap();
+                        let early = state.early_scripts.remove(&script_id);
+                        let handle = if let Some(result) = early {
+                            let _ = done_tx.send(result);
+                            ScriptHandle {
+                                runner_id: runner.id.clone(),
+                                done: None,
+                            }
+                        } else {
+                            ScriptHandle {
+                                runner_id: runner.id.clone(),
+                                done: Some(done_tx),
+                            }
+                        };
+                        state.scripts.insert(script_id.clone(), handle);
+                    }
+                    let running = self.make_running_script(
+                        runner.id.clone(),
+                        runner.conn.clone(),
+                        script_id,
+                        done_rx,
+                    );
+                    Ok(running)
+                }
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected start_script reply: {other:?}")),
+            }
+        })
+    }
+
+    fn stop_processes<'a>(
+        &'a self,
+        threads: &'a [ThreadId],
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let runners: Vec<Arc<ConnectedRunner>> = self
+                .state
+                .lock()
+                .unwrap()
+                .runners
+                .values()
+                .cloned()
+                .collect();
+            if runners.is_empty() {
+                scripts::stop_processes(threads, program_match).await;
+                return Ok(());
+            }
+            let req = RunnerRequest::StopProcesses {
+                threads: threads.to_vec(),
+                program_match,
+            };
+            for runner in runners {
+                let _ = runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&req)
+                    .await;
+            }
+            Ok(())
+        })
+    }
+
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async move {
+            let runners: Vec<Arc<ConnectedRunner>> = self
+                .state
+                .lock()
+                .unwrap()
+                .runners
+                .values()
+                .cloned()
+                .collect();
+            let mut total = BTreeMap::<ThreadId, u64>::new();
+            for runner in runners {
+                if let Ok(RunnerReply::Memory { memory }) = runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::Memory)
+                    .await
+                {
+                    for (thread, bytes) in memory {
+                        total
+                            .entry(thread)
+                            .and_modify(|existing| *existing = (*existing).max(bytes))
+                            .or_insert(bytes);
+                    }
+                }
+            }
+            Ok(total)
+        })
+    }
+
+    fn ack(&self, run_id: &str, seq: u64) {
+        let info = {
+            let mut state = self.state.lock().unwrap();
+            let Some(handle) = state.sessions.get(run_id) else {
+                return;
+            };
+            let runner_id = handle.runner_id.clone();
+            let done = handle.ended_seq.is_some_and(|end| seq >= end);
+            if done {
+                state.sessions.remove(run_id);
+            }
+            let conn = state.runners.get(&runner_id).map(|r| r.conn.clone());
+            conn.map(|conn| (runner_id, done, conn))
+        };
+        let Some((runner_id, done, conn)) = info else {
+            return;
+        };
+        let run_id = run_id.to_owned();
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let _ = conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::Ack { run_id, seq })
+                .await;
+            if done && runners.is_runner_old(&runner_id) {
+                runners.spawn_drain_check(runner_id);
+            }
+        });
+    }
+
+    fn ack_script(&self, script_id: &str) {
+        let info = {
+            let mut state = self.state.lock().unwrap();
+            let Some(handle) = state.scripts.remove(script_id) else {
+                return;
+            };
+            let runner_id = handle.runner_id;
+            let conn = state.runners.get(&runner_id).map(|r| r.conn.clone());
+            conn.map(|conn| (runner_id, conn))
+        };
+        let Some((runner_id, conn)) = info else {
+            return;
+        };
+        let script_id = script_id.to_owned();
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let _ = conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::AckScript { script_id })
+                .await;
+            if runners.is_runner_old(&runner_id) {
+                runners.spawn_drain_check(runner_id);
+            }
+        });
+    }
+
+    fn is_runner_old(&self, runner_id: &str) -> bool {
+        self.is_old(runner_id)
+    }
+
+    fn using_paths(&self) -> Vec<PathBuf> {
+        let state = self.state.lock().unwrap();
+        let mut paths = BTreeSet::new();
+        for list in state.using_paths.values() {
+            for path in list {
+                paths.insert(path.clone());
+            }
+        }
+        paths.into_iter().collect()
+    }
+
+    fn working_harnesses(&self) -> BTreeSet<Harness> {
+        let state = self.state.lock().unwrap();
+        state
+            .sessions
+            .values()
+            .filter(|handle| handle.ended_seq.is_none())
+            .map(|handle| handle.harness)
+            .collect()
+    }
+
+    fn set_tokens(&self, tokens: BTreeMap<String, String>) {
+        let runners: Vec<Arc<ConnectedRunner>> = {
+            let mut state = self.state.lock().unwrap();
+            if state.tokens == tokens {
+                return;
+            }
+            state.tokens = tokens.clone();
+            state.runners.values().cloned().collect()
+        };
+        for runner in runners {
+            let tokens = tokens.clone();
+            tokio::spawn(async move {
+                let _ = runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::SetTokens { tokens })
+                    .await;
+            });
+        }
+    }
+
+    fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
+        Box::pin(async move {
+            let slot = spec.slot.clone();
+            let thread = spec.thread;
+            let runner = self.ensure_own_runner().await.map_err(Refusal::from)?;
+            let req = RunnerRequest::StartLocalServer {
+                spec: Box::new(spec),
+            };
+            let reply = runner
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await
+                .map_err(Refusal::from)?;
+            match reply {
+                RunnerReply::LocalServerStarted { era, hello } => {
+                    self.state.lock().unwrap().servers.insert(
+                        slot,
+                        LocalServerHandle {
+                            runner_id: runner.id.clone(),
+                            thread: Some(thread),
+                            tools_changed: false,
+                            is_closed: false,
+                        },
+                    );
+                    Ok(StartedLocalServer { era, hello })
+                }
+                RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
+                RunnerReply::Error { message } => Err(Refusal::from(message)),
+                other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
+            }
+        })
+    }
+
+    fn local_server_request<'a>(
+        &'a self,
+        slot: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> Reply<'a, Value, Refusal> {
+        Box::pin(async move {
+            let conn = {
+                let state = self.state.lock().unwrap();
+                let handle = state
+                    .servers
+                    .get(slot)
+                    .ok_or_else(|| Refusal::from("server isn't running"))?;
+                state
+                    .runners
+                    .get(&handle.runner_id)
+                    .map(|runner| runner.conn.clone())
+                    .ok_or_else(|| Refusal::from("server isn't running"))?
+            };
+            let req = RunnerRequest::LocalServerRequest {
+                slot: slot.to_owned(),
+                method: method.to_owned(),
+                params,
+            };
+            match conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await
+                .map_err(Refusal::from)?
+            {
+                RunnerReply::LocalServerValue { result, closed } => {
+                    if closed && let Some(handle) = self.state.lock().unwrap().servers.get_mut(slot)
+                    {
+                        handle.is_closed = true;
+                    }
+                    result.map_err(Refusal::from)
+                }
+                RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
+                RunnerReply::Error { message } => Err(Refusal::from(message)),
+                other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
+            }
+        })
+    }
+
+    fn local_server_list_tools<'a>(&'a self, slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
+        Box::pin(async move {
+            let conn = {
+                let state = self.state.lock().unwrap();
+                let handle = state
+                    .servers
+                    .get(slot)
+                    .ok_or_else(|| Refusal::from("server isn't running"))?;
+                state
+                    .runners
+                    .get(&handle.runner_id)
+                    .map(|runner| runner.conn.clone())
+                    .ok_or_else(|| Refusal::from("server isn't running"))?
+            };
+            let req = RunnerRequest::LocalServerListTools {
+                slot: slot.to_owned(),
+            };
+            match conn
+                .request::<RunnerRequest, RunnerReply>(&req)
+                .await
+                .map_err(Refusal::from)?
+            {
+                RunnerReply::LocalServerTools { result, closed } => {
+                    if closed && let Some(handle) = self.state.lock().unwrap().servers.get_mut(slot)
+                    {
+                        handle.is_closed = true;
+                    }
+                    let tools = result.map_err(Refusal::from)?;
+                    if let Some(handle) = self.state.lock().unwrap().servers.get_mut(slot) {
+                        handle.tools_changed = false;
+                    }
+                    Ok(tools)
+                }
+                RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
+                RunnerReply::Error { message } => Err(Refusal::from(message)),
+                other => Err(Refusal::from(format!("unexpected server reply: {other:?}"))),
+            }
+        })
+    }
+
+    fn local_server_is_closed(&self, slot: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        let Some(handle) = state.servers.get(slot) else {
+            return true;
+        };
+        handle.is_closed
+            || state
+                .runners
+                .get(&handle.runner_id)
+                .is_none_or(|runner| runner.conn.is_closed())
+    }
+
+    fn local_server_tools_changed(&self, slot: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .servers
+            .get(slot)
+            .is_some_and(|handle| handle.tools_changed)
+    }
+
+    fn stop_local_server<'a>(&'a self, slot: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let info = {
+                let mut state = self.state.lock().unwrap();
+                let Some(handle) = state.servers.remove(slot) else {
+                    return Ok(());
+                };
+                state
+                    .runners
+                    .get(&handle.runner_id)
+                    .map(|runner| (handle.runner_id, runner.conn.clone()))
+            };
+            if let Some((runner_id, conn)) = info {
+                let _ = conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::StopLocalServer {
+                        slot: slot.to_owned(),
+                    })
+                    .await;
+                if self.is_runner_old(&runner_id) {
+                    self.spawn_drain_check(runner_id);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let runners: Vec<Arc<ConnectedRunner>> = {
+                let mut state = self.state.lock().unwrap();
+                state
+                    .servers
+                    .retain(|_, handle| handle.thread != Some(thread));
+                state.runners.values().cloned().collect()
+            };
+            let req = RunnerRequest::StopThreadServers { thread };
+            for runner in runners {
+                let _ = runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&req)
+                    .await;
+                if self.is_runner_old(&runner.id) {
+                    self.spawn_drain_check(runner.id.clone());
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
+        Box::pin(async move {
+            let current = || {
+                self.state
+                    .lock()
+                    .unwrap()
+                    .screens
+                    .get(&thread)
+                    .map(ScreenCache::merged)
+                    .unwrap_or_default()
+            };
+            let mut news = self.screens_news.subscribe();
+            let _ =
+                tokio::time::timeout(SCREENS_WAIT, news.wait_for(|_| current().at != after)).await;
+            Ok(current())
+        })
+    }
+
+    fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .screens
+            .get(&thread)
+            .and_then(|cache| cache.runner_for(by, id))
+            .is_some()
+    }
+
+    fn follow_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        takes_video: bool,
+    ) -> Reply<'a, Followed> {
+        Box::pin(async move {
+            let (runner_id, conn) = {
+                let state = self.state.lock().unwrap();
+                let runner_id = state
+                    .screens
+                    .get(&thread)
+                    .and_then(|cache| cache.runner_for(by, id))
+                    .ok_or_else(|| "that closed".to_owned())?;
+                let conn = state
+                    .runners
+                    .get(&runner_id)
+                    .map(|r| r.conn.clone())
+                    .ok_or_else(|| "that closed".to_owned())?;
+                (runner_id, conn)
+            };
+            let watch_id = format!("{:016x}", rand::random::<u64>());
+            let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Raw>();
+            self.state
+                .lock()
+                .unwrap()
+                .screen_watches
+                .insert(watch_id.clone(), (runner_id, frame_tx));
+            let req = RunnerRequest::FollowScreen {
+                watch_id: watch_id.clone(),
+                thread,
+                by: by.to_owned(),
+                id: id.to_owned(),
+                takes_video,
+            };
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::Ok) => {}
+                Ok(RunnerReply::Error { message }) => {
+                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
+                    return Err(message);
+                }
+                Ok(other) => {
+                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
+                    return Err(format!("unexpected screen reply: {other:?}"));
+                }
+                Err(error) => {
+                    self.state.lock().unwrap().screen_watches.remove(&watch_id);
+                    return Err(error);
+                }
+            }
+            let (out, lines) = mpsc::channel::<Raw>(4);
+            let weak = Arc::downgrade(self);
+            let forward = tokio::spawn(async move {
+                struct Unfollow {
+                    watch_id: String,
+                    conn: Connection,
+                    runners: Weak<Runners>,
+                }
+                impl Drop for Unfollow {
+                    fn drop(&mut self) {
+                        if let Some(runners) = self.runners.upgrade() {
+                            runners
+                                .state
+                                .lock()
+                                .unwrap()
+                                .screen_watches
+                                .remove(&self.watch_id);
+                        }
+                        let conn = self.conn.clone();
+                        let watch_id = std::mem::take(&mut self.watch_id);
+                        tokio::spawn(async move {
+                            let _ = conn
+                                .request::<RunnerRequest, RunnerReply>(
+                                    &RunnerRequest::UnfollowScreen { watch_id },
+                                )
+                                .await;
+                        });
+                    }
+                }
+                let _unfollow = Unfollow {
+                    watch_id,
+                    conn,
+                    runners: weak,
+                };
+                while let Some(line) = frame_rx.recv().await {
+                    if out.send(line).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            Ok(Followed::from_lines(lines, Sending::new(forward)))
+        })
+    }
+
+    fn use_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        inputs: Vec<Input>,
+    ) -> Reply<'a, Option<String>> {
+        Box::pin(async move {
+            let conn = {
+                let state = self.state.lock().unwrap();
+                let runner_id = state
+                    .screens
+                    .get(&thread)
+                    .and_then(|cache| cache.runner_for(by, id));
+                runner_id.and_then(|id| state.runners.get(&id).map(|r| r.conn.clone()))
+            };
+            let Some(conn) = conn else {
+                return Err("that closed".to_owned());
+            };
+            let req = RunnerRequest::UseScreen {
+                thread,
+                by: by.to_owned(),
+                id: id.to_owned(),
+                inputs,
+            };
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
+                RunnerReply::Copied { text } => Ok(text),
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected screen reply: {other:?}")),
+            }
+        })
+    }
+
+    fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let id = spec.id.clone();
+            if self.is_terminal_open(&id) {
+                return Ok(());
+            }
+            let runner = self.ensure_own_runner().await?;
+            struct StartTermGuard<'a>(&'a Runners);
+            impl Drop for StartTermGuard<'_> {
+                fn drop(&mut self) {
+                    let mut state = self.0.state.lock().unwrap();
+                    state.starting_terminals = state.starting_terminals.saturating_sub(1);
+                    if state.starting_terminals == 0 {
+                        state.early_closed_terminals.clear();
+                    }
+                }
+            }
+            self.state.lock().unwrap().starting_terminals += 1;
+            let _guard = StartTermGuard(self);
+            let reply = runner
+                .conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::StartTerminal { spec })
+                .await?;
+            match reply {
+                RunnerReply::Ok => {
+                    let mut state = self.state.lock().unwrap();
+                    if !state.early_closed_terminals.remove(&id) {
+                        state.terminals.insert(id, runner.id.clone());
+                    }
+                    Ok(())
+                }
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected terminal reply: {other:?}")),
+            }
+        })
+    }
+
+    fn is_terminal_open(&self, id: &str) -> bool {
+        self.state.lock().unwrap().terminals.contains_key(id)
+    }
+
+    fn has_terminal_succeeded(&self, id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .succeeded_terminals
+            .contains_key(id)
+    }
+
+    fn take_terminal_success(&self, id: &str) -> bool {
+        let info = {
+            let mut state = self.state.lock().unwrap();
+            let Some(runner_id) = state.succeeded_terminals.remove(id) else {
+                return false;
+            };
+            let conn = state.runners.get(&runner_id).map(|r| r.conn.clone());
+            Some((runner_id, conn))
+        };
+        let Some((runner_id, conn)) = info else {
+            return false;
+        };
+        if let Some(conn) = conn {
+            let id = id.to_owned();
+            let runners = self.clone();
+            tokio::spawn(async move {
+                let _ = conn
+                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::TakeTerminalSuccess {
+                        id,
+                    })
+                    .await;
+                if runners.is_runner_old(&runner_id) {
+                    runners.spawn_drain_check(runner_id);
+                }
+            });
+        }
+        true
+    }
+
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+        Box::pin(async move {
+            let conn = {
+                let state = self.state.lock().unwrap();
+                state
+                    .terminals
+                    .get(id)
+                    .and_then(|runner_id| state.runners.get(runner_id))
+                    .map(|runner| runner.conn.clone())
+            };
+            let Some(conn) = conn else {
+                return Ok(None);
+            };
+            match conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::ReplayTerminal {
+                    id: id.to_owned(),
+                })
+                .await
+            {
+                Ok(RunnerReply::TerminalReplay { replay }) => {
+                    Ok(replay.map(|(bytes, end)| (bytes.0, end)))
+                }
+                _ => Ok(None),
+            }
+        })
+    }
+
+    fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let conn = {
+                let state = self.state.lock().unwrap();
+                state
+                    .terminals
+                    .get(id)
+                    .and_then(|runner_id| state.runners.get(runner_id))
+                    .map(|runner| runner.conn.clone())
+            }
+            .ok_or_else(|| "that terminal has closed".to_owned())?;
+            match conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::WriteTerminal {
+                    id: id.to_owned(),
+                    bytes: Bytes(bytes),
+                })
+                .await?
+            {
+                RunnerReply::Ok => Ok(()),
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected terminal reply: {other:?}")),
+            }
+        })
+    }
+
+    fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
+        let conn = {
+            let state = self.state.lock().unwrap();
+            state
+                .terminals
+                .get(id)
+                .and_then(|runner_id| state.runners.get(runner_id))
+                .map(|runner| runner.conn.clone())
+        };
+        let Some(conn) = conn else {
+            return;
+        };
+        let id = id.to_owned();
+        tokio::spawn(async move {
+            let _ = conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::ResizeTerminal {
+                    id,
+                    rows,
+                    columns,
+                })
+                .await;
+        });
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let info = {
+            let mut state = self.state.lock().unwrap();
+            let Some(runner_id) = state.terminals.remove(id) else {
+                return;
+            };
+            state
+                .runners
+                .get(&runner_id)
+                .map(|runner| (runner_id, runner.conn.clone()))
+        };
+        let Some((runner_id, conn)) = info else {
+            return;
+        };
+        let id = id.to_owned();
+        let runners = self.clone();
+        tokio::spawn(async move {
+            let _ = conn
+                .request::<RunnerRequest, RunnerReply>(&RunnerRequest::CloseTerminal { id })
+                .await;
+            if runners.is_runner_old(&runner_id) {
+                runners.spawn_drain_check(runner_id);
+            }
+        });
+    }
+
+    fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
+        Some(self.terminal_output_tx.subscribe())
+    }
+
+    fn extension_works(&self) -> Work<(String, Works)> {
+        let rx = self.extension_works_rx.clone();
+        Box::pin(async move {
+            match rx.lock().await.recv().await {
+                Some(said) => said,
+                None => std::future::pending().await,
+            }
+        })
+    }
+}
+
+fn session_rank(session: &AttachedSession, started_at_ms: u64) -> (bool, bool, u64) {
+    (
+        !session.ended,
+        session.in_turn && !session.ended,
+        started_at_ms,
+    )
+}
+
+async fn connect_runner(path: &Path, within: Duration) -> io::Result<UnixStream> {
+    let deadline = Instant::now() + within;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out connecting to runner",
+            ));
+        }
+        match tokio::time::timeout(remaining, UnixStream::connect(path)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(error))
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                ) =>
+            {
+                return Err(error);
+            }
+            Ok(Err(error)) if Instant::now() >= deadline => return Err(error),
+            Ok(Err(_)) => tokio::time::sleep(Duration::from_millis(25)).await,
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out connecting to runner",
+                ));
+            }
+        }
+    }
+}
+
+fn read_pid_file(run_dir: &Path, id: &str) -> Option<u32> {
+    fs::read_to_string(runner_pid_file(run_dir, id))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn try_reap_child(pid: u32) -> bool {
+    let Some(raw) = rustix::process::Pid::from_raw(pid.cast_signed()) else {
+        return false;
+    };
+    matches!(
+        rustix::process::waitid(
+            rustix::process::WaitId::Pid(raw),
+            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOHANG,
+        ),
+        Ok(Some(_))
+    )
+}
+
+fn process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let _ = try_reap_child(pid);
+    let Some(raw) = rustix::process::Pid::from_raw(pid.cast_signed()) else {
+        return false;
+    };
+    rustix::process::test_kill_process(raw).is_ok()
+}
+
+fn spawn_reap_if_child(pid: u32) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    let Some(raw) = rustix::process::Pid::from_raw(pid.cast_signed()) else {
+        return;
+    };
+    let options = rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOHANG;
+    match rustix::process::waitid(rustix::process::WaitId::Pid(raw), options) {
+        Ok(Some(_)) | Err(_) => return,
+        Ok(None) => {}
+    }
+    tokio::spawn(async move {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match rustix::process::waitid(rustix::process::WaitId::Pid(raw), options) {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => tokio::time::sleep(Duration::from_millis(25)).await,
+            }
+        }
+    });
+}
+
+async fn end_pid(pid: u32) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    let Some(raw) = rustix::process::Pid::from_raw(pid.cast_signed()) else {
+        return false;
+    };
+    let _ = rustix::process::kill_process(raw, rustix::process::Signal::TERM);
+    let deadline = Instant::now() + KILL_GRACE;
+    while Instant::now() < deadline {
+        if !process_alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = rustix::process::kill_process(raw, rustix::process::Signal::KILL);
+    let kill_deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < kill_deadline {
+        if !process_alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    !process_alive(pid)
+}
+
+async fn end_unresponsive_runner(run_dir: &Path, id: &str, peer_pid: Option<u32>) {
+    let pid = peer_pid.or_else(|| read_pid_file(run_dir, id));
+    if let Some(pid) = pid
+        && end_pid(pid).await
+    {
+        cleanup_files(run_dir, id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{adapter::Work, runner::server};
+
+    struct NoHost;
+
+    impl HostCall for NoHost {
+        fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
+            Box::pin(async { serde_json::json!({}) })
+        }
+    }
+
+    #[tokio::test]
+    async fn attach_shuts_down_newer_runners_and_drains_empty_older_runners() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+
+        let newer_home = home.clone();
+        let newer = tokio::spawn(async move {
+            server::serve(
+                &newer_home,
+                "newer".to_owned(),
+                PathBuf::from("mehd"),
+                Version::new(99, 0, 0),
+                Duration::from_secs(60),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        });
+        let older_home = home.clone();
+        let older = tokio::spawn(async move {
+            server::serve(
+                &older_home,
+                "older".to_owned(),
+                PathBuf::from("mehd"),
+                Version::new(0, 0, 1),
+                Duration::from_secs(60),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        });
+
+        meh_testing::until(
+            || async {
+                runner_socket(&run_dir, "newer").exists()
+                    && runner_socket(&run_dir, "older").exists()
+            },
+            |ready| *ready,
+        )
+        .await;
+
+        let runners = Runners::with_version(
+            home,
+            PathBuf::from("mehd"),
+            Arc::new(NoHost),
+            Version::new(1, 0, 0),
+        );
+        let attached = runners.attach_all(false).await.unwrap();
+        assert!(attached.sessions.is_empty());
+        meh_testing::soon(newer).await.unwrap();
+
+        runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+        meh_testing::soon(older).await.unwrap();
+        assert!(!runner_socket(&run_dir, "newer").exists());
+        assert!(!runner_socket(&run_dir, "older").exists());
+    }
+
+    #[tokio::test]
+    async fn unattached_runner_exits_after_detached_timeout_and_cleans_up_sockets() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+
+        let runner_home = home.clone();
+        let task = tokio::spawn(async move {
+            server::serve(
+                &runner_home,
+                "orphan".to_owned(),
+                PathBuf::from("mehd"),
+                Version::new(1, 0, 0),
+                Duration::from_millis(50),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        });
+
+        meh_testing::soon(task).await.unwrap();
+        assert!(!runner_socket(&run_dir, "orphan").exists());
+        assert!(!server::agent_socket(&run_dir, "orphan").exists());
+    }
+
+    #[tokio::test]
+    async fn attach_with_threads_restored_ends_sessions_and_drains_runner() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+
+        let runner_home = home.clone();
+        let task = tokio::spawn(async move {
+            server::serve(
+                &runner_home,
+                "restored".to_owned(),
+                PathBuf::from("mehd"),
+                Version::new(1, 0, 0),
+                Duration::from_secs(60),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        });
+        meh_testing::until(
+            || async { runner_socket(&run_dir, "restored").exists() },
+            |ready| *ready,
+        )
+        .await;
+
+        let runners = Runners::with_version(
+            home,
+            PathBuf::from("mehd"),
+            Arc::new(NoHost),
+            Version::new(1, 0, 0),
+        );
+        let attached = runners.attach_all(true).await.unwrap();
+        assert!(attached.sessions.is_empty());
+        meh_testing::soon(task).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn attach_prefers_running_session_over_ended_or_idle_regardless_of_runner_id() {
+        use super::super::wire::SessionInventory;
+        use tokio::net::UnixListener;
+
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+        fs::create_dir_all(&run_dir).unwrap();
+
+        let thread_running = ThreadId::made_at(10);
+        let thread_idle_vs_ended = ThreadId::made_at(11);
+        let thread_tie = ThreadId::made_at(12);
+
+        let ended_runs = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        let spawn_mock = |id: &'static str, started_at_ms: u64, sessions: Vec<SessionInventory>| {
+            let sock = runner_socket(&run_dir, id);
+            let listener = UnixListener::bind(&sock).unwrap();
+            let ended_runs = ended_runs.clone();
+            tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let conn = Connection::spawn(
+                    stream,
+                    Arc::new(move |_, body| {
+                        let sessions = sessions.clone();
+                        let ended_runs = ended_runs.clone();
+                        Box::pin(async move {
+                            let op = body.get("op").and_then(Value::as_str).unwrap_or("");
+                            let reply = match op {
+                                "attach" => RunnerReply::Inventory(Box::new(Inventory {
+                                    protocol_version: PROTOCOL_VERSION,
+                                    runner_id: id.to_owned(),
+                                    version: Version::new(1, 0, 0),
+                                    started_at_ms,
+                                    pid: std::process::id(),
+                                    using_paths: vec![],
+                                    sessions,
+                                    scripts: vec![],
+                                    servers: vec![],
+                                    screens: vec![],
+                                    terminals: vec![],
+                                    succeeded_terminals: vec![],
+                                    pending_calls: vec![],
+                                })),
+                                "end" => {
+                                    if let Some(run_id) = body.get("run_id").and_then(Value::as_str)
+                                    {
+                                        ended_runs.lock().unwrap().push(run_id.to_owned());
+                                    }
+                                    RunnerReply::Ok
+                                }
+                                _ => RunnerReply::Ok,
+                            };
+                            serde_json::to_value(reply).unwrap()
+                        })
+                    }),
+                    Arc::new(|_| {}),
+                );
+                conn.closed().await;
+            })
+        };
+
+        let make_session =
+            |run_id: &str, thread: ThreadId, in_turn: bool, ended: bool| SessionInventory {
+                run_id: run_id.to_owned(),
+                thread,
+                harness: Harness::ClaudeCode,
+                session_id: format!("s-{run_id}"),
+                program_version: None,
+                program_match: None,
+                capabilities: super::super::Capabilities::default(),
+                has_skills: false,
+                in_turn,
+                ended,
+                pending_question: None,
+                in_flight: vec![],
+                sent: vec![],
+                last_seq: 1,
+                acked: 0,
+            };
+
+        let a = spawn_mock(
+            "0001",
+            100,
+            vec![
+                make_session("run-a-running", thread_running, true, false),
+                make_session("run-a-ended", thread_idle_vs_ended, false, true),
+                make_session("run-a-older-idle", thread_tie, false, false),
+            ],
+        );
+        let b = spawn_mock(
+            "ffff",
+            200,
+            vec![
+                make_session("run-b-idle", thread_running, false, false),
+                make_session("run-b-idle-alive", thread_idle_vs_ended, false, false),
+                make_session("run-b-newer-idle", thread_tie, false, false),
+            ],
+        );
+
+        let runners = Runners::with_version(
+            home,
+            PathBuf::from("mehd"),
+            Arc::new(NoHost),
+            Version::new(1, 0, 0),
+        );
+        let attached = runners.attach_all(false).await.unwrap();
+
+        assert_eq!(attached.sessions[&thread_running].run_id, "run-a-running");
+        assert_eq!(
+            attached.sessions[&thread_idle_vs_ended].run_id,
+            "run-b-idle-alive"
+        );
+        assert_eq!(attached.sessions[&thread_tie].run_id, "run-b-newer-idle");
+
+        meh_testing::until(
+            || async { ended_runs.lock().unwrap().len() == 3 },
+            |done| *done,
+        )
+        .await;
+        let mut ended = ended_runs.lock().unwrap().clone();
+        ended.sort();
+        assert_eq!(ended, ["run-a-ended", "run-a-older-idle", "run-b-idle"]);
+
+        runners.close_connections();
+        a.abort();
+        b.abort();
+    }
+
+    #[tokio::test]
+    async fn attach_deletes_refused_socket_waits_for_slow_runner_and_ends_hung_runner() {
+        use tokio::net::UnixListener;
+
+        assert!(ATTACH_TIMEOUT >= Duration::from_secs(30));
+
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+        fs::create_dir_all(&run_dir).unwrap();
+
+        let dead_sock = runner_socket(&run_dir, "dead");
+        let dead_pid = runner_pid_file(&run_dir, "dead");
+        {
+            let _bound = UnixListener::bind(&dead_sock).unwrap();
+            fs::write(&dead_pid, "999999").unwrap();
+        }
+
+        let slow_sock = runner_socket(&run_dir, "slow");
+        let slow_listener = UnixListener::bind(&slow_sock).unwrap();
+        let slow_seen = Arc::new(Notify::new());
+        let slow_release = Arc::new(Notify::new());
+        let slow_seen_srv = slow_seen.clone();
+        let slow_release_srv = slow_release.clone();
+        let slow_task = tokio::spawn(async move {
+            let (stream, _) = slow_listener.accept().await.unwrap();
+            let conn = Connection::spawn(
+                stream,
+                Arc::new(move |_, body| {
+                    let slow_seen = slow_seen_srv.clone();
+                    let slow_release = slow_release_srv.clone();
+                    Box::pin(async move {
+                        if body.get("op").and_then(Value::as_str) == Some("attach") {
+                            slow_seen.notify_one();
+                            slow_release.notified().await;
+                            return serde_json::to_value(RunnerReply::Inventory(Box::new(
+                                Inventory {
+                                    protocol_version: PROTOCOL_VERSION,
+                                    runner_id: "slow".to_owned(),
+                                    version: Version::new(1, 0, 0),
+                                    started_at_ms: 1,
+                                    pid: std::process::id(),
+                                    using_paths: vec![],
+                                    sessions: vec![],
+                                    scripts: vec![],
+                                    servers: vec![],
+                                    screens: vec![],
+                                    terminals: vec![],
+                                    succeeded_terminals: vec![],
+                                    pending_calls: vec![],
+                                },
+                            )))
+                            .unwrap();
+                        }
+                        serde_json::to_value(RunnerReply::Ok).unwrap()
+                    })
+                }),
+                Arc::new(|_| {}),
+            );
+            conn.closed().await;
+        });
+
+        let same_pid_sock = runner_socket(&run_dir, "samepid");
+        let same_pid_listener = UnixListener::bind(&same_pid_sock).unwrap();
+        let same_pid_task = tokio::spawn(async move {
+            let (_stream, _) = same_pid_listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let hung_sock = runner_socket(&run_dir, "hung");
+        let hung_pid_file = runner_pid_file(&run_dir, "hung");
+        let hung_script = format!(
+            "const net=require('net'); const s=net.createServer(()=>{{}}); s.listen({:?});",
+            hung_sock.to_string_lossy()
+        );
+        let mut hung_child = std::process::Command::new("node")
+            .args(["-e", &hung_script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let hung_pid = hung_child.id();
+        fs::write(&hung_pid_file, hung_pid.to_string()).unwrap();
+        meh_testing::until(async || hung_sock.exists(), |ok| *ok).await;
+
+        let runners = Runners::with_version(
+            home,
+            PathBuf::from("mehd"),
+            Arc::new(NoHost),
+            Version::new(1, 0, 0),
+        );
+        let attach_runners = runners.clone();
+        let attach = tokio::spawn(async move {
+            attach_runners
+                .attach_all_within(false, Duration::from_millis(300))
+                .await
+                .unwrap()
+        });
+        meh_testing::soon(slow_seen.notified()).await;
+        slow_release.notify_one();
+        let _attached = meh_testing::soon(attach).await.unwrap();
+
+        assert!(
+            !dead_sock.exists() && !dead_pid.exists(),
+            "refused socket and pid file must be cleaned up"
+        );
+        assert!(
+            runners.state.lock().unwrap().runners.contains_key("slow"),
+            "slow runner within attach timeout must attach"
+        );
+        assert!(
+            !process_alive(hung_pid),
+            "hung runner subprocess must be ended on purpose"
+        );
+        assert!(
+            !hung_sock.exists() && !hung_pid_file.exists(),
+            "killed hung runner files must be cleaned up"
+        );
+        assert!(
+            same_pid_sock.exists(),
+            "socket of an unkilled runner must not be deleted"
+        );
+
+        let _ = hung_child.try_wait();
+        runners.close_connections();
+        slow_task.abort();
+        same_pid_task.abort();
+    }
+}

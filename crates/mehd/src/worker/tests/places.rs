@@ -19,7 +19,7 @@ impl Bench {
         let one = self.thread("one").await;
         self.started().await;
         let two = self.thread("two").await;
-        self.line(|room| room.put_off().contains(&two)).await;
+        self.line(|room| in_line(room, two)).await;
         (one, two)
     }
 
@@ -65,20 +65,6 @@ async fn stop_and_send_keeps_the_place_and_stop_alone_gives_it_up() {
 }
 
 #[tokio::test]
-async fn an_update_comes_before_what_waits_in_a_thread_that_works() {
-    let mut bench = Bench::with_room_for(1).await;
-    let (one, two) = bench.one_works_and_two_is_in_line().await;
-    bench.say_as_a_person(one, "one again").await;
-    let hold = Hold::new(&bench.worker, 100);
-    bench.finish().await;
-    bench.line(|room| room.put_off() == [one, two].into()).await;
-    bench.is_settled().await;
-    assert_eq!(bench.fake.heard(), ["send one"]);
-    drop(hold);
-    assert_eq!(bench.hears_next().await, "send two");
-}
-
-#[tokio::test]
 async fn a_lower_limit_takes_the_place_of_a_thread_with_more_to_do() {
     let mut bench = Bench::with_room_for(2).await;
     let one = bench.thread("one").await;
@@ -89,11 +75,12 @@ async fn a_lower_limit_takes_the_place_of_a_thread_with_more_to_do() {
     bench.say_as_a_person(one, "one again").await;
     bench.worker.shared.slots.set_most(1);
     agent_of_one
-        .send(SessionOutput::Durable(DurableOutput::Event(finished(
-            TurnEnd::Finished,
-        ))))
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(finished(TurnEnd::Finished)),
+        }))
         .unwrap();
-    bench.line(|room| room.put_off().contains(&one)).await;
+    bench.line(|room| in_line(room, one)).await;
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one", "send two"]);
     bench.finish().await;
@@ -124,7 +111,7 @@ async fn a_thread_leaves_the_line_when_you_take_back_what_it_waited_for() {
         _ => None,
     });
     bench.worker.remove(two, said.unwrap()).await.unwrap();
-    bench.line(|room| room.put_off().is_empty()).await;
+    bench.line(|room| room.waits_for_room().is_none()).await;
     bench.finish().await;
     bench.is_settled().await;
     assert_eq!(bench.running(), 0);
@@ -205,12 +192,13 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     bench.started().await;
     let agent_of_two = bench.fake.0.lock().unwrap().say.clone().unwrap();
     let three = bench.thread("three").await;
-    bench.line(|room| room.put_off().contains(&three)).await;
+    bench.line(|room| in_line(room, three)).await;
 
     agent_of_one
-        .send(SessionOutput::Durable(DurableOutput::Event(
-            EventKind::TurnStarted,
-        )))
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(EventKind::TurnStarted),
+        }))
         .unwrap();
     meh_testing::until(
         async || bench.worker.summary(one).unwrap().as_stored().running,
@@ -220,9 +208,10 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     assert!(!bench.worker.hold_turns());
 
     agent_of_two
-        .send(SessionOutput::Durable(DurableOutput::Event(finished(
-            TurnEnd::Finished,
-        ))))
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(finished(TurnEnd::Finished)),
+        }))
         .unwrap();
     bench.is_settled().await;
     assert_eq!(bench.running(), 1);
@@ -231,9 +220,10 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     assert_eq!(bench.fake.heard(), ["send one", "send two"]);
 
     agent_of_one
-        .send(SessionOutput::Durable(DurableOutput::Event(finished(
-            TurnEnd::Finished,
-        ))))
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(finished(TurnEnd::Finished)),
+        }))
         .unwrap();
     assert_eq!(bench.hears_next().await, "send three");
 }
@@ -243,14 +233,26 @@ async fn a_thread_that_begins_by_itself_doesnt_wait_in_line_for_its_own_place() 
     let mut bench = Bench::with_room_for(1).await;
     let one = bench.thread("one").await;
     bench.started().await;
+    let agent_of_one = bench.fake.0.lock().unwrap().say.clone().unwrap();
     bench.finish().await;
-    let hold = Hold::new(&bench.worker, 100);
-    bench.say_as_a_person(one, "one again").await;
-    bench.line(|room| room.put_off().contains(&one)).await;
-    bench.fake.say(EventKind::TurnStarted);
+    bench.thread("blocker").await;
     bench.started().await;
-    drop(hold);
+    bench.say_as_a_person(one, "one again").await;
+    bench.line(|room| in_line(room, one)).await;
+    agent_of_one
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(EventKind::TurnStarted),
+        }))
+        .unwrap();
+    bench.started().await;
     bench.finish().await;
+    agent_of_one
+        .send(SessionOutput::Durable(NumberedOutput {
+            seq: 0,
+            output: DurableOutput::Event(finished(TurnEnd::Finished)),
+        }))
+        .unwrap();
     assert_eq!(bench.hears_next().await, "send one again");
 }
 
@@ -261,7 +263,7 @@ async fn an_agent_that_drops_what_it_was_told_after_its_turn_gives_up_its_place(
     bench.thread("one").await;
     bench.is_settled().await;
     let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().contains(&two)).await;
+    bench.line(|room| in_line(room, two)).await;
     let handover = {
         let mut script = bench.fake.0.lock().unwrap();
         script.is_slow = false;

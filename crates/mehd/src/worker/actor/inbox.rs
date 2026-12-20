@@ -2,7 +2,7 @@ use super::{Actor, words::news_of};
 use crate::{
     now_ms,
     store::{
-        Change,
+        Change, SavedToolCall,
         inbox::{Body, Id, Item, ItemChange, NewItem},
     },
     worker::{Result, Update, WorkerError, outdated},
@@ -50,7 +50,7 @@ impl Actor {
         loop {
             let fact = self.facts.front().cloned();
             let waits = self.summary.waits.clone();
-            let shown = self.decide(&waits, vec![], fact.as_ref());
+            let shown = self.decide(&waits, vec![], fact.as_ref(), None);
             if !shown.as_ref().is_err_and(may_pass) {
                 self.facts.pop_front();
             }
@@ -66,9 +66,11 @@ impl Actor {
         waits: &[Wait],
         begins: Vec<EventKind>,
         fact: Option<&Fact>,
+        tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
         let (mut change, still_waiting) = self.whats_new()?;
         change.events.extend(begins);
+        change.tool_calls.extend(tool_call);
         let mut asks_you = None;
         if fact.is_some() || !waits.is_empty() {
             let store = &self.shared.store;
@@ -147,7 +149,11 @@ impl Actor {
         })
     }
 
-    pub(super) async fn wait_for(&mut self, wait: Wait) -> Result<()> {
+    pub(super) async fn wait_for(
+        &mut self,
+        wait: Wait,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
         let is_for_checks = wait.what == Awaited::Checks;
         let (waits, events) = begins(&self.summary.waits, wait).ok_or(WorkerError::TooManyWaits)?;
         let its = self
@@ -162,7 +168,7 @@ impl Actor {
             }
             None => None,
         };
-        self.decide(&waits, events, fact.as_ref())
+        self.decide(&waits, events, fact.as_ref(), tool_call)
     }
 
     pub(super) fn cancel_wait(&mut self, id: WaitId) -> Result<()> {

@@ -429,13 +429,6 @@ fn hosts() -> Vec<Host> {
 fn held() -> Vec<Held> {
     let device = || "desk".to_owned();
     vec![
-        Held::Update {
-            device: device(),
-            left: 1,
-            of: 2,
-            can_start_anyway: true,
-        },
-        Held::Updating { device: device() },
         Held::Away { device: device() },
         Held::Limit {
             device: device(),

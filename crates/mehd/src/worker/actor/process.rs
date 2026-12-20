@@ -3,8 +3,8 @@ use crate::{
     adapter::{Catalog, Launch, NotStarted, Prepared},
     install::Program,
     runner::{
-        Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch, Runtime, Session,
-        SessionOutput, StartResult, StartedSession,
+        AttachedSession, Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch,
+        RunId, Runtime, Session, SessionOutput, StartResult, StartedSession,
     },
 };
 use meh_link::release::Version;
@@ -26,7 +26,7 @@ pub(super) struct Started {
 
 enum PreparedStart {
     Started {
-        started: StartedSession,
+        started: Box<StartedSession>,
         harness: Harness,
         program_version: Option<Version>,
         program_match: Option<ProgramMatch>,
@@ -50,6 +50,8 @@ enum State {
 }
 
 struct Runs {
+    run_id: RunId,
+    runner_id: String,
     session: Box<dyn Session>,
     session_id: String,
     capabilities: Capabilities,
@@ -92,9 +94,9 @@ async fn start_one(
             .stop_processes(&[thread], program_match.clone())
             .await;
     }
-    match runtime.start_session(*spec).await {
+    match runtime.start_session(*spec, program_match.clone()).await {
         Ok(StartResult::Started(started)) => Ok(PreparedStart::Started {
-            started,
+            started: Box::new(started),
             harness,
             program_version,
             program_match,
@@ -127,6 +129,28 @@ impl Process {
 
     pub(super) fn session(&self) -> Option<&dyn Session> {
         self.runs().map(|runs| &*runs.session)
+    }
+
+    pub(super) fn run_id(&self) -> Option<&str> {
+        self.runs().map(|runs| runs.run_id.as_str())
+    }
+
+    pub(super) fn attach(&mut self, attached: AttachedSession, counted: Tally) {
+        self.has_new_tools = false;
+        self.state = State::Runs(Box::new(Runs {
+            run_id: attached.run_id,
+            runner_id: attached.runner_id,
+            session: attached.session,
+            session_id: attached.session_id,
+            capabilities: attached.capabilities,
+            harness: attached.harness,
+            program_version: attached.program_version,
+            program_match: attached.program_match,
+            _hold: None,
+            outputs: attached.outputs,
+            fresh: None,
+            counted: Some(counted),
+        }));
     }
 
     pub(super) fn session_id(&self) -> Option<String> {
@@ -224,12 +248,16 @@ impl Process {
         starts_over: bool,
     ) {
         let StartedSession {
+            run_id,
+            runner_id,
             session,
             id,
             capabilities,
             outputs,
         } = started;
         self.state = State::Runs(Box::new(Runs {
+            run_id,
+            runner_id,
             session,
             session_id: id,
             capabilities,
@@ -259,10 +287,11 @@ impl Process {
         self.has_new_tools = !self.is_gone();
     }
 
-    pub(super) fn wants_replacement(&self, catalog: &dyn Catalog) -> bool {
+    pub(super) fn wants_replacement(&self, catalog: &dyn Catalog, runtime: &dyn Runtime) -> bool {
         self.runs().is_some_and(|runs| {
-            let is_old =
-                self.has_new_tools || catalog.is_outdated(runs.harness, runs.program_version);
+            let is_old = self.has_new_tools
+                || catalog.is_outdated(runs.harness, runs.program_version)
+                || runtime.is_runner_old(&runs.runner_id);
             is_old && runs.fresh.is_none() && runs.outputs.is_empty()
         })
     }
@@ -359,7 +388,7 @@ impl Actor {
                     },
                 starts_over,
             }) => self.process.is_there(
-                started,
+                *started,
                 harness,
                 program_version,
                 program_match,

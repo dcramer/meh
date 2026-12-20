@@ -133,11 +133,11 @@ async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
     bench.thread("one").await;
     bench.started().await;
     let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().contains(&two)).await;
+    bench.line(|room| in_line(room, two)).await;
     assert!(bench.worker.summary(two).unwrap().as_stored().due);
 
     bench.worker.interrupt(two).await.unwrap();
-    bench.line(|room| !room.put_off().contains(&two)).await;
+    bench.line(|room| !in_line(room, two)).await;
     let summary = bench.worker.summary(two).unwrap();
     assert!(!summary.as_stored().due);
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
@@ -172,7 +172,7 @@ async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
         ..bench.new_thread("child")
     };
     let child = bench.worker.create(new).await.unwrap();
-    bench.line(|room| room.put_off().contains(&child)).await;
+    bench.line(|room| in_line(room, child)).await;
     bench.worker.interrupt(child).await.unwrap();
     bench.is_settled().await;
     let told = |bench: &Bench| {
@@ -197,19 +197,21 @@ async fn stopping_ends_the_background_and_holds_what_was_about_to_start() {
     bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     let thread = leaves_tests_running(&mut bench).await;
-    let hold = Hold::new(&bench.worker, 100);
+    let _agent = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    bench.thread("blocker").await;
+    bench.started().await;
     bench.say_as_a_person(thread, "two").await;
-    bench.line(|room| room.put_off().contains(&thread)).await;
+    bench.line(|room| in_line(room, thread)).await;
     let summary = bench.worker.summary(thread).unwrap();
     assert!(summary.as_stored().due && !summary.background.is_empty());
 
     bench.worker.interrupt(thread).await.unwrap();
-    drop(hold);
+    bench.finish().await;
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
     assert!(!summary.as_stored().due && summary.background.is_empty());
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
-    assert_eq!(bench.fake.heard(), ["send one", "close "]);
+    assert_eq!(bench.fake.heard(), ["send one", "send blocker", "close "]);
 }
 
 #[tokio::test]
@@ -497,7 +499,7 @@ async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
     bench.thread("one").await;
     bench.started().await;
     let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().contains(&two)).await;
+    bench.line(|room| in_line(room, two)).await;
     bench.worker.interrupt(two).await.unwrap();
     bench.finish().await;
     bench.say_as_a_person(two, "go on then").await;

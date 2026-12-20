@@ -612,32 +612,19 @@ test("what it waits for can be cancelled", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /Stopped waiting for checks/);
 });
 
-test("a thread that waits for an update follows it, until its turn starts", async () => {
+test("a thread whose device is offline says so, until its turn starts", async () => {
   const { tab, scene } = await host.open("held");
   const line = "document.querySelector('.held')";
   const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(thread)}, held: ${JSON.stringify(held)} }); ${frame}`);
-  const shown = () => tab.run<{ isShown: boolean; said: string; left: number; turns: boolean }>(`
-    const ring = ${line}.querySelector(".ring");
-    return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " "), left: Number(ring.querySelector(".so-far").style.strokeDashoffset), turns: ring.checkVisibility() && ring.classList.contains("turns") };`);
-  const first = await shown();
-  assert.match(first.said, /^Queued until linux-02 updates Waiting for 2 running threads\. Update now Start anyway$/);
-  assert.deepEqual([first.isShown, first.left, first.turns], [true, 0.4, false]);
-  await tab.run(`${button("Start anyway")}.click()`);
-  await tab.run(`${button("Update now")}.click()`);
-  assert.deepEqual((await calls(tab)).map((call) => call.call), ["startAnyway", "updateNow"]);
-  await hold({ ...scene.held!, left: 1, can_start_anyway: false });
-  assert.match((await shown()).said, /Waiting for 1 running thread\. Update now$/, "a mehd that can't yet isn't asked to");
+  const shown = () => tab.run<{ isShown: boolean; said: string }>(`
+    return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " ") };`);
+  assert.deepEqual(await shown(), { isShown: true, said: "linux-02 is offline This starts when it's back." });
   await hold(null, "another");
   assert.equal((await shown()).isShown, false, "that's about another thread");
-  await hold({ by: "updating", device: "linux-02" });
-  const updating = await shown();
-  assert.deepEqual([updating.said, updating.turns], ["Updating linux-02 This starts right after.", true]);
   await hold({ by: "away", device: "linux-02" });
-  const away = await shown();
-  assert.deepEqual([away.said, away.turns], ["linux-02 is offline This starts when it's back.", false]);
   await teller(tab, scene)({ kind: "turn_started" }, WORKING);
   assert.equal((await shown()).isShown, false);
-  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /offline|updat/i, "nothing of it stays");
+  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /offline/i, "nothing of it stays");
 });
 
 test("a thread in line says how many start before it, and leads to the limit", async () => {
@@ -780,7 +767,7 @@ test("why a thread hasn't started keeps its distance from the task it was given"
     edit: (scene) => {
       scene.events = scene.events.slice(0, scene.events.findIndex(({ kind }) => kind === "user_message") + 1);
       scene.summary.seq = scene.events.at(-1)!.seq;
-      scene.held = { by: "updating", device: "linux-02" };
+      scene.held = { by: "away", device: "linux-02" };
     },
   });
   await tab.run(atRest);

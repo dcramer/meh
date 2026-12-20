@@ -58,7 +58,6 @@ pub enum ThreadCommand {
         title: String,
     },
     DontResume,
-    StartAnyway,
     Pin {
         pinned: bool,
     },
@@ -103,7 +102,6 @@ impl ThreadCommand {
             Self::Suggestion { .. } => "acted on a suggestion in",
             Self::Choose { .. } => "changed the model of",
             Self::Rename { .. } => "renamed",
-            Self::StartAnyway => "didn't let an update hold",
             Self::DontResume => "told not to resume",
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",

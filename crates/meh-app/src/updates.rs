@@ -21,7 +21,7 @@ use meh_link::{
 };
 use meh_proto::{extension::Kept, id::DeviceId};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -83,10 +83,6 @@ impl AppUpdates {
 
     pub fn is_asked(&self, id: DeviceId) -> bool {
         self.asked.contains_key(&id)
-    }
-
-    pub fn asked(&self) -> BTreeSet<DeviceId> {
-        self.asked.keys().copied().collect()
     }
 
     fn follow(&mut self, index: &Index) -> bool {

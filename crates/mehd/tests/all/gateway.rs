@@ -2,9 +2,9 @@ use crate::kept::{files_with, keeps};
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Moved, News, PutAway,
-        StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand,
-        WorkerInfo, connectors,
+        AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Input, Moved, News,
+        Open, PutAway, StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why,
+        WorkerCommand, WorkerInfo, connectors,
         devices::{FollowNews, GetIndex},
         for_worker,
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
@@ -22,6 +22,7 @@ use meh_proto::{
         Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
         StepStatus, TurnEnd, Usage, Wait,
     },
+    extension::Works,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     known::Known,
     outline::Turn,
@@ -33,7 +34,7 @@ use meh_proto::{
 };
 use meh_testing::soon;
 use mehd::{
-    adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply},
+    adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply, Work},
     config::{Config, Role},
     desk::{At, Desk},
     gateway::{
@@ -47,9 +48,11 @@ use mehd::{
     install, link,
     problem::{Exit, Problem},
     runner::{
-        Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome, NotSent,
-        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
-        StartResult, StartScript, StartSession, StartedSession, local,
+        Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome,
+        LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, Refusal,
+        RunningScript, Runtime, Session, SessionOutput, SignInSpec, StartResult, StartScript,
+        StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
+        services::{LocalServices, ServiceCallbacks},
     },
     store::Store,
     tools::Tools,
@@ -60,10 +63,16 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::JoinHandle,
+};
 
 mod access;
 mod adding;
@@ -95,7 +104,19 @@ mod trying;
 mod usage;
 mod work;
 
-struct Echo(mpsc::UnboundedSender<SessionOutput>);
+struct Echo {
+    tx: mpsc::UnboundedSender<SessionOutput>,
+    next_seq: AtomicU64,
+}
+
+impl Echo {
+    fn send_durable(&self, output: DurableOutput) {
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self
+            .tx
+            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
+    }
+}
 
 const EACH_TURN_USES: u64 = 7;
 const USED_UP: &str = "use up what's left until a moment ago";
@@ -123,10 +144,10 @@ impl Session for Echo {
         content: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        let heard = SessionOutput::Durable(DurableOutput::Heard {
+        let heard = DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        });
+        };
         let content = content.to_vec();
         let runs = content.iter().find_map(|block| match block {
             Block::Text { text } => text.strip_prefix("run "),
@@ -156,15 +177,11 @@ impl Session for Echo {
                 .into(),
             }
         };
-        let _ = self.0.send(SessionOutput::Durable(DurableOutput::Event(
-            EventKind::TurnStarted,
-        )));
-        let _ = self.0.send(heard);
+        self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
+        self.send_durable(heard);
         let all = [ran, Some(said), Some(end)];
         for kind in all.into_iter().flatten() {
-            let _ = self
-                .0
-                .send(SessionOutput::Durable(DurableOutput::Event(kind)));
+            self.send_durable(DurableOutput::Event(kind));
         }
         Box::pin(async { Ok(()) })
     }
@@ -218,15 +235,29 @@ fn prepare_echo(launch: Launch) -> Reply<'static, Prepared, NotStarted> {
 }
 
 fn echo() -> Reply<'static, StartResult> {
+    static RUNS: AtomicU64 = AtomicU64::new(0);
+    let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
     let (say, outputs) = mpsc::unbounded_channel();
-    Box::pin(async {
+    Box::pin(async move {
         Ok(StartResult::Started(StartedSession {
-            session: Box::new(Echo(say)),
+            run_id: format!("run-{run}"),
+            runner_id: "runner-1".into(),
+            session: Box::new(Echo {
+                tx: say,
+                next_seq: AtomicU64::new(0),
+            }),
             id: "echo".into(),
             capabilities: Capabilities::default(),
             outputs,
         }))
     })
+}
+
+struct TestServices {
+    _dir: meh_testing::Folder,
+    services: Arc<LocalServices>,
+    tx: broadcast::Sender<(String, u64, Bytes)>,
+    works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
 }
 
 #[derive(Default)]
@@ -236,6 +267,37 @@ struct Echoes {
     asked_for_names: Mutex<Vec<String>>,
     agents: Mutex<Option<install::Agents>>,
     sign_in: Mutex<Option<&'static str>>,
+    services: OnceLock<TestServices>,
+}
+
+impl Echoes {
+    fn services(&self) -> &TestServices {
+        self.services.get_or_init(|| {
+            let dir = meh_testing::Folder::new();
+            let (tx, _) = broadcast::channel(1024);
+            let (works_tx, works_rx) = mpsc::unbounded_channel();
+            let out_tx = tx.clone();
+            let services = LocalServices::new(
+                dir.join("run"),
+                String::new(),
+                ServiceCallbacks {
+                    on_works: Some(Arc::new(move |extension, works| {
+                        let _ = works_tx.send((extension, works));
+                    })),
+                    on_terminal_output: Some(Arc::new(move |id, at, bytes| {
+                        let _ = out_tx.send((id, at, bytes));
+                    })),
+                    ..ServiceCallbacks::default()
+                },
+            );
+            TestServices {
+                _dir: dir,
+                services,
+                tx,
+                works_rx: Arc::new(tokio::sync::Mutex::new(works_rx)),
+            }
+        })
+    }
 }
 
 impl Catalog for Echoes {
@@ -313,17 +375,126 @@ impl Catalog for Echoes {
 }
 
 impl Runtime for Echoes {
-    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         echo()
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
     fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
         Box::pin(async { Ok(BTreeMap::new()) })
+    }
+    fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
+        let services = self.services().services.clone();
+        Box::pin(async move {
+            let (era, hello) = services.start_local_server(spec).await?;
+            Ok(StartedLocalServer { era, hello })
+        })
+    }
+    fn local_server_request<'a>(
+        &'a self,
+        slot: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> Reply<'a, Value, Refusal> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.local_server_request(slot, method, params).await })
+    }
+    fn local_server_list_tools<'a>(&'a self, slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.local_server_list_tools(slot).await })
+    }
+    fn local_server_is_closed(&self, slot: &str) -> bool {
+        self.services().services.local_server_is_closed(slot)
+    }
+    fn local_server_tools_changed(&self, slot: &str) -> bool {
+        self.services().services.local_server_tools_changed(slot)
+    }
+    fn stop_local_server<'a>(&'a self, slot: &'a str) -> Reply<'a, ()> {
+        let services = self.services().services.clone();
+        Box::pin(async move {
+            services.stop_local_server(slot).await;
+            Ok(())
+        })
+    }
+    fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
+        let services = self.services().services.clone();
+        Box::pin(async move {
+            services.stop_thread_servers(thread).await;
+            Ok(())
+        })
+    }
+    fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
+        let services = self.services().services.clone();
+        Box::pin(async move { Ok(services.see_screens(thread, after).await) })
+    }
+    fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
+        self.services().services.has_screen(thread, by, id)
+    }
+    fn follow_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        takes_video: bool,
+    ) -> Reply<'a, mehd::runner::Followed> {
+        let services = self.services().services.clone();
+        Box::pin(async move {
+            let (lines, sending) = services.follow_screen(thread, by, id, takes_video)?;
+            Ok(mehd::runner::Followed::from_lines(lines, sending))
+        })
+    }
+    fn use_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        inputs: Vec<Input>,
+    ) -> Reply<'a, Option<String>> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.use_screen(thread, by, id, inputs).await })
+    }
+    fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.start_terminal(&spec) })
+    }
+    fn is_terminal_open(&self, id: &str) -> bool {
+        self.services().services.is_terminal_open(id)
+    }
+    fn has_terminal_succeeded(&self, id: &str) -> bool {
+        self.services().services.has_terminal_succeeded(id)
+    }
+    fn take_terminal_success(&self, id: &str) -> bool {
+        self.services().services.take_terminal_success(id)
+    }
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+        let services = self.services().services.clone();
+        Box::pin(async move { Ok(services.replay_terminal(id)) })
+    }
+    fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.write_terminal(id, bytes) })
+    }
+    fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
+        self.services().services.resize_terminal(id, rows, columns);
+    }
+    fn close_terminal(&self, id: &str) {
+        self.services().services.close_terminal(id);
+    }
+    fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
+        Some(self.services().tx.subscribe())
+    }
+    fn extension_works(&self) -> Work<(String, Works)> {
+        let rx = self.services().works_rx.clone();
+        Box::pin(async move {
+            match rx.lock().await.recv().await {
+                Some(said) => said,
+                None => std::future::pending().await,
+            }
+        })
     }
 }
 
@@ -363,11 +534,11 @@ impl Catalog for Stocked {
 }
 
 impl Runtime for Stocked {
-    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         echo()
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
@@ -2015,7 +2186,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         message
     }));
 
-    there.worker().put_off_turns(true);
+    assert!(there.worker().hold_turns());
     let once_more = json!({"thread": child, "message": "Once more"});
     let sent = use_tool("thread_send", once_more).await.unwrap();
     assert_eq!(sent, "Sent.");
@@ -2038,7 +2209,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     use_tool("wait", wait).await.unwrap();
     let is_told_again = |told: &String| told.matches("needs you.").count() == 2;
     meh_testing::until(async || told(&here, parent), is_told_again).await;
-    there.worker().put_off_turns(false);
+    there.worker().let_turns();
     tell(ThreadCommand::Send {
         seen: None,
         id: None,
@@ -3048,7 +3219,7 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let path = format!("/v1/workers/{}", remote.worker);
     let terminal = remote.app.post::<String>(&path, &again).await.unwrap();
     meh_testing::until(
-        async || desk.terminals().is_open(&terminal),
+        async || desk.runtime().is_terminal_open(&terminal),
         |is_open| !is_open,
     )
     .await;

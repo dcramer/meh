@@ -42,7 +42,7 @@ pub use scope::Scope;
 pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
-pub use threads::{Hold, Line, ThreadsThere, UnsavedFolder};
+pub use threads::{Line, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{

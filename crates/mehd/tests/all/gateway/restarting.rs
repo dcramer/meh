@@ -1,6 +1,4 @@
 use super::*;
-use meh_proto::thread::{Doing, HeldBy, Later};
-use mehd::update::hold::Hold;
 
 const FIRST: &str = "Fix the header";
 const NEXT: &str = "Now on phones";
@@ -61,46 +59,6 @@ impl Remote {
             message: None,
         }
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn what_an_update_holds_is_a_wait_everywhere_and_starts_after_it() {
-    let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
-    let old = remote.start(FIRST).await;
-    settled(remote.desk.worker()).await;
-
-    let hold = Hold::new(remote.desk.worker(), u64::MAX);
-    remote
-        .desk
-        .set_info(|info| info.threads.hold = Some(hold.told()));
-    remote.send(old, NEXT).await.unwrap();
-    let new = remote.start(NEW).await;
-    let is_in_line = async || hold.told().threads;
-    meh_testing::until(is_in_line, |held| held.len() == 2).await;
-    remote
-        .desk
-        .set_info(|info| info.threads.hold = Some(hold.told()));
-    let held = Doing::Later(Later::Held(HeldBy::Update));
-    let is_held = |index: &Index, thread| {
-        let listed = index.threads.get(&thread);
-        listed.is_some_and(|listed| listed.summary.now().doing == held)
-    };
-    let both = |index: &Index| [old, new].iter().all(|it| is_held(index, *it));
-    until(&mut news, &mut index, both).await;
-    assert_eq!(said(&remote.desk, old), [FIRST, NEXT], "it's on its disk");
-    assert_eq!(said(&remote.desk, new), [NEW]);
-
-    hold.until_it_restarts();
-    remote.goes().await;
-    assert!(both(&remote.net.gateway.index()), "it still waits");
-    let desk = remote.comes_back();
-    let both_ran = async || has_answered(&desk, old, 2) && has_answered(&desk, new, 1);
-    meh_testing::until(both_ran, |ran| *ran).await;
-    let neither = |index: &Index| ![old, new].iter().any(|it| is_held(index, *it));
-    until(&mut news, &mut index, neither).await;
-    assert_eq!(said(&desk, old), [FIRST, NEXT]);
-    assert_eq!(said(&desk, new), [NEW]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

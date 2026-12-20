@@ -119,7 +119,7 @@ impl Actor {
         let interrupt_if_read = self.summary.as_stored().running;
         self.setup = None;
         self.native = None;
-        (self.waiting, self.starts_anyway) = (None, false);
+        self.waiting = None;
         self.process
             .end(
                 &*self.shared.runtime,

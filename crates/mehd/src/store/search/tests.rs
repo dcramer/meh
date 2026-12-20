@@ -400,7 +400,10 @@ fn what_was_said_before_there_was_a_search_is_found_too() {
 #[test]
 fn who_said_it_is_the_same_for_old_threads_and_new_ones() {
     let mut db = Connection::open_in_memory().unwrap();
-    let before = 16;
+    let before = STEPS
+        .iter()
+        .position(|step| matches!(step, crate::migrate::Step::Sql(sql) if *sql == WHO))
+        .unwrap();
     migrate(&mut db, None, &STEPS[..before]).unwrap();
     let thread = ThreadId::made_at(1);
     let its = "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', '{}', '{}')";

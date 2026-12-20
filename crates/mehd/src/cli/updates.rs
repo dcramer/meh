@@ -1,5 +1,5 @@
 use super::{
-    confirm, devices,
+    devices,
     out::Out,
     reach::{self, Reach},
 };
@@ -25,16 +25,13 @@ pub enum Whose {
     All,
 }
 
-pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
+pub fn say(update: &NewVersion, is_automatic: bool) -> String {
     let version = version_name(&update.version);
-    match (update.failure(is_automatic), update.by_ms) {
-        (Some(failure), _) => failure.trim_end_matches('.').to_owned(),
-        (None, Some(by)) => format!(
-            "{version} installs once nothing's running, or by {} regardless",
-            words::when(by, now)
-        ),
-        (None, None) if is_automatic || update.was_sent => format!("{version} is downloading"),
-        (None, None) => format!("{version} is out, waiting for your go-ahead"),
+    match update.failure(is_automatic) {
+        Some(failure) => failure.trim_end_matches('.').to_owned(),
+        None if update.was_sent => format!("{version} is installing"),
+        None if is_automatic => format!("{version} is downloading"),
+        None => format!("{version} is out, waiting for your go-ahead"),
     }
 }
 
@@ -88,7 +85,7 @@ async fn ask(reach: &Reach, devices: Vec<DeviceId>) -> Result<BTreeMap<DeviceId,
     Ok(devices.into_iter().zip([asked]).collect())
 }
 
-pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
+pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
     let reach = match whose {
         Whose::Own => reach::connect_for_itself().await?,
         Whose::Named(_) | Whose::All => reach::connect().await?,
@@ -127,21 +124,6 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     if ready.is_empty() && away.is_empty() {
         return list(&reach, &known, out);
     }
-    let starting = ready
-        .iter()
-        .filter(|(id, info)| starts(info) && !has_one(*id));
-    let busy: usize = starting.map(|(id, _)| devices::running(&reach, *id)).sum();
-    if busy > 0 {
-        let threads = words::count(busy, "thread");
-        let verb = if busy == 1 { "is" } else { "are" };
-        let question = format!(
-            "{threads} {verb} running there. Updating interrupts what they're doing, and they \
-             pick it up afterwards"
-        );
-        if !confirm(&question, yes)? {
-            return Ok(());
-        }
-    }
     let mut data = vec![];
     let mut failed = vec![];
     let mut answers = match ready.is_empty() {
@@ -167,10 +149,8 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
         let after = answer.after.map(|after| reach.device_name(after));
         out.say(match (answer.now, after) {
             (true, _) => format!("{name} is updating to {shown}."),
-            (false, Some(after)) => {
-                format!("{name} gets {shown} after {after}, once nothing's running.")
-            }
-            (false, None) => format!("{name} gets {shown}, once nothing's running."),
+            (false, Some(after)) => format!("{name} gets {shown} after {after}."),
+            (false, None) => format!("{name} gets {shown}."),
         });
         data.push(json!({
             "device": id, "name": name, "version": version, "now": answer.now,
@@ -225,7 +205,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
         let handout = handout(reach, *id);
         let next = match (handout, &info.update.next) {
             (Some(handout), _) => say_handout(reach, handout, now_ms()),
-            (None, Some(update)) => say(update, is_automatic, now_ms()),
+            (None, Some(update)) => say(update, is_automatic),
             (None, None) => "nothing newer that it knows of".to_owned(),
         };
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
@@ -255,29 +235,30 @@ mod tests {
 
     #[test]
     fn an_update_says_what_it_waits_for() {
-        let now = 1_797_307_202_000;
-        let update = |by_ms, problem: Option<&str>| NewVersion {
+        let update = |problem: Option<&str>| NewVersion {
             version: "0.4.3".into(),
-            by_ms,
             problem: problem.map(str::to_owned),
             was_sent: false,
             sum: String::new(),
             ..NewVersion::default()
         };
         assert_eq!(
-            say(&update(None, None), false, now),
+            say(&update(None), false),
             "0.4.3 is out, waiting for your go-ahead"
         );
-        assert_eq!(say(&update(None, None), true, now), "0.4.3 is downloading");
-        let waiting = say(&update(Some(now), None), true, now);
-        assert!(waiting.starts_with("0.4.3 installs once nothing's running, or by "));
-        let failed = say(&update(None, Some("Update failed: no network")), true, now);
+        assert_eq!(say(&update(None), true), "0.4.3 is downloading");
+        let sent = NewVersion {
+            was_sent: true,
+            ..update(None)
+        };
+        assert_eq!(say(&sent, false), "0.4.3 is installing");
+        let failed = say(&update(Some("Update failed: no network")), true);
         assert_eq!(failed, "0.4.3 is out. Update failed: no network");
         let crashed = NewVersion {
             rolled_back: Some("crashed".into()),
-            ..update(None, None)
+            ..update(None)
         };
         let failure = crashed.failure(true).unwrap();
-        assert_eq!(format!("{}.", say(&crashed, true, now)), failure);
+        assert_eq!(format!("{}.", say(&crashed, true)), failure);
     }
 }

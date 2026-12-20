@@ -16,14 +16,16 @@ use mehd::{
         Catalog, Work,
         agents::{Agents, Programs},
     },
-    door::{AgentDoor, Door},
+    door::Door,
+    home::Home,
     install::Installer,
-    runner::{SignInSpec, local::LocalRunner},
+    runner::{Runtime, SignInSpec, client::Runners},
     store::Store,
     worker::{Limits, NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -47,6 +49,16 @@ pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     }
 }
 
+pub struct RunnerGuard(pub Arc<Mutex<Vec<Arc<Runners>>>>);
+
+impl Drop for RunnerGuard {
+    fn drop(&mut self) {
+        for runners in self.0.lock().unwrap().iter() {
+            runners.kill_spawned_now();
+        }
+    }
+}
+
 pub struct Bench {
     pub site: Site,
     pub account: PathBuf,
@@ -60,7 +72,7 @@ pub struct Bench {
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
     door: Arc<Door>,
-    agent_door: Arc<Mutex<Option<AgentDoor>>>,
+    pub runners: RunnerGuard,
 }
 
 impl Bench {
@@ -96,16 +108,7 @@ impl Bench {
             let token = is_known.then(|| json!(plan.lock().unwrap().key));
             Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
         });
-        let agent_door: Arc<Mutex<Option<AgentDoor>>> = Arc::default();
-        let door_slot = agent_door.clone();
-        let forward: AgentDoor = Arc::new(move |thread, method, params| {
-            let current = door_slot.lock().unwrap().clone();
-            Box::pin(async move {
-                let current = current.ok_or_else(|| "no runner".to_owned())?;
-                current(thread, method, params).await
-            })
-        });
-        door.clone().open(Some(forward), owner).await.unwrap();
+        door.clone().open(None, owner).await.unwrap();
         let account = site.path("account");
         Self {
             sign_in: SignInSpec {
@@ -131,7 +134,7 @@ impl Bench {
             anthropic,
             openai,
             door,
-            agent_door,
+            runners: RunnerGuard(Arc::default()),
         }
     }
 
@@ -172,26 +175,65 @@ impl Bench {
         self.start_with(Limits::default())
     }
 
-    pub fn start_with(&self, limits: Limits) -> (Arc<Agents>, Worker) {
+    pub fn set_plan_token(runners: &Mutex<Vec<Arc<Runners>>>, token: String) {
+        let tokens = BTreeMap::from([(A_CHATGPT_PLAN.to_owned(), token)]);
+        for runner in runners.lock().unwrap().iter() {
+            runner.set_tokens(tokens.clone());
+        }
+    }
+
+    fn parts(&self) -> (Arc<Runners>, Arc<Agents>, Store) {
         let openai = self.on_a_chatgpt_plan.then(|| self.openai.url.clone());
         let programs = Programs {
             openai: openai.unwrap_or_default(),
             installer: Arc::new(self.installer()),
         };
-        let runner = Arc::new(LocalRunner::new(self.meh.clone(), self.door.clone()));
-        *self.agent_door.lock().unwrap() = Some(runner.agent_door());
+        let runners = Runners::new(
+            Home(self.site.path("")),
+            env!("CARGO_BIN_EXE_mehd").into(),
+            self.meh.clone(),
+        );
+        if self.on_a_chatgpt_plan {
+            let token = self.openai.account.lock().unwrap().key.clone();
+            runners.set_tokens(BTreeMap::from([(A_CHATGPT_PLAN.to_owned(), token)]));
+        }
+        self.runners.0.lock().unwrap().push(runners.clone());
+        let runtime = runners.runtime();
         let agents = Arc::new(Agents::new(
             programs,
             self.meh.clone(),
             self.door.clone(),
-            runner.clone(),
+            runtime,
         ));
         let mut sign_in = self.sign_in.clone();
         sign_in.plan = self.on_a_chatgpt_plan.then(|| agents.plan(A_CHATGPT_PLAN));
         agents.set_profile(self.profile, self.harness, sign_in);
         let store = Store::open(&self.site.path("threads.db")).unwrap();
-        let worker = Worker::start_with(store, agents.clone(), runner, limits).unwrap();
+        (runners, agents, store)
+    }
+
+    pub fn start_with(&self, limits: Limits) -> (Arc<Agents>, Worker) {
+        let (runners, agents, store) = self.parts();
+        let worker = Worker::start_with(store, agents.clone(), runners.runtime(), limits).unwrap();
         (agents, worker)
+    }
+
+    pub async fn start_attached(&self, limits: Limits) -> (Arc<Agents>, Worker, Arc<Runners>) {
+        let (runners, agents, store) = self.parts();
+        let attached = runners.attach_all(false).await.unwrap();
+        let mut store_acked = BTreeMap::new();
+        for thread in store.all().unwrap().into_keys() {
+            if let Ok(local) = store.local(thread)
+                && let Some(run) = local.run
+            {
+                store_acked.insert(run.id, run.acked);
+            }
+        }
+        let worker =
+            Worker::start_with_attached(store, agents.clone(), runners.runtime(), limits, attached)
+                .unwrap();
+        runners.begin_all(store_acked, BTreeMap::new()).await;
+        (agents, worker, runners)
     }
 
     pub async fn thread(&self, worker: &Worker, text: &str) -> ThreadId {

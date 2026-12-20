@@ -4,7 +4,7 @@ use crate::gateway::{
     changes::Op,
 };
 use meh_link::{
-    api::{AgentVersion, AgentsThere, Hold, Index, ProjectsThere, ThreadsThere, UpdateThere},
+    api::{AgentVersion, AgentsThere, Index, Line, ProjectsThere, ThreadsThere, UpdateThere},
     build::Running,
     concern::Concern,
     release::Version,
@@ -106,9 +106,9 @@ impl Held {
                 ..before.projects
             },
             threads: ThreadsThere {
-                hold: Some(Hold {
-                    threads: [self.thread].into(),
-                    ..Hold::default()
+                line: Some(Line {
+                    most: 1,
+                    threads: vec![self.thread],
                 }),
                 ..before.threads
             },
@@ -139,7 +139,7 @@ fn what_follows_from_a_report_is_saved_with_it_or_not_at_all() {
         Some("git@github.com:acme/api.git")
     );
     let summary = serde_json::to_value(&index.threads[&held.thread].summary).unwrap();
-    assert_eq!(summary["held"], serde_json::json!(HeldBy::Update));
+    assert_eq!(summary["held"], serde_json::json!(HeldBy::Limit));
 
     let once = held.bench.everything();
     held.says(&report).unwrap();

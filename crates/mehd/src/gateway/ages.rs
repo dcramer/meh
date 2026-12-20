@@ -95,7 +95,7 @@ impl Core {
         };
         let by_itself = !self.settings.state().no_updates;
         let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
-        let is_coming = update.is_some_and(|new| by_itself || new.was_sent || new.by_ms.is_some());
+        let is_coming = update.is_some_and(|new| by_itself || new.was_sent);
         let is_busy_with_it = is_coming || info.update.is_proving;
         let had_time = self.ages.had_time(worker, now);
         !is_busy_with_it && (had_time || !by_itself)

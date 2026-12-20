@@ -8,9 +8,12 @@ use crate::{
     log_error,
     mcp::{self, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Run, Words},
     processes, rpc,
-    screens::{Listening, SCREEN},
+    runner::{
+        LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
+        services::{format_era, parse_era},
+    },
     search_path,
-    words::say,
+    store::SavedToolCall,
 };
 use checks::Checks;
 use meh_link::{
@@ -26,6 +29,7 @@ use meh_proto::{
 };
 use reach::Reach;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
@@ -98,12 +102,7 @@ pub struct Setup {
 }
 
 impl Setup {
-    async fn place(
-        &self,
-        desk: &Desk,
-        thread: ThreadId,
-        run: &Run,
-    ) -> Result<(Place, Option<Listening>), String> {
+    async fn place(&self, desk: &Desk, thread: ThreadId, run: &Run) -> Result<Place, String> {
         Ok(match &self.serving.server {
             McpServer::Command { command, args, .. } => {
                 let path = search_path::to_start(thread).await;
@@ -118,20 +117,12 @@ impl Setup {
                     environment,
                     run: run.clone(),
                 };
-                let screen = match &self.serving.source {
-                    Source::Extension { id, mark } => {
-                        let ready = desk.get_ready(thread, id, mark).await?;
-                        let screen = desk.screens().listen(thread, id).map_err(say)?;
-                        ready.fill(&mut start);
-                        let at = screen.at.display().to_string();
-                        let its = [(SCREEN, at), (FOR, "run".to_owned())];
-                        let its = its.map(|(name, value)| (name.to_owned(), value));
-                        start.environment.extend(its);
-                        Some(screen)
-                    }
-                    _ => None,
-                };
-                (Place::Program(start), screen)
+                if let Source::Extension { id, mark } = &self.serving.source {
+                    let ready = desk.get_ready(thread, id, mark).await?;
+                    ready.fill(&mut start);
+                    start.environment.insert(FOR.to_owned(), "run".to_owned());
+                }
+                Place::Program(start)
             }
             McpServer::Http { url, .. } => {
                 let address = mcp::Address {
@@ -141,9 +132,75 @@ impl Setup {
                     settings: self.serving.settings(),
                     room: None,
                 };
-                (Place::Web(address), None)
+                Place::Web(address)
             }
         })
+    }
+
+    async fn local_spec(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        slot: String,
+    ) -> Result<LocalServerSpec, String> {
+        let McpServer::Command { command, args, .. } = &self.serving.server else {
+            return Err("not a local server".to_owned());
+        };
+        let path = search_path::to_start(thread).await;
+        let mut environment = processes::environment(thread, self.port);
+        environment.extend(path);
+        environment.extend(self.secrets.clone());
+        let mut start = mcp::Start {
+            name: self.serving.name.clone(),
+            command: command.clone(),
+            args: args.clone(),
+            folder: self.folder.clone(),
+            environment,
+            run: Run::default(),
+        };
+        let screen_by = match &self.serving.source {
+            Source::Extension { id, mark } => {
+                let ready = desk.get_ready(thread, id, mark).await?;
+                ready.fill(&mut start);
+                start.environment.insert(FOR.to_owned(), "run".to_owned());
+                Some(id.to_string())
+            }
+            _ => None,
+        };
+        Ok(LocalServerSpec {
+            slot,
+            thread,
+            config_hash: self.config_hash(),
+            name: start.name,
+            command: start.command,
+            args: start.args,
+            folder: start.folder,
+            environment: start.environment,
+            secret_values: self.secrets.values().cloned().collect(),
+            era: desk
+                .connectors()
+                .era(&self.serving)
+                .map(|era| format_era(era).to_owned()),
+            screen_by,
+        })
+    }
+
+    fn config_hash(&self) -> String {
+        let source = match &self.serving.source {
+            Source::Connector(id) => format!("c:{id}"),
+            Source::Extension { id, mark } => format!("e:{id}:{mark}"),
+        };
+        let bytes = serde_json::to_vec(&(
+            &self.serving.name,
+            source,
+            &self.serving.server,
+            &self.folder,
+            self.port,
+            &self.secrets,
+        ))
+        .unwrap_or_default();
+        let digest = Sha256::digest(bytes);
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     fn run(&self) -> Run {
@@ -178,6 +235,18 @@ impl SlotKey {
         }
     }
 
+    fn wire_id(&self) -> Option<String> {
+        match self {
+            Self::ForAll(..) => None,
+            Self::ForOne(thread, Source::Connector(connector), name) => {
+                Some(format!("c:{thread}:{connector}:{name}"))
+            }
+            Self::ForOne(thread, Source::Extension { id, .. }, _) | Self::Extension(thread, id) => {
+                Some(format!("e:{thread}:{id}"))
+            }
+        }
+    }
+
     fn thread(&self) -> Option<ThreadId> {
         match self {
             Self::ForAll(..) => None,
@@ -191,6 +260,7 @@ type Shared = Arc<tokio::sync::Mutex<Option<(Setup, Arc<Server>)>>>;
 #[derive(Default)]
 pub struct Proxy {
     slots: Mutex<HashMap<SlotKey, Shared>>,
+    attached: Mutex<HashMap<String, ServerInventory>>,
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
@@ -211,7 +281,6 @@ struct Server {
     words: Words,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
     was_used: AtomicBool,
-    _screen: Option<Listening>,
 }
 
 #[derive(Clone)]
@@ -221,6 +290,13 @@ struct Page {
 }
 
 impl Proxy {
+    pub fn attach(&self, servers: Vec<ServerInventory>) {
+        let mut attached = self.attached.lock().unwrap();
+        for server in servers {
+            attached.insert(server.slot.clone(), server);
+        }
+    }
+
     async fn server(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Arc<Server>, Refusal> {
         let looked = desk.look_at_what_is_tried(thread).await;
         log_error("couldn't look at what's being tried", looked);
@@ -264,6 +340,7 @@ impl Proxy {
         setup: Setup,
     ) -> Result<Arc<Server>, Refusal> {
         let key = SlotKey::of(&setup.serving, thread);
+        let wire_slot = key.wire_id();
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
@@ -272,37 +349,69 @@ impl Proxy {
         }
         if let Some((was, server)) = slot.as_ref()
             && was.still_fits(&setup)
-            && !server.reach.is_closed()
+            && !server.reach.is_closed(desk.runtime())
         {
             server.reach.use_token(setup.token);
             return Ok(server.clone());
         }
         if let Some((_, before)) = slot.take() {
             let is_unused = Arc::strong_count(&before) == 1;
-            if is_unused || is_an_extension || before.reach.is_closed() {
-                before.reach.end().await;
+            if is_unused || is_an_extension || before.reach.is_closed(desk.runtime()) {
+                before.reach.end(desk.runtime()).await;
             }
         }
         let run = setup.run();
-        let server = Arc::new(Server::start(desk, thread, &setup, &run).await?);
+        if let (McpServer::Command { .. }, Some(wire_slot)) = (&setup.serving.server, wire_slot) {
+            let config_hash = setup.config_hash();
+            let existing = self.attached.lock().unwrap().remove(&wire_slot);
+            if let Some(inv) = existing {
+                if inv.config_hash == config_hash
+                    && !inv.is_closed
+                    && !desk.runtime().local_server_is_closed(&wire_slot)
+                {
+                    if let Some(era) = parse_era(&inv.era) {
+                        desk.connectors().speaks(&setup.serving, era);
+                    }
+                    let server = Arc::new(Server {
+                        serving: setup.serving.clone(),
+                        reach: Reach::Runner {
+                            slot: wire_slot,
+                            hello: inv.hello,
+                            tools: Mutex::default(),
+                        },
+                        words: run.words.clone(),
+                        pages: Default::default(),
+                        was_used: AtomicBool::new(true),
+                    });
+                    *slot = Some((setup, server.clone()));
+                    return Ok(server);
+                }
+                let _ = desk.runtime().stop_local_server(&inv.slot).await;
+            }
+            let server =
+                Arc::new(Server::start_in_runner(desk, thread, &setup, &run, wire_slot).await?);
+            *slot = Some((setup, server.clone()));
+            return Ok(server);
+        }
+        let server = Arc::new(Server::start_direct(desk, thread, &setup, &run).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
 
-    fn running(&self, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
+    fn running(&self, desk: &Desk, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
         let key = SlotKey::of(&setup.serving, thread);
         let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (was, server) = slot.as_ref()?;
-        (was.still_fits(setup) && !server.reach.is_closed()).then(|| server.clone())
+        (was.still_fits(setup) && !server.reach.is_closed(desk.runtime())).then(|| server.clone())
     }
 
     fn known(&self, desk: &Desk, thread: ThreadId, at: &At) -> Option<(Learned, bool)> {
         let setup = desk.mcp_server(thread, at).ok()?;
         let learned = desk.connectors().learned(&setup.serving)?;
         let changed = self
-            .running(&setup, thread)
-            .is_some_and(|server| server.reach.tools_changed());
+            .running(desk, &setup, thread)
+            .is_some_and(|server| server.reach.tools_changed(desk.runtime()));
         let never_changes = matches!(setup.serving.source, Source::Extension { .. });
         let is_old = learned.is_old() || desk.connectors().has_to_describe(&setup.serving);
         let is_current = !changed && (never_changes || !is_old);
@@ -312,11 +421,11 @@ impl Proxy {
     async fn look_up(desk: Desk, thread: ThreadId, at: At) -> Result<Learned, Refusal> {
         let server = desk.proxy().server(&desk, thread, &at).await?;
         let learned = server.learn(&desk, thread).await;
-        desk.proxy().end_if_unused(thread, server).await;
+        desk.proxy().end_if_unused(&desk, thread, server).await;
         learned
     }
 
-    async fn end_if_unused(&self, thread: ThreadId, server: Arc<Server>) {
+    async fn end_if_unused(&self, desk: &Desk, thread: ThreadId, server: Arc<Server>) {
         let key = SlotKey::of(&server.serving, thread);
         let SlotKey::Extension(..) = key else { return };
         let slot = self.slots.lock().unwrap().get(&key).cloned();
@@ -327,7 +436,7 @@ impl Proxy {
         let was_used = server.was_used.load(Ordering::Relaxed);
         if slot.as_ref().is_some_and(is_it) && only_ours_and_its && !was_used {
             *slot = None;
-            server.reach.end().await;
+            server.reach.end(desk.runtime()).await;
         }
     }
 
@@ -395,13 +504,17 @@ impl Proxy {
         });
     }
 
-    pub fn forget(&self, thread: ThreadId) {
+    pub fn forget(&self, desk: &Desk, thread: ThreadId) {
         self.stop_working(|its, _| its == thread);
         self.agent_starts(thread);
         self.slots
             .lock()
             .unwrap()
             .retain(|key, _| key.thread() != Some(thread));
+        self.attached
+            .lock()
+            .unwrap()
+            .retain(|_, inv| inv.thread != Some(thread));
         self.said
             .lock()
             .unwrap()
@@ -410,6 +523,10 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _)| *its != thread);
+        let desk = desk.clone();
+        tokio::spawn(async move {
+            let _ = desk.runtime().stop_thread_servers(thread).await;
+        });
     }
 
     pub fn end_replaced_extensions(&self, desk: &Desk) {
@@ -425,13 +542,37 @@ impl Proxy {
                 let still_serves =
                     |(setup, _): &mut (Setup, _)| desk.serves(thread, &setup.serving);
                 if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
-                    server.reach.end().await;
+                    server.reach.end(desk.runtime()).await;
                 }
+            });
+        }
+        drop(slots);
+        let orphaned: Vec<String> = {
+            let mut attached = self.attached.lock().unwrap();
+            let gone: Vec<String> = attached
+                .iter()
+                .filter_map(|(slot, inv)| {
+                    let rest = slot.strip_prefix("e:")?;
+                    let (_, ext_id) = rest.split_once(':')?;
+                    let thread = inv.thread?;
+                    let still_on = desk.serves_extension(thread, ext_id);
+                    (!still_on).then(|| slot.clone())
+                })
+                .collect();
+            for slot in &gone {
+                attached.remove(slot);
+            }
+            gone
+        };
+        for slot in orphaned {
+            let desk = desk.clone();
+            tokio::spawn(async move {
+                let _ = desk.runtime().stop_local_server(&slot).await;
             });
         }
     }
 
-    pub async fn stop(&self) {
+    pub async fn detach(&self) {
         self.stop_working(|_, _| true);
         self.checks.stop().await;
         let slots: Vec<_> = std::mem::take(&mut *self.slots.lock().unwrap())
@@ -442,8 +583,35 @@ impl Proxy {
             if let Ok(mut slot) = slot.try_lock_owned()
                 && let Some((_, server)) = slot.take()
             {
-                ending.spawn(async move { server.reach.end().await });
+                ending.spawn(async move { server.reach.end_direct().await });
             }
+        }
+        ending.join_all().await;
+    }
+
+    pub async fn stop(&self, runtime: Arc<dyn Runtime>) {
+        self.stop_working(|_, _| true);
+        self.checks.stop().await;
+        let slots: Vec<_> = std::mem::take(&mut *self.slots.lock().unwrap())
+            .into_values()
+            .collect();
+        let attached: Vec<String> = std::mem::take(&mut *self.attached.lock().unwrap())
+            .into_keys()
+            .collect();
+        let mut ending = JoinSet::new();
+        for slot in slots {
+            if let Ok(mut slot) = slot.try_lock_owned()
+                && let Some((_, server)) = slot.take()
+            {
+                let runtime = runtime.clone();
+                ending.spawn(async move { server.reach.end(&*runtime).await });
+            }
+        }
+        for slot in attached {
+            let runtime = runtime.clone();
+            ending.spawn(async move {
+                let _ = runtime.stop_local_server(&slot).await;
+            });
         }
         ending.join_all().await;
     }
@@ -479,9 +647,22 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
+        self.agent_with_call(desk, thread, None, name, method, params)
+            .await
+    }
+
+    pub async fn agent_with_call(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        call_id: Option<&str>,
+        name: &str,
+        method: &str,
+        params: Value,
+    ) -> Answer {
         mcp::check(&params)?;
         if name == CONNECTORS {
-            return self.connectors(desk, thread, method, params).await;
+            return self.connectors(desk, thread, call_id, method, params).await;
         }
         let at = &At::called(name);
         let serving = desk.serves_as(thread, at);
@@ -500,7 +681,20 @@ impl Proxy {
                 let tools: Vec<_> = tools.collect();
                 Ok(json!({"tools": tools}))
             }
-            "tools/call" => self.call_tool(desk, thread, at, params, None).await,
+            "tools/call" => {
+                self.call_tool(
+                    desk,
+                    thread,
+                    ToolCall {
+                        id: call_id,
+                        at,
+                        tool: None,
+                        mark: None,
+                    },
+                    params,
+                )
+                .await
+            }
             method if mcp::is_passed_on(method) => {
                 self.request(desk, thread, at, method, params).await
             }
@@ -525,11 +719,10 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        at: &At,
+        call: ToolCall<'_>,
         params: Value,
-        tool: Option<&Value>,
     ) -> Answer {
-        let serving = desk.serves_as(thread, at);
+        let serving = desk.serves_as(thread, call.at);
         let serving = serving.filter(|its| !its.is_a_service());
         let connector = serving.and_then(|its| Some((its.connector_id()?, its)));
         let mut calling = connector.map(|(id, serving)| {
@@ -540,14 +733,12 @@ impl Proxy {
             Calling::begins(thread, &params, desk.hidden_for(&serving), keeps)
         });
         let hides = calling.as_mut().map(|its| &mut its.hidden);
-        let answer = self
-            .calls_tool(desk, thread, at, params, (tool, hides))
-            .await;
+        let name = call.at.name.clone();
+        let answer = self.calls_tool(desk, thread, call, params, hides).await;
         if let Some(calling) = calling {
             calling.ends(&answer);
         }
-        self.tell_if_locked_out(desk, thread, &at.name, &answer)
-            .await;
+        self.tell_if_locked_out(desk, thread, &name, &answer).await;
         answer
     }
 
@@ -555,41 +746,58 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        at: &At,
+        call: ToolCall<'_>,
         params: Value,
-        (tool, hides): (Option<&Value>, Option<&mut Hidden>),
+        hides: Option<&mut Hidden>,
     ) -> Answer {
-        let server = self.server(desk, thread, at).await?;
+        let server = self.server(desk, thread, call.at).await?;
         if let Some(hides) = hides {
             *hides = server.words.hidden().clone();
         }
-        let tool = match tool {
+        let tool = match call.tool {
             Some(tool) => tool.clone(),
             None => server.tool(desk, thread, &params, "model").await?,
         };
         let result = self
-            .request(desk, thread, at, "tools/call", params.clone())
+            .request(desk, thread, call.at, "tools/call", params.clone())
             .await;
         let mut result = as_objects::result(result?, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
+        let mut saved_with_show = false;
         if let Some(uri) = page {
-            match show(desk, thread, at, &server, uri, &params, &result).await {
-                Ok(())
-                    if result["content"]
-                        .as_array()
-                        .is_some_and(|all| !all.is_empty()) =>
-                {
-                    result
-                        .as_object_mut()
-                        .map(|all| (all.remove("structuredContent"), all.remove("_meta")));
-                }
-                Ok(()) => {}
+            let app = ShownApp {
+                call,
+                server: &server,
+                uri,
+            };
+            match show(desk, thread, app, &params, &mut result).await {
+                Ok(saved) => saved_with_show = saved,
                 Err(error) => {
+                    if let Some(mark) = call.mark {
+                        mark(&mut result);
+                    }
                     let error = seen::on_one_line(&error);
-                    let text = format!("Couldn't show {}'s app: {error}", at.name);
+                    let text = format!("Couldn't show {}'s app: {error}", call.at.name);
                     let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
             }
+        } else if let Some(mark) = call.mark {
+            mark(&mut result);
+        }
+        if !saved_with_show
+            && result["isError"] != true
+            && let Some(id) = call.id
+        {
+            let _ = desk
+                .worker()
+                .save_tool_call(
+                    thread,
+                    SavedToolCall {
+                        id: id.to_owned(),
+                        answer: result.clone(),
+                    },
+                )
+                .await;
         }
         Ok(result)
     }
@@ -692,17 +900,31 @@ impl Proxy {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ToolCall<'a> {
+    id: Option<&'a str>,
+    at: &'a At,
+    tool: Option<&'a Value>,
+    mark: Option<&'a (dyn Fn(&mut Value) + Sync)>,
+}
+
+struct ShownApp<'a> {
+    call: ToolCall<'a>,
+    server: &'a Server,
+    uri: &'a str,
+}
+
 async fn show(
     desk: &Desk,
     thread: ThreadId,
-    at: &At,
-    server: &Server,
-    uri: &str,
+    app: ShownApp<'_>,
     params: &Value,
-    result: &Value,
-) -> Result<(), String> {
+    result: &mut Value,
+) -> Result<bool, String> {
+    let ShownApp { call, server, uri } = app;
+    let at = call.at;
     let Page { html, domains } = server.page(desk, thread, at, uri).await?;
-    let (uri, input, result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
+    let (uri, input, raw_result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
     let app = Block::App {
         server: at.name.clone(),
         leads: at.leads.clone(),
@@ -710,16 +932,33 @@ async fn show(
         html: Data::Text(html),
         domains,
         input,
-        result,
+        result: raw_result,
     };
     let shown = EventKind::Shown {
         content: vec![app],
         by: at.name.clone(),
     };
+    if result["content"]
+        .as_array()
+        .is_some_and(|all| !all.is_empty())
+        && let Some(all) = result.as_object_mut()
+    {
+        all.remove("structuredContent");
+        all.remove("_meta");
+    }
+    if let Some(mark) = call.mark {
+        mark(result);
+    }
+    let tool_call = call.id.map(|id| SavedToolCall {
+        id: id.to_owned(),
+        answer: result.clone(),
+    });
+    let saved = tool_call.is_some();
     desk.worker()
-        .record(thread, shown)
+        .record_tool(thread, shown, tool_call)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(saved)
 }
 
 fn unsupported(method: &str) -> Refusal {
@@ -788,38 +1027,68 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 }
 
 impl Server {
-    async fn start(
+    async fn start_direct(
         desk: &Desk,
         thread: ThreadId,
         setup: &Setup,
         run: &Run,
     ) -> Result<Self, Refusal> {
         if setup.serving.is_a_service() {
-            return Ok(Self::at(setup, Reach::Gateways, run, None));
+            return Ok(Self::at(setup, Reach::Gateways, run));
         }
         let known = desk.connectors().era(&setup.serving);
         let started = async {
             let hidden = run.words.hidden();
             let place = setup.place(desk, thread, run).await;
-            let (place, screen) = place.map_err(|why| hidden.out_of(&why))?;
-            let client = Client::connect(&place, hidden.clone(), known).await?;
-            Ok((client, screen))
+            let place = place.map_err(|why| hidden.out_of(&why))?;
+            Client::connect(&place, hidden.clone(), known).await
         };
-        let started = started.await;
-        let (client, screen) = started.map_err(|why| didnt_work(desk, &setup.serving, why))?;
+        let client = started
+            .await
+            .map_err(|why| didnt_work(desk, &setup.serving, why))?;
         desk.connectors().speaks(&setup.serving, client.era());
-        Ok(Self::at(setup, Reach::Ours(Box::new(client)), run, screen))
+        Ok(Self::at(setup, Reach::Ours(Box::new(client)), run))
     }
 
-    fn at(setup: &Setup, reach: Reach, run: &Run, screen: Option<Listening>) -> Self {
+    fn at(setup: &Setup, reach: Reach, run: &Run) -> Self {
         Self {
             serving: setup.serving.clone(),
             reach,
             words: run.words.clone(),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
-            _screen: screen,
         }
+    }
+
+    async fn start_in_runner(
+        desk: &Desk,
+        thread: ThreadId,
+        setup: &Setup,
+        run: &Run,
+        slot: String,
+    ) -> Result<Self, Refusal> {
+        let hidden = run.words.hidden();
+        let spec = setup
+            .local_spec(desk, thread, slot.clone())
+            .await
+            .map_err(|why| didnt_work(desk, &setup.serving, hidden.out_of(&why).into()))?;
+        let StartedLocalServer { era, hello } = desk
+            .runtime()
+            .start_local_server(spec)
+            .await
+            .map_err(|why| didnt_work(desk, &setup.serving, why))?;
+        if let Some(era) = parse_era(&era) {
+            desk.connectors().speaks(&setup.serving, era);
+        }
+        Ok(Self::at(
+            setup,
+            Reach::Runner {
+                slot,
+                hello,
+                tools: Mutex::default(),
+            },
+            run,
+        ))
     }
 
     fn heard(&self, desk: &Desk, answer: Answer) -> Answer {
@@ -843,23 +1112,20 @@ impl Server {
     }
 
     async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
-        let client = match &self.reach {
-            Reach::Ours(client) => client,
-            Reach::Gateways => {
-                let (hello, tools) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
-                let fresh_for_ms = None;
-                let listed = Listed {
-                    tools,
-                    fresh_for_ms,
-                };
-                return Ok(Learned::new(&self.serving, &hello, listed));
-            }
-        };
-        let listed = timeout(checks::LONGEST, client.list_tools()).await;
+        if matches!(self.reach, Reach::Gateways) {
+            let (hello, tools) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
+            let fresh_for_ms = None;
+            let listed = Listed {
+                tools,
+                fresh_for_ms,
+            };
+            return Ok(Learned::new(&self.serving, &hello, listed));
+        }
+        let listed = timeout(checks::LONGEST, self.reach.list_tools(desk.runtime())).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
         let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
-        let hello = client.hello();
+        let hello = self.reach.hello().expect("local server has hello");
         let learned = desk
             .connectors()
             .learn(&self.serving, hello, listed, self.words.hidden());
@@ -878,7 +1144,7 @@ impl Server {
             let mut tools = tools.into_iter();
             tools.find(|tool| tool["name"] == params["name"])
         };
-        let known = self.reach.known_tools().and_then(named);
+        let known = self.reach.known_tools(desk.runtime()).and_then(named);
         let found = match known {
             Some(tool) => Some(tool),
             None => named(self.learn(desk, thread).await?.tools),

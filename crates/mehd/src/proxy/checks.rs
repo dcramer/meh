@@ -111,7 +111,7 @@ impl Check {
 async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
     let looking = async {
         let thread = crate::new_thread();
-        let server = Server::start(desk, thread, setup, run).await?;
+        let server = Server::start_direct(desk, thread, setup, run).await?;
         server.learn(desk, thread).await
     };
     let looked = timeout(LONGEST, looking).await;
@@ -314,14 +314,14 @@ mod tests {
         let bench = Bench::with_a_server_that_never_lists_its_tools();
         let run = Run::default();
         let thread = crate::new_thread();
-        let server = Server::start(&bench.desk, thread, &bench.setup, &run);
+        let server = Server::start_direct(&bench.desk, thread, &bench.setup, &run);
         let server = Arc::new(server.await.unwrap());
         let learning = tokio::spawn({
             let (server, desk) = (server.clone(), bench.desk.clone());
             async move { server.learn(&desk, thread).await }
         });
         bench.until_asked_for_tools(1).await;
-        server.reach.end().await;
+        server.reach.end(bench.desk.runtime()).await;
         let why = learning.await.unwrap().unwrap_err();
         assert_eq!(why.cause, Cause::Ended);
         assert_eq!(bench.known().problem, None);

@@ -1,0 +1,496 @@
+use super::*;
+use crate::{
+    runner::{Attached, AttachedSession},
+    store::{Change, SavedRun, SavedToolCall},
+};
+use serde_json::json;
+
+#[tokio::test]
+async fn durable_outputs_ack_after_save_and_skip_replayed_seqs() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+
+    let msg = EventKind::AgentMessage {
+        id: MessageId::made_at(100),
+        content: vec![Block::text("first reply")],
+    };
+    bench.fake.durable(DurableOutput::Event(msg.clone()));
+    bench
+        .until(|kind| matches!(kind, EventKind::AgentMessage { .. }))
+        .await;
+    bench.is_settled().await;
+
+    let (run_id, last_seq, acked) = {
+        let script = bench.fake.0.lock().unwrap();
+        (script.run_id.clone(), script.next_seq, script.acked.clone())
+    };
+    assert!(last_seq >= 2);
+    assert!(
+        acked
+            .iter()
+            .any(|(id, seq)| id == &run_id && *seq == last_seq),
+        "{acked:?}"
+    );
+    let saved_run = bench
+        .worker
+        .shared
+        .store
+        .with(|store| store.local(thread))
+        .unwrap()
+        .run;
+    assert_eq!(
+        saved_run,
+        Some(SavedRun {
+            id: run_id.clone(),
+            acked: last_seq,
+        })
+    );
+
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(SessionOutput::Durable(NumberedOutput {
+        seq: last_seq,
+        output: DurableOutput::Event(msg),
+    }))
+    .unwrap();
+    bench.is_settled().await;
+
+    let messages = bench.times(thread, |kind| {
+        matches!(kind, EventKind::AgentMessage { .. })
+    });
+    assert_eq!(messages, 1);
+    let acks_for_last = bench
+        .fake
+        .0
+        .lock()
+        .unwrap()
+        .acked
+        .iter()
+        .filter(|(id, seq)| id == &run_id && *seq == last_seq)
+        .count();
+    assert!(acks_for_last >= 2);
+}
+
+#[tokio::test]
+async fn wait_saved_blocks_until_target_seq_is_committed() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.is_settled().await;
+
+    let (run_id, current) = {
+        let script = bench.fake.0.lock().unwrap();
+        (script.run_id.clone(), script.next_seq)
+    };
+    meh_testing::soon(bench.worker.wait_saved(thread, run_id.clone(), current)).await;
+
+    let target = current + 1;
+    let worker = bench.worker.clone();
+    let waiting = tokio::spawn(async move { worker.wait_saved(thread, run_id, target).await });
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished());
+
+    bench.fake.say(EventKind::AgentMessage {
+        id: MessageId::made_at(200),
+        content: vec![Block::text("now saved")],
+    });
+    meh_testing::soon(waiting).await.unwrap();
+}
+
+#[tokio::test]
+async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_question() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+
+    let question = QuestionId::made_at(300);
+    bench.fake.say(EventKind::Asked {
+        id: question,
+        question: "Proceed?".into(),
+        choices: vec!["Yes".into(), "No".into()],
+        pick: None,
+        blocks: true,
+        offer: None,
+    });
+    bench
+        .until(|kind| matches!(kind, EventKind::Asked { .. }))
+        .await;
+    bench.is_settled().await;
+
+    let (run_id, last_seq, session_id) = {
+        let script = bench.fake.0.lock().unwrap();
+        (
+            script.run_id.clone(),
+            script.next_seq,
+            script.session.clone(),
+        )
+    };
+    bench.worker.detach().await;
+    assert!(
+        !bench.fake.heard().iter().any(|h| h.starts_with("close")),
+        "detach leaves the session alive"
+    );
+
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let (say, outputs) = mpsc::unbounded_channel();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.say = Some(say);
+        script.next_seq = last_seq;
+    }
+    let mut attached = Attached::default();
+    attached.sessions.insert(
+        thread,
+        AttachedSession {
+            run_id,
+            runner_id: "runner-1".into(),
+            thread,
+            harness: Harness::ClaudeCode,
+            session: Box::new(FakeSession {
+                fake: bench.fake.clone(),
+                session: session_id.clone(),
+            }),
+            session_id,
+            program_version: None,
+            program_match: None,
+            capabilities: Capabilities::default(),
+            in_turn: true,
+            ended: false,
+            pending_question: Some(question),
+            in_flight: vec![],
+            sent: vec![],
+            last_seq,
+            outputs,
+        },
+    );
+
+    let both = Arc::new(bench.fake.clone());
+    bench.worker =
+        Worker::start_with_attached(store, both.clone(), both, one_turn(), attached).unwrap();
+    bench.updates = bench.worker.updates();
+
+    let second = bench.thread("two").await;
+    bench.is_settled().await;
+    assert_eq!(
+        bench.launches().len(),
+        1,
+        "attached session holds the single slot"
+    );
+    assert!(!bench.worker.summary(second).unwrap().as_stored().running);
+
+    bench
+        .worker
+        .answer(thread, question, "Yes".into(), DeviceId::made_at(1))
+        .await
+        .unwrap();
+    meh_testing::until(
+        || async { bench.fake.heard().iter().any(|heard| heard == "answer Yes") },
+        |heard| *heard,
+    )
+    .await;
+
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.launches().len(), 2);
+}
+
+#[tokio::test]
+async fn attach_delivers_native_answer_that_was_saved_before_restart() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+
+    let question = QuestionId::made_at(301);
+    bench.fake.say(EventKind::Asked {
+        id: question,
+        question: "Ship it?".into(),
+        choices: vec!["Yes".into()],
+        pick: None,
+        blocks: true,
+        offer: None,
+    });
+    bench
+        .until(|kind| matches!(kind, EventKind::Asked { .. }))
+        .await;
+    bench.is_settled().await;
+
+    let (run_id, last_seq, session_id) = {
+        let script = bench.fake.0.lock().unwrap();
+        (
+            script.run_id.clone(),
+            script.next_seq,
+            script.session.clone(),
+        )
+    };
+    bench.worker.detach().await;
+
+    let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    store
+        .commit(
+            thread,
+            now_ms(),
+            &Change {
+                events: vec![EventKind::Answered {
+                    id: question,
+                    answer: "Yes".into(),
+                    device: DeviceId::made_at(1),
+                    queued: false,
+                }],
+                ..Change::default()
+            },
+        )
+        .unwrap();
+
+    let (say, outputs) = mpsc::unbounded_channel();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.say = Some(say);
+        script.next_seq = last_seq;
+    }
+    let mut attached = Attached::default();
+    attached.sessions.insert(
+        thread,
+        AttachedSession {
+            run_id,
+            runner_id: "runner-1".into(),
+            thread,
+            harness: Harness::ClaudeCode,
+            session: Box::new(FakeSession {
+                fake: bench.fake.clone(),
+                session: session_id.clone(),
+            }),
+            session_id,
+            program_version: None,
+            program_match: None,
+            capabilities: Capabilities::default(),
+            in_turn: true,
+            ended: false,
+            pending_question: Some(question),
+            in_flight: vec![],
+            sent: vec![],
+            last_seq,
+            outputs,
+        },
+    );
+
+    let both = Arc::new(bench.fake.clone());
+    bench.worker =
+        Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
+            .unwrap();
+    bench.updates = bench.worker.updates();
+
+    meh_testing::until(
+        || async { bench.fake.heard().iter().any(|heard| heard == "answer Yes") },
+        |heard| *heard,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn old_runner_replaces_idle_session_on_next_turn() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench
+        .fake
+        .0
+        .lock()
+        .unwrap()
+        .old_runners
+        .push("runner-1".into());
+    bench.say_as_a_person(thread, "next").await;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+}
+
+#[tokio::test]
+async fn tool_call_answers_commit_atomically_with_events() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let call = SavedToolCall {
+        id: "call-1".into(),
+        answer: json!({"ok": true}),
+    };
+    bench
+        .worker
+        .record_tool(thread, EventKind::note("recorded once"), Some(call))
+        .await
+        .unwrap();
+    assert_eq!(
+        bench.worker.tool_call_answer(thread, "call-1").unwrap(),
+        Some(json!({"ok": true}))
+    );
+    assert_eq!(
+        bench.times(thread, |kind| matches!(kind, EventKind::Note { .. })),
+        1
+    );
+}
+
+#[tokio::test]
+async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
+    use crate::runner::{AttachedScript, RunningScript, ScriptKind};
+    use crate::worker::{Cleanup, OnUnsaved};
+    use meh_proto::event::Archived;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench
+        .worker
+        .archive(thread, Archived::ByHand)
+        .await
+        .unwrap();
+    bench.is_settled().await;
+    bench.worker.detach().await;
+
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let worktree_path = store.local(thread).unwrap().worktree.path.clone();
+    assert!(worktree_path.exists());
+
+    let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), String>>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled_flag = cancelled.clone();
+    let running = RunningScript::new(
+        async move { done_rx.await.unwrap_or_else(|_| Err("stopped".into())) },
+        move || {
+            cancelled_flag.store(true, Ordering::SeqCst);
+        },
+    )
+    .with_id("clean-1".to_owned());
+
+    let mut attached = Attached::default();
+    attached.scripts.insert(
+        thread,
+        AttachedScript {
+            script_id: "clean-1".to_owned(),
+            thread,
+            kind: ScriptKind::Cleanup,
+            script: "true".to_owned(),
+            running,
+        },
+    );
+
+    let both = Arc::new(bench.fake.clone());
+    bench.worker =
+        Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
+            .unwrap();
+    bench.updates = bench.worker.updates();
+    tokio::task::yield_now().await;
+
+    assert!(
+        !cancelled.load(Ordering::SeqCst),
+        "cleanup script must not be cancelled on attach"
+    );
+
+    let clean_worker = bench.worker.clone();
+    let clean_task = tokio::spawn(async move {
+        clean_worker
+            .clean(thread, Some("true".into()), None, OnUnsaved::Keep)
+            .await
+    });
+    tokio::task::yield_now().await;
+    assert!(
+        !clean_task.is_finished(),
+        "subsequent clean must wait on the attached cleanup script"
+    );
+
+    done_tx.send(Ok(())).unwrap();
+    let outcome = meh_testing::soon(clean_task).await.unwrap().unwrap();
+    assert_eq!(outcome, Cleanup::Removed);
+    assert!(!cancelled.load(Ordering::SeqCst));
+    assert!(!worktree_path.exists());
+}
+
+#[tokio::test]
+async fn attach_ends_sessions_whose_threads_are_gone() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct OrphanSession {
+        ended: Arc<AtomicBool>,
+    }
+
+    impl crate::runner::Session for OrphanSession {
+        fn send<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [Block],
+            _: &'a ModelChoice,
+        ) -> crate::adapter::Reply<'a, (), crate::runner::NotSent> {
+            Box::pin(async { Ok(()) })
+        }
+        fn steer<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [Block],
+        ) -> crate::adapter::Reply<'a, (), crate::runner::NotSent> {
+            Box::pin(async { Ok(()) })
+        }
+        fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> crate::adapter::Reply<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn interrupt(&self, _: bool) -> crate::adapter::Reply<'_, crate::runner::InterruptOutcome> {
+            Box::pin(async { Ok(crate::runner::InterruptOutcome::Interrupted) })
+        }
+        fn stop_task<'a>(&'a self, _: &'a str) -> crate::adapter::Reply<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn close(
+            &self,
+            _: crate::runner::CloseWhen,
+        ) -> crate::adapter::Reply<'_, crate::runner::CloseOutcome> {
+            Box::pin(async { Ok(crate::runner::CloseOutcome::Closed) })
+        }
+        fn end(
+            &self,
+            _: bool,
+            _: bool,
+            stop_all: bool,
+            _: Option<crate::runner::ProgramMatch>,
+        ) -> crate::adapter::Reply<'_, ()> {
+            if stop_all {
+                self.ended.store(true, Ordering::SeqCst);
+            }
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let mut bench = Bench::new();
+    let existing = bench.idle_thread().await;
+    let gone = ThreadId::made_at(999_999);
+    assert_ne!(existing, gone);
+    bench.worker.detach().await;
+
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let (_say, outputs) = mpsc::unbounded_channel();
+    let ended = Arc::new(AtomicBool::new(false));
+    let mut attached = Attached::default();
+    attached.sessions.insert(
+        gone,
+        AttachedSession {
+            run_id: "orphan-run".to_owned(),
+            runner_id: "runner-old".to_owned(),
+            thread: gone,
+            harness: Harness::ClaudeCode,
+            session: Box::new(OrphanSession {
+                ended: ended.clone(),
+            }),
+            session_id: "orphan-sess".to_owned(),
+            program_version: None,
+            program_match: None,
+            capabilities: Capabilities::default(),
+            in_turn: true,
+            ended: false,
+            pending_question: None,
+            in_flight: vec![],
+            sent: vec![],
+            last_seq: 1,
+            outputs,
+        },
+    );
+
+    let both = Arc::new(bench.fake.clone());
+    bench.worker =
+        Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
+            .unwrap();
+    meh_testing::until(|| async { ended.load(Ordering::SeqCst) }, |done| *done).await;
+}

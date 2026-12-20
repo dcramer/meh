@@ -1,5 +1,5 @@
 use super::{
-    At, Proxy, agents_side, as_objects,
+    At, Proxy, ToolCall, agents_side, as_objects,
     instructions::{self, Said},
     is_for, names,
 };
@@ -274,6 +274,7 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
+        call_id: Option<&str>,
         method: &str,
         mut params: Value,
     ) -> Answer {
@@ -293,9 +294,19 @@ impl Proxy {
             "tools/call" => {
                 let Called { part, name, tool } = its.called(&params["name"])?;
                 params["name"] = name;
-                let mut answer = self.call_tool(desk, thread, &part.at, params, tool).await?;
-                part.marks_whats_inside(answer.get_mut("content"));
-                Ok(answer)
+                let mark = |result: &mut Value| part.marks_whats_inside(result.get_mut("content"));
+                self.call_tool(
+                    desk,
+                    thread,
+                    ToolCall {
+                        id: call_id,
+                        at: &part.at,
+                        tool,
+                        mark: Some(&mark),
+                    },
+                    params,
+                )
+                .await
             }
             "resources/read" => {
                 let address = params["uri"].as_str().unwrap_or_default().to_owned();

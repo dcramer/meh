@@ -50,6 +50,19 @@ impl Actor {
         is_open && (self.summary.as_stored().running || is_on_its_way)
     }
 
+    pub(super) async fn detach_for_restart(&mut self) {
+        self.is_quitting = true;
+        self.finish_unpacking().await;
+        if let Err(error) = self.write_unsaved() {
+            self.report(&error);
+        }
+        self.catch_up().await;
+        if let Err(error) = self.write_unsaved() {
+            self.report(&error);
+        }
+        self.wake_all_waiting_saved();
+    }
+
     pub(super) async fn stop_for_now(&mut self) {
         self.is_quitting = true;
         self.finish_unpacking().await;
@@ -85,6 +98,7 @@ impl Actor {
         if let Some(counted) = self.process.leave() {
             local.counted = counted;
         }
+        self.wake_waiting_saved();
     }
 
     pub(super) fn leave_agent(&mut self, mut change: Change) {

@@ -96,12 +96,25 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     let kept = place.folder.join("home/.meh/run/failure");
     assert!(!kept.exists(), "it isn't why this one would ever stop");
 
+    place.stop();
+    place.start();
+    place.until_in_a_turn(login).await;
+    assert!(
+        !place
+            .events(login)
+            .await
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Paused { .. })),
+        "killing only mehd leaves the live turn running in its runner"
+    );
+
     let mut left = Command::new(meh_testing::lasting_program(&place.folder))
         .arg("600")
         .env("MEH_THREAD", login.to_string())
         .spawn()
         .unwrap();
     place.stop();
+    place.stop_runners();
     place.start();
     until_heard(&place, "Fix the login", 2).await;
     let status = left.try_wait().unwrap();

@@ -36,11 +36,10 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
-    runner::{Cloud, Runtime},
-    screens::{Followed, Screens},
+    runner::{Cloud, Runtime, ServerInventory},
+    screens::Followed,
     search_path, service,
     store::StoreError,
-    terminal::Terminals,
     tools,
     update::Updates,
     words::say,
@@ -112,7 +111,6 @@ struct Inner {
     home: Home,
     user: PathBuf,
     proxy: Proxy,
-    screens: Screens,
     connectors: Connectors,
     worker: Worker,
     catalog: Arc<dyn Catalog>,
@@ -122,13 +120,13 @@ struct Inner {
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
     reports: broadcast::Sender<Report>,
-    terminals: Terminals,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     limits_due: limits::Due,
+    linked: Notify,
     cloning: tokio::sync::Mutex<()>,
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
@@ -280,16 +278,24 @@ impl Desk {
         });
         let (reports, _) = broadcast::channel(1024);
         let watched = Mutex::default();
-        let tell = reports.clone();
-        let terminals = Terminals::new(move |terminal, at, bytes| {
-            let (terminal, bytes) = (terminal.to_owned(), Bytes(bytes.to_vec()));
-            let _ = tell.send(Report::Terminal {
-                terminal,
-                chunk: TerminalChunk { at, bytes },
+        if let Some(mut chunks) = runtime.terminal_output() {
+            let tell = reports.clone();
+            tokio::spawn(async move {
+                loop {
+                    match chunks.recv().await {
+                        Ok((terminal, at, bytes)) => {
+                            let _ = tell.send(Report::Terminal {
+                                terminal,
+                                chunk: TerminalChunk { at, bytes },
+                            });
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
             });
-        });
+        }
         let updates = Updates::new(&home);
-        let screens = Screens::new(home.0.join("run"));
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let trials = Trials::new(worker.setting(trying::AGREED)?);
         let inner = Inner {
@@ -297,7 +303,6 @@ impl Desk {
             home,
             user,
             proxy: Proxy::default(),
-            screens,
             connectors: Connectors::new(worker.clone()),
             worker,
             catalog,
@@ -307,13 +312,13 @@ impl Desk {
             held,
             measured: watch::Sender::default(),
             reports,
-            terminals,
             watched,
             gateways: Mutex::default(),
             asked: Mutex::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             limits_due: limits::Due::default(),
+            linked: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
@@ -363,6 +368,14 @@ impl Desk {
         &*self.0.runtime
     }
 
+    pub fn runtime_arc(&self) -> Arc<dyn Runtime> {
+        self.0.runtime.clone()
+    }
+
+    pub fn attach_servers(&self, servers: Vec<ServerInventory>) {
+        self.0.proxy.attach(servers);
+    }
+
     pub fn state(&self) -> State {
         self.0.held.lock().unwrap().state.clone()
     }
@@ -406,6 +419,19 @@ impl Desk {
             .iter()
             .filter_map(mpsc::WeakSender::upgrade)
             .find(|gateway| !gateway.is_closed())
+    }
+
+    pub async fn wait_until_linked(&self, within: Duration) {
+        let _ = tokio::time::timeout(within, async {
+            loop {
+                let notified = self.0.linked.notified();
+                if self.gateway().is_some() {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await;
     }
 
     pub fn expect(&self, reply: oneshot::Sender<Answer>) -> u64 {
@@ -514,6 +540,7 @@ impl Desk {
             gateways.retain(|gateway| gateway.upgrade().is_some());
             gateways.push(out.downgrade());
         }
+        self.0.linked.notify_waiters();
         log_error(
             "couldn't tell other devices what they missed",
             self.0.worker.try_letters_now(),
@@ -1063,15 +1090,16 @@ impl Desk {
             }
             ForThread::SeeScreens(see) => {
                 answer(see, async |see| {
-                    fine(self.screens().open(thread, see.after).await)
+                    self.0.runtime.see_screens(thread, see.after).await
                 })
                 .await
             }
             ForThread::UseScreen(used) => {
                 answer(used, async |used| {
-                    let screen = self.screens().of(thread, &used.by, &used.id);
-                    let screen = screen.ok_or("that closed")?;
-                    screen.use_it(used.inputs).await
+                    self.0
+                        .runtime
+                        .use_screen(thread, &used.by, &used.id, used.inputs)
+                        .await
                 })
                 .await
             }
@@ -1151,7 +1179,6 @@ impl Desk {
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
-            ThreadCommand::StartAnyway => worker.start_anyway(thread).await,
             ThreadCommand::DontResume => worker.dont_resume(thread).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
@@ -1180,6 +1207,7 @@ impl Desk {
                     Ok(())
                 }
                 Ok(()) => {
+                    self.0.proxy.forget(self, thread);
                     self.tell_connectors();
                     Ok(())
                 }
@@ -1192,7 +1220,7 @@ impl Desk {
 
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
-        self.0.proxy.forget(thread);
+        self.0.proxy.forget(self, thread);
         let mut above = BTreeSet::from([thread]);
         while !above.is_empty() {
             let all = self.0.worker.all()?.into_iter();
@@ -1204,7 +1232,7 @@ impl Desk {
             let open = below.iter().filter(|(_, is_open)| *is_open);
             let archived = self.each_of(open.map(|(id, _)| *id), |desk, child| async move {
                 desk.0.worker.archive(child, Archived::WithParent).await?;
-                desk.0.proxy.forget(child);
+                desk.0.proxy.forget(&desk, child);
                 Ok::<_, WorkerError>(())
             });
             archived.await.into_iter().collect::<Result<(), _>>()?;
@@ -1406,7 +1434,7 @@ impl Desk {
                 fine(())
             }),
             WorkerCommand::Terminal(terminal) => {
-                answer_now(terminal, |its| self.terminal(&its.terminal, its.action))
+                answer(terminal, |its| self.terminal(its.terminal, its.action)).await
             }
         }
     }
@@ -1456,22 +1484,24 @@ impl Desk {
         &self.0.proxy
     }
 
-    pub fn screens(&self) -> &Screens {
-        &self.0.screens
-    }
-
     fn show_screen(&self, asked: FollowScreen, to: String) -> Result<(), String> {
-        let screen = self.screens().of(asked.thread, &asked.by, &asked.id);
-        let screen = screen.ok_or("that closed")?;
+        let runtime = self.runtime_arc();
+        if !runtime.has_screen(asked.thread, &asked.by, &asked.id) {
+            return Err("that closed".to_owned());
+        }
         let way = self.0.way.lock().unwrap().clone();
         let way = way.ok_or("this device has no gateway")?;
         tokio::spawn(async move {
-            let Followed { body, _sending } = screen.follow(asked.takes_video);
+            let Ok(Followed { body, _sending }) = runtime
+                .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes_video)
+                .await
+            else {
+                return;
+            };
             way.hand_on(&to, body).await;
         });
         Ok(())
     }
-
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
         !tried.is_empty() || !self.extensions(&self.state()).is_empty()
@@ -1503,6 +1533,12 @@ impl Desk {
 
     pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
         self.servers(thread).contains(serving)
+    }
+
+    pub fn serves_extension(&self, thread: ThreadId, id: &str) -> bool {
+        self.servers(thread)
+            .iter()
+            .any(|serving| matches!(&serving.source, Source::Extension { id: ext, .. } if ext.as_ref() == id))
     }
 
     fn all_on_this_device(&self) -> Vec<Serving> {
@@ -1641,24 +1677,28 @@ impl Desk {
         environment
     }
 
-    pub fn terminals(&self) -> &Terminals {
-        &self.0.terminals
-    }
-
-    fn terminal(&self, id: &str, action: TerminalAction) -> Result<Option<TerminalChunk>, String> {
+    async fn terminal(
+        &self,
+        id: String,
+        action: TerminalAction,
+    ) -> Result<Option<TerminalChunk>, String> {
         match action {
             TerminalAction::Read => {
                 let (bytes, end) = self
-                    .terminals()
-                    .replay(id)
+                    .0
+                    .runtime
+                    .replay_terminal(&id)
+                    .await?
                     .ok_or("that terminal has closed")?;
                 let at = end - bytes.len() as u64;
                 let bytes = Bytes(bytes);
                 return Ok(Some(TerminalChunk { at, bytes }));
             }
-            TerminalAction::Type { bytes } => self.terminals().write(id, bytes.0)?,
-            TerminalAction::Resize { rows, columns } => self.terminals().resize(id, rows, columns),
-            TerminalAction::Close => self.terminals().close(id),
+            TerminalAction::Type { bytes } => self.0.runtime.write_terminal(&id, bytes.0).await?,
+            TerminalAction::Resize { rows, columns } => {
+                self.0.runtime.resize_terminal(&id, rows, columns);
+            }
+            TerminalAction::Close => self.0.runtime.close_terminal(&id),
         }
         Ok(None)
     }
@@ -1964,7 +2004,7 @@ mod tests {
             setup: Default::default(),
             notes: Default::default(),
         };
-        desk.worker().put_off_turns(true);
+        desk.worker().hold_turns();
         desk.worker().create(new).await.unwrap();
         thread
     }

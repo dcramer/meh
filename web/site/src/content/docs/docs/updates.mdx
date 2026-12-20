@@ -13,22 +13,19 @@ Everything stays current by itself. Turn off **Update automatically** to decide 
 | | Changes over |
 | --- | --- |
 | **The app** | When you restart or quit it |
-| **mehd on the gateway** | Once no turn is running there |
-| **mehd on workers** | After the gateway, each once no turn is running there |
+| **mehd on the gateway** | Right away. Running turns carry on |
+| **mehd on workers** | After the gateway. Running turns carry on |
 | **Agents** | Once no turn is running on that agent |
 | **[Extensions](/docs/extensions/) from meh** | Right away, unless it wants to do more than you agreed to |
 
-mehd and the agents wait a day at most.
-
 ## mehd
 
-Your agents depend on mehd, so it takes its time.
+Agents, local connectors, screens and terminals run in their own process, so mehd updates itself without stopping or holding a turn.
 
 <Steps
   steps={[
     ["Checked", "Signed by us, and it starts"],
-    ["Waits", "Until nothing is running, not even in the background, for up to a day"],
-    ["Swapped", "And mehd starts again"],
+    ["Swapped", "mehd starts again while running agents carry on"],
     ["Proven", "It reaches its gateway within 5 minutes, and keeps running for 10 seconds"],
     ["Passed on", "Only then do workers take it"],
   ]}
@@ -37,18 +34,10 @@ Your agents depend on mehd, so it takes its time.
 **The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older one. The
 gateway updates itself first, then the others. A device that's off gets it when it's back.
 
-**New turns wait for it,** or there'd never be a moment when nothing is running. You can keep sending, new threads too: the device
-saves what waits. To not wait yourself:
-
-- **Update now** stops what's running, and it goes on after the update.
-- **Start anyway** starts that one turn. The update then waits for it too.
-
-After a day the update stops whatever still runs, such as a dev server left in the background. The app warns you an hour before, and
-the threads [pick up by themselves](/docs/threads/#when-a-turn-is-cut-off).
-
 **One that doesn't work gets rolled back.** If the new version can't start, can't reach its gateway or keeps stopping, the old one
-takes over again and **Settings > Devices** says why. If the new one had changed how meh stores things, what happened since is lost: a
-few minutes of messages, settings and keys. Files stay.
+takes over again and **Settings > Devices** says why. Turns that started before the update carry on unless the new one changed how
+meh stores things, in which case what happened since is lost — a few minutes of messages, settings and keys — and threads
+[pick up by themselves](/docs/threads/#when-a-turn-is-cut-off). Turns that started during the trial pick up the same way. Files stay.
 
 **A device can't stay behind for good.** A worker that's two weeks behind the gateway takes no new threads or messages until it's
 updated. What's running there finishes.

@@ -86,12 +86,14 @@ async fn stopping_a_setup_holds_what_was_queued() {
 async fn a_thread_stays_due_while_a_message_is_left() {
     let world = World::new(1);
     let worker = world.devices[HERE].worker();
+    worker.set_most_turns(Some(2)).unwrap();
     let first = world.thread(HERE, "First", None).await;
+    let _blocker = world.thread(HERE, "Blocker", None).await;
+    worker.set_most_turns(Some(1)).unwrap();
     let ids = [
         queue(worker, first, "two").await,
         queue(worker, first, "three").await,
     ];
-    worker.put_off_turns(true);
     world.ends(HERE, first, "First").await;
     assert!(is_due(worker, first));
     worker.remove(first, ids[0]).await.unwrap();

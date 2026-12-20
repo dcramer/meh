@@ -14,17 +14,21 @@ mod updates;
 pub use commands::{Cli, Command, Run, Service};
 pub use setup::join;
 
-use crate::problem::{Problem, Result};
+use crate::{
+    problem::{Problem, Result},
+    runner::server::RunnerArgs,
+};
 use clap::{Parser, error::ErrorKind};
 use out::Out;
 use std::{
     ffi::{OsStr, OsString},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
 pub enum Begin {
     Service(Run),
+    Runner(RunnerArgs),
     Done(ExitCode),
 }
 
@@ -33,6 +37,9 @@ pub fn begin(args: Vec<OsString>) -> Begin {
     let is_meh = program.is_some_and(|name| name == "meh");
     if args.len() < 2 && (!is_meh || is_started_by_launchd_under_its_old_name()) {
         return Begin::Service(Run::default());
+    }
+    if let Some(runner) = read_runner(&args) {
+        return Begin::Runner(runner);
     }
     let out = Out::new(args.iter().any(|arg| arg == "--json"), is_meh);
     let ended = if let Some(command) = plumbing::read(&args) {
@@ -52,6 +59,44 @@ pub fn begin(args: Vec<OsString>) -> Begin {
     Begin::Done(match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => out.problem(&problem),
+    })
+}
+
+fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
+    if args.get(1).and_then(|arg| arg.to_str()) != Some("runner") {
+        return None;
+    }
+    let mut home = None;
+    let mut id = None;
+    let mut program = None;
+    let mut detach = false;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].to_str() {
+            Some("--detach") => {
+                detach = true;
+                i += 1;
+            }
+            Some("--home") if i + 1 < args.len() => {
+                home = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            Some("--id") if i + 1 < args.len() => {
+                id = Some(args[i + 1].to_string_lossy().into_owned());
+                i += 2;
+            }
+            Some("--program") if i + 1 < args.len() => {
+                program = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            _ => return None,
+        }
+    }
+    Some(RunnerArgs {
+        home: home?,
+        id: id?,
+        program: program?,
+        detach,
     })
 }
 
@@ -90,7 +135,6 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             device,
             all,
             check,
-            yes,
             from,
         }) => {
             if let Some(from) = from {
@@ -101,7 +145,7 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
                 (None, true) => updates::Whose::All,
                 (None, false) => updates::Whose::Own,
             };
-            updates::run(wanted, check, yes, out).await
+            updates::run(wanted, check, out).await
         }
         Some(Command::Start | Command::Restart) => service::start(out).await,
         Some(Command::Stop) => service::stop(out),

@@ -192,8 +192,6 @@ export const hosts: Host[] = [
 ];
 
 export const held: Held[] = [
-  {"by":"update","device":"desk","left":1,"of":2,"can_start_anyway":true},
-  {"by":"updating","device":"desk"},
   {"by":"away","device":"desk"},
   {"by":"limit","device":"desk","most":1,"ahead":1},
 ];
@@ -211,7 +209,7 @@ export const tells: Tell[] = [
   {"tell":"sending","messages":[{"id":"00000000000000000000000001","at_ms":1,"queued":false,"starts":false,"goes_back":true,"busy":false,"waits":null,"not_sent":"text","content":[{"type":"text","text":"text"}]}]},
   {"tell":"pullRequest","thread":"00000000000000000000000001","card":{"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":{"files":1,"added":2,"removed":3},"trouble":"text"}},
   {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}}}},
-  {"tell":"held","thread":"00000000000000000000000001","held":{"by":"update","device":"desk","left":1,"of":2,"can_start_anyway":true}},
+  {"tell":"held","thread":"00000000000000000000000001","held":{"by":"away","device":"desk"}},
   {"tell":"look","look":{"isDark":true,"colours":{"ink":"#191a1d","rail":"#0c0d0e","panel":"#222326","hover":"#1a1b1c","pick":"#313233","raise":"#28292c","raise_2":"#36373a","raise_3":"#3f4043","key":"#494a4e","pop":"#26272a","bar":"#5c5d61","branch":"#525357","line":"#3c3d40","underline":"#4b4c4f","deep":"#111215","text":"#f1efeb","thread":"#dddcd8","yours":"#c3c2c0","quiet":"#acabaa","faint":"#a2a1a0","ring":"#8e8e8e","code":"#d0cfcc","needs_you":"#f0b341","news":"#7cc4dc","failed":"#ef7b62","added":"#7fb2ee","removed":"#f09855","open":"#7fc08a","merged":"#b69cf2","added_row":"#242a32","added_text":"#b3ceee","removed_row":"#2f2825","removed_text":"#f3c09c","focus":"#bbdbe4"}}},
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work"}},"models":{"00000000000000000000000001":{"opus":"Opus"}}}},
   {"tell":"computer","name":"desk"},

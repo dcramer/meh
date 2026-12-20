@@ -8,7 +8,7 @@ When something is wrong
   meh doctor          Find out what's wrong, here or on another device
   meh logs            What mehd wrote down. -f goes on
   meh start           Start mehd. Also: stop, restart
-  meh update          Start a newer version now
+  meh update          Install a newer version, or check for one
   meh device          List your devices
                       suspend, resume, remove
   meh audit           What your devices did

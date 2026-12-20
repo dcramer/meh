@@ -49,7 +49,7 @@ pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
     if let Some(handout) = index.handouts.as_ref().and_then(|all| all.get(&id)) {
         return from_the_gateway(index, info, handout, now);
     }
-    from_itself(index, info, now)
+    from_itself(index, info)
 }
 
 fn is_ready(info: &WorkerInfo, version: &str) -> String {
@@ -111,15 +111,6 @@ fn from_the_gateway(index: &Index, info: &WorkerInfo, handout: &Handout, now: u6
             }
         }
     }
-}
-
-pub fn starts_now(index: &Index, id: DeviceId) -> bool {
-    let is_handed = index
-        .handouts
-        .as_ref()
-        .is_some_and(|all| all.contains_key(&id));
-    let info = index.workers.get(&id);
-    !is_handed && info.is_some_and(|info| info.update.next.is_some())
 }
 
 const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
@@ -225,7 +216,6 @@ pub fn sign(update: &Update, is_asked: bool, name: &str) -> Option<Sign> {
     let words = match act {
         Act::TryAgain if update.went_wrong => format!("Try again on {name}"),
         Act::TryAgain => format!("{} Click to try now.", update.words),
-        _ if update.starts_itself => format!("{} Click to update now.", update.words),
         _ if update.went_wrong => format!("Update {name}"),
         _ => format!("Update {name}. {}", update.words),
     };
@@ -239,25 +229,27 @@ pub fn sign(update: &Update, is_asked: bool, name: &str) -> Option<Sign> {
     })
 }
 
-fn from_itself(index: &Index, info: &WorkerInfo, now: u64) -> Update {
+fn from_itself(index: &Index, info: &WorkerInfo) -> Update {
     let is_automatic = !index.state.no_updates;
     let Some(new) = &info.update.next else {
         return Update::default();
     };
     let went_wrong = info.online && new.went_wrong();
+    let starts_itself = info.online && !went_wrong && (is_automatic || new.was_sent);
     let act = match went_wrong {
         true if new.is_given_up() => None,
         true => Some(Act::TryAgain),
+        false if starts_itself => None,
         false => Some(Act::Update),
     };
     Update {
         words: match info.online {
-            true => new_version(new, is_automatic, now),
+            true => new_version(new, is_automatic),
             false => WHEN_ITS_BACK.to_owned(),
         },
         act: act.filter(|_| info.online),
         went_wrong,
-        starts_itself: info.online && !went_wrong && (is_automatic || new.was_sent),
+        starts_itself,
         ..Update::default()
     }
 }
@@ -268,18 +260,15 @@ fn read(version: &str) -> Option<Version> {
     version.parse().ok()
 }
 
-fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
+fn new_version(new: &NewVersion, is_automatic: bool) -> String {
     if let Some(failure) = new.failure(is_automatic) {
         return capital(&failure);
     }
     let version = capital(&version_name(&new.version));
-    match new.by_ms {
-        Some(by) => format!(
-            "{version} installs once nothing's running, or by {} regardless.",
-            words::when(by, now)
-        ),
-        None if is_automatic || new.was_sent => format!("{version} is downloading."),
-        None => format!("{version} is out."),
+    match (new.was_sent, is_automatic) {
+        (true, _) => format!("{version} is installing."),
+        (false, true) => format!("{version} is downloading."),
+        (false, false) => format!("{version} is out."),
     }
 }
 
@@ -528,7 +517,6 @@ pub(crate) mod tests {
         let says = bench.says(second).words;
         let why = "Build 142 couldn't be sent. The disk is full. Next try: ";
         assert!(says.starts_with(why), "{says}");
-        assert!(!starts_now(&bench.index, second));
 
         bench.at(second).online = false;
         assert_eq!(bench.says(second).words, "Updates when it's back");
@@ -544,10 +532,10 @@ pub(crate) mod tests {
         };
         assert_eq!(shown(&bench, first), None, "nothing is new");
 
-        bench.offer(first, None, None);
+        bench.offer(first, None);
         let (shows, act, words) = shown(&bench, first).unwrap();
-        assert_eq!((shows, act), (Shows::Waiting, Some(Act::Update)));
-        assert_eq!(words, "0.4.4 is downloading. Click to update now.");
+        assert_eq!((shows, act), (Shows::Waiting, None));
+        assert_eq!(words, "0.4.4 is downloading.");
         bench.at(first).online = false;
         assert_eq!(shown(&bench, first), None, "its row says it's offline");
         bench.at(first).online = true;
@@ -585,24 +573,24 @@ pub(crate) mod tests {
         let sign = sign(&bench.says(first), true, "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Restarting, None));
 
-        let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<u64>)]| {
+        let after = |bench: &mut Bench, steps: &[Option<u64>]| {
             let mut asked = asked.clone();
-            let step = |(by, failed): &(Option<u64>, Option<u64>)| {
+            let step = |failed: &Option<u64>| {
                 match failed {
                     Some(at) => bench.offer_failed(first, *at),
-                    None => bench.offer(first, *by, None),
+                    None => bench.offer(first, None),
                 }
                 asked.goes_on(&bench.index, first)
             };
             steps.iter().map(step).collect::<Vec<_>>()
         };
-        let getting_it = [(None, Some(1)), (None, None), (Some(NOW), None)];
-        assert_eq!(after(&mut bench, &getting_it), [true, true, true]);
-        let again = [(None, None), (None, Some(2))];
+        let getting_it = [Some(1), None];
+        assert_eq!(after(&mut bench, &getting_it), [true, true]);
+        let again = [None, Some(2)];
         assert_eq!(after(&mut bench, &again), [true, false], "it failed again");
-        assert_eq!(after(&mut bench, &[(None, Some(2))]), [false]);
+        assert_eq!(after(&mut bench, &[Some(2)]), [false]);
 
-        bench.offer(first, None, None);
+        bench.offer(first, None);
         bench.at(first).update.is_proving = true;
         assert!(!asked.clone().goes_on(&bench.index, first), "it started");
         bench.at(first).update.is_proving = false;
@@ -725,10 +713,9 @@ pub(crate) mod tests {
             self.index.workers.get_mut(&id).unwrap()
         }
 
-        fn offer(&mut self, id: DeviceId, by_ms: Option<u64>, problem: Option<&str>) {
+        fn offer(&mut self, id: DeviceId, problem: Option<&str>) {
             self.at(id).update.next = Some(NewVersion {
                 version: "0.4.4".into(),
-                by_ms,
                 problem: problem.map(str::to_owned),
                 ..NewVersion::default()
             });
@@ -819,7 +806,7 @@ pub(crate) mod tests {
         assert_eq!(Some(says.words), failure);
         assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
 
-        bench.offer(first, None, Some("Update failed: couldn't reach meh.tools"));
+        bench.offer(first, Some("Update failed: couldn't reach meh.tools"));
         assert_eq!(
             bench.says(first).words,
             "0.4.4 is out. Update failed: couldn't reach meh.tools"

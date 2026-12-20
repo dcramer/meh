@@ -9,7 +9,10 @@ use meh_proto::{
     id::ThreadId,
     profile::Harness,
 };
-use mehd::{adapter::Catalog, worker::Worker};
+use mehd::{
+    adapter::Catalog,
+    worker::{Limits, Worker},
+};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -175,4 +178,125 @@ fn claude_fixes_a_bug_and_remembers_it_after_a_restart() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::Codex);
+}
+
+fn survives_a_mehd_detach_and_reattach(harness: Harness) {
+    without_the_internet(async {
+        let bench = Bench::pretend(harness, false).await;
+        let trees = bench.site.path("trees");
+        let wait_cmd = {
+            let trees = trees.clone();
+            move || {
+                let worktree = only_worktree(&trees);
+                let started = worktree.join(".detach-started");
+                let gate = worktree.join(".detach-gate");
+                format!(
+                    "touch '{}' && while [ ! -f '{}' ]; do sleep 0.05; done && echo survived",
+                    started.display(),
+                    gate.display()
+                )
+            }
+        };
+        let notify = || Does::uses("mcp__meh__notify", json!({"message": "after detach"}));
+        let done = |request: &str| {
+            let text = if request.contains("survived") {
+                "survived the detach"
+            } else {
+                "missing output"
+            };
+            Does::Says(text.to_owned())
+        };
+        let steps: Vec<Step> = match harness {
+            Harness::ClaudeCode => vec![
+                Box::new(move |_| {
+                    Does::uses(
+                        "Bash",
+                        json!({"command": wait_cmd(), "description": "Wait for the gate"}),
+                    )
+                }),
+                Box::new(|_| Does::uses("ToolSearch", json!({"query": "select:mcp__meh__notify"}))),
+                Box::new(move |_| notify()),
+                Box::new(done),
+            ],
+            _ => vec![
+                Box::new(move |_| Does::uses("exec_command", json!({"cmd": wait_cmd()}))),
+                Box::new(move |_| notify()),
+                Box::new(done),
+            ],
+        };
+        bench.mind().plans("Wait for the gate", steps);
+
+        let (agents1, worker1, runners1) = bench.start_attached(Limits::default()).await;
+        let thread = bench
+            .thread(&worker1, "Wait for the gate and notify.")
+            .await;
+        let worktree = meh_testing::until(
+            async || {
+                std::fs::read_dir(&trees)
+                    .ok()
+                    .and_then(|mut all| all.next())
+                    .and_then(|entry| entry.ok())
+                    .map(|entry| entry.path())
+                    .filter(|path| path.join(".detach-started").exists())
+            },
+            Option::is_some,
+        )
+        .await
+        .unwrap();
+        assert!(worker1.summary(thread).unwrap().now().is_in_a_turn());
+
+        runners1.prepare_detach().await;
+        worker1.detach().await;
+        runners1.close_connections();
+        drop((worker1, agents1, runners1));
+
+        let (_agents2, worker2, _runners2) = bench.start_attached(Limits::default()).await;
+        assert!(worker2.summary(thread).unwrap().now().is_in_a_turn());
+        let mut updates = worker2.updates();
+        std::fs::write(worktree.join(".detach-gate"), "go").unwrap();
+        assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+
+        let log = worker2.after(thread, 0, 500).unwrap();
+        assert!(
+            !log.iter()
+                .any(|event| matches!(event.kind, EventKind::Paused { .. })),
+            "detach must not pause or cut off the turn: {log:#?}"
+        );
+        assert_eq!(
+            log.iter()
+                .filter(|event| matches!(event.kind, EventKind::TurnStarted))
+                .count(),
+            1,
+            "{log:#?}"
+        );
+        assert_eq!(
+            log.iter()
+                .filter(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
+                .count(),
+            1,
+            "{log:#?}"
+        );
+        let said = last_said(&worker2, thread);
+        assert!(said.contains("survived the detach"), "{said}");
+        let calls = bench.meh.0.lock().unwrap().clone();
+        let notes: Vec<_> = calls
+            .iter()
+            .filter(|(_, name, _)| name == "notify")
+            .map(|(_, _, given)| given.clone())
+            .collect();
+        assert_eq!(notes, [json!({"message": "after detach"})]);
+        worker2.stop().await;
+    });
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn claude_turn_survives_a_mehd_detach_and_reattach() {
+    survives_a_mehd_detach_and_reattach(Harness::ClaudeCode);
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn codex_turn_survives_a_mehd_detach_and_reattach() {
+    survives_a_mehd_detach_and_reattach(Harness::Codex);
 }

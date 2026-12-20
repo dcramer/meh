@@ -66,7 +66,6 @@ fn scope_of_command(command: &ForThread) -> Scope {
         | ThreadCommand::Choose { .. }
         | ThreadCommand::Rename { .. }
         | ThreadCommand::DontResume
-        | ThreadCommand::StartAnyway
         | ThreadCommand::Pin { .. }
         | ThreadCommand::Read { .. }
         | ThreadCommand::Unread

@@ -52,8 +52,12 @@ pub type AgentDoor =
 
 impl Door {
     pub fn new(dir: &Path, program: PathBuf) -> Arc<Self> {
+        Self::at(dir.join("mehd.sock"), program)
+    }
+
+    pub fn at(socket: PathBuf, program: PathBuf) -> Arc<Self> {
         Arc::new(Self {
-            socket: dir.join("mehd.sock"),
+            socket,
             program,
             keys: Mutex::default(),
         })

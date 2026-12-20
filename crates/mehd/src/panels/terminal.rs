@@ -1,6 +1,5 @@
 use super::{Context, Panel, show};
-use crate::words::say;
-use crate::{adapter::Reply, terminal::Start};
+use crate::{adapter::Reply, runner::TerminalSpec, words::say};
 use meh_link::answer::Failure;
 use meh_proto::ui::{Shown, View};
 use serde_json::Value;
@@ -37,14 +36,14 @@ impl Panel for Terminal {
             let id = format!("thread-{thread}");
             let environment = desk.environment(thread, local.port);
             let folder = &local.worktree.path;
-            desk.terminals().start(
-                &id,
-                &Start {
-                    command: &[],
-                    folder,
-                    environment: &environment,
-                },
-            )?;
+            desk.runtime()
+                .start_terminal(TerminalSpec {
+                    id: id.clone(),
+                    command: vec![],
+                    folder: folder.clone(),
+                    environment,
+                })
+                .await?;
             Ok(show(View::Terminal { terminal: id }))
         })
     }

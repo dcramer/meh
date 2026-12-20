@@ -64,6 +64,7 @@ impl Actor {
                 || self.unsaved.is_some()
                 || self.has_to_save_first
                 || self.out_of_room
+                || self.reconciling()
                 || self.process.has_exited()
                 || waiting.is_err(),
             told: self.told(),
@@ -165,6 +166,6 @@ impl Actor {
         if is_starting {
             self.halt().await;
         }
-        (self.slot, self.waiting, self.starts_anyway) = (None, None, false);
+        (self.slot, self.waiting) = (None, None);
     }
 }

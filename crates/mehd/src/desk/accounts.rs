@@ -2,12 +2,11 @@ use super::{Desk, Held};
 use crate::{
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
     log_error, now_ms,
-    runner::{Cloud, SignInSpec},
+    runner::{Cloud, SignInSpec, TerminalSpec},
     search_path,
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
     },
-    terminal::Start,
     words::say,
     worktree,
 };
@@ -247,9 +246,11 @@ impl Desk {
     }
 
     fn is_signing_in(&self, harness: Harness) -> bool {
-        let (terminals, held) = (self.terminals(), self.0.held.lock().unwrap());
+        let held = self.0.held.lock().unwrap();
         let mut its = held.signing_in.iter().filter(|(_, its, _)| *its == harness);
-        its.any(|(id, ..)| terminals.is_open(id) || terminals.has_succeeded(id))
+        its.any(|(id, ..)| {
+            self.0.runtime.is_terminal_open(id) || self.0.runtime.has_terminal_succeeded(id)
+        })
     }
 
     pub fn used_agent(&self, harness: Harness) {
@@ -272,6 +273,9 @@ impl Desk {
     }
 
     pub fn is_working(&self, harness: Harness) -> bool {
+        if self.0.runtime.working_harnesses().contains(&harness) {
+            return true;
+        }
         let all = self.0.worker.all().unwrap_or_default();
         all.values().any(|(_, summary)| {
             summary.now().is_running() && self.0.catalog.harness(summary.profile) == Some(harness)
@@ -359,18 +363,17 @@ impl Desk {
         held: &mut Held,
         looked_at: &[Place],
     ) -> Vec<(Harness, Option<PathBuf>)> {
-        let terminals = self.terminals();
         let mut done = vec![];
         held.signing_in.retain(|(id, harness, folder)| {
             let is_its = |place: &Place| place.harness == *harness && place.folder == *folder;
             if !looked_at.iter().any(is_its) {
                 return true;
             }
-            if terminals.take_success(id) {
+            if self.0.runtime.take_terminal_success(id) {
                 done.push((*harness, folder.clone()));
                 return false;
             }
-            terminals.is_open(id)
+            self.0.runtime.is_terminal_open(id)
         });
         done
     }
@@ -475,6 +478,7 @@ impl Desk {
         *self.0.lent.lock().unwrap() = lent;
         self.match_up(&mut held);
         drop(held);
+        self.0.runtime.set_tokens(self.chatgpt_tokens());
         self.0.agents.notify_one();
     }
 
@@ -567,6 +571,7 @@ impl Desk {
         };
         let name = chatgpt_name(id);
         self.0.lent.lock().unwrap().0.extend(lent.0);
+        self.0.runtime.set_tokens(self.chatgpt_tokens());
         let harness = one_that_takes(AlsoTakes::ChatGptPlan);
         let sign_in = SignInSpec {
             plan: Some(self.0.catalog.plan(&name)),
@@ -587,6 +592,15 @@ impl Desk {
         is_chatgpt(name).then(|| lent.0.get(name).cloned())?
     }
 
+    pub fn chatgpt_tokens(&self) -> BTreeMap<String, String> {
+        let lent = self.0.lent.lock().unwrap();
+        lent.0
+            .iter()
+            .filter(|(name, _)| is_chatgpt(name))
+            .map(|(name, token)| (name.clone(), token.clone()))
+            .collect()
+    }
+
     pub(super) async fn begin_sign_in(
         &self,
         harness: Harness,
@@ -599,52 +613,58 @@ impl Desk {
             self.look_for_accounts().await;
         }
         let id = format!("sign-in-{}", now_ms());
-        self.run_sign_in(harness, profile, &id)?;
+        self.run_sign_in(harness, profile, &id).await?;
         Ok(id)
     }
 
-    fn run_sign_in(
+    async fn run_sign_in(
         &self,
         harness: Harness,
         profile: Option<ProfileId>,
         id: &str,
     ) -> Result<(), String> {
-        let mut held = self.0.held.lock().unwrap();
-        let again = profile.and_then(|id| held.state.profiles.get(&id));
-        let own = again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
-        let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
-        let known = own.or_else(|| held.places.iter().find(is_free));
-        let has_one_account_a_device = on_device(harness).has_one_account_a_device();
-        let usual = |place: &&Place| place.is_usual(harness);
-        let known = known.or_else(|| {
-            let mut places = held.places.iter();
-            places.find(usual).filter(|_| has_one_account_a_device)
-        });
-        let folder = if let Some(place) = known {
-            place.folder.clone()
-        } else {
-            let name = format!("{}-{}", harness.slug(), now_ms());
-            let folder = self.0.home.accounts().join(name);
-            std::fs::create_dir_all(&folder).map_err(say)?;
-            held.places.push(Place::new(harness, Some(folder.clone())));
-            self.0
-                .worker
-                .set_setting("places", &held.places)
-                .map_err(say)?;
-            Some(folder)
+        let folder = {
+            let mut held = self.0.held.lock().unwrap();
+            let again = profile.and_then(|id| held.state.profiles.get(&id));
+            let own =
+                again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
+            let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
+            let known = own.or_else(|| held.places.iter().find(is_free));
+            let has_one_account_a_device = on_device(harness).has_one_account_a_device();
+            let usual = |place: &&Place| place.is_usual(harness);
+            let known = known.or_else(|| {
+                let mut places = held.places.iter();
+                places.find(usual).filter(|_| has_one_account_a_device)
+            });
+            let folder = if let Some(place) = known {
+                place.folder.clone()
+            } else {
+                let name = format!("{}-{}", harness.slug(), now_ms());
+                let folder = self.0.home.accounts().join(name);
+                std::fs::create_dir_all(&folder).map_err(say)?;
+                held.places.push(Place::new(harness, Some(folder.clone())));
+                self.0
+                    .worker
+                    .set_setting("places", &held.places)
+                    .map_err(say)?;
+                Some(folder)
+            };
+            held.signing_in
+                .push((id.to_owned(), harness, folder.clone()));
+            folder
         };
-        held.signing_in
-            .push((id.to_owned(), harness, folder.clone()));
-        drop(held);
         let (command, mut environment) = self.0.catalog.sign_in(harness, folder.as_deref())?;
         environment.extend(search_path::latest());
         let at = self.0.user.clone();
-        let start = Start {
-            command: &command,
-            folder: &at,
-            environment: &environment,
-        };
-        self.terminals().start(id, &start)
+        self.0
+            .runtime
+            .start_terminal(TerminalSpec {
+                id: id.to_owned(),
+                command,
+                folder: at,
+                environment,
+            })
+            .await
     }
 
     pub fn model_name(&self, harness: Harness, id: &str) -> String {

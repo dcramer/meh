@@ -202,9 +202,16 @@ impl Drop for SidecarLease {
                 let Some(slot) = weak.upgrade() else {
                     return;
                 };
-                let mut idle = slot.lock().await;
-                if idle.active == 0 && idle.generation == generation {
-                    idle.sidecar = None;
+                let stale = {
+                    let mut idle = slot.lock().await;
+                    if idle.active == 0 && idle.generation == generation {
+                        idle.sidecar.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(sidecar) = stale {
+                    sidecar.stop().await;
                 }
             });
         }
@@ -217,6 +224,13 @@ pub struct Probes {
 }
 
 impl Probes {
+    pub async fn stop(&self) {
+        let sidecar = self.sidecar.lock().await.sidecar.take();
+        if let Some(sidecar) = sidecar {
+            sidecar.stop().await;
+        }
+    }
+
     async fn lease(&self, shop: &OneShotShop) -> Result<SidecarLease, String> {
         let mut idle = self.sidecar.lock().await;
         let sidecar = match idle.sidecar.as_ref().filter(|s| !s.is_closed()) {

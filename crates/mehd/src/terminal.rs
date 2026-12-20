@@ -182,6 +182,31 @@ impl Terminals {
             let _ = terminal.killer.kill();
         }
     }
+
+    pub fn list_open(&self) -> Vec<(String, u64)> {
+        self.open
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, terminal)| (id.clone(), terminal.kept.lock().unwrap().end))
+            .collect()
+    }
+
+    pub fn list_succeeded(&self) -> Vec<String> {
+        self.succeeded.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.open.lock().unwrap().is_empty() && self.succeeded.lock().unwrap().is_empty()
+    }
+
+    pub fn close_all(&self) {
+        let mut all = std::mem::take(&mut *self.open.lock().unwrap());
+        for (_, mut terminal) in all.drain() {
+            let _ = terminal.killer.kill();
+        }
+        self.succeeded.lock().unwrap().clear();
+    }
 }
 
 #[cfg(test)]

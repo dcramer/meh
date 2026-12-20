@@ -1,0 +1,1589 @@
+use super::{
+    CallContext, DurableOutput, EphemeralOutput, HostCall, NumberedOutput, ProgramMatch, RunId,
+    ScriptId, SessionOutput, StartOutcome, StartSession, scripts,
+    services::{LocalServices, ServiceCallbacks},
+    transport::Connection,
+    wire::{
+        AttachRequest, CallId, CloseOutcome, CloseWhen, HostReply, HostRequest, InterruptOutcome,
+        Inventory, NotSent, PendingCallInfo, RunnerPush, RunnerReply, RunnerRequest,
+        ScriptInventory, ScriptKind, SessionInventory, WireRefusal,
+    },
+};
+use crate::{
+    adapter::{Output, Work},
+    door::{AgentDoor, Door, Owner},
+    harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart},
+    mcp::Refusal,
+    now_ms, processes,
+};
+use meh_link::release::Version;
+use meh_proto::{
+    event::EventKind,
+    id::{MessageId, QuestionId, ThreadId},
+    profile::Harness,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, mpsc, oneshot, watch},
+    task::AbortHandle,
+};
+
+const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+struct AttachedLink {
+    id: u64,
+    conn: Connection,
+    began: bool,
+    detaching: bool,
+}
+
+struct SessionState {
+    session_id: String,
+    capabilities: super::Capabilities,
+    in_turn: bool,
+    ended: bool,
+    dismissed: bool,
+    pending_question: Option<QuestionId>,
+    in_flight: Vec<String>,
+    sent: Vec<String>,
+    next_seq: u64,
+    acked: u64,
+    unacked: VecDeque<NumberedOutput>,
+}
+
+struct SessionEntry {
+    run_id: RunId,
+    thread: ThreadId,
+    harness: Harness,
+    program_version: Option<Version>,
+    program_match: Option<ProgramMatch>,
+    using_paths: Vec<PathBuf>,
+    tools: Value,
+    instructions: String,
+    has_skills: bool,
+    agent: Arc<dyn LiveAgent>,
+    state: Mutex<SessionState>,
+}
+
+struct ScriptEntry {
+    thread: ThreadId,
+    kind: ScriptKind,
+    script: String,
+    finished: Option<Result<(), String>>,
+    abort: Option<AbortHandle>,
+}
+
+struct PendingCall {
+    info: PendingCallInfo,
+    request: HostRequest,
+    reply: oneshot::Sender<HostReply>,
+    in_flight: Option<AbortHandle>,
+    dispatched: bool,
+}
+
+struct EngineHost(Arc<Engine>);
+
+impl HostCall for EngineHost {
+    fn call(
+        &self,
+        thread: ThreadId,
+        _: CallContext,
+        name: String,
+        arguments: Value,
+    ) -> Work<Value> {
+        let engine = self.0.clone();
+        Box::pin(async move { engine.host_call(thread, name, arguments).await })
+    }
+
+    fn ask_server(
+        &self,
+        thread: ThreadId,
+        _: CallContext,
+        name: String,
+        method: String,
+        params: Value,
+    ) -> Work<Result<Value, Refusal>> {
+        let engine = self.0.clone();
+        Box::pin(async move { engine.host_ask_server(thread, name, method, params).await })
+    }
+}
+
+struct CallDropGuard {
+    engine: Arc<Engine>,
+    call_id: CallId,
+    active: bool,
+}
+
+impl Drop for CallDropGuard {
+    fn drop(&mut self) {
+        if self.active
+            && let Some(call) = self
+                .engine
+                .pending_calls
+                .lock()
+                .unwrap()
+                .remove(&self.call_id)
+        {
+            if let Some(abort) = call.in_flight {
+                abort.abort();
+            }
+            self.engine.push_if_began(&RunnerPush::CallDone {
+                thread: call.info.thread,
+                call_id: self.call_id.clone(),
+            });
+        }
+    }
+}
+
+struct StartingGuard(Arc<Engine>);
+
+impl Drop for StartingGuard {
+    fn drop(&mut self) {
+        self.0.starting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct PendingDoor {
+    run_id: RunId,
+    tools: Value,
+    instructions: String,
+}
+
+struct PendingDoorGuard<'a> {
+    engine: &'a Engine,
+    thread: ThreadId,
+    run_id: RunId,
+}
+
+impl Drop for PendingDoorGuard<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.engine.pending_doors.lock().unwrap();
+        if pending
+            .get(&self.thread)
+            .is_some_and(|door| door.run_id == self.run_id)
+        {
+            pending.remove(&self.thread);
+        }
+    }
+}
+
+pub struct Engine {
+    runner_id: String,
+    version: Version,
+    started_at_ms: u64,
+    door: Arc<Door>,
+    harnesses: LiveHarnesses,
+    services: Arc<LocalServices>,
+    tokens: Mutex<BTreeMap<String, String>>,
+    attached: Mutex<Option<AttachedLink>>,
+    next_conn_id: AtomicU64,
+    sessions: Mutex<HashMap<RunId, Arc<SessionEntry>>>,
+    doors: Mutex<HashMap<ThreadId, RunId>>,
+    pending_doors: Mutex<HashMap<ThreadId, PendingDoor>>,
+    scripts: Mutex<HashMap<ScriptId, ScriptEntry>>,
+    pending_calls: Mutex<HashMap<CallId, PendingCall>>,
+    screen_watches: Mutex<HashMap<String, AbortHandle>>,
+    starting: AtomicUsize,
+    attached_changed: Notify,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+impl Engine {
+    pub fn new(
+        runner_id: String,
+        version: Version,
+        run_dir: PathBuf,
+        door: Arc<Door>,
+    ) -> Arc<Self> {
+        let (shutdown_tx, _) = watch::channel(false);
+        let screen_prefix = format!("s-{runner_id}-");
+        Arc::new_cyclic(|weak: &std::sync::Weak<Self>| {
+            let screen_engine = weak.clone();
+            let on_screen = Arc::new(move |thread, open| {
+                if let Some(engine) = screen_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::ScreensChanged { thread, open });
+                }
+            });
+            let term_out_engine = weak.clone();
+            let on_term_out = Arc::new(move |id, at, bytes| {
+                if let Some(engine) = term_out_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::TerminalOutput { id, at, bytes });
+                }
+            });
+            let term_ok_engine = weak.clone();
+            let on_term_ok = Arc::new(move |id| {
+                if let Some(engine) = term_ok_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::TerminalSucceeded { id });
+                }
+            });
+            let tools_engine = weak.clone();
+            let on_tools = Arc::new(move |slot| {
+                if let Some(engine) = tools_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::LocalServerToolsChanged { slot });
+                }
+            });
+            let closed_engine = weak.clone();
+            let on_closed = Arc::new(move |slot| {
+                if let Some(engine) = closed_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::LocalServerClosed { slot });
+                }
+            });
+            let works_engine = weak.clone();
+            let on_works = Arc::new(move |extension, works| {
+                if let Some(engine) = works_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::ExtensionWorks { extension, works });
+                }
+            });
+            let services = LocalServices::new(
+                run_dir,
+                screen_prefix,
+                ServiceCallbacks {
+                    on_screen_change: Some(on_screen),
+                    on_works: Some(on_works),
+                    on_terminal_output: Some(on_term_out),
+                    on_terminal_succeeded: Some(on_term_ok),
+                    on_tools_changed: Some(on_tools),
+                    on_server_closed: Some(on_closed),
+                },
+            );
+            Self {
+                runner_id,
+                version,
+                started_at_ms: now_ms(),
+                door,
+                harnesses: LiveHarnesses::default(),
+                services,
+                tokens: Mutex::default(),
+                attached: Mutex::default(),
+                next_conn_id: AtomicU64::new(0),
+                sessions: Mutex::default(),
+                doors: Mutex::default(),
+                pending_doors: Mutex::default(),
+                scripts: Mutex::default(),
+                pending_calls: Mutex::default(),
+                screen_watches: Mutex::default(),
+                starting: AtomicUsize::new(0),
+                attached_changed: Notify::new(),
+                shutdown_tx,
+            }
+        })
+    }
+
+    fn push_if_began(&self, push: &RunnerPush) {
+        let attached = self.attached.lock().unwrap();
+        if let Some(link) = attached.as_ref().filter(|link| link.began) {
+            let _ = link.conn.send_push(push);
+        }
+    }
+
+    pub fn shutdown_rx(&self) -> watch::Receiver<bool> {
+        self.shutdown_tx.subscribe()
+    }
+
+    pub fn is_attached(&self) -> bool {
+        self.attached.lock().unwrap().is_some()
+    }
+
+    pub fn pending_call_count(&self) -> usize {
+        self.pending_calls.lock().unwrap().len()
+    }
+
+    pub fn attached_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.attached_changed.notified()
+    }
+
+    pub fn next_conn_id(&self) -> u64 {
+        self.next_conn_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn on_disconnect(&self, conn_id: u64) {
+        let mut attached = self.attached.lock().unwrap();
+        if attached.as_ref().is_some_and(|link| link.id == conn_id) {
+            attached.take();
+            for (_, abort) in self.screen_watches.lock().unwrap().drain() {
+                abort.abort();
+            }
+            self.attached_changed.notify_waiters();
+        }
+    }
+
+    pub fn agent_door(self: &Arc<Self>) -> AgentDoor {
+        let engine = self.clone();
+        Arc::new(move |thread, method, mut params| {
+            let engine = engine.clone();
+            Box::pin(async move {
+                match method.as_str() {
+                    "tools" => engine
+                        .door_tools(thread)
+                        .ok_or_else(|| "that thread's session isn't running".to_owned()),
+                    "instructions" => engine
+                        .door_instructions(thread)
+                        .map(Value::String)
+                        .ok_or_else(|| "that thread's session isn't running".to_owned()),
+                    "call" => {
+                        let name = params["name"].as_str().unwrap_or_default().to_owned();
+                        Ok(engine
+                            .host_call(thread, name, params["arguments"].take())
+                            .await)
+                    }
+                    "server" => {
+                        let [name, method] = ["name", "method"]
+                            .map(|key| params[key].as_str().unwrap_or_default().to_owned());
+                        let asked =
+                            engine.host_ask_server(thread, name, method, params["params"].take());
+                        Ok(match asked.await {
+                            Ok(result) => json!({"result": result}),
+                            Err(Refusal { code, message, .. }) => {
+                                json!({"error": {"code": code, "message": message}})
+                            }
+                        })
+                    }
+                    "tool_done" => {
+                        if let Some(entry) = engine.door_entry(thread) {
+                            engine.push_ephemeral(&entry.run_id, thread, EphemeralOutput::ToolDone);
+                        }
+                        Ok(Value::Null)
+                    }
+                    _ => Err(format!("mehd has no method called {method}")),
+                }
+            })
+        })
+    }
+
+    pub fn token_owner(self: &Arc<Self>) -> Owner {
+        let engine = self.clone();
+        Arc::new(move |method, params| {
+            let engine = engine.clone();
+            Box::pin(async move {
+                match method.as_str() {
+                    "token" => {
+                        let name = params["name"].as_str().unwrap_or_default();
+                        let token = engine.tokens.lock().unwrap().get(name).cloned();
+                        let why = "your gateway hasn't lent this device a ChatGPT sign-in";
+                        token.map(Value::String).ok_or_else(|| why.to_owned())
+                    }
+                    _ => Err(format!("mehd has no method called {method}")),
+                }
+            })
+        })
+    }
+
+    pub async fn handle_raw_request(
+        self: &Arc<Self>,
+        conn_id: u64,
+        conn: &Connection,
+        body: Value,
+    ) -> Value {
+        let req = match serde_json::from_value::<RunnerRequest>(body) {
+            Ok(req) => req,
+            Err(error) => {
+                return serde_json::to_value(RunnerReply::Unsupported {
+                    message: error.to_string(),
+                })
+                .unwrap_or(Value::Null);
+            }
+        };
+        let reply = self.handle_request(conn_id, conn, req).await;
+        serde_json::to_value(reply).unwrap_or(Value::Null)
+    }
+
+    async fn handle_request(
+        self: &Arc<Self>,
+        conn_id: u64,
+        conn: &Connection,
+        req: RunnerRequest,
+    ) -> RunnerReply {
+        match req {
+            RunnerRequest::Attach(attach) => self.attach(conn_id, conn.clone(), attach),
+            RunnerRequest::Begin { tokens, acked } => self.begin(conn_id, tokens, acked),
+            RunnerRequest::SetTokens { tokens } => {
+                *self.tokens.lock().unwrap() = tokens;
+                RunnerReply::Ok
+            }
+            RunnerRequest::PrepareDetach => {
+                let mut attached = self.attached.lock().unwrap();
+                if let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) {
+                    link.detaching = true;
+                }
+                RunnerReply::Ok
+            }
+            RunnerRequest::StartSession {
+                spec,
+                program_match,
+            } => self.start_session(*spec, program_match).await,
+            RunnerRequest::Send {
+                run_id,
+                handover,
+                content,
+                choice,
+            } => self.send(conn_id, &run_id, handover, content, choice).await,
+            RunnerRequest::Steer {
+                run_id,
+                handover,
+                content,
+            } => self.steer(conn_id, &run_id, handover, content).await,
+            RunnerRequest::Answer {
+                run_id,
+                question,
+                answer,
+            } => self.answer(conn_id, &run_id, question, answer),
+            RunnerRequest::Interrupt { run_id, has_unread } => {
+                self.interrupt(&run_id, has_unread).await
+            }
+            RunnerRequest::StopTask { run_id, task } => self.stop_task(&run_id, &task).await,
+            RunnerRequest::Close { run_id, when } => self.close_session(&run_id, when).await,
+            RunnerRequest::End {
+                run_id,
+                interrupt_if_read,
+                has_unread,
+                stop_all,
+                program_match,
+            } => {
+                self.end_session(
+                    &run_id,
+                    interrupt_if_read,
+                    has_unread,
+                    stop_all,
+                    program_match,
+                )
+                .await
+            }
+            RunnerRequest::SessionSkills { run_id } => self.session_skills(&run_id).await,
+            RunnerRequest::Ack { run_id, seq } => {
+                self.ack(&run_id, seq);
+                RunnerReply::Ok
+            }
+            RunnerRequest::StartScript { spec } => self.start_script(spec),
+            RunnerRequest::CancelScript { script_id } => {
+                if let Some(entry) = self.scripts.lock().unwrap().remove(&script_id)
+                    && let Some(abort) = entry.abort
+                {
+                    abort.abort();
+                }
+                RunnerReply::Ok
+            }
+            RunnerRequest::AckScript { script_id } => {
+                let mut scripts = self.scripts.lock().unwrap();
+                if scripts
+                    .get(&script_id)
+                    .is_some_and(|entry| entry.finished.is_some())
+                {
+                    scripts.remove(&script_id);
+                }
+                RunnerReply::Ok
+            }
+            RunnerRequest::StopProcesses {
+                threads,
+                program_match,
+            } => {
+                scripts::stop_processes(&threads, program_match).await;
+                RunnerReply::Ok
+            }
+            RunnerRequest::Memory => match scripts::memory().await {
+                Ok(memory) => RunnerReply::Memory { memory },
+                Err(message) => RunnerReply::Error { message },
+            },
+            RunnerRequest::EndAllSessions => {
+                self.end_all_sessions().await;
+                RunnerReply::Ok
+            }
+            RunnerRequest::ShutdownIfEmpty => {
+                let empty = self.is_empty();
+                if empty {
+                    self.services.stop_all_servers().await;
+                    let _ = self.shutdown_tx.send(true);
+                }
+                RunnerReply::Bool { value: empty }
+            }
+            RunnerRequest::Shutdown => {
+                self.end_all_sessions().await;
+                self.services.stop_all().await;
+                let _ = self.shutdown_tx.send(true);
+                RunnerReply::Ok
+            }
+            RunnerRequest::StartLocalServer { spec } => {
+                match self.services.start_local_server(*spec).await {
+                    Ok((era, hello)) => RunnerReply::LocalServerStarted { era, hello },
+                    Err(refusal) => RunnerReply::Refusal {
+                        refusal: WireRefusal::from(refusal),
+                    },
+                }
+            }
+            RunnerRequest::LocalServerRequest {
+                slot,
+                method,
+                params,
+            } => {
+                let result = self
+                    .services
+                    .local_server_request(&slot, &method, params)
+                    .await
+                    .map_err(WireRefusal::from);
+                let closed = self.services.local_server_is_closed(&slot);
+                RunnerReply::LocalServerValue { result, closed }
+            }
+            RunnerRequest::LocalServerListTools { slot } => {
+                let result = self
+                    .services
+                    .local_server_list_tools(&slot)
+                    .await
+                    .map_err(WireRefusal::from);
+                let closed = self.services.local_server_is_closed(&slot);
+                RunnerReply::LocalServerTools { result, closed }
+            }
+            RunnerRequest::StopLocalServer { slot } => {
+                self.services.stop_local_server(&slot).await;
+                RunnerReply::Ok
+            }
+            RunnerRequest::StopThreadServers { thread } => {
+                self.services.stop_thread_servers(thread).await;
+                RunnerReply::Ok
+            }
+            RunnerRequest::FollowScreen {
+                watch_id,
+                thread,
+                by,
+                id,
+                takes_video,
+            } => match self.services.follow_screen(thread, &by, &id, takes_video) {
+                Ok((mut rx, sending)) => {
+                    let engine = self.clone();
+                    let conn = conn.clone();
+                    let wid = watch_id.clone();
+                    let task = tokio::spawn(async move {
+                        let _sending = sending;
+                        while let Some(line) = rx.recv().await {
+                            if !conn.send_push(&RunnerPush::ScreenFrame {
+                                watch_id: wid.clone(),
+                                line: meh_link::pairing::Bytes(line.to_vec()),
+                            }) {
+                                break;
+                            }
+                        }
+                        engine.screen_watches.lock().unwrap().remove(&wid);
+                        let _ = conn.send_push(&RunnerPush::ScreenFrame {
+                            watch_id: wid,
+                            line: meh_link::pairing::Bytes(vec![]),
+                        });
+                    });
+                    if let Some(previous) = self
+                        .screen_watches
+                        .lock()
+                        .unwrap()
+                        .insert(watch_id, task.abort_handle())
+                    {
+                        previous.abort();
+                    }
+                    RunnerReply::Ok
+                }
+                Err(message) => RunnerReply::Error { message },
+            },
+            RunnerRequest::UnfollowScreen { watch_id } => {
+                if let Some(abort) = self.screen_watches.lock().unwrap().remove(&watch_id) {
+                    abort.abort();
+                }
+                RunnerReply::Ok
+            }
+            RunnerRequest::UseScreen {
+                thread,
+                by,
+                id,
+                inputs,
+            } => match self.services.use_screen(thread, &by, &id, inputs).await {
+                Ok(text) => RunnerReply::Copied { text },
+                Err(message) => RunnerReply::Error { message },
+            },
+            RunnerRequest::StartTerminal { spec } => match self.services.start_terminal(&spec) {
+                Ok(()) => RunnerReply::Ok,
+                Err(message) => RunnerReply::Error { message },
+            },
+            RunnerRequest::ReplayTerminal { id } => RunnerReply::TerminalReplay {
+                replay: self
+                    .services
+                    .replay_terminal(&id)
+                    .map(|(bytes, end)| (meh_link::pairing::Bytes(bytes), end)),
+            },
+            RunnerRequest::WriteTerminal { id, bytes } => {
+                match self.services.write_terminal(&id, bytes.0) {
+                    Ok(()) => RunnerReply::Ok,
+                    Err(message) => RunnerReply::Error { message },
+                }
+            }
+            RunnerRequest::ResizeTerminal { id, rows, columns } => {
+                self.services.resize_terminal(&id, rows, columns);
+                RunnerReply::Ok
+            }
+            RunnerRequest::CloseTerminal { id } => {
+                self.services.close_terminal(&id);
+                RunnerReply::Ok
+            }
+            RunnerRequest::TakeTerminalSuccess { id } => RunnerReply::Bool {
+                value: self.services.take_terminal_success(&id),
+            },
+        }
+    }
+
+    fn attach(&self, conn_id: u64, conn: Connection, _req: AttachRequest) -> RunnerReply {
+        let previous = {
+            let mut attached = self.attached.lock().unwrap();
+            attached.replace(AttachedLink {
+                id: conn_id,
+                conn,
+                began: false,
+                detaching: false,
+            })
+        };
+        if let Some(previous) = previous {
+            previous.conn.close();
+        }
+        self.attached_changed.notify_waiters();
+        let inventory = self.inventory();
+        RunnerReply::Inventory(Box::new(inventory))
+    }
+
+    fn begin(
+        self: &Arc<Self>,
+        conn_id: u64,
+        tokens: BTreeMap<String, String>,
+        acked: BTreeMap<RunId, u64>,
+    ) -> RunnerReply {
+        *self.tokens.lock().unwrap() = tokens;
+        let (conn, replays, paths_changed) = {
+            let mut attached = self.attached.lock().unwrap();
+            let Some(link) = attached.as_mut().filter(|link| link.id == conn_id) else {
+                return RunnerReply::Error {
+                    message: "not attached".to_owned(),
+                };
+            };
+            link.began = true;
+            link.detaching = false;
+            let conn = link.conn.clone();
+
+            let mut removed_any = false;
+            {
+                let mut sessions = self.sessions.lock().unwrap();
+                let mut to_remove = vec![];
+                for (run_id, entry) in sessions.iter() {
+                    let mut state = entry.state.lock().unwrap();
+                    if let Some(&ack) = acked.get(run_id) {
+                        state.acked = state.acked.max(ack);
+                        let acked = state.acked;
+                        state.unacked.retain(|item| item.seq > acked);
+                    }
+                    for item in &state.unacked {
+                        let _ = conn.send_push(&RunnerPush::SessionOutput {
+                            run_id: run_id.clone(),
+                            thread: entry.thread,
+                            output: SessionOutput::Durable(item.clone()),
+                        });
+                    }
+                    if state.ended && state.unacked.is_empty() {
+                        to_remove.push((run_id.clone(), entry.thread));
+                    }
+                }
+                if !to_remove.is_empty() {
+                    let mut doors = self.doors.lock().unwrap();
+                    for (run_id, thread) in to_remove {
+                        sessions.remove(&run_id);
+                        if doors.get(&thread) == Some(&run_id) {
+                            doors.remove(&thread);
+                        }
+                        removed_any = true;
+                    }
+                }
+            }
+
+            {
+                let scripts = self.scripts.lock().unwrap();
+                for (script_id, entry) in scripts.iter() {
+                    if let Some(result) = &entry.finished {
+                        let _ = conn.send_push(&RunnerPush::ScriptFinished {
+                            script_id: script_id.clone(),
+                            thread: entry.thread,
+                            kind: entry.kind,
+                            result: result.clone(),
+                        });
+                    }
+                }
+            }
+
+            let replays: Vec<(CallId, HostRequest)> = self
+                .pending_calls
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .map(|(id, call)| {
+                    let was_dispatched = std::mem::replace(&mut call.dispatched, true);
+                    let mut req = call.request.clone();
+                    match &mut req {
+                        HostRequest::ToolCall { replayed, .. }
+                        | HostRequest::ServerCall { replayed, .. } => *replayed = was_dispatched,
+                    }
+                    (id.clone(), req)
+                })
+                .collect();
+
+            (conn, replays, removed_any)
+        };
+
+        if paths_changed {
+            self.push_using_paths();
+        }
+        for (call_id, req) in replays {
+            self.dispatch_host_call(conn.clone(), call_id, req);
+        }
+        RunnerReply::Ok
+    }
+
+    fn inventory(&self) -> Inventory {
+        let sessions = {
+            let sessions = self.sessions.lock().unwrap();
+            sessions
+                .values()
+                .map(|entry| {
+                    let state = entry.state.lock().unwrap();
+                    SessionInventory {
+                        run_id: entry.run_id.clone(),
+                        thread: entry.thread,
+                        harness: entry.harness,
+                        session_id: state.session_id.clone(),
+                        program_version: entry.program_version,
+                        program_match: entry.program_match.clone(),
+                        capabilities: state.capabilities,
+                        has_skills: entry.has_skills,
+                        in_turn: state.in_turn,
+                        ended: state.ended,
+                        pending_question: state.pending_question,
+                        in_flight: state.in_flight.clone(),
+                        sent: state.sent.clone(),
+                        last_seq: state.next_seq,
+                        acked: state.acked,
+                    }
+                })
+                .collect()
+        };
+        let scripts = {
+            let scripts = self.scripts.lock().unwrap();
+            scripts
+                .iter()
+                .map(|(script_id, entry)| ScriptInventory {
+                    script_id: script_id.clone(),
+                    thread: entry.thread,
+                    kind: entry.kind,
+                    script: entry.script.clone(),
+                    finished: entry.finished.clone(),
+                })
+                .collect()
+        };
+        let pending_calls = self
+            .pending_calls
+            .lock()
+            .unwrap()
+            .values()
+            .map(|call| call.info.clone())
+            .collect();
+        let (terminals, succeeded_terminals) = self.services.terminal_inventories();
+        Inventory {
+            protocol_version: super::PROTOCOL_VERSION,
+            runner_id: self.runner_id.clone(),
+            version: self.version,
+            started_at_ms: self.started_at_ms,
+            pid: std::process::id(),
+            using_paths: self.collect_using_paths(),
+            sessions,
+            scripts,
+            servers: self.services.server_inventories(),
+            screens: self.services.screen_inventories(),
+            terminals,
+            succeeded_terminals,
+            pending_calls,
+        }
+    }
+
+    fn collect_using_paths(&self) -> Vec<PathBuf> {
+        let mut paths = BTreeSet::new();
+        for entry in self.sessions.lock().unwrap().values() {
+            for path in &entry.using_paths {
+                if !path.as_os_str().is_empty() {
+                    paths.insert(path.clone());
+                }
+            }
+        }
+        paths.into_iter().collect()
+    }
+
+    fn push_using_paths(&self) {
+        let paths = self.collect_using_paths();
+        let attached = self.attached.lock().unwrap();
+        if let Some(link) = attached.as_ref().filter(|link| link.began) {
+            let _ = link.conn.send_push(&RunnerPush::UsingPaths { paths });
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.starting.load(Ordering::SeqCst) == 0
+            && self.sessions.lock().unwrap().is_empty()
+            && self.scripts.lock().unwrap().is_empty()
+            && self.services.can_drain()
+    }
+
+    fn door_entry(&self, thread: ThreadId) -> Option<Arc<SessionEntry>> {
+        let run_id = self.doors.lock().unwrap().get(&thread).cloned()?;
+        self.sessions.lock().unwrap().get(&run_id).cloned()
+    }
+
+    fn door_tools(&self, thread: ThreadId) -> Option<Value> {
+        if let Some(door) = self.pending_doors.lock().unwrap().get(&thread) {
+            return Some(door.tools.clone());
+        }
+        self.door_entry(thread).map(|entry| entry.tools.clone())
+    }
+
+    fn door_instructions(&self, thread: ThreadId) -> Option<String> {
+        if let Some(door) = self.pending_doors.lock().unwrap().get(&thread) {
+            return Some(door.instructions.clone());
+        }
+        self.door_entry(thread)
+            .map(|entry| entry.instructions.clone())
+    }
+
+    fn session_for_thread(&self, thread: ThreadId) -> (RunId, u64) {
+        if let Some(entry) = self.door_entry(thread) {
+            let seq = entry.state.lock().unwrap().next_seq;
+            return (entry.run_id.clone(), seq);
+        }
+        if let Some(door) = self.pending_doors.lock().unwrap().get(&thread) {
+            return (door.run_id.clone(), 0);
+        }
+        (String::new(), 0)
+    }
+
+    async fn host_call(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        name: String,
+        arguments: Value,
+    ) -> Value {
+        let (run_id, after_seq) = self.session_for_thread(thread);
+        let call_id = MessageId::made_at(now_ms()).to_string();
+        let request = HostRequest::ToolCall {
+            call_id: call_id.clone(),
+            thread,
+            run_id: run_id.clone(),
+            after_seq,
+            replayed: false,
+            name,
+            arguments,
+        };
+        let info = PendingCallInfo {
+            call_id: call_id.clone(),
+            thread,
+            run_id,
+            after_seq,
+        };
+        match self.submit_host_call(call_id, info, request).await {
+            Ok(HostReply::Tool { value }) => value,
+            Ok(HostReply::Error { message }) => {
+                json!({"isError": true, "content": [{"type": "text", "text": message}]})
+            }
+            Ok(HostReply::Server { .. }) => {
+                json!({"isError": true, "content": [{"type": "text", "text": "unexpected host reply"}]})
+            }
+            Err(message) => {
+                json!({"isError": true, "content": [{"type": "text", "text": message}]})
+            }
+        }
+    }
+
+    async fn host_ask_server(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        name: String,
+        method: String,
+        params: Value,
+    ) -> Result<Value, Refusal> {
+        let (run_id, after_seq) = self.session_for_thread(thread);
+        let call_id = MessageId::made_at(now_ms()).to_string();
+        let request = HostRequest::ServerCall {
+            call_id: call_id.clone(),
+            thread,
+            run_id: run_id.clone(),
+            after_seq,
+            replayed: false,
+            name,
+            method,
+            params,
+        };
+        let info = PendingCallInfo {
+            call_id: call_id.clone(),
+            thread,
+            run_id,
+            after_seq,
+        };
+        match self.submit_host_call(call_id, info, request).await {
+            Ok(HostReply::Server { result }) => result.map_err(Refusal::from),
+            Ok(HostReply::Error { message }) => Err(message.into()),
+            Ok(HostReply::Tool { .. }) => Err("unexpected host reply".into()),
+            Err(message) => Err(message.into()),
+        }
+    }
+
+    async fn submit_host_call(
+        self: &Arc<Self>,
+        call_id: CallId,
+        info: PendingCallInfo,
+        request: HostRequest,
+    ) -> Result<HostReply, String> {
+        let (tx, rx) = oneshot::channel();
+        let conn = {
+            let attached = self.attached.lock().unwrap();
+            let conn = attached
+                .as_ref()
+                .filter(|link| link.began && !link.detaching)
+                .map(|link| link.conn.clone());
+            self.pending_calls.lock().unwrap().insert(
+                call_id.clone(),
+                PendingCall {
+                    info,
+                    request: request.clone(),
+                    reply: tx,
+                    in_flight: None,
+                    dispatched: conn.is_some(),
+                },
+            );
+            conn
+        };
+        let mut guard = CallDropGuard {
+            engine: self.clone(),
+            call_id: call_id.clone(),
+            active: true,
+        };
+        if let Some(conn) = conn {
+            self.dispatch_host_call(conn, call_id, request);
+        }
+        let reply = rx
+            .await
+            .map_err(|_| "meh stopped before answering".to_owned());
+        guard.active = false;
+        reply
+    }
+
+    fn dispatch_host_call(self: &Arc<Self>, conn: Connection, call_id: CallId, req: HostRequest) {
+        let engine = self.clone();
+        let id = call_id.clone();
+        let task = tokio::spawn(async move {
+            if let Ok(reply) = conn.request::<HostRequest, HostReply>(&req).await
+                && let Some(pending) = engine.pending_calls.lock().unwrap().remove(&id)
+            {
+                let thread = pending.info.thread;
+                let _ = pending.reply.send(reply);
+                let _ = conn.send_push(&RunnerPush::CallDone {
+                    thread,
+                    call_id: id,
+                });
+            }
+        });
+        let mut pending = self.pending_calls.lock().unwrap();
+        if let Some(call) = pending.get_mut(&call_id) {
+            if let Some(previous) = call.in_flight.replace(task.abort_handle()) {
+                previous.abort();
+            }
+        } else {
+            task.abort();
+        }
+    }
+
+    async fn start_session(
+        self: &Arc<Self>,
+        spec: StartSession,
+        program_match: Option<ProgramMatch>,
+    ) -> RunnerReply {
+        self.starting.fetch_add(1, Ordering::SeqCst);
+        let _guard = StartingGuard(self.clone());
+        let run_id = format!("{:032x}", rand::random::<u128>());
+        let thread = spec.thread;
+        let harness = spec.harness;
+        let program_version = spec.program.version;
+        let mut using_paths = vec![spec.program.path.clone()];
+        if let Some(sidecar) = &spec.sidecar {
+            using_paths.push(sidecar.node.clone());
+            using_paths.push(sidecar.script.clone());
+        }
+        let tools = spec.tools.clone();
+        let instructions = spec.instructions.clone();
+        self.pending_doors.lock().unwrap().insert(
+            thread,
+            PendingDoor {
+                run_id: run_id.clone(),
+                tools: tools.clone(),
+                instructions: instructions.clone(),
+            },
+        );
+        let _pending_door = PendingDoorGuard {
+            engine: self,
+            thread,
+            run_id: run_id.clone(),
+        };
+
+        let mut environment = self.door.environment(thread, spec.port);
+        if let Some(path) = &spec.path {
+            environment.insert("PATH".to_owned(), path.clone());
+        }
+        let env = LiveEnv {
+            program: self.door.program.clone(),
+            agent_socket: self.door.socket().to_path_buf(),
+            host: Arc::new(EngineHost(self.clone())),
+        };
+        let started = match self
+            .harnesses
+            .of(harness)
+            .start(&env, spec, environment)
+            .await
+        {
+            Ok(started) => started,
+            Err(error) => return RunnerReply::StartSession(StartOutcome::Failed(error)),
+        };
+        match started {
+            LiveStart::Started { agent, outputs } => {
+                let session_id = agent.session();
+                let capabilities = agent.capabilities();
+                let has_skills = agent.skills().is_some();
+                let entry = Arc::new(SessionEntry {
+                    run_id: run_id.clone(),
+                    thread,
+                    harness,
+                    program_version,
+                    program_match,
+                    using_paths,
+                    tools,
+                    instructions,
+                    has_skills,
+                    agent: Arc::from(agent),
+                    state: Mutex::new(SessionState {
+                        session_id: session_id.clone(),
+                        capabilities,
+                        in_turn: false,
+                        ended: false,
+                        dismissed: false,
+                        pending_question: None,
+                        in_flight: vec![],
+                        sent: vec![],
+                        next_seq: 0,
+                        acked: 0,
+                        unacked: VecDeque::new(),
+                    }),
+                });
+                {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    let mut doors = self.doors.lock().unwrap();
+                    sessions.insert(run_id.clone(), entry.clone());
+                    doors.insert(thread, run_id.clone());
+                }
+                self.push_using_paths();
+                let engine = self.clone();
+                tokio::spawn(async move {
+                    engine.forward_outputs(entry, outputs).await;
+                });
+                RunnerReply::StartSession(StartOutcome::Started {
+                    run_id,
+                    session: session_id,
+                    capabilities,
+                    has_skills,
+                })
+            }
+            LiveStart::NotSignedIn => RunnerReply::StartSession(StartOutcome::NotSignedIn),
+            LiveStart::SessionGone => RunnerReply::StartSession(StartOutcome::SessionGone),
+            LiveStart::Failed(error) => RunnerReply::StartSession(StartOutcome::Failed(error)),
+        }
+    }
+
+    async fn forward_outputs(
+        self: Arc<Self>,
+        entry: Arc<SessionEntry>,
+        mut raw: mpsc::UnboundedReceiver<Output>,
+    ) {
+        let mut ended = false;
+        while let Some(output) = raw.recv().await {
+            match output {
+                Output::Live(live) => {
+                    self.push_ephemeral(&entry.run_id, entry.thread, EphemeralOutput::Live(live));
+                }
+                Output::Quota(readings) => {
+                    self.push_ephemeral(
+                        &entry.run_id,
+                        entry.thread,
+                        EphemeralOutput::Quota(readings),
+                    );
+                }
+                Output::Capabilities(caps) => {
+                    entry.state.lock().unwrap().capabilities = caps;
+                    self.push_ephemeral(
+                        &entry.run_id,
+                        entry.thread,
+                        EphemeralOutput::Capabilities(caps),
+                    );
+                }
+                Output::ToolDone => {
+                    self.push_ephemeral(&entry.run_id, entry.thread, EphemeralOutput::ToolDone);
+                }
+                Output::Event(event) => self.push_durable(&entry, DurableOutput::Event(event)),
+                Output::HasNoPlans(has_none) => {
+                    self.push_durable(&entry, DurableOutput::HasNoPlans(has_none))
+                }
+                Output::Session(session) => {
+                    self.push_durable(&entry, DurableOutput::Session(session))
+                }
+                Output::Title(title) => self.push_durable(&entry, DurableOutput::Title(title)),
+                Output::SignedOut => self.push_durable(&entry, DurableOutput::SignedOut),
+                Output::Heard { handover, is_saved } => {
+                    self.push_durable(&entry, DurableOutput::Heard { handover, is_saved })
+                }
+                Output::Dropped(handover) => {
+                    self.push_durable(&entry, DurableOutput::Dropped(handover))
+                }
+                Output::CutOff(error) => {
+                    ended = true;
+                    self.push_durable(&entry, DurableOutput::Ended { error: Some(error) });
+                }
+            }
+        }
+        if !ended {
+            self.push_durable(&entry, DurableOutput::Ended { error: None });
+        }
+    }
+
+    fn push_ephemeral(&self, run_id: &str, thread: ThreadId, output: EphemeralOutput) {
+        let attached = self.attached.lock().unwrap();
+        if let Some(link) = attached.as_ref().filter(|link| link.began) {
+            let _ = link.conn.send_push(&RunnerPush::SessionOutput {
+                run_id: run_id.to_owned(),
+                thread,
+                output: SessionOutput::Ephemeral(output),
+            });
+        }
+    }
+
+    fn push_durable(&self, entry: &SessionEntry, output: DurableOutput) {
+        let attached = self.attached.lock().unwrap();
+        let mut state = entry.state.lock().unwrap();
+        if state.dismissed {
+            return;
+        }
+        state.next_seq += 1;
+        let seq = state.next_seq;
+        match &output {
+            DurableOutput::Event(EventKind::TurnStarted) => state.in_turn = true,
+            DurableOutput::Event(EventKind::TurnFinished { .. }) => {
+                state.in_turn = false;
+                state.pending_question = None;
+            }
+            DurableOutput::Event(EventKind::Asked {
+                id, blocks: true, ..
+            }) => {
+                state.pending_question = Some(*id);
+            }
+            DurableOutput::Event(EventKind::Answered { id, .. }) => {
+                if state.pending_question == Some(*id) {
+                    state.pending_question = None;
+                }
+            }
+            DurableOutput::Session(id) => state.session_id = id.clone(),
+            DurableOutput::Heard { handover, .. } | DurableOutput::Dropped(handover) => {
+                state.in_flight.retain(|h| h != handover);
+                state.sent.retain(|h| h != handover);
+            }
+            DurableOutput::Ended { .. } => {
+                state.ended = true;
+                state.in_turn = false;
+                state.pending_question = None;
+                state.in_flight.clear();
+                state.sent.clear();
+            }
+            _ => {}
+        }
+        let numbered = NumberedOutput { seq, output };
+        state.unacked.push_back(numbered.clone());
+        if let Some(link) = attached.as_ref().filter(|link| link.began) {
+            let _ = link.conn.send_push(&RunnerPush::SessionOutput {
+                run_id: entry.run_id.clone(),
+                thread: entry.thread,
+                output: SessionOutput::Durable(numbered),
+            });
+        }
+    }
+
+    async fn send(
+        &self,
+        conn_id: u64,
+        run_id: &str,
+        handover: String,
+        content: Vec<meh_proto::content::Block>,
+        choice: meh_proto::event::ModelChoice,
+    ) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::SendResult {
+                result: Err(NotSent::Stopped),
+            };
+        };
+        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        let result = entry.agent.send(&handover, &content, &choice).await;
+        let emit_failure = {
+            let attached = self.attached.lock().unwrap();
+            let mut state = entry.state.lock().unwrap();
+            let was_in_flight = remove_first(&mut state.in_flight, &handover);
+            match &result {
+                Ok(()) => {
+                    if was_in_flight && !state.ended {
+                        state.sent.push(handover.clone());
+                    }
+                    None
+                }
+                Err(error) => {
+                    let caller_gone = attached.as_ref().is_none_or(|link| link.id != conn_id);
+                    caller_gone.then(|| error.clone())
+                }
+            }
+        };
+        if let Some(error) = emit_failure {
+            self.push_durable(
+                &entry,
+                DurableOutput::SendFailed {
+                    handover,
+                    is_steer: false,
+                    error,
+                },
+            );
+        }
+        RunnerReply::SendResult { result }
+    }
+
+    async fn steer(
+        &self,
+        conn_id: u64,
+        run_id: &str,
+        handover: String,
+        content: Vec<meh_proto::content::Block>,
+    ) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::SendResult {
+                result: Err(NotSent::Stopped),
+            };
+        };
+        entry.state.lock().unwrap().in_flight.push(handover.clone());
+        let result = entry.agent.steer(&handover, &content).await;
+        let emit_failure = {
+            let attached = self.attached.lock().unwrap();
+            let mut state = entry.state.lock().unwrap();
+            let was_in_flight = remove_first(&mut state.in_flight, &handover);
+            match &result {
+                Ok(()) => {
+                    if was_in_flight && !state.ended {
+                        state.sent.push(handover.clone());
+                    }
+                    None
+                }
+                Err(error) => {
+                    let caller_gone = attached.as_ref().is_none_or(|link| link.id != conn_id);
+                    caller_gone.then(|| error.clone())
+                }
+            }
+        };
+        if let Some(error) = emit_failure {
+            self.push_durable(
+                &entry,
+                DurableOutput::SendFailed {
+                    handover,
+                    is_steer: true,
+                    error,
+                },
+            );
+        }
+        RunnerReply::SendResult { result }
+    }
+
+    fn answer(
+        &self,
+        conn_id: u64,
+        run_id: &str,
+        question: QuestionId,
+        answer: String,
+    ) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::Error {
+                message: "that session isn't running".to_owned(),
+            };
+        };
+        let result = entry.agent.answer(question, &answer);
+        let emit_failure = {
+            let attached = self.attached.lock().unwrap();
+            let mut state = entry.state.lock().unwrap();
+            match &result {
+                Ok(()) => {
+                    if state.pending_question == Some(question) {
+                        state.pending_question = None;
+                    }
+                    None
+                }
+                Err(error) => {
+                    let caller_gone = attached.as_ref().is_none_or(|link| link.id != conn_id);
+                    caller_gone.then(|| error.clone())
+                }
+            }
+        };
+        if let Some(error) = emit_failure {
+            self.push_durable(&entry, DurableOutput::AnswerFailed { question, error });
+        }
+        match result {
+            Ok(()) => RunnerReply::Ok,
+            Err(message) => RunnerReply::Error { message },
+        }
+    }
+
+    async fn interrupt(&self, run_id: &str, has_unread: bool) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::Interrupt {
+                outcome: InterruptOutcome::NotRunning,
+            };
+        };
+        if has_unread && entry.agent.may_begin_what_it_hasnt_read() {
+            return RunnerReply::Interrupt {
+                outcome: InterruptOutcome::MustEnd,
+            };
+        }
+        let outcome = match entry.agent.interrupt().await {
+            Ok(()) => InterruptOutcome::Interrupted,
+            Err(error) => InterruptOutcome::Failed(error),
+        };
+        RunnerReply::Interrupt { outcome }
+    }
+
+    async fn stop_task(&self, run_id: &str, task: &str) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::Error {
+                message: "that session isn't running".to_owned(),
+            };
+        };
+        match entry.agent.stop_task(task).await {
+            Ok(()) => RunnerReply::Ok,
+            Err(message) => RunnerReply::Error { message },
+        }
+    }
+
+    fn dismiss_session(&self, run_id: &str) -> Option<Arc<SessionEntry>> {
+        let entry = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let entry = sessions.remove(run_id)?;
+            entry.state.lock().unwrap().dismissed = true;
+            let mut doors = self.doors.lock().unwrap();
+            if doors.get(&entry.thread).is_some_and(|id| id == run_id) {
+                doors.remove(&entry.thread);
+            }
+            entry
+        };
+        self.push_using_paths();
+        Some(entry)
+    }
+
+    async fn close_session(&self, run_id: &str, when: CloseWhen) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::Close {
+                outcome: CloseOutcome::NotFound,
+            };
+        };
+        let allowed = match when {
+            CloseWhen::Idle => entry.agent.can_rest(),
+            CloseWhen::MakeWay => entry.agent.can_make_way(),
+            CloseWhen::Always => true,
+        };
+        if !allowed {
+            return RunnerReply::Close {
+                outcome: CloseOutcome::Busy,
+            };
+        }
+        processes::remember_whose_is_what().await;
+        let result = entry.agent.close().await;
+        self.dismiss_session(run_id);
+        match result {
+            Ok(()) => RunnerReply::Close {
+                outcome: CloseOutcome::Closed,
+            },
+            Err(message) => RunnerReply::Error { message },
+        }
+    }
+
+    async fn end_session(
+        &self,
+        run_id: &str,
+        interrupt_if_read: bool,
+        has_unread: bool,
+        stop_all: bool,
+        program_match: Option<ProgramMatch>,
+    ) -> RunnerReply {
+        let Some(entry) = self.dismiss_session(run_id) else {
+            return RunnerReply::Ok;
+        };
+        processes::remember_whose_is_what().await;
+        if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
+            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.interrupt()).await;
+        }
+        let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.close()).await;
+        if stop_all {
+            scripts::stop_processes(&[entry.thread], None).await;
+        } else {
+            let matcher = program_match.or_else(|| entry.program_match.clone());
+            if matcher.is_some() {
+                scripts::stop_processes(&[entry.thread], matcher).await;
+            }
+        }
+        RunnerReply::Ok
+    }
+
+    async fn session_skills(&self, run_id: &str) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::Error {
+                message: "that session isn't running".to_owned(),
+            };
+        };
+        let Some(skills) = entry.agent.skills() else {
+            return RunnerReply::Error {
+                message: "session has no skills".to_owned(),
+            };
+        };
+        match skills.await {
+            Ok(skills) => RunnerReply::Skills { skills },
+            Err(message) => RunnerReply::Error { message },
+        }
+    }
+
+    fn ack(&self, run_id: &str, seq: u64) {
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let remove = if let Some(entry) = sessions.get(run_id) {
+                let mut state = entry.state.lock().unwrap();
+                state.acked = state.acked.max(seq);
+                let acked = state.acked;
+                state.unacked.retain(|item| item.seq > acked);
+                (state.ended && state.unacked.is_empty()).then_some(entry.thread)
+            } else {
+                None
+            };
+            if let Some(thread) = remove {
+                sessions.remove(run_id);
+                let mut doors = self.doors.lock().unwrap();
+                if doors.get(&thread).is_some_and(|id| id == run_id) {
+                    doors.remove(&thread);
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.push_using_paths();
+        }
+    }
+
+    fn start_script(self: &Arc<Self>, spec: super::StartScript) -> RunnerReply {
+        let script_id = format!("{:016x}", rand::random::<u64>());
+        let engine = self.clone();
+        let id = script_id.clone();
+        let thread = spec.thread;
+        let kind = spec.kind;
+        let script = spec.script.clone();
+        let task = tokio::spawn(async move {
+            let limit = Duration::from_millis(spec.limit_ms);
+            let result = scripts::run_script(
+                &spec.script,
+                &spec.folder,
+                spec.thread,
+                spec.port,
+                spec.path.as_deref(),
+                limit,
+            )
+            .await;
+            let attached = engine.attached.lock().unwrap();
+            let mut scripts = engine.scripts.lock().unwrap();
+            if let Some(entry) = scripts.get_mut(&id) {
+                entry.finished = Some(result.clone());
+                entry.abort = None;
+                if let Some(link) = attached.as_ref().filter(|link| link.began) {
+                    let _ = link.conn.send_push(&RunnerPush::ScriptFinished {
+                        script_id: id,
+                        thread,
+                        kind,
+                        result,
+                    });
+                }
+            }
+        });
+        self.scripts.lock().unwrap().insert(
+            script_id.clone(),
+            ScriptEntry {
+                thread,
+                kind,
+                script,
+                finished: None,
+                abort: Some(task.abort_handle()),
+            },
+        );
+        RunnerReply::ScriptStarted { script_id }
+    }
+
+    pub async fn end_all_sessions(&self) {
+        let entries: Vec<_> = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let drained: Vec<_> = sessions.drain().map(|(_, entry)| entry).collect();
+            self.doors.lock().unwrap().clear();
+            drained
+        };
+        let scripts: Vec<_> = {
+            let mut scripts = self.scripts.lock().unwrap();
+            scripts.drain().map(|(_, entry)| entry).collect()
+        };
+        for entry in scripts {
+            if let Some(abort) = entry.abort {
+                abort.abort();
+            }
+        }
+        self.pending_calls.lock().unwrap().clear();
+        let mut threads = BTreeSet::new();
+        for entry in &entries {
+            threads.insert(entry.thread);
+            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.close()).await;
+        }
+        let threads: Vec<_> = threads.into_iter().collect();
+        scripts::stop_processes(&threads, None).await;
+        self.push_using_paths();
+    }
+
+    pub async fn stop_all(&self) {
+        for (_, abort) in self.screen_watches.lock().unwrap().drain() {
+            abort.abort();
+        }
+        self.end_all_sessions().await;
+        self.services.stop_all().await;
+        let _ = meh_telemetry::blocking(|| {
+            processes::stop_what_this_one_started(SHUTDOWN_GRACE);
+        })
+        .await;
+    }
+}
+
+fn remove_first(items: &mut Vec<String>, target: &str) -> bool {
+    if let Some(at) = items.iter().position(|item| item == target) {
+        items.remove(at);
+        true
+    } else {
+        false
+    }
+}

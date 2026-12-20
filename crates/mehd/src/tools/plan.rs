@@ -1,4 +1,4 @@
-use super::Answer;
+use super::{Answer, saved_call};
 use crate::{
     desk::Desk,
     problem::Problem,
@@ -139,7 +139,12 @@ fn standing(steps: &[PlanItem]) -> String {
     }
 }
 
-pub async fn update(desk: &Desk, thread: ThreadId, mut update: Update) -> Answer {
+pub async fn update(
+    desk: &Desk,
+    thread: ThreadId,
+    mut update: Update,
+    call_id: Option<&str>,
+) -> Answer {
     let worker = desk.worker();
     let mut hint = "";
     let items = match update.items.take() {
@@ -161,12 +166,16 @@ pub async fn update(desk: &Desk, thread: ThreadId, mut update: Update) -> Answer
         None => moved_on(worker.plan(thread).map_err(say)?, &update)?,
     };
     let said = standing(&items);
+    let reply = format!("{said}{hint}");
     let plan = EventKind::Plan { items };
-    worker.record(thread, plan).await.map_err(say)?;
-    Ok(format!("{said}{hint}"))
+    worker
+        .record_tool(thread, plan, saved_call(call_id, &reply))
+        .await
+        .map_err(say)?;
+    Ok(reply)
 }
 
-pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask) -> Answer {
+pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask, call_id: Option<&str>) -> Answer {
     let worker = desk.worker();
     let offer = Offer {
         title: filled(&task.title, "title")?,
@@ -186,15 +195,22 @@ pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask) -> Answer {
         }
         MayOffer::Yes => {}
     }
-    worker.offer(thread, offer).await.map_err(say)?;
-    Ok(
-        "Asked. Don't start the task. End your turn now, without repeating the question. If they \
-        choose to do it here, that comes as a message."
-            .to_owned(),
-    )
+    let reply = "Asked. Don't start the task. End your turn now, without repeating the question. \
+                 If they choose to do it here, that comes as a message."
+        .to_owned();
+    worker
+        .offer_tool(thread, offer, saved_call(call_id, &reply))
+        .await
+        .map_err(say)?;
+    Ok(reply)
 }
 
-pub async fn suggest(desk: &Desk, thread: ThreadId, noticed: Noticed) -> Answer {
+pub async fn suggest(
+    desk: &Desk,
+    thread: ThreadId,
+    noticed: Noticed,
+    call_id: Option<&str>,
+) -> Answer {
     let worker = desk.worker();
     let title = filled(&noticed.title, "title")?;
     let why = filled(&noticed.why, "why")?;
@@ -210,15 +226,22 @@ pub async fn suggest(desk: &Desk, thread: ThreadId, noticed: Noticed) -> Answer 
         let why = format!("{MOST_SUGGESTIONS} suggestions in a turn are the most there can be");
         return Err(Problem::refused(why).hint("mentioning it in your answer"));
     }
-    let suggested = worker.suggest(thread, title, why, prompt).await;
-    suggested.map_err(say)?;
-    Ok(
+    let reply =
         "Suggested. Nothing starts until the person says so. Don't wait for it, and carry on."
-            .to_owned(),
-    )
+            .to_owned();
+    let suggested = worker
+        .suggest_tool(thread, title, why, prompt, saved_call(call_id, &reply))
+        .await;
+    suggested.map_err(say)?;
+    Ok(reply)
 }
 
-pub async fn unsuggest(desk: &Desk, thread: ThreadId, stale: Stale) -> Answer {
+pub async fn unsuggest(
+    desk: &Desk,
+    thread: ThreadId,
+    stale: Stale,
+    call_id: Option<&str>,
+) -> Answer {
     let worker = desk.worker();
     let open = worker.suggestions(thread).map_err(say)?;
     let title = stale.title.trim();
@@ -230,9 +253,12 @@ pub async fn unsuggest(desk: &Desk, thread: ThreadId, stale: Stale) -> Answer {
         return Err(Problem::from(why));
     };
     let end = SuggestionEnd::Withdrawn;
-    let ended = worker.end_suggestion(thread, its.id, end).await;
+    let reply = "Taken back.".to_owned();
+    let ended = worker
+        .end_suggestion_tool(thread, its.id, end, saved_call(call_id, &reply))
+        .await;
     ended.map_err(say)?;
-    Ok("Taken back.".to_owned())
+    Ok(reply)
 }
 
 #[cfg(test)]

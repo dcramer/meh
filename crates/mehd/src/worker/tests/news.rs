@@ -174,8 +174,12 @@ impl Catalog for LocksUp {
 }
 
 impl Runtime for LocksUp {
-    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
-        self.fake.start_session(spec)
+    fn start_session(
+        &self,
+        spec: StartSession,
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'_, StartResult> {
+        self.fake.start_session(spec, program_match)
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
         self.fake.start_script(spec)

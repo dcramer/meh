@@ -342,6 +342,13 @@ impl Catalog for Agents {
         Some(self.shop.programs.installer.now())
     }
 
+    fn stop(&self) -> Reply<'_, ()> {
+        Box::pin(async move {
+            self.probes.stop().await;
+            Ok(())
+        })
+    }
+
     fn install(&self, harness: Harness) -> Reply<'_, ()> {
         Box::pin(async move { self.shop.programs.need(harness).await.map(drop) })
     }

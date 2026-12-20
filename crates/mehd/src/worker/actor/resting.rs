@@ -9,8 +9,10 @@ impl Actor {
             || summary.question.is_some()
             || !summary.background.is_empty()
             || !summary.wake_ups.is_empty();
-        let has_more_coming =
-            !self.handed.is_empty() || self.waiting.is_some() || self.unsaved.is_some();
+        let has_more_coming = !self.handed.is_empty()
+            || self.waiting.is_some()
+            || self.unsaved.is_some()
+            || self.reconciling();
         self.process.is_running() && !is_at_work && !has_more_coming
     }
 
@@ -42,7 +44,10 @@ impl Actor {
 
     pub(super) fn agent_is_outdated(&self) -> bool {
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        !has_more && self.process.wants_replacement(&*self.shared.catalog)
+        !has_more
+            && self
+                .process
+                .wants_replacement(&*self.shared.catalog, &*self.shared.runtime)
     }
 
     pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {

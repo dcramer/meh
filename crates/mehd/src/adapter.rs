@@ -188,6 +188,9 @@ pub trait Catalog: Send + Sync {
     fn agents(&self) -> Option<install::Agents> {
         None
     }
+    fn stop(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }

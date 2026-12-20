@@ -65,8 +65,11 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
     Ok(())
 }
 
-async fn follow(reach: &Reach, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
-    let mut news = reach.follow(FollowNews::default()).await?;
+async fn follow(
+    mut news: meh_link::client::Stream<News>,
+    id: DeviceId,
+    sum: &str,
+) -> Result<Option<DeviceId>> {
     let (mut handout, mut info) = (None, WorkerInfo::default());
     loop {
         match news.next().await.map_err(|error| error.to_string())? {
@@ -84,6 +87,9 @@ async fn follow(reach: &Reach, id: DeviceId, sum: &str) -> Result<Option<DeviceI
                 Some(failure) => Err(failure.into()),
                 None => Ok(None),
             };
+        }
+        if info.update.is_restarting {
+            return Ok(None);
         }
         if info
             .update
@@ -120,12 +126,13 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     let shown = version_name(&build.version);
     let running = info.update.build.as_ref();
     let is_running = running.is_some_and(|running| running.sum == build.sum);
-    let installs = "installs it once nothing's running";
+    let installs = "installs it right away";
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
+        let news = reach.follow(FollowNews::default()).await?;
         give(&reach, id, &build, from).await?;
-        let followed = tokio::time::timeout(LONG_ENOUGH, follow(&reach, id, &build.sum)).await;
+        let followed = tokio::time::timeout(LONG_ENOUGH, follow(news, id, &build.sum)).await;
         out.say(match followed {
             Ok(Ok(Some(after))) => {
                 let after = reach.device_name(after);

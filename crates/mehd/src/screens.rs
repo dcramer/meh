@@ -176,7 +176,22 @@ pub struct Followed {
     pub _sending: Sending,
 }
 
+impl Followed {
+    pub fn from_lines(lines: mpsc::Receiver<Raw>, sending: Sending) -> Self {
+        Self {
+            body: Body::from_stream(Lines(lines)),
+            _sending: sending,
+        }
+    }
+}
+
 pub struct Sending(JoinHandle<()>);
+
+impl Sending {
+    pub fn new(handle: JoinHandle<()>) -> Self {
+        Self(handle)
+    }
+}
 
 impl Drop for Sending {
     fn drop(&mut self) {
@@ -219,16 +234,21 @@ struct Known {
     at: HashMap<ThreadId, u64>,
 }
 
+pub type ScreenChange = Arc<dyn Fn(ThreadId, Open) + Send + Sync>;
+pub type WorksReport = Arc<dyn Fn(String, Works) + Send + Sync>;
+
+#[derive(Default)]
 struct All {
     known: Mutex<Known>,
     news: watch::Sender<()>,
-    works: mpsc::UnboundedSender<(String, Works)>,
+    on_change: Option<ScreenChange>,
+    on_works: Option<WorksReport>,
 }
 
 pub struct Screens {
     all: Arc<All>,
-    works: tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>,
     folder: PathBuf,
+    prefix: String,
 }
 
 pub struct Listening {
@@ -278,6 +298,9 @@ impl All {
         }
         drop(known);
         self.news.send_replace(());
+        if let Some(on_change) = &self.on_change {
+            on_change(thread, self.open(thread));
+        }
     }
 
     fn opens(&self, key: &Key, to: &mpsc::Sender<ToProgram>, listed: Vec<About>) {
@@ -325,28 +348,34 @@ impl All {
 }
 
 impl Screens {
-    pub fn new(folder: PathBuf) -> Self {
+    pub fn new_with_prefix(
+        folder: PathBuf,
+        prefix: String,
+        on_change: Option<ScreenChange>,
+        on_works: Option<WorksReport>,
+    ) -> Self {
         for left in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if left.file_name().to_string_lossy().ends_with(ENDS_WITH) {
+            let name = left.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(ENDS_WITH) {
                 let _ = std::fs::remove_file(left.path());
             }
         }
-        let (works, says_if_it_works) = mpsc::unbounded_channel();
         Self {
             all: Arc::new(All {
                 known: Mutex::default(),
                 news: watch::Sender::default(),
-                works,
+                on_change,
+                on_works,
             }),
-            works: tokio::sync::Mutex::new(says_if_it_works),
             folder,
+            prefix,
         }
     }
 
     pub fn listen(&self, thread: ThreadId, by: &str) -> io::Result<Listening> {
         std::fs::create_dir_all(&self.folder)?;
         std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700))?;
-        let name = format!("{:08x}{ENDS_WITH}", rand::random::<u32>());
+        let name = format!("{}{:08x}{ENDS_WITH}", self.prefix, rand::random::<u32>());
         let at = self.folder.join(name);
         let listener = UnixListener::bind(&at)?;
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))?;
@@ -359,11 +388,16 @@ impl Screens {
         Ok(Listening { at, accepting })
     }
 
-    pub async fn says_if_it_works(&self) -> (String, Works) {
-        match self.works.lock().await.recv().await {
-            Some(said) => said,
-            None => std::future::pending().await,
-        }
+    pub fn all_open(&self) -> Vec<(ThreadId, Open)> {
+        let threads: Vec<ThreadId> = self.all.known.lock().unwrap().at.keys().copied().collect();
+        threads
+            .into_iter()
+            .map(|thread| (thread, self.all.open(thread)))
+            .collect()
+    }
+
+    pub fn has_any(&self) -> bool {
+        !self.all.known.lock().unwrap().programs.is_empty()
     }
 
     pub fn of(&self, thread: ThreadId, by: &str, id: &str) -> Option<Arc<Screen>> {
@@ -406,7 +440,7 @@ impl Screen {
         sent.map_err(|_| "it's too busy to take that".to_owned())
     }
 
-    pub fn follow(self: Arc<Self>, takes_video: bool) -> Followed {
+    pub fn follow_lines(self: Arc<Self>, takes_video: bool) -> (mpsc::Receiver<Raw>, Sending) {
         let (out, lines) = mpsc::channel(1);
         let sending = tokio::spawn(async move {
             let mut shows = self.shows.subscribe();
@@ -424,10 +458,7 @@ impl Screen {
                 () = sends => {}
             }
         });
-        Followed {
-            body: Body::from_stream(Lines(lines)),
-            _sending: Sending(sending),
-        }
+        (lines, Sending(sending))
     }
 
     async fn sends_pictures(self: &Arc<Self>, out: &mpsc::Sender<Raw>) {
@@ -655,7 +686,11 @@ async fn read(
             }
             Ok(FromProgram::Open { open }) => all.opens(key, to, open),
             Ok(FromProgram::Works(answer)) => match answer.works() {
-                Ok(works) => drop(all.works.send((key.1.clone(), works))),
+                Ok(works) => {
+                    if let Some(on_works) = &all.on_works {
+                        on_works(key.1.clone(), works);
+                    }
+                }
                 Err(_) => {
                     tracing::warn!("a screen sent something meh doesn't know");
                     return;

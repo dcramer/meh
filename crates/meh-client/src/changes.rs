@@ -435,8 +435,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         | ThreadCommand::Interrupt
         | ThreadCommand::Answer { .. }
         | ThreadCommand::Suggestion { .. }
-        | ThreadCommand::DontResume
-        | ThreadCommand::StartAnyway => None,
+        | ThreadCommand::DontResume => None,
     }
 }
 
@@ -485,7 +484,6 @@ impl Change {
                 SuggestionAct::Here => "send that".into(),
                 SuggestionAct::Dismiss => "dismiss that".into(),
             },
-            ThreadCommand::StartAnyway => format!("start {it}"),
             ThreadCommand::DontResume => format!("leave {it} stopped"),
         };
         format!("Couldn't {did}")

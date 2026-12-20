@@ -11,7 +11,7 @@ use crate::{
     notes::noted,
     now_ms,
     rpc::{self, Incoming, NOT_FOUND, Peer, RpcError},
-    runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
+    runner::{CallContext, Capabilities, HostCall, NotSent, SignInSpec, StartSession},
     search_path,
 };
 use meh_proto::{
@@ -67,7 +67,7 @@ pub struct Sidecar {
     routes: Routes,
     runs: AtomicU64,
     routing: JoinHandle<()>,
-    _process: Option<Child>,
+    process: Mutex<Option<Child>>,
 }
 
 impl Sidecar {
@@ -92,7 +92,7 @@ impl Sidecar {
             return Err(std::io::Error::other("the sidecar has no pipes"));
         };
         Ok(Self {
-            _process: Some(process),
+            process: Mutex::new(Some(process)),
             ..Self::connect(stdout, stdin, host)
         })
     }
@@ -110,7 +110,19 @@ impl Sidecar {
             routes,
             runs: AtomicU64::default(),
             routing: tokio::spawn(routing),
-            _process: None,
+            process: Mutex::new(None),
+        }
+    }
+
+    pub async fn stop(&self) {
+        let child = self
+            .process
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut child) = child {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
         }
     }
 
@@ -380,7 +392,12 @@ async fn route(
                         let (tell, told) = oneshot::channel();
                         let _ = notes.send(Note::Reached(tell));
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
-                        let work = host.call(thread, name, params["arguments"].take());
+                        let work = host.call(
+                            thread,
+                            CallContext::default(),
+                            name,
+                            params["arguments"].take(),
+                        );
                         let peer = peer.clone();
                         tokio::spawn(async move {
                             let _ = told.await;
@@ -883,7 +900,13 @@ mod tests {
     struct Told(mpsc::UnboundedSender<String>);
 
     impl HostCall for Told {
-        fn call(&self, _: ThreadId, name: String, _: Value) -> crate::adapter::Work<Value> {
+        fn call(
+            &self,
+            _: ThreadId,
+            _: CallContext,
+            name: String,
+            _: Value,
+        ) -> crate::adapter::Work<Value> {
             let tell = self.0.clone();
             Box::pin(async move {
                 let _ = tell.send(name);
@@ -895,7 +918,13 @@ mod tests {
     struct Panics;
 
     impl HostCall for Panics {
-        fn call(&self, _: ThreadId, _: String, _: Value) -> crate::adapter::Work<Value> {
+        fn call(
+            &self,
+            _: ThreadId,
+            _: CallContext,
+            _: String,
+            _: Value,
+        ) -> crate::adapter::Work<Value> {
             panic!("on purpose")
         }
     }

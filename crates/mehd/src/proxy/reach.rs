@@ -1,14 +1,21 @@
 use super::At;
 use crate::{
     desk::Desk,
-    mcp::{Answer, Client, Refusal},
+    mcp::{Answer, Client, Listed, Refusal},
+    runner::Runtime,
 };
 use meh_link::api::mcp::AskConnector;
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
+use std::sync::Mutex;
 
 pub enum Reach {
     Ours(Box<Client>),
+    Runner {
+        slot: String,
+        hello: Value,
+        tools: Mutex<Option<Vec<Value>>>,
+    },
     Gateways,
 }
 
@@ -23,23 +30,64 @@ impl Reach {
     ) -> Answer {
         match self {
             Self::Ours(client) => client.request(method, params).await,
+            Self::Runner { slot, .. } => {
+                desk.runtime()
+                    .local_server_request(slot, method, params)
+                    .await
+            }
             Self::Gateways => ask(desk, thread, at, method, params).await,
         }
     }
 
-    pub fn known_tools(&self) -> Option<Vec<Value>> {
+    pub async fn list_tools(&self, runtime: &dyn Runtime) -> Result<Listed, Refusal> {
         match self {
-            Self::Ours(client) => client.known_tools(),
+            Self::Ours(client) => client.list_tools().await,
+            Self::Runner { slot, tools, .. } => {
+                let listed = runtime.local_server_list_tools(slot).await?;
+                *tools.lock().unwrap() = Some(listed.clone());
+                Ok(Listed {
+                    tools: listed,
+                    fresh_for_ms: None,
+                })
+            }
+            Self::Gateways => Err("gateways are learned on the gateway".into()),
+        }
+    }
+
+    pub fn hello(&self) -> Option<&Value> {
+        match self {
+            Self::Ours(client) => Some(client.hello()),
+            Self::Runner { hello, .. } => Some(hello),
             Self::Gateways => None,
         }
     }
 
-    pub fn tools_changed(&self) -> bool {
-        matches!(self, Self::Ours(client) if client.tools_changed())
+    pub fn known_tools(&self, runtime: &dyn Runtime) -> Option<Vec<Value>> {
+        match self {
+            Self::Ours(client) => client.known_tools(),
+            Self::Runner { slot, tools, .. } => tools
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|_| !runtime.local_server_tools_changed(slot)),
+            Self::Gateways => None,
+        }
     }
 
-    pub fn is_closed(&self) -> bool {
-        matches!(self, Self::Ours(client) if client.is_closed())
+    pub fn tools_changed(&self, runtime: &dyn Runtime) -> bool {
+        match self {
+            Self::Ours(client) => client.tools_changed(),
+            Self::Runner { slot, .. } => runtime.local_server_tools_changed(slot),
+            Self::Gateways => false,
+        }
+    }
+
+    pub fn is_closed(&self, runtime: &dyn Runtime) -> bool {
+        match self {
+            Self::Ours(client) => client.is_closed(),
+            Self::Runner { slot, .. } => runtime.local_server_is_closed(slot),
+            Self::Gateways => false,
+        }
     }
 
     pub fn use_token(&self, token: Option<String>) {
@@ -48,7 +96,17 @@ impl Reach {
         }
     }
 
-    pub async fn end(&self) {
+    pub async fn end(&self, runtime: &dyn Runtime) {
+        match self {
+            Self::Ours(client) => client.end().await,
+            Self::Runner { slot, .. } => {
+                let _ = runtime.stop_local_server(slot).await;
+            }
+            Self::Gateways => {}
+        }
+    }
+
+    pub async fn end_direct(&self) {
         if let Self::Ours(client) = self {
             client.end().await;
         }

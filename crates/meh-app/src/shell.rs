@@ -949,12 +949,6 @@ impl Shell {
                     self.sign_in_to(profile, window, cx);
                 }
             }
-            Wants::UpdateNow => {
-                let threads = &self.hub.read(cx).index.threads;
-                if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
-                    self.update_devices(vec![worker], window, cx);
-                }
-            }
             Wants::ChangeLimit => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
@@ -1317,17 +1311,6 @@ impl Shell {
                     }
                 }),
             ));
-        }
-        if let notes::Note::Restarting { device, .. } = note {
-            let now = ui::button("restart-now", "Update now", Weight::Quiet, cx);
-            row = row.child(match hub.is_updating(device) {
-                true => ui::busy("Updating", cx),
-                false => now
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.update_devices(vec![device], window, cx);
-                    }))
-                    .into_any_element(),
-            });
         }
         Some(row)
     }

@@ -28,8 +28,6 @@ pub struct UpdateThere {
 pub struct NewVersion {
     pub version: String,
     #[serde(default)]
-    pub by_ms: Option<u64>,
-    #[serde(default)]
     pub problem: Option<String>,
     #[serde(default)]
     pub was_sent: bool,

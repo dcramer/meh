@@ -90,7 +90,7 @@ impl CatchUp {
                 return Err(stuck.into());
             };
             let _ = self.updating.send(Some(name.clone()));
-            let caught_up = catch_up(link, name, &self.carried, self.here.get(gateway)).await;
+            let caught_up = catch_up(link, &self.carried, self.here.get(gateway)).await;
             let _ = self.updating.send(None);
             caught_up.map_err(|error| {
                 ClientError::GaveUp(format!(
@@ -103,13 +103,12 @@ impl CatchUp {
 
 async fn catch_up(
     link: &Link,
-    name: &str,
     carried: &[Carried],
     here: Option<&Here>,
 ) -> Result<(), ClientError> {
     let own = link.paired().gateway;
     let index = once_it_knows_its_build(link, own).await?;
-    if let Some(why) = why_not_now(&index, own, name) {
+    if let Some(why) = why_not_now(&index, own) {
         return Err(ClientError::GaveUp(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
@@ -181,19 +180,12 @@ async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, Cl
     Ok(index)
 }
 
-fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
-    if index
+fn why_not_now(index: &Index, own: DeviceId) -> Option<String> {
+    index
         .workers
         .get(&own)
         .is_some_and(|info| info.update.is_proving)
-    {
-        return Some(
-            "it just updated and is still checking that it works. Give it a minute".into(),
-        );
-    }
-    let mut threads = index.threads.values();
-    let is_running = threads.any(|it| it.worker == own && it.summary.now().is_running());
-    is_running.then(|| format!("{name} is running a thread. Wait for it to finish, or stop it"))
+        .then(|| "it just updated and is still checking that it works. Give it a minute".into())
 }
 
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
@@ -317,13 +309,9 @@ mod tests {
         let own = DeviceId::made_at(1);
         let mut index = Index::default();
         index.workers.insert(own, runs("0.1.0", None, None));
-        assert_eq!(why_not_now(&index, own, "atlas"), None);
+        assert_eq!(why_not_now(&index, own), None);
         index.workers.get_mut(&own).unwrap().update.is_proving = true;
-        assert!(
-            why_not_now(&index, own, "atlas")
-                .unwrap()
-                .contains("just updated")
-        );
+        assert!(why_not_now(&index, own).unwrap().contains("just updated"));
     }
 
     #[test]

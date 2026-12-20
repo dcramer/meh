@@ -133,10 +133,6 @@ impl WorkerInfo {
     }
 
     pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
-        let by_an_update = self.threads.hold.as_ref();
-        if by_an_update.is_some_and(|hold| hold.threads.contains(&thread)) {
-            return Some(HeldBy::Update);
-        }
         let line = self.threads.line.as_ref();
         line.is_some_and(|line| line.threads.contains(&thread))
             .then_some(HeldBy::Limit)
@@ -206,10 +202,9 @@ mod tests {
             "unsaved": [{ "thread": thread, "uncommitted": true, "unpushed": 2 }],
             "disk_bytes": 9,
             "update": {
-                "version": "0.42.0", "by_ms": 1, "problem": null, "was_sent": false,
+                "version": "0.42.0", "problem": null, "was_sent": false,
                 "sum": "abc", "rolled_back": null, "failed_ms": null, "again_ms": null
             },
-            "hold": null,
             "line": null,
             "is_restarting": false,
             "is_proving": true,
@@ -243,5 +238,12 @@ mod tests {
         assert_eq!(without_defaults(again), without_defaults(sent));
         let empty: WorkerInfo = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, WorkerInfo::default(), "an older one says less");
+        let thread = ThreadId::made_at(1);
+        let with_old_hold: WorkerInfo = serde_json::from_value(json!({
+            "update": { "version": "0.42.0", "by_ms": 1 },
+            "hold": { "until_ms": 1, "running": 1, "threads": [thread], "can_start_anyway": true }
+        }))
+        .unwrap();
+        assert_eq!(with_old_hold.holds(thread), None);
     }
 }

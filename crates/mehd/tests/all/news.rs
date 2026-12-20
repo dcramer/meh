@@ -11,8 +11,8 @@ use mehd::{
     home::Home,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
-        StartResult, StartScript, StartSession, StartedSession, local,
+        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
+        SignInSpec, StartResult, StartScript, StartSession, StartedSession, scripts,
     },
     store::Store,
     worker::{NewThread, Worker},
@@ -20,20 +20,45 @@ use mehd::{
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::sync::{Notify, mpsc};
 
 const MORE_THAN_THE_BROADCAST_HOLDS: usize = 1500;
 
+#[derive(Clone)]
+struct OutputSink {
+    tx: mpsc::UnboundedSender<SessionOutput>,
+    next_seq: Arc<AtomicU64>,
+}
+
+impl OutputSink {
+    fn new(tx: mpsc::UnboundedSender<SessionOutput>) -> Self {
+        Self {
+            tx,
+            next_seq: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn send(&self, output: DurableOutput) {
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self
+            .tx
+            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
+    }
+}
+
 #[derive(Default)]
 struct Office {
-    says: Mutex<HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>>,
+    says: Mutex<HashMap<ThreadId, OutputSink>>,
     slow: Mutex<Option<ThreadId>>,
     is_free: Notify,
 }
 
-struct Quiet(mpsc::UnboundedSender<SessionOutput>);
+struct Quiet(OutputSink);
 
 impl Session for Quiet {
     fn send<'a>(
@@ -42,10 +67,10 @@ impl Session for Quiet {
         _: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        let _ = self.0.send(SessionOutput::Durable(DurableOutput::Heard {
+        self.0.send(DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        }));
+        });
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
@@ -107,19 +132,22 @@ impl Catalog for Office {
 }
 
 impl Runtime for Office {
-    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         let (say, outputs) = mpsc::unbounded_channel();
-        let _ = say.send(SessionOutput::Durable(DurableOutput::Event(
-            EventKind::TurnStarted,
-        )));
-        self.says.lock().unwrap().insert(spec.thread, say.clone());
+        let sink = OutputSink::new(say);
+        sink.send(DurableOutput::Event(EventKind::TurnStarted));
+        self.says.lock().unwrap().insert(spec.thread, sink.clone());
         let is_slow = *self.slow.lock().unwrap() == Some(spec.thread);
         Box::pin(async move {
             if is_slow {
                 self.is_free.notified().await;
             }
+            static RUNS: AtomicU64 = AtomicU64::new(0);
+            let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
             Ok(StartResult::Started(StartedSession {
-                session: Box::new(Quiet(say)),
+                run_id: format!("run-{run}"),
+                runner_id: "runner-1".into(),
+                session: Box::new(Quiet(sink)),
                 id: "session".into(),
                 capabilities: Capabilities::default(),
                 outputs,
@@ -127,7 +155,7 @@ impl Runtime for Office {
         })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
@@ -141,8 +169,7 @@ impl Office {
     async fn says(&self, thread: ThreadId, kind: EventKind) {
         let has_agent = async || self.says.lock().unwrap().contains_key(&thread);
         meh_testing::until(has_agent, |has| *has).await;
-        let _ = self.says.lock().unwrap()[&thread]
-            .send(SessionOutput::Durable(DurableOutput::Event(kind)));
+        self.says.lock().unwrap()[&thread].send(DurableOutput::Event(kind));
     }
 
     async fn finishes(&self, thread: ThreadId) {

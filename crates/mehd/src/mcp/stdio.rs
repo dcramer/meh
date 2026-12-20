@@ -33,6 +33,8 @@ pub struct Start {
 pub struct Run {
     pub words: Words,
     pub programs: Programs,
+    pub on_tools_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub on_closed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
@@ -90,6 +92,8 @@ impl Program {
             rpc::connect_within(LARGEST_ANSWER as u64, check, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
+        let on_tools_changed = start.run.on_tools_changed.clone();
+        let on_closed = start.run.on_closed.clone();
         let listening = Arc::new(AtomicU64::new(NOT_LISTENING));
         let listens = listening.clone();
         tokio::spawn(async move {
@@ -104,6 +108,9 @@ impl Program {
                     Incoming::Notification { method, params } => match method.as_str() {
                         "notifications/tools/list_changed" => {
                             changed.store(true, Ordering::Relaxed);
+                            if let Some(callback) = &on_tools_changed {
+                                callback();
+                            }
                         }
                         "notifications/cancelled" => {
                             let which = params["requestId"].as_u64();
@@ -115,6 +122,9 @@ impl Program {
                     },
                     Incoming::Reply { .. } => {}
                 }
+            }
+            if let Some(callback) = &on_closed {
+                callback();
             }
         });
         Ok(Self {

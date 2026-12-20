@@ -15,11 +15,11 @@ use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepar
 use crate::aside::tests::goes_on_while_locked;
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
-    NotSent, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session as RunnerSession,
-    SessionOutput, SignInSpec, StartResult, StartScript, StartSession, StartedSession, local,
+    NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
+    Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
+    StartedSession, scripts,
 };
 use crate::spare::Spare;
-use crate::update::hold::Hold;
 use meh_link::api::{Line, UnsavedFolder};
 use meh_proto::{
     content::Data,
@@ -39,6 +39,7 @@ use std::{
     time::Duration,
 };
 
+mod attaching;
 mod cleaning;
 mod histories;
 mod holds;
@@ -88,6 +89,10 @@ struct Script {
     wont_steer: Option<NotSent>,
     while_steered: Option<Box<dyn FnOnce() + Send>>,
     sessions_made: usize,
+    run_id: String,
+    next_seq: u64,
+    acked: Vec<(String, u64)>,
+    old_runners: Vec<String>,
     session: String,
     sessions: BTreeMap<String, Session>,
     just_read: Option<Read>,
@@ -178,13 +183,16 @@ fn text_of(verb: &str, content: &[Block]) -> String {
 }
 
 impl Fake {
-    fn outputs(&self, output: SessionOutput) {
-        let script = self.0.lock().unwrap();
-        script.say.as_ref().unwrap().send(output).unwrap();
-    }
-
     fn durable(&self, output: DurableOutput) {
-        self.outputs(SessionOutput::Durable(output));
+        let mut script = self.0.lock().unwrap();
+        script.next_seq += 1;
+        let seq = script.next_seq;
+        script
+            .say
+            .as_ref()
+            .unwrap()
+            .send(SessionOutput::Durable(NumberedOutput { seq, output }))
+            .unwrap();
     }
 
     fn sync_capabilities(&self) {
@@ -432,7 +440,7 @@ impl RunnerSession for FakeSession {
                 let _ = self.interrupt(false).await;
             }
             if stop_all && let Some(thread) = thread {
-                local::stop_processes(&[thread], None).await;
+                scripts::stop_processes(&[thread], None).await;
             }
             Ok(())
         })
@@ -551,7 +559,7 @@ impl Catalog for Fake {
 }
 
 impl Runtime for Fake {
-    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         let mut script = self.0.lock().unwrap();
         script.launches.push(spec.resume.clone());
         script.is_outdated = false;
@@ -580,9 +588,12 @@ impl Runtime for Fake {
                 return Ok(StartResult::NotSignedIn);
             }
             let (say, outputs) = mpsc::unbounded_channel();
-            let (session, capabilities) = {
+            let (run_id, session, capabilities) = {
                 let mut script = self.0.lock().unwrap();
                 script.sessions_made += usize::from(spec.resume.is_none());
+                script.next_seq = 0;
+                let run_id = format!("{:032x}", rand::random::<u128>());
+                script.run_id.clone_from(&run_id);
                 let new = format!("session-{}", script.sessions_made);
                 script.session = spec.resume.unwrap_or(new);
                 script.say = Some(say);
@@ -595,10 +606,12 @@ impl Runtime for Fake {
                     steers_at_once: script.steers_at_once,
                     names_threads: script.names_threads,
                 };
-                (script.session.clone(), capabilities)
+                (run_id, script.session.clone(), capabilities)
             };
             let fake = self.clone();
             Ok(StartResult::Started(StartedSession {
+                run_id,
+                runner_id: "runner-1".into(),
                 session: Box::new(FakeSession {
                     fake,
                     session: session.clone(),
@@ -609,8 +622,19 @@ impl Runtime for Fake {
             }))
         })
     }
+    fn ack(&self, run_id: &str, seq: u64) {
+        self.0.lock().unwrap().acked.push((run_id.to_owned(), seq));
+    }
+    fn is_runner_old(&self, runner_id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .old_runners
+            .iter()
+            .any(|id| id == runner_id)
+    }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(
         &'a self,
@@ -619,13 +643,13 @@ impl Runtime for Fake {
     ) -> Reply<'a, ()> {
         Box::pin(async move {
             if program_match.is_none() {
-                local::stop_processes(threads, None).await;
+                scripts::stop_processes(threads, None).await;
             }
             Ok(())
         })
     }
     fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { local::memory().await })
+        Box::pin(async { scripts::memory().await })
     }
 }
 
@@ -987,125 +1011,13 @@ async fn one_thing_in_the_background_can_be_stopped_by_itself() {
     assert_eq!(launches, 1, "the agent goes on");
 }
 
-#[tokio::test]
-async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
-    let mut bench = Bench::new();
-    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    let both = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
-    bench.updates = bench.worker.updates();
-    let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-    bench.thread("one").await;
-    bench.started().await;
-    let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().contains(&two)).await;
-
-    let hold = Hold::new(&bench.worker, 100);
-    let three = bench.thread("three").await;
-    bench.line(|room| room.put_off().contains(&three)).await;
-    let told = hold.told();
-    assert_eq!((told.running, told.threads.len()), (1, 2));
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench.until(is_over).await;
-    bench.is_settled().await;
-    assert_eq!(
-        bench.fake.heard(),
-        ["send one"],
-        "even one that was in line"
-    );
-
-    drop(hold);
-    bench.started().await;
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench.started().await;
-    let mut heard = bench.fake.heard();
-    heard.sort();
-    assert_eq!(heard, ["send one", "send three", "send two"]);
+fn in_line(room: &Room, thread: ThreadId) -> bool {
+    room.waits_for_room()
+        .is_some_and(|line| line.threads.contains(&thread))
 }
 
 #[tokio::test]
-async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
-    let mut bench = Bench::new();
-    let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-    let hold = Hold::new(&bench.worker, 100);
-    let one = bench.thread("one").await;
-    let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().len() == 2).await;
-    assert!(bench.fake.heard().is_empty());
-
-    bench.worker.start_anyway(one).await.unwrap();
-    bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one"]);
-    assert_eq!(hold.told().threads, [two].into());
-    assert!(!bench.worker.hold_turns(), "the update waits for it");
-    bench.worker.start_anyway(one).await.unwrap();
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench.until(is_over).await;
-
-    bench.tell(one, "again").await;
-    bench.line(|room| room.put_off().contains(&one)).await;
-    assert_eq!(bench.fake.heard(), ["send one"], "that was for one turn");
-}
-
-#[tokio::test]
-async fn one_that_starts_anyway_still_waits_for_a_free_place() {
-    let mut bench = Bench::new();
-    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    let both = Arc::new(bench.fake.clone());
-    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
-    bench.updates = bench.worker.updates();
-    bench.thread("one").await;
-    bench.started().await;
-    let hold = Hold::new(&bench.worker, 100);
-    let two = bench.thread("two").await;
-    bench.line(|room| room.put_off().contains(&two)).await;
-
-    bench.worker.start_anyway(two).await.unwrap();
-    bench
-        .line(|room| room.waits_for_room().is_some_and(|it| it.threads == [two]))
-        .await;
-    assert!(hold.told().threads.is_empty(), "the update isn't why");
-    assert_eq!(bench.fake.heard(), ["send one"]);
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
-}
-
-#[tokio::test]
-async fn nothing_starts_just_to_be_cut_off_by_an_update() {
-    let bench = Bench::new();
-    let is_on = || bench.worker.shared.slots.puts_off();
-    drop(Hold::new(&bench.worker, 100));
-    assert!(!is_on());
-    Hold::new(&bench.worker, 100).until_it_restarts();
-    assert!(is_on());
-}
-
-#[tokio::test]
-async fn what_an_update_holds_outlives_the_restart_and_starts_once() {
-    let mut bench = Bench::new();
-    let old = bench.thread("one").await;
-    bench.started().await;
-    bench.finish().await;
-    let hold = Hold::new(&bench.worker, 100);
-    bench.tell(old, "two").await;
-    let new = bench.thread("three").await;
-    bench.line(|room| room.put_off().len() == 2).await;
-    hold.until_it_restarts();
-    bench.worker.stop().await;
-    bench.restart();
-    bench.started().await;
-    bench.started().await;
-    let mut heard = bench.fake.heard();
-    heard.retain(|it| it.starts_with("send"));
-    heard[1..].sort();
-    assert_eq!(heard, ["send one", "send three", "send two"]);
-    assert_eq!(people_said(&bench, old), ["one", "two"]);
-    assert_eq!(people_said(&bench, new), ["three"]);
-}
-
-#[tokio::test]
-async fn an_update_waits_for_what_runs_in_the_background() {
+async fn holding_turns_waits_for_what_runs_in_the_background() {
     let mut bench = Bench::new();
     leaves_tests_running(&mut bench).await;
     assert!(!bench.worker.hold_turns());
@@ -1710,9 +1622,7 @@ async fn a_name_is_only_asked_for_when_the_agent_gives_none() {
 async fn an_agent_names_a_thread_unless_it_has_a_name() {
     let mut bench = Bench::new();
     let named = |bench: &Bench, title: &str| {
-        let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-        say.send(SessionOutput::Durable(DurableOutput::Title(title.into())))
-            .unwrap();
+        bench.fake.durable(DurableOutput::Title(title.into()));
     };
     bench.thread("one").await;
     bench.started().await;
@@ -2082,12 +1992,9 @@ fn needs_sign_in(kind: &EventKind) -> bool {
 }
 
 fn sign_in_dies(bench: &Bench) {
-    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(SessionOutput::Durable(DurableOutput::SignedOut))
-        .unwrap();
+    bench.fake.durable(DurableOutput::SignedOut);
     let over = finished(TurnEnd::Interrupted);
-    say.send(SessionOutput::Durable(DurableOutput::Event(over)))
-        .unwrap();
+    bench.fake.durable(DurableOutput::Event(over));
 }
 
 #[tokio::test]
@@ -2481,13 +2388,11 @@ async fn a_turn_whose_agent_died_carries_on_with_a_new_one() {
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.runs("make").await;
-    let say = bench.fake.0.lock().unwrap().say.take().unwrap();
     let error = "Claude Code stopped unexpectedly".to_owned();
-    say.send(SessionOutput::Durable(DurableOutput::Ended {
-        error: Some(error),
-    }))
-    .unwrap();
-    drop(say);
+    bench
+        .fake
+        .durable(DurableOutput::Ended { error: Some(error) });
+    bench.fake.0.lock().unwrap().say = None;
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
     assert!(
@@ -2827,12 +2732,9 @@ async fn a_message_an_agent_doesnt_take_between_two_steps_goes_with_the_next_tur
 async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(SessionOutput::Durable(DurableOutput::Session(
-        "session-7".into(),
-    )))
-    .unwrap();
-    drop(say);
+    bench
+        .fake
+        .durable(DurableOutput::Session("session-7".into()));
     bench.is_settled().await;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -2848,10 +2750,7 @@ async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
 async fn an_agent_that_starts_again_is_told_if_its_session_has_no_plans() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(SessionOutput::Durable(DurableOutput::HasNoPlans(false)))
-        .unwrap();
-    drop(say);
+    bench.fake.durable(DurableOutput::HasNoPlans(false));
     bench.is_settled().await;
     bench.restart();
     bench.say_as_a_person(thread, "two").await;
@@ -2891,12 +2790,9 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
     uses(&mut bench, "three", 7).await;
     bench.fake.0.lock().unwrap().say = None;
     uses(&mut bench, "four", 5).await;
-    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(SessionOutput::Durable(DurableOutput::Session(
-        "session-7".into(),
-    )))
-    .unwrap();
-    drop(say);
+    bench
+        .fake
+        .durable(DurableOutput::Session("session-7".into()));
     uses(&mut bench, "five", 3).await;
     bench.restart();
     uses(&mut bench, "six", 1).await;

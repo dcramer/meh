@@ -21,6 +21,7 @@ const STARTS: u32 = 3;
 const GATEWAY: &str = "gateway.db";
 const SECRETS: &str = "secrets.json";
 const THREADS: &str = "threads.db";
+const THREADS_RESTORED: &str = "threads-restored";
 const PARTIAL: &str = "partial";
 const TO_FORGET: &str = "forget-the-gateway";
 const GOES_BACK: &str = "-goes-back";
@@ -93,7 +94,6 @@ impl Failed {
             rolled_back: self.did,
             failed_ms: Some(self.at_ms),
             again_ms,
-            ..NewVersion::default()
         }
     }
 }
@@ -495,13 +495,28 @@ pub fn finish_going_back(home: &Home) -> io::Result<()> {
         files.retain(|file| !file.ends_with(TRIAL));
         files.sort_by_key(|file| !file.ends_with(SECRETS));
         for file in files {
-            let own = home.0.join(file.file_name().unwrap_or_default());
+            let name = file.file_name().unwrap_or_default();
+            if name == THREADS {
+                let marker = folder(home).join(THREADS_RESTORED);
+                whole(&marker, |beside| fs::write(beside, b""))?;
+            }
+            let own = home.0.join(name);
             private::beside(&own).try_for_each(|file| private::remove(&file))?;
             private::bring_folder_to_disk(&own)?;
             put(&file, &own)?;
         }
     }
     Ok(())
+}
+
+pub fn threads_were_restored(home: &Home) -> bool {
+    folder(home).join(THREADS_RESTORED).exists()
+}
+
+pub fn clear_threads_restored(home: &Home) {
+    let marker = folder(home).join(THREADS_RESTORED);
+    let _ = private::remove(&marker);
+    let _ = private::bring_folder_to_disk(&marker);
 }
 
 fn leave_going_back(home: &Home, kept: &Path, name: &str) -> io::Result<()> {

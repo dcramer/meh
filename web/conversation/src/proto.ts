@@ -41,9 +41,7 @@ export type Call =
   | { "call": "stopAndSend" }
   | { "call": "cancelWait", wait: Id }
   | { "call": "suggestion", suggestion: Id, act: SuggestionAct }
-  | { "call": "updateNow" }
   | { "call": "changeLimit" }
-  | { "call": "startAnyway" }
   | { "call": "stopTask", task: string }
   | { "call": "broke", kind: string, error: string, stack: string }
   | { "call": "askToFix", seq: number }
@@ -126,11 +124,7 @@ export type EventKind =
 
 export type FileChange = { path: string, added: number, removed: number };
 
-export type Held =
-  | { "by": "update", device: string, left: number, of: number, can_start_anyway: boolean }
-  | { "by": "updating", device: string }
-  | { "by": "away", device: string }
-  | { "by": "limit", device: string, most: number, ahead: number };
+export type Held = { "by": "away", device: string } | { "by": "limit", device: string, most: number, ahead: number };
 
 export type HeldBy = "update" | "limit";
 

@@ -366,13 +366,6 @@ export function goesOn({ text, at_ms }: WakeUp, now: number): string {
 export function held(held: Held): { what: string; next: string } {
   const { device } = held;
   switch (held.by) {
-    case "update":
-      return {
-        what: `Queued until ${device} updates`,
-        next: `Waiting for ${count(held.left, "running thread")}.`,
-      };
-    case "updating":
-      return { what: `Updating ${device}`, next: "This starts right after." };
     case "away":
       return { what: `${device} is offline`, next: "This starts when it's back." };
     case "limit":

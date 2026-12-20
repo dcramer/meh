@@ -11,7 +11,8 @@ use crate::{
     names::{self, Named},
     new_thread, now_ms,
     problem::{self, Exit, Problem},
-    runner::{HostCall, SessionSetup},
+    runner::{CallContext, CallId, HostCall, SessionSetup},
+    store::SavedToolCall,
     traced,
     words::{self, say},
     worker::Said,
@@ -52,6 +53,9 @@ pub struct Tools {
 }
 
 type Answer = problem::Result<String>;
+
+const REPLAYED_MAY_HAVE_HAPPENED: &str =
+    "meh restarted while this ran. It may have happened anyway, so check before you call it again";
 
 fn read<T: for<'de> Deserialize<'de>>(arguments: Value) -> problem::Result<T> {
     serde_json::from_value(arguments).map_err(|error| Problem::usage(error.to_string()))
@@ -152,6 +156,17 @@ pub fn state(summary: &Summary) -> &'static str {
     }
 }
 
+pub fn ok_answer(text: &str) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": false})
+}
+
+pub(crate) fn saved_call(call_id: Option<&str>, text: &str) -> Option<SavedToolCall> {
+    call_id.map(|id| SavedToolCall {
+        id: id.to_owned(),
+        answer: ok_answer(text),
+    })
+}
+
 impl Tools {
     pub fn new() -> Arc<Self> {
         Arc::default()
@@ -167,12 +182,24 @@ impl Tools {
             .ok_or_else(|| "meh is still starting".to_owned())
     }
 
-    pub async fn run(&self, thread: ThreadId, name: &str, mut arguments: Value) -> Answer {
+    pub async fn run(&self, thread: ThreadId, name: &str, arguments: Value) -> Answer {
+        self.run_with_call(thread, None, false, name, arguments)
+            .await
+    }
+
+    async fn run_with_call(
+        &self,
+        thread: ThreadId,
+        call_id: Option<&str>,
+        replayed: bool,
+        name: &str,
+        mut arguments: Value,
+    ) -> Answer {
         let desk = self.desk()?;
         let worker = desk.worker();
         name_threads(desk, thread, &mut arguments).await?;
         match name {
-            "thread_start" => start(desk, thread, read(arguments)?).await,
+            "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
             "profile_list" => profiles::list(desk, thread).await,
             "device_list" => devices(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
@@ -186,7 +213,12 @@ impl Tools {
                     title: worker.summary(thread).map_err(say)?.title,
                 };
                 let content = vec![Block::text(introduced(&from, &message))];
-                let (id, from) = (Some(MessageId::made_at(now_ms())), Some(from));
+                let id = Some(
+                    call_id
+                        .and_then(|id| id.parse().ok())
+                        .unwrap_or_else(|| MessageId::made_at(now_ms())),
+                );
+                let from = Some(from);
                 let why = if listed.worker == desk.own() {
                     let said = Said {
                         id,
@@ -208,10 +240,12 @@ impl Tools {
                     };
                     let left = match desk.hears_once(to, listed.project).await {
                         true => desk.ask_until_answered(asked).await?,
+                        false if replayed => return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED)),
                         false => desk.ask(asked).await?,
                     };
                     left.and_then(|left| left.waits_for_you)
                 };
+                let reply = sent(why);
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
@@ -219,13 +253,15 @@ impl Tools {
                 };
                 log_error(
                     "couldn't note what a thread was told",
-                    worker.record(thread, told).await,
+                    worker
+                        .record_tool(thread, told, saved_call(call_id, &reply))
+                        .await,
                 );
-                Ok(sent(why))
+                Ok(reply)
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
-                Ok(desk.begin_wait(thread, read(arguments)?).await?)
+                Ok(desk.begin_wait(thread, read(arguments)?, call_id).await?)
             }
             "thread_read" => {
                 let One {
@@ -251,7 +287,10 @@ impl Tools {
                     thread: which,
                     title: listed.summary.title,
                 };
-                worker.record(thread, read).await.map_err(say)?;
+                worker
+                    .record_tool(thread, read, saved_call(call_id, &said))
+                    .await
+                    .map_err(say)?;
                 Ok(said)
             }
             "thread_search" => {
@@ -272,12 +311,16 @@ impl Tools {
                 } else {
                     tell(desk, which, ThreadCommand::Interrupt).await?;
                 }
+                let reply = "Stopped.".to_owned();
                 let stopped = EventKind::ThreadStopped {
                     thread: which,
                     title: all[&which].summary.title.clone(),
                 };
-                worker.record(thread, stopped).await.map_err(say)?;
-                Ok("Stopped.".to_owned())
+                worker
+                    .record_tool(thread, stopped, saved_call(call_id, &reply))
+                    .await
+                    .map_err(say)?;
+                Ok(reply)
             }
             "ask_user" => {
                 let Ask {
@@ -290,54 +333,65 @@ impl Tools {
                 }
                 let pick = pick.map(from_the_number_people_see);
                 let pick = pick.filter(|pick| *pick < choices.len());
+                let reply = "Asked. The answer comes as a message. End your turn if nothing else \
+                             is left to do."
+                    .to_owned();
                 worker
-                    .ask_user(thread, question, choices, pick)
+                    .ask_user_tool(thread, question, choices, pick, saved_call(call_id, &reply))
                     .await
                     .map_err(say)?;
-                Ok(
-                    "Asked. The answer comes as a message. End your turn if nothing else is left \
-                     to do."
-                        .to_owned(),
-                )
+                Ok(reply)
             }
-            "update_plan" => plan::update(desk, thread, read(arguments)?).await,
+            "update_plan" => plan::update(desk, thread, read(arguments)?, call_id).await,
             "thread_offer" if worker.is_chat(thread) => {
                 Err(Problem::refused("a chat can be about anything. Do it here"))
             }
-            "thread_offer" => plan::offer(desk, thread, read(arguments)?).await,
-            "thread_suggest" => plan::suggest(desk, thread, read(arguments)?).await,
-            "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?).await,
+            "thread_offer" => plan::offer(desk, thread, read(arguments)?, call_id).await,
+            "thread_suggest" => plan::suggest(desk, thread, read(arguments)?, call_id).await,
+            "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?, call_id).await,
             "reply" => {
                 let text = arguments["message"].as_str().ok_or("message is missing")?;
                 if text.trim().is_empty() {
                     return Err(Problem::usage("a reply can't be empty"));
                 }
+                let reply = "Sent.".to_owned();
                 let kind = EventKind::Replied {
-                    id: MessageId::made_at(now_ms()),
+                    id: call_id
+                        .and_then(|id| id.parse().ok())
+                        .unwrap_or_else(|| MessageId::made_at(now_ms())),
                     content: vec![Block::text(text)],
                 };
-                worker.record(thread, kind).await.map_err(say)?;
-                Ok("Sent.".to_owned())
+                worker
+                    .record_tool(thread, kind, saved_call(call_id, &reply))
+                    .await
+                    .map_err(say)?;
+                Ok(reply)
             }
             "notify" => {
                 let text = arguments["message"]
                     .as_str()
                     .ok_or("message is missing")?
                     .to_owned();
+                let reply = "Noted.".to_owned();
                 worker
-                    .record(thread, EventKind::note(text))
+                    .record_tool(thread, EventKind::note(text), saved_call(call_id, &reply))
                     .await
                     .map_err(say)?;
-                Ok("Noted.".to_owned())
+                Ok(reply)
             }
             "show" => {
                 let shown = shown(read(arguments)?).map_err(Problem::usage)?;
                 let by = "show".to_owned();
+                let reply = "Shown.".to_owned();
                 worker
-                    .record(thread, EventKind::Shown { content: shown, by })
+                    .record_tool(
+                        thread,
+                        EventKind::Shown { content: shown, by },
+                        saved_call(call_id, &reply),
+                    )
                     .await
                     .map_err(say)?;
-                Ok("Shown.".to_owned())
+                Ok(reply)
             }
             "preview" => {
                 let url = &arguments["url"];
@@ -351,15 +405,27 @@ impl Tools {
                     mime: None,
                 }];
                 let by = "preview".to_owned();
+                let reply = "Opened beside the conversation.".to_owned();
                 worker
-                    .record(thread, EventKind::Shown { content, by })
+                    .record_tool(
+                        thread,
+                        EventKind::Shown { content, by },
+                        saved_call(call_id, &reply),
+                    )
                     .await
                     .map_err(say)?;
-                Ok("Opened beside the conversation.".to_owned())
+                Ok(reply)
             }
             "extension_try" => {
+                if replayed {
+                    return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED));
+                }
                 let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
-                desk.try_extension(thread, folder).await
+                let reply = desk.try_extension(thread, folder).await?;
+                if let Some(saved) = saved_call(call_id, &reply) {
+                    let _ = worker.save_tool_call(thread, saved).await;
+                }
+                Ok(reply)
             }
             "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
                 "a chat has no repository to open a pull request in",
@@ -367,7 +433,11 @@ impl Tools {
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
                 let pr = desk.open_pr(thread, &title, &body, !ready).await?;
-                Ok(format!("Opened #{}: {}", pr.number, pr.url))
+                let reply = format!("Opened #{}: {}", pr.number, pr.url);
+                if let Some(saved) = saved_call(call_id, &reply) {
+                    let _ = worker.save_tool_call(thread, saved).await;
+                }
+                Ok(reply)
             }
             "pr_status" => {
                 let pr = desk.read_pr(thread).await?;
@@ -379,11 +449,20 @@ impl Tools {
         }
     }
 
-    async fn run_traced(&self, thread: ThreadId, name: &str, arguments: Value) -> Answer {
+    async fn run_traced(
+        &self,
+        thread: ThreadId,
+        call_id: Option<&str>,
+        replayed: bool,
+        name: &str,
+        arguments: Value,
+    ) -> Answer {
         let turn = self.desk().ok();
         let turn = turn.and_then(|desk| desk.worker().traceparent(thread));
         let span = traced::mcp("server", "tools/call", Some(name), turn.as_deref());
-        let run = self.run(thread, name, arguments).instrument(span.clone());
+        let run = self
+            .run_with_call(thread, call_id, replayed, name, arguments)
+            .instrument(span.clone());
         let answer = run.await;
         if answer.is_err() {
             meh_telemetry::failed(&span, "tool_error");
@@ -396,6 +475,7 @@ impl HostCall for Arc<Tools> {
     fn ask_server(
         &self,
         thread: ThreadId,
+        context: CallContext,
         name: String,
         method: String,
         params: Value,
@@ -403,10 +483,40 @@ impl HostCall for Arc<Tools> {
         let desk = self.desk().cloned();
         Box::pin(async move {
             let desk = desk?;
+            if let Some(run_id) = context.run_id
+                && context.after_seq > 0
+            {
+                desk.worker()
+                    .wait_saved(thread, run_id, context.after_seq)
+                    .await;
+            }
+            if method == "tools/call" {
+                if let Some(call_id) = context.call_id.as_deref()
+                    && let Ok(Some(saved)) = desk.worker().tool_call_answer(thread, call_id)
+                {
+                    return Ok(saved);
+                }
+                if context.replayed {
+                    return Err(
+                        Refusal::no_answer("meh restarted while this ran").for_whoever_called()
+                    );
+                }
+            }
+            if (context.replayed || context.after_attach) && desk.gateway().is_none() {
+                desk.wait_until_linked(std::time::Duration::from_secs(5))
+                    .await;
+            }
             let turn = desk.worker().traceparent(thread);
             let tool = traced::tool_in(&method, &params);
             let span = traced::mcp("client", &method, tool, turn.as_deref());
-            let ask = desk.proxy().agent(&desk, thread, &name, &method, params);
+            let ask = desk.proxy().agent_with_call(
+                &desk,
+                thread,
+                context.call_id.as_deref(),
+                &name,
+                &method,
+                params,
+            );
             let answer = ask.instrument(span.clone()).await;
             let answer = answer.map_err(Refusal::for_whoever_called);
             match &answer {
@@ -420,15 +530,63 @@ impl HostCall for Arc<Tools> {
         })
     }
 
-    fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value> {
+    fn call(
+        &self,
+        thread: ThreadId,
+        context: CallContext,
+        name: String,
+        arguments: Value,
+    ) -> Work<Value> {
         let tools = self.clone();
         Box::pin(async move {
-            let (text, failed) = match tools.run_traced(thread, &name, arguments).await {
+            if let Ok(desk) = tools.desk() {
+                if let Some(run_id) = context.run_id
+                    && context.after_seq > 0
+                {
+                    desk.worker()
+                        .wait_saved(thread, run_id, context.after_seq)
+                        .await;
+                }
+                if let Some(call_id) = context.call_id.as_deref()
+                    && let Ok(Some(saved)) = desk.worker().tool_call_answer(thread, call_id)
+                {
+                    return saved;
+                }
+                if context.replayed && name == "extension_try" {
+                    return json!({
+                        "content": [{"type": "text", "text": REPLAYED_MAY_HAVE_HAPPENED}],
+                        "isError": true
+                    });
+                }
+                if (context.replayed || context.after_attach) && desk.gateway().is_none() {
+                    desk.wait_until_linked(std::time::Duration::from_secs(5))
+                        .await;
+                }
+            }
+            let (text, failed) = match tools
+                .run_traced(
+                    thread,
+                    context.call_id.as_deref(),
+                    context.replayed,
+                    &name,
+                    arguments,
+                )
+                .await
+            {
                 Ok(text) => (text, false),
                 Err(problem) => (problem.to_string(), true),
             };
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
         })
+    }
+
+    fn call_done(&self, thread: ThreadId, call_id: CallId) {
+        if let Ok(desk) = self.desk() {
+            let worker = desk.worker().clone();
+            tokio::spawn(async move {
+                let _ = worker.delete_tool_call(thread, &call_id);
+            });
+        }
     }
 }
 
@@ -743,7 +901,7 @@ async fn waits_for_a_sign_in(
     its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
-async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
+async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str>) -> Answer {
     let worker = desk.worker();
     let own = worker.summary(parent).map_err(say)?;
     let id = worker.project(parent).map_err(say)?;
@@ -751,8 +909,11 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     if !state.projects.contains_key(&id) {
         return Err("this project was removed".into());
     }
+    let new_id = call_id
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(new_thread);
     let all = desk.project_threads(id).await?;
-    if going_below(&all, parent) >= MOST_AT_ONCE {
+    if !all.contains_key(&new_id) && going_below(&all, parent) >= MOST_AT_ONCE {
         let why = format!("you already have {MOST_AT_ONCE} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
@@ -802,7 +963,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         .as_deref()
         .map_or_else(|| here.clone(), |on| place::named(&state, on));
     let new = StartThread {
-        id: new_thread(),
+        id: new_id,
         on: on.clone(),
         project: id,
         profile,
@@ -839,14 +1000,6 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             }
         };
     }
-    let kind = EventKind::SubthreadStarted {
-        thread,
-        title: title.clone(),
-    };
-    log_error(
-        "couldn't note that a subthread started",
-        worker.record(parent, kind).await,
-    );
     let all = everyone(desk, parent).await.unwrap_or_default();
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
@@ -864,9 +1017,20 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         ),
         _ => String::new(),
     };
-    Ok(format!(
+    let reply = format!(
         "Started \"{title}\"{place} as {name}.{waits} Use wait to hear when it's finished."
-    ))
+    );
+    let kind = EventKind::SubthreadStarted {
+        thread,
+        title: title.clone(),
+    };
+    log_error(
+        "couldn't note that a subthread started",
+        worker
+            .record_tool(parent, kind, saved_call(call_id, &reply))
+            .await,
+    );
+    Ok(reply)
 }
 
 pub fn describe(

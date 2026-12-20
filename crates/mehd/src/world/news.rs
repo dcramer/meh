@@ -2,10 +2,7 @@ mod waits;
 
 use super::{DATABASE, HERE, MAY_REPEAT, THERE, World, database, rows, turn_ends};
 use crate::{
-    now_ms,
-    runner::{DurableOutput, SessionOutput},
-    store::inbox::begin::tests::what_was_there,
-    tools::Tools,
+    now_ms, runner::DurableOutput, store::inbox::begin::tests::what_was_there, tools::Tools,
     worker::Worker,
 };
 use meh_link::{api::Finished, shared::Setup};
@@ -235,9 +232,7 @@ async fn a_limit_is_only_news_once_someone_has_to_do_something() {
 #[tokio::test]
 async fn a_dead_sign_in_is_news() {
     let its = Family::new().await;
-    let say = its.world.crowd.0.lock().unwrap().outputs[&its.child].clone();
-    say.send(SessionOutput::Durable(DurableOutput::SignedOut))
-        .unwrap();
+    its.world.crowd.durable(its.child, DurableOutput::SignedOut);
     its.says(turn_ends(TurnEnd::Interrupted));
     let news = its.hears(1).await;
     assert!(news[0].1 && news[0].2.contains("signed out"), "{news:?}");

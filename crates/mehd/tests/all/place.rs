@@ -443,11 +443,37 @@ impl Place {
         let [socket, key] = starts.next_back().unwrap();
         [("MEH_SOCKET", socket), ("MEH_KEY", key)]
     }
+    pub fn stop_runners(&self) {
+        let run_dir = self.folder.join("home/.meh/run");
+        let mut sockets = vec![];
+        for entry in std::fs::read_dir(&run_dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("r-") && name.ends_with(".sock") {
+                if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(entry.path()) {
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                    let _ = stream.write_all(
+                        b"{\"frame\":\"req\",\"id\":1,\"body\":{\"op\":\"shutdown\"}}\n",
+                    );
+                    let mut line = String::new();
+                    let _ = BufReader::new(stream).read_line(&mut line);
+                }
+                sockets.push(entry.path());
+            }
+        }
+        if !sockets.is_empty() {
+            meh_testing::blocks_until(
+                || sockets.iter().any(|path| path.exists()),
+                |&any_left| !any_left,
+            );
+        }
+    }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         self.stop();
+        self.stop_runners();
         if std::thread::panicking() {
             let home = self.folder.join("home/.meh");
             crate::say_what_happened(&home, &self.folder.join("mehd.log"));

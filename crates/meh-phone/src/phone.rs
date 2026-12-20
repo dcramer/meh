@@ -1571,9 +1571,6 @@ impl Actor {
                     }));
                 }
             }
-            Wants::UpdateNow => {
-                self.is_elsewhere("Update it on your computer, under Settings, then Devices");
-            }
             Wants::ChangeLimit => {
                 self.is_elsewhere("Change it on your computer, under Settings, then Devices");
             }
@@ -2766,11 +2763,9 @@ mod tests {
     fn what_only_a_computer_can_do_says_so() {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
-        for call in ["updateNow", "changeLimit"] {
-            says(&mut bench, thread, json!({"call": call}));
-            let trouble = bench.trouble();
-            assert!(trouble.contains("on your computer"), "{call}: {trouble}");
-        }
+        says(&mut bench, thread, json!({"call": "changeLimit"}));
+        let trouble = bench.trouble();
+        assert!(trouble.contains("on your computer"), "{trouble}");
         says(&mut bench, thread, json!({"call": "signIn"}));
         let heard = bench.heard();
         let sign_in = heard

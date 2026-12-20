@@ -189,7 +189,7 @@ async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
 fn say_what_it_needs(info: &WorkerInfo, is_automatic: Option<bool>, out: Out) {
     if let Some(update) = &info.update.next {
         let is_automatic = is_automatic.unwrap_or(!update.went_wrong());
-        let what = updates::say(update, is_automatic, now_ms());
+        let what = updates::say(update, is_automatic);
         out.say(format!("{what}. To install it now, run: meh update"));
     }
     for problem in info.all_problems() {
@@ -247,7 +247,7 @@ fn wrong_with(
     let update = info.update.next.as_ref();
     let update = update.filter(|update| needs_a_word(update, is_automatic));
     let update = update.map(|update| {
-        let what = updates::say(update, is_automatic, now);
+        let what = updates::say(update, is_automatic);
         wrong(
             format!("{name}: {what}."),
             Some(format!("meh update {typed}")),
@@ -257,17 +257,16 @@ fn wrong_with(
 }
 
 fn needs_a_word(update: &NewVersion, is_automatic: bool) -> bool {
-    update.went_wrong() || (update.by_ms.is_none() && !is_automatic)
+    update.went_wrong() || (!is_automatic && !update.was_sent)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn update(by_ms: Option<u64>, problem: Option<&str>) -> NewVersion {
+    fn update(problem: Option<&str>) -> NewVersion {
         NewVersion {
             version: "0.4.3".into(),
-            by_ms,
             problem: problem.map(str::to_owned),
             was_sent: false,
             sum: String::new(),
@@ -277,10 +276,14 @@ mod tests {
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
-        assert!(!needs_a_word(&update(Some(5), None), true));
-        assert!(!needs_a_word(&update(None, None), true));
-        assert!(needs_a_word(&update(None, None), false));
-        assert!(needs_a_word(&update(None, Some("no network")), true));
+        assert!(!needs_a_word(&update(None), true));
+        assert!(needs_a_word(&update(None), false));
+        let sent = NewVersion {
+            was_sent: true,
+            ..update(None)
+        };
+        assert!(!needs_a_word(&sent, false));
+        assert!(needs_a_word(&update(Some("no network")), true));
     }
 
     #[test]
@@ -305,7 +308,7 @@ mod tests {
         );
         there.problems.clear();
         assert!(lines("gpu-01", &there, true).is_empty());
-        there.update.next = Some(update(None, None));
+        there.update.next = Some(update(None));
         assert_eq!(
             lines("gpu-01", &there, false),
             ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]

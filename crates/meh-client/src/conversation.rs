@@ -98,7 +98,6 @@ pub enum Wants {
     Link(String),
     Panel(Opens, String),
     SignIn,
-    UpdateNow,
     ChangeLimit,
     Copy(String),
     CopyBlock(BlockRef),
@@ -276,7 +275,6 @@ pub struct Conversation<V> {
     pr: Option<(ThreadId, Option<PrCard>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
-    updating: BTreeSet<DeviceId>,
     only: Option<(BlockRef, Block)>,
     answering: Option<Answering>,
     opening: Option<Opening>,
@@ -328,7 +326,6 @@ impl<V: View> Conversation<V> {
             pr: None,
             subthreads: None,
             held: None,
-            updating: BTreeSet::new(),
             only: None,
             answering: None,
             opening: None,
@@ -503,10 +500,6 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn set_updating(&mut self, asked: BTreeSet<DeviceId>) {
-        self.updating = asked;
-    }
-
     pub fn has_started(&mut self) -> Option<ThreadId> {
         self.started.take()
     }
@@ -530,10 +523,7 @@ impl<V: View> Conversation<V> {
             self.subthreads = subthreads;
             self.tell_subthreads();
         }
-        let held = Some((
-            thread,
-            holds::of(index, thread, |id| self.updating.contains(&id)),
-        ));
+        let held = Some((thread, holds::of(index, thread)));
         if self.held != held {
             self.held = held;
             self.tell_held();
@@ -1052,8 +1042,7 @@ impl<V: View> Conversation<V> {
                     typed: typed?,
                 }
             }
-            Said::StartAnyway
-            | Said::DontResume
+            Said::DontResume
             | Said::StopAndSend
             | Said::EditMessage { .. }
             | Said::RemoveMessage { .. }
@@ -1137,7 +1126,6 @@ impl<V: View> Conversation<V> {
                 name => Wants::Panel(name, detail),
             },
             Said::SignIn => Wants::SignIn,
-            Said::UpdateNow => Wants::UpdateNow,
             Said::ChangeLimit => Wants::ChangeLimit,
             Said::Copy { text } => Wants::Copy(text),
             Said::CopyBlock { block } => Wants::CopyBlock(block),

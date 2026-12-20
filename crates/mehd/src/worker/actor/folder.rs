@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     now_ms,
-    runner::{ScriptKind, StartScript},
+    runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
     store::{
         Change,
@@ -26,7 +26,8 @@ pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 
 type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-pub(super) type SettingUp = Beside<std::result::Result<(), String>>;
+pub(super) type SettingUp = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
+pub(super) type CleaningRun = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
 pub(super) type Unpacking = Beside<Result<Unpacked>>;
 
 pub(super) enum Unpacked {
@@ -35,11 +36,11 @@ pub(super) enum Unpacked {
 }
 
 pub(super) struct Cleaning {
-    script: String,
-    pub(super) running: SettingUp,
+    script: Option<String>,
+    pub(super) running: CleaningRun,
     merged_at: Option<String>,
     on_unsaved: OnUnsaved,
-    done: oneshot::Sender<Result<Cleanup>>,
+    done: Option<oneshot::Sender<Result<Cleanup>>>,
 }
 
 impl Actor {
@@ -71,6 +72,23 @@ impl Actor {
         Ok(meh_telemetry::blocking(work).await??)
     }
 
+    pub(in crate::worker) fn attach_cleanup_script(&mut self, attached: AttachedScript) {
+        let script_id = attached.script_id;
+        let script = (!attached.script.is_empty()).then_some(attached.script);
+        let mut running = attached.running;
+        self.cleaning = Some(Cleaning {
+            script,
+            running: Box::pin(async move {
+                let done = (&mut running.done).await;
+                running.disarm();
+                (Some(script_id), done)
+            }),
+            merged_at: None,
+            on_unsaved: OnUnsaved::Keep,
+            done: None,
+        });
+    }
+
     pub(super) async fn clean(
         &mut self,
         cleanup: Option<String>,
@@ -78,6 +96,15 @@ impl Actor {
         on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
+        if let Some(cleaning) = self.cleaning.as_mut()
+            && cleaning.done.is_none()
+        {
+            cleaning.script = cleanup.or_else(|| cleaning.script.take());
+            cleaning.merged_at = merged_at;
+            cleaning.on_unsaved = on_unsaved;
+            cleaning.done = Some(done);
+            return;
+        }
         match self.can_clean(cleanup.as_deref(), on_unsaved).await {
             Ok(None) => {}
             Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
@@ -96,10 +123,10 @@ impl Actor {
         let runs = script.clone();
         let runtime = self.shared.runtime.clone();
         self.cleaning = Some(Cleaning {
-            script,
+            script: Some(script),
             running: Box::pin(async move {
                 let path = search_path::to_start(thread).await.map(|(_, value)| value);
-                let mut running = runtime
+                let mut running = match runtime
                     .start_script(StartScript {
                         thread,
                         kind: ScriptKind::Cleanup,
@@ -109,12 +136,19 @@ impl Actor {
                         path,
                         limit_ms: CLEANUP_LIMIT.as_millis() as u64,
                     })
-                    .await?;
-                (&mut running.done).await
+                    .await
+                {
+                    Ok(running) => running,
+                    Err(error) => return (None, Err(error)),
+                };
+                let id = running.id.clone();
+                let done = (&mut running.done).await;
+                running.disarm();
+                (id, done)
             }),
             merged_at,
             on_unsaved,
-            done,
+            done: Some(done),
         });
     }
 
@@ -148,10 +182,16 @@ impl Actor {
         Ok((!can_go.await??).then_some(Cleanup::Kept))
     }
 
-    pub(super) async fn cleaned_up(&mut self, result: std::result::Result<(), String>) {
+    pub(super) async fn cleaned_up(
+        &mut self,
+        (script_id, result): (Option<ScriptId>, std::result::Result<(), String>),
+    ) {
         let Some(cleaning) = self.cleaning.take() else {
             return;
         };
+        if let Some(script_id) = script_id {
+            self.shared.runtime.ack_script(&script_id);
+        }
         let _ = self
             .shared
             .runtime
@@ -164,21 +204,36 @@ impl Actor {
             let removed = self
                 .remove_folder(cleaning.merged_at, cleaning.on_unsaved)
                 .await;
-            return drop(cleaning.done.send(removed));
+            if let Some(done) = cleaning.done {
+                let _ = done.send(removed);
+            }
+            return;
         };
         let mut local = self.next_local();
         let before = local.cleanup_failed.take();
         let mut change = Change::default();
-        if before.is_none_or(|(_, script)| script != cleaning.script) {
+        let should_note = match &cleaning.script {
+            Some(script) => {
+                let changed = before.is_none_or(|(_, prev)| prev != *script);
+                local.cleanup_failed = Some((now_ms(), script.clone()));
+                changed
+            }
+            None => {
+                local.cleanup_failed = before;
+                local.cleanup_failed.is_none()
+            }
+        };
+        if should_note {
             change.events.push(EventKind::note(format!(
                 "The project's cleanup script failed, so this thread's worktree is still here. \
                      meh tries again once a day.\n{error}"
             )));
         }
-        local.cleanup_failed = Some((now_ms(), cleaning.script));
         change.local = Some(local);
         self.happened(change);
-        let _ = cleaning.done.send(Ok(Cleanup::Kept));
+        if let Some(done) = cleaning.done {
+            let _ = done.send(Ok(Cleanup::Kept));
+        }
     }
 
     pub(super) async fn stop_cleaning(&mut self) {
@@ -189,7 +244,9 @@ impl Actor {
                 .runtime
                 .stop_processes(&[self.thread], None)
                 .await;
-            let _ = cleaning.done.send(Ok(Cleanup::Kept));
+            if let Some(done) = cleaning.done {
+                let _ = done.send(Ok(Cleanup::Kept));
+            }
         }
     }
 
@@ -328,6 +385,18 @@ impl Actor {
         let _ = done.send(restored.unwrap_or(Ok(())));
     }
 
+    pub(super) fn attach_setup(&mut self, attached: AttachedScript) {
+        let thread = self.thread;
+        let script_id = attached.script_id;
+        let mut running = attached.running;
+        self.setup = Some(Box::pin(async move {
+            let done = (&mut running.done).await;
+            running.disarm();
+            search_path::may_have_changed(thread);
+            (Some(script_id), done)
+        }));
+    }
+
     pub(super) fn begin_setup(&mut self) -> bool {
         if self.setup.is_some() {
             return true;
@@ -352,14 +421,20 @@ impl Actor {
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
-            meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
+            if let Err(error) =
+                meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|copied| {
+                        copied.map_err(|e| format!("couldn't copy the project's files: {e}"))
+                    })
+            {
+                return (None, Err(error));
+            }
             match setup.script {
                 Some(script) => {
                     let path = search_path::to_start(thread).await.map(|(_, value)| value);
-                    let mut running = runtime
+                    let mut running = match runtime
                         .start_script(StartScript {
                             thread,
                             kind: ScriptKind::Setup,
@@ -369,19 +444,31 @@ impl Actor {
                             path,
                             limit_ms: SETUP_LIMIT.as_millis() as u64,
                         })
-                        .await?;
+                        .await
+                    {
+                        Ok(running) => running,
+                        Err(error) => return (None, Err(error)),
+                    };
+                    let id = running.id.clone();
                     let done = (&mut running.done).await;
+                    running.disarm();
                     search_path::may_have_changed(thread);
-                    done
+                    (id, done)
                 }
-                None => Ok(()),
+                None => (None, Ok(())),
             }
         }));
         true
     }
 
-    pub(super) fn set_up(&mut self, result: std::result::Result<(), String>) {
+    pub(super) fn set_up(
+        &mut self,
+        (script_id, result): (Option<ScriptId>, std::result::Result<(), String>),
+    ) {
         self.setup = None;
+        if let Some(script_id) = script_id {
+            self.pending_script_acks.push(script_id);
+        }
         let mut local = self.next_local();
         local.made_with = local.setup.take();
         let made_with = local.made_with.as_ref();

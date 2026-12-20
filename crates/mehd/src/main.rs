@@ -18,8 +18,40 @@ use tokio::signal::unix::{SignalKind, signal};
 const BEFORE_STARTING_AGAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
-    let asked = match cli::begin(std::env::args_os().collect()) {
+    let begin = cli::begin(std::env::args_os().collect());
+    let asked = match begin {
         Begin::Service(asked) => asked,
+        Begin::Runner(args) if args.detach => {
+            return match mehd::runner::server::spawn_detached(&args) {
+                Ok(pid) => {
+                    println!("{pid}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("mehd runner: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Begin::Runner(args) => {
+            let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    eprintln!("mehd runner: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            return match runtime.block_on(mehd::runner::server::run(args)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("mehd runner: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Begin::Done(code) => return code,
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -144,7 +176,8 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             daemon.stop().await;
             None
         }
-        _ => Some(daemon.stop_once_signed_in().await),
+        Next::Update(_) | Next::GoBack(_) => Some(daemon.stop_once_signed_in(true).await),
+        Next::Stop => Some(daemon.stop_once_signed_in(false).await),
     };
     if let (Next::Stop | Next::Again, Some(trial)) = (&next, &trial) {
         trial.was_stopped(&home);

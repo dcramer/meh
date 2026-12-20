@@ -38,6 +38,7 @@ fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
          DROP TABLE connector_calls;
          DROP TABLE connector_days;
          DROP TABLE connector_names;
+         DROP TABLE tool_calls;
          PRAGMA user_version = 11",
     )
     .unwrap();

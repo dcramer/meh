@@ -23,16 +23,6 @@ impl UnsavedFolder {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Hold {
-    pub until_ms: u64,
-    pub running: usize,
-    pub threads: BTreeSet<ThreadId>,
-    #[serde(default)]
-    pub can_start_anyway: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Line {
     pub most: u32,
     pub threads: Vec<ThreadId>,
@@ -44,7 +34,6 @@ pub struct ThreadsThere {
     pub stale: BTreeSet<ThreadId>,
     pub unsaved: Vec<UnsavedFolder>,
     pub disk_bytes: u64,
-    pub hold: Option<Hold>,
     pub line: Option<Line>,
     pub branches: BTreeMap<ThreadId, String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

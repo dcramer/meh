@@ -30,8 +30,8 @@ use mehd::{
     link,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
-        StartResult, StartScript, StartSession, StartedSession, local,
+        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
+        SignInSpec, StartResult, StartScript, StartSession, StartedSession, scripts,
     },
     store::Store,
     worker::Worker,
@@ -42,7 +42,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -56,7 +56,19 @@ use tokio::{
 pub const TAKES_LONG: &str = "Take your time";
 pub const ASKS: &str = "Ask me first";
 
-struct Echo(mpsc::UnboundedSender<SessionOutput>);
+struct Echo {
+    tx: mpsc::UnboundedSender<SessionOutput>,
+    next_seq: AtomicU64,
+}
+
+impl Echo {
+    fn send_durable(&self, output: DurableOutput) {
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self
+            .tx
+            .send(SessionOutput::Durable(NumberedOutput { seq, output }));
+    }
+}
 
 impl Session for Echo {
     fn send<'a>(
@@ -65,15 +77,13 @@ impl Session for Echo {
         content: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        let heard = SessionOutput::Durable(DurableOutput::Heard {
+        let heard = DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        });
+        };
         if content.contains(&Block::text(TAKES_LONG)) {
-            let _ = self.0.send(SessionOutput::Durable(DurableOutput::Event(
-                EventKind::TurnStarted,
-            )));
-            let _ = self.0.send(heard);
+            self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
+            self.send_durable(heard);
             return Box::pin(async { Ok(()) });
         }
         let finished = EventKind::TurnFinished {
@@ -89,14 +99,10 @@ impl Session for Echo {
             offer: None,
         };
         let asked = content.contains(&Block::text(ASKS)).then_some(asked);
-        let _ = self.0.send(SessionOutput::Durable(DurableOutput::Event(
-            EventKind::TurnStarted,
-        )));
-        let _ = self.0.send(heard);
+        self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
+        self.send_durable(heard);
         for kind in asked.into_iter().chain([finished]) {
-            let _ = self
-                .0
-                .send(SessionOutput::Durable(DurableOutput::Event(kind)));
+            self.send_durable(DurableOutput::Event(kind));
         }
         Box::pin(async { Ok(()) })
     }
@@ -173,11 +179,18 @@ impl Catalog for Echoes {
 }
 
 impl Runtime for Echoes {
-    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
+        static RUNS: AtomicU64 = AtomicU64::new(0);
+        let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
         let (say, outputs) = mpsc::unbounded_channel();
-        Box::pin(async {
+        Box::pin(async move {
             Ok(StartResult::Started(StartedSession {
-                session: Box::new(Echo(say)),
+                run_id: format!("run-{run}"),
+                runner_id: "runner-1".into(),
+                session: Box::new(Echo {
+                    tx: say,
+                    next_seq: AtomicU64::new(0),
+                }),
                 id: "echo".into(),
                 capabilities: Capabilities::default(),
                 outputs,
@@ -185,7 +198,7 @@ impl Runtime for Echoes {
         })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })

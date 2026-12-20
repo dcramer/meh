@@ -202,3 +202,151 @@ async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
         assert_eq!(said(&there, child).len(), 2, "{restarts:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tool_call_starts_and_sends_once_after_the_sender_restarts_before_saving() {
+    let mut office = Office::new().await;
+    let there = office.remote.desk.clone();
+    let gateway = office.remote.net.gateway.clone();
+    let start_id = ThreadId::made_at(crate::place::now_ms()).to_string();
+    let start_ctx = mehd::runner::CallContext {
+        call_id: Some(start_id.clone()),
+        run_id: None,
+        after_seq: 0,
+        replayed: false,
+        after_attach: false,
+    };
+    let tools = Tools::new();
+    tools.connect(office.own.clone());
+    let first_start = tokio::spawn({
+        let tools = tools.clone();
+        let parent = office.parent;
+        let ctx = start_ctx.clone();
+        async move {
+            mehd::runner::HostCall::call(
+                &tools,
+                parent,
+                ctx,
+                "thread_start".to_owned(),
+                json!({"prompt": TASK, "on": "gpu-01"}),
+            )
+            .await
+        }
+    });
+    let all = async || {
+        there
+            .worker()
+            .all()
+            .unwrap()
+            .into_keys()
+            .collect::<Vec<_>>()
+    };
+    meh_testing::until(all, |all| all.len() == 1).await;
+    let child = all().await[0];
+    has_heard(&there, child, 1).await;
+    first_start.abort();
+    assert_eq!(
+        office
+            .own
+            .worker()
+            .tool_call_answer(office.parent, &start_id)
+            .unwrap(),
+        None
+    );
+
+    office.links(gateway.clone(), false).await;
+    let replay_start = mehd::runner::HostCall::call(
+        &tools,
+        office.parent,
+        mehd::runner::CallContext {
+            replayed: true,
+            ..start_ctx
+        },
+        "thread_start".to_owned(),
+        json!({"prompt": TASK, "on": "gpu-01"}),
+    )
+    .await;
+    assert_eq!(replay_start["isError"], false, "{replay_start}");
+    assert!(
+        replay_start["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Started"),
+        "{replay_start}"
+    );
+    assert_eq!(there.worker().all().unwrap().len(), 1);
+    assert_eq!(said(&there, child).len(), 1);
+    assert_eq!(
+        office
+            .own
+            .worker()
+            .tool_call_answer(office.parent, &start_id)
+            .unwrap(),
+        Some(replay_start)
+    );
+
+    office.links(gateway.clone(), true).await;
+    let send_id = MessageId::made_at(crate::place::now_ms()).to_string();
+    let send_ctx = mehd::runner::CallContext {
+        call_id: Some(send_id.clone()),
+        run_id: None,
+        after_seq: 0,
+        replayed: false,
+        after_attach: false,
+    };
+    let first_send = tokio::spawn({
+        let tools = tools.clone();
+        let parent = office.parent;
+        let ctx = send_ctx.clone();
+        async move {
+            mehd::runner::HostCall::call(
+                &tools,
+                parent,
+                ctx,
+                "thread_send".to_owned(),
+                json!({"thread": child, "message": TOLD}),
+            )
+            .await
+        }
+    });
+    has_heard(&there, child, 2).await;
+    first_send.abort();
+    assert_eq!(
+        office
+            .own
+            .worker()
+            .tool_call_answer(office.parent, &send_id)
+            .unwrap(),
+        None
+    );
+
+    office.links(gateway, false).await;
+    let replay_send = mehd::runner::HostCall::call(
+        &tools,
+        office.parent,
+        mehd::runner::CallContext {
+            replayed: true,
+            ..send_ctx
+        },
+        "thread_send".to_owned(),
+        json!({"thread": child, "message": TOLD}),
+    )
+    .await;
+    assert_eq!(replay_send["isError"], false, "{replay_send}");
+    assert!(
+        replay_send["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Sent"),
+        "{replay_send}"
+    );
+    assert_eq!(said(&there, child).len(), 2);
+    assert_eq!(
+        office
+            .own
+            .worker()
+            .tool_call_answer(office.parent, &send_id)
+            .unwrap(),
+        Some(replay_send)
+    );
+}

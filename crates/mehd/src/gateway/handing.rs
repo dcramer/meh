@@ -230,7 +230,7 @@ impl<'a> Fleet<'a> {
 
     fn goes_by_itself(&self, id: DeviceId) -> bool {
         let new = self.is_on_its_way(id);
-        new.is_some_and(|new| new.was_sent || new.by_ms.is_some() || !self.index.state.no_updates)
+        new.is_some_and(|new| new.was_sent || !self.index.state.no_updates)
     }
 
     fn why_not(&self, id: DeviceId, build: &Build) -> Result<(), String> {

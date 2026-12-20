@@ -578,7 +578,7 @@ async fn one_that_cant_be_put_in_place_leaves_the_old_one_running() {
     assert!(!updates.join("trial.json").exists());
 
     std::fs::remove_dir(in_its_way).unwrap();
-    place.done("meh update --yes");
+    place.done("meh update");
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
     assert_eq!(std::fs::read(&mehd).unwrap(), newer);

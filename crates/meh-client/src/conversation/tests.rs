@@ -6,10 +6,7 @@ use crate::{
     sidebar::tests::Bench as Threads,
     tells::Platform,
 };
-use meh_link::{
-    api::{Hold, agents::ModelsOf},
-    keys::DeviceKey,
-};
+use meh_link::{api::agents::ModelsOf, keys::DeviceKey};
 use meh_proto::{event::BackgroundTask, id::ProfileId};
 use meh_testing::Pretend as _;
 use serde_json::json;
@@ -499,27 +496,6 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     assert_eq!(bench.page.printed("two").unwrap().output, "ok");
     bench.page.close();
     assert!(bench.page.printed("two").is_none());
-}
-
-#[tokio::test]
-async fn an_update_you_asked_for_shows_before_the_gateway_says_so() {
-    let mut threads = Threads::new();
-    let thread = threads.thread("a", |_| {});
-    let worker = threads.worker;
-    threads.thread("b", |summary| summary.pretend("running", true));
-    has_device(&mut threads, worker, "atlas");
-    let info = threads.index.workers.get_mut(&worker).expect("a worker");
-    info.threads.hold = Some(Hold {
-        threads: [thread].into(),
-        ..Hold::default()
-    });
-    let mut bench = bench(threads);
-    bench.ready();
-    bench.page.open(&bench.board, thread, None);
-    assert_eq!(bench.told("held")[0]["held"]["by"], "update");
-    bench.page.set_updating([worker].into());
-    bench.page.shows(&bench.board);
-    assert_eq!(bench.told("held")[0]["held"]["by"], "updating");
 }
 
 #[tokio::test]

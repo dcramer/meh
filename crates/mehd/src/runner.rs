@@ -1,22 +1,40 @@
-pub mod local;
+pub mod client;
+pub mod engine;
+pub mod scripts;
+pub mod server;
+pub mod services;
+pub mod transport;
 pub mod wire;
 
+pub use crate::mcp::Refusal;
+pub use crate::screens::Followed;
 pub use wire::*;
 
 use crate::{
     adapter::{ItsSkills, Reply, Work},
-    mcp::Refusal,
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
+};
+use meh_link::{
+    api::{Input, Open},
+    pairing::Bytes,
+    release::Version,
 };
 use meh_proto::{
     content::Block,
     event::ModelChoice,
+    extension::Works,
     id::{QuestionId, ThreadId},
+    profile::Harness,
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin};
-use tokio::sync::mpsc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+};
+use tokio::sync::{broadcast, mpsc};
 
 impl From<RpcError> for NotSent {
     fn from(error: RpcError) -> Self {
@@ -28,17 +46,34 @@ impl From<RpcError> for NotSent {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CallContext {
+    pub call_id: Option<CallId>,
+    pub run_id: Option<RunId>,
+    pub after_seq: u64,
+    pub replayed: bool,
+    pub after_attach: bool,
+}
+
 pub trait HostCall: Send + Sync {
-    fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value>;
+    fn call(
+        &self,
+        thread: ThreadId,
+        context: CallContext,
+        name: String,
+        arguments: Value,
+    ) -> Work<Value>;
     fn ask_server(
         &self,
         _thread: ThreadId,
+        _context: CallContext,
         _name: String,
         _method: String,
         _params: Value,
     ) -> Work<Result<Value, Refusal>> {
         Box::pin(async { Err("there's no such server".into()) })
     }
+    fn call_done(&self, _thread: ThreadId, _call_id: CallId) {}
 }
 
 pub trait SessionSetup: HostCall {
@@ -79,10 +114,52 @@ pub trait Session: Send + Sync {
 }
 
 pub struct StartedSession {
+    pub run_id: RunId,
+    pub runner_id: String,
     pub session: Box<dyn Session>,
     pub id: String,
     pub capabilities: Capabilities,
     pub outputs: mpsc::UnboundedReceiver<SessionOutput>,
+}
+
+pub struct AttachedSession {
+    pub run_id: RunId,
+    pub runner_id: String,
+    pub thread: ThreadId,
+    pub harness: Harness,
+    pub session: Box<dyn Session>,
+    pub session_id: String,
+    pub program_version: Option<Version>,
+    pub program_match: Option<ProgramMatch>,
+    pub capabilities: Capabilities,
+    pub in_turn: bool,
+    pub ended: bool,
+    pub pending_question: Option<QuestionId>,
+    pub in_flight: Vec<String>,
+    pub sent: Vec<String>,
+    pub last_seq: u64,
+    pub outputs: mpsc::UnboundedReceiver<SessionOutput>,
+}
+
+pub struct AttachedScript {
+    pub script_id: ScriptId,
+    pub thread: ThreadId,
+    pub kind: ScriptKind,
+    pub script: String,
+    pub running: RunningScript,
+}
+
+#[derive(Default)]
+pub struct Attached {
+    pub sessions: BTreeMap<ThreadId, AttachedSession>,
+    pub scripts: BTreeMap<ThreadId, AttachedScript>,
+    pub servers: Vec<ServerInventory>,
+    pub pending_calls: BTreeSet<(ThreadId, CallId)>,
+}
+
+pub struct StartedLocalServer {
+    pub era: String,
+    pub hello: Value,
 }
 
 pub enum StartResult {
@@ -93,6 +170,7 @@ pub enum StartResult {
 }
 
 pub struct RunningScript {
+    pub id: Option<ScriptId>,
     pub done: Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
     cancel: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -103,9 +181,19 @@ impl RunningScript {
         cancel: impl FnOnce() + Send + 'static,
     ) -> Self {
         Self {
+            id: None,
             done: Box::pin(done),
             cancel: Some(Box::new(cancel)),
         }
+    }
+
+    pub fn with_id(mut self, id: ScriptId) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    pub fn disarm(&mut self) {
+        self.cancel = None;
     }
 
     pub fn cancel(&mut self) {
@@ -122,7 +210,11 @@ impl Drop for RunningScript {
 }
 
 pub trait Runtime: Send + Sync {
-    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult>;
+    fn start_session(
+        &self,
+        spec: StartSession,
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'_, StartResult>;
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript>;
     fn stop_processes<'a>(
         &'a self,
@@ -130,4 +222,95 @@ pub trait Runtime: Send + Sync {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
     fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>>;
+    fn ack(&self, _run_id: &str, _seq: u64) {}
+    fn ack_script(&self, _script_id: &str) {}
+    fn is_runner_old(&self, _runner_id: &str) -> bool {
+        false
+    }
+    fn using_paths(&self) -> Vec<PathBuf> {
+        vec![]
+    }
+    fn working_harnesses(&self) -> BTreeSet<Harness> {
+        BTreeSet::new()
+    }
+    fn set_tokens(&self, _tokens: BTreeMap<String, String>) {}
+
+    fn start_local_server(&self, _spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
+        Box::pin(async { Err("local servers aren't supported".into()) })
+    }
+    fn local_server_request<'a>(
+        &'a self,
+        _slot: &'a str,
+        _method: &'a str,
+        _params: Value,
+    ) -> Reply<'a, Value, Refusal> {
+        Box::pin(async { Err("local servers aren't supported".into()) })
+    }
+    fn local_server_list_tools<'a>(&'a self, _slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
+        Box::pin(async { Err("local servers aren't supported".into()) })
+    }
+    fn local_server_is_closed(&self, _slot: &str) -> bool {
+        true
+    }
+    fn local_server_tools_changed(&self, _slot: &str) -> bool {
+        false
+    }
+    fn stop_local_server<'a>(&'a self, _slot: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_thread_servers(&self, _thread: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn see_screens(&self, _thread: ThreadId, _after: u64) -> Reply<'_, Open> {
+        Box::pin(async { Ok(Open::default()) })
+    }
+    fn has_screen(&self, _thread: ThreadId, _by: &str, _id: &str) -> bool {
+        false
+    }
+    fn follow_screen<'a>(
+        &'a self,
+        _thread: ThreadId,
+        _by: &'a str,
+        _id: &'a str,
+        _takes_video: bool,
+    ) -> Reply<'a, Followed> {
+        Box::pin(async { Err("that closed".to_owned()) })
+    }
+    fn use_screen<'a>(
+        &'a self,
+        _thread: ThreadId,
+        _by: &'a str,
+        _id: &'a str,
+        _inputs: Vec<Input>,
+    ) -> Reply<'a, Option<String>> {
+        Box::pin(async { Err("that closed".to_owned()) })
+    }
+
+    fn start_terminal(&self, _spec: TerminalSpec) -> Reply<'_, ()> {
+        Box::pin(async { Err("terminals aren't supported".to_owned()) })
+    }
+    fn is_terminal_open(&self, _id: &str) -> bool {
+        false
+    }
+    fn has_terminal_succeeded(&self, _id: &str) -> bool {
+        false
+    }
+    fn take_terminal_success(&self, _id: &str) -> bool {
+        false
+    }
+    fn replay_terminal<'a>(&'a self, _id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn write_terminal<'a>(&'a self, _id: &'a str, _bytes: Vec<u8>) -> Reply<'a, ()> {
+        Box::pin(async { Err("that terminal has closed".to_owned()) })
+    }
+    fn resize_terminal(&self, _id: &str, _rows: u16, _columns: u16) {}
+    fn close_terminal(&self, _id: &str) {}
+    fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
+        None
+    }
+    fn extension_works(&self) -> Work<(String, Works)> {
+        Box::pin(std::future::pending())
+    }
 }

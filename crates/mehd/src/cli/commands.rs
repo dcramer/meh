@@ -69,7 +69,7 @@ pub enum Command {
         #[arg(help = "How many lines", long, short = 'n', default_value_t = 50)]
         lines: usize,
     },
-    #[command(about = "Update meh now, if there's anything newer")]
+    #[command(about = "Update meh, if there's anything newer")]
     Update {
         #[arg(
             help = "Another device of yours. Defaults to this one",
@@ -80,9 +80,7 @@ pub enum Command {
         all: bool,
         #[arg(help = "Just check, don't install", long)]
         check: bool,
-        #[arg(help = "Don't ask first, even if threads are running there", long)]
-        yes: bool,
-        #[arg(help = "Install this mehd there, once nothing's running. Only works on a device whose mehd you built", long, value_name = "FILE", conflicts_with_all = ["all", "check", "yes"])]
+        #[arg(help = "Install this mehd there. Only works on a device whose mehd you built", long, value_name = "FILE", conflicts_with_all = ["all", "check"])]
         from: Option<std::path::PathBuf>,
     },
     #[command(about = "Start mehd in the background, or restart it")]

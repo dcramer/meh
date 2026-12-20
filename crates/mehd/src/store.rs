@@ -96,7 +96,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 18] = [
+const STEPS: [Step; 19] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -138,7 +138,28 @@ const STEPS: [Step; 18] = [
     Step::Sql(connector_calls::STEP),
     Step::Sql(search::WHO),
     Step::Sql(connector_names::STEP),
+    Step::Sql(
+        "CREATE TABLE tool_calls (
+             thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+             id TEXT NOT NULL,
+             answer TEXT NOT NULL,
+             at_ms INTEGER NOT NULL,
+             PRIMARY KEY (thread, id)
+         ) STRICT, WITHOUT ROWID;",
+    ),
 ];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedRun {
+    pub id: String,
+    pub acked: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedToolCall {
+    pub id: String,
+    pub answer: serde_json::Value,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Local {
@@ -183,6 +204,8 @@ pub struct Local {
     pub counted: Tally,
     #[serde(default)]
     pub has_no_plans: bool,
+    #[serde(default)]
+    pub run: Option<SavedRun>,
 }
 
 impl Local {
@@ -204,6 +227,7 @@ pub struct Change {
     pub local: Option<Local>,
     pub items: Vec<ItemChange>,
     pub pull_request: Option<ItsPullRequest>,
+    pub tool_calls: Vec<SavedToolCall>,
 }
 
 impl Change {
@@ -212,6 +236,7 @@ impl Change {
             && self.items.is_empty()
             && self.local.is_none()
             && self.pull_request.is_none()
+            && self.tool_calls.is_empty()
     }
 
     pub fn and(&mut self, next: Self) {
@@ -231,6 +256,7 @@ impl Change {
             }));
         self.local = next.local.or(self.local.take());
         self.pull_request = next.pull_request.or(self.pull_request.take());
+        self.tool_calls.extend(next.tool_calls);
     }
 }
 
@@ -723,6 +749,85 @@ impl Store {
         let deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
         Ok(deleted.contains(&thread))
     }
+
+    pub fn tool_call_answer(
+        &self,
+        thread: ThreadId,
+        id: &str,
+    ) -> Result<Option<serde_json::Value>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT answer FROM tool_calls WHERE thread = ?1 AND id = ?2")?;
+        let answer: Option<String> = query
+            .query_row(params![thread.to_string(), id], |row| row.get(0))
+            .optional()?;
+        answer
+            .map(|answer| serde_json::from_str(&answer).map_err(StoreError::from))
+            .transpose()
+    }
+
+    pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM tool_calls WHERE thread = ?1 AND id = ?2",
+            params![thread.to_string(), id],
+        )?;
+        Ok(())
+    }
+
+    pub fn keep_only_tool_calls(&mut self, keep: &BTreeSet<(ThreadId, String)>) -> Result<()> {
+        if keep.is_empty() {
+            self.db.execute("DELETE FROM tool_calls", [])?;
+            return Ok(());
+        }
+        let tx = self.db.transaction()?;
+        let stale: Vec<(String, String)> = {
+            let mut query = tx.prepare("SELECT thread, id FROM tool_calls")?;
+            let rows = query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut stale = vec![];
+            for row in rows {
+                let (thread, id) = row?;
+                let is_pending = thread
+                    .parse::<ThreadId>()
+                    .ok()
+                    .is_some_and(|parsed| keep.contains(&(parsed, id.clone())));
+                if !is_pending {
+                    stale.push((thread, id));
+                }
+            }
+            stale
+        };
+        for (thread, id) in stale {
+            tx.execute(
+                "DELETE FROM tool_calls WHERE thread = ?1 AND id = ?2",
+                params![thread, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn answered_text(&self, thread: ThreadId, question: QuestionId) -> Result<Option<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1
+             AND body ->> '$.kind' = 'answered'
+             AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
+        )?;
+        let body: Option<String> = query
+            .query_row(params![thread.to_string(), question.to_string()], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        let event: Event = serde_json::from_str(&body)?;
+        Ok(match event.kind {
+            EventKind::Answered { answer, .. } => Some(answer),
+            _ => None,
+        })
+    }
 }
 
 fn write(
@@ -748,6 +853,14 @@ fn write(
     }
     if let Some(its) = &change.pull_request {
         pull_requests::know(db, thread, its)?;
+    }
+    for call in &change.tool_calls {
+        let answer = serde_json::to_string(&call.answer)?;
+        db.execute(
+            "INSERT OR REPLACE INTO tool_calls (thread, id, answer, at_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![thread.to_string(), call.id, answer, at_ms.cast_signed()],
+        )?;
     }
     inbox::note_whats_coming(db, thread, &mut summary)?;
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
@@ -1116,7 +1229,7 @@ pub mod tests {
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
-                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0"
+                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1406,5 +1519,79 @@ pub mod tests {
         assert!(store.was_deleted(second).unwrap());
         store.delete(third, 8 * day).unwrap();
         assert!(!store.was_deleted(first).unwrap());
+    }
+
+    #[test]
+    fn tool_call_answers_and_run_progress_save_with_old_databases() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..17]).unwrap();
+        let mut store = Store::of(db, None);
+        let (thread, _) = with_thread(&mut store);
+        let mut store = Store::prepare(store.db, None).unwrap();
+        assert_eq!(store.local(thread).unwrap().run, None);
+
+        let mut local = store.local(thread).unwrap();
+        local.run = Some(SavedRun {
+            id: "run-1".to_owned(),
+            acked: 3,
+        });
+        let question = QuestionId::made_at(4);
+        let change = Change {
+            events: vec![
+                EventKind::Asked {
+                    id: question,
+                    question: "Which?".into(),
+                    choices: vec![],
+                    pick: None,
+                    blocks: true,
+                    offer: None,
+                },
+                EventKind::Answered {
+                    id: question,
+                    answer: "Red".into(),
+                    device: meh_proto::id::DeviceId::made_at(1),
+                    queued: false,
+                },
+            ],
+            local: Some(local.clone()),
+            items: vec![],
+            tool_calls: vec![SavedToolCall {
+                id: "call-1".to_owned(),
+                answer: serde_json::json!({"ok": true}),
+            }],
+            ..Change::default()
+        };
+        store.commit(thread, 10, &change).unwrap();
+        assert_eq!(store.local(thread).unwrap().run, local.run);
+        assert_eq!(
+            store.tool_call_answer(thread, "call-1").unwrap(),
+            Some(serde_json::json!({"ok": true}))
+        );
+        assert_eq!(
+            store.answered_text(thread, question).unwrap().as_deref(),
+            Some("Red")
+        );
+        store
+            .commit(
+                thread,
+                11,
+                &Change {
+                    tool_calls: vec![SavedToolCall {
+                        id: "call-2".to_owned(),
+                        answer: serde_json::json!({"keep": true}),
+                    }],
+                    ..Change::default()
+                },
+            )
+            .unwrap();
+        let keep = BTreeSet::from([(thread, "call-2".to_owned())]);
+        store.keep_only_tool_calls(&keep).unwrap();
+        assert_eq!(store.tool_call_answer(thread, "call-1").unwrap(), None);
+        assert_eq!(
+            store.tool_call_answer(thread, "call-2").unwrap(),
+            Some(serde_json::json!({"keep": true}))
+        );
+        store.delete_tool_call(thread, "call-2").unwrap();
+        assert_eq!(store.tool_call_answer(thread, "call-2").unwrap(), None);
     }
 }

@@ -1,23 +1,11 @@
 use meh_link::api::{Index, WorkerInfo};
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::HeldBy,
-};
+use meh_proto::{id::ThreadId, thread::HeldBy};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum Held {
-    Update {
-        device: String,
-        left: usize,
-        of: usize,
-        can_start_anyway: bool,
-    },
-    Updating {
-        device: String,
-    },
     Away {
         device: String,
     },
@@ -28,41 +16,18 @@ pub enum Held {
     },
 }
 
-pub fn of(index: &Index, thread: ThreadId, is_asked: impl Fn(DeviceId) -> bool) -> Option<Held> {
+pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
     let worker = index.threads.get(&thread)?.worker;
     let info = index.workers.get(&worker)?;
     let by = info.holds(thread)?;
     let device = index.state.devices.get(&worker)?.name.clone();
-    if info.update.is_restarting || (by == HeldBy::Update && is_asked(worker)) {
-        return Some(Held::Updating { device });
-    }
-    if !info.online {
+    if info.is_away() {
         return Some(Held::Away { device });
     }
     match by {
-        HeldBy::Update => by_an_update(index, worker, info, device),
         HeldBy::Limit => by_the_limit(info, thread, device),
+        HeldBy::Update => None,
     }
-}
-
-fn by_an_update(
-    index: &Index,
-    worker: DeviceId,
-    info: &WorkerInfo,
-    device: String,
-) -> Option<Held> {
-    let hold = info.threads.hold.as_ref()?;
-    let there = index.threads.values().filter(|it| it.worker == worker);
-    let left = there.filter(|it| it.summary.now().is_running()).count();
-    if left == 0 {
-        return Some(Held::Updating { device });
-    }
-    Some(Held::Update {
-        device,
-        left,
-        of: hold.running.max(left),
-        can_start_anyway: hold.can_start_anyway,
-    })
 }
 
 fn by_the_limit(info: &WorkerInfo, thread: ThreadId, device: String) -> Option<Held> {
@@ -78,13 +43,7 @@ fn by_the_limit(info: &WorkerInfo, thread: ThreadId, device: String) -> Option<H
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::{
-        api::{Hold, Line},
-        keys::DeviceKey,
-        pairing::DeviceKind,
-        shared::Device,
-    };
-    use meh_proto::event::BackgroundTask;
+    use meh_link::{api::Line, keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_testing::Pretend as _;
 
     fn device() -> Device {
@@ -103,82 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_thats_held_says_how_many_go_first() {
-        let mut bench = Bench::new();
-        bench.index.state.devices.insert(bench.worker, device());
-        let running = bench.thread("Running", |summary| summary.pretend("running", true));
-        let held = bench.thread("Held", |summary| summary.pretend("due", true));
-        let index = &mut bench.index;
-        let nobody = |_| false;
-        assert_eq!(of(index, held, nobody), None);
-        index.workers.entry(bench.worker).or_default().online = true;
-
-        index.workers.entry(bench.worker).or_default().threads.hold = Some(Hold {
-            until_ms: 100,
-            running: 3,
-            threads: [held].into(),
-            can_start_anyway: true,
-        });
-        let device = || "linux-02".to_owned();
-        let expected = Held::Update {
-            device: device(),
-            left: 1,
-            of: 3,
-            can_start_anyway: true,
-        };
-        let updating = Some(Held::Updating { device: device() });
-        assert_eq!(of(index, held, nobody), Some(expected));
-        assert_eq!(of(index, running, nobody), None);
-        assert_eq!(of(index, held, |_| true), updating, "at once");
-        index
-            .threads
-            .get_mut(&running)
-            .unwrap()
-            .summary
-            .pretend("running", false);
-        assert_eq!(of(index, held, nobody), updating, "nothing's left");
-        let its = &mut index.threads.get_mut(&held).unwrap().summary;
-        its.pretend("held", HeldBy::Update);
-        its.background = vec![BackgroundTask {
-            id: "b".into(),
-            subject: "./dev test".into(),
-            since_ms: None,
-        }];
-        let left = of(index, held, nobody);
-        assert!(
-            matches!(left, Some(Held::Update { left: 1, .. })),
-            "what it left running goes first: {left:?}"
-        );
-    }
-
-    #[test]
-    fn a_held_thread_follows_its_device_through_the_update() {
-        let mut bench = Bench::new();
-        bench.index.state.devices.insert(bench.worker, device());
-        bench.thread("Cut off", |summary| summary.pretend("running", true));
-        let held = bench.thread("Held", |summary| summary.pretend("due", true));
-        let index = &mut bench.index;
-        let info = index.workers.entry(bench.worker).or_default();
-        info.online = true;
-        info.threads.hold = Some(Hold {
-            threads: [held].into(),
-            ..Hold::default()
-        });
-        let device = || "linux-02".to_owned();
-        let mut shown = |change: fn(&mut WorkerInfo)| {
-            change(index.workers.get_mut(&bench.worker).unwrap());
-            of(index, held, |_| false)
-        };
-        let updating = Some(Held::Updating { device: device() });
-        assert_eq!(shown(|info| info.update.is_restarting = true), updating);
-        assert_eq!(shown(|info| info.online = false), updating);
-        let away = Some(Held::Away { device: device() });
-        assert_eq!(shown(|info| info.update.is_restarting = false), away);
-        let back = shown(|info| (info.online, info.threads.hold) = (true, None));
-        assert_eq!(back, None);
-    }
-
-    #[test]
     fn a_thread_in_line_says_how_many_start_before_it() {
         let mut bench = Bench::new();
         bench.index.state.devices.insert(bench.worker, device());
@@ -192,19 +75,27 @@ mod tests {
             threads: vec![first, second],
         });
         info.online = true;
-        let nobody = |_| false;
         let limit = |ahead| Held::Limit {
             device: "linux-02".into(),
             most: 1,
             ahead,
         };
-        assert_eq!(of(index, first, nobody), Some(limit(0)));
-        assert_eq!(of(index, second, nobody), Some(limit(1)));
-        assert_eq!(of(index, running, nobody), None);
-        index.workers.get_mut(&bench.worker).unwrap().online = false;
+        assert_eq!(of(index, first), Some(limit(0)));
+        assert_eq!(of(index, second), Some(limit(1)));
+        assert_eq!(of(index, running), None);
+        let worker = index.workers.get_mut(&bench.worker).unwrap();
+        worker.online = false;
+        worker.update.is_restarting = true;
+        assert_eq!(of(index, first), Some(limit(0)));
+        index
+            .workers
+            .get_mut(&bench.worker)
+            .unwrap()
+            .update
+            .is_restarting = false;
         let away = Held::Away {
             device: "linux-02".into(),
         };
-        assert_eq!(of(index, first, nobody), Some(away));
+        assert_eq!(of(index, first), Some(away));
     }
 }

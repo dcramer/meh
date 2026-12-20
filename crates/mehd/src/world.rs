@@ -11,8 +11,8 @@ use crate::{
     now_ms,
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
-        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
-        StartResult, StartScript, StartSession, StartedSession, local,
+        NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
+        SignInSpec, StartResult, StartScript, StartSession, StartedSession, scripts,
     },
     store::Store,
     worker::{NewThread, Worker},
@@ -56,6 +56,7 @@ struct Heard {
 struct Room {
     heard: Vec<Heard>,
     outputs: HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>,
+    next_seq: HashMap<ThreadId, u64>,
     is_led: bool,
     cant_start: bool,
 }
@@ -83,17 +84,26 @@ impl Crowd {
         crowd
     }
 
+    fn durable(&self, thread: ThreadId, output: DurableOutput) {
+        let mut room = self.0.lock().unwrap();
+        let next = room.next_seq.entry(thread).or_default();
+        *next += 1;
+        let seq = *next;
+        let _ = room.outputs[&thread].send(SessionOutput::Durable(NumberedOutput { seq, output }));
+    }
+
     fn say(&self, thread: ThreadId, kind: EventKind) {
-        let room = self.0.lock().unwrap();
-        let _ = room.outputs[&thread].send(SessionOutput::Durable(DurableOutput::Event(kind)));
+        self.durable(thread, DurableOutput::Event(kind));
     }
 
     fn names(&self, thread: ThreadId, handover: &str) {
-        let room = self.0.lock().unwrap();
-        let _ = room.outputs[&thread].send(SessionOutput::Durable(DurableOutput::Heard {
-            handover: handover.to_owned(),
-            is_saved: true,
-        }));
+        self.durable(
+            thread,
+            DurableOutput::Heard {
+                handover: handover.to_owned(),
+                is_saved: true,
+            },
+        );
     }
 
     fn finish(&self, thread: ThreadId, title: &str) {
@@ -232,13 +242,17 @@ impl Catalog for Crowd {
 }
 
 impl Runtime for Crowd {
-    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+    fn start_session(&self, spec: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         if self.0.lock().unwrap().cant_start {
             return Box::pin(async { Ok(StartResult::Failed("It can't start".to_owned())) });
         }
         let (say, outputs) = mpsc::unbounded_channel();
         let thread = spec.thread;
-        self.0.lock().unwrap().outputs.insert(thread, say);
+        {
+            let mut room = self.0.lock().unwrap();
+            room.outputs.insert(thread, say);
+            room.next_seq.insert(thread, 0);
+        }
         let title = spec.title.unwrap_or_default();
         let id = format!("session of {title}");
         let crowd = self.clone();
@@ -254,6 +268,8 @@ impl Runtime for Crowd {
         };
         Box::pin(async move {
             Ok(StartResult::Started(StartedSession {
+                run_id: format!("{:032x}", rand::random::<u128>()),
+                runner_id: "crowd".to_owned(),
                 session: Box::new(member),
                 id,
                 capabilities,
@@ -262,7 +278,7 @@ impl Runtime for Crowd {
         })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { Ok(local::start_script(spec)) })
+        Box::pin(async move { Ok(scripts::start_script(spec)) })
     }
     fn stop_processes<'a>(
         &'a self,
@@ -270,7 +286,7 @@ impl Runtime for Crowd {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
-            local::stop_processes(threads, program_match).await;
+            scripts::stop_processes(threads, program_match).await;
             Ok(())
         })
     }

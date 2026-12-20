@@ -16,9 +16,12 @@ use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slo
 use crate::{
     now_ms,
     panics::{Panics, panicked},
-    runner::{DurableOutput, EphemeralOutput, SessionOutput},
+    runner::{
+        AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
+        SessionOutput,
+    },
     store::{
-        Change, Local, Store, StoreError,
+        Change, Local, SavedRun, Store, StoreError,
         inbox::{self as items, Body, GoesOn, Id, ItemChange, Known, NewItem},
     },
     traced::Traced,
@@ -26,11 +29,12 @@ use crate::{
 };
 use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, Unpacking, finished};
+use handing::wasnt_taken;
 use meh_proto::{
     content::Block,
     event::{CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     id::{DeviceId, MessageId, QuestionId, ThreadId},
-    thread::Summary,
+    thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Arrival, Fact, State, What, arrives, look_again_at};
 use process::{Next, Process};
@@ -45,7 +49,7 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::Instant,
 };
-use writing::{Unsaved, stopped};
+use writing::{Unsaved, failed, stopped};
 
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
@@ -79,7 +83,6 @@ impl Shared {
             cleaning: None,
             slot: None,
             waiting: None,
-            starts_anyway: false,
             traced: Traced::default(),
             tries_again: false,
             tried_sign_in: 0,
@@ -96,6 +99,10 @@ impl Shared {
             settling: vec![],
             rests_at: None,
             writes_at: None,
+            pending_ack: None,
+            pending_script_acks: vec![],
+            waiting_saved: vec![],
+            reconcile: None,
         })
     }
 
@@ -150,6 +157,20 @@ impl Shared {
 
 type WaitingForSlot = Pin<Box<dyn Future<Output = Slot> + Send>>;
 
+struct WaitingSaved {
+    run_id: RunId,
+    seq: u64,
+    done: oneshot::Sender<()>,
+}
+
+struct Reconcile {
+    run_id: RunId,
+    target_seq: u64,
+    in_flight: Vec<String>,
+    sent: Vec<String>,
+    deliver_answer: Option<(QuestionId, String)>,
+}
+
 pub(super) struct Actor {
     shared: Arc<Shared>,
     thread: ThreadId,
@@ -164,7 +185,6 @@ pub(super) struct Actor {
     cleaning: Option<Cleaning>,
     slot: Option<Slot>,
     waiting: Option<WaitingForSlot>,
-    starts_anyway: bool,
     traced: Traced,
     tries_again: bool,
     tried_sign_in: u64,
@@ -181,9 +201,137 @@ pub(super) struct Actor {
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<Instant>,
     writes_at: Option<Instant>,
+    pending_ack: Option<(RunId, u64)>,
+    pending_script_acks: Vec<ScriptId>,
+    waiting_saved: Vec<WaitingSaved>,
+    reconcile: Option<Reconcile>,
 }
 
 impl Actor {
+    pub(super) fn attach_session(&mut self, session: AttachedSession) {
+        let is_running = self.summary.as_stored().running || (session.in_turn && !session.ended);
+        if is_running && self.slot.is_none() {
+            self.slot = Some(self.shared.slots.count());
+        }
+        let mut deliver_answer = None;
+        if let Some(question) = session.pending_question {
+            if self.summary.question == Some(question) {
+                self.native = Some(question);
+                self.outlived = false;
+            } else if let Ok(Some(answer)) = self
+                .shared
+                .store
+                .with(|store| store.answered_text(self.thread, question))
+            {
+                deliver_answer = Some((question, answer));
+            }
+        }
+        let reconcile = Reconcile {
+            run_id: session.run_id.clone(),
+            target_seq: session.last_seq,
+            in_flight: session.in_flight.clone(),
+            sent: session.sent.clone(),
+            deliver_answer,
+        };
+        let counted = self.local.counted.clone();
+        self.process.attach(session, counted);
+        self.reconcile = Some(reconcile);
+    }
+
+    pub(super) fn attach_setup_script(&mut self, script: crate::runner::AttachedScript) {
+        if self.summary.as_stored().running && self.slot.is_none() {
+            self.slot = Some(self.shared.slots.count());
+        }
+        self.attach_setup(script);
+    }
+
+    pub(super) fn reconciling(&self) -> bool {
+        self.reconcile.is_some()
+    }
+
+    fn has_saved(&self, run_id: &str, seq: u64) -> bool {
+        if seq == 0 {
+            return true;
+        }
+        if self
+            .local
+            .run
+            .as_ref()
+            .is_some_and(|run| run.id == run_id && run.acked >= seq)
+        {
+            return true;
+        }
+        self.process.run_id() != Some(run_id)
+    }
+
+    pub(super) fn wake_waiting_saved(&mut self) {
+        let mut remaining = vec![];
+        for waiting in std::mem::take(&mut self.waiting_saved) {
+            if self.has_saved(&waiting.run_id, waiting.seq) {
+                let _ = waiting.done.send(());
+            } else {
+                remaining.push(waiting);
+            }
+        }
+        self.waiting_saved = remaining;
+    }
+
+    pub(super) fn wake_all_waiting_saved(&mut self) {
+        for waiting in self.waiting_saved.drain(..) {
+            let _ = waiting.done.send(());
+        }
+    }
+
+    async fn maybe_finish_reconcile(&mut self) {
+        let ready = self
+            .reconcile
+            .as_ref()
+            .is_some_and(|rec| self.has_saved(&rec.run_id, rec.target_seq));
+        if !ready {
+            return;
+        }
+        let Some(rec) = self.reconcile.take() else {
+            return;
+        };
+        let mut missing = vec![];
+        for handover in &self.handed {
+            if !rec.in_flight.contains(handover) && !rec.sent.contains(handover) {
+                missing.push(handover.clone());
+            }
+        }
+        if !missing.is_empty() {
+            let mut local = self.next_local();
+            let mut items = vec![];
+            for handover in missing {
+                if !self.summary.as_stored().running && local.began_with.as_ref() == Some(&handover)
+                {
+                    local.began_with = None;
+                }
+                items.push(ItemChange::ComeBack {
+                    handover,
+                    is_doubtful: false,
+                });
+            }
+            self.happened(Change {
+                items,
+                local: Some(local),
+                ..Change::default()
+            });
+        }
+        if let Some((question, answer)) = rec.deliver_answer
+            && let Some(session) = self.process.session()
+            && let Err(error) = session.answer(question, &answer).await
+        {
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                question = %question,
+                "exception.message" = %error,
+                "couldn't pass a saved answer to the agent"
+            );
+        }
+        self.look_soon(false);
+    }
+
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
         self.look_soon(false);
         self.end_step().await;
@@ -207,6 +355,21 @@ impl Actor {
                         self.settling.push(reply);
                         continue;
                     }
+                    if let Command::WaitSaved { run_id, seq, done } = command {
+                        self.catch_up().await;
+                        if self.has_saved(&run_id, seq) {
+                            let _ = done.send(());
+                        } else {
+                            self.waiting_saved.push(WaitingSaved { run_id, seq, done });
+                        }
+                        let _ = reply.send(Ok(()));
+                        continue;
+                    }
+                    if matches!(command, Command::Detach) {
+                        self.detach_for_restart().await;
+                        let _ = reply.send(Ok(()));
+                        return;
+                    }
                     if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
@@ -219,7 +382,7 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Ask { .. } | Command::Record(_) | Command::Ready) {
+                    if matches!(command, Command::Ask { .. } | Command::Record { .. } | Command::Ready) {
                         self.catch_up().await;
                     }
                     self.look_soon(matches!(command, Command::ToolDone));
@@ -254,7 +417,7 @@ impl Actor {
                 }
                 result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
                 slot = turn_came(&mut self.waiting) => {
-                    (self.slot, self.waiting, self.starts_anyway) = (Some(slot), None, false);
+                    (self.slot, self.waiting) = (Some(slot), None);
                     self.look_soon(false);
                 }
             }
@@ -273,9 +436,11 @@ impl Actor {
 
     async fn end_step(&mut self) {
         loop {
+            self.maybe_finish_reconcile().await;
             while let Some(between) = self.looks.take() {
                 self.take_in();
                 self.do_whats_next(between).await;
+                self.maybe_finish_reconcile().await;
             }
             self.stop_if_full().await;
             if self.looks.is_none() {
@@ -370,7 +535,7 @@ impl Actor {
                 self.commit(named)?;
             }
             Command::Tell { events, item } => self.tell(events, item)?,
-            Command::Wait(wait) => self.wait_for(wait).await?,
+            Command::Wait { wait, tool_call } => self.wait_for(wait, tool_call).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
@@ -396,42 +561,52 @@ impl Actor {
                     cut_off: stored.cut_off,
                 })?;
             }
-            Command::StartAnyway => {
-                let is_held = self.waiting.is_some() && self.shared.slots.puts_off();
-                if is_held && !self.starts_anyway {
-                    self.waiting = None;
-                    self.starts_anyway = true;
-                }
-            }
             Command::Renew => self.process.gets_new_tools(),
             Command::Ask {
                 question,
                 choices,
                 pick,
                 offer,
+                tool_call,
             } => {
                 if self.summary.question.is_some() && !self.outlived {
                     return Err(WorkerError::AlreadyAsking);
                 }
                 let id = QuestionId::made_at(now_ms());
-                self.log(EventKind::Asked {
-                    id,
-                    question,
-                    choices,
-                    pick,
-                    blocks: false,
-                    offer,
+                self.commit(Change {
+                    events: vec![EventKind::Asked {
+                        id,
+                        question,
+                        choices,
+                        pick,
+                        blocks: false,
+                        offer,
+                    }],
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
                 })?;
             }
-            Command::EndSuggestion { id, end } => {
+            Command::EndSuggestion { id, end, tool_call } => {
                 let store = &self.shared.store;
                 let open = store.with(|store| store.suggestions(self.thread))?;
                 if !open.iter().any(|(_, suggestion)| suggestion.id == id) {
                     return Err(WorkerError::NoSuggestion);
                 }
-                self.log(EventKind::SuggestionOver { id, end })?;
+                self.commit(Change {
+                    events: vec![EventKind::SuggestionOver { id, end }],
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
             }
-            Command::Record(kind) => self.log(kind)?,
+            Command::Record { kind, tool_call } => self.commit(Change {
+                events: vec![kind],
+                tool_calls: tool_call.into_iter().collect(),
+                ..Change::default()
+            })?,
+            Command::SaveToolCall(tool_call) => self.commit(Change {
+                tool_calls: vec![tool_call],
+                ..Change::default()
+            })?,
             Command::Skills(reply) => {
                 let session = self.process.session();
                 let _ = reply.send(session.and_then(|session| session.skills()));
@@ -467,7 +642,11 @@ impl Actor {
                 let _ = done.send(self.let_go_of_some().await?);
             }
             Command::Know(_) | Command::Interrupt(_) | Command::ToolDone | Command::Ready => {}
-            Command::Delete | Command::Quit | Command::Settle => {
+            Command::Delete
+            | Command::Quit
+            | Command::Detach
+            | Command::Settle
+            | Command::WaitSaved { .. } => {
                 unreachable!("handled by the loop")
             }
         }
@@ -704,33 +883,78 @@ impl Actor {
 
     fn output(&mut self, output: Option<SessionOutput>) {
         match output {
-            Some(SessionOutput::Durable(output)) => match output {
-                DurableOutput::Event(kind) => self.agent_did(kind),
-                DurableOutput::Session(session) => {
-                    let mut local = self.next_local();
-                    local.leave_session();
-                    local.session = Some(session.clone());
-                    self.process.set_session_id(session);
-                    self.process.counts_from(local.counted.clone());
-                    self.keep(local);
+            Some(SessionOutput::Durable(NumberedOutput { seq, output })) => {
+                let run_id = self.process.run_id().map(str::to_owned);
+                if let Some(run_id) = &run_id
+                    && seq > 0
+                {
+                    let already = self
+                        .next_local()
+                        .run
+                        .as_ref()
+                        .is_some_and(|run| run.id == *run_id && run.acked >= seq);
+                    if already {
+                        self.shared.runtime.ack(run_id, seq);
+                        return;
+                    }
+                    self.pending_ack = Some((run_id.clone(), seq));
                 }
-                DurableOutput::HasNoPlans(has_none) => {
-                    let mut local = self.next_local();
-                    local.has_no_plans = has_none;
-                    self.keep(local);
+                match output {
+                    DurableOutput::Event(kind) => self.agent_did(kind),
+                    DurableOutput::Session(session) => {
+                        let mut local = self.next_local();
+                        local.leave_session();
+                        local.session = Some(session.clone());
+                        self.process.set_session_id(session);
+                        self.process.counts_from(local.counted.clone());
+                        self.keep(local);
+                    }
+                    DurableOutput::HasNoPlans(has_none) => {
+                        let mut local = self.next_local();
+                        local.has_no_plans = has_none;
+                        self.keep(local);
+                    }
+                    DurableOutput::Title(title) => {
+                        let named = self.named(title);
+                        self.happened(named);
+                    }
+                    DurableOutput::SignedOut => {
+                        let signed_out = self.signed_out();
+                        self.record(signed_out);
+                    }
+                    DurableOutput::Heard { handover, is_saved } => self.heard(handover, is_saved),
+                    DurableOutput::Dropped(handover) => self.dropped(handover),
+                    DurableOutput::Ended { error } => self.agent_died(error),
+                    DurableOutput::SendFailed {
+                        handover,
+                        is_steer,
+                        error,
+                    } => self.send_failed(handover, is_steer, error),
+                    DurableOutput::AnswerFailed { question, error } => {
+                        tracing::warn!(
+                            "gen_ai.conversation.id" = %self.thread,
+                            question = %question,
+                            "exception.message" = %error,
+                            "couldn't pass an answer to the agent"
+                        );
+                    }
                 }
-                DurableOutput::Title(title) => {
-                    let named = self.named(title);
-                    self.happened(named);
+                if let Some((run_id, seq)) = self.pending_ack.take() {
+                    let saved = self
+                        .next_local()
+                        .run
+                        .as_ref()
+                        .is_some_and(|run| run.id == run_id && run.acked >= seq);
+                    if !saved {
+                        let mut local = self.next_local();
+                        local.run = Some(SavedRun {
+                            id: run_id,
+                            acked: seq,
+                        });
+                        self.keep(local);
+                    }
                 }
-                DurableOutput::SignedOut => {
-                    let signed_out = self.signed_out();
-                    self.record(signed_out);
-                }
-                DurableOutput::Heard { handover, is_saved } => self.heard(handover, is_saved),
-                DurableOutput::Dropped(handover) => self.dropped(handover),
-                DurableOutput::Ended { error } => self.agent_died(error),
-            },
+            }
             Some(SessionOutput::Ephemeral(output)) => match output {
                 EphemeralOutput::Live(live) => {
                     let _ = self.shared.updates.send(Update::Live {
@@ -755,6 +979,41 @@ impl Actor {
             },
             None => self.agent_died(None),
         }
+    }
+
+    fn send_failed(&mut self, handover: String, is_steer: bool, error: NotSent) {
+        if !self.handed.contains(&handover) {
+            return;
+        }
+        if is_steer {
+            if error == NotSent::Unsure {
+                return;
+            }
+            self.happened(Change {
+                items: vec![ItemChange::ComeBack {
+                    handover,
+                    is_doubtful: false,
+                }],
+                ..Change::default()
+            });
+            return;
+        }
+        if error == NotSent::Unsure {
+            self.look_soon(false);
+            return self.agent_was_cut_off(None);
+        }
+        if error == NotSent::Stopped {
+            let change = wasnt_taken(&handover);
+            self.happened(change);
+            self.look_soon(false);
+            return self.leave_agent(Change::default());
+        }
+        let mut local = self.next_local();
+        local.hold.set(WaitsForYou::Failed);
+        let mut change = wasnt_taken(&handover);
+        change.events.push(failed(&error.to_string()));
+        change.local = Some(local);
+        self.happened(change);
     }
 
     fn agent_died(&mut self, error: Option<String>) {
@@ -892,6 +1151,21 @@ impl Actor {
             ..Change::default()
         });
         self.look_soon(false);
+    }
+
+    pub(super) fn is_already_ended(&self, run_id: &str, last_seq: u64) -> bool {
+        self.local
+            .run
+            .as_ref()
+            .is_some_and(|run| run.id == run_id && run.acked >= last_seq)
+    }
+
+    pub(super) fn has_setup(&self) -> bool {
+        self.local.setup.is_some()
+    }
+
+    pub(super) fn can_attach_cleanup(&self) -> bool {
+        self.summary.archived.is_some() && !self.local.removed
     }
 }
 

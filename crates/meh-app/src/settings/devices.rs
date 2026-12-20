@@ -127,7 +127,7 @@ impl Shell {
             .filter_map(|answer| {
                 if answer == Answer::Update {
                     let act = update.act?;
-                    return Some(self.update_button(id, act, update.starts_itself, cx));
+                    return Some(self.update_button(id, act, cx));
                 }
                 let key = format!("{answer:?}-{}", ask.tag());
                 let label = asks::label(answer, about);
@@ -364,9 +364,7 @@ impl Shell {
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
                 .detail(match on {
-                    true => {
-                        "This app, meh's extensions, and each device once nothing's running on it."
-                    }
+                    true => "This app, meh's extensions, and each device.",
                     false => "A device 14 days behind takes no new work until it's updated.",
                 })
                 .control(switch),
@@ -481,7 +479,7 @@ impl Shell {
         }
         if self.has_failed_to_update(id, update, cx) {
             let act = self.sign(id, update, cx).and_then(|sign| sign.act);
-            let button = act.map(|act| self.update_button(id, act, false, cx));
+            let button = act.map(|act| self.update_button(id, act, cx));
             let row = failed(update.words.clone(), cx);
             rows.push(match button {
                 Some(button) => row.control(button).render(cx),
@@ -622,25 +620,16 @@ impl Shell {
         }
         let row = Row::new("meh").detail(joined(&[words]));
         let row = match sign {
-            Some(Sign { act: Some(act), .. }) => {
-                row.control(self.update_button(id, act, update.starts_itself, cx))
-            }
+            Some(Sign { act: Some(act), .. }) => row.control(self.update_button(id, act, cx)),
             Some(sign) => row.show(self.sign_icon(id, sign, cx)),
             None => row,
         };
         Some(row.render(cx))
     }
 
-    fn update_button(
-        &self,
-        id: DeviceId,
-        act: Act,
-        starts_itself: bool,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    fn update_button(&self, id: DeviceId, act: Act, cx: &Context<Self>) -> Stateful<Div> {
         let words = match act {
             Act::TryAgain => "Try again",
-            _ if starts_itself => "Update now",
             _ => "Update",
         };
         let key = SharedString::from(format!("update-{id}"));
@@ -653,32 +642,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hub = self.hub.read(cx);
-        let starts = ids
-            .iter()
-            .filter(|id| devices::starts_now(&hub.index, **id));
-        let stops: Vec<_> = starts.filter(|id| self.running_on(**id, cx) > 0).collect();
-        let running = stops.iter().map(|id| self.running_on(**id, cx));
-        let running = running.sum::<usize>() as u64;
-        if running == 0 {
-            return self.start_new_versions(&ids, window, cx);
-        }
-        let names: Vec<_> = stops.iter().map(|id| hub.device_name(**id)).collect();
-        let (verb, they_stop) = match running {
-            1 => ("is", "It stops, and goes"),
-            _ => ("are", "They stop, and go"),
-        };
-        self.confirm(
-            format!("Update {} now?", words::all(&names)),
-            format!(
-                "{} {verb} running there. {they_stop} on after the update.",
-                words::count(running, "thread")
-            ),
-            "Update now",
-            then(move |shell, window, cx| shell.start_new_versions(&ids, window, cx)),
-            window,
-            cx,
-        );
+        self.start_new_versions(&ids, window, cx);
     }
 
     fn start_new_versions(

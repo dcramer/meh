@@ -244,11 +244,6 @@ impl Hub {
         self.network.handle()
     }
 
-    pub fn is_updating(&self, id: DeviceId) -> bool {
-        let info = self.index.workers.get(&id);
-        self.updates.is_asked(id) || info.is_some_and(|info| info.update.is_restarting)
-    }
-
     pub fn is_gateway_updating(&self) -> bool {
         let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
         gateway.zip(self.gone_since).is_some_and(|(id, since)| {

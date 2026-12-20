@@ -96,7 +96,7 @@ impl Going {
     }
 }
 
-fn wasnt_taken(handover: &str) -> Change {
+pub(super) fn wasnt_taken(handover: &str) -> Change {
     let comes_back = ItemChange::ComeBack {
         handover: handover.to_owned(),
         is_doubtful: false,
@@ -222,7 +222,6 @@ impl Actor {
     }
 
     async fn start_turn(&mut self, going: Going, is_counted: bool) {
-        self.starts_anyway = false;
         let content = self.content_of(&going, 0).unwrap_or_default();
         self.begin_trace(&content);
         let span = self.traced.span();
@@ -468,13 +467,12 @@ impl Actor {
     }
 
     pub(super) fn line_up(&mut self) {
-        let (slots, starts_anyway) = (&self.shared.slots, self.starts_anyway);
-        self.slot = slots.take(starts_anyway);
+        let slots = &self.shared.slots;
+        self.slot = slots.take();
         if self.slot.is_some() {
-            self.starts_anyway = false;
             return self.look_soon(false);
         }
-        let place = slots.line_up(self.thread, starts_anyway);
+        let place = slots.line_up(self.thread);
         self.waiting = Some(Box::pin(place.comes()));
     }
 

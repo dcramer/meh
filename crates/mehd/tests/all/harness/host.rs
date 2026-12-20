@@ -1,7 +1,7 @@
 use meh_proto::id::ThreadId;
 use mehd::{
     adapter::{Refusal, Work},
-    runner::{HostCall, SessionSetup},
+    runner::{CallContext, HostCall, SessionSetup},
 };
 use serde_json::{Value, json};
 use std::{
@@ -70,6 +70,7 @@ impl HostCall for Meh {
     fn ask_server(
         &self,
         _: ThreadId,
+        _: CallContext,
         _: String,
         method: String,
         params: Value,
@@ -90,7 +91,13 @@ impl HostCall for Meh {
         };
         Box::pin(async { Ok(answer) })
     }
-    fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value> {
+    fn call(
+        &self,
+        thread: ThreadId,
+        _: CallContext,
+        name: String,
+        arguments: Value,
+    ) -> Work<Value> {
         self.0.lock().unwrap().push((thread, name, arguments));
         Box::pin(async { json!({"content": [{"type": "text", "text": "Noted for the person."}]}) })
     }

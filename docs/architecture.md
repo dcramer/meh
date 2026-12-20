@@ -113,8 +113,8 @@ Nothing outside these names an agent. Add it to `Harness::ALL` and the compiler 
 | | Where | Says |
 | --- | --- | --- |
 | **`Harness`** | `meh-proto/src/profile.rs` | Names, maker, limits, accounts it takes |
-| **`OnDevice`, `Runs`** | `mehd/src/harness/`, a file each | What's true without running it, and what running it takes |
-| **`Agent`** | `session.rs` in its folder | What a running one does, and its `Capabilities` |
+| **`OnDevice`, `LiveHarness`** | `mehd/src/harness/`, a file each | What's true without running it, and how a runner starts it |
+| **`LiveAgent`** | `session.rs` in its folder | What a running one does, and its `Capabilities` |
 | **`About`** | `meh-client/src/harness.rs` | What the apps say about it |
 
 It also needs a logo in `meh-app/logos` and `ios/Meh/Assets.xcassets/Icons`, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
@@ -133,6 +133,19 @@ them together as part of the fix. Give that place the facts it lacks, save those
 answers and what worked around them.
 
 **Decide from what's known now, not because an event came.** One can be missed, or come while nothing can be saved.
+
+## The runner
+
+`mehd` runs as two processes from the same binary so an update replaces only `mehd` without stopping or holding a turn:
+
+| | Owns |
+| --- | --- |
+| **`mehd`** | Databases, thread state, inbox, waits, installs, profiles, gateway link, HTTP connectors, and one-shot agent ops |
+| **`mehd runner`** | Live agent sessions, setup/cleanup scripts, local stdio connector/extension servers, screens, and terminals |
+
+- **Wire compatibility is one-way:** a newer `mehd` speaks to an older runner (`mehd/src/runner/wire.rs`). Every extensible struct uses `#[serde(default)]`, unknown requests reply `Unsupported`, and wire tests check literal JSON in both directions.
+- **Numbered outputs and tool-call cache:** durable outputs are numbered per `run_id` and kept in the runner until `mehd` saves and acknowledges them. Tool calls carry `after_seq`, wait for that output to be saved, and save their answer in `threads.db` (`tool_calls`) in the same `Change` as what they changed.
+- **Updates and going back:** `mehd` detaches without ending runners; the next `mehd` attaches, shuts down runners newer than itself, and ends all sessions only when going back restored `threads.db` (`updates/threads-restored`). A runner with no `mehd` attached for `DETACHED_TIMEOUT` ends what it has and exits.
 
 ## Who owns what else
 

@@ -1,4 +1,3 @@
-pub mod hold;
 mod starting;
 pub mod trial;
 
@@ -11,7 +10,6 @@ use crate::{
     now_ms, ports,
     spare::why_not_written,
 };
-use hold::Hold;
 use meh_link::{
     api::NewVersion,
     build::{Build, Running, Unfit, sum_of},
@@ -26,11 +24,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{sync::watch, time::Instant};
+use tokio::sync::watch;
 use trial::{Failed, LastFailure, Trial};
 
 const QUIET: Duration = Duration::from_secs(5);
-const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
@@ -360,22 +357,18 @@ impl Updates {
     pub async fn ready(&self, home: &Home, desk: &Desk, own: &Path) -> Version {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
-        let mut since: Option<(Instant, u64)> = None;
-        let mut hold: Option<Hold> = None;
         let mut last = LastFailure::of(home);
         loop {
             let Some(Wanted { version, sent }) = wanted.borrow_and_update().clone() else {
-                (since, hold) = (None, None);
                 self.now.send_replace(false);
                 let failed = last.sent_one_that_went_back().cloned().map(Failed::told);
-                desk.set_info(|info| (info.update.next, info.threads.hold) = (failed, None));
+                desk.set_info(|info| info.update.next = failed);
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
                 }
                 continue;
             };
-            let say = |how: NewVersion, hold: Option<&Hold>| {
-                let held = hold.map(Hold::told);
+            let say = |how: NewVersion| {
                 let version = version.to_string();
                 let update = NewVersion {
                     version,
@@ -383,78 +376,46 @@ impl Updates {
                     sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
                     ..how
                 };
-                desk.set_info(|info| (info.update.next, info.threads.hold) = (Some(update), held));
+                desk.set_info(|info| info.update.next = Some(update));
             };
             let sum = sent.as_ref().map(|sent| sent.sum());
             if !*self.now.borrow() {
                 if let Some(failed) = last.keeps_back(version, sum) {
-                    (since, hold) = (None, None);
-                    say(failed.clone().told(), None);
+                    say(failed.clone().told());
                     self.asked_within(LOOK / 6, &mut wanted).await;
                     continue;
                 }
                 if sent.is_none() && desk.state().no_updates {
-                    (since, hold) = (None, None);
-                    say(NewVersion::default(), None);
+                    say(NewVersion::default());
                     self.asked_within(QUIET, &mut wanted).await;
                     continue;
                 }
             }
+            say(NewVersion::default());
             let program = match &sent {
                 Some(sent) => Ok(sent.path().to_owned()),
-                None => {
-                    if *self.now.borrow() {
-                        say(NewVersion::default(), hold.as_ref());
-                    }
-                    self.get(version, home).await
-                }
+                None => self.get(version, home).await,
             };
             let error = match program {
                 Ok(program) => {
-                    let day = || {
-                        (
-                            Instant::now() + PATIENCE,
-                            now_ms() + PATIENCE.as_millis() as u64,
-                        )
-                    };
-                    let (end, by_ms) = *since.get_or_insert_with(day);
-                    let holding = hold
-                        .take()
-                        .unwrap_or_else(|| Hold::new(desk.worker(), by_ms));
-                    let waits = NewVersion {
-                        by_ms: Some(by_ms),
-                        ..NewVersion::default()
-                    };
-                    say(waits, Some(&holding));
-                    tracing::info!("{version} is ready, and starts once nothing is running");
-                    let is_optional = sent.is_none();
-                    let is_closed = tokio::select! {
-                        biased;
-                        is_closed = self.quiet(desk, end, &holding) => is_closed,
-                        _ = wanted.changed() => {
-                            hold = Some(holding);
-                            continue;
-                        }
-                        () = turned_off(desk), if is_optional => continue,
-                    };
+                    if wanted.has_changed().unwrap_or(false) {
+                        continue;
+                    }
+                    if sent.is_none() && !*self.now.borrow() && desk.state().no_updates {
+                        continue;
+                    }
+                    tracing::info!("{version} is ready, installing");
                     match put_in_place(home, own, &program, version, sum).await {
                         Ok(()) => {
-                            holding.until_it_restarts();
                             desk.set_info(|info| info.update.is_restarting = true);
                             return version;
                         }
-                        Err(error) => {
-                            if is_closed {
-                                desk.worker().let_turns();
-                            }
-                            UpdateError::Io(error)
-                        }
+                        Err(error) => UpdateError::Io(error),
                     }
                 }
                 Err(error) => error,
             };
             meh_telemetry::report!(error, %version, "couldn't update");
-            (since, hold) = (None, None);
             self.now.send_replace(false);
             if sent.is_none() {
                 let _ = std::fs::remove_file(trial::downloaded(home, version));
@@ -463,7 +424,7 @@ impl Updates {
                 last.note(Failed::to_install(version, sum, why));
                 continue;
             }
-            say(not_installed(&error), None);
+            say(not_installed(&error));
             self.asked_within(LOOK, &mut wanted).await;
         }
     }
@@ -475,25 +436,6 @@ impl Updates {
             _ = wanted.changed() => {}
             () = tokio::time::sleep(time) => {}
         }
-    }
-
-    async fn quiet(&self, desk: &Desk, end: Instant, hold: &Hold) -> bool {
-        let mut now = self.now.subscribe();
-        let mut line = desk.worker().room();
-        while Instant::now() < end && !*now.borrow() {
-            if desk.worker().hold_turns() {
-                return true;
-            }
-            line.mark_unchanged();
-            let held = hold.told();
-            desk.set_info(|info| info.threads.hold = Some(held));
-            tokio::select! {
-                _ = now.wait_for(|now| *now) => {}
-                _ = line.changed() => {}
-                () = tokio::time::sleep(QUIET) => {}
-            }
-        }
-        false
     }
 
     async fn get(&self, version: Version, home: &Home) -> Result<PathBuf, UpdateError> {
@@ -518,12 +460,6 @@ impl Updates {
         }
         self.proven.send_replace(true);
         std::future::pending().await
-    }
-}
-
-async fn turned_off(desk: &Desk) {
-    while !desk.state().no_updates {
-        tokio::time::sleep(QUIET).await;
     }
 }
 
@@ -606,6 +542,7 @@ mod tests {
     };
     use base64::{Engine, engine::general_purpose::STANDARD};
     use meh_link::{build::Proof, pairing::Bytes};
+    use tokio::time::Instant;
 
     fn version(text: &str) -> Version {
         text.parse().unwrap()

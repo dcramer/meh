@@ -21,7 +21,7 @@ usage() {
 ./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
                         to finish, with their logs. ./dev trace --help says more
 ./dev install [app]     build the app and mehd the way people get them, and install both here, in place of the
-                        ones you have. A mehd that's running changes over once no thread is
+                        ones you have. A mehd that's running swaps right away while running turns carry on
 ./dev install mehd      only mehd, such as on a computer without a screen
 ./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
 ./dev package [app]     make what people download, in target/packages

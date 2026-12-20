@@ -76,7 +76,6 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "choose", "choice": {"model": "opus", "effort": "high"}}),
         json!({"do": "rename", "title": "a"}),
         json!({"do": "dont_resume"}),
-        json!({"do": "start_anyway"}),
         json!({"do": "pin", "pinned": true}),
         json!({"do": "read", "upto": 3}),
         json!({"do": "unread"}),

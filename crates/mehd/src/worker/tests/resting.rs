@@ -106,16 +106,18 @@ async fn an_agent_that_does_or_waits_for_something_stays() {
 #[tokio::test]
 async fn an_agent_with_a_turn_in_line_stays() {
     let mut bench = Bench::new();
+    bench.worker.set_most_turns(Some(1)).unwrap();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let hold = Hold::new(&bench.worker, 100);
     bench.finish().await;
-    bench.say_as_a_person(thread, "two").await;
-    bench.line(|room| room.put_off().contains(&thread)).await;
-    bench.stays("a turn in line").await;
-    drop(hold);
+    bench.thread("blocker").await;
     bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    bench.say_as_a_person(thread, "two").await;
+    bench.line(|room| in_line(room, thread)).await;
+    bench.stays("a turn in line").await;
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send blocker", "send two"]);
 }
 
 #[tokio::test]
@@ -170,12 +172,9 @@ async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() 
     bench.closes(1).await;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
-    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(SessionOutput::Durable(DurableOutput::Session(
-        "session-7".into(),
-    )))
-    .unwrap();
-    drop(say);
+    bench
+        .fake
+        .durable(DurableOutput::Session("session-7".into()));
     bench.fake.say(ends(7));
     bench.fake.0.lock().unwrap().say = None;
     bench.until(is_over).await;

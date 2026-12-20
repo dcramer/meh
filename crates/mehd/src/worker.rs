@@ -8,9 +8,9 @@ use crate::{
     adapter::{Catalog, ItsSkills},
     aside::Aside,
     log_error, now_ms,
-    runner::Runtime,
+    runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
-        Local, Store, StoreError,
+        Local, SavedToolCall, Store, StoreError,
         connector_calls::Called,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
@@ -248,11 +248,13 @@ enum Command {
         item: NewItem,
     },
     Know(Fact),
-    Wait(Wait),
+    Wait {
+        wait: Wait,
+        tool_call: Option<SavedToolCall>,
+    },
     CancelWait(WaitId),
     StopTask(String),
     DontResume,
-    StartAnyway,
     Renew,
     Ready,
     Ask {
@@ -260,12 +262,23 @@ enum Command {
         choices: Vec<String>,
         pick: Option<usize>,
         offer: Option<Offer>,
+        tool_call: Option<SavedToolCall>,
     },
     EndSuggestion {
         id: SuggestionId,
         end: SuggestionEnd,
+        tool_call: Option<SavedToolCall>,
     },
-    Record(EventKind),
+    Record {
+        kind: EventKind,
+        tool_call: Option<SavedToolCall>,
+    },
+    SaveToolCall(SavedToolCall),
+    WaitSaved {
+        run_id: RunId,
+        seq: u64,
+        done: oneshot::Sender<()>,
+    },
     Skills(oneshot::Sender<Option<ItsSkills>>),
     Pin(bool),
     Read(u64),
@@ -285,6 +298,7 @@ enum Command {
     LetGo(oneshot::Sender<bool>),
     Delete,
     Quit,
+    Detach,
     Settle,
 }
 
@@ -405,6 +419,30 @@ impl Worker {
         runtime: Arc<dyn Runtime>,
         limits: Limits,
     ) -> Result<Self> {
+        Self::start_with_attached(store, catalog, runtime, limits, Attached::default())
+    }
+
+    pub fn start_attached(
+        store: Store,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+        attached: Attached,
+    ) -> Result<Self> {
+        let most = store.setting(MOST_TURNS)?;
+        let limits = Limits {
+            turns: turns_here(most),
+            ..Limits::default()
+        };
+        Self::start_with_attached(store, catalog, runtime, limits, attached)
+    }
+
+    pub fn start_with_attached(
+        store: Store,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+        limits: Limits,
+        mut attached: Attached,
+    ) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
         let running = Arc::<Threads>::default();
@@ -414,7 +452,7 @@ impl Worker {
             rests_after: limits.rests_after,
             name: Mutex::new("this device".to_owned()),
             catalog,
-            runtime,
+            runtime: runtime.clone(),
             updates,
             traces: Mutex::default(),
             tool_dones: Mutex::default(),
@@ -431,9 +469,46 @@ impl Worker {
             shared,
             threads: running,
         };
+        let mut actors = Vec::with_capacity(threads.len());
         for thread in threads.into_keys() {
             let mut actor = worker.shared.actor(thread)?;
-            actor.was_cut_off(CutOff::Meh, None);
+            let mut handled = false;
+            if let Some(session) = attached.sessions.remove(&thread) {
+                let already_ended =
+                    session.ended && actor.is_already_ended(&session.run_id, session.last_seq);
+                if already_ended {
+                    runtime.ack(&session.run_id, session.last_seq);
+                } else {
+                    actor.attach_session(session);
+                    handled = true;
+                }
+            }
+            if let Some(script) = attached.scripts.remove(&thread) {
+                if !handled && script.kind == ScriptKind::Setup && actor.has_setup() {
+                    actor.attach_setup_script(script);
+                    handled = true;
+                } else if script.kind == ScriptKind::Cleanup && actor.can_attach_cleanup() {
+                    actor.attach_cleanup_script(script);
+                } else {
+                    runtime.ack_script(&script.script_id);
+                }
+            }
+            if !handled {
+                actor.was_cut_off(CutOff::Meh, None);
+            }
+            actors.push((thread, actor));
+        }
+        for (_, session) in attached.sessions {
+            let program_match = session.program_match;
+            let live = session.session;
+            tokio::spawn(async move {
+                let _ = live.end(false, false, true, program_match).await;
+            });
+        }
+        for (_, script) in attached.scripts {
+            runtime.ack_script(&script.script_id);
+        }
+        for (thread, actor) in actors {
             worker.run(thread, actor);
         }
         Ok(worker)
@@ -477,16 +552,6 @@ impl Worker {
         self.shared.slots.room()
     }
 
-    pub fn busy_threads(&self) -> usize {
-        let all = log_error("couldn't look for what's running", self.all());
-        let all = all.unwrap_or_default();
-        all.values().filter(|(_, it)| it.now().is_running()).count()
-    }
-
-    pub fn put_off_turns(&self, is_on: bool) {
-        self.shared.slots.put_off(is_on);
-    }
-
     pub fn let_turns(&self) {
         self.shared.slots.open();
     }
@@ -510,6 +575,55 @@ impl Worker {
         for wait in stopping {
             let _ = wait.await;
         }
+    }
+
+    pub async fn detach(&self) {
+        let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
+        let mut detaching = vec![];
+        for thread in threads {
+            let (reply, wait) = oneshot::channel();
+            let _ = thread.send((Command::Detach, reply));
+            detaching.push(wait);
+        }
+        for wait in detaching {
+            let _ = wait.await;
+        }
+    }
+
+    pub async fn wait_saved(&self, thread: ThreadId, run_id: RunId, seq: u64) {
+        if seq == 0 {
+            return;
+        }
+        let (done, wait) = oneshot::channel();
+        if self
+            .ask(thread, Command::WaitSaved { run_id, seq, done })
+            .await
+            .is_ok()
+        {
+            let _ = wait.await;
+        }
+    }
+
+    pub fn tool_call_answer(
+        &self,
+        thread: ThreadId,
+        id: &str,
+    ) -> Result<Option<serde_json::Value>> {
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.tool_call_answer(thread, id))?)
+    }
+
+    pub async fn save_tool_call(&self, thread: ThreadId, tool_call: SavedToolCall) -> Result<()> {
+        self.ask(thread, Command::SaveToolCall(tool_call)).await
+    }
+
+    pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.delete_tool_call(thread, id))?)
     }
 
     pub async fn settled(&self) {
@@ -947,7 +1061,16 @@ impl Worker {
     }
 
     pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {
-        self.ask(thread, Command::Wait(wait)).await
+        self.wait_tool(thread, wait, None).await
+    }
+
+    pub async fn wait_tool(
+        &self,
+        thread: ThreadId,
+        wait: Wait,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        self.ask(thread, Command::Wait { wait, tool_call }).await
     }
 
     pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {
@@ -956,10 +1079,6 @@ impl Worker {
 
     pub async fn stop_task(&self, thread: ThreadId, task: String) -> Result<()> {
         self.ask(thread, Command::StopTask(task)).await
-    }
-
-    pub async fn start_anyway(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::StartAnyway).await
     }
 
     pub async fn renew_agent(&self, thread: ThreadId) -> Result<()> {
@@ -1009,17 +1128,39 @@ impl Worker {
         choices: Vec<String>,
         pick: Option<usize>,
     ) -> Result<()> {
+        self.ask_user_tool(thread, question, choices, pick, None)
+            .await
+    }
+
+    pub async fn ask_user_tool(
+        &self,
+        thread: ThreadId,
+        question: String,
+        choices: Vec<String>,
+        pick: Option<usize>,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
         let ask = Command::Ask {
             question,
             choices,
             pick,
             offer: None,
+            tool_call,
         };
         self.ask(thread, ask).await
     }
 
     pub async fn record(&self, thread: ThreadId, kind: EventKind) -> Result<()> {
-        self.ask(thread, Command::Record(kind)).await
+        self.record_tool(thread, kind, None).await
+    }
+
+    pub async fn record_tool(
+        &self,
+        thread: ThreadId,
+        kind: EventKind,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        self.ask(thread, Command::Record { kind, tool_call }).await
     }
 
     pub async fn skills(&self, thread: ThreadId) -> Option<ItsSkills> {
@@ -1033,7 +1174,10 @@ impl Worker {
         for (thread, (_, summary)) in self.all()? {
             for by in summary.notes.into_keys().filter(|by| is_gone(by)) {
                 let note = serde_json::Value::Null;
-                let forget = Command::Record(EventKind::Noted { by, note });
+                let forget = Command::Record {
+                    kind: EventKind::Noted { by, note },
+                    tool_call: None,
+                };
                 forgetting.push(self.order(thread, forget)?);
             }
         }

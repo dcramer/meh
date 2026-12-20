@@ -2,7 +2,7 @@ use super::Actor;
 use crate::{
     now_ms,
     runner::CloseWhen,
-    store::{Change, Local, Store, StoreError, Written, ends_a_turn},
+    store::{Change, Local, SavedRun, Store, StoreError, Written, ends_a_turn},
     worker::{Result, Update},
 };
 use meh_proto::{
@@ -43,6 +43,18 @@ impl Actor {
 
     fn ready(&self, mut change: Change) -> Change {
         let mut local = change.local.take().unwrap_or_else(|| self.next_local());
+        if let Some((run_id, seq)) = &self.pending_ack {
+            let is_newer = local
+                .run
+                .as_ref()
+                .is_none_or(|run| run.id != *run_id || run.acked < *seq);
+            if is_newer {
+                local.run = Some(SavedRun {
+                    id: run_id.clone(),
+                    acked: *seq,
+                });
+            }
+        }
         if local.hold.is_stopping() {
             self.goes_on_stopping(&change, &mut local);
         }
@@ -182,7 +194,20 @@ impl Actor {
 
     fn is_written(&mut self, written: Written) {
         if let Some(local) = written.local {
+            if let Some(run) = &local.run {
+                let changed = self
+                    .local
+                    .run
+                    .as_ref()
+                    .is_none_or(|before| before.id != run.id || before.acked < run.acked);
+                if changed {
+                    self.shared.runtime.ack(&run.id, run.acked);
+                }
+            }
             self.local = local;
+        }
+        for script_id in self.pending_script_acks.drain(..) {
+            self.shared.runtime.ack_script(&script_id);
         }
         self.handed = written.handed;
         let is_all = written.events.is_empty() && self.summary != written.summary;
@@ -193,6 +218,7 @@ impl Actor {
         for event in written.events {
             self.has_logged(event);
         }
+        self.wake_waiting_saved();
         self.shared.tell(written.told);
     }
 
@@ -216,7 +242,7 @@ impl Actor {
                 self.begin_trace(&[]);
                 if self.slot.is_none() {
                     self.slot = Some(self.shared.slots.count());
-                    (self.waiting, self.starts_anyway) = (None, false);
+                    self.waiting = None;
                 }
             }
             EventKind::Asked { .. } => self.outlived = false,

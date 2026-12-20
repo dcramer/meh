@@ -20,6 +20,7 @@ fn older(file: &Path) -> PathBuf {
 
 pub struct Log {
     file: PathBuf,
+    rotates: bool,
     swapping: Mutex<()>,
 }
 
@@ -27,11 +28,29 @@ impl Log {
     pub fn of(home: &Home) -> Self {
         Self {
             file: file(home),
+            rotates: true,
+            swapping: Mutex::default(),
+        }
+    }
+
+    pub fn follow(home: &Home) -> Self {
+        Self {
+            file: file(home),
+            rotates: false,
             swapping: Mutex::default(),
         }
     }
 
     pub fn swap_when_full(&self) {
+        if !self.rotates {
+            if !is_where_errors_go(&self.file) {
+                let _one_at_a_time = self.swapping.lock().unwrap_or_else(PoisonError::into_inner);
+                if !is_where_errors_go(&self.file) {
+                    let _ = reopen(&self.file);
+                }
+            }
+            return;
+        }
         if is_full(MOST) {
             let _one_at_a_time = self.swapping.lock().unwrap_or_else(PoisonError::into_inner);
             if is_full(MOST) && is_where_errors_go(&self.file) {
@@ -63,6 +82,12 @@ fn is_where_errors_go(file: &Path) -> bool {
 
 fn are_same(one: &Stat, other: &Stat) -> bool {
     (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino)
+}
+
+fn reopen(file: &Path) -> io::Result<()> {
+    let new = OpenOptions::new().create(true).append(true).open(file)?;
+    rustix::stdio::dup2_stderr(new)?;
+    Ok(())
 }
 
 fn swap(file: &Path) -> io::Result<()> {

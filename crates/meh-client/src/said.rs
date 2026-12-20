@@ -85,9 +85,7 @@ pub enum Said {
         suggestion: SuggestionId,
         act: SuggestionAct,
     },
-    UpdateNow,
     ChangeLimit,
-    StartAnyway,
     StopTask {
         task: String,
     },
@@ -186,7 +184,6 @@ pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard
 impl Said {
     pub fn command(&self, events: &[Event]) -> Option<ThreadCommand> {
         Some(match self {
-            Self::StartAnyway => ThreadCommand::StartAnyway,
             Self::DontResume => ThreadCommand::DontResume,
             Self::StopAndSend => ThreadCommand::Interrupt,
             Self::EditMessage { message, text } => {

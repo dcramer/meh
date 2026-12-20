@@ -59,6 +59,7 @@ async fn try_with(plan: bool) {
     let catalogue = openai.lock().unwrap().models.clone();
     let runs = |command: &str| Does::uses("exec_command", json!({"cmd": command}));
     let renews = openai.clone();
+    let runners = bench.runners.0.clone();
     bench.mind().plans(
         GO,
         vec![
@@ -66,6 +67,7 @@ async fn try_with(plan: bool) {
             Box::new(move |_| {
                 if plan {
                     renews.lock().unwrap().key = "access-2".to_owned();
+                    Bench::set_plan_token(&runners, "access-2".to_owned());
                 }
                 runs(RUNS[1])
             }),

@@ -14,7 +14,7 @@ use crate::{
     now_ms,
     panics::{self, keep},
     pc, ports,
-    runner::{Runtime, local::LocalRunner},
+    runner::client::Runners,
     search_path,
     store::Store,
     tools::Tools,
@@ -35,7 +35,7 @@ use meh_link::{
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::{IpAddr, SocketAddr},
     path::Path,
     sync::{Arc, Mutex},
@@ -57,6 +57,7 @@ pub struct Daemon {
     pub gateway: Option<Gateway>,
     home: Home,
     updates: Updates,
+    runners: Arc<Runners>,
 }
 
 impl Daemon {
@@ -69,30 +70,63 @@ impl Daemon {
         moving_out::put_in_place(&home)?;
         let mut config = moving::finish(&home, &key).await?;
         let program = std::env::current_exe()?;
-        let door = Door::new(&home.0.join("run"), program);
+        let door = Door::new(&home.0.join("run"), program.clone());
         let tools = Tools::new();
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
-        let runtime = Arc::new(LocalRunner::new(Arc::new(tools.clone()), door.clone()));
+        let threads_restored = trial::threads_were_restored(&home);
+        let runners = Runners::new(home.clone(), program, Arc::new(tools.clone()));
+        let mut attached = runners.attach_all(threads_restored).await?;
+        if threads_restored {
+            trial::clear_threads_restored(&home);
+        }
+        let attached_servers = std::mem::take(&mut attached.servers);
+        let runtime = runners.runtime();
         let agents = Arc::new(Agents::new(
             programs,
             Arc::new(tools.clone()),
             door.clone(),
             runtime.clone(),
         ));
-        let store = Store::open(&home.0.join("threads.db"))?;
-        let threads: Vec<_> = store.all()?.into_keys().collect();
-        let _ = runtime.stop_processes(&threads, None).await;
-        let worker = Worker::start(store, agents.clone(), runtime.clone())?;
+        let mut store = Store::open(&home.0.join("threads.db"))?;
+        store.keep_only_tool_calls(&attached.pending_calls)?;
+        let threads = store.all()?;
+        let mut live_servers = Vec::with_capacity(attached_servers.len());
+        for server in attached_servers {
+            if server
+                .thread
+                .is_some_and(|thread| !threads.contains_key(&thread))
+            {
+                let _ = runtime.stop_local_server(&server.slot).await;
+            } else {
+                live_servers.push(server);
+            }
+        }
+        let mut store_acked = BTreeMap::new();
+        let mut unattached = vec![];
+        for thread in threads.into_keys() {
+            if let Ok(local) = store.local(thread)
+                && let Some(run) = local.run
+            {
+                store_acked.insert(run.id, run.acked);
+            }
+            if !attached.sessions.contains_key(&thread) && !attached.scripts.contains_key(&thread) {
+                unattached.push(thread);
+            }
+        }
+        let _ = runtime.stop_processes(&unattached, None).await;
+        let worker = Worker::start_attached(store, agents.clone(), runtime.clone(), attached)?;
         let desk = Desk::new(
             config.device,
             home.clone(),
             home_folder(),
             worker,
             agents,
-            runtime.clone(),
+            runtime,
         )?;
+        desk.attach_servers(live_servers);
         tools.connect(desk.clone());
+        runners.begin_all(store_acked, desk.chatgpt_tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });
         let (own, name) = (config.device, config.name.clone());
@@ -124,7 +158,7 @@ impl Daemon {
             gateway.clone(),
             listening.clone(),
         );
-        door.open(Some(runtime.agent_door()), owner).await?;
+        door.open(None, owner).await?;
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
         let updates = desk.updates().clone();
@@ -335,6 +369,7 @@ impl Daemon {
             gateway,
             home,
             updates,
+            runners,
         })
     }
 
@@ -364,21 +399,37 @@ impl Daemon {
         .await;
     }
 
-    pub async fn stop_once_signed_in(&self) -> impl Sized + use<> {
+    pub async fn stop_once_signed_in(&self, detach: bool) -> impl Sized + use<> {
         let sign_ins = async {
             match &self.gateway {
                 Some(gateway) => Some(gateway.stops_within(SIGN_INS).await),
                 None => None,
             }
         };
-        tokio::join!(sign_ins, self.stop()).0
+        let end = async {
+            match detach {
+                true => self.detach().await,
+                false => self.stop().await,
+            }
+        };
+        tokio::join!(sign_ins, end).0
+    }
+
+    pub async fn detach(&self) {
+        self.runners.prepare_detach().await;
+        self.desk.worker().detach().await;
+        self.desk.proxy().detach().await;
+        let _ = self.desk.catalog().stop().await;
+        self.runners.close_connections();
     }
 
     pub async fn stop(&self) {
         self.desk.worker().stop().await;
-        self.desk.proxy().stop().await;
+        self.desk.proxy().stop(self.desk.runtime_arc()).await;
+        let _ = self.desk.catalog().stop().await;
         let threads = self.desk.worker().threads();
         let _ = self.desk.runtime().stop_processes(&threads, None).await;
+        self.runners.shutdown_all().await;
     }
 }
 
@@ -466,7 +517,9 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         }
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
-        installer.keep_only(&keep, desk.runs_extensions()).await;
+        installer
+            .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
+            .await;
         for of in Harness::ALL.into_iter().filter(|of| !keep.contains(of)) {
             let cleaned = on_device(of).clean_settings();
             log_error("couldn't take meh out of an agent's settings", cleaned);

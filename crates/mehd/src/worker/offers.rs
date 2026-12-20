@@ -1,5 +1,5 @@
 use super::{Command, Result, Shared, Worker};
-use crate::now_ms;
+use crate::{now_ms, store::SavedToolCall};
 use meh_proto::{
     event::{Event, EventKind, Offer, Suggestion, SuggestionEnd},
     id::{QuestionId, SuggestionId, ThreadId},
@@ -47,11 +47,21 @@ impl Shared {
 
 impl Worker {
     pub async fn offer(&self, thread: ThreadId, offer: Offer) -> Result<()> {
+        self.offer_tool(thread, offer, None).await
+    }
+
+    pub async fn offer_tool(
+        &self,
+        thread: ThreadId,
+        offer: Offer,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
         let ask = Command::Ask {
             question: format!("Start “{}” in its own thread?", offer.title),
             choices: vec![Offer::NEW_THREAD.to_owned(), Offer::HERE.to_owned()],
             pick: None,
             offer: Some(offer),
+            tool_call,
         };
         self.ask(thread, ask).await
     }
@@ -99,13 +109,25 @@ impl Worker {
         why: String,
         prompt: String,
     ) -> Result<()> {
+        self.suggest_tool(thread, title, why, prompt, None).await
+    }
+
+    pub async fn suggest_tool(
+        &self,
+        thread: ThreadId,
+        title: String,
+        why: String,
+        prompt: String,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
         let suggestion = Suggestion {
             id: SuggestionId::made_at(now_ms()),
             title,
             why,
             prompt,
         };
-        self.record(thread, EventKind::Suggested(suggestion)).await
+        self.record_tool(thread, EventKind::Suggested(suggestion), tool_call)
+            .await
     }
 
     pub async fn end_suggestion(
@@ -114,7 +136,18 @@ impl Worker {
         id: SuggestionId,
         end: SuggestionEnd,
     ) -> Result<()> {
-        self.ask(thread, Command::EndSuggestion { id, end }).await
+        self.end_suggestion_tool(thread, id, end, None).await
+    }
+
+    pub async fn end_suggestion_tool(
+        &self,
+        thread: ThreadId,
+        id: SuggestionId,
+        end: SuggestionEnd,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        self.ask(thread, Command::EndSuggestion { id, end, tool_call })
+            .await
     }
 }
 

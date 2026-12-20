@@ -1,14 +1,30 @@
-use meh_link::release::Version;
+use meh_link::{
+    api::{Input, Open},
+    pairing::Bytes,
+    release::Version,
+};
 use meh_proto::{
+    content::Block,
     event::{EventKind, Live, ModelChoice},
-    id::ThreadId,
+    extension::Works,
+    id::{QuestionId, ThreadId},
     profile::{Account, Harness},
     quota::Reading,
+    skills::Skill,
     tally::Tally,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+pub type RunId = String;
+pub type CallId = String;
+pub type ScriptId = String;
 
 mod version {
     use meh_link::release::Version;
@@ -24,6 +40,21 @@ mod version {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Version>, D::Error> {
         let text = Option::<String>::deserialize(d)?;
         Ok(text.and_then(|text| text.parse().ok()))
+    }
+}
+
+mod exact_version {
+    use meh_link::release::Version;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(value: &Version, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&value.to_string())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Version, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse()
+            .map_err(|()| D::Error::custom(format!("invalid version: {text}")))
     }
 }
 
@@ -147,8 +178,11 @@ pub struct StartSession {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StartOutcome {
     Started {
+        run_id: RunId,
         session: String,
         capabilities: Capabilities,
+        #[serde(default)]
+        has_skills: bool,
     },
     NotSignedIn,
     SessionGone,
@@ -184,9 +218,29 @@ pub enum DurableOutput {
     Session(String),
     Title(String),
     SignedOut,
-    Heard { handover: String, is_saved: bool },
+    Heard {
+        handover: String,
+        is_saved: bool,
+    },
     Dropped(String),
-    Ended { error: Option<String> },
+    Ended {
+        error: Option<String>,
+    },
+    SendFailed {
+        handover: String,
+        is_steer: bool,
+        error: NotSent,
+    },
+    AnswerFailed {
+        question: QuestionId,
+        error: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NumberedOutput {
+    pub seq: u64,
+    pub output: DurableOutput,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -199,7 +253,7 @@ pub enum EphemeralOutput {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SessionOutput {
-    Durable(DurableOutput),
+    Durable(NumberedOutput),
     Ephemeral(EphemeralOutput),
 }
 
@@ -220,6 +274,510 @@ pub struct StartScript {
     #[serde(default)]
     pub path: Option<String>,
     pub limit_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireCause {
+    #[default]
+    Other,
+    Answered,
+    NotLetIn,
+    NoProgram,
+    Down,
+    Ended,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireRefusal {
+    pub code: i64,
+    pub message: String,
+    pub printed: String,
+    pub cause: WireCause,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_a_new_greeting: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_have_happened: bool,
+}
+
+impl From<crate::mcp::Refusal> for WireRefusal {
+    fn from(refusal: crate::mcp::Refusal) -> Self {
+        Self {
+            code: refusal.code,
+            message: refusal.message,
+            printed: refusal.printed,
+            cause: match refusal.cause {
+                crate::mcp::Cause::Answered => WireCause::Answered,
+                crate::mcp::Cause::NotLetIn => WireCause::NotLetIn,
+                crate::mcp::Cause::NoProgram => WireCause::NoProgram,
+                crate::mcp::Cause::Down => WireCause::Down,
+                crate::mcp::Cause::Ended => WireCause::Ended,
+                crate::mcp::Cause::Other => WireCause::Other,
+            },
+            wants_a_new_greeting: refusal.wants_a_new_greeting,
+            may_have_happened: refusal.may_have_happened,
+        }
+    }
+}
+
+impl From<WireRefusal> for crate::mcp::Refusal {
+    fn from(refusal: WireRefusal) -> Self {
+        Self {
+            code: refusal.code,
+            message: refusal.message,
+            printed: refusal.printed,
+            cause: match refusal.cause {
+                WireCause::Answered => crate::mcp::Cause::Answered,
+                WireCause::NotLetIn => crate::mcp::Cause::NotLetIn,
+                WireCause::NoProgram => crate::mcp::Cause::NoProgram,
+                WireCause::Down => crate::mcp::Cause::Down,
+                WireCause::Ended => crate::mcp::Cause::Ended,
+                WireCause::Other => crate::mcp::Cause::Other,
+            },
+            wants_a_new_greeting: refusal.wants_a_new_greeting,
+            may_have_happened: refusal.may_have_happened,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "frame", rename_all = "snake_case")]
+pub enum Frame {
+    Req { id: u64, body: Value },
+    Res { id: u64, body: Value },
+    Cancel { id: u64 },
+    Push { body: Value },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachRequest {
+    pub protocol_version: u32,
+    #[serde(with = "exact_version")]
+    pub mehd_version: Version,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionInventory {
+    pub run_id: RunId,
+    pub thread: ThreadId,
+    pub harness: Harness,
+    pub session_id: String,
+    #[serde(default, with = "version")]
+    pub program_version: Option<Version>,
+    #[serde(default)]
+    pub program_match: Option<ProgramMatch>,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    #[serde(default)]
+    pub has_skills: bool,
+    #[serde(default)]
+    pub in_turn: bool,
+    #[serde(default)]
+    pub ended: bool,
+    #[serde(default)]
+    pub pending_question: Option<QuestionId>,
+    #[serde(default)]
+    pub in_flight: Vec<String>,
+    #[serde(default)]
+    pub sent: Vec<String>,
+    #[serde(default)]
+    pub last_seq: u64,
+    #[serde(default)]
+    pub acked: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptInventory {
+    pub script_id: ScriptId,
+    pub thread: ThreadId,
+    pub kind: ScriptKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub script: String,
+    #[serde(default)]
+    pub finished: Option<Result<(), String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerInventory {
+    pub slot: String,
+    #[serde(default)]
+    pub thread: Option<ThreadId>,
+    pub config_hash: String,
+    #[serde(default)]
+    pub era: String,
+    #[serde(default)]
+    pub hello: Value,
+    #[serde(default)]
+    pub tools_changed: bool,
+    #[serde(default)]
+    pub is_closed: bool,
+    #[serde(default)]
+    pub has_screen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScreenInventory {
+    pub thread: ThreadId,
+    pub open: Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalInventory {
+    pub id: String,
+    #[serde(default)]
+    pub end: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCallInfo {
+    pub call_id: CallId,
+    pub thread: ThreadId,
+    pub run_id: RunId,
+    #[serde(default)]
+    pub after_seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Inventory {
+    #[serde(default)]
+    pub protocol_version: u32,
+    pub runner_id: String,
+    #[serde(with = "exact_version")]
+    pub version: Version,
+    #[serde(default)]
+    pub started_at_ms: u64,
+    #[serde(default)]
+    pub pid: u32,
+    #[serde(default)]
+    pub using_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub sessions: Vec<SessionInventory>,
+    #[serde(default)]
+    pub scripts: Vec<ScriptInventory>,
+    #[serde(default)]
+    pub servers: Vec<ServerInventory>,
+    #[serde(default)]
+    pub screens: Vec<ScreenInventory>,
+    #[serde(default)]
+    pub terminals: Vec<TerminalInventory>,
+    #[serde(default)]
+    pub succeeded_terminals: Vec<String>,
+    #[serde(default)]
+    pub pending_calls: Vec<PendingCallInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalServerSpec {
+    pub slot: String,
+    pub thread: ThreadId,
+    pub config_hash: String,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub folder: PathBuf,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+    #[serde(default)]
+    pub secret_values: Vec<String>,
+    #[serde(default)]
+    pub era: Option<String>,
+    #[serde(default)]
+    pub screen_by: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSpec {
+    pub id: String,
+    #[serde(default)]
+    pub command: Vec<String>,
+    pub folder: PathBuf,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum RunnerRequest {
+    Attach(AttachRequest),
+    Begin {
+        #[serde(default)]
+        tokens: BTreeMap<String, String>,
+        #[serde(default)]
+        acked: BTreeMap<RunId, u64>,
+    },
+    SetTokens {
+        #[serde(default)]
+        tokens: BTreeMap<String, String>,
+    },
+    PrepareDetach,
+    StartSession {
+        spec: Box<StartSession>,
+        #[serde(default)]
+        program_match: Option<ProgramMatch>,
+    },
+    Send {
+        run_id: RunId,
+        handover: String,
+        content: Vec<Block>,
+        choice: ModelChoice,
+    },
+    Steer {
+        run_id: RunId,
+        handover: String,
+        content: Vec<Block>,
+    },
+    Answer {
+        run_id: RunId,
+        question: QuestionId,
+        answer: String,
+    },
+    Interrupt {
+        run_id: RunId,
+        has_unread: bool,
+    },
+    StopTask {
+        run_id: RunId,
+        task: String,
+    },
+    Close {
+        run_id: RunId,
+        when: CloseWhen,
+    },
+    End {
+        run_id: RunId,
+        interrupt_if_read: bool,
+        has_unread: bool,
+        stop_all: bool,
+        #[serde(default)]
+        program_match: Option<ProgramMatch>,
+    },
+    SessionSkills {
+        run_id: RunId,
+    },
+    Ack {
+        run_id: RunId,
+        seq: u64,
+    },
+    StartScript {
+        spec: StartScript,
+    },
+    CancelScript {
+        script_id: ScriptId,
+    },
+    AckScript {
+        script_id: ScriptId,
+    },
+    StopProcesses {
+        threads: Vec<ThreadId>,
+        #[serde(default)]
+        program_match: Option<ProgramMatch>,
+    },
+    Memory,
+    EndAllSessions,
+    ShutdownIfEmpty,
+    Shutdown,
+    StartLocalServer {
+        spec: Box<LocalServerSpec>,
+    },
+    LocalServerRequest {
+        slot: String,
+        method: String,
+        #[serde(default)]
+        params: Value,
+    },
+    LocalServerListTools {
+        slot: String,
+    },
+    StopLocalServer {
+        slot: String,
+    },
+    StopThreadServers {
+        thread: ThreadId,
+    },
+    FollowScreen {
+        watch_id: String,
+        thread: ThreadId,
+        by: String,
+        id: String,
+        #[serde(default)]
+        takes_video: bool,
+    },
+    UnfollowScreen {
+        watch_id: String,
+    },
+    UseScreen {
+        thread: ThreadId,
+        by: String,
+        id: String,
+        inputs: Vec<Input>,
+    },
+    StartTerminal {
+        spec: TerminalSpec,
+    },
+    ReplayTerminal {
+        id: String,
+    },
+    WriteTerminal {
+        id: String,
+        bytes: Bytes,
+    },
+    ResizeTerminal {
+        id: String,
+        rows: u16,
+        columns: u16,
+    },
+    CloseTerminal {
+        id: String,
+    },
+    TakeTerminalSuccess {
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum RunnerReply {
+    Ok,
+    Inventory(Box<Inventory>),
+    StartSession(StartOutcome),
+    SendResult {
+        result: Result<(), NotSent>,
+    },
+    Close {
+        outcome: CloseOutcome,
+    },
+    Interrupt {
+        outcome: InterruptOutcome,
+    },
+    Skills {
+        skills: Vec<Skill>,
+    },
+    ScriptStarted {
+        script_id: ScriptId,
+    },
+    Memory {
+        memory: BTreeMap<ThreadId, u64>,
+    },
+    LocalServerStarted {
+        era: String,
+        hello: Value,
+    },
+    LocalServerValue {
+        result: Result<Value, WireRefusal>,
+        #[serde(default)]
+        closed: bool,
+    },
+    LocalServerTools {
+        result: Result<Vec<Value>, WireRefusal>,
+        #[serde(default)]
+        closed: bool,
+    },
+    Copied {
+        text: Option<String>,
+    },
+    TerminalReplay {
+        replay: Option<(Bytes, u64)>,
+    },
+    Bool {
+        value: bool,
+    },
+    Error {
+        message: String,
+    },
+    Refusal {
+        refusal: WireRefusal,
+    },
+    Unsupported {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "push", rename_all = "snake_case")]
+pub enum RunnerPush {
+    SessionOutput {
+        run_id: RunId,
+        thread: ThreadId,
+        output: SessionOutput,
+    },
+    ScriptFinished {
+        script_id: ScriptId,
+        thread: ThreadId,
+        kind: ScriptKind,
+        result: Result<(), String>,
+    },
+    ScreensChanged {
+        thread: ThreadId,
+        open: Open,
+    },
+    ScreenFrame {
+        watch_id: String,
+        line: Bytes,
+    },
+    TerminalOutput {
+        id: String,
+        at: u64,
+        bytes: Bytes,
+    },
+    TerminalSucceeded {
+        id: String,
+    },
+    LocalServerToolsChanged {
+        slot: String,
+    },
+    LocalServerClosed {
+        slot: String,
+    },
+    ExtensionWorks {
+        extension: String,
+        works: Works,
+    },
+    UsingPaths {
+        paths: Vec<PathBuf>,
+    },
+    CallDone {
+        thread: ThreadId,
+        call_id: CallId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "host", rename_all = "snake_case")]
+pub enum HostRequest {
+    ToolCall {
+        call_id: CallId,
+        thread: ThreadId,
+        run_id: RunId,
+        #[serde(default)]
+        after_seq: u64,
+        #[serde(default)]
+        replayed: bool,
+        name: String,
+        #[serde(default)]
+        arguments: Value,
+    },
+    ServerCall {
+        call_id: CallId,
+        thread: ThreadId,
+        run_id: RunId,
+        #[serde(default)]
+        after_seq: u64,
+        #[serde(default)]
+        replayed: bool,
+        name: String,
+        method: String,
+        #[serde(default)]
+        params: Value,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "host_reply", rename_all = "snake_case")]
+pub enum HostReply {
+    Tool { value: Value },
+    Server { result: Result<Value, WireRefusal> },
+    Error { message: String },
 }
 
 #[cfg(test)]
@@ -301,12 +859,14 @@ mod tests {
 
         for outcome in [
             StartOutcome::Started {
+                run_id: "r1".to_owned(),
                 session: "s1".to_owned(),
                 capabilities: Capabilities {
                     steer: true,
                     steers_at_once: false,
                     names_threads: true,
                 },
+                has_skills: true,
             },
             StartOutcome::NotSignedIn,
             StartOutcome::SessionGone,
@@ -318,24 +878,38 @@ mod tests {
 
     #[test]
     fn outputs_control_outcomes_and_scripts_round_trip() {
+        let mut seq = 0;
+        let mut durable = |output| {
+            seq += 1;
+            SessionOutput::Durable(NumberedOutput { seq, output })
+        };
         for output in [
-            SessionOutput::Durable(DurableOutput::Event(EventKind::TurnStarted)),
-            SessionOutput::Durable(DurableOutput::Event(EventKind::TurnFinished {
+            durable(DurableOutput::Event(EventKind::TurnStarted)),
+            durable(DurableOutput::Event(EventKind::TurnFinished {
                 end: TurnEnd::Finished,
                 usage: Usage::default().into(),
             })),
-            SessionOutput::Durable(DurableOutput::HasNoPlans(true)),
-            SessionOutput::Durable(DurableOutput::Session("s2".to_owned())),
-            SessionOutput::Durable(DurableOutput::Title("Title".to_owned())),
-            SessionOutput::Durable(DurableOutput::SignedOut),
-            SessionOutput::Durable(DurableOutput::Heard {
+            durable(DurableOutput::HasNoPlans(true)),
+            durable(DurableOutput::Session("s2".to_owned())),
+            durable(DurableOutput::Title("Title".to_owned())),
+            durable(DurableOutput::SignedOut),
+            durable(DurableOutput::Heard {
                 handover: "h1".to_owned(),
                 is_saved: true,
             }),
-            SessionOutput::Durable(DurableOutput::Dropped("h2".to_owned())),
-            SessionOutput::Durable(DurableOutput::Ended { error: None }),
-            SessionOutput::Durable(DurableOutput::Ended {
+            durable(DurableOutput::Dropped("h2".to_owned())),
+            durable(DurableOutput::Ended { error: None }),
+            durable(DurableOutput::Ended {
                 error: Some("stopped".to_owned()),
+            }),
+            durable(DurableOutput::SendFailed {
+                handover: "h3".to_owned(),
+                is_steer: false,
+                error: NotSent::Refused("no".to_owned()),
+            }),
+            durable(DurableOutput::AnswerFailed {
+                question: QuestionId::made_at(2),
+                error: "closed".to_owned(),
             }),
             SessionOutput::Ephemeral(EphemeralOutput::Live(Live::Thinking)),
             SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![])),
@@ -417,6 +991,889 @@ mod tests {
                 steers_at_once: false,
                 names_threads: false,
             }
+        );
+    }
+
+    #[test]
+    fn protocol_envelopes_round_trip_and_accept_older_minimal_inventories() {
+        let inventory: Inventory = serde_json::from_value(json!({
+            "runner_id": "a1b2c3d4",
+            "version": "1.2.3",
+            "sessions": [{
+                "run_id": "r1",
+                "thread": ThreadId::made_at(1),
+                "harness": "codex",
+                "session_id": "s1"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(inventory.protocol_version, 0);
+        assert_eq!(inventory.sessions.len(), 1);
+        assert_eq!(inventory.sessions[0].last_seq, 0);
+        round_trip(&RunnerReply::Inventory(Box::new(inventory)));
+
+        round_trip(&RunnerRequest::Attach(AttachRequest {
+            protocol_version: PROTOCOL_VERSION,
+            mehd_version: Version::new(1, 3, 0),
+        }));
+        round_trip(&RunnerRequest::Begin {
+            tokens: BTreeMap::from([("plan".to_owned(), "tok".to_owned())]),
+            acked: BTreeMap::from([("r1".to_owned(), 7)]),
+        });
+        round_trip(&RunnerPush::SessionOutput {
+            run_id: "r1".to_owned(),
+            thread: ThreadId::made_at(1),
+            output: SessionOutput::Durable(NumberedOutput {
+                seq: 8,
+                output: DurableOutput::Event(EventKind::TurnStarted),
+            }),
+        });
+        round_trip(&HostRequest::ToolCall {
+            call_id: "c1".to_owned(),
+            thread: ThreadId::made_at(1),
+            run_id: "r1".to_owned(),
+            after_seq: 8,
+            replayed: true,
+            name: "notify".to_owned(),
+            arguments: json!({"message": "hi"}),
+        });
+        round_trip(&HostReply::Tool {
+            value: json!({"content": []}),
+        });
+        round_trip(&Frame::Req {
+            id: 1,
+            body: json!({"op": "memory"}),
+        });
+    }
+
+    fn assert_wire_json<T>(raw: &str, expected: &T)
+    where
+        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        let decoded: T = serde_json::from_str(raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+        assert_eq!(&decoded, expected, "decode mismatch for {raw}");
+        let expected_json: Value = serde_json::from_str(raw).unwrap();
+        let encoded_json = serde_json::to_value(expected).unwrap();
+        assert_eq!(encoded_json, expected_json, "encode mismatch for {raw}");
+    }
+
+    #[test]
+    fn mehd_to_runner_wire_json_stays_compatible() {
+        let thread: ThreadId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+        let question: QuestionId = "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap();
+
+        assert_wire_json(
+            r#"{"frame":"req","id":1,"body":{"op":"attach","protocol_version":1,"mehd_version":"1.2.3"}}"#,
+            &Frame::Req {
+                id: 1,
+                body: serde_json::to_value(RunnerRequest::Attach(AttachRequest {
+                    protocol_version: 1,
+                    mehd_version: Version::new(1, 2, 3),
+                }))
+                .unwrap(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"begin","tokens":{"chatgpt-1":"tok"},"acked":{"run-1":4}}"#,
+            &RunnerRequest::Begin {
+                tokens: BTreeMap::from([("chatgpt-1".to_owned(), "tok".to_owned())]),
+                acked: BTreeMap::from([("run-1".to_owned(), 4)]),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"set_tokens","tokens":{"chatgpt-1":"tok-2"}}"#,
+            &RunnerRequest::SetTokens {
+                tokens: BTreeMap::from([("chatgpt-1".to_owned(), "tok-2".to_owned())]),
+            },
+        );
+        assert_wire_json(r#"{"op":"prepare_detach"}"#, &RunnerRequest::PrepareDetach);
+        assert_wire_json(
+            r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]},"program_match":{"Prefix":"/opt/claude-"}}"#,
+            &RunnerRequest::StartSession {
+                spec: Box::new(StartSession {
+                    thread,
+                    harness: Harness::ClaudeCode,
+                    program: ProgramSpec {
+                        path: PathBuf::from("/opt/claude"),
+                        version: Some(Version::new(2, 1, 0)),
+                    },
+                    sidecar: Some(SidecarSpec {
+                        node: PathBuf::from("/opt/node"),
+                        script: PathBuf::from("/opt/sidecar.mjs"),
+                    }),
+                    sign_in: SignInSpec {
+                        home: Some(PathBuf::from("/acc")),
+                        api_key: Some("k".to_owned()),
+                        plan: Some(PlanSpec {
+                            name: "p".to_owned(),
+                            api: "https://a".to_owned(),
+                        }),
+                        cloud: Some(Cloud {
+                            project: "pr".to_owned(),
+                            location: "us".to_owned(),
+                        }),
+                        as_it_is: false,
+                        on_plan: true,
+                    },
+                    folder: PathBuf::from("/work"),
+                    title: Some("Fix".to_owned()),
+                    resume: Some("s1".to_owned()),
+                    counted: Tally::from(Usage {
+                        input: 1,
+                        output: 2,
+                        cache_read: 0,
+                        cache_write: 0,
+                        cost_micros: None,
+                    }),
+                    has_no_plans: false,
+                    choice: ModelChoice {
+                        model: "sonnet".to_owned(),
+                        effort: None,
+                    },
+                    port: Some(4100),
+                    path: Some("/usr/bin".to_owned()),
+                    instructions: "Hi".to_owned(),
+                    tools: json!([]),
+                    servers: vec!["gh".to_owned()],
+                    skills: vec![PathBuf::from("/sk")],
+                }),
+                program_match: Some(ProgramMatch::Prefix(PathBuf::from("/opt/claude-"))),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"send","run_id":"r1","handover":"h1","content":[{"type":"text","text":"go"}],"choice":{"model":"sonnet"}}"#,
+            &RunnerRequest::Send {
+                run_id: "r1".to_owned(),
+                handover: "h1".to_owned(),
+                content: vec![Block::text("go")],
+                choice: ModelChoice {
+                    model: "sonnet".to_owned(),
+                    effort: None,
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"steer","run_id":"r1","handover":"h2","content":[{"type":"text","text":"wait"}]}"#,
+            &RunnerRequest::Steer {
+                run_id: "r1".to_owned(),
+                handover: "h2".to_owned(),
+                content: vec![Block::text("wait")],
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"answer","run_id":"r1","question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","answer":"Yes"}"#,
+            &RunnerRequest::Answer {
+                run_id: "r1".to_owned(),
+                question,
+                answer: "Yes".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"interrupt","run_id":"r1","has_unread":true}"#,
+            &RunnerRequest::Interrupt {
+                run_id: "r1".to_owned(),
+                has_unread: true,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"stop_task","run_id":"r1","task":"t1"}"#,
+            &RunnerRequest::StopTask {
+                run_id: "r1".to_owned(),
+                task: "t1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"close","run_id":"r1","when":"MakeWay"}"#,
+            &RunnerRequest::Close {
+                run_id: "r1".to_owned(),
+                when: CloseWhen::MakeWay,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"end","run_id":"r1","interrupt_if_read":true,"has_unread":false,"stop_all":false,"program_match":{"Exact":"/bin/a"}}"#,
+            &RunnerRequest::End {
+                run_id: "r1".to_owned(),
+                interrupt_if_read: true,
+                has_unread: false,
+                stop_all: false,
+                program_match: Some(ProgramMatch::Exact(PathBuf::from("/bin/a"))),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"session_skills","run_id":"r1"}"#,
+            &RunnerRequest::SessionSkills {
+                run_id: "r1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"ack","run_id":"r1","seq":9}"#,
+            &RunnerRequest::Ack {
+                run_id: "r1".to_owned(),
+                seq: 9,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"start_script","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","script":"true","folder":"/work","port":null,"path":null,"limit_ms":5000}}"#,
+            &RunnerRequest::StartScript {
+                spec: StartScript {
+                    thread,
+                    kind: ScriptKind::Setup,
+                    script: "true".to_owned(),
+                    folder: PathBuf::from("/work"),
+                    port: None,
+                    path: None,
+                    limit_ms: 5000,
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"cancel_script","script_id":"sc1"}"#,
+            &RunnerRequest::CancelScript {
+                script_id: "sc1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"ack_script","script_id":"sc1"}"#,
+            &RunnerRequest::AckScript {
+                script_id: "sc1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"stop_processes","threads":["01ARZ3NDEKTSV4RRFFQ69G5FAV"],"program_match":null}"#,
+            &RunnerRequest::StopProcesses {
+                threads: vec![thread],
+                program_match: None,
+            },
+        );
+        assert_wire_json(r#"{"op":"memory"}"#, &RunnerRequest::Memory);
+        assert_wire_json(
+            r#"{"op":"end_all_sessions"}"#,
+            &RunnerRequest::EndAllSessions,
+        );
+        assert_wire_json(
+            r#"{"op":"shutdown_if_empty"}"#,
+            &RunnerRequest::ShutdownIfEmpty,
+        );
+        assert_wire_json(r#"{"op":"shutdown"}"#, &RunnerRequest::Shutdown);
+        assert_wire_json(r#"{"frame":"cancel","id":7}"#, &Frame::Cancel { id: 7 });
+        assert_wire_json(
+            r#"{"op":"start_local_server","spec":{"slot":"one:01ARZ3NDEKTSV4RRFFQ69G5FAV:gh","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"abc","name":"gh","command":"/bin/gh","args":["serve"],"folder":"/work","environment":{"A":"1"},"secret_values":["s"],"era":"e1","screen_by":"own:gh"}}"#,
+            &RunnerRequest::StartLocalServer {
+                spec: Box::new(LocalServerSpec {
+                    slot: "one:01ARZ3NDEKTSV4RRFFQ69G5FAV:gh".to_owned(),
+                    thread,
+                    config_hash: "abc".to_owned(),
+                    name: "gh".to_owned(),
+                    command: "/bin/gh".to_owned(),
+                    args: vec!["serve".to_owned()],
+                    folder: PathBuf::from("/work"),
+                    environment: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
+                    secret_values: vec!["s".to_owned()],
+                    era: Some("e1".to_owned()),
+                    screen_by: Some("own:gh".to_owned()),
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"local_server_request","slot":"s1","method":"tools/call","params":{"name":"x"}}"#,
+            &RunnerRequest::LocalServerRequest {
+                slot: "s1".to_owned(),
+                method: "tools/call".to_owned(),
+                params: json!({"name": "x"}),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"local_server_list_tools","slot":"s1"}"#,
+            &RunnerRequest::LocalServerListTools {
+                slot: "s1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"stop_local_server","slot":"s1"}"#,
+            &RunnerRequest::StopLocalServer {
+                slot: "s1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"stop_thread_servers","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}"#,
+            &RunnerRequest::StopThreadServers { thread },
+        );
+        assert_wire_json(
+            r#"{"op":"follow_screen","watch_id":"w1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","takes_video":true}"#,
+            &RunnerRequest::FollowScreen {
+                watch_id: "w1".to_owned(),
+                thread,
+                by: "own:gh".to_owned(),
+                id: "main".to_owned(),
+                takes_video: true,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"unfollow_screen","watch_id":"w1"}"#,
+            &RunnerRequest::UnfollowScreen {
+                watch_id: "w1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"use_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","inputs":[{"do":"text","text":"hi"}]}"#,
+            &RunnerRequest::UseScreen {
+                thread,
+                by: "own:gh".to_owned(),
+                id: "main".to_owned(),
+                inputs: vec![Input::Text {
+                    text: "hi".to_owned(),
+                }],
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"start_terminal","spec":{"id":"t1","command":["/bin/sh"],"folder":"/work","environment":{"TERM":"xterm"}}}"#,
+            &RunnerRequest::StartTerminal {
+                spec: TerminalSpec {
+                    id: "t1".to_owned(),
+                    command: vec!["/bin/sh".to_owned()],
+                    folder: PathBuf::from("/work"),
+                    environment: BTreeMap::from([("TERM".to_owned(), "xterm".to_owned())]),
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"replay_terminal","id":"t1"}"#,
+            &RunnerRequest::ReplayTerminal {
+                id: "t1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"write_terminal","id":"t1","bytes":"aGk="}"#,
+            &RunnerRequest::WriteTerminal {
+                id: "t1".to_owned(),
+                bytes: Bytes(b"hi".to_vec()),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"resize_terminal","id":"t1","rows":24,"columns":80}"#,
+            &RunnerRequest::ResizeTerminal {
+                id: "t1".to_owned(),
+                rows: 24,
+                columns: 80,
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"close_terminal","id":"t1"}"#,
+            &RunnerRequest::CloseTerminal {
+                id: "t1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"take_terminal_success","id":"t1"}"#,
+            &RunnerRequest::TakeTerminalSuccess {
+                id: "t1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"host_reply":"tool","value":{"content":[]}}"#,
+            &HostReply::Tool {
+                value: json!({"content": []}),
+            },
+        );
+        assert_wire_json(
+            r#"{"host_reply":"server","result":{"Err":{"code":-32000,"message":"down","printed":"","cause":"Down"}}}"#,
+            &HostReply::Server {
+                result: Err(WireRefusal {
+                    code: -32000,
+                    message: "down".to_owned(),
+                    printed: String::new(),
+                    cause: WireCause::Down,
+                    ..WireRefusal::default()
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"host_reply":"error","message":"bad"}"#,
+            &HostReply::Error {
+                message: "bad".to_owned(),
+            },
+        );
+    }
+
+    #[test]
+    fn runner_to_mehd_wire_json_stays_compatible() {
+        use meh_proto::{
+            event::{
+                BackgroundTask, FileChange, PlanItem, PlanStatus, Step, StepKind, StepStatus,
+                WakeUp,
+            },
+            id::MessageId,
+        };
+
+        let thread: ThreadId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+        let question: QuestionId = "01ARZ3NDEKTSV4RRFFQ69G5FAW".parse().unwrap();
+        let message: MessageId = "01ARZ3NDEKTSV4RRFFQ69G5FAX".parse().unwrap();
+
+        assert_wire_json(r#"{"reply":"ok"}"#, &RunnerReply::Ok);
+        assert_wire_json(
+            r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false},"has_skills":false,"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
+            &RunnerReply::Inventory(Box::new(Inventory {
+                protocol_version: 1,
+                runner_id: "r0".to_owned(),
+                version: Version::new(1, 2, 0),
+                started_at_ms: 100,
+                pid: 42,
+                using_paths: vec![PathBuf::from("/opt/claude")],
+                sessions: vec![SessionInventory {
+                    run_id: "run1".to_owned(),
+                    thread,
+                    harness: Harness::Codex,
+                    session_id: "s1".to_owned(),
+                    program_version: Some(Version::new(0, 150, 0)),
+                    program_match: None,
+                    capabilities: Capabilities {
+                        steer: true,
+                        steers_at_once: false,
+                        names_threads: false,
+                    },
+                    has_skills: false,
+                    in_turn: true,
+                    ended: false,
+                    pending_question: Some(question),
+                    in_flight: vec!["h1".to_owned()],
+                    sent: vec!["h0".to_owned()],
+                    last_seq: 5,
+                    acked: 3,
+                }],
+                scripts: vec![ScriptInventory {
+                    script_id: "sc1".to_owned(),
+                    thread,
+                    kind: ScriptKind::Setup,
+                    script: String::new(),
+                    finished: Some(Ok(())),
+                }],
+                servers: vec![ServerInventory {
+                    slot: "s1".to_owned(),
+                    thread: Some(thread),
+                    config_hash: "h".to_owned(),
+                    era: "e1".to_owned(),
+                    hello: json!({"serverInfo": {"name": "gh"}}),
+                    tools_changed: true,
+                    is_closed: false,
+                    has_screen: true,
+                }],
+                screens: vec![ScreenInventory {
+                    thread,
+                    open: Open { at: 2, all: vec![] },
+                }],
+                terminals: vec![TerminalInventory {
+                    id: "t1".to_owned(),
+                    end: 12,
+                }],
+                succeeded_terminals: vec!["t0".to_owned()],
+                pending_calls: vec![PendingCallInfo {
+                    call_id: "c1".to_owned(),
+                    thread,
+                    run_id: "run1".to_owned(),
+                    after_seq: 5,
+                }],
+            })),
+        );
+        assert_wire_json(
+            r#"{"reply":"start_session","Started":{"run_id":"run1","session":"s1","capabilities":{"steer":false,"steers_at_once":false,"names_threads":true},"has_skills":true}}"#,
+            &RunnerReply::StartSession(StartOutcome::Started {
+                run_id: "run1".to_owned(),
+                session: "s1".to_owned(),
+                capabilities: Capabilities {
+                    steer: false,
+                    steers_at_once: false,
+                    names_threads: true,
+                },
+                has_skills: true,
+            }),
+        );
+        assert_wire_json(
+            r#"{"reply":"send_result","result":{"Err":"Unsure"}}"#,
+            &RunnerReply::SendResult {
+                result: Err(NotSent::Unsure),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"close","outcome":"Busy"}"#,
+            &RunnerReply::Close {
+                outcome: CloseOutcome::Busy,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"interrupt","outcome":"MustEnd"}"#,
+            &RunnerReply::Interrupt {
+                outcome: InterruptOutcome::MustEnd,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"local_server_started","era":"e1","hello":{"ok":true}}"#,
+            &RunnerReply::LocalServerStarted {
+                era: "e1".to_owned(),
+                hello: json!({"ok": true}),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"local_server_value","result":{"Ok":{"x":1}},"closed":true}"#,
+            &RunnerReply::LocalServerValue {
+                result: Ok(json!({"x": 1})),
+                closed: true,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"local_server_tools","result":{"Ok":[{"name":"t"}]},"closed":false}"#,
+            &RunnerReply::LocalServerTools {
+                result: Ok(vec![json!({"name": "t"})]),
+                closed: false,
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"copied","text":"abc"}"#,
+            &RunnerReply::Copied {
+                text: Some("abc".to_owned()),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"terminal_replay","replay":["aGk=",2]}"#,
+            &RunnerReply::TerminalReplay {
+                replay: Some((Bytes(b"hi".to_vec()), 2)),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"bool","value":true}"#,
+            &RunnerReply::Bool { value: true },
+        );
+        assert_wire_json(
+            r#"{"reply":"error","message":"boom"}"#,
+            &RunnerReply::Error {
+                message: "boom".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"refusal","refusal":{"code":-32000,"message":"down","printed":"err","cause":"Ended"}}"#,
+            &RunnerReply::Refusal {
+                refusal: WireRefusal {
+                    code: -32000,
+                    message: "down".to_owned(),
+                    printed: "err".to_owned(),
+                    cause: WireCause::Ended,
+                    wants_a_new_greeting: false,
+                    may_have_happened: false,
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"refusal","refusal":{"code":-32000,"message":"lost","printed":"","cause":"Down","wants_a_new_greeting":true,"may_have_happened":true}}"#,
+            &RunnerReply::Refusal {
+                refusal: WireRefusal {
+                    code: -32000,
+                    message: "lost".to_owned(),
+                    printed: String::new(),
+                    cause: WireCause::Down,
+                    wants_a_new_greeting: true,
+                    may_have_happened: true,
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"unsupported","message":"unknown"}"#,
+            &RunnerReply::Unsupported {
+                message: "unknown".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"host":"tool_call","call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":3,"replayed":true,"name":"notify","arguments":{"message":"hi"}}"#,
+            &HostRequest::ToolCall {
+                call_id: "c1".to_owned(),
+                thread,
+                run_id: "run1".to_owned(),
+                after_seq: 3,
+                replayed: true,
+                name: "notify".to_owned(),
+                arguments: json!({"message": "hi"}),
+            },
+        );
+        assert_wire_json(
+            r#"{"host":"server_call","call_id":"c2","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":4,"replayed":false,"name":"gh","method":"tools/call","params":{}}"#,
+            &HostRequest::ServerCall {
+                call_id: "c2".to_owned(),
+                thread,
+                run_id: "run1".to_owned(),
+                after_seq: 4,
+                replayed: false,
+                name: "gh".to_owned(),
+                method: "tools/call".to_owned(),
+                params: json!({}),
+            },
+        );
+
+        let older_host: HostRequest = serde_json::from_str(
+            r#"{"host":"tool_call","call_id":"c0","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","name":"notify","extra_field":123}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            older_host,
+            HostRequest::ToolCall {
+                call_id: "c0".to_owned(),
+                thread,
+                run_id: "run1".to_owned(),
+                after_seq: 0,
+                replayed: false,
+                name: "notify".to_owned(),
+                arguments: Value::Null,
+            }
+        );
+
+        let event_cases: [(&str, EventKind); 11] = [
+            (r#"{"kind":"turn_started"}"#, EventKind::TurnStarted),
+            (
+                r#"{"kind":"agent_message","id":"01ARZ3NDEKTSV4RRFFQ69G5FAX","content":[{"type":"text","text":"hello"}]}"#,
+                EventKind::AgentMessage {
+                    id: message,
+                    content: vec![Block::text("hello")],
+                },
+            ),
+            (
+                r#"{"kind":"plan","items":[{"text":"ship","status":"doing"}]}"#,
+                EventKind::Plan {
+                    items: vec![PlanItem {
+                        text: "ship".to_owned(),
+                        status: PlanStatus::Doing,
+                    }],
+                },
+            ),
+            (r#"{"kind":"compacted"}"#, EventKind::Compacted),
+            (
+                r#"{"kind":"step","id":"st1","action":"edit","subject":"lib.rs","status":"done","files":[{"path":"lib.rs","added":3,"removed":1}]}"#,
+                EventKind::Step(Step {
+                    id: "st1".to_owned(),
+                    kind: StepKind::Edit,
+                    subject: "lib.rs".to_owned(),
+                    status: StepStatus::Done,
+                    files: vec![FileChange {
+                        path: "lib.rs".to_owned(),
+                        added: 3,
+                        removed: 1,
+                    }],
+                    result: vec![],
+                    helper: None,
+                    tool: None,
+                    brief: None,
+                }),
+            ),
+            (
+                r#"{"kind":"background","tasks":[{"id":"b1","subject":"cargo test","since_ms":50}]}"#,
+                EventKind::Background {
+                    tasks: vec![BackgroundTask {
+                        id: "b1".to_owned(),
+                        subject: "cargo test".to_owned(),
+                        since_ms: Some(50),
+                    }],
+                },
+            ),
+            (
+                r#"{"kind":"wake_ups","wake_ups":[{"id":"w1","text":"check","at_ms":90}]}"#,
+                EventKind::WakeUps {
+                    wake_ups: vec![WakeUp {
+                        id: "w1".to_owned(),
+                        text: "check".to_owned(),
+                        at_ms: Some(90),
+                    }],
+                },
+            ),
+            (
+                r#"{"kind":"note","text":"heads up","waits_for_you":true}"#,
+                EventKind::Note {
+                    text: "heads up".to_owned(),
+                    waits_for_you: true,
+                },
+            ),
+            (
+                r#"{"kind":"asked","id":"01ARZ3NDEKTSV4RRFFQ69G5FAW","question":"Ok?","choices":["Yes","No"],"pick":0,"blocks":true}"#,
+                EventKind::Asked {
+                    id: question,
+                    question: "Ok?".to_owned(),
+                    choices: vec!["Yes".to_owned(), "No".to_owned()],
+                    pick: Some(0),
+                    blocks: true,
+                    offer: None,
+                },
+            ),
+            (
+                r#"{"kind":"paused","window":"five hours","until_ms":999,"auto_resume":true,"tries_again":false}"#,
+                EventKind::Paused {
+                    window: "five hours".to_owned(),
+                    until_ms: 999,
+                    auto_resume: true,
+                    tries_again: false,
+                    cut_off: None,
+                },
+            ),
+            (
+                r#"{"kind":"turn_finished","outcome":"failed","error":"boom","usage":{"input":10,"output":5,"cache_read":0,"cache_write":0}}"#,
+                EventKind::TurnFinished {
+                    end: TurnEnd::Failed {
+                        error: "boom".to_owned(),
+                    },
+                    usage: Tally::from(Usage {
+                        input: 10,
+                        output: 5,
+                        cache_read: 0,
+                        cache_write: 0,
+                        cost_micros: None,
+                    }),
+                },
+            ),
+        ];
+        for (i, (event_json, kind)) in event_cases.into_iter().enumerate() {
+            let seq = (i as u64) + 1;
+            let raw = format!(
+                r#"{{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{{"Durable":{{"seq":{seq},"output":{{"Event":{event_json}}}}}}}}}"#
+            );
+            assert_wire_json(
+                &raw,
+                &RunnerPush::SessionOutput {
+                    run_id: "run1".to_owned(),
+                    thread,
+                    output: SessionOutput::Durable(NumberedOutput {
+                        seq,
+                        output: DurableOutput::Event(kind),
+                    }),
+                },
+            );
+        }
+
+        assert_wire_json(
+            r#"{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{"Durable":{"seq":20,"output":{"Heard":{"handover":"h1","is_saved":true}}}}}"#,
+            &RunnerPush::SessionOutput {
+                run_id: "run1".to_owned(),
+                thread,
+                output: SessionOutput::Durable(NumberedOutput {
+                    seq: 20,
+                    output: DurableOutput::Heard {
+                        handover: "h1".to_owned(),
+                        is_saved: true,
+                    },
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{"Durable":{"seq":21,"output":{"SendFailed":{"handover":"h2","is_steer":true,"error":{"Refused":"busy"}}}}}}"#,
+            &RunnerPush::SessionOutput {
+                run_id: "run1".to_owned(),
+                thread,
+                output: SessionOutput::Durable(NumberedOutput {
+                    seq: 21,
+                    output: DurableOutput::SendFailed {
+                        handover: "h2".to_owned(),
+                        is_steer: true,
+                        error: NotSent::Refused("busy".to_owned()),
+                    },
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{"Durable":{"seq":22,"output":{"AnswerFailed":{"question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","error":"gone"}}}}}"#,
+            &RunnerPush::SessionOutput {
+                run_id: "run1".to_owned(),
+                thread,
+                output: SessionOutput::Durable(NumberedOutput {
+                    seq: 22,
+                    output: DurableOutput::AnswerFailed {
+                        question,
+                        error: "gone".to_owned(),
+                    },
+                }),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"session_output","run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","output":{"Ephemeral":"ToolDone"}}"#,
+            &RunnerPush::SessionOutput {
+                run_id: "run1".to_owned(),
+                thread,
+                output: SessionOutput::Ephemeral(EphemeralOutput::ToolDone),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"script_finished","script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","result":{"Err":"failed"}}"#,
+            &RunnerPush::ScriptFinished {
+                script_id: "sc1".to_owned(),
+                thread,
+                kind: ScriptKind::Setup,
+                result: Err("failed".to_owned()),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"screens_changed","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":5,"all":[]}}"#,
+            &RunnerPush::ScreensChanged {
+                thread,
+                open: Open { at: 5, all: vec![] },
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"screen_frame","watch_id":"w1","line":"aGk="}"#,
+            &RunnerPush::ScreenFrame {
+                watch_id: "w1".to_owned(),
+                line: Bytes(b"hi".to_vec()),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"terminal_output","id":"t1","at":9,"bytes":"aGk="}"#,
+            &RunnerPush::TerminalOutput {
+                id: "t1".to_owned(),
+                at: 9,
+                bytes: Bytes(b"hi".to_vec()),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"terminal_succeeded","id":"t1"}"#,
+            &RunnerPush::TerminalSucceeded {
+                id: "t1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"local_server_tools_changed","slot":"s1"}"#,
+            &RunnerPush::LocalServerToolsChanged {
+                slot: "s1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"local_server_closed","slot":"s1"}"#,
+            &RunnerPush::LocalServerClosed {
+                slot: "s1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"extension_works","extension":"browser","works":{"type":"missing","what":"Chrome","setup":"install"}}"#,
+            &RunnerPush::ExtensionWorks {
+                extension: "browser".to_owned(),
+                works: Works::Missing {
+                    what: "Chrome".to_owned(),
+                    setup: Some("install".to_owned()),
+                },
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"using_paths","paths":["/opt/a","/opt/b"]}"#,
+            &RunnerPush::UsingPaths {
+                paths: vec![PathBuf::from("/opt/a"), PathBuf::from("/opt/b")],
+            },
+        );
+        assert_wire_json(
+            r#"{"push":"call_done","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","call_id":"c1"}"#,
+            &RunnerPush::CallDone {
+                thread,
+                call_id: "c1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"script_id":"sc2","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Cleanup","script":"rm -rf .cache","finished":null}"#,
+            &ScriptInventory {
+                script_id: "sc2".to_owned(),
+                thread,
+                kind: ScriptKind::Cleanup,
+                script: "rm -rf .cache".to_owned(),
+                finished: None,
+            },
         );
     }
 }

@@ -140,7 +140,7 @@ impl Desk {
         loop {
             tokio::select! {
                 () = self.0.here.changed.notified() => self.check_new_extensions().await,
-                (id, works) = self.0.screens.says_if_it_works() => self.hear_if_it_works(&id, works),
+                (id, works) = self.0.runtime.extension_works() => self.hear_if_it_works(&id, works),
             }
         }
     }
