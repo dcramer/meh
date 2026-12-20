@@ -7,6 +7,10 @@ struct ThreadMenu: View {
 
     var body: some View {
         if let info = gateway.threads[thread] {
+            if info.stoppable {
+                Button("Stop") { acts.interrupt(thread) }
+                    .named("Stop")
+            }
             Button(info.pinned ? "Unpin" : "Pin") { acts.pin(thread, !info.pinned) }
                 .named(info.pinned ? "Unpin" : "Pin")
             Button("Rename") { acts.askToRename(thread) }
@@ -51,6 +55,10 @@ final class Acts {
 
     init(gateway: Gateway) {
         self.gateway = gateway
+    }
+
+    func interrupt(_ thread: String) {
+        tell(thread, ["do": "interrupt"])
     }
 
     func pin(_ thread: String, _ pinned: Bool) {

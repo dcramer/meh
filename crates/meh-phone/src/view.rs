@@ -133,6 +133,8 @@ pub fn build(
                 .workers
                 .get(&listed.worker)
                 .is_some_and(|worker| worker.online);
+            let now = summary.now();
+            let stoppable = now.is_running() || summary.seq > 0 && now.is_working_or_about_to();
             (
                 id.to_string(),
                 json!({
@@ -150,6 +152,7 @@ pub fn build(
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
+                    "stoppable": stoppable,
                     "goes_out_at_ms": summary.your_message_goes_out_at_ms(),
                     "pr": summary.pr.as_ref().map(Drawn::from),
                     "parent": summary.parent,
@@ -287,6 +290,8 @@ mod tests {
         assert_eq!(rows[1]["branches_go_on"], json!([false]));
         assert_eq!(rows[1]["working"], true);
         assert_eq!(rows[1]["state"], "working");
+        assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
+        assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
     }
 
     #[test]

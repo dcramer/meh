@@ -8,8 +8,10 @@ struct ThreadScreen: View {
     let openPanel: (String) -> Void
     let panelIsOpen: Bool
     @State private var sending = false
+    @State private var justSent = false
     @State private var skills = SkillPicker()
     @Environment(Gateway.self) private var gateway
+    @Environment(Acts.self) private var acts
     @Environment(\.column) private var column
     @Environment(\.look) private var look
 
@@ -159,8 +161,14 @@ struct ThreadScreen: View {
             HStack(spacing: 0) {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
                 TalkButton(draft: thread, skills: skills)
-                SendButton(isOff: !gateway.canSend(thread) || sending) {
-                    gateway.speech.send(thread, send)
+                if info?.stoppable == true && !gateway.canSend(thread) && !sending {
+                    StopButton(hasQueue: gateway.hasQueue, isOff: justSent) {
+                        acts.interrupt(thread)
+                    }
+                } else {
+                    SendButton(isOff: !gateway.canSend(thread) || sending) {
+                        gateway.speech.send(thread, send)
+                    }
                 }
             }
         }
@@ -185,6 +193,11 @@ struct ThreadScreen: View {
         let files = gateway.attached[here, default: []]
         gateway.keepDrafts()
         sending = true
+        justSent = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            justSent = false
+        }
         Task {
             do {
                 _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text, "attached": files.map(\.said)])

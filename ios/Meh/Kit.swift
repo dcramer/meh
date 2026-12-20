@@ -194,6 +194,29 @@ struct SendButton: View {
     }
 }
 
+struct StopButton: View {
+    let hasQueue: Bool
+    let isOff: Bool
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(isOff ? look.faint : look.ink)
+                .frame(width: 11, height: 11)
+                .frame(width: 32, height: 32)
+                .background(isOff ? look.raise3 : look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .frame(width: Size.row, height: Size.row)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .disabled(isOff)
+        .accessibilityLabel(hasQueue ? "Stop and send what's waiting" : "Stop")
+        .named("Stop")
+    }
+}
+
 struct RowGroup<Rows: View>: View {
     let title: String
     @ViewBuilder var rows: Rows

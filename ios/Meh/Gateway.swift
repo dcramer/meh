@@ -65,6 +65,7 @@ struct ThreadInfo: Codable, Sendable {
     let pinned: Bool
     let archived: Bool
     let question: Bool
+    let stoppable: Bool
     let goesOutAtMs: UInt64?
     let pr: PullRequest?
     let parent: String?
