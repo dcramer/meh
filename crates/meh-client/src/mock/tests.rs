@@ -235,3 +235,12 @@ fn parses_demo_links_with_optional_scenario() {
     assert_eq!(parse_link("meh://demo/unknown"), None);
     assert_eq!(parse_link("meh://pair/127.0.0.1:7433/#ABC123"), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_with_nothing_open_says_so() {
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let mut following = link.follow_screens(mock.threads()[0]);
+    let open = soon(following.news.recv()).await;
+    assert_eq!(open, Some(vec![]));
+}

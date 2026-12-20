@@ -721,8 +721,10 @@ test("a page or phone an agent used has one card, which opens it while it's ther
   const hear = (open: object[]) => tab.run(`meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(open)} }); ${frame}`);
   await hear([]);
   assert.match((await cards())[0]!, /Closed/);
+  const used = scene.events.findLast((event) => event.kind === "screen_used" && event.id === "phone")!;
   await tab.run("document.querySelector('.screen').click()");
-  assert.equal(await tab.run("return document.querySelector('.viewer-name').innerText"), "settings-5.png");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [["attachment", `${used.seq}/0`]]);
 });
 
 test("pictures take their place before they arrive, and a click looks at them", async () => {

@@ -25,6 +25,7 @@ export class ScreenView implements ItemView {
     const open = () => {
       const { by, id, isOpen, picture } = this.#item;
       if (isOpen) context.send({ call: "openScreen", screen: { by, id } });
+      else if (picture && context.hasPanel) context.send({ call: "openPanel", name: "attachment", detail: `${picture.ref.seq}/${picture.ref.index}` });
       else if (picture) context.look([picture], 0, this.#button);
     };
     this.#button = cardThatOpens({ icon: "opens", act: open }, this.#thumb, el("span", { class: "about" }, this.#title, this.#facts));

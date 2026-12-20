@@ -40,6 +40,7 @@ const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 const OLDER_GATEWAY_LOOK: Duration = Duration::from_secs(5);
 const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const LISTS_AGAIN_AFTER: Duration = Duration::from_secs(60);
+const NOTHING_HEARD_YET: u64 = u64::MAX;
 const FRAMES_WAITING: usize = 2;
 
 mod absence;
@@ -596,7 +597,7 @@ impl Link {
     pub fn follow_screens(&self, thread: ThreadId) -> Following<Vec<OnScreen>> {
         let (link, (out, news)) = (self.clone(), unbounded_channel());
         let follow = async move {
-            let mut after = 0;
+            let mut after = NOTHING_HEARD_YET;
             loop {
                 match link.ask(ListScreens { thread, after }).await {
                     Ok(open) if open.at == after => {}
