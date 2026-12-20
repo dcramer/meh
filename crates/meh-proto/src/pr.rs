@@ -290,7 +290,8 @@ impl PrDetail {
     pub fn has_new_results_since(&self, old: &Self) -> bool {
         let (before, now) = (old.checks_state(), self.checks_state());
         let is_newer_commit = !old.head.is_empty() && old.head != self.head;
-        before != now || (now == Checks::Failing && is_newer_commit)
+        let has_results = matches!(now, Checks::Passing | Checks::Failing);
+        before != now || (has_results && is_newer_commit)
     }
 
     pub fn asks_for_changes_since(&self, old: &Self) -> bool {
@@ -520,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_on_a_newer_commit_is_news() {
+    fn the_same_result_of_a_newer_commit_is_news() {
         let at = |head: &str, state| PrDetail {
             checks: vec![check("lint", state)],
             head: head.into(),
@@ -530,7 +531,9 @@ mod tests {
         let old = at("a", failed);
         assert_eq!(at("b", failed).news(Some(&old)), ["Checks failed: lint."]);
         assert_eq!(at("a", failed).news(Some(&old)), [""; 0]);
-        assert_eq!(at("b", passed).news(Some(&at("a", passed))), [""; 0]);
+        let new = at("b", passed);
+        assert_eq!(new.news(Some(&at("a", passed))), ["The check passed."]);
+        assert_eq!(new.news(Some(&new)), [""; 0]);
         let before_heads_were_kept = at("", failed);
         assert_eq!(at("b", failed).news(Some(&before_heads_were_kept)), [""; 0]);
     }

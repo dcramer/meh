@@ -112,11 +112,17 @@ fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
 enum Then {
     Nothing,
     Hears(Box<PrDetail>),
+    HearsOutdated(Box<PrDetail>),
     Looked,
+    LookedOutdated,
 }
 
 fn hears(pr: PrDetail) -> Then {
     Then::Hears(Box::new(pr))
+}
+
+fn hears_outdated(pr: PrDetail) -> Then {
+    Then::HearsOutdated(Box::new(pr))
 }
 
 fn decided(
@@ -129,10 +135,14 @@ fn decided(
     let waits: Vec<_> = waits.iter().cloned().map(wait).collect();
     let fact = match then {
         Then::Nothing => None,
-        Then::Hears(pr) => Some(Fact::PullRequest(pr)),
-        Then::Looked => Some(Fact::Looked {
+        Then::Hears(pr) => Some(Fact::PullRequest { pr, outdated: None }),
+        Then::HearsOutdated(pr) => {
+            let outdated = Some(pr.head.clone());
+            Some(Fact::PullRequest { pr, outdated })
+        }
+        Then::Looked | Then::LookedOutdated => Some(Fact::Looked {
             waits: waits.iter().map(|wait| wait.id).collect(),
-            pushed: None,
+            outdated: matches!(then, Then::LookedOutdated).then(|| known.head.clone()),
         }),
     };
     decided_with(waits, unheard, known, fact, now_ms)
@@ -165,7 +175,7 @@ skip a check.";
 #[test]
 fn a_wait_for_its_pull_request_ends_with_all_that_wasnt_heard_of_it() {
     use Awaited::{Checks, Review};
-    use Then::{Looked, Nothing};
+    use Then::{Looked, LookedOutdated, Nothing};
     const PASSED: &str = "The check passed.";
     const APPROVED: &str = "jo approved #1.";
     const MERGED: &str = "#1 was merged.";
@@ -184,8 +194,15 @@ fn a_wait_for_its_pull_request_ends_with_all_that_wasnt_heard_of_it() {
         ("they had failed", check, nothing, failed(), Looked, Some(FAILS)),
         ("nobody looked since it began", check, nothing, failed(), Nothing, None),
         ("what was known comes again", check, nothing, failed(), hears(failed()), None),
-        ("they had failed, unheard", check, &has_failed, failed(), Nothing, Some("Checks failed: 0.")),
+        ("they had failed, unheard", check, &has_failed, failed(), Looked, Some("Checks failed: 0.")),
+        ("they had failed, unheard, and nobody looked", check, &has_failed, failed(), Nothing, None),
+        ("they had failed before the push, unheard", check, &has_failed, failed(), LookedOutdated, None),
         ("those of a newer commit run", check, &has_failed, running(), Looked, None),
+        ("a newer commit was pushed since they failed", check, nothing, failed(), LookedOutdated, None),
+        ("those before the push fail", check, nothing, running(), hears_outdated(failed()), None),
+        ("those before the push pass", check, nothing, running(), hears_outdated(passed()), None),
+        ("it's reviewed after a push", both, nothing, running(), hears_outdated(approved(failed())), Some(APPROVED)),
+        ("it's merged after a push", both, nothing, running(), hears_outdated(merged()), Some(MERGED)),
         ("they run", check, nothing, running(), Looked, None),
         ("some still run", check, nothing, running(), hears(one()), None),
         ("they may still come", check, nothing, none(), Looked, None),
@@ -221,6 +238,7 @@ fn checks_never_come_only_if_somebody_looked_late_enough() {
     for (known, then, now, is_over) in [
         (pr(json!({})), Then::Looked, NO_CHECKS_COME, true),
         (pr(json!({})), Then::Looked, NO_CHECKS_COME - 1, false),
+        (pr(json!({})), Then::LookedOutdated, NO_CHECKS_COME, false),
         (pr(json!({})), Then::Nothing, NO_CHECKS_COME, false),
         (running(), Then::Looked, NO_CHECKS_COME, false),
     ] {
@@ -257,6 +275,22 @@ fn what_no_wait_tells_is_news_of_its_own() {
 }
 
 #[test]
+fn checks_of_a_commit_before_the_push_are_no_news() {
+    let asks = |pr| reviewed("changes_requested", pr);
+    for (now, news) in [
+        (failed(), None),
+        (passed(), None),
+        (asks(failed()), Some("jo asked for changes on #1.")),
+        (merged(), Some("#1 was merged.")),
+    ] {
+        let decided = decided(&[], &[], &running(), hears_outdated(now.clone()), SOON);
+        let told = decided.news.map(|it| (it.news, it.fails));
+        assert_eq!(told, news.map(|news| (news.to_owned(), false)), "{now:?}");
+        assert_eq!(decided.its.unwrap().known, now);
+    }
+}
+
+#[test]
 fn what_was_known_is_no_news() {
     let decided = decided(&[], &[], &failed(), hears(failed()), SOON);
     assert_eq!(decided, Decided::default());
@@ -281,11 +315,11 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
     let (at_rest, free) = (json!({}), Hold::default());
     let mut held = Hold::default();
     held.set(WaitsForYou::YouStoppedIt);
-    for (state, hold, known, told, sent, tells) in [
+    for (state, hold, known, told, outdated, tells) in [
         (at_rest.clone(), &free, failed(), None, None, true),
-        (at_rest.clone(), &free, failed(), None, Some("a1"), true),
+        (at_rest.clone(), &free, failed(), None, Some("a0"), true),
         (at_rest.clone(), &free, failed(), Some("a0"), None, true),
-        (at_rest.clone(), &free, failed(), None, Some("a2"), false),
+        (at_rest.clone(), &free, failed(), None, Some("a1"), false),
         (at_rest.clone(), &free, failed(), Some("a1"), None, false),
         (at_rest.clone(), &free, running(), None, None, false),
         (at_rest.clone(), &free, merged(), None, None, false),
@@ -301,7 +335,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
         (json!({"question": QuestionId::made_at(1)}), &free, failed(), None, None, false),
         (json!({"archived": "by_hand"}), &free, failed(), None, None, false),
     ] {
-        let case = format!("{state}, {told:?}, {sent:?}, {known:?}");
+        let case = format!("{state}, {told:?}, {outdated:?}, {known:?}");
         let mut summary = summary(state);
         summary.pr = Some(known.short());
         let its_thread = Known {
@@ -317,7 +351,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
         };
         let fact = Fact::Looked {
             waits: vec![],
-            pushed: sent.map(str::to_owned),
+            outdated: outdated.map(str::to_owned),
         };
         let decided = decides(its_thread, Some(&fact));
         assert_eq!(decided.asks_you.is_some(), tells, "{case}");
@@ -480,9 +514,12 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
     let ids = [1, 2].map(WaitId::made_at);
     let looked = |waits: &[WaitId]| Fact::Looked {
         waits: waits.to_vec(),
-        pushed: None,
+        outdated: None,
     };
-    let hears = |pr| Fact::PullRequest(Box::new(pr));
+    let hears = |pr| Fact::PullRequest {
+        pr: Box::new(pr),
+        outdated: None,
+    };
     for (newer, older, replaces) in [
         (hears(passed()), hears(running()), true),
         (looked(&ids), looked(&ids[..1]), true),

@@ -346,10 +346,21 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
     Ok(git(&tree.path, ["rev-parse", "HEAD"])? != tree.base)
 }
 
-pub fn pushed(tree: &Worktree, branch: &str) -> Option<String> {
+pub fn has_pushed_since(tree: &Worktree, branch: &str, commit: &str) -> bool {
+    let dir = &tree.path;
     let branch = format!("refs/remotes/origin/{branch}");
-    let commit = git(&tree.path, ["rev-parse", "--verify", "--quiet", &branch]);
-    commit.ok().map(|commit| commit.trim().to_owned())
+    let pushed = git(dir, ["rev-parse", "--verify", "--quiet", &branch]);
+    pushed.is_ok_and(|pushed| {
+        let pushed = pushed.trim();
+        pushed != commit && has_commit(dir, commit) && !is_ancestor(dir, pushed, commit)
+    })
+}
+
+fn has_commit(repo: &Path, commit: &str) -> bool {
+    let mut git = git::command();
+    git.env("GIT_NO_LAZY_FETCH", "1");
+    let commit = format!("{commit}^{{commit}}");
+    run(git, repo, ["cat-file", "-e", &commit]).is_ok()
 }
 
 pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
@@ -669,7 +680,7 @@ pub fn receive(
     if commit.is_empty() || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(GitError::Git("that isn't a commit".to_owned()));
     }
-    let known = || git(repo, ["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok();
+    let known = || has_commit(repo, commit);
     if !known() {
         let _ = git_with(repo, ["fetch", "--quiet", "origin"], passage);
     }
@@ -906,6 +917,40 @@ mod tests {
         assert_eq!(verb(&["worktree", "add"]), "worktree");
         assert_eq!(verb(&["--git-dir=/a", "rev-list", "--all"]), "rev-list");
         assert_eq!(verb::<&str>(&[]), "");
+    }
+
+    #[test]
+    fn a_commit_is_replaced_only_by_a_newer_push_from_here() {
+        let repo = Repo::new();
+        let tree = repo.thread("Fix it");
+        let head = || {
+            git(&tree.path, ["rev-parse", "HEAD"])
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        let push = |more: &str| {
+            let to = format!("HEAD:refs/heads/{}", tree.branch);
+            git(&tree.path, ["push", "--quiet", more, "origin", &to]).unwrap();
+        };
+        let is_replaced = |commit: &str| has_pushed_since(&tree, &tree.branch, commit);
+        commit(&tree.path, "one");
+        let first = head();
+        assert!(!is_replaced(&first));
+        push("--no-force");
+        assert!(!is_replaced(&first));
+        commit(&tree.path, "two");
+        assert!(!is_replaced(&first));
+        push("--no-force");
+        let second = head();
+        assert!(is_replaced(&first) && !is_replaced(&second));
+        git(&tree.path, ["commit", "--quiet", "--amend", "-m", "again"]).unwrap();
+        push("--force");
+        assert!(is_replaced(&second) && !is_replaced(&head()));
+        commit(&tree.path, "three");
+        assert!(!is_replaced(&head()), "it was pushed by another name");
+        let of_someone_else = "b".repeat(40);
+        assert!(!is_replaced(&of_someone_else) && !is_replaced(""));
     }
 
     pub(super) struct Repo {

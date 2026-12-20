@@ -23,6 +23,7 @@ use meh_proto::{
         StepStatus, TurnEnd, Usage, Wait,
     },
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    known::Known,
     outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
@@ -3633,6 +3634,14 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
     assert_eq!(net.gateway.index().state.devices.len(), 1);
 }
 
+fn just_now(pr: &PrDetail) -> Known<PrDetail> {
+    Known {
+        is: pr.clone(),
+        as_of_ms: ages::now_ms(),
+        trouble: None,
+    }
+}
+
 fn pull_request(test: CheckState) -> PrDetail {
     PrDetail {
         node: String::new(),
@@ -3690,7 +3699,7 @@ impl Remote {
         let thread = self.start("one").await;
         self.idle_after(thread, 0).await;
         let pr = pull_request(CheckState::Passed);
-        self.desk.heard(thread, &pr).await.unwrap();
+        self.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
         thread
     }
 
@@ -3730,7 +3739,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
     let thread = remote.idle_with_a_pull_request().await;
     let hear = async |author| {
         let pr = asking_for_changes(author);
-        remote.desk.heard(thread, &pr).await.unwrap();
+        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
     };
     hear("maria").await;
     assert_eq!(alerted(&mut news).await, "maria asked for changes on #482.");
@@ -3767,29 +3776,41 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let thread = remote.idle_with_a_pull_request().await;
     let (desk, worker) = (&remote.desk, remote.desk.worker());
     let still_fails = "Checks still fail on #482: test.";
-    let fail = async || {
+    let folder = worker.local(thread).unwrap().worktree.path;
+    let push = || {
+        git(&folder, "commit --quiet --allow-empty -m more");
+        git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");
+        git(&folder, "rev-parse HEAD")
+    };
+    let fail = async |commit: &str| {
         for state in [CheckState::Running, CheckState::Failed] {
-            desk.heard(thread, &pull_request(state)).await.unwrap();
+            let pr = PrDetail {
+                head: commit.to_owned(),
+                ..pull_request(state)
+            };
+            desk.take_pr(thread, &just_now(&pr)).await.unwrap();
         }
     };
 
-    fail().await;
+    let first = push();
+    fail(&first).await;
     assert_eq!(alerted(&mut news).await, still_fails);
     remote.idle_after(thread, 1).await;
 
-    let folder = worker.local(thread).unwrap().worktree.path;
-    git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");
-    fail().await;
+    let fix = push();
+    fail(&first).await;
+    fail(&fix).await;
+    assert_eq!(alerted(&mut news).await, still_fails);
     remote.idle_after(thread, 2).await;
     for wakes in 3..=8 {
-        fail().await;
+        fail(&fix).await;
         remote.idle_after(thread, wakes).await;
     }
-    fail().await;
+    fail(&fix).await;
     let gave_up = alerted(&mut news).await;
     assert!(
         gave_up.starts_with("Checks failed: test.") && gave_up.ends_with("it waits for you."),
-        "told neither twice nor while a fix is on its way: {gave_up}"
+        "told twice: {gave_up}"
     );
 }
 
@@ -3808,7 +3829,7 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
         log.filter_map(note).collect::<Vec<_>>()
     };
     let hear = async |pr: PrDetail| {
-        remote.desk.heard(thread, &pr).await.unwrap();
+        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
         worker.summary(thread).unwrap()
     };
     let active = worker.summary(thread).unwrap().last_active_ms;
@@ -3839,13 +3860,17 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     };
     for (commit, wakes) in [("b", 1), ("c", 2)] {
         let pr = failed_at(commit);
-        remote.desk.heard(thread, &pr).await.unwrap();
+        remote.desk.take_pr(thread, &just_now(&pr)).await.unwrap();
         remote.idle_after(thread, wakes).await;
         let seen_again = PrDetail {
             mergeable: Mergeable::Blocked,
             ..pr
         };
-        remote.desk.heard(thread, &seen_again).await.unwrap();
+        remote
+            .desk
+            .take_pr(thread, &just_now(&seen_again))
+            .await
+            .unwrap();
         remote.idle_after(thread, wakes).await;
     }
     let log = remote.desk.worker().after(thread, 0, 100).unwrap();

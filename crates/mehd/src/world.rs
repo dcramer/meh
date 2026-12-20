@@ -291,6 +291,14 @@ impl GitHub {
         self.0.lock().unwrap().0 = Some(pr.clone());
     }
 
+    fn now(&self) -> Option<PrDetail> {
+        self.0.lock().unwrap().0.clone()
+    }
+
+    fn looks(&self) -> u64 {
+        self.0.lock().unwrap().1
+    }
+
     fn look(&self) -> Option<KnownAt<PrDetail>> {
         let mut there = self.0.lock().unwrap();
         there.1 += 1;

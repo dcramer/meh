@@ -133,6 +133,7 @@ pub(crate) fn over(
     waits: &[Wait],
     mut unheard: Vec<Unheard>,
     known: Option<&PrDetail>,
+    is_current: bool,
     fact: Option<&Fact>,
     now_ms: u64,
 ) -> Vec<Over> {
@@ -144,7 +145,7 @@ pub(crate) fn over(
         Some(Fact::Others { waits, are }) if waits.contains(&wait.id) => Some(are),
         _ => None,
     };
-    let its = its_pull_request(waits, &unheard, known, looked_for, now_ms);
+    let its = its_pull_request(waits, &unheard, known, is_current, looked_for, now_ms);
     let is_told = |wait: &Wait| its.iter().any(|over| over.waits.contains(wait));
     let all = unheard.clone();
     let rest = waits.iter().filter(|wait| !is_told(wait));
@@ -184,6 +185,7 @@ fn its_pull_request(
     waits: &[Wait],
     unheard: &[Unheard],
     known: Option<&PrDetail>,
+    is_current: bool,
     looked_for: &[WaitId],
     now_ms: u64,
 ) -> Option<Over> {
@@ -196,8 +198,8 @@ fn its_pull_request(
     let is_reviewed = news.iter().any(|news| news.is_a_review);
     let has_a_result = news.iter().any(|news| news.is_a_result || news.fails);
     let checks = pr.checks_state();
-    let has_none = pr.is_open() && checks == Checks::None;
-    let has_results = matches!(checks, Checks::Passing | Checks::Failing);
+    let has_none = is_current && pr.is_open() && checks == Checks::None;
+    let has_results = is_current && matches!(checks, Checks::Passing | Checks::Failing);
     let is_over = |wait: &&Wait| {
         let was_looked_for = looked_for.contains(&wait.id);
         let is_new = was_looked_for || has_a_result;

@@ -144,18 +144,16 @@ impl Desk {
         Ok(())
     }
 
-    async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
+    pub async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
         let mut heard = self.0.heard_prs.lock().await;
         let last = heard.entry(thread).or_default();
         if pr.as_of_ms < *last {
             return Ok(());
         }
         *last = pr.as_of_ms;
-        self.heard(thread, &pr.is).await
-    }
-
-    pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
-        let fact = Fact::PullRequest(Box::new(pr.clone()));
+        let outdated = self.worker().outdated(thread, &pr.is).await?;
+        let pr = Box::new(pr.is.clone());
+        let fact = Fact::PullRequest { pr, outdated };
         self.worker().know(thread, fact).await
     }
 
@@ -163,13 +161,15 @@ impl Desk {
         &self,
         thread: ThreadId,
         waits: Vec<WaitId>,
-    ) -> Result<(), WorkerError> {
+    ) -> Result<bool, WorkerError> {
+        let _one_at_a_time = self.0.heard_prs.lock().await;
         let Some(its) = self.worker().pull_request(thread)? else {
-            return Ok(());
+            return Ok(true);
         };
-        let tree = self.worker().local(thread)?.worktree;
-        let pushed = worktree::pushed(&tree, &its.known.branch);
-        let looked = Fact::Looked { waits, pushed };
-        self.worker().know(thread, looked).await
+        let outdated = self.worker().outdated(thread, &its.known).await?;
+        let is_current = outdated.is_none();
+        let looked = Fact::Looked { waits, outdated };
+        self.worker().know(thread, looked).await?;
+        Ok(is_current)
     }
 }

@@ -159,17 +159,18 @@ impl Desk {
             let waits: Vec<_> = waits_for_its_pull_request(&before).collect();
             let looked = self.pr_at_most(thread, Duration::ZERO).await;
             let looked = log_error("couldn't look at a pull request for a thread", looked);
-            let mut is_told = false;
+            let (mut is_told, mut is_current) = (false, false);
             if looked.is_some() || waits.is_empty() {
                 let told = self.tell_that_it_looked(thread, waits).await;
-                is_told = log_error("couldn't tell a thread that meh looked", told).is_some();
+                let told = log_error("couldn't tell a thread that meh looked", told);
+                (is_told, is_current) = (told.is_some(), told.unwrap_or_default());
             }
             let Ok(after) = self.worker().summary(thread) else {
                 return;
             };
             let still_waits = waits_for_its_pull_request(&after).next().is_some();
             let has_checks = after.pr.is_none_or(|pr| pr.checks != Checks::None);
-            if is_told && (has_checks || !still_waits) {
+            if is_told && ((is_current && has_checks) || !still_waits) {
                 return;
             }
             tokio::time::sleep(LOOK_AGAIN).await;

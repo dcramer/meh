@@ -12,10 +12,13 @@ use meh_proto::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
-    PullRequest(Box<PrDetail>),
+    PullRequest {
+        pr: Box<PrDetail>,
+        outdated: Option<String>,
+    },
     Looked {
         waits: Vec<WaitId>,
-        pushed: Option<String>,
+        outdated: Option<String>,
     },
     Others {
         waits: Vec<WaitId>,
@@ -26,13 +29,22 @@ pub enum Fact {
 impl Fact {
     pub fn replaces(&self, older: &Self) -> bool {
         match (self, older) {
-            (Self::PullRequest(_), Self::PullRequest(_))
+            (Self::PullRequest { .. }, Self::PullRequest { .. })
             | (Self::Others { .. }, Self::Others { .. }) => true,
             (Self::Looked { waits, .. }, Self::Looked { waits: older, .. }) => {
                 older.iter().all(|wait| waits.contains(wait))
             }
             _ => false,
         }
+    }
+
+    fn says_checks_are_current(&self, known: Option<&PrDetail>) -> bool {
+        let (outdated, pr) = match self {
+            Self::PullRequest { pr, outdated } => (outdated, Some(&**pr)),
+            Self::Looked { outdated, .. } => (outdated, known),
+            Self::Others { .. } => return false,
+        };
+        pr.is_some_and(|pr| outdated.as_ref() != Some(&pr.head))
     }
 }
 
@@ -64,10 +76,11 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
         now_ms,
     } = thread;
     let known = its.as_ref().map(|its| its.known.clone());
+    let is_current = fact.is_some_and(|fact| fact.says_checks_are_current(known.as_ref()));
     let mut decided = match fact {
-        Some(Fact::PullRequest(pr)) => hears(pr, its, summary),
-        Some(Fact::Looked { pushed, .. }) => gives_up(its, pushed.as_deref(), summary, hold),
-        Some(Fact::Others { .. }) | None => Decided::default(),
+        Some(Fact::PullRequest { pr, .. }) => hears(pr, is_current, its, summary),
+        Some(Fact::Looked { .. }) if is_current && waits.is_empty() => gives_up(its, summary, hold),
+        Some(Fact::Looked { .. } | Fact::Others { .. }) | None => Decided::default(),
     };
     unheard.extend(decided.news.clone().map(Unheard::just_now));
     let known = decided
@@ -75,7 +88,7 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
         .as_ref()
         .map(|its| &its.known)
         .or(known.as_ref());
-    decided.over = over(waits, unheard, known, fact, now_ms);
+    decided.over = over(waits, unheard, known, is_current, fact, now_ms);
     let ends = |what| decided.over.iter().any(|over| over.tells(what));
     if ends(&Awaited::Review) {
         decided.asks_you = None;

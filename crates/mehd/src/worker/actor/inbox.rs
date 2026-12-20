@@ -5,10 +5,10 @@ use crate::{
         Change,
         inbox::{Body, Id, Item, ItemChange, NewItem},
     },
-    worker::{Result, Update, WorkerError},
+    worker::{Result, Update, WorkerError, outdated},
 };
 use meh_proto::{
-    event::{EventKind, SubthreadEnd, Wait, WaitEnd},
+    event::{Awaited, EventKind, SubthreadEnd, Wait, WaitEnd},
     id::WaitId,
 };
 use meh_thread::{Decided, Fact, Known, News, Over, Unheard, begins, decides};
@@ -147,9 +147,22 @@ impl Actor {
         })
     }
 
-    pub(super) fn wait_for(&mut self, wait: Wait) -> Result<()> {
+    pub(super) async fn wait_for(&mut self, wait: Wait) -> Result<()> {
+        let is_for_checks = wait.what == Awaited::Checks;
         let (waits, events) = begins(&self.summary.waits, wait).ok_or(WorkerError::TooManyWaits)?;
-        self.decide(&waits, events, None)
+        let its = self
+            .shared
+            .store
+            .with(|store| store.pull_request(self.thread))?;
+        let fact = match its.filter(|_| is_for_checks) {
+            Some(its) => {
+                let outdated = outdated(self.local.worktree.clone(), &its.known).await?;
+                let waits = vec![];
+                Some(Fact::Looked { waits, outdated })
+            }
+            None => None,
+        };
+        self.decide(&waits, events, fact.as_ref())
     }
 
     pub(super) fn cancel_wait(&mut self, id: WaitId) -> Result<()> {

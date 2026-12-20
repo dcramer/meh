@@ -66,7 +66,12 @@ fn fails(pr: &PrDetail) -> bool {
     pr.is_open() && pr.checks_state() == Checks::Failing
 }
 
-pub(crate) fn hears(pr: &PrDetail, its: Option<ItsPullRequest>, summary: &Summary) -> Decided {
+pub(crate) fn hears(
+    pr: &PrDetail,
+    is_current: bool,
+    its: Option<ItsPullRequest>,
+    summary: &Summary,
+) -> Decided {
     let its = its.filter(|its| its.known.is_the_same_as(pr));
     let known = its.as_ref().map(|its| &its.known);
     let shows_it = summary.pr.as_ref() == Some(&pr.short());
@@ -81,7 +86,14 @@ pub(crate) fn hears(pr: &PrDetail, its: Option<ItsPullRequest>, summary: &Summar
         let pr = pr.short();
         EventKind::PrChanged { pr, note }
     });
-    let news = known.and_then(|known| PrNews::between(known, pr));
+    let news = known.and_then(|known| {
+        let mut known = known.clone();
+        if !is_current {
+            known.checks.clone_from(&pr.checks);
+            known.head.clone_from(&pr.head);
+        }
+        PrNews::between(&known, pr)
+    });
     let asks_you = known.is_some_and(|known| pr.asks_for_changes_since(known))
         && pr.is_open()
         && summary.archived.is_none();
@@ -97,19 +109,11 @@ pub(crate) fn hears(pr: &PrDetail, its: Option<ItsPullRequest>, summary: &Summar
     }
 }
 
-pub(crate) fn gives_up(
-    its: Option<ItsPullRequest>,
-    sent: Option<&str>,
-    summary: &Summary,
-    hold: &Hold,
-) -> Decided {
+pub(crate) fn gives_up(its: Option<ItsPullRequest>, summary: &Summary, hold: &Hold) -> Decided {
     let gave_up = its.filter(|its| its.has_been_given_up(summary, hold));
     let Some(ItsPullRequest { known, .. }) = gave_up else {
         return Decided::default();
     };
-    if sent.is_some_and(|sent| sent != known.head) {
-        return Decided::default();
-    }
     let failed = known.failed_checks().join(", ");
     Decided {
         asks_you: Some(format!("Checks still fail on #{}: {failed}.", known.number)),

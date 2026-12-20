@@ -15,7 +15,7 @@ use crate::{
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
-    worktree::{self, GitError},
+    worktree::{self, GitError, Worktree},
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
@@ -37,6 +37,7 @@ use meh_proto::{
         ThreadId, WaitId,
     },
     outline::Turn,
+    pr::PrDetail,
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
@@ -104,6 +105,12 @@ impl From<StoreError> for WorkerError {
             error => Self::Store(error),
         }
     }
+}
+
+async fn outdated(tree: Worktree, pr: &PrDetail) -> Result<Option<String>> {
+    let (branch, head) = (pr.branch.clone(), pr.head.clone());
+    let find = move || worktree::has_pushed_since(&tree, &branch, &head).then_some(head);
+    Ok(meh_telemetry::blocking(find).await?)
 }
 
 impl From<tokio::task::JoinError> for WorkerError {
@@ -879,6 +886,10 @@ impl Worker {
 
     pub fn pull_request(&self, thread: ThreadId) -> Result<Option<ItsPullRequest>> {
         Ok(self.shared.store.with(|store| store.pull_request(thread))?)
+    }
+
+    pub(crate) async fn outdated(&self, thread: ThreadId, pr: &PrDetail) -> Result<Option<String>> {
+        outdated(self.local(thread)?.worktree, pr).await
     }
 
     pub async fn know(&self, thread: ThreadId, fact: Fact) -> Result<()> {

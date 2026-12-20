@@ -272,7 +272,9 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     assert!(worker.hold_turns());
     for state in [CheckState::Passed, CheckState::Failed] {
         let desk = &apart.there;
-        desk.heard(thread, &pull_request(state)).await.unwrap();
+        desk.take_pr(thread, &just_now(&pull_request(state)))
+            .await
+            .unwrap();
     }
     worker.settled().await;
     assert!(worker.summary(thread).unwrap().goes_on_by_itself());

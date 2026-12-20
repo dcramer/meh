@@ -1,5 +1,5 @@
 use super::{GitHub, HERE, MAY_REPEAT, World, turn_ends};
-use crate::{now_ms, tools::Tools};
+use crate::{git, now_ms, tools::Tools};
 use meh_proto::{
     content::Block,
     event::{Awaited, EventKind, PrState, TurnEnd, Wait},
@@ -9,6 +9,7 @@ use meh_proto::{
 use serde_json::json;
 
 const MAY_HAVE_HAD_IT: &str = "You may already have had what comes with this.";
+const CUT_OFF: &str = "meh restarted while you were working";
 const APPROVED: &str = "maria approved #482.";
 const FAILED: &str = "Checks failed: test.";
 const MERGED: &str = "#482 was merged.";
@@ -50,9 +51,17 @@ fn approved(pr: PrDetail) -> PrDetail {
 }
 
 pub(super) fn failed(pr: PrDetail) -> PrDetail {
+    checked(CheckState::Failed, pr)
+}
+
+fn passed(pr: PrDetail) -> PrDetail {
+    checked(CheckState::Passed, pr)
+}
+
+fn checked(state: CheckState, pr: PrDetail) -> PrDetail {
     let check = Check {
         name: "test".into(),
-        state: CheckState::Failed,
+        state,
         url: None,
     };
     PrDetail {
@@ -87,7 +96,8 @@ impl Watched {
     async fn hears(&self, pr: &PrDetail) {
         let desk = &self.world.devices[HERE];
         self.world.github.change(pr);
-        desk.heard(self.thread, pr).await.unwrap();
+        let now = self.world.github.look().unwrap();
+        desk.take_pr(self.thread, &now).await.unwrap();
     }
 
     async fn asks_to_wait_for(&self, what: &str) {
@@ -124,6 +134,11 @@ impl Watched {
     }
 
     async fn hears_the_rest(&self) {
+        let desk = &self.world.devices[HERE];
+        let is_known = || desk.known_pr(self.thread) == self.world.github.now();
+        self.world
+            .until("GitHub's news should come", is_known)
+            .await;
         self.world.settles().await;
         self.world.tell(HERE, self.thread, "anything else?").await;
         self.world.settles().await;
@@ -142,6 +157,23 @@ impl Watched {
                 self.world.dir.display()
             );
         }
+    }
+
+    fn pushes(&self) -> String {
+        let worker = self.world.devices[HERE].worker();
+        let tree = worker.local(self.thread).unwrap().worktree;
+        let git = |args: &[&str]| {
+            let ran = git::command().arg("-C").arg(&tree.path).args(args).output();
+            let ran = ran.unwrap();
+            assert!(ran.status.success(), "{ran:?}");
+            String::from_utf8(ran.stdout).unwrap().trim().to_owned()
+        };
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+        let commit = ["commit", "--quiet", "--allow-empty", "-m", "more"];
+        git(&[&who[..], &commit[..]].concat());
+        let branch = format!("refs/remotes/origin/{}", opened().branch);
+        git(&["update-ref", &branch, "HEAD"]);
+        git(&["rev-parse", "HEAD"])
     }
 
     fn times_logged(&self, wanted: impl Fn(&EventKind) -> bool) -> usize {
@@ -307,7 +339,8 @@ async fn failed_checks_never_start_a_stopped_thread_wherever_mehd_stops() {
         let heard = its.heard();
         let place = its.world.dir.display();
         let said = its.times_logged(|kind| matches!(kind, EventKind::UserMessage { .. }));
-        assert!(heard.len() <= said, "it waits for you, {place}: {heard:#?}");
+        let starts = heard.iter().filter(|text| !text.contains(CUT_OFF)).count();
+        assert!(starts <= said, "it waits for you, {place}: {heard:#?}");
         its.hears_the_rest().await;
         its.was_told_once(&[APPROVED, FAILED]);
     })
@@ -385,6 +418,44 @@ async fn a_failure_is_told_once_however_a_wait_for_checks_finds_it() {
             its.was_told_once(&[FAILED]);
         })
         .await;
+    }
+}
+
+#[tokio::test]
+async fn checks_from_before_a_push_never_end_a_wait_for_those_after_it() {
+    for (has_passed_unheard, finds_it_when_it_looks) in
+        [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let its = Watched::new().await;
+        its.world.tell(HERE, its.thread, "go on").await;
+        let at = |head: &str| PrDetail {
+            head: head.to_owned(),
+            ..opened()
+        };
+        let before = at(&its.pushes());
+        if has_passed_unheard {
+            its.hears(&passed(before.clone())).await;
+        }
+        let before = failed(before);
+        let after = at(&its.pushes());
+        if finds_it_when_it_looks {
+            its.world.github.change(&before);
+        }
+        let looks = its.world.github.looks();
+        its.asks_to_wait_for("checks").await;
+        its.world.ends(HERE, its.thread, "One").await;
+        let has_looked = || its.world.github.looks() > looks;
+        its.world.until("meh should look", has_looked).await;
+        its.hears(&before).await;
+        let worker = its.world.devices[HERE].worker();
+        assert_eq!(worker.summary(its.thread).unwrap().waits.len(), 1);
+        its.hears(&passed(after)).await;
+        its.until_told("The check passed.").await;
+        let heard = its.heard();
+        assert!(
+            !heard.iter().any(|text| text.contains(FAILED)),
+            "{heard:#?}"
+        );
     }
 }
 

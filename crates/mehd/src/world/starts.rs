@@ -107,7 +107,10 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     let thread = world.thread(HERE, "One", None).await;
     let mut updates = worker.updates();
 
-    let pull_request = |pr| Fact::PullRequest(Box::new(pr));
+    let pull_request = |pr| Fact::PullRequest {
+        pr: Box::new(pr),
+        outdated: None,
+    };
     worker.know(thread, pull_request(opened())).await.unwrap();
     let far = ThreadId::made_at(7);
     let threads = vec![far];

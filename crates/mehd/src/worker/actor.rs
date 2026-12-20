@@ -370,7 +370,7 @@ impl Actor {
                 self.commit(named)?;
             }
             Command::Tell { events, item } => self.tell(events, item)?,
-            Command::Wait(wait) => self.wait_for(wait)?,
+            Command::Wait(wait) => self.wait_for(wait).await?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
