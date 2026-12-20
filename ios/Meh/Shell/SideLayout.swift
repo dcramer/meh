@@ -18,16 +18,14 @@ struct SideLayout: Equatable {
     let shown: [Step]
 
     init(
-        width: CGFloat, safeTop: CGFloat, edge: HorizontalEdge, isOpen: Bool, crease: Crease?, trail: Trail,
-        listHidden: Bool
+        width: CGFloat, safeTop: CGFloat, edge: HorizontalEdge, isOpen: Bool, crease: Crease?, shown: [Step]
     ) {
         self.width = width
         self.safeTop = safeTop
         self.edge = edge
         self.isOpen = isOpen
         if case .down(let crease) = crease, isOpen { self.crease = crease } else { self.crease = nil }
-        let steps = trail.shown(isOpen ? 2 : 1)
-        shown = isOpen && listHidden && self.crease == nil ? steps.filter { $0 != .threads } : steps
+        self.shown = shown
     }
 
     var isFolded: Bool { crease != nil }

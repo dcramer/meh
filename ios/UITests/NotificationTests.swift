@@ -84,6 +84,31 @@ final class NotificationTests: XCTestCase {
         }
     }
 
+    func testWhatComesWhileAPanelHidesTheConversationStaysUnread() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        var phone = Phone(paired: true)
+        letItNotify()
+        phone.start("background short: run every test")
+        phone.see(phone.page(saying: "The tests are running"), "that it goes on by itself")
+        phone.tap("Changes and files")
+        if isPad {
+            phone.tap("Expand")
+            phone.shown(phone.named("Split"), "the panel, over the conversation")
+        } else {
+            phone.see(phone.page(saying: "All the tests pass"), "what it said under the panel")
+            phone.shoot("said-under-a-panel")
+            phone = Phone(paired: true)
+        }
+        let unread = NSPredicate(format: "identifier BEGINSWITH 'Background short' AND label CONTAINS 'unread'")
+        let row = phone.app.buttons.matching(unread).firstMatch
+        phone.see(row, "its row, unread")
+        phone.shoot("unread-after-a-panel")
+        guard isPad else { return }
+        phone.tap("Split")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "it's read once the conversation is back")
+    }
+
     private func choose(_ words: String, on notification: XCUIElement, of phone: Phone) {
         hold(notification, for: words, of: phone).tap()
         XCTAssertNotEqual(phone.app.state, .runningForeground, "answering doesn't open the app")

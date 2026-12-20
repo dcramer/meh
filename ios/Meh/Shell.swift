@@ -13,9 +13,28 @@ struct Layout {
     let reserved: EdgeInsets
     let isTyping: Bool
     let crease: Crease?
+    let hasSideButtons: Bool
 
     var hasColumns: Bool { size.width >= Self.sidebar.lowerBound + Self.readable }
     var mostSteps: Int { !hasColumns ? 1 : size.width >= 1080 ? 3 : 2 }
+
+    func seen(of trail: Trail, listHidden: Bool, panelWide: Bool) -> [Step] {
+        guard hasColumns else { return trail.shown(1) }
+        switch (hasSideButtons, crease) {
+        case (true, .down), (false, .across):
+            return trail.shown(2)
+        case (true, _):
+            return trail.shown(2).filter { $0 != .threads || !listHidden }
+        case (false, _):
+            return trail.shown(mostSteps).filter { step in
+                switch step {
+                case .threads: !listHidden
+                case .place: !panelWide || trail.panel == nil
+                case .panel: true
+                }
+            }
+        }
+    }
 
     var room: EdgeInsets {
         let beside = hasColumns ? Self.gap : 0
@@ -85,7 +104,8 @@ struct Shell: View {
                 let reserved = reserved ?? all
                 let layout = Layout(
                     size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
-                    crease: Platform.crease(in: space))
+                    crease: Platform.crease(in: space), hasSideButtons: edge != nil)
+                let isCovered = !seen(in: layout).contains(.place)
                 Group {
                     if let edge {
                         besideButtons(layout, on: edge, keyboard: space.size.height + all.top)
@@ -100,7 +120,7 @@ struct Shell: View {
                             .background(look.ink.ignoresSafeArea())
                             .sheet(isPresented: hasPanel) {
                                 if trail.panel != nil {
-                                    panel(canExpand: false, coversMessage: true)
+                                    panel(layout, canExpand: false)
                                         .environment(gateway)
                                         .presentationDetents([.large])
                                         .presentationDragIndicator(.visible)
@@ -109,7 +129,8 @@ struct Shell: View {
                     }
                 }
                 .background { if layout.hasColumns { Staying(trail: $trail) } }
-                .onChange(of: isCovered(layout, onSide: edge != nil), initial: true) { _, covered in
+                .environment(\.isCovered, isCovered)
+                .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
                 }
             }
@@ -190,9 +211,13 @@ struct Shell: View {
         withTransaction(still) { navPath = NavigationPath(routes) }
     }
 
-    private func isCovered(_ layout: Layout, onSide: Bool) -> Bool {
-        guard !layout.hasColumns else { return false }
-        return onSide ? trail.last != .place : trail.isAtThreads
+    private func seen(in layout: Layout) -> [Step] {
+        layout.seen(of: trail, listHidden: listHidden, panelWide: panelWide)
+    }
+
+    private func showMessage(in layout: Layout) {
+        let isBeside = layout.seen(of: trail, listHidden: listHidden, panelWide: false).contains(.place)
+        if isBeside { panelWide = false } else { trail.back() }
     }
 
     private func popNav() {
@@ -204,7 +229,6 @@ struct Shell: View {
         let shown = isOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
         return ZStack(alignment: .leading) {
             main { slide(out: true) }
-                .environment(\.isCovered, isOut)
                 .accessibilityHidden(isOut)
             look.deep
                 .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
@@ -223,14 +247,14 @@ struct Shell: View {
         }
     }
 
-    private func panel(canExpand: Bool, coversMessage: Bool = false) -> some View {
+    private func panel(_ layout: Layout, canExpand: Bool) -> some View {
         PanelPane(
             panel: Binding(
                 get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
                 set: { trail.open($0) }
             ),
             canExpand: canExpand, isWide: $panelWide, isDeep: $panelIsDeep,
-            showMessage: { if coversMessage { trail.back() } else { panelWide = false } }
+            showMessage: { showMessage(in: layout) }
         ) { trail.back() }
     }
 
@@ -241,7 +265,7 @@ struct Shell: View {
     private func besideButtons(_ layout: Layout, on edge: HorizontalEdge, keyboard: CGFloat) -> some View {
         let side = SideLayout(
             width: layout.size.width, safeTop: layout.reserved.top, edge: edge, isOpen: layout.hasColumns,
-            crease: layout.crease, trail: trail, listHidden: listHidden)
+            crease: layout.crease, shown: seen(in: layout))
         let isList = side.shown == [.threads]
         return ZStack(alignment: .topLeading) {
             SidePane(step: .threads, side: side, isTyping: layout.isTyping) {
@@ -251,11 +275,10 @@ struct Shell: View {
             }
             SidePane(step: .place, side: side, isTyping: layout.isTyping) {
                 main {}
-                    .environment(\.isCovered, !side.shown.contains(.place))
             }
             if trail.panel != nil {
                 SidePane(step: .panel, side: side, isTyping: layout.isTyping) {
-                    panel(canExpand: false, coversMessage: !side.isOpen)
+                    panel(layout, canExpand: false)
                 }
             }
             if !side.isOpen, !trail.isAtThreads { backStrip }
@@ -327,7 +350,7 @@ struct Shell: View {
                 .padding(.bottom, crease.upperBound - crease.lowerBound + SideLayout.besideCrease * 2)
             Group {
                 if trail.panel != nil {
-                    panel(canExpand: false)
+                    panel(layout, canExpand: false)
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 } else {
                     Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
@@ -343,10 +366,10 @@ struct Shell: View {
 
     private func beside(_ layout: Layout) -> some View {
         let room = layout.room
-        let shown = trail.shown(layout.mostSteps)
-        let hasPanel = shown.contains(.panel)
-        let hasList = shown.contains(.threads) && !listHidden
-        let hasMain = !(hasPanel && panelWide)
+        let seen = seen(in: layout)
+        let hasPanel = seen.contains(.panel)
+        let hasList = seen.contains(.threads)
+        let hasMain = seen.contains(.place)
         return HStack(spacing: 0) {
             if hasList {
                 Sidebar(
@@ -373,7 +396,7 @@ struct Shell: View {
                 .padding(.bottom, layout.bottom)
             }
             if hasPanel {
-                panel(canExpand: true)
+                panel(layout, canExpand: true)
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .padding(.leading, hasMain || hasList ? Layout.gap : room.leading)
                     .padding(.top, room.top)
