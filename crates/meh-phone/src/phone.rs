@@ -410,6 +410,9 @@ impl Phone {
             shows_usage: false,
             offers: Offers::default(),
             standing: Standing::Unpaired,
+            has_synced: false,
+            cached_view: None,
+            last_cached: None,
             news: None,
             page,
             waiting: None,
@@ -530,6 +533,9 @@ struct Actor {
     shows_usage: bool,
     offers: Offers,
     standing: Standing,
+    has_synced: bool,
+    cached_view: Option<Value>,
+    last_cached: Option<String>,
     news: Option<Following<Told>>,
     page: Conversation<ToSwift>,
     waiting: Option<(ThreadId, &'static str)>,
@@ -586,6 +592,40 @@ fn paired_file(home: &Path) -> PathBuf {
 
 fn key_file(home: &Path) -> PathBuf {
     home.join("key")
+}
+
+fn sidebar_file(home: &Path) -> PathBuf {
+    home.join("sidebar.json")
+}
+
+fn sanitize_cached_view(mut view: Value) -> Value {
+    view["synced"] = json!(false);
+    view["news"] = Value::Null;
+    view["unread"] = json!([]);
+    view["history"] = Value::Null;
+    if let Some(sections) = view["sections"].as_array_mut() {
+        for section in sections {
+            if let Some(rows) = section["rows"].as_array_mut() {
+                for row in rows {
+                    row["working"] = json!(false);
+                }
+            }
+        }
+    }
+    view
+}
+
+fn load_cached_view(home: &Path, gateway: DeviceId) -> Option<Value> {
+    let kept = std::fs::read(sidebar_file(home)).ok()?;
+    let saved: Value = serde_json::from_slice(&kept).ok()?;
+    if saved["gateway"] != json!(gateway) {
+        return None;
+    }
+    let view = saved.get("view")?.clone();
+    if view["heard"] != "view" {
+        return None;
+    }
+    Some(sanitize_cached_view(view))
 }
 
 fn nothing_answered(tried: &[String]) -> String {
@@ -905,12 +945,21 @@ impl Actor {
             unsent: self.board.outbox().not_sent(),
             ..sidebar::Showing::default()
         };
-        self.tell(view::build(
+        if !self.has_synced
+            && let Some(cached) = &self.cached_view
+        {
+            self.tell(cached.clone());
+            return;
+        }
+        let view = view::build(
             &self.board.index,
             own,
             &showing,
             self.history.as_ref(),
-        ));
+            self.has_synced,
+        );
+        self.cache_view(&view);
+        self.tell(view);
         let starting = self.starting.news(&self.board.index);
         let models = self.models.news(&self.board.index);
         for said in starting.into_iter().chain(models) {
@@ -984,6 +1033,28 @@ impl Actor {
         }
     }
 
+    fn cache_view(&mut self, view: &Value) {
+        if !self.has_synced || self.mock.is_some() {
+            return;
+        }
+        let Some(gateway) = self.board.link.as_ref().map(|link| link.paired().gateway) else {
+            return;
+        };
+        let payload = json!({
+            "gateway": gateway,
+            "view": sanitize_cached_view(view.clone()),
+        });
+        let Ok(text) = serde_json::to_string(&payload) else {
+            return;
+        };
+        if self.last_cached.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        if replace_private(&sidebar_file(&self.home), text.as_bytes()).is_ok() {
+            self.last_cached = Some(text);
+        }
+    }
+
     fn follow_diagnostics(&self) {
         if self.mock.is_some() {
             return;
@@ -1025,6 +1096,9 @@ impl Actor {
         self.news = Some(link.follow());
         self.board.connects(link);
         self.mock = Some(mock);
+        self.has_synced = false;
+        self.cached_view = None;
+        self.last_cached = None;
         self.set_standing(Standing::Connecting);
         self.tell_drafts();
         self.reply(id, Ok(Value::Null));
@@ -1033,6 +1107,9 @@ impl Actor {
     fn exit_mock(&mut self, id: Option<u64>) {
         self.mock = None;
         self.news = None;
+        self.has_synced = false;
+        self.cached_view = None;
+        self.last_cached = None;
         self.page.close();
         self.usage.forget();
         self.starting = Starting::default();
@@ -1056,6 +1133,12 @@ impl Actor {
     fn connect(&mut self, paired: Paired) {
         self.news = None;
         self.page.close();
+        self.has_synced = false;
+        self.cached_view = self
+            .mock
+            .is_none()
+            .then(|| load_cached_view(&self.home, paired.gateway))
+            .flatten();
         let key = match DeviceKey::load_or_create(&key_file(&self.home)) {
             Ok(key) => key,
             Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
@@ -1065,6 +1148,9 @@ impl Actor {
                 self.news = Some(link.follow());
                 self.board.connects(link);
                 self.set_standing(Standing::Connecting);
+                if let Some(cached) = &self.cached_view {
+                    self.tell(cached.clone());
+                }
             }
             Err(error) => self.set_standing(Standing::Offline(words(&error))),
         }
@@ -1077,7 +1163,11 @@ impl Actor {
         match told {
             Told::News(news) => {
                 match &news {
-                    News::All { .. } => self.set_standing(Standing::Online),
+                    News::All { .. } => {
+                        self.has_synced = true;
+                        self.cached_view = None;
+                        self.set_standing(Standing::Online);
+                    }
                     News::Alert {
                         why, text, threads, ..
                     } if threads.len() > 1 => {
@@ -1206,6 +1296,9 @@ impl Actor {
             }
             Done::Forgot(id) => {
                 self.news = None;
+                self.has_synced = false;
+                self.cached_view = None;
+                self.last_cached = None;
                 self.board.forgets();
                 self.usage.forget();
                 self.starting = Starting::default();
@@ -1216,6 +1309,7 @@ impl Actor {
                 self.outside.clear();
                 self.offers = Offers::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
+                let _ = std::fs::remove_file(sidebar_file(&self.home));
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
@@ -2199,6 +2293,9 @@ mod tests {
             shows_usage: false,
             offers: Offers::default(),
             standing: Standing::Online,
+            has_synced: true,
+            cached_view: None,
+            last_cached: None,
             news: None,
             page,
             waiting: None,
@@ -2990,6 +3087,59 @@ mod tests {
         bench.happens();
         let trouble = bench.trouble();
         assert!(trouble.starts_with("Couldn't stop"), "{trouble}");
+    }
+
+    #[test]
+    fn sidebar_cache_shows_saved_threads_while_connecting_and_clears_on_forget() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.actor.flush();
+        let synced = bench
+            .heard()
+            .into_iter()
+            .rfind(|said| said["heard"] == "view")
+            .expect("synced view");
+        assert_eq!(synced["synced"], true);
+        assert!(sidebar_file(&bench.home).exists());
+
+        let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
+        bench
+            .actor
+            .board
+            .index
+            .beneath(|index| index.threads.clear());
+        bench.actor.connect(paired);
+        let cached = bench
+            .heard()
+            .into_iter()
+            .rfind(|said| said["heard"] == "view")
+            .expect("cached view");
+        assert_eq!(cached["synced"], false);
+        assert!(cached["threads"][thread.to_string()].is_object());
+
+        bench.actor.flush();
+        let kept = bench
+            .heard()
+            .into_iter()
+            .rfind(|said| said["heard"] == "view")
+            .expect("kept cached view before sync");
+        assert_eq!(kept["synced"], false);
+        assert!(kept["threads"][thread.to_string()].is_object());
+
+        bench.actor.told(Told::News(News::All {
+            index: Box::default(),
+        }));
+        bench.actor.flush();
+        let live = bench
+            .heard()
+            .into_iter()
+            .rfind(|said| said["heard"] == "view")
+            .expect("live view");
+        assert_eq!(live["synced"], true);
+        assert_eq!(live["sections"], json!([]));
+
+        bench.actor.finished(Done::Forgot(None));
+        assert!(!sidebar_file(&bench.home).exists());
     }
 
     #[test]

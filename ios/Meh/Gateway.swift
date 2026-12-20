@@ -187,6 +187,7 @@ struct StartChoices: Codable, Equatable, Sendable {
 }
 
 private struct ViewHeard: Codable {
+    let synced: Bool
     let greeting: String
     let allQuiet: String
     let workers: Int
@@ -302,6 +303,7 @@ final class Gateway {
     private(set) var unread: [NotificationLine] = []
     private(set) var history: NotificationHistory?
     var hasView = false
+    var isSynced = false
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
     var trouble: String?
@@ -584,6 +586,7 @@ final class Gateway {
         case "unpaired":
             standing = .unpaired
             hasView = false
+            isSynced = false
             sections = []
             threads = [:]
             attached = [:]
@@ -627,6 +630,7 @@ final class Gateway {
         news = view.news
         unread = view.unread
         history = view.history
+        isSynced = view.synced
         hasView = true
     }
 

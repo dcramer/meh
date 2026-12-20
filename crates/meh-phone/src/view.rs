@@ -96,6 +96,7 @@ pub fn build(
     own: DeviceId,
     showing: &sidebar::Showing,
     history: Option<&History>,
+    synced: bool,
 ) -> Value {
     let now = now_ms();
     let sections: Vec<Value> = sidebar::sections(index, showing)
@@ -211,6 +212,7 @@ pub fn build(
     let agent_choices = profiles::agent_choices();
     json!({
         "heard": "view",
+        "synced": synced,
         "greeting": say(Moment::NewThread, now_ms()),
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
@@ -284,7 +286,7 @@ mod tests {
             open: Some(child),
             ..sidebar::Showing::default()
         };
-        let view = build(&index, DeviceId::made_at(9), &showing, None);
+        let view = build(&index, DeviceId::made_at(9), &showing, None, true);
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows[0]["branches_go_on"], json!([]));
         assert_eq!(rows[0]["working"], false);
@@ -307,7 +309,7 @@ mod tests {
             });
             index.threads.insert(id, listed);
             let showing = sidebar::Showing::default();
-            let view = build(&index, DeviceId::made_at(9), &showing, None);
+            let view = build(&index, DeviceId::made_at(9), &showing, None, true);
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));

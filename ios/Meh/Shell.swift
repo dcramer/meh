@@ -664,12 +664,24 @@ struct Empty: View {
             TopBar(title: "", showSidebar: showSidebar) { EmptyView() }
             Spacer()
             VStack(spacing: 14) {
-                Text(gateway.threads.isEmpty ? "No threads yet." : gateway.allQuiet)
-                    .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
-                    .foregroundStyle(look.text)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                PlainButton(words: "New thread", action: start)
+                if !gateway.isSynced {
+                    if gateway.standing == .connecting {
+                        ProgressView()
+                    } else {
+                        Text("Waiting for \(gateway.gatewayName ?? "your gateway").")
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+                } else {
+                    Text(gateway.threads.isEmpty ? "No threads yet." : gateway.allQuiet)
+                        .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
+                        .foregroundStyle(look.text)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    PlainButton(words: "New thread", action: start)
+                }
             }
             Spacer()
         }

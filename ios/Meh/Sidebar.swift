@@ -82,10 +82,25 @@ struct Sidebar: View {
                     if !hasTyped {
                         ForEach(gateway.sections) { rows(of: $0) }
                         if gateway.hasView && gateway.sections.isEmpty {
-                            Text("No threads yet. Start one, and it shows up here.")
-                                .font(.control)
-                                .foregroundStyle(look.quiet)
+                            if gateway.isSynced {
+                                Text("No threads yet. Start one, and it shows up here.")
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                                    .padding(Self.toWords)
+                            } else if gateway.standing == .connecting {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Loading threads…")
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                }
                                 .padding(Self.toWords)
+                            } else {
+                                Text("Threads will show up once \(gateway.gatewayName ?? "your gateway") is back.")
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                                    .padding(Self.toWords)
+                            }
                         }
                     } else {
                         ForEach(found) { rows(of: $0) }
@@ -170,7 +185,7 @@ struct Sidebar: View {
         case .offline(let why):
             TroubleLine(words: gateway.unreachable ?? "", why: why)
         case .connecting:
-            TroubleLine(words: "Connecting to \(name)", why: nil)
+            TroubleLine(words: "Connecting to \(name)", why: nil, isConnecting: true)
         case .tooOld(let why):
             TroubleLine(words: why, why: nil)
         default:
@@ -287,13 +302,20 @@ struct Sidebar: View {
 private struct TroubleLine: View {
     let words: String
     let why: String?
+    var isConnecting = false
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Icon(name: "unplug")
-                .foregroundStyle(look.quiet)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            if isConnecting {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(look.quiet)
+            } else {
+                Icon(name: "unplug")
+                    .foregroundStyle(look.quiet)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(words)
                     .font(.control)
