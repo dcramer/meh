@@ -628,6 +628,11 @@ test("a wait that's over starts its own turn", () => {
   assert.equal(turns.all[1]!.sinceLastMs, 2 * MINUTE);
 });
 
+test("what runs in the background isn't part of the turn", () => {
+  const tasks: EventKind = { kind: "background", tasks: [{ id: "b1", subject: "Run the tests" }] };
+  assert.deepEqual(is(shown(turnsOf(you("a"), started, tasks, said("m"), finished).last!)), ["message", "said"]);
+});
+
 test("a turn with nothing for you is only its line, and says no word", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {

@@ -4,10 +4,10 @@ import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts
 import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
 import { prIconOf } from "../src/pr-view.ts";
-import { pulls } from "./from-rust.ts";
+import { prints, pulls } from "./from-rust.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -273,11 +273,6 @@ test("a dead sign-in says what to do, and later that it's over", () => {
   assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), "Work Claude's sign-in stopped working. It picked up again at 13:50.");
 });
 
-test("the latest line is the last one with words, as someone would read it", () => {
-  assert.equal(latestLine("one\n  \x1b[32mok\x1b[0m  clippy  10.0 s \n\n  \n"), "ok  clippy  10.0 s");
-  assert.equal(latestLine(" \n"), "");
-});
-
 test("only a pull request that's open can need fixing", () => {
   const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" };
   assert.equal(needsFix(pr), true);
@@ -285,6 +280,10 @@ test("only a pull request that's open can need fixing", () => {
   assert.equal(pullRequest({ ...pr, state: "draft", status: "draft" }), "Pull request #482, draft.");
   assert.equal(pullRequest({ ...pr, state: "draft" }), "Pull request #482, draft, checks failed.");
   assert.equal(pullRequest({ ...pr, status: "queued" }), "Pull request #482, in the merge queue.");
+});
+
+test("what a command printed reads as in the side panel", () => {
+  for (const [printed, now, says] of prints) assert.deepEqual([latest(printed, now), lastOutput(printed, now)], says);
 });
 
 test("a pull request looks and reads as in the apps", () => {

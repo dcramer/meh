@@ -517,11 +517,13 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (!thread) return;
     if (next.live === "trouble") return setTrouble(next.text);
     if (next.live === "thinking") return setTrouble();
-    if (next.live === "background") return going.hear(next);
     if (next.live !== "text") return;
     setTrouble();
     turns.hear(next, Date.now());
     draw();
+  },
+  printed({ task, printed }) {
+    going.hear(task, printed);
   },
   pullRequest({ thread: id, card }) {
     pullRequest = { thread: id, card };

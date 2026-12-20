@@ -1,12 +1,12 @@
 import { clock } from "./clock.ts";
 import { el } from "./dom.ts";
-import { type Heard, TaskRow } from "./going/task-row.ts";
+import { TaskRow } from "./going/task-row.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { Going } from "./items.ts";
 import { slide } from "./motion.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
-import type { BackgroundTask } from "./proto.ts";
+import type { BackgroundTask, Printed } from "./proto.ts";
 import { beside, running } from "./words.ts";
 
 const IS_OPEN = "going";
@@ -39,8 +39,8 @@ export class GoingBox {
     this.tick(clock());
   }
 
-  hear(heard: Heard) {
-    this.#tasks.get(heard.task)?.hear(heard);
+  hear(task: string, printed: Printed) {
+    this.#tasks.get(task)?.hear(printed);
   }
 
   tick(now: number) {

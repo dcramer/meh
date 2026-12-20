@@ -1,4 +1,4 @@
-import type { Held, ModelChoice, Names, PlanItem, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -406,19 +406,16 @@ export function beside(now: SubthreadNow | null, time: string): string {
   return [now?.pr && `#${now.pr.number}`, time].filter(Boolean).join(", ");
 }
 
-const SILENT_MS = 5 * 60_000;
+export const isSilent = (printed: Printed | null, now: number) => now >= (printed?.silent_from_ms ?? Infinity);
 
-export function silence(since: number, now: number): string {
-  return now - since < SILENT_MS ? "" : `no output for ${brief(now - since)}`;
+export function latest(printed: Printed | null, now: number): string | null {
+  return isSilent(printed, now) ? `No output for ${brief(now - printed!.last_ms!)}` : (printed?.line ?? null);
 }
 
-export function latestLine(output: string): string {
-  return withoutColours(output).split("\n").findLast((line) => line.trim())?.trim() ?? "";
-}
-
-export function lastOutput(at: number | null, now: number): string {
-  if (at === null) return "No output yet";
-  return now - at < 60_000 ? "Last output just now" : `Last output ${duration(now - at)} ago`;
+export function lastOutput(printed: Printed | null, now: number): string {
+  const last = printed?.last_ms ?? null;
+  if (last === null) return "No output yet";
+  return now - last < 60_000 ? "Last output just now" : `Last output ${duration(now - last)} ago`;
 }
 
 export function bytes(count: number): string {

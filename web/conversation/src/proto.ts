@@ -187,6 +187,8 @@ export type PrStatus =
   | "merged"
   | "closed";
 
+export type Printed = { line: string | null, last_ms: number | null, silent_from_ms: number | null, whole: string };
+
 export type ProfileName = { agent: string, name: string };
 
 export type PullRequest = {
@@ -274,6 +276,7 @@ export type Tell =
   | { "tell": "turn", seq: number, events: Array<Event> | null }
   | { "tell": "step", seq: number, step: Step | null }
   | { "tell": "live", live: Live }
+  | { "tell": "printed", task: string, printed: Printed }
   | { "tell": "summary", summary: Summary }
   | { "tell": "sending", messages: Array<Sending> }
   | { "tell": "pullRequest", thread: Id, card: PrCard | null }

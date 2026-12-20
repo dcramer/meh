@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab } from "./chrome.ts";
 import { type Scene, card, summaryAfter } from "../../dev/scenes.ts";
-import type { Event, EventKind, PlanItem } from "../../src/proto.ts";
+import type { Event, EventKind, PlanItem, Tell } from "../../src/proto.ts";
 import { start } from "./host.ts";
 import { atRest } from "./rest.ts";
 
@@ -15,8 +15,14 @@ const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
-const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  \x1b[32mok\x1b[0m  ${line}`);
-const tests = { live: "background", task: "b1", command: "./dev test --staged", output: `${checks.join("\n")}\n`, last_output_ms: Date.now() - 7 * 60_000 };
+const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  ok  ${line}`);
+const whole = ["$ ./dev test --staged", ...checks].join("\n");
+const prints = (minutesAgo: number) => {
+  const last_ms = Date.now() - minutesAgo * 60_000;
+  return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed: { line: checks.at(-1)!.trim(), last_ms, silent_from_ms: last_ms + 5 * 60_000, whole } } satisfies Tell)})`;
+};
+const printsNow = prints(0);
+const isSilent = prints(7);
 
 const pull = (change: Partial<typeof card>) => `meh.hear({ tell: "pullRequest", thread: THREAD, card: ${JSON.stringify({ ...card, ...change })} })`;
 
@@ -103,10 +109,10 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "held-away", scene: "held", height: 560 },
   { name: "limited", scene: "limited", height: 560 },
-  { name: "background", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ ...tests, last_output_ms: Date.now() })} })` },
-  { name: "background-open", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} }); document.querySelector(".task .title").click()` },
-  { name: "background-long", scene: "backgroundLong", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} })` },
-  { name: "background-beside", scene: "backgroundBeside", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ ...tests, last_output_ms: Date.now() })} })` },
+  { name: "background", scene: "background", height: 560, do: printsNow },
+  { name: "background-open", scene: "background", height: 560, do: `${isSilent}; document.querySelector(".task .title").click()` },
+  { name: "background-long", scene: "backgroundLong", height: 560, do: isSilent },
+  { name: "background-beside", scene: "backgroundBeside", height: 560, do: printsNow },
   { name: "paused", scene: "paused", height: 560 },
   { name: "cut-off", scene: "cutOff", height: 640, do: unfold },
   { name: "plan-used-up", scene: "planUsedUp", height: 560 },

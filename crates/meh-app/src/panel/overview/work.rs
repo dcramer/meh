@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     now_ms,
-    printed::Latest,
+    printed::Says,
     pull_request::Drawn,
     tabs::{Key, Tab, address, local_port},
     words,
@@ -107,15 +107,15 @@ impl Shell {
         let is_open = task
             .as_ref()
             .is_some_and(|it| self.side.prints.contains(it));
-        let latest = printed.map(|printed| {
+        let latest = printed.and_then(|printed| {
             let words = div().truncate().text_size(px(12.)).text_color(look.quiet);
-            match printed.latest(is_open, now_ms()) {
-                Latest::Line(line) => words.font_family(MONO).child(line),
-                Latest::When(when) => words.child(when),
-            }
+            Some(match printed.says(is_open, now_ms())? {
+                Says::Line(line) => words.font_family(MONO).child(line),
+                Says::When(when) => words.child(when),
+            })
         });
         let whole = printed.filter(|_| is_open).map(|printed| {
-            let lines = printed.whole().into_iter();
+            let lines = printed.whole.lines().map(str::to_owned);
             let lines = lines.map(|line| div().min_h(px(18.)).child(line));
             div()
                 .mt(px(4.))

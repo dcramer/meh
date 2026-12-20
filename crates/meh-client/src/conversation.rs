@@ -905,6 +905,9 @@ impl<V: View> Conversation<V> {
         }
         self.drawing = drawing;
         self.told = Some(summary);
+        for task in self.printed.keys() {
+            self.tell_printed(task);
+        }
         if self.ready {
             self.tell_what_to_find();
         }
@@ -949,8 +952,19 @@ impl<V: View> Conversation<V> {
             }
             ThreadNews::Event { event } => self.event(event),
             ThreadNews::Live { live } => {
-                self.tell(&Tells::Live { live: &live });
-                self.prints(live);
+                if let Live::Background {
+                    task,
+                    command,
+                    output,
+                    last_output_ms,
+                } = live
+                {
+                    let printed = Printed::new(&command, &output, last_output_ms);
+                    self.printed.insert(task.clone(), printed);
+                    self.tell_printed(&task);
+                } else {
+                    self.tell(&Tells::Live { live: &live });
+                }
             }
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
@@ -977,20 +991,9 @@ impl<V: View> Conversation<V> {
         self.keep_at_rest();
     }
 
-    fn prints(&mut self, live: Live) {
-        if let Live::Background {
-            task,
-            command,
-            output,
-            last_output_ms: last_ms,
-        } = live
-        {
-            let printed = Printed {
-                command,
-                output,
-                last_ms,
-            };
-            self.printed.insert(task, printed);
+    fn tell_printed(&self, task: &str) {
+        if let Some(printed) = self.printed(task) {
+            self.tell(&Tells::Printed { task, printed });
         }
     }
 

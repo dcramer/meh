@@ -3,19 +3,16 @@ import { el, icon, iconButton } from "../dom.ts";
 import type { ViewContext } from "../item-view.ts";
 import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
-import type { BackgroundTask, Live } from "../proto.ts";
-import { initial, lastOutput, latestLine, running, silence, withoutColours } from "../words.ts";
+import type { BackgroundTask, Printed } from "../proto.ts";
+import { isSilent, lastOutput, latest, running } from "../words.ts";
 
-export type Heard = Extract<Live, { live: "background" }>;
-
-const LINES = 20;
 const STOPS_WITHIN_MS = 10_000;
 
 export class TaskRow {
   readonly el: HTMLElement;
   #context: ViewContext;
   #task: BackgroundTask;
-  #heard: Heard | null = null;
+  #printed: Printed | null = null;
   #time = el("span", { class: "took" });
   #title: HTMLButtonElement;
   #latest = el("span", { class: "latest-line" });
@@ -36,23 +33,20 @@ export class TaskRow {
     this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, stop, this.#time, icon("opens"), this.#output);
   }
 
-  hear(heard: Heard) {
-    const { command, output } = this.#heard ?? {};
-    this.#heard = heard;
-    if (!this.#output.hidden && (command !== heard.command || output !== heard.output)) this.#draw();
+  hear(printed: Printed) {
+    const before = this.#printed?.whole;
+    this.#printed = printed;
+    if (!this.#output.hidden && before !== printed.whole) this.#draw();
     this.tick(clock());
   }
 
   tick(now: number) {
     const { since_ms: since } = this.#task;
-    this.#time.textContent = since === undefined ? "" : running(now - since);
     const isOpen = !this.#output.hidden;
-    const last = this.#heard?.last_output_ms ?? null;
-    const silent = last === null ? "" : silence(last, now);
-    const line = isOpen || silent ? "" : latestLine(this.#heard?.output ?? "");
-    this.#latest.classList.toggle("printed", line !== "");
-    say(this.#latest, isOpen ? "" : initial(silent) || line);
-    say(this.#when, lastOutput(last, now));
+    this.#time.textContent = since === undefined ? "" : running(now - since);
+    this.#latest.classList.toggle("printed", !isOpen && !isSilent(this.#printed, now));
+    say(this.#latest, isOpen ? "" : (latest(this.#printed, now) ?? ""));
+    say(this.#when, lastOutput(this.#printed, now));
   }
 
   #toggle() {
@@ -67,11 +61,8 @@ export class TaskRow {
   }
 
   #draw() {
-    if (!this.#heard) return this.#output.replaceChildren(this.#when);
-    const { command, output } = this.#heard;
-    const lines = withoutColours(output).trimEnd().split("\n").slice(-LINES);
-    const box = codeBlock([`$ ${command.trim()}`, ...lines].join("\n").trimEnd(), "", this.#context.send);
-    this.#output.replaceChildren(this.#when, box);
+    const shown = this.#printed && codeBlock(this.#printed.whole, "", this.#context.send);
+    this.#output.replaceChildren(this.#when, ...(shown ? [shown] : []));
   }
 }
 

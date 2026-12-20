@@ -7,6 +7,7 @@ use crate::{
     names::{Names, ProfileName},
     on_page::OnPage,
     outbox::{Item, Row},
+    printed::{Printed, Says, tests::every as every_printed},
     pull_request::{Drawn, Tone, icon, tests::every as every_pull_request, tone},
     said::{BlockRef, Place, Said, ScreenRef},
     sidebar, subthreads,
@@ -248,6 +249,20 @@ fn pulls() -> String {
     let lines = lines.collect::<String>();
     let drawn = "{ number: number, url: string, icon: string, tone: Tone, says: string }";
     format!("\nexport const pulls: [PullRequest, {drawn}][] = [\n{lines}];\n")
+}
+
+fn prints() -> String {
+    let words = |says| match says {
+        Says::Line(words) | Says::When(words) => words,
+    };
+    let lines = every_printed().into_iter().map(|(printed, now)| {
+        let says = [false, true].map(|is_open| printed.says(is_open, now).map(words));
+        let sample = serde_json::to_string(&(&printed, now, says)).unwrap();
+        format!("  {sample},\n")
+    });
+    let lines = lines.collect::<String>();
+    let says = "[closed: string | null, open: string | null]";
+    format!("\nexport const prints: [Printed, now: number, {says}][] = [\n{lines}];\n")
 }
 
 fn statuses() -> String {
@@ -515,6 +530,7 @@ fn tells() -> String {
     };
     let (row, content) = (&row, &content[..]);
     let messages = &[Item { row, content }];
+    let printed = Printed::new("text", "text", Some(1));
     let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [
         Tells::Start {
@@ -547,6 +563,10 @@ fn tells() -> String {
         },
         Tells::Step { seq, step },
         Tells::Live { live: &live[0] },
+        Tells::Printed {
+            task: "text",
+            printed: &printed,
+        },
         Tells::Summary { summary },
         Tells::Sending { messages },
         Tells::PullRequest {
@@ -607,7 +627,7 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, PrCard, PullRequest, SubthreadNow, Summary, Tell, Tone } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, PrCard, Printed, PullRequest, SubthreadNow, Summary, Tell, Tone } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
@@ -616,6 +636,7 @@ fn samples() -> String {
         listed("summaries", &on_page()),
         listed("cards", &cards()),
         pulls(),
+        prints(),
         listed("subthreads", &subthreads_now()),
         listed("hosts", &hosts()),
         listed("held", &held()),

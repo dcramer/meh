@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Scene, summaryAfter } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
-import type { Event, EventKind } from "../../src/proto.ts";
+import type { Event, EventKind, Tell } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
 import { calls, frame, hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -615,6 +615,8 @@ test("what still runs and what it waits for is there before the turns they began
   assert.deepEqual(await behind(background.tab), ["Run the whole test suite 8m"]);
   const waiting = await host.open("waiting", { edit: newest });
   assert.match(await waiting.tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482/);
+  const wakesUp = await host.open("finished", { edit: (scene) => void (scene.summary.wake_ups = [{ id: "w1", text: "Look at the deploy", at_ms: Date.now() + 60_000 }]) });
+  assert.match(await wakesUp.tab.run("return document.querySelector('.waits').innerText"), /Look at the deploy/);
 });
 
 test("several things in the background share a card, also while the agent works", async () => {
@@ -627,40 +629,48 @@ test("several things in the background share a card, also while the agent works"
   assert.deepEqual(await behind(tab), ["Run the whole test suite 8m"]);
 });
 
-const heard = (output: string, minutesAgo: number | null) => ({
-  live: "background", task: "b1", command: "./dev test", output,
-  last_output_ms: minutesAgo === null ? null : Date.now() - minutesAgo * 60_000,
-});
+const prints = (minutesAgo: number | null, ...lines: string[]) => {
+  const last_ms = minutesAgo === null ? null : Date.now() - minutesAgo * 60_000;
+  const printed = { line: lines.at(-1) ?? null, last_ms, silent_from_ms: last_ms && last_ms + 5 * 60_000, whole: ["$ ./dev test", ...lines].join("\n") };
+  return `meh.hear(${JSON.stringify({ tell: "printed", task: "b1", printed } satisfies Tell)});`;
+};
+const printsOne = prints(0, "test 1");
 
 test("something in the background shows its latest line, and opens to more", async () => {
   const { tab } = await host.open("background");
   const row = async () => (await behind(tab))[0]!;
   const inside = () => tab.run<string>("const it = document.querySelector('.task .output'); return it.checkVisibility() ? it.innerText : ''");
-  const hear = (output: string, minutesAgo: number | null) => tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard(output, minutesAgo))} })`);
   const press = () => tab.run("document.querySelector('.task .title').click()");
   await press();
   assert.equal(await inside(), "No output yet", "it opens before anything is heard");
-  await hear("", null);
+  await tab.run(prints(null));
   assert.match(await inside(), /^No output yet\s+\$ \.\/dev test$/);
   await press();
 
   assert.equal(await row(), "Run the whole test suite 8m", "a server that never prints isn't silent");
-  await hear("test 1\n  \x1b[32mtest 2\x1b[0m\n\n", 0);
+  await tab.run(prints(0, "test 1", "test 2"));
   assert.equal(await row(), "Run the whole test suite test 2 8m");
-  await hear("test 2", 6);
+  await tab.run(prints(6, "test 2"));
   assert.equal(await row(), "Run the whole test suite No output for 6m 8m");
 
   await press();
   assert.equal(await row(), "Run the whole test suite 8m Last output 6 minutes ago $ ./dev test test 2");
-  await hear(Array.from({ length: 30 }, (_, i) => `test ${i}`).join("\n"), 0);
-  assert.match(await inside(), /^Last output just now\s+\$ \.\/dev test\ntest 10\n[^]*test 29$/);
+  await tab.run(prints(0, "test 3", "test 4"));
+  assert.match(await inside(), /^Last output just now\s+\$ \.\/dev test\ntest 3\ntest 4$/);
+});
+
+test("a command goes silent by itself when nothing more is heard", async () => {
+  const { tab } = await host.open("background");
+  await tab.run(printsOne);
+  await tab.run("const now = Date.now; Date.now = () => now() + 40 * 60_000; document.dispatchEvent(new Event('visibilitychange'))");
+  assert.equal((await behind(tab))[0], "Run the whole test suite No output for 40m 48m");
 });
 
 test("a row of what still runs opens wherever you press it, except on its Stop", async () => {
   for (const [platform, width] of [["desktop", 1000], ["mobile", 390]] as const) {
     const { tab, scene } = await host.open("handedOut", { platform, width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
-    await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("test 1", 0))} }); ${atRest}`);
+    await tab.run(`${printsOne} ${atRest}`);
     const dead = await tab.run<string[]>(`return [...document.querySelectorAll(".going > li")].flatMap((row) => {
       const { left, right, top, height } = row.getBoundingClientRect(), stop = row.querySelector(".icon-button");
       const pressed = (x) => document.elementFromPoint(x, top + height / 2).closest("button");
@@ -683,7 +693,7 @@ test("rows of what still runs are alike: one line, with the time and the arrow i
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("handedOut", { width });
     await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite", since_ms: Date.now() - 9 * 60_000 }] });
-    await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("test 1", 0))} }); ${atRest}`);
+    await tab.run(`${printsOne} ${atRest}`);
     const rows = await tab.run<number[][]>(`return [...document.querySelectorAll(".going > li")].map((row) => {
       const box = (what) => row.querySelector(what).getBoundingClientRect();
       return [row.offsetHeight, box(".took, .facts").right, box(".is-opens").left].map(Math.round);
@@ -696,7 +706,7 @@ test("rows of what still runs are alike: one line, with the time and the arrow i
 test("a long command in the background ends in an ellipsis, clear of its Stop", async () => {
   for (const width of [1000, 360]) {
     const { tab } = await host.open("backgroundLong", { width });
-    await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("", null))} })`);
+    await tab.run(prints(null));
     const line = await tab.run<{ isCut: boolean; display: string; overflow: string; gap: number; over: number }>(`
       const row = document.querySelector(".task");
       const said = row.querySelector(".title"), stop = row.querySelector(".icon-button"), arrow = row.querySelector(".is-opens");

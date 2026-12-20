@@ -1,47 +1,75 @@
-use crate::words;
+use crate::words::count;
+use serde::Serialize;
 
 const LINES: usize = 20;
-const SILENT_MS: u64 = 5 * 60_000;
+const MINUTE: u64 = 60_000;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+const SILENT_MS: u64 = 5 * MINUTE;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Printed {
-    pub command: String,
-    pub output: String,
-    pub last_ms: Option<u64>,
+    line: Option<String>,
+    last_ms: Option<u64>,
+    silent_from_ms: Option<u64>,
+    pub whole: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Latest {
+pub enum Says {
     Line(String),
     When(String),
 }
 
 impl Printed {
-    pub fn latest(&self, is_open: bool, now: u64) -> Latest {
-        let is_silent = |last: u64| now.saturating_sub(last) >= SILENT_MS;
-        let Some(last) = self.last_ms else {
-            return Latest::When("No output yet".into());
-        };
-        let output = without_colours(&self.output);
+    pub fn new(command: &str, output: &str, last_ms: Option<u64>) -> Self {
+        let output = without_colours(output);
         let line = output.lines().map(str::trim).rfind(|it| !it.is_empty());
-        match line.filter(|_| !is_open && !is_silent(last)) {
-            Some(line) => Latest::Line(line.to_owned()),
-            None => Latest::When(format!("Last output {}", words::ago(last, now))),
+        Self {
+            line: line.map(str::to_owned),
+            last_ms,
+            silent_from_ms: last_ms.map(|last| last + SILENT_MS),
+            whole: whole(command, &output),
         }
     }
 
-    pub fn whole(&self) -> Vec<String> {
-        let output = without_colours(&self.output);
-        let lines: Vec<_> = output.trim_end().lines().collect();
-        let command = self.command.trim().lines().enumerate();
-        let command = command.map(|(at, line)| match at {
-            0 => format!("$ {line}"),
-            _ => line.to_owned(),
-        });
-        let last = &lines[lines.len().saturating_sub(LINES)..];
-        command
-            .chain(last.iter().map(|line| (*line).to_owned()))
-            .collect()
+    pub fn says(&self, is_open: bool, now: u64) -> Option<Says> {
+        let past = self.last_ms.map(|last| now.saturating_sub(last));
+        if is_open {
+            let when = past.map_or("No output yet".into(), last_output);
+            return Some(Says::When(when));
+        }
+        let is_silent = self.silent_from_ms.is_some_and(|from| now >= from);
+        match past.filter(|_| is_silent) {
+            Some(past) => Some(Says::When(format!("No output for {}", brief(past)))),
+            None => self.line.clone().map(Says::Line),
+        }
+    }
+}
+
+fn last_output(past: u64) -> String {
+    let long = match past {
+        _ if past < MINUTE => return "Last output just now".into(),
+        _ if past < HOUR => count(past / MINUTE, "minute"),
+        _ if past < DAY => count(past / HOUR, "hour"),
+        _ => count(past / DAY, "day"),
+    };
+    format!("Last output {long} ago")
+}
+
+fn whole(command: &str, output: &str) -> String {
+    let lines: Vec<_> = output.trim_end().lines().collect();
+    let last = &lines[lines.len().saturating_sub(LINES)..];
+    let command = format!("$ {}", command.trim());
+    [&[command.as_str()], last].concat().join("\n")
+}
+
+fn brief(ms: u64) -> String {
+    let minutes = ms / MINUTE;
+    match minutes / 60 {
+        0 => format!("{minutes}m"),
+        hours => format!("{hours}h {:02}m", minutes % 60),
     }
 }
 
@@ -56,39 +84,70 @@ fn without_colours(output: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const NOW: u64 = 1_790_000_000_000;
 
     fn printed(output: &str, last_ms: Option<u64>) -> Printed {
-        Printed {
-            command: "npm test\n".into(),
-            output: output.into(),
-            last_ms,
-        }
+        Printed::new("npm test\n", output, last_ms)
+    }
+
+    pub fn every() -> Vec<(Printed, u64)> {
+        let tests = printed("one\n  \x1b[32mok\x1b[0m  clippy \n\n", Some(NOW));
+        let minutes = [0, 1, 4, 5, 10, 65, 20 * 60, 8 * 24 * 60];
+        let later = minutes.map(|after| (tests.clone(), NOW + after * MINUTE));
+        let never = (printed("", None), NOW);
+        later.into_iter().chain([never]).collect()
     }
 
     #[test]
-    fn a_row_has_its_last_line_until_its_open_or_silent() {
-        let tests = printed("one\n  \x1b[32mok\x1b[0m  clippy \n\n", Some(NOW));
-        let when = |words: &str| Latest::When(words.into());
-        assert_eq!(tests.latest(false, NOW), Latest::Line("ok  clippy".into()));
-        assert_eq!(tests.latest(true, NOW), when("Last output just now"));
+    fn closed_its_the_last_line_until_its_silent_and_nothing_if_it_never_printed() {
+        let says = every().into_iter().map(|(it, now)| it.says(false, now));
+        let line = || Some(Says::Line("ok  clippy".into()));
+        let silent = |time: &str| Some(Says::When(format!("No output for {time}")));
+        let all = [
+            line(),
+            line(),
+            line(),
+            silent("5m"),
+            silent("10m"),
+            silent("1h 05m"),
+            silent("20h 00m"),
+            silent("192h 00m"),
+            None,
+        ];
+        assert_eq!(says.collect::<Vec<_>>(), all);
+    }
+
+    #[test]
+    fn opened_it_says_when_it_last_printed() {
+        let says = every().into_iter().map(|(it, now)| it.says(true, now));
+        let all = [
+            "Last output just now",
+            "Last output 1 minute ago",
+            "Last output 4 minutes ago",
+            "Last output 5 minutes ago",
+            "Last output 10 minutes ago",
+            "Last output 1 hour ago",
+            "Last output 20 hours ago",
+            "Last output 8 days ago",
+            "No output yet",
+        ];
         assert_eq!(
-            tests.latest(false, NOW + 2 * SILENT_MS),
-            when("Last output 10 minutes ago")
+            says.collect::<Vec<_>>(),
+            all.map(|it| Some(Says::When(it.into())))
         );
-        assert_eq!(printed("", None).latest(false, NOW), when("No output yet"));
     }
 
     #[test]
     fn opened_its_the_command_and_the_end_of_what_it_printed() {
         let many: String = (1..=30).map(|at| format!("line {at}\n")).collect();
-        let whole = printed(&many, Some(NOW)).whole();
-        assert_eq!(whole.len(), 1 + LINES);
-        assert_eq!((&*whole[0], &*whole[1]), ("$ npm test", "line 11"));
-        assert_eq!(whole.last().unwrap(), "line 30");
-        assert_eq!(printed("", None).whole(), ["$ npm test"]);
+        let whole = printed(&many, Some(NOW)).whole;
+        let lines: Vec<_> = whole.lines().collect();
+        assert_eq!(lines.len(), 1 + LINES);
+        assert_eq!((lines[0], lines[1]), ("$ npm test", "line 11"));
+        assert_eq!(lines.last(), Some(&"line 30"));
+        assert_eq!(printed("", None).whole, "$ npm test");
     }
 }

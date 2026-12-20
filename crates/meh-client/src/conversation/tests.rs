@@ -486,7 +486,7 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     let thread = threads.thread("a", |_| {});
     let mut bench = bench(threads);
     bench.ready();
-    bench.page.open(&bench.board, thread, None);
+    bench.shows(thread, vec![]);
     let prints = |task: &str| {
         let live = Live::Background {
             task: task.into(),
@@ -498,6 +498,15 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     };
     bench.comes(prints("one"));
     bench.comes(prints("two"));
+    let told = bench.told_all();
+    let tasks: Vec<_> = told.iter().filter(|it| it["tell"] == "printed").collect();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["printed"]["whole"], "$ npm test\nok");
+    assert!(told.iter().all(|it| it["tell"] != "live"), "it's told once");
+    bench.ready();
+    let again = bench.told_all();
+    let again = again.iter().filter(|it| it["tell"] == "printed").count();
+    assert_eq!(again, 2, "a new page hears it all");
     let event = Event {
         seq: 2,
         at_ms: 2,
@@ -511,7 +520,7 @@ async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
     };
     bench.comes(What::News(ThreadNews::Event { event }));
     assert!(bench.page.printed("one").is_none());
-    assert_eq!(bench.page.printed("two").unwrap().output, "ok");
+    assert_eq!(bench.page.printed("two").unwrap().whole, "$ npm test\nok");
     bench.page.close();
     assert!(bench.page.printed("two").is_none());
 }

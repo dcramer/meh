@@ -4,6 +4,7 @@ use crate::{
     names::Names,
     on_page::OnPage,
     outbox::Item,
+    printed::Printed,
     said::BlockRef,
     said::{Place, ScreenRef},
     subthreads,
@@ -96,6 +97,10 @@ pub enum Tells<'a> {
     },
     Live {
         live: &'a Live,
+    },
+    Printed {
+        task: &'a str,
+        printed: &'a Printed,
     },
     Summary {
         summary: &'a OnPage,
