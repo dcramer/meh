@@ -47,7 +47,7 @@ struct PairScreen: View {
                     Icon(name: "lock")
                         .foregroundStyle(look.quiet)
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    Text("Whoever unlocks this \(Platform.device) can then run things on your devices.")
+                    Text("Whoever opens meh on this \(Platform.device) can then run things on your devices.")
                         .font(.control)
                         .foregroundStyle(look.text)
                         .fixedSize(horizontal: false, vertical: true)

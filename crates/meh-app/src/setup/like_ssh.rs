@@ -24,7 +24,7 @@ impl Place {
             ),
             (
                 "Every app you connect can start them",
-                format!("So whoever unlocks your phone can run things {too}, too."),
+                format!("So whoever opens meh on your phone can run things {too}, too."),
             ),
             (
                 "Keep those devices locked",

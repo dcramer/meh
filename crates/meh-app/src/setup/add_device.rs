@@ -956,7 +956,10 @@ impl Shell {
                 .justify_center()
                 .child(scannable(&link))
                 .into_any_element(),
-            ui::gets("Whoever unlocks it can run things on your devices.", cx),
+            ui::gets(
+                "Whoever opens meh on it can run things on your devices.",
+                cx,
+            ),
             waits_to_pair(cx),
         ];
         content.extend(self.why_tailscale(cx));
