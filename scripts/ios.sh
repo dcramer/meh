@@ -83,10 +83,12 @@ Settings > Accounts, add your Apple ID, then Manage Certificates > + > Apple Dev
 }
 
 apple_key() {
-  key_id=$(git config meh.appleKey) || return 0
-  issuer=$(git config meh.appleIssuer) || fail 'meh.appleKey is set, so set its issuer too: git config meh.appleIssuer <issuer ID>'
-  key=$HOME/.appstoreconnect/private_keys/AuthKey_$key_id.p8
-  [ -f "$key" ] || fail "there's no $key"
+  . scripts/apple-key.sh
+  key_id='' issuer='' key=''
+  apple_key_load "$1" || return 0
+  key_id=$apple_key_id
+  issuer=$apple_issuer
+  key=$apple_key_path
 }
 
 take_slot() {
@@ -380,11 +382,13 @@ project, choose this phone and build once, so Xcode makes one"
   testflight)
     [ $# = 0 ] || fail 'testflight takes nothing else'
     . scripts/built-in.sh
-    [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. README.md says how to give this clone the DSN:
+    [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. docs/releasing.md says how to give this clone the DSN:
 git config meh.sentryDsn \"\$(gh variable get MEH_SENTRY_DSN)\"
 Or go without, with MEH_SENTRY_DSN=none"
     signer
-    apple_key
+    key_dir=$(mktemp -d)
+    trap 'rm -rf "$key_dir"' EXIT
+    apple_key "$key_dir"
     [ -z "${key_id:-}" ] || set -- -authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer"
     rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
     release=$repo/target/ios-release.noindex

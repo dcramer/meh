@@ -42,7 +42,8 @@ counts, and can't turn reports on.
 | What | Where |
 | --- | --- |
 | **Two release keys.** GitHub signs with the first. The spare is kept offline, and GitHub never gets it before it's needed | Secret `MEH_RELEASE_PRIVATE_KEY`, variable `MEH_RELEASE_KEYS` with both public halves |
-| **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM`, `APPLE_PASSWORD` |
+| **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` |
+| **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 
@@ -68,17 +69,69 @@ git config meh.sentryDsn "$(gh variable get MEH_SENTRY_DSN)"
 git config meh.githubApp "$(gh variable get MEH_GITHUB_APP)"
 ```
 
-## TestFlight from a locked Mac
+## Signing and releasing from a Mac
 
-`./dev ios testflight` uses Xcode's sign-in, which macOS withholds while the screen is locked. A team key with the Admin
-role, from **App Store Connect > Users and Access > Integrations**, works then too. It can do what an admin can.
+One App Store Connect team key (`.p8`, Admin role, from **App Store Connect > Users and Access > Integrations**) covers
+both iOS TestFlight uploads (even while the screen is locked) and macOS notarization. It can do what an admin can.
 
-```sh
-mkdir -p -m 700 ~/.appstoreconnect/private_keys
-mv ~/Downloads/AuthKey_*.p8 ~/.appstoreconnect/private_keys/ && chmod 600 ~/.appstoreconnect/private_keys/*.p8
-git config meh.appleKey <key ID>
-git config meh.appleIssuer <issuer ID>
-```
+Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
+
+1. **Install the `.p8` key** (or pass `APPLE_KEY_ID`, `APPLE_ISSUER`, and `APPLE_KEY_PATH` or `APPLE_KEY` in the
+   environment / a profile):
+
+   ```sh
+   mkdir -p -m 700 ~/.appstoreconnect/private_keys
+   mv ~/Downloads/AuthKey_<key ID>.p8 ~/.appstoreconnect/private_keys/
+   chmod 600 ~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8
+   git config meh.appleKey <key ID>
+   git config meh.appleIssuer <issuer ID>
+   ```
+
+2. **Set the built-in settings and Sentry upload auth** (run `git config` above for `meh.sentryDsn` and
+   `meh.githubApp`):
+
+   ```sh
+   npx sentry@4.8.0 auth login
+   ```
+
+   Or set `SENTRY_AUTH_TOKEN` in the environment.
+
+3. **For iOS TestFlight (`./dev ios testflight`):**
+   - Install Xcode, `brew install xcodegen`, and `rustup target add aarch64-apple-ios`.
+   - Have an **Apple Development** certificate in your login keychain (Xcode > Settings > Accounts > Manage Certificates
+     > **+** > Apple Development).
+   - Run `./dev ios testflight`.
+
+4. **For signed and notarized macOS builds (`./dev package mac --sign`):**
+   - The `.p8` key handles notarization, but `codesign` still needs a **Developer ID Application** certificate and its
+     private key.
+   - **If the team already has the `.p12`:** import it into your login keychain (or pass `MAC_CERTIFICATE` as base64
+     `.p12` and `MAC_CERTIFICATE_PASSWORD` in the environment, which also works while the screen is locked):
+
+     ```sh
+     security import cert.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+     ```
+
+   - **If nobody has created one yet** (requires the Apple Developer **Account Holder**):
+     1. Generate a private key and CSR:
+
+        ```sh
+        openssl req -new -newkey rsa:2048 -nodes -keyout key.pem -out cert.csr -subj "/CN=meh"
+        ```
+
+     2. In Apple Developer > Certificates > **+** > **Developer ID Application**, upload `cert.csr` and download
+        `developerID_application.cer`.
+     3. Bundle it into a password-protected `.p12` (keep the `.p12` and password in the team vault — Apple limits how
+        many Developer ID certificates a team can create):
+
+        ```sh
+        openssl x509 -inform DER -in ~/Downloads/developerID_application.cer -out cert.pem
+        openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -out cert.p12
+        ```
+
+     4. Import `cert.p12` as above and delete `key.pem`, `cert.csr`, `cert.pem` and `developerID_application.cer`.
+   - Run `./dev package mac --sign`. It signs `mehd`, `meh-speech`, `meh.app` and the `.dmg`, notarizes with the `.p8`
+     key, staples the `.dmg`, and verifies the signatures, entitlements, libraries, staple and Gatekeeper policy.
 
 ## Before anybody uses it
 

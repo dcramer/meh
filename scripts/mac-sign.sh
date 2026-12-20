@@ -33,7 +33,13 @@ if [ "$(uname -s)" != Darwin ]; then
   "$rcodesign" sign --binary-identifier "$identifier" --code-requirements-file "$work/requirement" "$@" > "$work/said" 2>&1 ||
     fail "$(cat "$work/said")"
 elif [ -n "${MAC_IDENTITY:-}" ]; then
-  codesign --force --options runtime --timestamp --identifier "$identifier" --sign "$MAC_IDENTITY" "$@"
+  if [ -n "${MAC_KEYCHAIN:-}" ]; then
+    codesign --force --options runtime --timestamp --keychain "$MAC_KEYCHAIN" --identifier "$identifier" --sign "$MAC_IDENTITY" "$@"
+  else
+    codesign --force --options runtime --timestamp --identifier "$identifier" --sign "$MAC_IDENTITY" "$@"
+  fi
+elif [ -n "${MAC_SIGN:-}" ]; then
+  fail "MAC_SIGN is set, but MAC_IDENTITY isn't"
 else
   codesign --force --identifier "$identifier" --requirements "=designated => identifier \"$identifier\"" --sign - "$@"
 fi

@@ -24,7 +24,7 @@ usage() {
                         ones you have. A mehd that's running swaps right away while running turns carry on
 ./dev install mehd      only mehd, such as on a computer without a screen
 ./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
-./dev package [app]     make what people download, in target/packages
+./dev package [app]     make what people download, in target/packages. On a Mac, --sign signs and notarizes it
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
 ./dev send atlas --join the same, but it joins the gateway on this computer
@@ -110,6 +110,7 @@ esac
 app=''
 only_mehd=''
 release=''
+sign=''
 changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -119,6 +120,7 @@ while [ $# -gt 0 ]; do
       only_mehd=yes
       ;;
     --release) release=$1 ;;
+    --sign) sign=yes ;;
     --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
@@ -161,6 +163,11 @@ fi
 number=''
 [ "$command" = build ] || number=${MEH_VERSION:-$(scripts/version.sh)}
 
+if [ -n "$sign" ]; then
+  [ "$command" = package ] || [ "$command" = install ] || fail "only ./dev package and ./dev install take --sign"
+  [ "$system" = mac ] && [ "$app" = mac ] || fail "--sign is for macOS builds on a Mac"
+fi
+
 if [ "$command" = install ] || [ "$command" = package ]; then
   export MEH_VERSION="$number"
   case "$app-$(uname -m)" in
@@ -169,7 +176,28 @@ if [ "$command" = install ] || [ "$command" = package ]; then
     mac-x86_64) name=mehd-darwin-x64 ;;
     mac-*) name=mehd-darwin-arm64 ;;
   esac
-  trap 'rm -f target/packages/mehd-*' EXIT
+  sign_dir=''
+  trap 'rm -rf "$sign_dir" target/packages/mehd-*' EXIT
+  if [ "$system" = mac ] && { [ -n "$sign" ] || [ -n "${MAC_SIGN:-}" ]; }; then
+    export MAC_SIGN=1
+    sign_dir=$(mktemp -d)
+    if [ -z "${MAC_IDENTITY:-}" ]; then
+      if [ -n "${MAC_CERTIFICATE:-}" ]; then
+        cert_env=$(scripts/mac-certificate.sh "$sign_dir")
+        MAC_IDENTITY=$(printf '%s\n' "$cert_env" | sed -n 's/^MAC_IDENTITY=//p')
+        MAC_KEYCHAIN=$(printf '%s\n' "$cert_env" | sed -n 's/^MAC_KEYCHAIN=//p')
+        export MAC_IDENTITY MAC_KEYCHAIN
+      else
+        MAC_IDENTITY=$(security find-identity -v -p codesigning | awk '/"Developer ID Application: / { print $2; exit }')
+        [ -n "$MAC_IDENTITY" ] || fail "no Developer ID Application certificate in the keychain. docs/releasing.md says how to install one"
+        export MAC_IDENTITY
+      fi
+    fi
+    if [ -z "$only_mehd" ]; then
+      . scripts/apple-key.sh
+      apple_key_load "$sign_dir" || fail "notarizing requires an App Store Connect .p8 key. docs/releasing.md says how to set it up"
+    fi
+  fi
   only=''
   [ -z "$only_mehd" ] || only=${name#mehd-}
   scripts/mehd.sh --release target/packages $only

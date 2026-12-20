@@ -31,6 +31,11 @@ jobs:
           KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           DSN: ${{ vars.MEH_SENTRY_DSN }}
           GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -45,6 +50,13 @@ jobs:
             echo "::error::$why"
             exit 1
           fi
+          for secret in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
+            eval "value=\${$secret:-}"
+            if [ -z "$value" ]; then
+              echo "::error::Secret $secret is required for a signed Mac release"
+              exit 1
+            fi
+          done
       - run: scripts/release-check.sh
 
   mehd:
@@ -71,14 +83,15 @@ jobs:
       - name: Get Apple's certificate ready
         if: runner.os == 'macOS' && env.SIGN == 'true'
         env:
-          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
-          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
         run: scripts/mac-certificate.sh
       - name: Build it
         env:
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MAC_SIGN: ${{ env.SIGN == 'true' && '1' || '' }}
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
@@ -91,7 +104,14 @@ jobs:
           mkdir out
           scripts/symbols.sh "target/$TARGET/release/mehd" "out/$NAME"
           case "$NAME" in
-            mehd-darwin-*) scripts/mac-sign.sh tools.meh.mehd "out/$NAME" ;;
+            mehd-darwin-*)
+              scripts/mac-sign.sh tools.meh.mehd "out/$NAME"
+              if [ -n "${MAC_SIGN:-}" ]; then
+                scripts/mac-verify.sh --binary tools.meh.mehd "out/$NAME"
+              else
+                scripts/mac-verify.sh --ad-hoc --binary tools.meh.mehd "out/$NAME"
+              fi
+              ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -144,16 +164,17 @@ jobs:
       - name: Get Apple's certificate ready
         if: runner.os == 'macOS' && env.SIGN == 'true'
         env:
-          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
-          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
         run: scripts/mac-certificate.sh
       - name: Build it and pack it
         env:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
+          MAC_SIGN: ${{ env.SIGN == 'true' && '1' || '' }}
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |

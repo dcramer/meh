@@ -40,6 +40,9 @@ export MEH_VERSION
 . scripts/built-in.sh
 echo "building mehd $MEH_VERSION for $(echo "$kinds" | sed 's/ /, /g')"
 
+if [ "$system" = Darwin ] && [ -n "${MAC_SIGN:-}" ] && [ -z "${MAC_IDENTITY:-}" ]; then
+  fail "MAC_SIGN is set, but MAC_IDENTITY isn't"
+fi
 if [ -n "$with_zig" ]; then
   CARGO_ZIGBUILD_ZIG_PATH=$(scripts/zig.sh) || fail 'run ./dev setup first'
   export CARGO_ZIGBUILD_ZIG_PATH
@@ -68,5 +71,16 @@ mkdir -p "$to"
 for kind in $kinds; do
   built=${CARGO_TARGET_DIR:-target}/$(target_of "$kind")/$([ -n "$release" ] && echo release || echo debug)/mehd
   scripts/symbols.sh "$built" "$to/mehd-$kind"
-  case "$kind" in darwin-*) scripts/mac-sign.sh tools.meh.mehd "$to/mehd-$kind" ;; esac
+  case "$kind" in
+    darwin-*)
+      scripts/mac-sign.sh tools.meh.mehd "$to/mehd-$kind"
+      if [ "$system" = Darwin ]; then
+        if [ -n "${MAC_IDENTITY:-}" ]; then
+          scripts/mac-verify.sh --binary tools.meh.mehd "$to/mehd-$kind"
+        else
+          scripts/mac-verify.sh --ad-hoc --binary tools.meh.mehd "$to/mehd-$kind"
+        fi
+      fi
+      ;;
+  esac
 done

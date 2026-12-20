@@ -1,0 +1,538 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+
+const root = resolve(import.meta.dirname, '..');
+const script = (name) => resolve(import.meta.dirname, name);
+
+const writeProgram = async (path, body) => {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+};
+
+const run = (command, args, env, cwd = root) =>
+  spawnSync(command, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+
+const FAKE_P8 = '-----BEGIN PRIVATE KEY-----\nTESTKEYDATA\n-----END PRIVATE KEY-----';
+
+test('apple-key.sh loads from git config, env vars, raw PEM, or base64, and fails clearly when incomplete', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-apple-key-'));
+  try {
+    const home = join(folder, 'home');
+    const keysDir = join(home, '.appstoreconnect/private_keys');
+    await mkdir(keysDir, { recursive: true });
+    await writeFile(join(keysDir, 'AuthKey_FROMGIT.p8'), FAKE_P8, { mode: 0o600 });
+    await writeFile(join(folder, 'explicit.p8'), FAKE_P8, { mode: 0o600 });
+
+    const load = (extraEnv = {}, gitConfig = {}) => {
+      const settings = Object.entries(gitConfig).flatMap(([k, v], i) => [
+        [`GIT_CONFIG_KEY_${i}`, k],
+        [`GIT_CONFIG_VALUE_${i}`, v],
+      ]);
+      const env = {
+        HOME: home,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_COUNT: String(Object.keys(gitConfig).length),
+        APPLE_KEY: '',
+        APPLE_KEY_ID: '',
+        APPLE_ISSUER: '',
+        APPLE_KEY_PATH: '',
+        ...Object.fromEntries(settings),
+        ...extraEnv,
+      };
+      return run(
+        'sh',
+        [
+          '-eu',
+          '-c',
+          `fail() { echo "$*" >&2; exit 1; }
+. "${script('apple-key.sh')}"
+if apple_key_load "${join(folder, 'tmp')}"; then
+  printf '%s|%s|%s\n' "$apple_key_id" "$apple_issuer" "$apple_key_path"
+else
+  echo NONE
+fi`,
+        ],
+        env,
+        folder,
+      );
+    };
+
+    const none = load();
+    assert.equal(none.status, 0, none.stderr);
+    assert.equal(none.stdout.trim(), 'NONE');
+
+    const fromGit = load({}, { 'meh.appleKey': 'FROMGIT', 'meh.appleIssuer': 'ISSUER-1' });
+    assert.equal(fromGit.status, 0, fromGit.stderr);
+    assert.equal(fromGit.stdout.trim(), `FROMGIT|ISSUER-1|${join(keysDir, 'AuthKey_FROMGIT.p8')}`);
+
+    const fromEnvPath = load(
+      { APPLE_KEY_ID: 'FROMENV', APPLE_ISSUER: 'ISSUER-2', APPLE_KEY_PATH: join(folder, 'explicit.p8') },
+      { 'meh.appleKey': 'FROMGIT', 'meh.appleIssuer': 'ISSUER-1' },
+    );
+    assert.equal(fromEnvPath.status, 0, fromEnvPath.stderr);
+    assert.equal(fromEnvPath.stdout.trim(), `FROMENV|ISSUER-2|${join(folder, 'explicit.p8')}`);
+
+    const fromRaw = load({ APPLE_KEY_ID: 'RAW1', APPLE_ISSUER: 'ISSUER-3', APPLE_KEY: FAKE_P8 });
+    assert.equal(fromRaw.status, 0, fromRaw.stderr);
+    const rawPath = fromRaw.stdout.trim().split('|')[2];
+    assert.equal((await readFile(rawPath, 'utf8')).trim(), FAKE_P8);
+    assert.equal((await stat(rawPath)).mode & 0o777, 0o600);
+
+    const fromB64 = load({
+      APPLE_KEY_ID: 'B641',
+      APPLE_ISSUER: 'ISSUER-4',
+      APPLE_KEY: Buffer.from(FAKE_P8).toString('base64'),
+    });
+    assert.equal(fromB64.status, 0, fromB64.stderr);
+    const b64Path = fromB64.stdout.trim().split('|')[2];
+    assert.equal((await readFile(b64Path, 'utf8')).trim(), FAKE_P8);
+
+    const missingIssuer = load({ APPLE_KEY_ID: 'ONLYID' });
+    assert.notEqual(missingIssuer.status, 0);
+    assert.match(missingIssuer.stderr, /APPLE_ISSUER/);
+
+    const missingFile = load({ APPLE_KEY_ID: 'NOFILE', APPLE_ISSUER: 'ISSUER-5' });
+    assert.notEqual(missingFile.status, 0);
+    assert.match(missingFile.stderr, /AuthKey_NOFILE\.p8/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('mac-sign.sh fails closed when MAC_SIGN is set without MAC_IDENTITY, and passes keychain when set', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-mac-sign-strict-'));
+  try {
+    const bin = join(folder, 'bin');
+    const log = join(folder, 'codesign.log');
+    await writeProgram(join(bin, 'uname'), 'echo Darwin');
+    await writeProgram(join(bin, 'codesign'), `printf '%s\\n' "$*" >> "${log}"`);
+
+    const env = { PATH: `${bin}:/usr/bin:/bin` };
+    const missing = run('sh', [script('mac-sign.sh'), 'tools.meh.mehd', join(folder, 'bin/mehd')], {
+      ...env,
+      MAC_SIGN: '1',
+      MAC_IDENTITY: '',
+      MAC_KEYCHAIN: '',
+    });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /MAC_IDENTITY/);
+
+    const signed = run('sh', [script('mac-sign.sh'), 'tools.meh.mehd', join(folder, 'bin/mehd')], {
+      ...env,
+      MAC_SIGN: '1',
+      MAC_IDENTITY: 'DEADBEEF0123456789ABCDEF0123456789ABCDEF',
+      MAC_KEYCHAIN: '/tmp/test.keychain-db',
+    });
+    assert.equal(signed.status, 0, signed.stderr);
+    const recorded = await readFile(log, 'utf8');
+    assert.match(recorded, /--options runtime --timestamp --keychain \/tmp\/test\.keychain-db --identifier tools\.meh\.mehd --sign DEADBEEF/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('mac-certificate.sh picks only Developer ID Application and exports .p8 notary credentials', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-mac-cert-'));
+  try {
+    const bin = join(folder, 'bin');
+    const ghEnv = join(folder, 'github_env');
+    await writeFile(ghEnv, '');
+    await writeProgram(
+      join(bin, 'security'),
+      `case "$1" in
+        find-identity)
+          printf '%s\\n' "$MOCK_IDENTITIES"
+          ;;
+        *)
+          exit 0
+          ;;
+      esac`,
+    );
+
+    const baseEnv = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      RUNNER_TEMP: join(folder, 'runner'),
+      GITHUB_ENV: ghEnv,
+      MAC_CERTIFICATE: Buffer.from('fake-p12').toString('base64'),
+      MAC_CERTIFICATE_PASSWORD: 'secret',
+      APPLE_KEY: Buffer.from(FAKE_P8).toString('base64'),
+      APPLE_KEY_ID: 'KEY1234567',
+      APPLE_ISSUER: '00000000-1111-2222-3333-444444444444',
+    };
+
+    const wrongCert = run('sh', [script('mac-certificate.sh')], {
+      ...baseEnv,
+      MOCK_IDENTITIES: '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Test (TEAM1)"',
+    });
+    assert.notEqual(wrongCert.status, 0);
+    assert.match(wrongCert.stderr, /Developer ID Application/);
+
+    const ok = run('sh', [script('mac-certificate.sh')], {
+      ...baseEnv,
+      MOCK_IDENTITIES:
+        '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Test (TEAM1)"\n  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: meh (TEAM1)"',
+    });
+    assert.equal(ok.status, 0, ok.stderr);
+    const exported = await readFile(ghEnv, 'utf8');
+    assert.match(exported, /^MAC_IDENTITY=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB$/m);
+    assert.match(exported, /^MAC_KEYCHAIN=.*meh\.keychain-db$/m);
+    assert.match(exported, /^APPLE_KEY_PATH=.*AuthKey_KEY1234567\.p8$/m);
+    assert.match(exported, /^APPLE_KEY_ID=KEY1234567$/m);
+    assert.match(exported, /^APPLE_ISSUER=00000000-1111-2222-3333-444444444444$/m);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('mac-verify.sh checks Developer ID, team consistency, runtime, timestamp, entitlements, libraries, and DMG stapling', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-mac-verify-'));
+  try {
+    const bin = join(folder, 'bin');
+    const app = join(folder, 'meh.app');
+    const originalMehd = join(folder, 'mehd-darwin-arm64');
+    const disk = join(folder, 'meh-mac-arm64.dmg');
+
+    await mkdir(join(app, 'Contents/MacOS/speech'), { recursive: true });
+    await mkdir(join(app, 'Contents/Resources'), { recursive: true });
+    await writeFile(join(app, 'Contents/MacOS/meh-app'), 'app');
+    await writeFile(join(app, 'Contents/MacOS/speech/meh-speech'), 'speech');
+    await writeFile(join(app, 'Contents/MacOS/mehd-darwin-arm64'), 'mehd-bytes');
+    await writeFile(join(app, 'Contents/MacOS/mehd-darwin-x64'), 'mehd-x64-bytes');
+    await writeFile(originalMehd, 'mehd-bytes');
+    await writeFile(disk, 'dmg-bytes');
+
+    await writeProgram(
+      join(bin, 'codesign'),
+      `case "$1" in
+        --verify) exit 0 ;;
+        --display)
+          if [ "$2" = --entitlements ]; then
+            target=$5
+            if [ "\${MOCK_DROP_ENTITLEMENT:-}" != "$target" ]; then
+              printf '<plist><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>\\n'
+            fi
+            exit 0
+          fi
+          target=$3
+          case "$target" in
+            *.app) id=tools.meh.app; team="\${MOCK_APP_TEAM:-TEAM123456}" ;;
+            *meh-speech) id=tools.meh.speech; team="\${MOCK_SPEECH_TEAM:-TEAM123456}" ;;
+            *mehd-darwin-*) id=tools.meh.mehd; team="\${MOCK_MEHD_TEAM:-TEAM123456}" ;;
+            *.dmg) id=meh-mac-arm64; team="\${MOCK_DMG_TEAM:-TEAM123456}" ;;
+          esac
+          printf 'Identifier=%s\\n' "$id"
+          printf 'CodeDirectory v=20500 size=100 flags=%s hashes=1+1\\n' "\${MOCK_FLAGS:-0x10000(runtime)}"
+          printf 'Authority=%s\\n' "\${MOCK_AUTH:-Developer ID Application: meh (TEAM123456)}"
+          printf 'TeamIdentifier=%s\\n' "$team"
+          if [ -z "\${MOCK_NO_TIMESTAMP:-}" ]; then
+            printf 'Timestamp=Dec 19, 2026 at 8:00:00 PM\\n'
+          fi
+          ;;
+      esac`,
+    );
+    await writeProgram(
+      join(bin, 'otool'),
+      `printf '%s:\\n\\t/usr/lib/libSystem.B.dylib\\n' "$2"
+if [ -n "\${MOCK_BAD_LIB:-}" ]; then
+  printf '\\t%s\\n' "$MOCK_BAD_LIB"
+fi`,
+    );
+    await writeProgram(join(bin, 'xcrun'), 'exit "${MOCK_STAPLER_FAIL:-0}"');
+    await writeProgram(
+      join(bin, 'hdiutil'),
+      `if [ "$1" = attach ]; then
+        mount=$6
+        mkdir -p "$mount/meh.app"
+      fi`,
+    );
+    await writeProgram(join(bin, 'syspolicy_check'), 'exit "${MOCK_SYSPOLICY_FAIL:-0}"');
+
+    const env = { PATH: `${bin}:/usr/bin:/bin` };
+
+    const okApp = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], env);
+    assert.equal(okApp.status, 0, okApp.stderr);
+
+    const okDmg = run('sh', [script('mac-verify.sh'), '--dmg', disk], env);
+    assert.equal(okDmg.status, 0, okDmg.stderr);
+
+    const badTeam = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], { ...env, MOCK_MEHD_TEAM: 'OTHER99999' });
+    assert.notEqual(badTeam.status, 0);
+    assert.match(badTeam.stderr, /team OTHER99999/);
+
+    const noRuntime = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_FLAGS: '0x0(none)' });
+    assert.notEqual(noRuntime.status, 0);
+    assert.match(noRuntime.stderr, /hardened runtime/);
+
+    const noTimestamp = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_NO_TIMESTAMP: '1' });
+    assert.notEqual(noTimestamp.status, 0);
+    assert.match(noTimestamp.stderr, /timestamp/);
+
+    const badLib = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_BAD_LIB: '/opt/homebrew/lib/libfoo.dylib' });
+    assert.notEqual(badLib.status, 0);
+    assert.match(badLib.stderr, /non-system libraries/);
+
+    const noEnt = run('sh', [script('mac-verify.sh'), '--app', app], {
+      ...env,
+      MOCK_DROP_ENTITLEMENT: join(app, 'Contents/MacOS/speech/meh-speech'),
+    });
+    assert.notEqual(noEnt.status, 0);
+    assert.match(noEnt.stderr, /audio-input/);
+
+    await writeFile(join(app, 'Contents/Resources/mehd-darwin-x64'), 'stray');
+    const stray = run('sh', [script('mac-verify.sh'), '--app', app], env);
+    assert.notEqual(stray.status, 0);
+    assert.match(stray.stderr, /Contents\/Resources/);
+    await rm(join(app, 'Contents/Resources/mehd-darwin-x64'));
+
+    await writeFile(originalMehd, 'different-bytes');
+    const mutated = run('sh', [script('mac-verify.sh'), '--app', app, originalMehd], env);
+    assert.notEqual(mutated.status, 0);
+    assert.match(mutated.stderr, /changed when signing/);
+
+    const badStaple = run('sh', [script('mac-verify.sh'), '--dmg', disk], { ...env, MOCK_STAPLER_FAIL: '1' });
+    assert.notEqual(badStaple.status, 0);
+    assert.match(badStaple.stderr, /staple/);
+
+    const badGatekeeper = run('sh', [script('mac-verify.sh'), '--dmg', disk], { ...env, MOCK_SYSPOLICY_FAIL: '1' });
+    assert.notEqual(badGatekeeper.status, 0);
+    assert.match(badGatekeeper.stderr, /syspolicy_check/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('dev --sign validates cert and .p8 key before building, and refuses non-mac targets', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-dev-sign-'));
+  try {
+    const bin = join(folder, 'bin');
+    await writeProgram(join(bin, 'uname'), 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac');
+    await writeProgram(join(bin, 'mbx'), 'exit 127');
+    await writeProgram(
+      join(bin, 'security'),
+      'if [ "$1" = find-identity ]; then printf "%s\\n" "${MOCK_IDENTITIES:-}"; fi',
+    );
+
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: join(folder, 'home'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'meh.appleKey',
+      GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: 'meh.appleIssuer',
+      GIT_CONFIG_VALUE_1: '',
+      MAC_IDENTITY: '',
+      MAC_CERTIFICATE: '',
+      APPLE_KEY: '',
+      APPLE_KEY_ID: '',
+      APPLE_ISSUER: '',
+      APPLE_KEY_PATH: '',
+    };
+
+    const badCommand = run('sh', [resolve(root, 'dev'), 'build', 'mac', '--sign'], env);
+    assert.notEqual(badCommand.status, 0);
+    assert.match(badCommand.stderr, /only \.\/dev package and \.\/dev install take --sign/);
+
+    const noCert = run('sh', [resolve(root, 'dev'), 'package', 'mac', '--sign'], env);
+    assert.notEqual(noCert.status, 0);
+    assert.match(noCert.stderr, /Developer ID Application/);
+
+    const noP8 = run('sh', [resolve(root, 'dev'), 'package', 'mac', '--sign'], {
+      ...env,
+      MOCK_IDENTITIES: '  1) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Developer ID Application: meh (TEAM1)"',
+    });
+    assert.notEqual(noP8.status, 0);
+    assert.match(noP8.stderr, /\.p8 key/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-pkg-notary-'));
+  try {
+    const bin = join(folder, 'bin');
+    const mehds = join(folder, 'mehds');
+    const out = join(folder, 'out');
+    const logFile = join(folder, 'calls.log');
+    await mkdir(mehds, { recursive: true });
+    await writeProgram(join(mehds, 'mehd-darwin-arm64'), 'echo "mehd 0.1.0"');
+    await writeProgram(join(mehds, 'mehd-darwin-x64'), 'echo "mehd 0.1.0"');
+    await writeProgram(join(mehds, 'mehd-linux-x64'), 'echo "mehd 0.1.0"');
+
+    await mkdir(join(folder, 'target/aarch64-apple-darwin/release'), { recursive: true });
+    await writeFile(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), 'fake-app', { mode: 0o755 });
+
+    await writeProgram(join(bin, 'uname'), 'echo Darwin');
+    await writeProgram(
+      join(bin, 'cargo'),
+      `if [ "$1" = metadata ]; then
+        printf '{"target_directory":"%s"}\\n' "${join(folder, 'target')}"
+      elif [ "$1" = build ]; then
+        for arg in "$@"; do
+          if [ "$arg" = meh-speech ]; then
+            mkdir -p "${join(folder, 'target/aarch64-apple-darwin/release')}"
+            printf 'fake-speech' > "${join(folder, 'target/aarch64-apple-darwin/release/meh-speech')}"
+            printf '{"reason":"build-script-executed","package_id":"transcribe-cpp-sys","out_dir":"%s"}\\n' "${folder}"
+            exit 0
+          fi
+        done
+      fi`,
+    );
+    await writeProgram(join(bin, 'dsymutil'), 'exit 0');
+    await writeProgram(join(bin, 'strip'), 'exit 0');
+    await writeProgram(join(bin, 'codesign'), `printf 'codesign %s\\n' "$*" >> "${logFile}"`);
+    await writeProgram(join(bin, 'otool'), 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"');
+    await writeProgram(
+      join(bin, 'hdiutil'),
+      `printf 'hdiutil %s\\n' "$*" >> "${logFile}"
+if [ "$1" = create ]; then
+  while [ $# -gt 1 ]; do shift; done
+  printf 'fake-dmg' > "$1"
+elif [ "$1" = attach ]; then
+  mkdir -p "$6/meh.app"
+fi`,
+    );
+    await writeProgram(
+      join(bin, 'xcrun'),
+      `printf 'xcrun %s\\n' "$*" >> "${logFile}"
+if [ "$1" = notarytool ] && [ "$2" = submit ]; then
+  printf '{"id":"sub-123","status":"%s"}\\n' "\${MOCK_NOTARY_STATUS:-Accepted}"
+elif [ "$1" = notarytool ] && [ "$2" = log ]; then
+  echo 'APPLE_REJECTION_DETAIL: invalid signature'
+fi`,
+    );
+    await writeProgram(join(bin, 'syspolicy_check'), `printf 'syspolicy_check %s\\n' "$*" >> "${logFile}"`);
+
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      MEH_VERSION: '0.1.0',
+      MAC_SIGN: '1',
+      MAC_IDENTITY: 'DEADBEEF0123456789ABCDEF0123456789ABCDEF',
+      APPLE_KEY: FAKE_P8,
+      APPLE_KEY_ID: 'KEY9999999',
+      APPLE_ISSUER: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
+
+    const missingKey = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], {
+      ...env,
+      APPLE_KEY: '',
+      APPLE_KEY_ID: '',
+      APPLE_ISSUER: '',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'meh.appleKey',
+      GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: 'meh.appleIssuer',
+      GIT_CONFIG_VALUE_1: '',
+      HOME: join(folder, 'empty-home'),
+    });
+    assert.notEqual(missingKey.status, 0);
+    assert.match(missingKey.stderr, /\.p8 key/);
+
+    await writeProgram(
+      join(bin, 'codesign'),
+      `printf 'codesign %s\\n' "$*" >> "${logFile}"
+case "$1" in
+  --verify) exit 0 ;;
+  --display)
+    if [ "$2" = --entitlements ]; then
+      printf '<plist><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>\\n'
+      exit 0
+    fi
+    case "$3" in
+      *.app) id=tools.meh.app ;;
+      *meh-speech) id=tools.meh.speech ;;
+      *mehd-darwin-*) id=tools.meh.mehd ;;
+      *.dmg) id=meh-mac-arm64 ;;
+    esac
+    printf 'Identifier=%s\\nCodeDirectory v=20500 flags=0x10000(runtime)\\nAuthority=Developer ID Application: meh (TEAM1)\\nTeamIdentifier=TEAM1\\nTimestamp=now\\n' "$id"
+    ;;
+esac`,
+    );
+
+    const ok = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], env);
+    assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+    const calls = await readFile(logFile, 'utf8');
+    assert.match(calls, /xcrun notarytool submit .* --wait --output-format json --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/);
+    assert.match(calls, /xcrun stapler staple /);
+    assert.match(calls, /xcrun stapler validate /);
+    assert.match(calls, /syspolicy_check notary-submission /);
+    assert.match(calls, /syspolicy_check distribution /);
+
+    const rejected = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], {
+      ...env,
+      MOCK_NOTARY_STATUS: 'Invalid',
+    });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /APPLE_REJECTION_DETAIL/);
+    assert.match(rejected.stderr, /Invalid/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('ios.sh testflight passes .p8 env vars to xcodebuild', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-ios-p8-'));
+  try {
+    const bin = join(folder, 'bin');
+    const logFile = join(folder, 'xcodebuild.log');
+    await writeProgram(join(bin, 'uname'), 'echo Darwin');
+    await writeProgram(
+      join(bin, 'git'),
+      `case "$1" in
+        rev-parse) echo "${folder}/.git" ;;
+        rev-list) echo 42 ;;
+        worktree) exit 0 ;;
+        config) exit 1 ;;
+        *) exit 0 ;;
+      esac`,
+    );
+    await writeProgram(join(bin, 'xcodegen'), 'exit 0');
+    await writeProgram(join(bin, 'rustup'), 'echo aarch64-apple-ios');
+    await writeProgram(join(bin, 'cargo'), 'exit 0');
+    await writeProgram(join(bin, 'lockf'), 'shift 4; exec "$@"');
+    await writeProgram(join(bin, 'node'), 'exit 0');
+    await writeProgram(join(bin, 'npm'), 'exit 0');
+    await writeProgram(
+      join(bin, 'security'),
+      `case "$1" in
+        find-identity) echo '  1) 1111111111111111111111111111111111111111 "Apple Development: Test (TEAM123456)"' ;;
+        find-certificate)
+          printf 'SHA-1 hash: 1111111111111111111111111111111111111111\\n-----BEGIN CERTIFICATE-----\\nFAKE\\n-----END CERTIFICATE-----\\n'
+          ;;
+      esac`,
+    );
+    await writeProgram(join(bin, 'openssl'), 'echo "    organizationalUnitName = TEAM123456"');
+    await writeProgram(
+      join(bin, 'xcodebuild'),
+      `printf 'xcodebuild %s\\n' "$*" >> "${logFile}"
+exit 0`,
+    );
+
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      MEH_SENTRY_DSN: 'none',
+      APPLE_KEY: FAKE_P8,
+      APPLE_KEY_ID: 'IOSKEY1234',
+      APPLE_ISSUER: '11111111-2222-3333-4444-555555555555',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
+
+    const res = run('sh', [script('ios.sh'), 'testflight'], env);
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    const calls = await readFile(logFile, 'utf8');
+    assert.match(calls, /xcodebuild archive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
+    assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
+  } finally {
+    await rm(folder, { recursive: true });
+    await rm(join(root, 'target/ios-release.noindex'), { recursive: true, force: true });
+  }
+});

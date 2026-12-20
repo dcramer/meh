@@ -47,6 +47,33 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM
 
+notarize() {
+  code=0
+  result=$(xcrun notarytool submit "$1" --wait --output-format json \
+    --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer") || code=$?
+  status=$(printf '%s' "$result" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+  submission=$(printf '%s' "$result" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+  if [ "$code" != 0 ] || [ "$status" != Accepted ]; then
+    if [ -n "$submission" ]; then
+      xcrun notarytool log "$submission" \
+        --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer" >&2 || true
+    else
+      printf '%s\n' "$result" >&2
+    fi
+    fail "Apple didn't accept $1 (${status:-exit $code})"
+  fi
+}
+
+case "$name" in
+  mehd-darwin-*)
+    if [ -n "${MAC_IDENTITY:-}" ] || [ -n "${MAC_SIGN:-}" ]; then
+      [ -n "${MAC_IDENTITY:-}" ] || fail "MAC_SIGN is set, but MAC_IDENTITY isn't"
+      . scripts/apple-key.sh
+      apple_key_load "$work" || fail "notarizing requires an App Store Connect .p8 key. docs/releasing.md says how to set it up"
+    fi
+    ;;
+esac
+
 if [ -n "$windows" ]; then
   [ "$name" = mehd-linux-x64 ] || fail "the Windows app needs mehd-linux-x64"
   command -v makensis > /dev/null || fail "this needs makensis. Run: ./dev setup"
@@ -81,21 +108,36 @@ case "$name" in
     cp "$app" "$mehd" "$bundle/MacOS/"
     chmod 755 "$bundle/MacOS/"*
     mv "$work/speech" "$bundle/MacOS/"
-    carry "$bundle/Resources" "$name"
+    for one in $all; do
+      case "$one" in
+        "$name") ;;
+        mehd-darwin-*) install -m 755 "$from/$one" "$bundle/MacOS/" ;;
+        *) install -m 755 "$from/$one" "$bundle/Resources/" ;;
+      esac
+    done
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
     codesign --verify --strict "$bundle/MacOS/$name"
     microphone=crates/meh-app/macos/microphone.plist
     scripts/mac-sign.sh tools.meh.speech --entitlements "$microphone" "$bundle/MacOS/speech/meh-speech"
     scripts/mac-sign.sh tools.meh.app --entitlements "$microphone" "$work/disk/meh.app"
+    if [ -n "${MAC_IDENTITY:-}" ]; then
+      scripts/mac-verify.sh --app "$work/disk/meh.app" "$mehd"
+    else
+      scripts/mac-verify.sh --ad-hoc --app "$work/disk/meh.app" "$mehd"
+    fi
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"
     if [ -n "${MAC_IDENTITY:-}" ]; then
-      codesign --timestamp --sign "$MAC_IDENTITY" "$disk"
-      # shellcheck disable=SC2086
-      xcrun notarytool submit "$disk" --wait ${MAC_NOTARY:?says how to sign in to Apple}
+      if [ -n "${MAC_KEYCHAIN:-}" ]; then
+        codesign --force --timestamp --keychain "$MAC_KEYCHAIN" --sign "$MAC_IDENTITY" "$disk"
+      else
+        codesign --force --timestamp --sign "$MAC_IDENTITY" "$disk"
+      fi
+      notarize "$disk"
       xcrun stapler staple "$disk"
+      scripts/mac-verify.sh --dmg "$disk"
     fi
     echo "made $disk"
     ;;
