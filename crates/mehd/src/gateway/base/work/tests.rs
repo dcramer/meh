@@ -172,6 +172,23 @@ async fn whoever_asks_by_hand_goes_first_and_waits_for_the_same_run() {
     assert!(soon(gone.ends()).await.is_err());
 }
 
+#[tokio::test]
+async fn whoever_asks_after_something_changed_waits_for_the_run_that_knows_it() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    let before = office.work.now(&key("a"), START);
+    office.work.again(&key("a"));
+    let [after, same] = [1, 2].map(|later| office.work.now(&key("a"), START + later));
+    office.ends("a", failed());
+    assert!(soon(before.ends()).await.is_err());
+    assert_eq!(office.begins(), ["a"]);
+    office.ends("a", Ok(Next::Usual));
+    for asking in [after, same] {
+        soon(asking.ends()).await.unwrap();
+    }
+}
+
 #[test]
 fn what_fails_waits_longer_each_time_and_starts_over_once_it_works() {
     let mut office = Office::new();

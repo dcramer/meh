@@ -357,14 +357,23 @@ impl<G: Clone + 'static> Work<G> {
         Some(Asking(ends.subscribe()))
     }
 
+    fn runs_again(&self, key: &Key) -> bool {
+        let slot = self.slots.get(key);
+        slot.is_some_and(|slot| slot.wanted.is_some() && slot.run.is_some() && slot.is_due)
+    }
+
     #[must_use = "it goes on by itself, and ends() waits for it"]
     pub fn now(&mut self, key: &Key, now_ms: u64) -> Asking {
-        if let Some(asking) = self.joins(key) {
+        if let Some(asking) = self.joins(key).filter(|_| !self.runs_again(key)) {
             if let Some(run) = self.slots.get_mut(key).and_then(|slot| slot.run.as_mut()) {
                 run.is_asked = true;
                 self.news_of(key.clone());
             }
             return asking;
+        }
+        let asked = self.slots.get(key).and_then(|slot| slot.asked.as_ref());
+        if let Some(asked) = asked {
+            return Asking(asked.ends.subscribe());
         }
         let (ends, asking) = watch::channel(None);
         if let Some(slot) = self.slots.get_mut(key) {
