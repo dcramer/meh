@@ -1,3 +1,7 @@
+mod bullets;
+
+pub use bullets::{Edit, after_newline, newline};
+
 use crate::{
     outbox::{To, Unsent},
     words::Room,

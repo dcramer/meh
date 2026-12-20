@@ -139,10 +139,57 @@ private final class WritingView: UITextView {
 
 @MainActor
 private final class Writer: NSObject, UITextViewDelegate {
+    private struct Edit: Decodable {
+        let start: Int
+        let end: Int
+        let insert: String
+    }
+
     let skills: SkillPicker
     var type: (String) -> Void = { _ in }
 
     init(skills: SkillPicker) { self.skills = skills }
+
+    func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard text == "\n",
+            view.markedTextRange == nil,
+            let full = view.text,
+            let selected = Range(range, in: full),
+            let edit = Self.newline(in: full, selected: selected),
+            let from = full.utf8.index(full.startIndex, offsetBy: edit.start, limitedBy: full.endIndex),
+            let to = full.utf8.index(full.startIndex, offsetBy: edit.end, limitedBy: full.endIndex)
+        else { return true }
+        let replace = NSRange(from..<to, in: full)
+        guard let start = view.position(from: view.beginningOfDocument, offset: replace.location),
+            let end = view.position(from: start, offset: replace.length),
+            let textRange = view.textRange(from: start, to: end)
+        else { return true }
+        view.replace(textRange, withText: edit.insert)
+        view.scrollRangeToVisible(view.selectedRange)
+        return false
+    }
+
+    private static func newline(in text: String, selected: Range<String.Index>) -> Edit? {
+        let asked: [String: Any] = [
+            "text": text,
+            "start": text.utf8.distance(from: text.startIndex, to: selected.lowerBound),
+            "end": text.utf8.distance(from: text.startIndex, to: selected.upperBound),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: asked),
+            let json = String(data: data, encoding: .utf8)
+        else { return nil }
+        var answer = ""
+        withUnsafeMutablePointer(to: &answer) { pointer in
+            meh_phone_newline(
+                json,
+                { context, said in
+                    guard let context, let said else { return }
+                    context.assumingMemoryBound(to: String.self).pointee = String(cString: said)
+                }, pointer)
+        }
+        guard !answer.isEmpty else { return nil }
+        return try? JSONDecoder().decode(Edit.self, from: Data(answer.utf8))
+    }
 
     func textViewDidChange(_ view: UITextView) {
         (view as? WritingView)?.wordsChanged()

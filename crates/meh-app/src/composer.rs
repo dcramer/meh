@@ -74,7 +74,26 @@ impl Composer {
                 }
                 InputEvent::PressEnter {
                     secondary: true, ..
-                } => field.update(cx, |field, cx| field.insert("\n", window, cx)),
+                } => field.update(cx, |field, cx| {
+                    let text = field.value();
+                    match compose::newline(&text, field.selected_range()) {
+                        Some(edit) if field.selections().len() == 1 => {
+                            field.set_selected_range(edit.replace, cx);
+                            field.replace(edit.insert, window, cx);
+                        }
+                        _ => field.replace("\n", window, cx),
+                    }
+                }),
+                InputEvent::PressEnter { shift: true, .. } => field.update(cx, |field, cx| {
+                    if field.selections().len() != 1 {
+                        return;
+                    }
+                    let text = field.value();
+                    if let Some(edit) = compose::after_newline(&text, field.cursor()) {
+                        field.set_selected_range(edit.replace, cx);
+                        field.replace(edit.insert, window, cx);
+                    }
+                }),
                 InputEvent::PressEnter { shift: false, .. } => shell.send(window, cx),
                 _ => {}
             },

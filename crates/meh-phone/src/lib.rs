@@ -135,3 +135,74 @@ pub unsafe extern "C" fn meh_phone_write(asked: *const c_char, hear: Hear, conte
         caller.tell(wrote);
     }
 }
+
+#[derive(serde::Deserialize)]
+struct NewlineAsked {
+    text: String,
+    start: usize,
+    end: usize,
+}
+
+#[derive(serde::Serialize)]
+struct NewlineEdit {
+    start: usize,
+    end: usize,
+    insert: String,
+}
+
+fn newline_edit(asked: &str) -> Option<String> {
+    let asked: NewlineAsked = serde_json::from_str(asked).ok()?;
+    let edit = meh_client::compose::newline(&asked.text, asked.start..asked.end)?;
+    let reply = NewlineEdit {
+        start: edit.replace.start,
+        end: edit.replace.end,
+        insert: edit.insert,
+    };
+    serde_json::to_string(&reply).ok()
+}
+
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "only the iPhone app calls it, with a function and what that function gets back"
+)]
+pub unsafe extern "C" fn meh_phone_newline(asked: *const c_char, hear: Hear, context: *mut c_void) {
+    let caller = Caller {
+        hear,
+        context: context as usize,
+    };
+    if let Some(edit) = text(asked).and_then(|asked| newline_edit(&asked)) {
+        caller.tell(edit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newline_ffi_continues_and_exits_bullets() {
+        let cont = newline_edit(r#"{"text":"- first","start":7,"end":7}"#).unwrap();
+        let cont: serde_json::Value = serde_json::from_str(&cont).unwrap();
+        assert_eq!(
+            cont,
+            serde_json::json!({"start": 7, "end": 7, "insert": "\n- "})
+        );
+
+        let star = newline_edit(r#"{"text":"  * first","start":9,"end":9}"#).unwrap();
+        let star: serde_json::Value = serde_json::from_str(&star).unwrap();
+        assert_eq!(
+            star,
+            serde_json::json!({"start": 9, "end": 9, "insert": "\n  * "})
+        );
+
+        let exit = newline_edit(r#"{"text":"- ","start":2,"end":2}"#).unwrap();
+        let exit: serde_json::Value = serde_json::from_str(&exit).unwrap();
+        assert_eq!(
+            exit,
+            serde_json::json!({"start": 0, "end": 2, "insert": ""})
+        );
+
+        assert_eq!(newline_edit(r#"{"text":"plain","start":5,"end":5}"#), None);
+    }
+}
