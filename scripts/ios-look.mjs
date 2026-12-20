@@ -155,7 +155,8 @@ async function start(mehd, director) {
     if (!running(pid)) fail(`mehd stopped. What it said is in ${join(base, 'mehd.log')}`);
     try {
       const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      link = JSON.parse(said).link ?? '';
+      const { addresses, link: given } = JSON.parse(said);
+      if (addresses?.length) link = given;
     } catch {}
   }
   if (!link) fail(`mehd never gave a code. What it said is in ${join(base, 'mehd.log')}`);
