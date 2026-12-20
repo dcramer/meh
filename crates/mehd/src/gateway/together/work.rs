@@ -2,7 +2,7 @@ use crate::{
     gateway::{
         Gateway, View,
         base::work::{Begun, End, Failed},
-        together::{follow, lending},
+        together::{follow, lending, threads::follow_their_pull_requests},
     },
     now_ms,
 };
@@ -59,8 +59,10 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun) {
             let mut view = core.view();
             view.work(|work| work.ended(&key, end, now_ms()));
             follow::github(&mut view);
-            if key.of == Kind::SignIns {
-                lending::lend(&mut view);
+            match key.of {
+                Kind::SignIns => lending::lend(&mut view),
+                Kind::PullRequests => follow_their_pull_requests(core),
+                _ => {}
             }
         });
     };

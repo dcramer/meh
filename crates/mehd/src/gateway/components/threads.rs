@@ -14,6 +14,7 @@ pub use following::has_news;
 pub use listing::{
     Due, Left, Listing, delete, device_is, forget, has_deleted, has_to_delete, is_listed, is_read,
     is_to_delete, join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is,
+    with_news_of_their_pull_request,
 };
 pub use reading::{PAGE, list_events};
 pub use requests::routes;

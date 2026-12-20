@@ -17,7 +17,7 @@ use meh_proto::{
     event::{Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
     pr::{NewPr, PrId},
-    thread::Summary,
+    thread::{Summary, Went},
 };
 use serde_json::{Value, json};
 use std::{
@@ -421,6 +421,36 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
         "once is enough"
     );
     assert_eq!(github.asked(), [[1, 2], [1, 2], [1, 2]]);
+}
+
+#[tokio::test]
+async fn a_thread_goes_by_the_pull_request_the_gateway_knows_also_while_its_device_is_off() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.is_merged_meanwhile = true);
+    let mut bench = github.bench();
+    has_a_project(&bench);
+    let worker = Worker::joins(&bench.gateway, 2);
+    let thread = ThreadId::made_at(1);
+    let as_its_device_says = vec![(thread, with(1, None))];
+    lists(&bench, &worker, as_its_device_says.clone());
+    let how_it_is = |bench: &Bench| {
+        let listed = bench.gateway.index().threads[&thread].clone();
+        let pr = listed.summary.pr.unwrap();
+        (pr.state, pr.status, listed.status.went)
+    };
+    let is_open = (PrState::Open, PrStatus::Open, Went::Fine);
+    assert_eq!(how_it_is(&bench), is_open);
+    bench.gateway.unlink(worker.id, worker.link);
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let is_merged = (PrState::Merged, PrStatus::Merged, Went::Merged);
+    let now = async || how_it_is(&bench);
+    meh_testing::until(now, |now| *now == is_merged).await;
+    bench.gateway = bench.opened_again();
+    assert_eq!(how_it_is(&bench), is_merged);
+    let mut worker = worker;
+    worker.comes_back(&bench.gateway);
+    lists(&bench, &worker, as_its_device_says);
+    assert_eq!(how_it_is(&bench), is_merged, "it hasn't heard yet");
 }
 
 #[tokio::test]

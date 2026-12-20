@@ -88,13 +88,13 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         content.threadIdentifier = thread
         content.userInfo = ["threads": alert.threads]
         content.sound = .default
-        if alert.why == "needs_you" {
+        if let question = alert.question {
             let kind = "question-\(thread)"
             kinds[kind] = alert.choices
             offerAnswers()
             content.categoryIdentifier = kind
             content.userInfo["choices"] = alert.choices
-            content.userInfo["question"] = alert.question
+            content.userInfo["question"] = question
         }
         let id = "\(thread) \(alert.why) \(alert.text.hashValue)"
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))

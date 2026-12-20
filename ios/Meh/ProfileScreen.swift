@@ -52,7 +52,7 @@ struct ProfileScreen: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        if profile.needsSignIn {
+                        if profile.needs != nil {
                             Panel {
                                 HStack(spacing: 12) {
                                     StateMark(state: .needsYou)
@@ -60,7 +60,7 @@ struct ProfileScreen: View {
                                         .font(.sans(Size.control, .medium))
                                         .foregroundStyle(look.text)
                                     Spacer(minLength: 0)
-                                    if let first = firstSignInDevice(for: profile) {
+                                    if let first = profile.signInOn {
                                         PlainButton(words: "Sign in") { signInDevice = first }
                                     }
                                 }
@@ -201,7 +201,7 @@ struct ProfileScreen: View {
                         }
                     )
                 ) {
-                    let chosen = signInDevice ?? firstSignInDevice(for: profile)
+                    let chosen = signInDevice ?? profile.signInOn
                     AddProfileSheet(
                         existing: profile,
                         initialDevice: chosen,
@@ -219,12 +219,6 @@ struct ProfileScreen: View {
         .background(look.ink)
         .onAppear { gateway.trouble = nil }
         .onDisappear { gateway.trouble = nil }
-    }
-
-    private func firstSignInDevice(for profile: ProfileInfo) -> String? {
-        profile.devices.first(where: { $0.canSignIn })?.id
-            ?? gateway.devices.first(where: { $0.worker && $0.online && $0.gateway })?.id
-            ?? gateway.devices.first(where: { $0.worker && $0.online })?.id
     }
 
     private func setGroup(_ group: String?) {

@@ -20,7 +20,7 @@ use meh_client::{
     blocks::decode,
     column::Column,
     compose::{self, Start},
-    limits,
+    devices, limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
     sidebar, words,
@@ -361,8 +361,8 @@ impl Shell {
         }
         if is_answer && !sidebar::is_online(&hub.index, listed) {
             let name = hub.device_name(listed.worker);
-            let words =
-                format!("{name} is offline. Your answer is still here, so try again later.");
+            let is = devices::in_a_word(hub.index.device(listed.worker).is).to_lowercase();
+            let words = format!("{name} is {is}. Your answer is still here, so try again later.");
             return self.cant(words, cx);
         }
         if is_starting(listed) {

@@ -19,7 +19,7 @@ use meh_client::{
     board::{Board, Changed, Happened, Notice, Problem},
     compose::Start,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
-    copies::{Copies, Copy, Limits},
+    copies::{Copies, Limits},
     fence::Fence,
     folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
@@ -48,8 +48,8 @@ use meh_link::{
         },
         screen::FollowScreen,
         threads::{
-            AnswerQuestion, ArchiveThread, ChooseModel, ListTurns, MarkUnread, PinThread,
-            RenameThread, RestoreThread, StopThread, UseScreen,
+            AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
+            RestoreThread, StopThread, UseScreen,
         },
         usage::UsageKept,
     },
@@ -61,10 +61,11 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, ModelChoice},
+    event::ModelChoice,
     extension::Notes,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
+    thread::Needs,
     words,
 };
 use serde::Deserialize;
@@ -531,13 +532,6 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<C
     let (mut page, came) = Conversation::new(ToSwift(ear), own, copies);
     page.set_inset(room_above(false), false);
     (page, came)
-}
-
-fn asked_last(events: &[Event]) -> Option<(QuestionId, &[String])> {
-    events.iter().rev().find_map(|event| match &event.kind {
-        EventKind::Asked { id, choices, .. } => Some((*id, choices.as_slice())),
-        _ => None,
-    })
 }
 
 fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
@@ -1259,28 +1253,15 @@ impl Actor {
                     News::Alert {
                         thread, why, text, ..
                     } => {
-                        let title = meh_client::title_and_where(&self.board.index, *thread);
-                        let mut said = json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": null, "choices": []});
-                        let asked = self.board.link.as_ref().map(|link| {
-                            link.ask(ListTurns {
-                                thread: *thread,
-                                before: None,
-                                limit: Some(2),
-                            })
-                        });
-                        let ear = self.ear.clone();
-                        self.runtime.spawn(async move {
-                            if let Some(asked) = asked
-                                && let Ok(page) = asked.await
-                            {
-                                let events = Copy::from(page).events;
-                                if let Some((question, choices)) = asked_last(&events) {
-                                    said["question"] = json!(question);
-                                    said["choices"] = json!(choices);
-                                }
-                            }
-                            ear(said.to_string());
-                        });
+                        let index = &self.board.index;
+                        let title = meh_client::title_and_where(index, *thread);
+                        let listed = index.threads.get(thread);
+                        let needs = listed.and_then(|listed| listed.status.needs);
+                        let asks = listed.filter(|_| needs == Some(Needs::Answer));
+                        let asks = asks.map(|listed| &listed.summary);
+                        let question = asks.and_then(|asks| asks.question);
+                        let choices = asks.map_or(&[][..], |asks| &asks.choices);
+                        self.tell(json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": question, "choices": choices}));
                     }
                     _ => {}
                 }
@@ -2231,7 +2212,7 @@ mod tests {
     use super::*;
     use meh_client::pleasantries::{Moment, say};
     use meh_link::{api::Why, tls::GatewayCertificate};
-    use meh_proto::id::QuestionId;
+    use meh_proto::thread::{Summary, WaitsForYou};
     use meh_telemetry::Uuid;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -3500,18 +3481,36 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_knows_which_question_its_choices_are_for() {
-        let asks = |seq: u64, id: QuestionId, choice: &str| {
-            let event = json!({
-                "seq": seq, "at_ms": 1, "kind": "asked", "id": id,
-                "question": "Which?", "choices": [choice], "pick": null,
+    fn an_alert_offers_only_the_choices_of_what_its_thread_asks_now() {
+        let mut bench = bench();
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
+        let mut alerts = |change: fn(&mut Summary)| {
+            bench.actor.board.index.beneath(|index| {
+                let listed = index.threads.get_mut(&thread).expect("it's there");
+                listed.changes(change);
             });
-            serde_json::from_value::<Event>(event).expect("an event")
+            bench.actor.told(Told::News(News::Alert {
+                thread,
+                why: Why::NeedsYou,
+                text: "Which?".into(),
+                threads: vec![],
+            }));
+            let heard = bench.heard().into_iter();
+            let mut alerts = heard.filter(|said| said["heard"] == "alert");
+            let alert = alerts.next().expect("it's heard at once");
+            ["question", "choices"].map(|what| alert[what].clone())
         };
-        let (before, now) = (QuestionId::made_at(1), QuestionId::made_at(2));
-        let events = [asks(1, before, "Old"), asks(2, now, "New")];
-        assert_eq!(asked_last(&events), Some((now, &["New".to_owned()][..])));
-        assert_eq!(asked_last(&[]), None);
+        let choices = |it: &mut Summary| it.choices = vec!["Now".into()];
+        let asks = [json!(question), json!(["Now"])];
+        assert_eq!(alerts(choices), asks);
+        let signed_out = |it: &mut Summary| it.sign_in = Some("Sign in".into());
+        assert_eq!(alerts(signed_out), [json!(null), json!([])]);
+        let out_of_turns = |it: &mut Summary| {
+            (it.sign_in, it.question) = (None, None);
+            it.waits_for_you = Some(WaitsForYou::OutOfTurns);
+        };
+        assert_eq!(alerts(out_of_turns), [json!(null), json!([])]);
     }
 
     #[test]

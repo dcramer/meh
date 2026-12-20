@@ -383,7 +383,7 @@ private struct RowView: View {
     private var isLit: Bool { row.state == .working && row.working && !reduceMotion }
 
     var body: some View {
-        let isForYou = row.state.isForYou
+        let isForYou = row.forYou
         let rest = row.depth == 0 ? look.thread : look.quiet
         Button(action: action) {
             HStack(spacing: 6) {

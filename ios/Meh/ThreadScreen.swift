@@ -84,7 +84,7 @@ struct ThreadScreen: View {
 
     private var away: String? {
         if let unreachable = gateway.unreachable { return unreachable }
-        guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesOnOffline else { return nil }
+        guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesAway else { return nil }
         return "\(livesOn)."
     }
 
@@ -130,7 +130,7 @@ struct ThreadScreen: View {
         case "gone":
             Cover(words: "This thread was deleted.")
         case "offline":
-            Cover(words: info?.livesOnOffline.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
+            Cover(words: info?.livesAway.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
         default:
             EmptyView()
         }

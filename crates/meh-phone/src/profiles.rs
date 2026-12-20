@@ -14,6 +14,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::{Account, Harness},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::io;
 use tokio::{
@@ -96,6 +97,11 @@ fn by_name(by: By) -> &'static str {
 fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let method = By::of(&profile.account);
     let devices = devices_for(index, id, profile, method.is_some());
+    let sign_in_on = signs_in_on(index, &devices, &profile.account);
+    let needs = match sign_in_on {
+        Some(device) if !profile.account.is_shared() => format!("Needs sign-in on {}", device.name),
+        _ => "Needs sign-in".to_owned(),
+    };
     let needs_sign_in = index.profile(id, meh_client::now_ms()).needs_sign_in;
     let limits_about = if profile.account.pays_per_use() {
         None
@@ -112,7 +118,8 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "icon": format!("agent-{}", profile.harness.slug()),
         "account": words::account(profile.harness, &profile.account),
         "group": profile.group,
-        "needs_sign_in": needs_sign_in,
+        "needs": needs_sign_in.then_some(needs),
+        "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),
         "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. }),
         "sign_in_method": method.map(by_name),
@@ -122,7 +129,40 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     })
 }
 
-fn devices_for(index: &Index, id: ProfileId, profile: &Profile, can_method: bool) -> Vec<Value> {
+#[derive(Serialize)]
+struct ItsDevice {
+    id: DeviceId,
+    name: String,
+    icon: &'static str,
+    signed_in: bool,
+    can_sign_in: bool,
+    detail: String,
+}
+
+fn signs_in_on<'a>(
+    index: &Index,
+    devices: &'a [ItsDevice],
+    account: &Account,
+) -> Option<&'a ItsDevice> {
+    let isnt_yet = devices.iter().find(|device| device.can_sign_in);
+    if isnt_yet.is_some() || !account.is_shared() {
+        return isnt_yet;
+    }
+    let is_gateway = |device: &&ItsDevice| index.state.devices[&device.id].gateway.is_some();
+    let online = || {
+        devices
+            .iter()
+            .filter(|device| index.device(device.id).is_online())
+    };
+    online().find(is_gateway).or_else(|| online().next())
+}
+
+fn devices_for(
+    index: &Index,
+    id: ProfileId,
+    profile: &Profile,
+    can_method: bool,
+) -> Vec<ItsDevice> {
     let mut devices: Vec<(DeviceId, &meh_link::shared::Device)> = index
         .state
         .devices
@@ -152,17 +192,14 @@ fn devices_for(index: &Index, id: ProfileId, profile: &Profile, can_method: bool
                 Some(why) => format!("Not installed yet: {why}"),
                 None => "Not installed".to_owned(),
             };
-            json!({
-                "id": device_id,
-                "name": device.name,
-                "icon": device_icon(index, device_id, System::of(index, device_id)),
-                "online": online,
-                "signed_in": signed_in,
-                "installing": installing,
-                "installed": installed,
-                "can_sign_in": online && !signed_in && !installing && can_method,
-                "detail": detail,
-            })
+            ItsDevice {
+                id: device_id,
+                name: device.name.clone(),
+                icon: device_icon(index, device_id, System::of(index, device_id)),
+                signed_in,
+                can_sign_in: online && !signed_in && !installing && can_method,
+                detail,
+            }
         })
         .collect()
 }
@@ -308,5 +345,16 @@ mod tests {
         assert_eq!(devices[1]["name"], "workstation");
         assert_eq!(devices[1]["signed_in"], true);
         assert_eq!(devices[1]["can_sign_in"], false);
+        assert_eq!(all[0]["sign_in_on"], devices[0]["id"]);
+
+        let signs_in_on = |index: &Index| list(index)[0]["sign_in_on"].clone();
+        index.workers.get_mut(&laptop).unwrap().online = false;
+        assert_eq!(signs_in_on(&index), Value::Null, "nobody could");
+        let its = index.state.profiles.get_mut(&profile).unwrap();
+        its.account = Account::ChatGpt {
+            id: "acct".into(),
+            email: None,
+        };
+        assert_eq!(signs_in_on(&index), json!(workstation), "any will do");
     }
 }

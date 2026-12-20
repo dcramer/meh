@@ -19,7 +19,7 @@ struct SettingsScreen: View {
     @Environment(\.look) private var look
 
     private var needsAttention: [ProfileInfo] {
-        gateway.profiles.filter(\.needsSignIn)
+        gateway.profiles.filter { $0.needs != nil }
     }
 
     private var profileSummary: String {
@@ -29,7 +29,7 @@ struct SettingsScreen: View {
     private var deviceSummary: String {
         let total = gateway.devices.count
         guard total > 0 else { return "" }
-        let online = gateway.devices.filter { $0.online || $0.you }.count
+        let online = gateway.devices.filter(\.online).count
         if online == total { return "\(total) online" }
         return "\(online) of \(total) online"
     }
@@ -411,13 +411,6 @@ private struct AttentionRow: View {
     let action: () -> Void
     @Environment(\.look) private var look
 
-    private var detail: String {
-        if let device = profile.devices.first(where: { $0.online && !$0.signedIn }) {
-            return "Needs sign-in on \(device.name)"
-        }
-        return "Needs sign-in"
-    }
-
     var body: some View {
         Button(action: action) {
             Panel {
@@ -429,7 +422,7 @@ private struct AttentionRow: View {
                             .font(.sans(Size.control, .semibold))
                             .foregroundStyle(look.text)
                             .lineLimit(1)
-                        Text(detail)
+                        Text(profile.needs ?? "")
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
@@ -443,7 +436,7 @@ private struct AttentionRow: View {
         }
         .buttonStyle(Press())
         .accessibilityElement(children: .combine)
-        .named("\(profile.name), \(detail)")
+        .named("\(profile.name), \(profile.needs ?? "")")
     }
 }
 
@@ -501,7 +494,7 @@ private struct ProfileRow: View {
                             .padding(.vertical, 3)
                             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                     }
-                    if profile.needsSignIn {
+                    if profile.needs != nil {
                         StateMark(state: .needsYou)
                     }
                     Icon(name: "chevron-left", size: 14)
@@ -538,7 +531,7 @@ private struct DeviceRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if device.online || device.you {
+                    if device.online {
                         Circle()
                             .fill(look.open)
                             .frame(width: 8, height: 8)

@@ -108,6 +108,7 @@ fn how_it_is(listed: &Listed, now_ms: u64) -> String {
     }
     match status.does {
         _ if status.needs.is_some() => "needs you".to_owned(),
+        _ if status.is_away => "offline".to_owned(),
         _ if status.is_running => "running".to_owned(),
         Does::Nothing => format!("finished {}", ago(summary.last_active_ms, now_ms)),
         _ => "waiting".to_owned(),
@@ -254,6 +255,7 @@ mod tests {
         load::{Load, Room},
     };
     use meh_proto::event::Archived;
+    use meh_testing::Pretend as _;
 
     const GB: u64 = 1_000_000_000;
     const HOUR: u64 = 60 * 60 * 1000;
@@ -343,6 +345,16 @@ mod tests {
             ("api-server, finished 1 hour ago", "Stays, 1.0 GB"),
         ];
         assert_eq!(said, wanted);
+    }
+
+    #[test]
+    fn one_whose_device_went_isnt_said_to_run() {
+        let mut bench = Bench::new();
+        let runs = bench.thread("Port the parser", |it| it.pretend("running", true));
+        let mut listed = bench.index.threads[&runs].clone();
+        assert_eq!(how_it_is(&listed, NOW), "running");
+        listed = listed.with(Default::default(), true);
+        assert_eq!(how_it_is(&listed, NOW), "offline");
     }
 
     #[test]

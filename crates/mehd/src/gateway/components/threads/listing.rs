@@ -8,7 +8,11 @@ use crate::gateway::{
     shared::{access::is_in, devices::others_on_its_computer},
 };
 use meh_link::api::{Index, Listed, News, WorkerInfo};
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    event::PullRequest,
+    id::{DeviceId, ThreadId},
+    pr::PrId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +30,9 @@ pub struct Said {
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
     let info = index.workers.get(&listed.worker);
     let mut listed = listed.on(thread, info);
+    if let Some(pr) = its_pull_request(index, &listed) {
+        listed.changes(|summary| summary.pr = Some(pr));
+    }
     let unread = listed.summary.unread;
     let read = listing.read.get(&thread);
     let is_owed = read.is_some_and(|read| unread.is_some_and(|unread| unread <= *read));
@@ -37,6 +44,22 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         listed,
         knows_its_read: read.is_some() && !is_owed,
     }
+}
+
+fn its_pull_request(index: &Index, listed: &Listed) -> Option<PullRequest> {
+    let said = listed.summary.pr.as_ref()?;
+    let card = index.prs.get(&PrId::of_url(&said.url)?)?;
+    let known = card.is_now(said);
+    (known != *said).then_some(known)
+}
+
+pub fn with_news_of_their_pull_request(view: &View) -> Vec<(ThreadId, Listed)> {
+    let index = view.index();
+    let threads = index.threads.iter();
+    threads
+        .filter(|(_, listed)| its_pull_request(index, listed).is_some())
+        .map(|(thread, listed)| (*thread, listed.clone()))
+        .collect()
 }
 
 fn isnt_unread(listed: &mut Listed) {

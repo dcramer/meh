@@ -12,7 +12,7 @@ use crate::{
         },
         together::notifications::ring,
     },
-    now_ms,
+    log_error, now_ms,
 };
 use meh_link::api::{Listed, ThreadNews, order};
 use meh_proto::{
@@ -73,6 +73,13 @@ fn lists(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
     })?;
     has_changed(core, thread, before.as_ref(), &now);
     Ok(())
+}
+
+pub fn follow_their_pull_requests(core: &mut Core) {
+    for (thread, listed) in threads::with_news_of_their_pull_request(&core.view()) {
+        let saved = lists(core, thread, listed);
+        log_error("couldn't save how a thread's pull request is", saved);
+    }
 }
 
 fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, now: &Listed) {

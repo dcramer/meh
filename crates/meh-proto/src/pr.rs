@@ -238,6 +238,16 @@ pub struct PrCard {
     pub trouble: Option<String>,
 }
 
+impl PrCard {
+    pub fn is_now(&self, said: &PullRequest) -> PullRequest {
+        PullRequest {
+            state: self.state,
+            status: self.status.unwrap_or(said.status),
+            ..said.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrDetail {
     #[serde(default)]

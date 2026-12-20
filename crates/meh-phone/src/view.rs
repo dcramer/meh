@@ -2,7 +2,7 @@ use crate::profiles;
 use meh_client::{
     devices,
     extensions::Pages,
-    notifications::{self, History},
+    notifications::{self, History, Line},
     now_ms,
     pleasantries::{Moment, say},
     project_name,
@@ -91,6 +91,16 @@ fn one_found(found: search::Found) -> Value {
     }
 }
 
+fn lines(all: Vec<Line>) -> Vec<Value> {
+    let said = all.into_iter().map(|line| {
+        let mut said = json!(line);
+        said["is_unread"] = json!(line.is_unread());
+        said["aloud"] = json!(line.aloud());
+        said
+    });
+    said.collect()
+}
+
 pub fn build(
     index: &Index,
     own: DeviceId,
@@ -117,6 +127,7 @@ pub fn build(
                         "thread": row.thread,
                         "title": row.title,
                         "state": state(row.state),
+                        "for_you": row.state.is_for_you(),
                         "working": row.is_working,
                         "says": row.says,
                         "branches_go_on": row.branches_go_on,
@@ -143,7 +154,6 @@ pub fn build(
             let summary = &listed.summary;
             let profile = index.state.profiles.get(&summary.profile);
             let device = index.device(listed.worker);
-            let online = device.is_online();
             (
                 id.to_string(),
                 json!({
@@ -155,7 +165,8 @@ pub fn build(
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
                     "worker_state": devices::in_a_word(device.is),
-                    "online": online,
+                    "is_there": device.is_there(),
+                    "online": device.is_online(),
                     "agent": profile.map(|it| it.harness.short_name()),
                     "profile_name": profile.map(|it| it.name.clone()),
                     "model": summary.choice.model,
@@ -197,7 +208,7 @@ pub fn build(
                 "icon": icon(index, *id),
                 "gateway": device.gateway.is_some(),
                 "you": *id == own,
-                "online": its.is_online(),
+                "online": its.is_online() || *id == own,
                 "worker": device.kind == DeviceKind::Computer,
                 "state": devices::in_a_word(its.is),
                 "agents": agents(&|is| is == Presence::Here),
@@ -225,10 +236,13 @@ pub fn build(
         "groups": groups,
         "agent_choices": agent_choices,
         "news": notifications::news(index).map(state),
-        "unread": notifications::unread(index, now),
+        "unread": lines(notifications::unread(index, now)),
         "history": history.map(|all| {
             let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
+            let days = days.into_iter();
+            let days = days.map(|day| json!({"name": day.name, "lines": lines(day.lines)}));
+            let days: Vec<_> = days.collect();
             json!({"days": days, "complete": all.is_complete(), "can_clear": can_clear})
         }),
     })
@@ -237,7 +251,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::Listed;
+    use meh_link::api::{Listed, WorkerInfo};
     use meh_proto::{
         event::PrStatus,
         id::{ProjectId, ThreadId},
@@ -295,6 +309,25 @@ mod tests {
         assert_eq!(rows[1]["state"], "working");
         assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
         assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
+    }
+
+    #[test]
+    fn a_device_that_updates_isnt_away() {
+        let (mut index, id) = (Index::default(), ThreadId::made_at(1));
+        let listed = thread(ProjectId::made_at(1), "Fix it", None, true);
+        let worker = listed.worker;
+        index.threads.insert(id, listed);
+        index.workers.insert(worker, WorkerInfo::default());
+        let its = |index: &Index| {
+            let showing = sidebar::Showing::default();
+            let view = build(index, DeviceId::made_at(9), &showing, None, true);
+            let thread = &view["threads"][id.to_string()];
+            ["is_there", "worker_state"].map(|what| thread[what].clone())
+        };
+        assert_eq!(its(&index), [json!(false), json!("Offline")]);
+        let info = index.workers.get_mut(&worker).expect("it's there");
+        info.update.is_restarting = true;
+        assert_eq!(its(&index), [json!(true), json!("Updating")]);
     }
 
     #[test]

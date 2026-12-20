@@ -11,14 +11,13 @@ enum RowState: String, Codable, Sendable {
     case working
     case later
     case quiet
-
-    var isForYou: Bool { [.needsYou, .failed, .unread].contains(self) }
 }
 
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let thread: String
     let title: String
     let state: RowState
+    let forYou: Bool
     let working: Bool
     let says: String
     let branchesGoOn: [Bool]
@@ -61,6 +60,7 @@ struct ThreadInfo: Codable, Sendable {
     let workerName: String
     let workerIcon: String
     let workerState: String
+    let isThere: Bool
     let online: Bool
     let agent: String?
     let profileName: String?
@@ -75,8 +75,8 @@ struct ThreadInfo: Codable, Sendable {
     let parentTitle: String?
     let lastActiveMs: UInt64
 
-    var livesOnOffline: String? {
-        online ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
+    var livesAway: String? {
+        isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
     }
 }
 
@@ -104,10 +104,7 @@ struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let icon: String
-    let online: Bool
     let signedIn: Bool
-    let installing: Bool
-    let installed: Bool
     let canSignIn: Bool
     let detail: String
 }
@@ -120,7 +117,8 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let icon: String
     let account: String
     let group: String?
-    let needsSignIn: Bool
+    let needs: String?
+    let signInOn: String?
     let isShared: Bool
     let canSignInAgain: Bool
     let signInMethod: String?
@@ -684,7 +682,7 @@ final class Gateway {
         }
     }
 
-    var settingsNeedYou: Bool { profiles.contains(where: \.needsSignIn) }
+    var settingsNeedYou: Bool { profiles.contains { $0.needs != nil } }
 
     var needsYou: [String] {
         waiting.filter { threads[$0] != nil }

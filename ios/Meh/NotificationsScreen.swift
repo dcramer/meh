@@ -15,20 +15,8 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let canRead: Bool
     let canPutBack: Bool
     let canRestore: Bool
-
-    var isUnread: Bool { state != .quiet }
-
-    var aloud: String {
-        let mark =
-            switch state {
-            case .needsYou: ", needs you"
-            case .failed: ", failed, unread"
-            case .unread: ", unread"
-            default: ""
-            }
-        let place = within.map { ", in \($0)" } ?? ""
-        return "\(title)\(mark), \(words ?? what)\(place), \(when)"
-    }
+    let isUnread: Bool
+    let aloud: String
 }
 
 struct NotificationDay: Codable, Identifiable, Sendable {
