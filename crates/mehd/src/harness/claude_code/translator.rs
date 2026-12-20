@@ -210,7 +210,10 @@ impl Translator {
     }
 
     pub fn message(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
-        let mut out: Vec<_> = self.hears(message).into_iter().collect();
+        let heard = self.hears(message);
+        let begins = heard.is_some() && message["type"] != "result";
+        let mut out = if begins { self.begin() } else { vec![] };
+        out.extend(heard);
         out.extend(self.read(message, now_ms));
         if self.in_turn {
             out.extend(self.did_not_go_on());
@@ -876,6 +879,20 @@ mod tests {
         assert!(!claude.in_turn());
         let started = [Output::Event(EventKind::TurnStarted)];
         assert_eq!(claude.begin_after(claude.turns()), started);
+    }
+
+    #[test]
+    fn a_turn_has_begun_once_its_message_is_heard() {
+        let mut claude = Translator::new("/work");
+        claude.is_handed("h-1");
+        let begins = json!({"type": "stream_event", "user_message_uuid": "h-1",
+            "event": {"type": "message_start", "message": {"id": "m"}}});
+        let heard = Output::Heard {
+            handover: "h-1".into(),
+            is_saved: false,
+        };
+        let said = claude.message(&begins, NOW);
+        assert_eq!(said[..2], [Output::Event(EventKind::TurnStarted), heard]);
     }
 
     #[test]
