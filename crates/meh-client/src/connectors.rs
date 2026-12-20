@@ -44,6 +44,7 @@ pub struct Row {
     pub token_made_at: Option<String>,
     pub problems: Vec<String>,
     pub problem_everywhere: Option<String>,
+    pub is_on_the_device: bool,
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
@@ -87,7 +88,9 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     let way_in = way_in(index, connector, &state, now_ms());
     let was_never_signed_in =
         matches!(state.way_in, api::WayIn::NotSignedIn) && !state.has_answered;
-    let nobody = state.trouble.iter().find(|its| its.on.is_empty());
+    let is_on_the_device = connector.server.is_on_the_device();
+    let everywhere = |its: &&Trouble| its.on.is_empty() || !is_on_the_device;
+    let everywhere = state.trouble.iter().find(everywhere);
     Row {
         id,
         name: connector.name.clone(),
@@ -100,7 +103,8 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         takes_a_token: way_in::takes_a_token(&state),
         token_made_at: way_in::token_made_at(&state),
         problems: problems(index, &state.trouble),
-        problem_everywhere: nobody.map(|its| capital(&its.what)),
+        problem_everywhere: everywhere.map(|its| capital(&its.what)),
+        is_on_the_device,
         has_answered: state.has_answered,
         is_being_tried: state.is_being_tried,
         leads_to: state.leads_to,
@@ -247,6 +251,7 @@ impl JustAdded {
             token_made_at: None,
             problems: vec![],
             problem_everywhere: None,
+            is_on_the_device: true,
             has_answered: false,
             is_being_tried: true,
             page: String::new(),
@@ -507,7 +512,20 @@ mod tests {
         };
         let row = says(&mut index, &all);
         assert_eq!(row.problems, ["It stopped", "npx isn't installed"]);
-        assert_eq!(row.problem_everywhere, None);
+        let is_a_service = (row.is_on_the_device, row.problem_everywhere.as_deref());
+        assert_eq!(
+            is_a_service,
+            (false, Some("It stopped")),
+            "one line, no devices"
+        );
+        let runs_there = McpServer::Command {
+            command: "npx".into(),
+            args: vec![],
+            secrets: vec![],
+        };
+        index.state.connectors.get_mut(&id).unwrap().server = runs_there;
+        let row = says(&mut index, &all);
+        assert_eq!((row.is_on_the_device, row.problem_everywhere), (true, None));
         index.workers.insert(forge, WorkerInfo::default());
         for (id, name) in [(atlas, "atlas"), (forge, "forge")] {
             let device = Introduction {

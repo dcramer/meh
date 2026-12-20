@@ -31,7 +31,6 @@ impl Room {
     }
 }
 
-#[derive(Default)]
 struct Taken {
     room: Option<Room>,
     held: Option<OwnedSemaphorePermit>,
@@ -189,9 +188,13 @@ impl Web {
             }
             404 if self.session.lock().unwrap().is_some() => {
                 self.lost.store(true, Ordering::Relaxed);
-                Err("it forgot this session. Try again".into())
+                Err(Refusal {
+                    wants_a_new_greeting: true,
+                    ..Refusal::from("it forgot this session. Try again")
+                }
+                .into())
             }
-            status => Err(turned_away(status, response).await),
+            status => Err(turned_away(status, response, self.room.clone()).await),
         }
     }
 
@@ -231,11 +234,15 @@ impl Web {
     }
 }
 
-async fn read_answer(
-    mut response: Response,
-    id: u64,
-    room: Option<Room>,
-) -> Result<Value, Trouble> {
+async fn read_answer(response: Response, id: u64, room: Option<Room>) -> Result<Value, Trouble> {
+    let answer = reads(response, id, room).await;
+    answer.map_err(|why| Trouble {
+        may_have_happened: !why.is_from_the_server,
+        ..why
+    })
+}
+
+async fn reads(mut response: Response, id: u64, room: Option<Room>) -> Result<Value, Trouble> {
     let mut taken = Taken { room, held: None };
     let streams = response
         .headers()
@@ -259,21 +266,24 @@ async fn read_answer(
             }
         }
     }
-    Err(Trouble::no_answer(down("it hung up before it answered")))
+    Err(down("it hung up before it answered").into())
 }
 
 pub async fn answer_of_the_gateway(response: Response, id: u64, is_a_call: bool) -> Answer {
     let answer = read_answer(response, id, None).await;
-    answer.map_err(
-        |why| match (why.is_from_the_server, why.may_have_happened) {
-            (true, _) => Refusal {
+    answer.map_err(|why| {
+        if why.is_from_the_server {
+            return Refusal {
                 cause: Cause::deserialize(&why.data["cause"]).unwrap_or_default(),
                 ..why.refusal
-            },
-            (false, true) => gateway_lost(is_a_call),
-            (false, false) => Refusal::from(why.refusal.message),
-        },
-    )
+            };
+        }
+        match why.refusal.cause {
+            Cause::Down => gateway_lost(is_a_call),
+            _ if is_a_call => Refusal::no_answer(&why.refusal.message),
+            _ => why.refusal,
+        }
+    })
 }
 
 pub fn gateway_lost(is_a_call: bool) -> Refusal {
@@ -287,11 +297,11 @@ fn down(why: impl Into<String>) -> Refusal {
     Refusal::because(Cause::Down, why.into())
 }
 
-fn lost(error: reqwest::Error) -> Trouble {
-    Trouble::no_answer(down(format!("lost the connection: {error}")))
+fn lost(error: reqwest::Error) -> Refusal {
+    down(format!("lost the connection: {error}"))
 }
 
-async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Trouble> {
+async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Refusal> {
     let mut all = vec![];
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if all.len() + chunk.len() > LARGEST_ANSWER {
@@ -304,9 +314,10 @@ async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Tro
     Ok(all)
 }
 
-async fn turned_away(status: u16, response: Response) -> Trouble {
-    let said = match whole(response, &mut Taken::default()).await {
-        Err(why) if why.refusal.cause != Cause::Down => return why,
+async fn turned_away(status: u16, response: Response, room: Option<Room>) -> Trouble {
+    let mut taken = Taken { room, held: None };
+    let said = match whole(response, &mut taken).await {
+        Err(why) if why.cause != Cause::Down => return Trouble::no_answer(why),
         said => said.unwrap_or_default(),
     };
     let said: Value = serde_json::from_slice(&said).unwrap_or_default();
@@ -320,6 +331,7 @@ async fn turned_away(status: u16, response: Response) -> Trouble {
             why.refusal.cause = Cause::Answered;
         }
     }
+    why.may_have_happened = status >= 500 && !why.is_from_the_server;
     why.status = Some(status);
     why
 }
@@ -465,6 +477,29 @@ mod tests {
             asked_of_one_that_says("application/json", move || reply.clone().into()).await,
             asked_of_one_that_says("text/event-stream", move || event.clone().into()).await,
         ]
+    }
+
+    #[tokio::test]
+    async fn what_an_error_says_takes_room_too_and_the_call_may_have_happened() {
+        let says = || (axum::http::StatusCode::BAD_GATEWAY, "a".repeat(1000));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route("/", post(async move || says()));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        for (room, why) in [(10, NO_ROOM), (2000, "it answered with an error, 502")] {
+            let web = Web::new(&Address {
+                room: Some(Room::of(room)),
+                url: url.clone(),
+                secrets: BTreeMap::new(),
+                token: None,
+                settings: "",
+            });
+            let web = web.unwrap();
+            let asked = web.request(HeaderMap::new(), "tools/call", json!({}), false);
+            let refused = asked.await.unwrap_err();
+            assert_eq!(refused.refusal.message, why);
+            assert!(refused.may_have_happened);
+        }
     }
 
     #[tokio::test]

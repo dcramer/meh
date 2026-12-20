@@ -19,7 +19,7 @@ impl Shell {
         }
         let its = &self.fields.connectors;
         let is_tried = its.is_tried(it);
-        let page = its.page.of(it.id);
+        let page = its.page.of(it.id).filter(|_| it.is_on_the_device);
         let index = &self.hub.read(cx).index;
         let all = page.map(|page| connectors::failed_on(index, &page, now_ms()));
         let all = all.unwrap_or_default();

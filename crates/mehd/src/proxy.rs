@@ -35,7 +35,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    task::{AbortHandle, JoinSet},
+    task::{AbortHandle, JoinHandle, JoinSet},
     time::timeout,
 };
 use tracing::Instrument;
@@ -195,7 +195,7 @@ pub struct Proxy {
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
     together: Mutex<HashMap<ThreadId, together::Started>>,
-    looking: Mutex<Vec<(ThreadId, AbortHandle)>>,
+    working: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
 }
 
@@ -352,10 +352,7 @@ impl Proxy {
             return Ok(learned);
         }
         let looking = Self::look_up(desk.clone(), thread, at.clone());
-        let carries_on_without_us = tokio::spawn(looking.in_current_span());
-        self.stop_looking(|_, looking| looking.is_finished());
-        let handle = carries_on_without_us.abort_handle();
-        self.looking.lock().unwrap().push((thread, handle));
+        let carries_on_without_us = self.works(thread, looking);
         let Some((learned, _)) = known else {
             let looked = carries_on_without_us.await;
             return looked.map_err(|_| Refusal::from("it was stopped"))?;
@@ -391,8 +388,20 @@ impl Proxy {
         self.checks.check(desk, setup).await
     }
 
-    fn stop_looking(&self, is_over: impl Fn(ThreadId, &AbortHandle) -> bool) {
-        self.looking.lock().unwrap().retain(|(its, looking)| {
+    fn works<T: Send + 'static>(
+        &self,
+        thread: ThreadId,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> JoinHandle<T> {
+        let working = tokio::spawn(work.in_current_span());
+        self.stop_working(|_, working| working.is_finished());
+        let handle = working.abort_handle();
+        self.working.lock().unwrap().push((thread, handle));
+        working
+    }
+
+    fn stop_working(&self, is_over: impl Fn(ThreadId, &AbortHandle) -> bool) {
+        self.working.lock().unwrap().retain(|(its, looking)| {
             let is_over = is_over(*its, looking);
             if is_over {
                 looking.abort();
@@ -402,7 +411,7 @@ impl Proxy {
     }
 
     pub fn forget(&self, thread: ThreadId) {
-        self.stop_looking(|its, _| its == thread);
+        self.stop_working(|its, _| its == thread);
         self.agent_starts(thread);
         self.slots
             .lock()
@@ -438,7 +447,7 @@ impl Proxy {
     }
 
     pub async fn stop(&self) {
-        self.stop_looking(|_, _| true);
+        self.stop_working(|_, _| true);
         self.checks.stop().await;
         let slots: Vec<_> = std::mem::take(&mut *self.slots.lock().unwrap())
             .into_values()
@@ -465,13 +474,15 @@ impl Proxy {
         let params = agents_side::without_its_protocol(params);
         let server = self.server(desk, thread, at).await?;
         server.was_used.store(true, Ordering::Relaxed);
-        let asked = server.reach.request(thread, at, method, params.clone());
+        let asked = server
+            .reach
+            .request(desk, thread, at, method, params.clone());
         let first = asked.await;
-        if first.is_ok() || !server.reach.should_greet_again() {
+        if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
             return server.heard(desk, first);
         }
         let server = self.server(desk, thread, at).await?;
-        let second = server.reach.request(thread, at, method, params).await;
+        let second = server.reach.request(desk, thread, at, method, params).await;
         server.heard(desk, second)
     }
 
@@ -602,6 +613,26 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
+        at: (u64, usize),
+        method: &str,
+        params: Value,
+        device: Option<DeviceId>,
+    ) -> Result<Value, String> {
+        let (desk, method) = (desk.clone(), method.to_owned());
+        let asks = async move {
+            let proxy = desk.proxy();
+            proxy
+                .app_asks(&desk, thread, at, &method, params, device)
+                .await
+        };
+        let asked = self.works(thread, asks).await;
+        asked.unwrap_or_else(|_| Err("it was stopped".to_owned()))
+    }
+
+    async fn app_asks(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
         (seq, index): (u64, usize),
         method: &str,
         params: Value,
@@ -628,7 +659,11 @@ impl Proxy {
         else {
             return Err("there's no app there".to_owned());
         };
-        let at = &At { name, leads };
+        let at = At { name, leads };
+        let at = &match desk.serves_as(thread, &at) {
+            Some(serving) => At::of(&serving),
+            None => at,
+        };
         if worker.summary(thread).map_err(say)?.archived.is_some() {
             return Err("this thread is archived. Restore it to use its apps".to_owned());
         }
@@ -636,7 +671,8 @@ impl Proxy {
             "tools/call" => {
                 let server = self.server(desk, thread, at).await?;
                 let tool = server.tool(desk, thread, &params, "app").await?;
-                let result = self.request(desk, thread, at, method, params).await?;
+                let result = self.request(desk, thread, at, method, params).await;
+                let result = result.map_err(Refusal::for_whoever_called)?;
                 Ok(as_objects::result(result, &tool))
             }
             "resources/read" => Ok(self.request(desk, thread, at, method, params).await?),
@@ -774,10 +810,7 @@ impl Server {
         run: &Run,
     ) -> Result<Self, Refusal> {
         if setup.serving.is_a_service() {
-            let way = desk
-                .way()
-                .ok_or("this device isn't connected to your gateway")?;
-            return Ok(Self::at(setup, Reach::Gateways(way), run, None));
+            return Ok(Self::at(setup, Reach::Gateways, run, None));
         }
         let known = desk.connectors().era(&setup.serving);
         let started = async {
@@ -827,8 +860,8 @@ impl Server {
     async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
         let client = match &self.reach {
             Reach::Ours(client) => client,
-            Reach::Gateways(way) => {
-                let (hello, tools) = reach::learn(way, thread, &At::of(&self.serving)).await?;
+            Reach::Gateways => {
+                let (hello, tools) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
                 let fresh_for_ms = None;
                 let listed = Listed {
                     tools,
@@ -883,7 +916,9 @@ impl Server {
             return Ok(page.clone());
         }
         let asked = json!({"uri": uri});
-        let asked = self.reach.request(thread, at, "resources/read", asked);
+        let asked = self
+            .reach
+            .request(desk, thread, at, "resources/read", asked);
         let answer = asked.await;
         let page = read_page(&self.heard(desk, answer)?)?;
         pages.insert(uri.to_owned(), page.clone());

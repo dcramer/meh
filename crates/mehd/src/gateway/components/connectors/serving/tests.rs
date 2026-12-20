@@ -35,7 +35,10 @@ impl futures_core::Stream for Leaves {
 #[derive(Default)]
 struct Seen {
     calls: Vec<(String, String)>,
-    given_up: usize,
+    given_up: Vec<Value>,
+    slow: Vec<Value>,
+    forgets_once: bool,
+    greets: usize,
     renewals: usize,
     turns_away: bool,
 }
@@ -44,6 +47,8 @@ struct Seen {
 struct Service {
     port: u16,
     seen: Arc<Mutex<Seen>>,
+    lets_go: Arc<Semaphore>,
+    greets: Arc<Semaphore>,
 }
 
 impl Service {
@@ -52,6 +57,8 @@ impl Service {
         let service = Self {
             port: listener.local_addr().unwrap().port(),
             seen: Arc::default(),
+            lets_go: Arc::new(Semaphore::new(0)),
+            greets: Arc::new(Semaphore::new(1000)),
         };
         let (answers, renews) = (service.clone(), service.clone());
         let router = Router::new()
@@ -82,9 +89,24 @@ impl Service {
             }
             match method {
                 "tools/call" => seen.calls.push((tool.to_owned(), key.clone())),
-                "notifications/cancelled" => seen.given_up += 1,
+                "notifications/cancelled" => {
+                    seen.given_up.push(asked["params"]["requestId"].clone());
+                }
+                "initialize" => seen.greets += 1,
                 _ => {}
             }
+            if tool == "slow" {
+                seen.slow.push(asked["id"].clone());
+            }
+            if tool == "forgotten" && std::mem::take(&mut seen.forgets_once) {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+        }
+        if method == "initialize" {
+            self.greets.acquire().await.unwrap().forget();
+        }
+        if tool == "leaves-later" {
+            self.lets_go.acquire().await.unwrap().forget();
         }
         let tools = ["find", "slow", "leaves"];
         let tools = tools.map(|name| json!({"name": name, "inputSchema": {"type": "object"}}));
@@ -94,7 +116,11 @@ impl Service {
                 "serverInfo": {"name": "tracker", "version": "1"}}),
             ("tools/list", _) => json!({"tools": tools}),
             ("tools/call", "slow") => std::future::pending().await,
-            ("tools/call", "leaves") => {
+            ("tools/call", "breaks-off") => return "{\"jsonrpc\": ".into_response(),
+            ("tools/call", "is-cut-off") => {
+                return (StatusCode::BAD_GATEWAY, "no answer").into_response();
+            }
+            ("tools/call", "leaves" | "leaves-later") => {
                 let kind = [(CONTENT_TYPE, "application/json")];
                 return (kind, Body::from_stream(Leaves)).into_response();
             }
@@ -102,7 +128,9 @@ impl Service {
             ("resources/read", _) => json!({"contents": [{"uri": "a://b", "text": "read"}]}),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
-        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+        let session = [("mcp-session-id", "s1")];
+        let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+        (session, Json(answer)).into_response()
     }
 
     fn renews(&self) -> Json<Value> {
@@ -261,7 +289,7 @@ pub fn one_that_turns_you_away(serving: &Serving) -> Services {
 }
 
 fn why(answer: Answer) -> String {
-    answer.unwrap_err().message
+    answer.unwrap_err().for_whoever_called().message
 }
 
 #[tokio::test]
@@ -369,10 +397,54 @@ async fn an_expired_token_is_renewed_first_and_one_that_cant_be_asks_for_a_sign_
 #[tokio::test]
 async fn a_call_whose_answer_is_lost_isnt_made_again_and_may_have_happened() {
     let office = Office::new().await;
-    let lost = why(office.calls("leaves").await);
+    let ways = ["leaves", "breaks-off", "is-cut-off"];
+    for way in ways {
+        let lost = why(office.calls(way).await);
+        assert!(lost.contains("It may have happened anyway"), "{lost}");
+        assert!(office.kept()[0].error.is_some());
+    }
+    assert_eq!(office.service.called(), ways);
+}
+
+#[tokio::test]
+async fn a_lost_call_isnt_made_again_when_another_had_to_greet_again() {
+    let office = Office::new().await;
+    let leaves = office.calls_in_the_background("leaves-later");
+    office.until_called("leaves-later").await;
+    office.service.seen.lock().unwrap().forgets_once = true;
+    office.calls("forgotten").await.unwrap();
+    office.service.lets_go.add_permits(2);
+    let lost = why(leaves.await.unwrap());
     assert!(lost.contains("It may have happened anyway"), "{lost}");
-    assert_eq!(office.service.called(), ["leaves"]);
-    assert!(office.kept()[0].error.is_some());
+    let called = office.service.called();
+    assert_eq!(called, ["leaves-later", "forgotten", "forgotten"]);
+}
+
+#[tokio::test]
+async fn a_connector_thats_removed_while_its_greeted_isnt_called() {
+    let mut office = Office::new().await;
+    let greets = office.service.greets.clone();
+    greets.forget_permits(1000);
+    let find = office.calls_in_the_background("find");
+    let greeted = async || office.service.seen.lock().unwrap().greets;
+    meh_testing::until(greeted, |times| *times == 1).await;
+    let gone = Op::ConnectorGone { id: connector() };
+    office.laptop.changes(&office.bench.gateway.clone(), gone);
+    greets.add_permits(1);
+    assert_eq!(why(find.await.unwrap()), NOT_THERE);
+    assert!(office.service.called().is_empty());
+}
+
+#[tokio::test]
+async fn a_check_that_failed_is_forgotten_once_a_call_works() {
+    let office = Office::new().await;
+    let gateway = &office.bench.gateway;
+    let trouble = || gateway.index().connectors[&connector()].trouble.len();
+    let couldnt = super::super::state::couldnt_try;
+    gateway.with(|core| couldnt(&mut core.view(), connector(), "it's down"));
+    assert_eq!(trouble(), 1);
+    office.calls("find").await.unwrap();
+    assert_eq!(trouble(), 0);
 }
 
 #[tokio::test]
@@ -381,8 +453,12 @@ async fn a_call_nobody_waits_for_ends_at_the_service() {
     let call = office.calls_in_the_background("slow");
     office.until_called("slow").await;
     call.abort();
-    let given_up = async || office.service.seen.lock().unwrap().given_up;
-    meh_testing::until(given_up, |times| *times == 1).await;
+    let given_up = async || {
+        let seen = office.service.seen.lock().unwrap();
+        (seen.given_up.clone(), seen.slow.clone())
+    };
+    let (given_up, slow) = meh_testing::until(given_up, |(all, _)| !all.is_empty()).await;
+    assert_eq!(given_up, slow, "it's told which one");
     let kept = office.kept();
     let why = kept[0].error.as_deref();
     assert_eq!(why, Some("It was stopped before it answered"));

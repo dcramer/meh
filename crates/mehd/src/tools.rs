@@ -408,6 +408,7 @@ impl HostCall for Arc<Tools> {
             let span = traced::mcp("client", &method, tool, turn.as_deref());
             let ask = desk.proxy().agent(&desk, thread, &name, &method, params);
             let answer = ask.instrument(span.clone()).await;
+            let answer = answer.map_err(Refusal::for_whoever_called);
             match &answer {
                 Ok(answer) if answer["isError"] == true => {
                     meh_telemetry::failed(&span, "tool_error");

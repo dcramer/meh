@@ -136,7 +136,8 @@ impl Program {
             });
         }
         asked.map_err(|error| match error {
-            RpcError::TooLarge => TOO_LARGE.into(),
+            RpcError::TooLarge => Trouble::no_answer(TOO_LARGE),
+            RpcError::NotTaken(why) => Trouble::no_answer(why),
             RpcError::Refused(code, message, data) => Trouble {
                 refusal: Refusal {
                     code,

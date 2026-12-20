@@ -1,7 +1,11 @@
 #[cfg(test)]
 pub mod tests;
 
-use super::{State, sign_ins, state::show_each, store, tools_described, trying, was_removed};
+use super::{
+    State, sign_ins,
+    state::{could_try, show_each},
+    store, tools_described, trying, was_removed,
+};
 use crate::{
     connectors::{
         Learned, Secrets, Serving, Source, Spoke, calling::Calling, described::Described, serving,
@@ -217,19 +221,19 @@ fn serving_in(settings: &Settings, project: ProjectId) -> Vec<Serving> {
     all
 }
 
-struct Reached {
+type Finds<'a> = &'a (dyn Fn(&View) -> std::result::Result<Serving, String> + Send + Sync);
+
+struct Reached<'a> {
     gateway: Gateway,
+    finds: Finds<'a>,
     serving: Serving,
     secrets: Secrets,
     known: Known,
     service: Arc<Service>,
 }
 
-impl Reached {
-    async fn with(
-        gateway: &Gateway,
-        finds: impl Fn(&View) -> std::result::Result<Serving, String>,
-    ) -> std::result::Result<Self, Refusal> {
+impl<'a> Reached<'a> {
+    async fn with(gateway: &Gateway, finds: Finds<'a>) -> std::result::Result<Self, Refusal> {
         let serving = gateway.with(|core| finds(&core.view()))?;
         if let Source::Connector(id) = serving.source {
             sign_ins::renew_if_over(gateway, id).await;
@@ -237,17 +241,28 @@ impl Reached {
         gateway.with(|core| {
             let view = core.view();
             let serving = finds(&view)?;
-            let held = |name: &str| sign_ins::to_lend(view.index(), view.secrets(), name);
-            let secrets = serving.secrets(held)?;
+            let secrets = secrets_of(&view, &serving)?;
             let services = &view.mine::<State>().services;
             let key = serving.key();
             Ok(Self {
                 gateway: gateway.clone(),
+                finds,
                 secrets,
                 known: services.known.get(&key).cloned().unwrap_or_default(),
                 service: services.live(&key),
                 serving,
             })
+        })
+    }
+
+    fn still_may(&self) -> std::result::Result<(), Refusal> {
+        self.gateway.with(|core| {
+            let view = core.view();
+            let now = (self.finds)(&view)?;
+            if now != self.serving {
+                return Err(NOT_THERE.into());
+            }
+            Ok(secrets_of(&view, &now).map(drop)?)
         })
     }
 
@@ -299,16 +314,21 @@ impl Reached {
                 _ => its.tried.worked(now_ms()),
             });
         }
+        if let (Some(true), Some(id)) = (works, self.serving.connector_id()) {
+            self.gateway.with(|core| could_try(&mut core.view(), id));
+        }
         answer
     }
 
     async fn request(&self, method: &str, params: Value) -> Answer {
         let client = self.client().await?;
+        self.still_may()?;
         let first = client.request(method, params.clone()).await;
-        if first.is_ok() || !client.should_greet_again() {
+        if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
             return self.heard(first);
         }
         let client = self.client().await?;
+        self.still_may()?;
         self.heard(client.request(method, params).await)
     }
 
@@ -391,6 +411,10 @@ impl Reached {
     }
 }
 
+fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, String> {
+    serving.secrets(|name| sign_ins::to_lend(view.index(), view.secrets(), name))
+}
+
 type LookedUp = std::result::Result<Arc<Learned>, Refusal>;
 
 fn called(gateway: &Gateway, connector: ConnectorId, call: &Call) {
@@ -413,7 +437,7 @@ pub(super) async fn look_again(gateway: &Gateway, connector: ConnectorId) -> Res
         let its = of(&view.index().state, connector);
         its.ok_or_else(|| was_removed().to_string())
     };
-    let looked = async { Reached::with(gateway, finds).await?.look(|_| true).await };
+    let looked = async { Reached::with(gateway, &finds).await?.look(|_| true).await };
     let looked = looked.await;
     looked
         .map(drop)
@@ -466,7 +490,7 @@ pub async fn ask(
         true => Some(service.calls.acquire().await),
         false => None,
     };
-    let reached = Reached::with(gateway, finds).await?;
+    let reached = Reached::with(gateway, &finds).await?;
     match method {
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),

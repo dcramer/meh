@@ -11,12 +11,15 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::{
-    event::EventKind,
+    event::{Archived, EventKind},
     id::{ConnectorId, ThreadId},
 };
 use mehd::{desk::Desk, gateway::changes::Op};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
 const KEY: &str = "ntn-secret-4f2a";
@@ -86,6 +89,18 @@ impl Service {
         }
     }
 
+    fn slow(&self) -> Vec<Value> {
+        let heard = self.heard.lock().unwrap();
+        let slow = heard.iter().filter(|it| it["params"]["name"] == "slow");
+        slow.map(|it| it["id"].clone()).collect()
+    }
+
+    fn given_up(&self) -> Vec<Value> {
+        let heard = self.heard.lock().unwrap();
+        let ids = heard.iter().map(|it| it["params"]["requestId"].clone());
+        ids.filter(|id| !id.is_null()).collect()
+    }
+
     fn times(&self, method: &str) -> usize {
         let heard = self.heard.lock().unwrap();
         heard.iter().filter(|it| it["method"] == method).count()
@@ -96,6 +111,7 @@ struct Bench {
     remote: Remote,
     service: Service,
     tracker: ConnectorId,
+    notes: ConnectorId,
     news: Stream<News>,
     index: Index,
 }
@@ -124,16 +140,22 @@ impl Bench {
             add(notes, "Notes", command),
         ];
         change(&remote.app, both).await;
-        let secret = json!({"name": "KEY", "value": KEY});
-        let path = format!("/v1/connectors/{tracker}/secrets");
-        remote.app.post::<()>(&path, &secret).await.unwrap();
-        Self {
+        let bench = Self {
             remote,
             service,
             tracker,
+            notes,
             news,
             index,
-        }
+        };
+        bench.sets_the_key_of(tracker).await;
+        bench
+    }
+
+    async fn sets_the_key_of(&self, connector: ConnectorId) {
+        let secret = json!({"name": "KEY", "value": KEY});
+        let path = format!("/v1/connectors/{connector}/secrets");
+        self.remote.app.post::<()>(&path, &secret).await.unwrap();
     }
 
     async fn ask(&self, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
@@ -272,27 +294,40 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
     let thread = bench.remote.start("One").await;
     let before = bench.tools(thread).await;
     let gone = Op::ConnectorGone { id: bench.tracker };
+    let other = ConnectorId::made_at(9);
     let another = Op::Connector {
-        id: ConnectorId::made_at(9),
+        id: other,
         name: "Tracker".into(),
         server: bench.service.server(),
     };
     change(&bench.remote.app, [gone, another]).await;
-    let has_heard = async || bench.remote.desk.state().connectors.len();
+    bench.sets_the_key_of(other).await;
     let id = bench.tracker;
     until(&mut bench.news, &mut bench.index, |index| {
         !index.state.connectors.contains_key(&id)
     })
     .await;
-    meh_testing::until(has_heard, |all| *all == 2).await;
+    let has = async || bench.remote.desk.state().connectors;
+    let is_there = |all: &BTreeMap<_, _>| all.contains_key(&other) && !all.contains_key(&id);
+    meh_testing::until(has, is_there).await;
     let called = bench.service.times("tools/call");
     for _ in 0..2 {
         let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
         let refused = refused.unwrap_err();
         assert!(refused.contains("it was removed or changed"), "{refused}");
     }
-    assert_eq!(bench.service.times("tools/call"), called);
     assert_eq!(bench.tools(thread).await, before);
+
+    bench.remote.desk.proxy().agent_starts(thread);
+    let again = bench.tools(thread).await;
+    assert!(again.contains(&"tracker-2_find".to_owned()), "{again:?}");
+    let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
+    assert_eq!(refused.unwrap_err(), "there's no tool called tracker_find");
+    assert_eq!(bench.service.times("tools/call"), called);
+    let own = bench
+        .ask(thread, "tools/call", call("tracker-2_find"))
+        .await;
+    assert_eq!(text(&own.unwrap()), "through the gateway");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -332,6 +367,28 @@ async fn stopping_a_call_ends_it_at_the_service() {
     slow.abort();
     let given_up = times("notifications/cancelled");
     meh_testing::until(given_up, |times| *times == 1).await;
+    assert_eq!(bench.service.given_up(), bench.service.slow());
+
+    let shown = bench.ask(thread, "tools/call", call("tracker_chart")).await;
+    shown.unwrap();
+    let desk = bench.remote.desk.clone();
+    let events = desk.worker().after(thread, 0, 100).unwrap();
+    let mut shown = events.iter();
+    let shown = shown.find(|event| matches!(event.kind, EventKind::Shown { .. }));
+    let at = (shown.unwrap().seq, 0);
+    let asks = desk.clone();
+    let slow = tokio::spawn(async move {
+        let asks = asks
+            .proxy()
+            .app(&asks, thread, at, "tools/call", call("slow"), None);
+        asks.await
+    });
+    meh_testing::until(times("tools/call"), |times| *times == 3).await;
+    desk.archive(thread, Archived::ByHand).await.unwrap();
+    assert!(slow.await.unwrap().is_err());
+    let given_up = times("notifications/cancelled");
+    meh_testing::until(given_up, |times| *times == 2).await;
+    assert_eq!(bench.service.given_up(), bench.service.slow());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -343,9 +400,15 @@ async fn a_service_is_tried_by_the_gateway_and_a_command_on_each_device() {
     assert!(its.has_answered && its.trouble.is_empty() && !its.is_being_tried);
     let described = |index: &Index| index.connector_tools.contains_key(&connector);
     until(&mut bench.news, &mut bench.index, described).await;
-    let on_devices = bench.index.workers.values();
-    let mut on_devices = on_devices.map(|info| &info.connectors.used);
-    assert!(on_devices.all(|used| !used.contains_key(&connector)));
+    let notes = bench.notes;
+    let its = TryConnector { connector: notes };
+    let its = bench.remote.app.ask(its).await.unwrap();
+    assert!(its.has_answered && its.trouble.is_empty());
+    let worker = bench.remote.worker;
+    let used = |index: &Index| index.workers[&worker].connectors.used.clone();
+    let is_told = |index: &Index| used(index).contains_key(&notes);
+    until(&mut bench.news, &mut bench.index, is_told).await;
+    assert!(!used(&bench.index).contains_key(&connector));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -356,10 +419,14 @@ async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_f
     let old = bench.remote.net.join("old-01", DeviceKind::Computer).await;
     let given = async |path: &str| {
         let mut orders = old.stream::<Value>(path).await.unwrap();
+        let mut connectors = Value::Null;
         loop {
             let order = orders.next().await.unwrap();
-            if order["what"] == "state" {
-                return order["state"]["connectors"].clone();
+            assert!(!order.to_string().contains(KEY), "{order}");
+            match order["what"].as_str() {
+                Some("state") => connectors = order["state"]["connectors"].clone(),
+                Some("lend") => return connectors,
+                _ => {}
             }
         }
     };

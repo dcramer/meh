@@ -6,14 +6,16 @@ use super::{
 use crate::{
     connectors::{Learned, Source},
     desk::Desk,
+    log_error,
     mcp::{Answer, Refusal},
     rpc,
+    store::connector_names::Names,
 };
 use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{task::JoinSet, time::timeout};
@@ -39,11 +41,22 @@ pub struct Together {
     hello: Value,
     parts: Vec<Part>,
     tools: Vec<Named>,
+    prompts: Prompts,
+}
+
+#[derive(Default)]
+struct Prompts(Mutex<BTreeMap<String, (usize, Value)>>);
+
+impl PartialEq for Prompts {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(PartialEq)]
 struct Part {
     at: At,
+    prefix: String,
     scheme: String,
     can: Value,
 }
@@ -62,17 +75,21 @@ struct Called<'a> {
 }
 
 impl Together {
-    fn of(all: Vec<(At, Learned)>) -> Self {
-        let said = all.iter().map(|(at, its)| Said {
+    fn of(all: Vec<(At, Learned)>, began_with: &mut Names) -> Self {
+        let all: Vec<_> = all
+            .into_iter()
+            .map(|(at, its)| (names::kept(&at.name, at.leads(), began_with), at, its))
+            .collect();
+        let said = all.iter().map(|(prefix, at, its)| Said {
             name: &at.name,
-            prefix: names::prefix(&at.name),
+            prefix: prefix.clone(),
             words: its.hello["instructions"].as_str().unwrap_or_default(),
         });
         let instructions = instructions::together(&said.collect::<Vec<_>>());
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
         let (mut taken, mut schemes) = (BTreeSet::new(), BTreeSet::new());
-        for (part, (at, its)) in all.into_iter().enumerate() {
+        for (part, (prefix, at, its)) in all.into_iter().enumerate() {
             let can = its.hello["capabilities"].clone();
             for (what, how) in can.as_object().into_iter().flatten() {
                 let all = capabilities.entry(what.clone()).or_insert(json!({}));
@@ -82,21 +99,27 @@ impl Together {
             }
             let named = its.tools.into_iter().map(|is| {
                 let name = is["name"].as_str().unwrap_or_default();
-                let name = names::in_one_server(&at.name, at.leads(), name, &mut taken);
+                let name = names::in_one_server(&prefix, at.leads(), name, &mut taken);
                 Named { name, part, is }
             });
             tools.extend(named);
-            let mut scheme = names::scheme(&at.name);
+            let mut scheme = names::scheme(&prefix);
             while !schemes.insert(scheme.clone()) {
                 scheme.push('2');
             }
-            parts.push(Part { at, scheme, can });
+            parts.push(Part {
+                at,
+                prefix,
+                scheme,
+                can,
+            });
         }
         let hello = json!({"capabilities": capabilities, "instructions": instructions});
         Self {
             hello,
             parts,
             tools,
+            prompts: Prompts::default(),
         }
     }
 
@@ -121,7 +144,7 @@ impl Together {
             });
         }
         let added_since = self.parts.iter().filter_map(|part| {
-            let its = name.strip_prefix(&names::prefix(&part.at.name))?;
+            let its = name.strip_prefix(&*part.prefix)?;
             Some((part, its.strip_prefix('_')?))
         });
         let (part, name) = added_since
@@ -132,6 +155,26 @@ impl Together {
             name: json!(name),
             tool: None,
         })
+    }
+
+    fn names_a_prompt(&self, part: &Part, name: &Value) -> String {
+        let at = self.parts.iter().position(|one| one == part);
+        let is = (at.expect("it's one of them"), name.clone());
+        let mut known = self.prompts.0.lock().unwrap();
+        if let Some((before, _)) = known.iter().find(|(_, its)| **its == is) {
+            return before.clone();
+        }
+        let mut taken = known.keys().cloned().collect();
+        let name = name.as_str().unwrap_or_default();
+        let name = names::in_one_server(&part.prefix, part.at.leads(), name, &mut taken);
+        known.insert(name.clone(), is);
+        name
+    }
+
+    fn known_prompt(&self, name: &str) -> Option<(&Part, Value)> {
+        let known = self.prompts.0.lock().unwrap();
+        let (part, name) = known.get(name)?;
+        Some((&self.parts[*part], name.clone()))
     }
 
     fn that_have(&self, what: &str) -> impl Iterator<Item = &Part> {
@@ -187,7 +230,15 @@ impl Proxy {
             all.entry(thread).or_default().clone()
         };
         let starts = started.get_or_init(|| async {
-            let new = Together::of(self.starts(desk, thread).await);
+            let all = self.starts(desk, thread).await;
+            let kept = desk.worker().connector_names(thread);
+            let kept = log_error("couldn't read a thread's connectors", kept).unwrap_or_default();
+            let mut began_with = kept.clone();
+            let new = Together::of(all, &mut began_with);
+            if began_with != kept {
+                let added = desk.worker().add_connector_names(thread, &began_with);
+                log_error("couldn't save a thread's connectors", added);
+            }
             let all: Vec<_> = self.together.lock().unwrap().values().cloned().collect();
             let mut others = all.iter().filter_map(|its| its.get());
             let same = others.find(|other| ***other == new).cloned();
@@ -259,7 +310,7 @@ impl Proxy {
             }
             "prompts/list" => {
                 let all = self.prompts(desk, thread, &its).await.into_iter();
-                let all = all.map(|(name, _, mut is)| {
+                let all = all.map(|(name, mut is)| {
                     is["name"] = json!(name);
                     is
                 });
@@ -370,21 +421,13 @@ impl Proxy {
         Ok(all)
     }
 
-    async fn prompts<'a>(
-        &self,
-        desk: &Desk,
-        thread: ThreadId,
-        its: &'a Together,
-    ) -> Vec<(String, &'a Part, Value)> {
-        let mut taken = BTreeSet::new();
+    async fn prompts(&self, desk: &Desk, thread: ThreadId, its: &Together) -> Vec<(String, Value)> {
         let all = self.listed((desk, thread), its, "prompts", ("prompts/list", "prompts"));
+        let all = all.await;
         let mut named = vec![];
-        for (part, items) in all.await {
+        for (part, items) in all {
             for item in items {
-                let name = item["name"].as_str().unwrap_or_default();
-                let at = &part.at;
-                let name = names::in_one_server(&at.name, at.leads(), name, &mut taken);
-                named.push((name, part, item));
+                named.push((its.names_a_prompt(part, &item["name"]), item));
             }
         }
         named
@@ -398,12 +441,57 @@ impl Proxy {
         asked: &Value,
     ) -> Result<(&'a Part, Value), Refusal> {
         let asked = asked.as_str().unwrap_or("that");
-        let mut all = self.prompts(desk, thread, its).await.into_iter();
-        let found = all.find(|(name, ..)| name == asked);
-        let found = found.map(|(_, part, mut is)| (part, is["name"].take()));
-        found.ok_or_else(|| Refusal {
+        if let Some(known) = its.known_prompt(asked) {
+            return Ok(known);
+        }
+        self.prompts(desk, thread, its).await;
+        its.known_prompt(asked).ok_or_else(|| Refusal {
             code: rpc::INVALID_PARAMS,
             ..format!("there's no prompt called {asked}").into()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{connectors::Serving, mcp::Listed};
+    use meh_link::shared::{Connector, McpServer};
+    use meh_proto::id::ConnectorId;
+
+    fn all(names: [&str; 2]) -> Together {
+        let began = [1, 2].into_iter().zip(names).map(|(id, name)| {
+            let connector = Connector {
+                name: name.to_owned(),
+                server: McpServer::Command {
+                    command: "notes".into(),
+                    args: vec![],
+                    secrets: vec![],
+                },
+                group: None,
+            };
+            let serving = Serving::connector(ConnectorId::made_at(id), &connector);
+            let listed = Listed {
+                tools: vec![],
+                fresh_for_ms: None,
+            };
+            let hello = json!({"capabilities": {"prompts": {}}});
+            (At::of(&serving), Learned::new(&serving, &hello, listed))
+        });
+        Together::of(began.collect(), &mut Names::new())
+    }
+
+    #[test]
+    fn a_prompts_name_stays_with_its_connector_when_the_other_doesnt_answer() {
+        let its = all(["a", "a_b"]);
+        let [first, second] = [&its.parts[0], &its.parts[1]];
+        let own = its.names_a_prompt(first, &json!("b_c"));
+        let other = its.names_a_prompt(second, &json!("c"));
+        assert_eq!(own, "a_b_c");
+        assert_ne!(other, own);
+        assert_eq!(its.names_a_prompt(second, &json!("c")), other);
+        let (part, name) = its.known_prompt("a_b_c").unwrap();
+        assert!(part == first && name == "b_c");
+        assert!(its.known_prompt("a_d").is_none());
     }
 }

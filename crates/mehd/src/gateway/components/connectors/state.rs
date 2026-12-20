@@ -390,5 +390,12 @@ pub(super) fn couldnt_try(view: &mut View, connector: ConnectorId, why: &str) {
     show_each(view);
 }
 
+pub(super) fn could_try(view: &mut View, connector: ConnectorId) {
+    let state = view.mine_mut::<State>();
+    if state.couldnt_try.remove(&connector).is_some() {
+        show_each(view);
+    }
+}
+
 #[cfg(test)]
 mod tests;

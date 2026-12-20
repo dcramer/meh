@@ -12,6 +12,7 @@ use crate::{
     store::{
         Local, Store, StoreError,
         connector_calls::Called,
+        connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
     worktree::{self, GitError},
@@ -657,6 +658,16 @@ impl Worker {
     pub fn keep_calls_only_of(&self, there: &BTreeSet<ConnectorId>) -> Result<()> {
         let keep = |store: &mut Store| store.keep_calls_only_of(there);
         Ok(self.shared.store.with(keep)?)
+    }
+
+    pub fn connector_names(&self, thread: ThreadId) -> Result<Names> {
+        let names = |store: &mut Store| store.connector_names(thread);
+        Ok(self.shared.store.with(names)?)
+    }
+
+    pub fn add_connector_names(&self, thread: ThreadId, names: &Names) -> Result<()> {
+        let add = |store: &mut Store| store.add_connector_names(thread, names);
+        Ok(self.shared.store.with(add)?)
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {

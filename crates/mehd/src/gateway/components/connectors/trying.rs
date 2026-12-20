@@ -108,6 +108,9 @@ fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<Dev
 fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {
     let its = view.index().state.connectors.get(&connector);
     let its = its.ok_or_else(was_removed)?;
+    if !its.server.is_on_the_device() {
+        return Err(GatewayError::Worker("it changed. Check again".into()));
+    }
     let lent = connector_secrets(connector, its).filter_map(|name| {
         let value = sign_ins::to_lend(view.index(), view.secrets(), &name)?;
         Some((name, value))
@@ -139,6 +142,11 @@ async fn tries(gateway: Gateway, which: String) -> Did {
 
 async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result<()> {
     let caller = gateway.lets_in(by, &[Scope::Admin])?;
+    let leads_to = |view: &View| {
+        let its = view.index().state.connectors.get(&connector);
+        its.map(|its| its.server.clone())
+    };
+    let looked_at = gateway.with(|core| leads_to(&core.view()));
     let is_a_service = gateway.with(|core| {
         let mut view = core.view();
         let its = serving::of(&view.index().state, connector);
@@ -150,7 +158,12 @@ async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result
         None => look_on_devices(gateway, &caller, connector).await,
     };
     if let Err(why) = &looked {
-        gateway.with(|core| couldnt_try(&mut core.view(), connector, &why.to_string()));
+        gateway.with(|core| {
+            let mut view = core.view();
+            if leads_to(&view) == looked_at {
+                couldnt_try(&mut view, connector, &why.to_string());
+            }
+        });
     }
     looked
 }

@@ -1,4 +1,5 @@
 use super::plain_name;
+use crate::store::connector_names::Names;
 use meh_link::icons::sum_of;
 use std::collections::BTreeSet;
 
@@ -10,6 +11,16 @@ pub fn prefix(connector: &str) -> String {
     plain_name(connector).to_ascii_lowercase()
 }
 
+pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
+    let own = prefix(connector);
+    let others = (2..).map(|n| format!("{own}-{n}"));
+    let mut all = std::iter::once(own.clone()).chain(others);
+    let free = |name: &String| began_with.get(name).is_none_or(|it| it == leads);
+    let name = all.find(free).expect("there's always another number");
+    began_with.insert(name.clone(), leads.to_owned());
+    name
+}
+
 pub fn scheme(connector: &str) -> String {
     let name = prefix(connector).replace('_', "-");
     match name.starts_with(|first: char| first.is_ascii_alphabetic()) {
@@ -19,12 +30,12 @@ pub fn scheme(connector: &str) -> String {
 }
 
 pub fn in_one_server(
-    connector: &str,
+    prefix: &str,
     leads: &str,
     name: &str,
     taken: &mut BTreeSet<String>,
 ) -> String {
-    let (prefix, plain) = (prefix(connector), plain_name(name));
+    let plain = plain_name(name);
     let whole = format!("{prefix}_{plain}");
     if whole.len() <= LONGEST && taken.insert(whole.clone()) {
         return whole;
@@ -50,7 +61,7 @@ mod tests {
         let mut taken = BTreeSet::new();
         let mut name = |connector: &str, name: &str| {
             in_one_server(
-                connector,
+                &prefix(connector),
                 &format!("connector/{connector}"),
                 name,
                 &mut taken,
@@ -79,8 +90,9 @@ mod tests {
     #[test]
     fn two_tools_never_get_one_name() {
         let mut taken = BTreeSet::new();
-        let mut name =
-            |connector: &str, name: &str| in_one_server(connector, connector, name, &mut taken);
+        let mut name = |connector: &str, name: &str| {
+            in_one_server(&prefix(connector), connector, name, &mut taken)
+        };
         let all = [
             name("a", "b_c"),
             name("a_b", "c"),
@@ -89,6 +101,17 @@ mod tests {
         ];
         assert_eq!(all[0], "a_b_c");
         assert_eq!(BTreeSet::from(all.clone()).len(), 4, "{all:?}");
+    }
+
+    #[test]
+    fn a_name_that_a_thread_knows_stays_with_the_connector_that_had_it() {
+        let mut began_with = Names::new();
+        let mut name = |leads: &str| kept("Tracker", leads, &mut began_with);
+        assert_eq!(name("connector/1"), "tracker");
+        assert_eq!(name("connector/2"), "tracker-2");
+        assert_eq!(name("connector/3"), "tracker-3");
+        assert_eq!(name("connector/1"), "tracker");
+        assert_eq!(name("connector/2"), "tracker-2");
     }
 
     #[test]

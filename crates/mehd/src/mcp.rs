@@ -73,6 +73,8 @@ pub struct Refusal {
     pub message: String,
     pub cause: Cause,
     pub printed: String,
+    pub wants_a_new_greeting: bool,
+    pub may_have_happened: bool,
 }
 
 impl Refusal {
@@ -84,11 +86,27 @@ impl Refusal {
     }
 
     pub fn no_answer(message: &str) -> Self {
-        format!("{message}. {MAY_HAVE_HAPPENED}").into()
+        Self {
+            may_have_happened: true,
+            ..message.into()
+        }
     }
 
-    pub fn to_send(&self) -> Value {
-        json!({"code": self.code, "message": self.message, "data": {"cause": self.cause}})
+    pub fn for_whoever_called(mut self) -> Self {
+        if std::mem::take(&mut self.may_have_happened) {
+            self.message = format!("{}. {MAY_HAVE_HAPPENED}", self.message);
+        }
+        self
+    }
+
+    pub fn to_send(self) -> Value {
+        let Self {
+            code,
+            message,
+            cause,
+            ..
+        } = self.for_whoever_called();
+        json!({"code": code, "message": message, "data": {"cause": cause}})
     }
 
     pub fn took_too_long(printed: String) -> Self {
@@ -106,6 +124,8 @@ impl From<String> for Refusal {
             message,
             cause: Cause::default(),
             printed: String::new(),
+            wants_a_new_greeting: false,
+            may_have_happened: false,
         }
     }
 }
@@ -261,11 +281,10 @@ impl Client {
         }
         answer.map_err(|why| {
             let may_have_happened = method == "tools/call" && why.may_have_happened;
-            let mut refusal = why.for_whoever_asked(&self.hidden);
-            if may_have_happened {
-                refusal.message = format!("{}. {MAY_HAVE_HAPPENED}", refusal.message);
+            Refusal {
+                may_have_happened,
+                ..why.for_whoever_asked(&self.hidden)
             }
-            refusal
         })
     }
 
@@ -274,10 +293,12 @@ impl Client {
             .then(|| self.tool(&params["name"]))
             .flatten();
         let sent = self.speaks.send(&self.link, method, params, tool.as_ref());
-        sent.await.inspect_err(|why| {
-            if self.speaks.is_out_of_date(why) {
+        sent.await.map_err(|mut why| {
+            if self.speaks.is_out_of_date(&why) {
                 self.is_out_of_date.store(true, Ordering::Relaxed);
+                why.refusal.wants_a_new_greeting = true;
             }
+            why
         })
     }
 
@@ -377,7 +398,7 @@ impl Client {
         }
     }
 
-    pub fn should_greet_again(&self) -> bool {
+    fn should_greet_again(&self) -> bool {
         let has_forgotten_us = matches!(&self.link, Link::Web(web) if web.is_lost());
         has_forgotten_us || self.is_out_of_date.load(Ordering::Relaxed)
     }
