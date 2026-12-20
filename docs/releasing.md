@@ -74,6 +74,41 @@ git config meh.githubApp "$(gh variable get MEH_GITHUB_APP)"
 One App Store Connect team key (`.p8`, Admin role, from **App Store Connect > Users and Access > Integrations**) covers
 both iOS TestFlight uploads (even while the screen is locked) and macOS notarization. It can do what an admin can.
 
+### From a secrets env file
+
+If you were given a `meh_secrets.env` file, keep it outside the repo at `~/meh_secrets.env` with `chmod 600` (never
+print or commit it). It holds:
+
+- `MAC_CERTIFICATE` (base64 `.p12` Developer ID Application certificate) and `MAC_CERTIFICATE_PASSWORD`
+- `APPLE_KEY` (base64 or raw `.p8`), `APPLE_KEY_ID`, and `APPLE_ISSUER`
+- `MEH_SENTRY_DSN`, `MEH_GITHUB_APP`, and `SENTRY_AUTH_TOKEN`
+
+Load it in the same shell before signing or releasing:
+
+```sh
+chmod 600 ~/meh_secrets.env
+set -a && . ~/meh_secrets.env && set +a
+```
+
+To also save the non-secret built-in settings on this clone:
+
+```sh
+git config meh.sentryDsn "$MEH_SENTRY_DSN"
+git config meh.githubApp "$MEH_GITHUB_APP"
+```
+
+To push the Apple signing secrets to GitHub Actions (when ready for CI):
+
+```sh
+for name in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
+  eval "printf '%s' \"\$$name\"" | gh secret set "$name" -R dcramer/meh
+done
+```
+
+Then run `./dev package mac --sign` or `./dev ios testflight` in a shell with `~/meh_secrets.env` loaded.
+
+### Setting up from scratch with a `.p8` key
+
 Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
 1. **Install the `.p8` key** (or pass `APPLE_KEY_ID`, `APPLE_ISSUER`, and `APPLE_KEY_PATH` or `APPLE_KEY` in the
