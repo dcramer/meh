@@ -149,24 +149,24 @@ export const cards: PrCard[] = [
   {"number":1,"url":"https://example.com/1","title":"Title","state":"open","status":null,"size":null},
 ];
 
-export const tones: [PullRequest, Tone, string][] = [
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"conflicts"},"failed","Has conflicts"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"checks_fail"},"failed","Checks failed"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"changes_requested"},"failed","Changes requested"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"dropped"},"failed","Dropped from the merge queue"],
-  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"draft"},"quiet","Draft"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"checks_run"},"quiet","Checks are running"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"in_review"},"quiet","Waiting for review"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"blocked"},"quiet","Blocked by branch rules"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"open"},"quiet","Open"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"merges_itself"},"open","Merges when it's ready"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"queued"},"queued","In the merge queue"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"ready"},"open","Ready to merge"],
-  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"behind"},"open","Behind its base branch"],
-  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"none","changes_requested":false,"status":"merged"},"merged","Merged"],
-  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"none","changes_requested":false,"status":"closed"},"quiet","Closed"],
-  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"checks_fail"},"failed","Checks failed"],
-  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"conflicts"},"failed","Has conflicts"],
+export const pulls: [PullRequest, { number: number, url: string, icon: string, tone: Tone, says: string }][] = [
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"conflicts"},{"number":482,"url":"https://example.com/482","icon":"git-merge-conflict","tone":"failed","says":"Pull request #482, has conflicts"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"checks_fail"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"failed","says":"Pull request #482, checks failed"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"changes_requested"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"failed","says":"Pull request #482, changes requested"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"dropped"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"failed","says":"Pull request #482, dropped from the merge queue"}],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"draft"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request-draft","tone":"quiet","says":"Pull request #482, draft"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"checks_run"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"quiet","says":"Pull request #482, checks are running"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"in_review"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"quiet","says":"Pull request #482, waiting for review"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"blocked"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"quiet","says":"Pull request #482, blocked by branch rules"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"open"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"quiet","says":"Pull request #482, open"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"merges_itself"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request-arrow","tone":"open","says":"Pull request #482, merges when it's ready"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"queued"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request-arrow","tone":"queued","says":"Pull request #482, in the merge queue"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"ready"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"open","says":"Pull request #482, ready to merge"}],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false,"status":"behind"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request","tone":"open","says":"Pull request #482, behind its base branch"}],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"none","changes_requested":false,"status":"merged"},{"number":482,"url":"https://example.com/482","icon":"git-merge","tone":"merged","says":"Pull request #482, merged"}],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"none","changes_requested":false,"status":"closed"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request-closed","tone":"quiet","says":"Pull request #482, closed"}],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"checks_fail"},{"number":482,"url":"https://example.com/482","icon":"git-pull-request-draft","tone":"failed","says":"Pull request #482, draft, checks failed"}],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false,"status":"conflicts"},{"number":482,"url":"https://example.com/482","icon":"git-merge-conflict","tone":"failed","says":"Pull request #482, draft, has conflicts"}],
 ];
 
 export const subthreads: SubthreadNow[] = [

@@ -24,6 +24,13 @@ pub fn offline(name: &str, tag: Option<&str>, gone_ms: Option<u64>, now: u64) ->
     }
 }
 
+pub fn whole_sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    let end = text.ends_with(char::is_alphanumeric).then_some('.');
+    first.into_iter().chain(letters).chain(end).collect()
+}
+
 pub fn sentence(text: &str) -> String {
     let first = text.split_whitespace().next().unwrap_or_default();
     if matches!(first, "No" | "That" | "Every" | "Any" | "A") {

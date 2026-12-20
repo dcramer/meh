@@ -6,7 +6,7 @@ mod submodules;
 
 use crate::{git, passage::Passage, scratch::Scratch};
 use meh_link::{api::Commits, pairing::Bytes};
-use meh_proto::{event::FileChange, pr::github_repository};
+use meh_proto::{event::FileChange, remote::github_repository};
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},

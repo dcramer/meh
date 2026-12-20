@@ -1,6 +1,6 @@
 use crate::gateway::shared::access::is_for;
 use meh_link::shared::{State as Settings, plain_remote};
-use meh_proto::{id::DeviceId, pr::github_repository};
+use meh_proto::{id::DeviceId, remote::github_repository};
 
 pub type NowCalled<'a> = &'a dyn Fn(&str) -> String;
 

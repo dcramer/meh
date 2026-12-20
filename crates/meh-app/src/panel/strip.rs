@@ -1,4 +1,3 @@
-use super::PULL_REQUEST;
 use crate::{
     look::look,
     names::Named as _,
@@ -8,6 +7,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::tabs::{Key, Tab};
+use meh_proto::pr::PULL_REQUEST_PANEL;
 use std::cell::Cell;
 
 const WIDEST: f32 = 136.;
@@ -106,7 +106,7 @@ impl Shell {
         let has_words = width >= ROOM_FOR_WORDS;
         let id = SharedString::from(format!("tab-{:?}", tab.key));
         let pr = match &tab.key {
-            Key::Tool(id) if id == PULL_REQUEST => self.pull_request(self.side.thread, cx),
+            Key::Tool(id) if id == PULL_REQUEST_PANEL => self.pull_request(self.side.thread, cx),
             _ => None,
         };
         let glance = match &tab.key {

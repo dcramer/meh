@@ -7,7 +7,7 @@ use crate::{
     names::{Names, ProfileName},
     on_page::OnPage,
     outbox::{Item, Row},
-    pull_request::{Tone, tests::every as every_pull_request, tone},
+    pull_request::{Drawn, Tone, icon, tests::every as every_pull_request, tone},
     said::{BlockRef, Place, Said, ScreenRef},
     sidebar, subthreads,
     tells::{Answering, AppReply, Host, Platform, Tells},
@@ -24,7 +24,7 @@ use meh_proto::{
     thread::State,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     any::TypeId,
     collections::{BTreeMap, HashSet},
@@ -32,6 +32,7 @@ use std::{
 use ts_rs::{Config, TS, TypeVisitor};
 
 const TYPES: &str = "../../web/conversation/src/proto.ts";
+const STATUSES: &str = "../../web/conversation/src/pr-status.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
 const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
@@ -223,14 +224,36 @@ fn asked_for_changes() -> Option<PullRequest> {
     })
 }
 
-fn tones() -> String {
+fn pulls() -> String {
     let lines = every_pull_request().into_iter().map(|pr| {
-        let words = pr.status.words();
-        let sample = serde_json::to_string(&(&pr, tone(pr.status), words)).unwrap();
+        let sample = serde_json::to_string(&(&pr, Drawn::from(&pr))).unwrap();
         format!("  {sample},\n")
     });
     let lines = lines.collect::<String>();
-    format!("\nexport const tones: [PullRequest, Tone, string][] = [\n{lines}];\n")
+    let drawn = "{ number: number, url: string, icon: string, tone: Tone, says: string }";
+    format!("\nexport const pulls: [PullRequest, {drawn}][] = [\n{lines}];\n")
+}
+
+fn statuses() -> String {
+    let lines = PrStatus::ALL.map(|status| {
+        let [is, icon, tone, says] = [
+            json!(status),
+            json!(icon(status)),
+            json!(tone(status)),
+            json!(status.words()),
+        ];
+        let is = is.as_str().unwrap();
+        format!("  {is}: {{ icon: {icon}, tone: {tone}, says: {says} }},\n")
+    });
+    let lines = lines.concat();
+    format!(
+        "import type {{ IconName }} from \"./dom.ts\";
+import type {{ PrStatus, Tone }} from \"./proto.ts\";
+
+export const PR: Record<PrStatus, {{ icon: IconName; tone: Tone; says: string }}> = {{
+{lines}}};
+"
+    )
 }
 
 fn cards() -> Vec<PrCard> {
@@ -578,7 +601,7 @@ fn samples() -> String {
         listed("live", &full_and_not(every_live())),
         listed("summaries", &on_page()),
         listed("cards", &cards()),
-        tones(),
+        pulls(),
         listed("subthreads", &subthreads_now()),
         listed("hosts", &hosts()),
         listed("held", &held()),
@@ -654,6 +677,11 @@ fn is_up_to_date(file: &str, content: &str) {
 #[test]
 fn the_page_has_these_types() {
     is_up_to_date(TYPES, &types());
+}
+
+#[test]
+fn the_page_draws_a_pull_request_as_the_apps_do() {
+    is_up_to_date(STATUSES, &statuses());
 }
 
 #[test]

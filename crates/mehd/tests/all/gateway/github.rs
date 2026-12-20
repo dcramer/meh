@@ -698,7 +698,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     assert!(by_itself.words.contains("only you can"), "{by_itself}");
     remote.clicks(thread, json!({"do": "ready"})).await.unwrap();
     until(&mut news, &mut index, is(PrState::Open)).await;
-    let reply = json!({"do": "reply", "text": "Looks good"});
+    let reply = json!({"do": "comment", "text": "Looks good"});
     remote.clicks(thread, reply).await.unwrap();
     github.change(482, json!({"headRefOid": "b".repeat(40)}));
     let merge = || remote.clicks(thread, json!({"do": "merge"}));

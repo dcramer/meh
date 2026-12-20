@@ -1,10 +1,11 @@
 use super::{State, pulls::pr_of};
-use crate::{gateway::View, now_ms, panels::pull_request::change_in};
+use crate::{gateway::View, now_ms};
 use meh_link::api::threads::UsePanel;
 use meh_proto::{
     id::DeviceId,
-    pr::{PrChange, PrId},
+    pr::{PULL_REQUEST_PANEL, PrChange, PrId},
 };
+use serde::Deserialize as _;
 use std::time::Duration;
 
 const LASTS: Duration = Duration::from_secs(2 * 60);
@@ -39,7 +40,9 @@ impl Clicks {
 pub fn note_click(view: &mut View, worker: DeviceId, its: &UsePanel) {
     let listed = view.index().threads.get(&its.thread);
     let pr = listed.and_then(|listed| pr_of(&listed.summary));
-    if let (Some(pr), Some(change)) = (pr, change_in(&its.panel, &its.action)) {
+    let is_its_panel = its.panel == PULL_REQUEST_PANEL;
+    let change = is_its_panel.then(|| PrChange::deserialize(&its.action).ok());
+    if let (Some(pr), Some(change)) = (pr, change.flatten()) {
         let clicks = &mut view.mine_mut::<State>().clicks;
         clicks.add(Click { worker, pr, change }, now_ms());
     }

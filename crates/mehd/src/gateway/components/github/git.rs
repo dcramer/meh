@@ -18,7 +18,7 @@ use axum::{
     response::Response,
 };
 use futures_core::Stream;
-use meh_proto::{id::DeviceId, pr::github_repository};
+use meh_proto::{id::DeviceId, remote::github_repository};
 use std::{
     future::poll_fn,
     pin::Pin,

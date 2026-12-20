@@ -9,8 +9,6 @@ mod remembered;
 mod strip;
 mod trial;
 
-pub use overview::PULL_REQUEST;
-
 use self::{
     extensions::{Drawn, draw, draw_page, glances, in_order, is_an_extension, place_of},
     line::Line,

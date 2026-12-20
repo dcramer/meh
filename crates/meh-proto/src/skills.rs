@@ -1,4 +1,4 @@
-use crate::pr::{github_repository, is_plain};
+use crate::remote::{github_repository, is_plain};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 

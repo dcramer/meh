@@ -20,10 +20,11 @@ use meh_client::{
     words,
 };
 use meh_link::api::OnScreen;
-use meh_proto::ui::{Glance, Tab as Plugin};
+use meh_proto::{
+    pr::PULL_REQUEST_PANEL,
+    ui::{Glance, Tab as Plugin},
+};
 use serde_json::Value;
-
-pub const PULL_REQUEST: &str = "pull_request";
 
 pub fn icon_of(plugin: &Plugin) -> &str {
     if plugin.icon.is_empty() {
@@ -96,7 +97,7 @@ impl Shell {
         let changes = self.that_opens("change", cx).map(|it| it.id.clone());
         let has_a_place = |plugin: &&Plugin| {
             plugin.below
-                || plugin.id == PULL_REQUEST
+                || plugin.id == PULL_REQUEST_PANEL
                 || plugin.url.is_some()
                 || Some(&plugin.id) == changes.as_ref()
         };

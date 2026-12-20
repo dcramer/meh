@@ -1,61 +1,43 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
-use crate::words::say;
+use crate::words::{say, whole_sentence};
 use meh_link::{answer::Failure, shared::Archiving};
 use meh_proto::{
     content::Block,
     event::{PrState, PrStatus},
     known::Known,
-    pr::{CheckState, Comment, Dropped, Mergeable, PrChange, PrDetail, Verdict},
+    pr::{
+        CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail, Verdict,
+        all_passed,
+    },
     ui::{Button, Glance, Icon, Row, Shown, Tab, View},
 };
 use meh_thread::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub struct PullRequest;
 
-const ID: &str = "pull_request";
 const OPEN: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 #[derive(Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case")]
+#[serde(untagged)]
 enum Action {
+    Change(PrChange),
+    Tell(Tell),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+enum Tell {
     Open,
-    Ready,
-    Approve,
-    Merge,
-    MergeWhenReady,
-    DontMerge,
-    UpdateBranch,
-    Reply { text: String },
     Fix { comment: String },
     FixIt,
 }
 
-impl Action {
-    fn change(&self) -> Option<PrChange> {
-        Some(match self {
-            Self::Ready => PrChange::Ready,
-            Self::Approve => PrChange::Approve,
-            Self::Merge => PrChange::Merge,
-            Self::MergeWhenReady => PrChange::MergeWhenReady,
-            Self::DontMerge => PrChange::DontMerge,
-            Self::UpdateBranch => PrChange::UpdateBranch,
-            Self::Reply { text } => PrChange::Comment { text: text.clone() },
-            Self::Open | Self::Fix { .. } | Self::FixIt => return None,
-        })
-    }
-}
-
-pub fn change_in(panel: &str, action: &Value) -> Option<PrChange> {
-    let action = (panel == ID).then(|| Action::deserialize(action).ok())??;
-    action.change()
-}
-
 impl Panel for PullRequest {
     fn id(&self) -> &'static str {
-        ID
+        PULL_REQUEST_PANEL
     }
 
     fn name(&self) -> &'static str {
@@ -79,7 +61,7 @@ impl Panel for PullRequest {
         let next = match &pr {
             Some(pr) => next(pr, is_running),
             None => (!is_running && context.desk.is_on_github(context.thread))
-                .then(|| Button::new("Open a pull request", json!({"do": "open"}))),
+                .then(|| Button::new("Open a pull request", json!(Tell::Open))),
         };
         Some(Tab {
             glance: pr.as_ref().map(glance),
@@ -117,7 +99,7 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
     let may_merge = pr.state == PrState::Open && pr.mergeable == Mergeable::Yes;
     let merge = || may_merge.then(|| to_merge(pr));
     let ready = || (pr.state == PrState::Draft).then(to_get_ready);
-    let fix = || Some(Button::new("Ask the agent to fix", json!({"do": "fix_it"})).primary());
+    let fix = || Some(Button::new("Ask the agent to fix", json!(Tell::FixIt)).primary());
     let later = || pr.merging.can_wait.then(|| to_merge_when_ready(pr));
     let steps = match pr.status() {
         PrStatus::Conflicts => [fix(), ready()],
@@ -133,7 +115,7 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
         PrStatus::Queued => [Some(to_not_merge("Take out of the queue")), None],
         PrStatus::Ready => [Some(to_merge(pr).primary()), None],
         PrStatus::Behind => {
-            let update = Button::new("Update branch", json!({"do": "update_branch"}));
+            let update = Button::new("Update branch", json!(PrChange::UpdateBranch));
             [Some(update.primary()), None]
         }
         PrStatus::Merged | PrStatus::Closed => [None, None],
@@ -142,7 +124,7 @@ fn steps(pr: &PrDetail) -> Vec<Button> {
 }
 
 fn to_get_ready() -> Button {
-    Button::new("Mark ready for review", json!({"do": "ready"}))
+    Button::new("Mark ready for review", json!(PrChange::Ready))
 }
 
 fn to_merge(pr: &PrDetail) -> Button {
@@ -158,17 +140,17 @@ fn to_merge(pr: &PrDetail) -> Button {
             format!("{but}Merge #{} into {}?", pr.number, pr.goes_into()),
         ),
     };
-    Button::new(label, json!({"do": "merge"})).confirm(question)
+    Button::new(label, json!(PrChange::Merge)).confirm(question)
 }
 
 fn to_merge_when_ready(pr: &PrDetail) -> Button {
     let into = pr.goes_into();
     let question = format!("Merge #{} into {into} once GitHub allows it?", pr.number);
-    Button::new("Merge when ready", json!({"do": "merge_when_ready"})).confirm(question)
+    Button::new("Merge when ready", json!(PrChange::MergeWhenReady)).confirm(question)
 }
 
 fn to_not_merge(label: &str) -> Button {
-    Button::new(label, json!({"do": "dont_merge"}))
+    Button::new(label, json!(PrChange::DontMerge))
 }
 
 async fn perform(context: &Context<'_>, action: Action) -> Result<(), Failure> {
@@ -177,65 +159,30 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<(), Failure> {
         thread,
         device,
     } = *context;
-    let worker = desk.worker();
-    let tell = async |text: String| {
-        worker
-            .send(thread, vec![Block::text(text)], device)
-            .await
-            .map_err(say)
+    let known = || {
+        let pr = desk.known_pr(thread);
+        pr.ok_or("this thread has no pull request")
     };
-    match action {
-        Action::Open => tell(OPEN.to_owned()).await?,
-        Action::Ready => {
-            desk.change_pr(thread, PrChange::Ready).await?;
+    let text = match action {
+        Action::Change(change) => return desk.change_pr(thread, change).await.map(drop),
+        Action::Tell(Tell::Open) => OPEN.to_owned(),
+        Action::Tell(Tell::Fix { comment }) => {
+            let pr = known()?;
+            let found = pr.comments.iter().find(|its| its.id == comment);
+            fix(found.ok_or("that comment is gone")?)
         }
-        Action::Approve => {
-            desk.change_pr(thread, PrChange::Approve).await?;
-        }
-        Action::Merge => {
-            desk.change_pr(thread, PrChange::Merge).await?;
-        }
-        Action::MergeWhenReady => {
-            desk.change_pr(thread, PrChange::MergeWhenReady).await?;
-        }
-        Action::DontMerge => {
-            desk.change_pr(thread, PrChange::DontMerge).await?;
-        }
-        Action::UpdateBranch => {
-            desk.change_pr(thread, PrChange::UpdateBranch).await?;
-        }
-        Action::Reply { text } => {
-            desk.change_pr(thread, PrChange::Comment { text }).await?;
-        }
-        Action::Fix { comment } => {
-            let pr = desk
-                .known_pr(thread)
-                .ok_or("this thread has no pull request")?;
-            let found = pr.comments.iter().find(|c| c.id == comment);
-            tell(fix(found.ok_or("that comment is gone")?)).await?;
-        }
-        Action::FixIt => {
-            let pr = desk
-                .known_pr(thread)
-                .ok_or("this thread has no pull request")?;
-            tell(fix_it(&pr)).await?;
-        }
-    }
+        Action::Tell(Tell::FixIt) => fix_it(&known()?),
+    };
+    let sent = desk.worker().send(thread, vec![Block::text(text)], device);
+    sent.await.map_err(say)?;
     Ok(())
 }
 
 fn fix_it(pr: &PrDetail) -> String {
     let number = pr.number;
     match pr.status() {
-        PrStatus::Conflicts => {
-            let into = pr.goes_into();
-            format!("#{number} has conflicts with {into}. {RESOLVE}")
-        }
-        PrStatus::Dropped => {
-            let why = pr.merging.dropped.and_then(why_dropped);
-            let why = why.map_or_else(String::new, |why| format!(" {why}"));
-            format!("#{number} dropped out of the merge queue.{why} {FIND_OUT_WHY}")
-        }
+        PrStatus::Conflicts => format!("{} {RESOLVE}", pr.says_it_conflicts()),
+        PrStatus::Dropped => format!("{} {FIND_OUT_WHY}", pr.says_it_dropped()),
         PrStatus::ChangesRequested => format!(
             "Changes were requested on #{number}. Read the reviews and comments with meh's \
              pr_status tool, make the changes, then push."
@@ -346,20 +293,15 @@ fn nth(position: u64) -> String {
     format!("{position}{ending}")
 }
 
-fn why_dropped(dropped: Dropped) -> Option<&'static str> {
-    match dropped {
-        Dropped::ChecksFailed => Some("Its checks failed there."),
-        Dropped::ChecksTookTooLong => Some("Its checks took too long there."),
-        Dropped::Conflicts => Some("It conflicts with what was ahead of it."),
-        Dropped::Unknown => None,
-    }
-}
-
 fn details(pr: &PrDetail, rules: Option<&Archiving>) -> String {
     let about_the_status = match pr.status() {
         PrStatus::Merged => return archives(rules.and_then(|it| it.merged_after_ms), "merging"),
         PrStatus::Closed => return archives(rules.and_then(|it| it.closed_after_ms), "closing"),
-        PrStatus::Dropped => pr.merging.dropped.and_then(why_dropped).map(str::to_owned),
+        PrStatus::Dropped => pr
+            .merging
+            .dropped
+            .and_then(Dropped::why)
+            .map(whole_sentence),
         PrStatus::MergesItself => {
             let who = pr.merging.set_by.as_ref();
             who.map(|who| format!("{who} turned on auto-merge."))
@@ -391,9 +333,7 @@ fn about_the_checks(pr: &PrDetail) -> Option<String> {
     let all = pr.checks.len() - of(CheckState::Skipped);
     Some(match (of(CheckState::Passed), all) {
         (_, 0) => return None,
-        (1, 1) => "The check passed.".to_owned(),
-        (2, 2) => "Both checks passed.".to_owned(),
-        (passed, all) if passed == all => format!("All {all} checks passed."),
+        (passed, all) if passed == all => all_passed(all),
         (passed, all) => format!("{passed} of {} passed.", plural(all, "check")),
     })
 }
@@ -429,7 +369,7 @@ fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<View> {
     views.extend(details.map(|text| View::Quiet { text }));
     let mut buttons = steps(pr);
     if pr.state == PrState::Open && !pr.yours {
-        buttons.push(Button::new("Approve", json!({"do": "approve"})));
+        buttons.push(Button::new("Approve", json!(PrChange::Approve)));
     }
     buttons.push(Button::link("Open on GitHub", &pr.url));
     views.push(View::Buttons { buttons });
@@ -485,7 +425,9 @@ fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<View> {
             };
             let fix = Button::new(
                 "Ask the agent to fix",
-                json!({"do": "fix", "comment": comment.id}),
+                json!(Tell::Fix {
+                    comment: comment.id.clone()
+                }),
             );
             let (icon, body) = (Some(Icon::Person), Some(comment.body.clone()));
             Row {
@@ -507,7 +449,9 @@ fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<View> {
         views.push(View::Input {
             placeholder: format!("Comment on #{}", pr.number),
             button: "Comment".to_owned(),
-            action: json!({"do": "reply"}),
+            action: json!(PrChange::Comment {
+                text: String::new()
+            }),
         });
     }
     views

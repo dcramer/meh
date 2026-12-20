@@ -16,7 +16,7 @@ use meh_link::{
     },
     shared::{Project, Setup},
 };
-use meh_proto::{id::ProjectId, pr::github_repository};
+use meh_proto::{id::ProjectId, remote::github_repository};
 
 impl Shell {
     pub fn render_projects(

@@ -110,7 +110,7 @@ fn an_address_that_only_ends_like_one_on_github_is_no_repository_there() {
     office.says(id, elsewhere);
     let its = office.remote(id).unwrap();
     assert_eq!(its, elsewhere);
-    assert_eq!(meh_proto::pr::github_repository(&its), None);
+    assert_eq!(meh_proto::remote::github_repository(&its), None);
 }
 
 #[test]

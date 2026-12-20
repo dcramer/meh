@@ -3,6 +3,7 @@ use crate::{
     now_ms,
     runner::CloseWhen,
     store::{Change, Local, SavedRun, Store, StoreError, Written, ends_a_turn},
+    words::whole_sentence,
     worker::{Result, Update},
 };
 use meh_proto::{
@@ -303,17 +304,10 @@ impl Actor {
     }
 }
 
-fn sentence(error: &str) -> String {
-    let mut letters = error.chars();
-    let first = letters.next().map(|first| first.to_ascii_uppercase());
-    let end = error.ends_with(char::is_alphanumeric).then_some('.');
-    first.into_iter().chain(letters).chain(end).collect()
-}
-
 pub(super) fn failed(error: &str) -> EventKind {
     EventKind::TurnFinished {
         end: TurnEnd::Failed {
-            error: sentence(error),
+            error: whole_sentence(error),
         },
         usage: Usage::default().into(),
     }
@@ -329,7 +323,7 @@ pub(super) fn stopped() -> EventKind {
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {
     EventKind::note(format!(
         "The agent didn't get \"{name}\". {}",
-        sentence(why)
+        whole_sentence(why)
     ))
 }
 

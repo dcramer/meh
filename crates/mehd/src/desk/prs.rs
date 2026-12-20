@@ -11,7 +11,8 @@ use meh_link::{answer::Failure, api::ask};
 use meh_proto::{
     id::{ThreadId, WaitId},
     known::Known,
-    pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
+    pr::{NewPr, PrChange, PrDetail, PrId},
+    remote::github_repository,
     thread::Summary,
 };
 use meh_thread::Fact;

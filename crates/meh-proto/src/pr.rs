@@ -1,6 +1,11 @@
-use crate::event::{Checks, PrState, PrStatus, PullRequest};
+use crate::{
+    event::{Checks, PrState, PrStatus, PullRequest},
+    remote::is_plain,
+};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
+
+pub const PULL_REQUEST_PANEL: &str = "pull_request";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PrId {
@@ -12,34 +17,6 @@ pub struct PrId {
 #[derive(Debug, thiserror::Error)]
 #[error("that isn't a pull request, such as acme/api#482")]
 pub struct NotAPr;
-
-pub(crate) fn is_plain(name: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-    !matches!(name, "" | "." | "..") && name.chars().all(plain)
-}
-
-pub fn without_a_user(remote: &str) -> &str {
-    const KNOWN: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
-    let (rest, ends_a_host): (_, &[char]) = match remote.split_once("://") {
-        Some((scheme, rest)) if KNOWN.contains(&&*scheme.to_ascii_lowercase()) => {
-            (rest, &['/', '?', '#', '\\'])
-        }
-        Some(_) => return remote,
-        None => (remote, &['/', ':', '\\']),
-    };
-    match rest.split_once('@') {
-        Some((user, host)) if !user.contains(ends_a_host) => host,
-        _ => rest,
-    }
-}
-
-pub fn github_repository(remote: &str) -> Option<String> {
-    let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
-    let (host, path) = without_a_user(remote).split_once(['/', ':'])?;
-    let (owner, name) = path.split_once('/')?;
-    let is_there = host.eq_ignore_ascii_case("github.com") && is_plain(owner) && is_plain(name);
-    is_there.then(|| format!("{owner}/{name}"))
-}
 
 impl PrId {
     pub fn new(repository: &str, number: u64) -> Result<Self, NotAPr> {
@@ -135,7 +112,10 @@ pub struct NewPr {
 pub enum PrChange {
     Ready,
     Approve,
-    Comment { text: String },
+    #[serde(alias = "reply")]
+    Comment {
+        text: String,
+    },
     Merge,
     MergeWhenReady,
     DontMerge,
@@ -224,12 +204,12 @@ pub enum Dropped {
 }
 
 impl Dropped {
-    fn why(self) -> &'static str {
+    pub fn why(self) -> Option<&'static str> {
         match self {
-            Self::ChecksFailed => ": its checks failed there",
-            Self::ChecksTookTooLong => ": its checks took too long there",
-            Self::Conflicts => ": it conflicts with what's ahead of it",
-            Self::Unknown => "",
+            Self::ChecksFailed => Some("its checks failed there"),
+            Self::ChecksTookTooLong => Some("its checks took too long there"),
+            Self::Conflicts => Some("it conflicts with what's ahead of it"),
+            Self::Unknown => None,
         }
     }
 }
@@ -286,6 +266,14 @@ pub struct PrDetail {
     pub merging: Merging,
 }
 
+pub fn all_passed(checks: usize) -> String {
+    match checks {
+        1 => "The check passed.".to_owned(),
+        2 => "Both checks passed.".to_owned(),
+        _ => format!("All {checks} checks passed."),
+    }
+}
+
 impl PrDetail {
     pub fn checks_state(&self) -> Checks {
         let any = |state| self.checks.iter().any(|check| check.state == state);
@@ -338,6 +326,16 @@ impl PrDetail {
             "" => "its base branch",
             into => into,
         }
+    }
+
+    pub fn says_it_conflicts(&self) -> String {
+        format!("#{} has conflicts with {}.", self.number, self.goes_into())
+    }
+
+    pub fn says_it_dropped(&self) -> String {
+        let why = self.merging.dropped.and_then(Dropped::why);
+        let why = why.map_or_else(String::new, |why| format!(": {why}"));
+        format!("#{} dropped out of the merge queue{why}.", self.number)
     }
 
     pub fn short(&self) -> PullRequest {
@@ -403,8 +401,7 @@ impl PrDetail {
             return None;
         }
         if self.was_dropped_since(old) {
-            let why = now.dropped.map_or("", Dropped::why);
-            return Some(format!("#{number} dropped out of the merge queue{why}."));
+            return Some(self.says_it_dropped());
         }
         match (&before.queued, &now.queued) {
             (None, Some(_)) => return Some(format!("#{number} is in the merge queue.")),
@@ -483,17 +480,12 @@ impl PrDetail {
                         self.failed_checks().join(", ")
                     ));
                 }
-                Checks::Passing if passed == 1 => news.push("The check passed.".to_owned()),
-                Checks::Passing if passed == 2 => news.push("Both checks passed.".to_owned()),
-                Checks::Passing => news.push(format!("All {passed} checks passed.")),
+                Checks::Passing => news.push(all_passed(passed)),
                 Checks::Pending | Checks::None => {}
             }
         }
         if self.has_new_conflicts_since(old) {
-            news.push(format!(
-                "#{number} has conflicts with {}.",
-                self.goes_into()
-            ));
+            news.push(self.says_it_conflicts());
         }
         news.extend(self.news_of_merging(old));
         news
@@ -555,42 +547,6 @@ mod tests {
             "acme/api#x",
         ] {
             assert!(no.parse::<PrId>().is_err(), "{no}");
-        }
-    }
-
-    #[test]
-    fn a_remote_on_github_names_its_repository() {
-        for remote in [
-            "https://github.com/acme/api.git",
-            "git@github.com:acme/api.git",
-            "ssh://git@github.com/acme/api",
-            "ssh+git://git@github.com/acme/api",
-            "git+ssh://git@github.com/acme/api",
-            "https://dana:secret@github.com/acme/api/",
-        ] {
-            assert_eq!(
-                github_repository(remote).as_deref(),
-                Some("acme/api"),
-                "{remote}"
-            );
-        }
-        for other in [
-            "git@gitlab.com:acme/api.git",
-            "/srv/api.git",
-            "https://github.com/acme",
-            "https://github.com/../orders",
-            "https://github.com/acme/..",
-            "http://evil.example/x@github.com/acme/web",
-            "https://evil.example?x@github.com/acme/web",
-            "https://evil.example#@github.com/acme/web",
-            "https://evil.example\\@github.com/acme/web",
-            "https://x@evil.example@github.com/acme/web",
-            "evil.example:x@github.com/acme/web",
-            "evil.example/x@github.com/acme/web",
-            "file://github.com/acme/web",
-            "ext::https://github.com/acme/web",
-        ] {
-            assert_eq!(github_repository(other), None, "{other}");
         }
     }
 
@@ -828,6 +784,14 @@ mod tests {
         assert_eq!(moved_up.news(Some(&with(waits))), [""; 0]);
         let merged = with(|it| it.state = PrState::Merged);
         assert_eq!(merged.news(Some(&with(waits))), ["#482 was merged."]);
+    }
+
+    #[test]
+    fn a_comment_from_a_panel_of_an_older_mehd_is_still_one() {
+        let clicked = r#"{"do":"reply","text":"Looks good"}"#;
+        let text = "Looks good".into();
+        let change = serde_json::from_str::<PrChange>(clicked).unwrap();
+        assert_eq!(change, PrChange::Comment { text });
     }
 
     #[test]

@@ -5,7 +5,8 @@ use crate::gateway::shared::access::is_for;
 use meh_link::{api::Index, place, shared::State};
 use meh_proto::{
     id::{DeviceId, ProjectId},
-    pr::{PrDetail, PrId, github_repository},
+    pr::{PrDetail, PrId},
+    remote::github_repository,
 };
 use std::collections::BTreeSet;
 

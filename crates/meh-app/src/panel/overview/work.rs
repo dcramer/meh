@@ -1,4 +1,4 @@
-use super::{PULL_REQUEST, added_and_removed, line, name, note, quietly, row, section};
+use super::{added_and_removed, line, name, note, quietly, row, section};
 use crate::{
     look::{MONO, look},
     over::then,
@@ -15,7 +15,7 @@ use meh_client::{
     words,
 };
 use meh_proto::{
-    pr::PrId,
+    pr::{PULL_REQUEST_PANEL, PrId},
     thread::State,
     ui::{Button, Does},
 };
@@ -199,7 +199,7 @@ impl Shell {
                     shell.open_tool(&id, Value::Null, window, cx);
                 }))
         });
-        let next = self.side.plugin(PULL_REQUEST);
+        let next = self.side.plugin(PULL_REQUEST_PANEL);
         let next = next.and_then(|plugin| plugin.next.clone()).map(|next| {
             let weight = if next.primary {
                 Weight::Main
@@ -207,7 +207,7 @@ impl Shell {
                 Weight::Plain
             };
             let label = next.label.clone();
-            let next = self.render_does(PULL_REQUEST, label, next, weight, cx);
+            let next = self.render_does(PULL_REQUEST_PANEL, label, next, weight, cx);
             div().flex().pl(px(36.)).pt(px(6.)).pb(px(8.)).child(next)
         });
         let card = div()
@@ -229,7 +229,7 @@ impl Shell {
         let card = PrId::of_url(&pr.url).and_then(|id| index.prs.get(&id));
         let title = card.map(|card| card.title.clone());
         let title = title.unwrap_or_else(|| format!("Pull request #{}", pr.number));
-        let glance = self.side.plugin(PULL_REQUEST);
+        let glance = self.side.plugin(PULL_REQUEST_PANEL);
         let glance = glance.and_then(|plugin| plugin.glance.clone());
         let glance = glance.unwrap_or_default();
         let drawn = Drawn::from(&pr);
@@ -274,7 +274,7 @@ impl Shell {
             )
             .child(on_github)
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_tool(PULL_REQUEST, Value::Null, window, cx);
+                shell.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx);
             }));
         Some(row.into_any_element())
     }

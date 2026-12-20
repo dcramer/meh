@@ -13,8 +13,8 @@ use meh_proto::{
     extension::{Kept, Notes},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
-    pr::without_a_user,
     profile::{Account, Harness},
+    remote::without_a_user,
     skills::Picked,
 };
 use meh_telemetry::Uuid;

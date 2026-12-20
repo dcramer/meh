@@ -4,7 +4,7 @@ use super::{
 use crate::shared::State;
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    pr::github_repository,
+    remote::github_repository,
 };
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};

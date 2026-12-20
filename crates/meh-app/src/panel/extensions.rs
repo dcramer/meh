@@ -11,7 +11,8 @@ use meh_proto::{
     extension::{API, Kept, Needs, Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::{ProjectId, ThreadId},
-    pr::github_repository,
+    pr::PULL_REQUEST_PANEL,
+    remote::github_repository,
     ui::{Glance, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
@@ -414,7 +415,13 @@ impl Loaded {
 }
 
 pub fn in_order(plugins: impl IntoIterator<Item = Plugin>) -> Vec<Plugin> {
-    const ORDER: [&str; 5] = ["changes", "pull_request", "terminal", "preview", "files"];
+    const ORDER: [&str; 5] = [
+        "changes",
+        PULL_REQUEST_PANEL,
+        "terminal",
+        "preview",
+        "files",
+    ];
     let mut all: Vec<_> = plugins.into_iter().collect();
     all.sort_by_key(|plugin| {
         let at = ORDER.iter().position(|id| *id == plugin.id);

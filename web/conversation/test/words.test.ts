@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
-import { type ItemOf, type Turn, PR, needsFix, stretches } from "../src/items.ts";
+import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
 import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
-import { tones } from "./from-rust.ts";
+import { PR } from "../src/pr-status.ts";
+import { prIconOf } from "../src/pr-view.ts";
+import { pulls } from "./from-rust.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -285,10 +287,10 @@ test("only a pull request that's open can need fixing", () => {
   assert.equal(pullRequest({ ...pr, status: "queued" }), "Pull request #482, in the merge queue.");
 });
 
-test("a pull request has the same colour and words here as in the apps", () => {
-  for (const [{ status }, tone, says] of tones) assert.deepEqual(PR[status], { tone, says }, status);
-  assert.deepEqual(Object.keys(PR).filter((status) => !tones.some(([pr]) => pr.status === status)), []);
-  assert.deepEqual([...new Set(tones.map(([, tone]) => tone))].sort(), ["failed", "merged", "open", "queued", "quiet"]);
+test("a pull request looks and reads as in the apps", () => {
+  for (const [pr, { icon, tone, says }] of pulls) {
+    assert.deepEqual([prIconOf(pr), PR[pr.status].tone, pullRequest(pr)], [icon, tone, `${says}.`]);
+  }
 });
 
 test("small sentences", () => {
