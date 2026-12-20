@@ -7,6 +7,7 @@ struct OpenPanel: Hashable, Sendable {
     let thread: String
     let panel: String
     let atJSON: String?
+    let screen: ScreenRef?
     let inlineTitle: String?
     let inlineImage: Data?
     let inlineViewJSON: String?
@@ -22,19 +23,25 @@ struct OpenPanel: Hashable, Sendable {
         self.thread = thread
         self.panel = panel
         self.atJSON = atJSON
+        self.screen =
+            if panel == Self.live, let atJSON {
+                try? JSONDecoder().decode(ScreenRef.self, from: Data(atJSON.utf8))
+            } else {
+                nil
+            }
         self.inlineTitle = inlineTitle
         self.inlineImage = inlineImage
         self.inlineViewJSON = inlineViewJSON
     }
 
     init(thread: String, screen: ScreenRef) {
-        let at = (try? JSONEncoder().encode(screen)).map { String(decoding: $0, as: UTF8.self) }
-        self.init(thread: thread, panel: Self.live, atJSON: at)
-    }
-
-    var screen: ScreenRef? {
-        guard panel == Self.live, let atJSON else { return nil }
-        return try? JSONDecoder().decode(ScreenRef.self, from: Data(atJSON.utf8))
+        self.thread = thread
+        self.panel = Self.live
+        self.atJSON = nil
+        self.screen = screen
+        self.inlineTitle = nil
+        self.inlineImage = nil
+        self.inlineViewJSON = nil
     }
 }
 
@@ -89,8 +96,7 @@ private struct RawJSON: Decodable, Equatable, Sendable {
     let json: String
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let value = try Self.decodeAny(container)
+        let value = try AnyDecodable(from: decoder).value
         if JSONSerialization.isValidJSONObject(value),
            let data = try? JSONSerialization.data(withJSONObject: value),
            let text = String(data: data, encoding: .utf8)
@@ -106,17 +112,6 @@ private struct RawJSON: Decodable, Equatable, Sendable {
         } else {
             json = "null"
         }
-    }
-
-    private static func decodeAny(_ container: SingleValueDecodingContainer) throws -> Any {
-        if container.decodeNil() { return NSNull() }
-        if let bool = try? container.decode(Bool.self) { return bool }
-        if let int = try? container.decode(Int64.self) { return int }
-        if let double = try? container.decode(Double.self) { return double }
-        if let string = try? container.decode(String.self) { return string }
-        if let array = try? container.decode([AnyDecodable].self) { return array.map(\.value) }
-        if let dict = try? container.decode([String: AnyDecodable].self) { return dict.mapValues(\.value) }
-        return NSNull()
     }
 }
 
@@ -266,18 +261,7 @@ private indirect enum PanelNode: Decodable, Equatable, Sendable {
 private struct PanelResponse: Decodable, Sendable {
     let title: String
     let subtitle: String?
-    let upJSON: String?
     let view: PanelNode
-
-    private enum CodingKeys: String, CodingKey { case title, subtitle, up, view }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        title = try c.decode(String.self, forKey: .title)
-        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
-        upJSON = try c.decodeIfPresent(RawJSON.self, forKey: .up)?.json
-        view = try c.decode(PanelNode.self, forKey: .view)
-    }
 }
 
 struct PanelTitle: View {
@@ -574,7 +558,6 @@ private struct PanelPage: View {
             loaded = PanelResponse(
                 title: inlineTitle ?? "Attachment",
                 subtitle: nil,
-                upJSON: nil,
                 view: node
             )
             return
@@ -605,15 +588,6 @@ private struct PanelPage: View {
     }
 }
 
-private extension PanelResponse {
-    init(title: String, subtitle: String?, upJSON: String?, view: PanelNode) {
-        self.title = title
-        self.subtitle = subtitle
-        self.upJSON = upJSON
-        self.view = view
-    }
-}
-
 private struct PanelNodeScroll: View {
     let node: PanelNode
     let openAt: (String) -> Void
@@ -622,7 +596,7 @@ private struct PanelNodeScroll: View {
     var body: some View {
         switch node {
         case .diff(_, let text):
-            ScrollView { LazyVStack(spacing: 0) { DiffLines(diff: Diff(text)) }.padding(.vertical, 8) }
+            ScrollView { LazyVStack(spacing: 0) { ParsedDiff(text: text) }.padding(.vertical, 8) }
         case .code(_, let text, let line):
             CodeView(text: text, targetLine: line)
         default:
@@ -680,7 +654,7 @@ private struct PanelNodeView: View {
         case .rows(let rows, let find):
             RowsView(rows: rows, find: find, openAt: openAt)
         case .diff(_, let text):
-            LazyVStack(spacing: 0) { DiffLines(diff: Diff(text)) }
+            LazyVStack(spacing: 0) { ParsedDiff(text: text) }
         case .code(_, let text, let line):
             CodeLines(text: text, targetLine: line)
         case .buttons(let buttons):
@@ -872,15 +846,28 @@ private struct CodeView: View {
     }
 }
 
+private struct ParsedDiff: View {
+    let diff: Diff
+
+    init(text: String) {
+        diff = Diff(text)
+    }
+
+    var body: some View {
+        DiffLines(diff: diff)
+    }
+}
+
 private struct CodeLines: View {
-    let text: String
+    let lines: [(Int, String)]
     let targetLine: Int?
     @Environment(\.look) private var look
 
-    private var lines: [(Int, String)] {
-        text.split(separator: "\n", omittingEmptySubsequences: false)
+    init(text: String, targetLine: Int?) {
+        self.lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             .enumerated()
             .map { ($0.offset + 1, String($0.element)) }
+        self.targetLine = targetLine
     }
 
     var body: some View {

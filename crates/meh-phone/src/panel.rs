@@ -13,8 +13,6 @@ pub struct PanelAnswer {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub up: Option<Value>,
     pub view: View,
 }
 
@@ -37,7 +35,6 @@ pub async fn open(
         _ => Ok(PanelAnswer {
             title: panel,
             subtitle: None,
-            up: None,
             view: View::Unknown,
         }),
     }
@@ -78,7 +75,6 @@ async fn changes(
         return Ok(PanelAnswer {
             title: name,
             subtitle,
-            up: Some(Value::Null),
             view: View::Diff {
                 path: path.to_owned(),
                 text,
@@ -91,7 +87,6 @@ async fn changes(
         return Ok(PanelAnswer {
             title: "Changes".into(),
             subtitle: None,
-            up: None,
             view: View::Nothing {
                 title: "No changes yet".into(),
                 text: "Files the agent edits show up here.".into(),
@@ -118,7 +113,6 @@ async fn changes(
     Ok(PanelAnswer {
         title: "Changes".into(),
         subtitle: Some(subtitle),
-        up: None,
         view: View::Rows {
             rows,
             find: (count > 8).then(|| "Filter files".into()),
@@ -133,7 +127,11 @@ async fn files(
 ) -> Result<PanelAnswer, ClientError> {
     let (path, line) = resolve_file(link, thread, at).await?;
     let parent = above(&path);
-    let list_value = look(link, thread, Look::List { path: path.clone() }).await?;
+    let (list_result, changes_result) = tokio::join!(
+        look(link, thread, Look::List { path: path.clone() }),
+        look(link, thread, Look::Changes),
+    );
+    let list_value = list_result?;
     let entries: Option<Vec<Entry>> = serde_json::from_value(list_value).unwrap_or(None);
     let Some(mut entries) = entries else {
         let file_value = look(link, thread, Look::Read { path: path.clone() }).await?;
@@ -154,13 +152,11 @@ async fn files(
         return Ok(PanelAnswer {
             title: name,
             subtitle,
-            up: Some(json!({"file": parent})),
             view,
         });
     };
     entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.cmp(&b.name)));
-    let changed: Vec<String> = look(link, thread, Look::Changes)
-        .await
+    let changed: Vec<String> = changes_result
         .ok()
         .and_then(|v| serde_json::from_value::<Vec<Change>>(v).ok())
         .unwrap_or_default()
@@ -211,7 +207,6 @@ async fn files(
             path.rsplit('/').next().unwrap_or(&path).to_owned()
         },
         subtitle: (!path.is_empty()).then_some(path.clone()),
-        up: (!path.is_empty()).then(|| json!({"file": parent})),
         view: View::Rows { rows, find },
     })
 }

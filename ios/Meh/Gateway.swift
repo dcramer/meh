@@ -601,10 +601,14 @@ final class Gateway {
         }
     }
 
-    static func read<T: Decodable>(_ kind: T.Type, from data: Data) -> T? {
+    private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(kind, from: data)
+        return decoder
+    }()
+
+    static func read<T: Decodable>(_ kind: T.Type, from data: Data) -> T? {
+        try? decoder.decode(kind, from: data)
     }
 
     private func hearView(_ data: Data) {
