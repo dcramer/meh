@@ -28,11 +28,11 @@ fn has_a_thread(index: &mut Index, title: &str) -> ThreadId {
         at_ms: 1,
         kind,
     };
-    let listed = Listed {
-        worker: DeviceId::made_at(1),
-        project: ProjectId::made_at(1),
-        summary: Summary::start(&created).unwrap(),
-    };
+    let listed = Listed::new(
+        DeviceId::made_at(1),
+        ProjectId::made_at(1),
+        Summary::start(&created).unwrap(),
+    );
     let thread = ThreadId::made_at(1);
     index.threads.insert(thread, listed);
     thread

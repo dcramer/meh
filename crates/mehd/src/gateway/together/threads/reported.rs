@@ -1,0 +1,200 @@
+use super::{
+    deleting::{has_to_go, went},
+    marking::hears_what_it_missed,
+    was_left,
+};
+use crate::{
+    gateway::{
+        Core, GatewayError, Keep, Result, While,
+        components::{
+            github, notifications,
+            threads::{self, Due, Left},
+        },
+        together::notifications::ring,
+    },
+    now_ms,
+};
+use meh_link::api::{Listed, ThreadNews, order};
+use meh_proto::{
+    id::{DeviceId, ProjectId, ThreadId},
+    thread::Summary,
+};
+use std::collections::BTreeMap;
+
+fn is_elsewhere(core: &mut Core, thread: ThreadId, worker: DeviceId) -> bool {
+    let view = core.view();
+    let listed = view.index().threads.get(&thread);
+    listed.is_some_and(|listed| listed.worker != worker)
+}
+
+pub fn happened(core: &mut Core, worker: DeviceId, thread: ThreadId, news: ThreadNews) {
+    if !is_elsewhere(core, thread, worker) {
+        threads::has_news(&core.view(), thread, news);
+    }
+}
+
+pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
+    let worker = listed.worker;
+    if is_elsewhere(core, thread, worker) {
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<threads::State>().listing.copies;
+        copies.is_there(thread, listed);
+        return Ok(());
+    }
+    let view = core.view();
+    if !view.index().threads.contains_key(&thread) {
+        match threads::is_to_delete(&view, worker)?.get(&thread) {
+            Some(Due::Itself) => return Ok(()),
+            Some(Due::AsBesideIt) => return deletes_it_too(core, worker, thread),
+            None => {}
+        }
+    }
+    lists(core, thread, listed)
+}
+
+fn deletes_it_too(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
+    core.save(While::ItMoves, Keep::ForSure, |step| {
+        threads::has_to_delete(step, thread, worker)
+    })?;
+    has_to_go(&mut core.view(), worker, thread);
+    Ok(())
+}
+
+fn lists(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
+    let view = core.view();
+    let Some(said) = threads::whats_new(&view, thread, listed) else {
+        return Ok(());
+    };
+    let before = view.index().threads.get(&thread).cloned();
+    let now = said.listed.clone();
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        threads::is_listed(step, said)?;
+        notifications::thread_changed(step, thread, before.as_ref(), &now)
+    })?;
+    has_changed(core, thread, before.as_ref(), &now);
+    Ok(())
+}
+
+fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, now: &Listed) {
+    let was = before.map(|before| &before.summary);
+    github::thread_changed(&mut core.view(), was, Some(&now.summary));
+    ring(core, now_ms());
+    let was_archived = was.is_some_and(|was| was.archived.is_some());
+    if now.summary.archived.is_some() && !was_archived {
+        archives_along(core, |parent, _| parent == thread);
+    }
+}
+
+fn archives_along(core: &mut Core, among: impl Fn(ThreadId, &Listed) -> bool) {
+    let mut view = core.view();
+    let threads = &view.index().threads;
+    let due = threads.iter().filter_map(|(id, child)| {
+        let above = child.summary.parent?;
+        let parent = threads.get(&above)?;
+        let before = child.summary.last_active_ms <= parent.summary.archived_at_ms?;
+        let left = parent.worker != child.worker && child.summary.archived.is_none();
+        (before && left && among(above, child)).then_some((child.worker, *id))
+    });
+    for (worker, thread) in due.collect::<Vec<_>>() {
+        view.send(worker, order::ArchiveWithParent { thread });
+    }
+}
+
+pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
+    let is_its = !is_elsewhere(core, thread, worker);
+    let before = core.view().index().threads.get(&thread).cloned();
+    let before = before.filter(|_| is_its);
+    core.save(While::ItMoves, Keep::ForSure, |step| {
+        threads::has_deleted(step, thread, worker)?;
+        if is_its {
+            threads::is_deleted(step, thread, worker)?;
+        }
+        if before.is_some() {
+            threads::forget(step, thread)?;
+            notifications::forget(step, thread)?;
+        }
+        Ok(())
+    })?;
+    let mut view = core.view();
+    let copies = &mut view.mine_mut::<threads::State>().listing.copies;
+    copies.isnt_there(thread, worker);
+    if let Some(before) = before {
+        went(&mut view, thread, &before);
+    }
+    Ok(())
+}
+
+fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
+    let left = core.save(While::ItMoves, Keep::Soon, |step| {
+        let left = threads::left(step, thread, worker)?;
+        if let Some(left) = &left {
+            was_left(step, left)?;
+        }
+        Ok(left)
+    })?;
+    let Some(Left { before, now, .. }) = left else {
+        return Ok(());
+    };
+    match now {
+        Some(now) => {
+            has_changed(core, thread, Some(&before), &now);
+            threads::follow(&mut core.view());
+        }
+        None => went(&mut core.view(), thread, &before),
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct WentWrong(Option<GatewayError>);
+
+impl WentWrong {
+    fn unless(&mut self, done: Result<()>) {
+        if let Err(error) = done {
+            self.0.get_or_insert(error);
+        }
+    }
+
+    fn or_not(self) -> Result<()> {
+        self.0.map_or(Ok(()), Err)
+    }
+}
+
+pub fn says_hello(
+    core: &mut Core,
+    worker: DeviceId,
+    has: BTreeMap<ThreadId, (ProjectId, Summary)>,
+) -> Result<()> {
+    let mut went_wrong = WentWrong::default();
+    for thread in threads::threads_of(core.view().index(), worker) {
+        if !has.contains_key(&thread) {
+            went_wrong.unless(isnt_there_now(core, worker, thread));
+        }
+    }
+    let due = threads::is_to_delete(&core.view(), worker)?;
+    went_wrong.unless(core.save(While::ItMoves, Keep::ForSure, |step| {
+        let its = due.iter().filter(|(_, due)| **due == Due::Itself);
+        let mut done = its.filter(|(thread, _)| !has.contains_key(thread));
+        done.try_for_each(|(thread, _)| threads::has_deleted(step, *thread, worker))
+    }));
+    let mut copies = BTreeMap::new();
+    for (thread, (project, summary)) in has {
+        let listed = Listed::new(worker, project, summary);
+        if is_elsewhere(core, thread, worker) {
+            copies.insert(thread, listed);
+        } else if due.contains_key(&thread) {
+            went_wrong.unless(deletes_it_too(core, worker, thread));
+        } else {
+            went_wrong.unless(lists(core, thread, listed));
+        }
+    }
+    let mut view = core.view();
+    let its = &mut view.mine_mut::<threads::State>().listing.copies;
+    its.are_only(worker, copies);
+    archives_along(core, |_, child| child.worker == worker);
+    let mut view = core.view();
+    hears_what_it_missed(&mut view, worker);
+    github::catch_up(&mut view, worker);
+    threads::says_whats_there(&mut view, worker);
+    went_wrong.or_not()
+}

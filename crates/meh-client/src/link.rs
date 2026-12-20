@@ -2,12 +2,11 @@ use crate::copies::TURNS_AT_FIRST;
 use meh_link::{
     answer::Request,
     api::{
-        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, ForThread, Frame, Hidden, Index,
-        Input, MoveGateway, Moved, News, Open, PutAway, SkillsThere, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, WantSkills, Whose, WorkerCommand,
+        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, Frame, Hidden, Index, MoveGateway,
+        Moved, News, SkillsThere, ThreadNews, WantSkills, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
+        endpoint::File,
         extensions::GetExtensionPackage,
-        for_thread, for_worker,
         github::{
             FinishGitHubSignIn, GitHubSignInStarted, SignOutOfGitHub, SignedOutOfGitHub,
             StartGitHubSignIn,
@@ -16,22 +15,19 @@ use meh_link::{
         members::{Leave, MakeCode, NewCode, TypeCode},
         screen::FollowScreen,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
-        threads::{ChooseModel, PinThread, RenameThread},
+        terminals::{FollowTerminal, TerminalNews},
+        threads::{FollowThread, SearchThreads},
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
     keys::DeviceKey,
-    pairing::{Bytes, DeviceKind},
-    search::{Results, Search},
+    pairing::DeviceKind,
+    search::Results,
     shared::State,
 };
 use meh_proto::{
-    event::{Event, EventKind, Step},
-    extension::{Package, Tried},
-    folder::{Look, Seen, Watched},
-    id::{BlobId, DeviceId, ThreadId},
-    outline::Turn,
-    ui::{Shown, Tab},
+    extension::Package,
+    id::{DeviceId, ThreadId},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
@@ -58,7 +54,7 @@ use patience::Patience;
 const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
                              revoke it on GitHub, under Settings, Applications";
 
-fn has_ended(out: SignedOutOfGitHub) -> Result<()> {
+fn is_out(out: SignedOutOfGitHub) -> Result<()> {
     match out.may_still_be_live {
         true => Err(ClientError::Refused {
             code: ErrorCode::Refused,
@@ -145,30 +141,13 @@ impl Peer {
         }
     }
 
-    async fn file<E: Endpoint<Answer = meh_link::api::endpoint::File>>(
-        &self,
-        asked: E,
-    ) -> Result<meh_link::api::endpoint::File> {
+    async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
         match self {
             Self::Remote(client) => client.file(asked).await,
             Self::Fake(fake) => {
                 let body = serde_json::to_value(&asked)
                     .map_err(|e| ClientError::Unreadable(e.to_string()))?;
                 fake.file(E::NAME, body).await
-            }
-        }
-    }
-
-    async fn tell_thread<T: DeserializeOwned>(
-        &self,
-        thread: ThreadId,
-        command: &ForThread,
-    ) -> Result<T> {
-        match self {
-            Self::Remote(client) => client.tell_thread(thread, command).await,
-            Self::Fake(fake) => {
-                let value = fake.tell_thread(thread, command.clone()).await?;
-                serde_json::from_value(value).map_err(|e| ClientError::Unreadable(e.to_string()))
             }
         }
     }
@@ -385,205 +364,171 @@ impl Link {
         }
     }
 
+    fn hands_on<T: Send + 'static>(&self, mut from: UnboundedReceiver<T>) -> Following<T> {
+        self.following(move |out| async move {
+            while let Some(news) = from.recv().await {
+                if out.send(news).is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
     pub fn follow(&self) -> Following<Told> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                self.following(move |out| async move {
-                    tokio::select! {
-                        () = stay(&client, &out) => {}
-                        () = surroundings::watch(client.clone()) => {}
-                    }
-                })
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(fake) => return self.hands_on(fake.follow()),
+        };
+        self.following(move |out| async move {
+            tokio::select! {
+                () = stay(&client, &out) => {}
+                () = surroundings::watch(client.clone()) => {}
             }
-            Peer::Fake(fake) => {
-                let mut rx = fake.follow();
-                self.following(move |out| async move {
-                    while let Some(told) = rx.recv().await {
-                        if out.send(told).is_err() {
-                            return;
-                        }
-                    }
-                })
-            }
-        }
+        })
     }
 
     pub fn follow_thread(&self, thread: ThreadId, since: Since) -> Following<ThreadNews> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                let mut opening = Some(Span::current()).filter(|span| !span.is_none());
-                self.following(move |out| async move {
-                    let (mut after, turns) = match since {
-                        Since::Start => (0, String::new()),
-                        Since::Newest(after) => (after, format!("&turns={TURNS_AT_FIRST}")),
-                    };
-                    let mut patience = Patience::default();
-                    loop {
-                        let path =
-                            format!("/v1/threads/{thread}/events?after={after}&brief=true{turns}");
-                        let connecting = client.stream::<ThreadNews>(&path);
-                        let within = opening.clone().unwrap_or_else(Span::none);
-                        match connecting.instrument(within).await {
-                            Ok(mut stream) => {
-                                let receive = |opening: &Span| opening.in_scope(Receiving::start);
-                                let mut receiving = opening.as_ref().map(receive);
-                                loop {
-                                    let news = match stream.next().await {
-                                        Ok(ThreadNews::Event { event }) => ThreadNews::Event {
-                                            event: event.brief(),
-                                        },
-                                        Ok(news) => news,
-                                        Err(ClientError::Unreadable(_)) => continue,
-                                        Err(_) => break,
-                                    };
-                                    patience.connected();
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(fake) => return self.hands_on(fake.follow_thread(thread, since)),
+        };
+        let mut opening = Some(Span::current()).filter(|span| !span.is_none());
+        self.following(move |out| async move {
+            let (mut after, turns) = match since {
+                Since::Start => (0, None),
+                Since::Newest(after) => (after, Some(TURNS_AT_FIRST)),
+            };
+            let mut patience = Patience::default();
+            loop {
+                let asked = FollowThread {
+                    thread,
+                    after,
+                    turns,
+                };
+                let connecting = client.follow(asked);
+                let within = opening.clone().unwrap_or_else(Span::none);
+                match connecting.instrument(within).await {
+                    Ok(mut stream) => {
+                        let receive = |opening: &Span| opening.in_scope(Receiving::start);
+                        let mut receiving = opening.as_ref().map(receive);
+                        loop {
+                            let news = match stream.next().await {
+                                Ok(ThreadNews::Event { event }) => ThreadNews::Event {
+                                    event: event.brief(),
+                                },
+                                Ok(news) => news,
+                                Err(ClientError::Unreadable(_)) => continue,
+                                Err(_) => break,
+                            };
+                            patience.connected();
+                            if let Some(receiving) = &mut receiving {
+                                receiving.bytes = stream.received();
+                            }
+                            match &news {
+                                ThreadNews::Turns { page } => {
+                                    after = page.summary.seq;
                                     if let Some(receiving) = &mut receiving {
-                                        receiving.bytes = stream.received();
-                                    }
-                                    match &news {
-                                        ThreadNews::Turns { page } => {
-                                            after = page.summary.seq;
-                                            if let Some(receiving) = &mut receiving {
-                                                let turns = page.turns.iter();
-                                                receiving.events += turns
-                                                    .map(|turn| turn.events.len() as u64)
-                                                    .sum::<u64>();
-                                            }
-                                        }
-                                        ThreadNews::Event { event } => {
-                                            after = after.max(event.seq);
-                                            if let Some(receiving) = &mut receiving {
-                                                receiving.events += 1;
-                                            }
-                                        }
-                                        ThreadNews::Live { .. } => {}
-                                        ThreadNews::CaughtUp
-                                        | ThreadNews::Offline
-                                        | ThreadNews::Gone => {
-                                            (receiving, opening) = (None, None);
-                                        }
-                                    }
-                                    let gone = matches!(news, ThreadNews::Gone);
-                                    if out.send(news).is_err() || gone {
-                                        return;
+                                        let turns = page.turns.iter();
+                                        receiving.events +=
+                                            turns.map(|turn| turn.events.len() as u64).sum::<u64>();
                                     }
                                 }
-                                if let Some(receiving) = &receiving {
-                                    meh_telemetry::failed(&receiving.span, "_OTHER");
+                                ThreadNews::Event { event } => {
+                                    after = after.max(event.seq);
+                                    if let Some(receiving) = &mut receiving {
+                                        receiving.events += 1;
+                                    }
+                                }
+                                ThreadNews::Live { .. } => {}
+                                ThreadNews::CaughtUp | ThreadNews::Offline | ThreadNews::Gone => {
+                                    (receiving, opening) = (None, None);
                                 }
                             }
-                            Err(ClientError::Refused {
-                                code: ErrorCode::NoThread,
-                                ..
-                            }) => {
-                                let _ = out.send(ThreadNews::Gone);
+                            let gone = matches!(news, ThreadNews::Gone);
+                            if out.send(news).is_err() || gone {
                                 return;
                             }
-                            Err(_) => {}
                         }
-                        patience.wait(&client).await;
-                    }
-                })
-            }
-            Peer::Fake(fake) => {
-                let mut rx = fake.follow_thread(thread, since);
-                self.following(move |out| async move {
-                    while let Some(news) = rx.recv().await {
-                        let gone = matches!(news, ThreadNews::Gone);
-                        if out.send(news).is_err() || gone {
-                            return;
+                        if let Some(receiving) = &receiving {
+                            meh_telemetry::failed(&receiving.span, "_OTHER");
                         }
                     }
-                })
+                    Err(ClientError::Refused {
+                        code: ErrorCode::NoThread,
+                        ..
+                    }) => {
+                        let _ = out.send(ThreadNews::Gone);
+                        return;
+                    }
+                    Err(_) => {}
+                }
+                patience.wait(&client).await;
             }
-        }
+        })
     }
 
-    pub fn search(&self, search: &Search) -> Following<Result<Results>> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let (client, path) = (client.clone(), search.path());
-                let opening = Span::current();
-                let ask = move |out: UnboundedSender<Result<Results>>| async move {
-                    let mut stream = match client.stream::<Results>(&path).await {
-                        Ok(stream) => stream,
-                        Err(error) => return drop(out.send(Err(error))),
-                    };
-                    loop {
-                        let results = match stream.next().await {
-                            Err(ClientError::Unreadable(_)) => continue,
-                            results => results,
-                        };
-                        let is_over = matches!(results, Ok(Results::Done) | Err(_));
-                        if out.send(results).is_err() || is_over {
-                            return;
-                        }
-                    }
+    pub fn search(&self, search: SearchThreads) -> Following<Result<Results>> {
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(fake) => return self.hands_on(fake.search(&search)),
+        };
+        let opening = Span::current();
+        let ask = move |out: UnboundedSender<Result<Results>>| async move {
+            let mut stream = match client.follow(search).await {
+                Ok(stream) => stream,
+                Err(error) => return drop(out.send(Err(error))),
+            };
+            loop {
+                let results = match stream.next().await {
+                    Err(ClientError::Unreadable(_)) => continue,
+                    results => results,
                 };
-                self.following(move |out| ask(out).instrument(opening))
+                let is_over = matches!(results, Ok(Results::Done) | Err(_));
+                if out.send(results).is_err() || is_over {
+                    return;
+                }
             }
-            Peer::Fake(fake) => {
-                let mut rx = fake.search(search);
-                self.following(move |out| async move {
-                    while let Some(results) = rx.recv().await {
-                        let is_over = matches!(results, Ok(Results::Done) | Err(_));
-                        if out.send(results).is_err() || is_over {
-                            return;
-                        }
-                    }
-                })
-            }
-        }
+        };
+        self.following(move |out| ask(out).instrument(opening))
     }
 
-    pub fn follow_terminal(&self, worker: DeviceId, terminal: String) -> Following<TerminalChunk> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                self.following(move |out| async move {
-                    let (mut seen, mut patience) = (0, Patience::default());
-                    loop {
-                        let ended = watch_terminal(
-                            &client,
-                            worker,
-                            &terminal,
-                            (&mut seen, &mut patience),
-                            &out,
-                        )
-                        .await;
-                        let is_away = match ended {
-                            Ok(()) => return,
-                            Err(ClientError::Refused { code, .. }) => {
-                                matches!(
-                                    code,
-                                    ErrorCode::Offline | ErrorCode::Moving | ErrorCode::TooSlow
-                                )
-                            }
-                            Err(ClientError::Unreachable { .. } | ClientError::Lost) => true,
-                            Err(_) => false,
+    pub fn follow_terminal(&self, device: DeviceId, terminal: String) -> Following<TerminalNews> {
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(fake) => return self.hands_on(fake.follow_terminal(device, &terminal)),
+        };
+        self.following(move |out| async move {
+            let (mut after, mut patience) = (0, Patience::default());
+            loop {
+                let asked = FollowTerminal {
+                    device,
+                    terminal: terminal.clone(),
+                    after,
+                };
+                match client.follow(asked).await {
+                    Ok(mut stream) => loop {
+                        let news = match stream.next().await {
+                            Ok(news) => news,
+                            Err(ClientError::Unreadable(_)) => continue,
+                            Err(_) => break,
                         };
-                        if !is_away {
-                            let bytes = Bytes(vec![]);
-                            let _ = out.send(TerminalChunk { at: seen, bytes });
+                        patience.connected();
+                        if let TerminalNews::Output { at, bytes, .. } = &news {
+                            after = at + bytes.0.len() as u64;
+                        }
+                        let is_over = news == TerminalNews::Closed;
+                        if out.send(news).is_err() || is_over {
                             return;
                         }
-                        patience.wait(&client).await;
+                    },
+                    Err(error) if !error.is_no_answer() => {
+                        return drop(out.send(TerminalNews::Closed));
                     }
-                })
+                    Err(_) => {}
+                }
+                patience.wait(&client).await;
             }
-            Peer::Fake(fake) => {
-                let mut rx = fake.follow_terminal(worker, terminal);
-                self.following(move |out| async move {
-                    while let Some(chunk) = rx.recv().await {
-                        if out.send(chunk).is_err() {
-                            return;
-                        }
-                    }
-                })
-            }
-        }
+        })
     }
 
     fn following<T: Send + 'static, F: Future<Output = ()> + Send + 'static>(
@@ -628,9 +573,14 @@ impl Link {
         }
     }
 
-    pub fn set(&self, asked: impl Endpoint<Answer = ()>) -> Asked<()> {
+    pub fn file(&self, asked: impl Endpoint<Answer = File>) -> Asked<File> {
         let peer = self.peer.clone();
-        self.run(async move { peer.ask(asked).await })
+        self.run(async move { peer.file(asked).await })
+    }
+
+    pub fn set(&self, asked: impl Endpoint) -> Asked<()> {
+        let peer = self.peer.clone();
+        self.run(async move { peer.ask(asked).await.map(drop) })
     }
 
     pub fn set_now(&self, asked: impl Endpoint<Answer = ()> + Clone) -> Asked<()> {
@@ -684,71 +634,6 @@ impl Link {
         self.ask(TypeCode { code, device })
     }
 
-    pub fn start_thread(&self, start: StartThread) -> Asked<ThreadId> {
-        match &self.peer {
-            Peer::Remote(_) => self.post("/v1/threads".into(), start),
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move { fake.start_thread(start).await })
-            }
-        }
-    }
-
-    pub fn tell_thread(&self, thread: ThreadId, command: ThreadCommand) -> Asked<Option<PutAway>> {
-        match command {
-            ThreadCommand::Choose { choice } => self.told(ChooseModel { thread, choice }),
-            ThreadCommand::Rename { title } => self.told(RenameThread { thread, title }),
-            ThreadCommand::Pin { pinned } => self.told(PinThread { thread, pinned }),
-            command => self.ask_thread(thread, command),
-        }
-    }
-
-    fn told(&self, asked: impl Endpoint<Answer = ()>) -> Asked<Option<PutAway>> {
-        let peer = self.peer.clone();
-        self.run(async move { peer.ask(asked).await.map(|()| None) })
-    }
-
-    fn ask_thread<R>(&self, thread: ThreadId, request: R) -> Asked<R::Reply>
-    where
-        R: Request<Reply: Send + 'static> + Into<ForThread>,
-    {
-        let (peer, command) = (self.peer.clone(), request.into());
-        self.run(async move { peer.tell_thread(thread, &command).await })
-    }
-
-    pub fn tabs(&self, thread: ThreadId) -> Asked<Vec<Tab>> {
-        self.ask_thread(thread, for_thread::Panels {})
-    }
-
-    pub fn panel(
-        &self,
-        thread: ThreadId,
-        panel: String,
-        action: serde_json::Value,
-    ) -> Asked<Shown> {
-        self.ask_thread(thread, for_thread::Panel { panel, action })
-    }
-
-    pub fn app(&self, thread: ThreadId, call: for_thread::App) -> Asked<serde_json::Value> {
-        self.ask_thread(thread, call)
-    }
-
-    pub fn look(&self, thread: ThreadId, look: Look) -> Asked<Seen> {
-        let (peer, look) = (self.peer.clone(), for_thread::LookInFolder { look }.into());
-        self.run(async move {
-            let seen = peer.tell_thread(thread, &look).await;
-            seen.map_err(|error| name_an_older_gateway(error, peer.paired()))
-        })
-    }
-
-    pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {
-        self.ask_thread(thread, for_thread::WatchFolder { watched })
-    }
-
-    pub fn see_screens(&self, thread: ThreadId, after: u64) -> Asked<Open> {
-        self.ask_thread(thread, for_thread::SeeScreens { after })
-    }
-
     pub fn follow_screen(&self, asked: FollowScreen) -> Frames {
         let (out, frames) = mpsc::channel(FRAMES_WAITING);
         let task = match &self.peer {
@@ -777,119 +662,6 @@ impl Link {
                 .abort_handle(),
         };
         Frames { frames, task }
-    }
-
-    pub fn use_screen(
-        &self,
-        thread: ThreadId,
-        by: String,
-        id: String,
-        inputs: Vec<Input>,
-    ) -> Asked<Option<String>> {
-        self.ask_thread(thread, for_thread::UseScreen { by, id, inputs })
-    }
-
-    pub fn unsaved_folders(&self, thread: ThreadId) -> Asked<Vec<UnsavedFolder>> {
-        self.ask_thread(thread, for_thread::UnsavedFolders {})
-    }
-
-    pub fn say_tried(&self, thread: ThreadId, tried: Tried) -> Asked<()> {
-        self.ask_thread(thread, for_thread::SayTried { tried })
-    }
-
-    pub fn fetch(
-        &self,
-        thread: ThreadId,
-        fetch: meh_link::api::Fetch,
-    ) -> Asked<meh_link::api::Fetched> {
-        self.ask_thread(thread, for_thread::Fetch { fetch })
-    }
-
-    pub fn turns(&self, thread: ThreadId, before: Option<u64>, limit: usize) -> Asked<TurnPage> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                let before = before.map_or_else(String::new, |before| format!("&before={before}"));
-                let path = format!("/v1/threads/{thread}/turns?limit={limit}{before}");
-                self.run(async move { client.get(&path).await })
-            }
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move { fake.turns(thread, before, limit).await })
-            }
-        }
-    }
-
-    pub fn turn(&self, thread: ThreadId, at: u64) -> Asked<Option<Turn>> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                let path = format!("/v1/threads/{thread}/turns/{at}");
-                self.run(async move { client.get(&path).await })
-            }
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move { fake.turn(thread, at).await })
-            }
-        }
-    }
-
-    pub fn events(&self, thread: ThreadId, after: u64) -> Asked<Vec<Event>> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                let path = format!("/v1/threads/{thread}/log?after={after}&limit=1000");
-                self.run(async move { client.get(&path).await })
-            }
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move { fake.events(thread, after).await })
-            }
-        }
-    }
-
-    pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                self.run(async move {
-                    client
-                        .bytes(&format!("/v1/threads/{thread}/blobs/{blob}"))
-                        .await
-                })
-            }
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move { fake.blob(thread, blob).await })
-            }
-        }
-    }
-
-    pub fn step(&self, thread: ThreadId, seq: u64) -> Asked<Option<Step>> {
-        let after = seq.saturating_sub(1);
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                self.run(async move {
-                    let path = format!("/v1/threads/{thread}/log?after={after}&limit=1");
-                    let events: Vec<Event> = client.get(&path).await?;
-                    Ok(events.into_iter().find_map(|event| match event.kind {
-                        EventKind::Step(step) if event.seq == seq => Some(step),
-                        _ => None,
-                    }))
-                })
-            }
-            Peer::Fake(fake) => {
-                let fake = fake.clone();
-                self.run(async move {
-                    let events = fake.events(thread, after).await?;
-                    Ok(events.into_iter().find_map(|event| match event.kind {
-                        EventKind::Step(step) if event.seq == seq => Some(step),
-                        _ => None,
-                    }))
-                })
-            }
-        }
     }
 
     pub fn ask_worker<R>(&self, worker: DeviceId, request: R) -> Asked<R::Reply>
@@ -947,7 +719,7 @@ impl Link {
 
     pub fn leave_github(&self) -> Asked<()> {
         let asked = self.ask(SignOutOfGitHub {});
-        self.run(async move { has_ended(asked.await?) })
+        self.run(async move { is_out(asked.await?) })
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
@@ -1038,60 +810,6 @@ async fn listen(
     }
 }
 
-async fn watch_terminal(
-    client: &Client,
-    worker: DeviceId,
-    terminal: &str,
-    (seen, patience): (&mut u64, &mut Patience),
-    out: &UnboundedSender<TerminalChunk>,
-) -> Result<()> {
-    let path = format!("/v1/terminals/{terminal}");
-    let mut stream = client.stream::<TerminalChunk>(&path).await?;
-    let read = for_worker::Terminal {
-        terminal: terminal.to_owned(),
-        action: meh_link::api::TerminalAction::Read,
-    };
-    let Some(so_far) = client
-        .tell_worker::<Option<TerminalChunk>>(worker, &read.into())
-        .await?
-    else {
-        let bytes = Bytes(vec![]);
-        let _ = out.send(TerminalChunk { at: *seen, bytes });
-        return Ok(());
-    };
-    patience.connected();
-    if !pass_on(so_far, seen, out) {
-        return Ok(());
-    }
-    loop {
-        let chunk = match stream.next().await {
-            Err(ClientError::Unreadable(_)) => continue,
-            chunk => chunk?,
-        };
-        if chunk.bytes.0.is_empty() {
-            let _ = out.send(chunk);
-            return Ok(());
-        }
-        if !pass_on(chunk, seen, out) {
-            return Ok(());
-        }
-    }
-}
-
-fn pass_on(chunk: TerminalChunk, seen: &mut u64, out: &UnboundedSender<TerminalChunk>) -> bool {
-    let end = chunk.at + chunk.bytes.0.len() as u64;
-    if end <= *seen {
-        return true;
-    }
-    let skip = seen.saturating_sub(chunk.at) as usize;
-    let fresh = TerminalChunk {
-        at: chunk.at.max(*seen),
-        bytes: Bytes(chunk.bytes.0[skip..].to_vec()),
-    };
-    *seen = end;
-    out.send(fresh).is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1108,7 +826,7 @@ mod tests {
 
     #[test]
     fn a_github_sign_in_that_may_still_be_live_is_said() {
-        let out = |may_still_be_live| has_ended(SignedOutOfGitHub { may_still_be_live });
+        let out = |may_still_be_live| is_out(SignedOutOfGitHub { may_still_be_live });
         assert!(out(false).is_ok());
         let said = out(true).unwrap_err().to_string();
         assert!(said.contains("you're signed out here") && said.contains("revoke it"));
@@ -1136,31 +854,5 @@ mod tests {
             "maximus needs a newer mehd for this"
         );
         assert_eq!(said(ErrorCode::Refused), "no");
-    }
-
-    #[test]
-    fn a_terminal_shows_each_byte_once() {
-        let (out, mut shown) = unbounded_channel();
-        let mut seen = 0;
-        let mut say = |at, text: &str| {
-            assert!(pass_on(
-                TerminalChunk {
-                    at,
-                    bytes: Bytes(text.into())
-                },
-                &mut seen,
-                &out
-            ));
-        };
-        say(0, "hello");
-        say(0, "hel");
-        say(3, "lo, you");
-        say(10, "!");
-        let mut text = String::new();
-        while let Ok(chunk) = shown.try_recv() {
-            assert_eq!(chunk.at as usize, text.len());
-            text += std::str::from_utf8(&chunk.bytes.0).unwrap();
-        }
-        assert_eq!(text, "hello, you!");
     }
 }

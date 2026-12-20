@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::search::{Results, Search, Searched};
+use meh_link::{api::threads::SearchThreads, search::Searched};
 
 struct Two {
     remote: Remote,
@@ -57,7 +57,7 @@ impl Two {
         };
         let id = start.id;
         let app = &self.remote.app;
-        app.post::<ThreadId>("/v1/threads", &start).await.unwrap();
+        app.ask(start).await.unwrap();
         let its = [&self.own, &self.remote.desk].map(Desk::worker);
         let its = its.into_iter().find(|its| its.summary(id).is_ok());
         settled(its.unwrap()).await;
@@ -67,13 +67,12 @@ impl Two {
     }
 
     async fn search(&self, words: &str) -> Searched {
-        let search = Search {
+        let search = SearchThreads {
             words: words.into(),
             project: None,
             file: None,
         };
-        let path = search.path();
-        let mut answers = self.remote.app.stream::<Results>(&path).await.unwrap();
+        let mut answers = self.remote.app.follow(search).await.unwrap();
         let mut searched = Searched::default();
         soon(async {
             while !searched.is_done {

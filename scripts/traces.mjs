@@ -19,7 +19,7 @@ in the memory of \`sentry local\`. Routine requests are left out unless you name
 
 const root = resolve(import.meta.dirname, '..');
 const staged = join(root, 'target/staged/meh');
-const ROUTINE = /\/v1\/(token|challenge|news|index)|\/link\/|\/events$|^update panel| (thread\/(panels|look_in_folder|watch_folder)|worker\/take_part)$/;
+const ROUTINE = /\/v[12]\/(tokens?|challenges?|news|index)|\/link\/|\/events$|^update panel| (thread\/(panels|look_in_folder|watch_folder)|worker\/take_part|ListPanels|LookInFolder|WatchFolder|ListScreens)$/;
 const PREVIOUS = 'sentry.previous_trace';
 const PORTS = [8969, 8970, 8971, 8972, 8973];
 const addressOf = (folder) => join(folder, 'target/traces-to');

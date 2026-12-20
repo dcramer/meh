@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::LettingGo;
-use meh_link::search::Search;
+use meh_link::api::threads::SearchThreads;
 use meh_proto::{event::Archived, id::DeviceId};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -51,7 +51,7 @@ fn lets_go(store: &mut Store, now_ms: u64) -> usize {
 }
 
 fn finds(store: &Store, words: &str) -> bool {
-    let search = Search {
+    let search = SearchThreads {
         words: words.into(),
         project: None,
         file: None,

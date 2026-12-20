@@ -2,12 +2,9 @@ use super::{
     super::requests::remove_device,
     home::{Home, ITS_OWN, OURS, has, on},
 };
-use crate::gateway::{
-    bench::{Worker, at_once},
-    store::Store,
-};
+use crate::gateway::bench::{Worker, at_once};
 use meh_link::api::{Report, UpdateThere, WorkerInfo, members::RemoveDevice};
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::ThreadId;
 
 fn is_removed(home: &Home) {
     let asked = RemoveDevice {
@@ -21,11 +18,6 @@ fn is_listed(home: &Home, thread: ThreadId) -> bool {
     home.listed().contains_key(&thread)
 }
 
-fn still_to_delete(home: &Home, on: DeviceId) -> Vec<ThreadId> {
-    let store = Store::open(&home.bench.database()).unwrap();
-    store.deletions(on).unwrap()
-}
-
 #[tokio::test]
 async fn a_deleted_thread_stays_deleted_when_the_device_it_was_on_is_removed() {
     for said_before in [true, false] {
@@ -37,13 +29,13 @@ async fn a_deleted_thread_stays_deleted_when_the_device_it_was_on_is_removed() {
         if !said_before {
             home.new.reports(home.gateway(), has("tower", &OURS));
         }
-        assert_eq!(still_to_delete(&home, home.new.id), [OURS[1]]);
+        assert_eq!(home.bench.still_to_delete(home.new.id), [OURS[1]]);
         is_removed(&home);
         home.new_comes_back_with(&OURS);
         assert!(!is_listed(&home, OURS[1]));
         let its = [OURS[0], OURS[2]];
         home.new_comes_back_with(&its);
-        assert!(still_to_delete(&home, home.new.id).is_empty());
+        assert!(home.bench.still_to_delete(home.new.id).is_empty());
         assert_eq!(home.on(home.new.id), its.into());
     }
 }
@@ -58,7 +50,7 @@ async fn a_deleted_thread_stays_deleted_once_one_device_did_it() {
     home.old.reports(&gateway, has("tower", &OURS));
     let gone = Report::ThreadGone { thread: OURS[1] };
     home.old.reports(&gateway, gone);
-    assert!(still_to_delete(&home, home.old.id).is_empty());
+    assert!(home.bench.still_to_delete(home.old.id).is_empty());
     home.new_comes_back_with(&OURS);
     assert!(!is_listed(&home, OURS[1]));
 }
@@ -89,7 +81,7 @@ async fn only_the_device_that_has_to_delete_a_thread_says_it_did() {
     elsewhere.reports(&gateway, has("attic", &[]));
     let gone = Report::ThreadGone { thread: OURS[1] };
     elsewhere.reports(&gateway, gone);
-    assert_eq!(still_to_delete(&home, home.old.id), [OURS[1]]);
+    assert_eq!(home.bench.still_to_delete(home.old.id), [OURS[1]]);
     home.old.comes_back(&gateway);
     home.old.reports(&gateway, has("tower", &OURS));
     assert!(!is_listed(&home, OURS[1]));
@@ -106,7 +98,7 @@ async fn a_thread_deleted_twice_goes_from_both_devices() {
     gateway.unlink(elsewhere.id, elsewhere.link);
     home.is_deleted(OURS[1]).await;
     for on in [home.old.id, elsewhere.id] {
-        assert_eq!(still_to_delete(&home, on), [OURS[1]]);
+        assert_eq!(home.bench.still_to_delete(on), [OURS[1]]);
     }
     elsewhere.comes_back(&gateway);
     elsewhere.reports(&gateway, has("attic", &[OURS[1]]));

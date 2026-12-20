@@ -6,7 +6,7 @@ use meh_link::{
         settings::{self, ChangeSettings},
     },
     concern::{Concern, Suspended},
-    search::{Results, Search},
+    search::Results,
 };
 use meh_proto::skills::Picked;
 
@@ -285,12 +285,10 @@ async fn a_phone_reads_starts_and_answers_threads() {
         .stream::<ThreadNews>(&format!("{its}/events"))
         .await
         .unwrap();
-    let search = Search {
-        words: "one".into(),
-        project: None,
-        file: None,
-    };
-    phone.stream::<Results>(&search.path()).await.unwrap();
+    phone
+        .stream::<Results>("/v1/search?words=one")
+        .await
+        .unwrap();
     phone.get::<Value>("/v1/notifications").await.unwrap();
     let seen = json!({"do": "seen"});
     phone.post::<()>("/v1/notifications", &seen).await.unwrap();

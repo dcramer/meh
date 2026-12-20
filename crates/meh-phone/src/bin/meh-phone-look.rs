@@ -188,7 +188,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         notes: Notes::new(),
         message: None,
     };
-    link.start_thread(start).await?;
+    link.ask(start).await?;
     Ok(())
 }
 

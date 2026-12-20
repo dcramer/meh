@@ -1,7 +1,7 @@
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, Step, View, While,
-        components::{agents, connectors, devices::measured, projects, usage::Book},
+        components::{agents, connectors, devices::measured, projects, threads, usage::Book},
         shared::devices,
     },
     log_error,
@@ -23,6 +23,7 @@ pub fn cleaned(step: &Step, info: &mut WorkerInfo) {
 
 pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
     agents::heard(step, worker, &info)?;
+    threads::device_is(step, worker, &info)?;
     devices::worker_is(step, worker, info)
 }
 

@@ -6,19 +6,21 @@ use crate::{
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
     said::Said,
     settings::{By, Queue, Waiting, Wanted, Went, is_an_older_gateways},
+    to_thread::ToThread,
 };
 use meh_link::{
     api::{
-        Endpoint, News, StartThread, ThreadCommand,
+        Endpoint, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
+        threads::{AnswerQuestion, ReadThread},
     },
     client::ClientError,
     shared::State,
 };
 use meh_proto::{
     content::Block,
-    id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProjectId, ThreadId},
 };
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -218,30 +220,26 @@ impl Board {
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
-    pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand) {
-        if let ThreadCommand::Answer { question, answer } = command {
-            self.answer(thread, question, answer, None);
-            return;
-        }
+    pub fn tell(&mut self, told: impl Into<ToThread>) {
+        let told = match told.into() {
+            ToThread::AnswerQuestion(asked) => {
+                self.answer(asked, None);
+                return;
+            }
+            told => told,
+        };
         if let Some(link) = self.link.clone() {
-            let outbox = &mut self.outbox;
-            if outbox.put_away(thread, &command, &self.index, now_ms()) {
+            if self.outbox.put_away(&told, &self.index, now_ms()) {
                 return self.send_what_waits();
             }
-            let asked = link.tell_thread(thread, command.clone());
-            self.show_early(&link, asked, Change::Thread { thread, command });
+            let asked = told.clone().send(&link);
+            self.show_early(&link, asked, Change::Thread(told));
         }
     }
 
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
-    pub fn answer(
-        &mut self,
-        thread: ThreadId,
-        question: QuestionId,
-        text: String,
-        typed: Option<String>,
-    ) -> bool {
+    pub fn answer(&mut self, asked: AnswerQuestion, typed: Option<String>) -> bool {
+        let (thread, question) = (asked.thread, asked.question);
         let Some(link) = self
             .link
             .clone()
@@ -255,15 +253,14 @@ impl Board {
             thread,
             question,
             after: listed.map_or(0, |listed| listed.summary.seq),
-            text: text.clone(),
+            text: asked.answer.clone(),
             typed,
         };
         let number = self.answers.add(writing, now_ms());
-        let answer = text;
-        let asked = link.tell_thread(thread, ThreadCommand::Answer { question, answer });
+        let asked = link.set(asked);
         let happens = self.happens.clone();
         let going = async move {
-            let went = What::AnswerWent(number, asked.await.map(drop));
+            let went = What::AnswerWent(number, asked.await);
             let _ = happens.send(Happened(went));
         };
         link.spawn(going.in_current_span());
@@ -302,13 +299,12 @@ impl Board {
             answers::Notice::Arrived(answer) => return Notice::Answered(answer),
             answers::Notice::Back(answer, why) => (answer, why),
         };
-        let change = Change::Thread {
+        let asked = AnswerQuestion {
             thread: answer.thread,
-            command: ThreadCommand::Answer {
-                question: answer.question,
-                answer: answer.text.clone(),
-            },
+            question: answer.question,
+            answer: answer.text.clone(),
         };
+        let change = Change::Thread(asked.into());
         let problem = Problem {
             what: change.didnt_happen(&self.index),
             why: match why {
@@ -352,14 +348,14 @@ impl Board {
             return false;
         };
         let upto = listed.summary.unread.unwrap_or(listed.summary.seq);
-        self.tell(thread, ThreadCommand::Read { upto });
+        self.tell(ReadThread { thread, upto });
         true
     }
 
     pub fn try_again(&mut self, change: Change) {
         match change {
             Change::Settings(wanted) => self.change(wanted),
-            Change::Thread { thread, command } => self.tell(thread, command),
+            Change::Thread(told) => self.tell(told),
             Change::SeeNotifications(_) => self.see_notifications(),
             Change::ReadNotifications(its) => self.read_notifications(its.ids),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
@@ -559,8 +555,8 @@ impl Board {
                 let what = format!("Couldn't send your message to {title}");
                 Some(Notice::NotSent(thread, Problem::once(what, why.why())))
             }
-            Some(outbox::Notice::NotChanged(thread, command, why)) => {
-                let what = Change::Thread { thread, command }.didnt_happen(&self.index);
+            Some(outbox::Notice::NotChanged(told, why)) => {
+                let what = Change::Thread(told).didnt_happen(&self.index);
                 Some(Notice::Problem(Problem::once(what, why)))
             }
             None => None,
@@ -638,10 +634,7 @@ impl Board {
         } = answered;
         let is_reading = matches!(
             change,
-            Change::Thread {
-                command: ThreadCommand::Read { .. },
-                ..
-            } | Change::SeeNotifications(_)
+            Change::Thread(ToThread::ReadThread(_)) | Change::SeeNotifications(_)
         );
         if is_reading && answer.is_err() {
             match shown {
@@ -693,8 +686,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use base64::{Engine as _, prelude::BASE64_STANDARD};
-    use meh_link::{api::ErrorCode, client::Paired, keys::DeviceKey, tls::GatewayCertificate};
+    use meh_link::{
+        api::{ErrorCode, threads::PinThread},
+        client::Paired,
+        keys::DeviceKey,
+        tls::GatewayCertificate,
+    };
     use meh_proto::id::DeviceId;
+    use meh_proto::id::QuestionId;
     use serde_json::json;
 
     const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
@@ -718,6 +717,19 @@ pub(crate) mod tests {
         (board, happened)
     }
 
+    fn answer(thread: ThreadId, question: QuestionId, answer: &str) -> AnswerQuestion {
+        AnswerQuestion {
+            thread,
+            question,
+            answer: answer.to_owned(),
+        }
+    }
+
+    fn pin(thread: ThreadId) -> PinThread {
+        let pinned = true;
+        PinThread { thread, pinned }
+    }
+
     #[tokio::test]
     async fn a_gateway_that_doesnt_know_a_request_is_named_as_too_old() {
         let (board, _) = board(Bench::new());
@@ -735,15 +747,14 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("Fix the race", |_| {});
         let (mut board, mut happened) = board(bench);
-        let command = ThreadCommand::Pin { pinned: true };
-        board.tell(thread, command.clone());
+        board.tell(pin(thread));
         assert!(board.index.threads[&thread].summary.pinned, "it shows");
         let notices = board.happened(happened.recv().await.unwrap());
         assert!(!board.index.threads[&thread].summary.pinned);
         let problem = Problem {
             what: "Couldn't pin “Fix the race”".into(),
             why: "can't reach atlas".into(),
-            again: Some(Change::Thread { thread, command }),
+            again: Some(Change::Thread(pin(thread).into())),
         };
         assert_eq!(notices, [Notice::Problem(problem)]);
     }
@@ -786,7 +797,7 @@ pub(crate) mod tests {
         board.read(thread);
         board.starts_over();
         board.index.beneath(|it| *it = index);
-        board.tell(thread, ThreadCommand::Pin { pinned: true });
+        board.tell(pin(thread));
         board.happened(happened.recv().await.unwrap());
         let index = Box::new(board.index.beneath(|index| index.clone()));
         board.hears(News::All { index });
@@ -798,7 +809,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |_| {});
         let (mut board, mut happened) = board(bench);
-        board.tell(thread, ThreadCommand::Pin { pinned: true });
+        board.tell(pin(thread));
         board.index.beneath(|index| {
             index.threads.get_mut(&thread).unwrap().summary.pinned = true;
         });
@@ -814,13 +825,13 @@ pub(crate) mod tests {
         let (mut board, mut happened) = board(bench);
         board.has_changed();
         for typed in [Some("Yes".to_owned()), None] {
-            assert!(board.answer(thread, question, "Yes".into(), typed.clone()));
+            assert!(board.answer(answer(thread, question, "Yes"), typed.clone()));
             assert!(board.has_changed() && !board.has_changed());
             let asks = board.index.threads[&thread].summary.question;
             assert_eq!(asks, Some(question), "it asks until the agent has it");
             assert!(board.answers().is_going(question));
             assert!(
-                !board.answer(thread, question, "No".into(), None),
+                !board.answer(answer(thread, question, "No"), None),
                 "one at a time"
             );
             let notices = board.happened(happened.recv().await.unwrap());

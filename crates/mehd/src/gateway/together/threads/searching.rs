@@ -1,0 +1,73 @@
+use crate::gateway::{
+    Gateway, Result,
+    shared::{
+        access::Caller,
+        api::{Goes, Listener},
+    },
+};
+use meh_link::{
+    answer::read,
+    api::{order, threads::SearchThreads},
+    search::{Hit, Results},
+};
+use meh_proto::id::DeviceId;
+use std::{collections::BTreeSet, time::Duration};
+use tokio::sync::mpsc;
+use tracing::Instrument;
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+const WAITING: usize = 16;
+
+pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc::Receiver<Results> {
+    let (out, answers) = mpsc::channel(WAITING);
+    let devices: BTreeSet<_> = gateway.with(|core| {
+        let view = core.view();
+        let threads = view.index().threads.values();
+        let wanted = threads.filter(|its| search.project.is_none_or(|only| only == its.project));
+        wanted.map(|listed| listed.worker).collect()
+    });
+    for worker in devices {
+        let (gateway, by, search) = (gateway.clone(), by.clone(), search.clone());
+        let out = out.clone();
+        let asking = async move {
+            let results = match searches_on(&gateway, &by, worker, search).await {
+                Ok(hits) => Results::Hits { worker, hits },
+                Err(why) => {
+                    tracing::debug!("couldn't search a device: {why}");
+                    Results::NoAnswer { worker }
+                }
+            };
+            let _ = out.send(results).await;
+        };
+        tokio::spawn(asking.in_current_span());
+    }
+    answers
+}
+
+async fn searches_on(
+    gateway: &Gateway,
+    by: &Caller,
+    device: DeviceId,
+    search: SearchThreads,
+) -> Result<Vec<Hit>> {
+    let what = order::Search { search }.into();
+    let told = gateway.ask_device(by, device, None, what, ANSWERS_WITHIN);
+    Ok(read::<order::Search>(told.await?)?)
+}
+
+pub async fn search_threads(
+    gateway: Gateway,
+    caller: Caller,
+    asked: SearchThreads,
+    listener: Listener<Results>,
+) -> Result<Goes> {
+    let mut answers = searches(&gateway, &caller, &asked);
+    Ok(Box::pin(async move {
+        while let Some(results) = answers.recv().await {
+            if !listener.hears(&results).await {
+                return;
+            }
+        }
+        listener.hears(&Results::Done).await;
+    }))
+}

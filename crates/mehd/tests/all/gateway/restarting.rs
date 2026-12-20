@@ -22,6 +22,15 @@ fn has_answered(desk: &Desk, thread: ThreadId, times: usize) -> bool {
     all.iter().filter(is_over).count() == times
 }
 
+fn next_for(thread: ThreadId) -> SendMessage {
+    SendMessage {
+        thread,
+        id: MessageId::made_at(1),
+        content: vec![Block::text(NEXT)],
+        seen: None,
+    }
+}
+
 impl Remote {
     async fn goes(&self) {
         self.desk.set_info(|info| info.update.is_restarting = true);
@@ -72,10 +81,8 @@ async fn what_you_send_while_a_device_restarts_gets_there_once_its_back() {
     let start = remote.new_thread(NEW);
     let new = start.id;
     let (app, sender) = (remote.app.clone(), remote.app.clone());
-    let starting = tokio::spawn(async move { app.post::<ThreadId>("/v1/threads", &start).await });
-    let path = format!("/v1/threads/{old}");
-    let send = json!({"do": "send", "content": [Block::text(NEXT)]});
-    let sending = tokio::spawn(async move { sender.post::<Value>(&path, &send).await });
+    let starting = tokio::spawn(async move { app.ask(start).await });
+    let sending = tokio::spawn(async move { sender.ask(next_for(old)).await });
     let is_asked = async || {
         let audited = remote.net.gateway.audited(100).unwrap();
         let did = |what: &str| audited.iter().any(|it| it.what.contains(what));
@@ -100,9 +107,8 @@ async fn a_message_still_gets_there_when_its_app_closes_meanwhile() {
     let thread = remote.start(FIRST).await;
     settled(remote.desk.worker()).await;
     remote.goes().await;
-    let (app, path) = (remote.app.clone(), format!("/v1/threads/{thread}"));
-    let send = json!({"do": "send", "content": [Block::text(NEXT)]});
-    let sending = tokio::spawn(async move { app.post::<Value>(&path, &send).await });
+    let app = remote.app.clone();
+    let sending = tokio::spawn(async move { app.ask(next_for(thread)).await });
     let is_asked = async || {
         let audited = remote.net.gateway.audited(100).unwrap();
         audited.iter().any(|it| it.what.contains("sent a message"))

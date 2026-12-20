@@ -4,11 +4,7 @@ use super::{
     shared::devices::raise,
     store::{Store, StoreError},
 };
-use meh_link::{
-    answer::{Failure, FailureKind},
-    concern::Concern,
-    release::Version,
-};
+use meh_link::{concern::Concern, release::Version};
 use meh_proto::id::DeviceId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -74,17 +70,6 @@ impl Ages {
 }
 
 impl Core {
-    pub fn only_up_to_date(&self, worker: DeviceId) -> Result<(), GatewayError> {
-        let device = self.settings.state().devices.get(&worker);
-        match device.filter(|device| device.is_outdated()) {
-            Some(device) => {
-                let too_old = Failure::new(FailureKind::TooOld, device.has_to_update());
-                Err(GatewayError::Worker(too_old))
-            }
-            None => Ok(()),
-        }
-    }
-
     fn turns_outdated(&mut self, worker: DeviceId, now: u64) -> bool {
         let info = self.index.workers.get(&worker);
         let too_old =

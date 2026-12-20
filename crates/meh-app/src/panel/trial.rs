@@ -16,8 +16,8 @@ use meh_client::{
 use meh_extensions::Extension;
 use meh_link::{
     api::{
-        ThreadCommand,
         extensions::{AddExtension, ExtensionFrom},
+        threads::{LetTrialRun, LookInFolder, SayTried, StopTrial},
     },
     client::ClientError,
 };
@@ -65,7 +65,11 @@ async fn go(
     thread: Known,
     before: Before,
 ) -> Result<Went, ClientError> {
-    let mut found = InFolder::look(&folder, |look| link.look(thread.id, look)).await?;
+    let mut found = InFolder::look(&folder, |look| {
+        let thread = thread.id;
+        link.ask(LookInFolder { thread, look })
+    })
+    .await?;
     let (files, package) = (std::mem::take(&mut found.read), found.package());
     let loaded = package.as_ref().map_err(Clone::clone);
     let loaded = loaded.and_then(|package| match before {
@@ -205,7 +209,7 @@ impl Shell {
             then(move |shell: &mut Self, _, cx| {
                 let mark = it.mark.clone();
                 if let Some(thread) = shell.side.thread {
-                    shell.tell(thread, ThreadCommand::LetRun { mark }, cx);
+                    shell.tell(LetTrialRun { thread, mark }, cx);
                 }
             })
         };
@@ -231,9 +235,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        let said = link
-            .clone()
-            .run(async move { link.say_tried(thread, tried).await });
+        let said = link.ask(SayTried { thread, tried });
         self.ask_either(said, window, cx, |_, said, _, _| {
             if let Err(why) = said {
                 tracing::warn!("couldn't say how an extension went: {why}");
@@ -299,7 +301,7 @@ impl Shell {
 
     fn stop_trying(&mut self, cx: &mut Context<Self>) {
         if let Some(thread) = self.side.thread {
-            self.tell(thread, ThreadCommand::StopTrying, cx);
+            self.tell(StopTrial { thread }, cx);
         }
     }
 
@@ -354,7 +356,7 @@ impl Shell {
                 return shell.failed(what, &why, cx);
             }
             shell.hub.update(cx, |hub, _| hub.packages.put(package));
-            shell.tell(thread, ThreadCommand::StopTrying, cx);
+            shell.tell(StopTrial { thread }, cx);
         });
     }
 }

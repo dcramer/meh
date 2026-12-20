@@ -1,10 +1,21 @@
+use super::{delete_thread, mark_unread, read_thread, remove_message, sends, starts};
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Worker, allow_writes, summary},
+    bench::{Bench, Laptop, Worker, allow_writes, at_once, summary},
+    components::threads,
+    shared::{access::Caller, api::listens},
 };
+use axum::http::HeaderMap;
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{Report, StartThread, ThreadCommand, What, WorkerInfo, order, parcels::Parcel},
+    api::{
+        ForThread, Listed, Report, Scope, StartThread, ThreadCommand, UnsavedFolder, What,
+        WorkerInfo, order,
+        parcels::Parcel,
+        threads::{
+            DeleteThread, FollowThread, Held, Line, MarkUnread, ReadThread, RemoveMessage, There,
+        },
+    },
     shared::{Profile, Project, Where},
 };
 use meh_proto::{
@@ -16,13 +27,14 @@ use meh_proto::{
 use meh_testing::soon;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::{sync::watch, task::JoinHandle};
 
 struct Home {
     bench: Bench,
     gateway: Gateway,
     near: Worker,
     far: Worker,
+    laptop: Laptop,
     start: StartThread,
     is_older: bool,
 }
@@ -37,7 +49,7 @@ fn message(id: MessageId) -> impl Fn(&What) -> bool {
             return false;
         };
         let send = |command: &ThreadCommand| matches!(command, ThreadCommand::Send { id: its, .. } if *its == Some(id));
-        matches!(command, meh_link::api::ForThread::ThreadCommand(command) if send(command))
+        matches!(command, ForThread::ThreadCommand(command) if send(command))
     }
 }
 
@@ -46,6 +58,7 @@ impl Home {
         let bench = Bench::new();
         let gateway = bench.gateway.clone();
         let (near, far) = (Worker::joins(&gateway, 2), Worker::joins(&gateway, 3));
+        let laptop = Laptop::joins(&gateway);
         let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
         let added = bench.edits(|state| {
             let its = Project {
@@ -88,6 +101,7 @@ impl Home {
             gateway,
             near,
             far,
+            laptop,
             start,
             is_older: false,
         };
@@ -119,7 +133,7 @@ impl Home {
 
     fn starts(&self) -> JoinHandle<Result<DeviceId>> {
         let (gateway, start) = (self.gateway.clone(), self.start.clone());
-        tokio::spawn(async move { gateway.begin(None, start, None, None).await })
+        tokio::spawn(async move { starts(&gateway, None, start, None, None).await })
     }
 
     fn is_not_updated(&mut self) {
@@ -128,12 +142,23 @@ impl Home {
         self.lists();
     }
 
-    fn tells(&self, by: Option<DeviceId>, command: ThreadCommand) -> JoinHandle<Result<Value>> {
-        let (gateway, near, thread) = (self.gateway.clone(), self.near.id, self.start.id);
+    fn someone(&self) -> Caller {
+        let caller = self.gateway.lets_in(self.laptop.id, &[Scope::Admin]);
+        caller.unwrap()
+    }
+
+    fn sends(&self, by: Option<Caller>, message: ThreadCommand) -> JoinHandle<Result<()>> {
+        let (gateway, thread) = (self.gateway.clone(), self.start.id);
         tokio::spawn(async move {
-            let told = gateway.pass_to_thread(near, by, thread, command.into(), None);
-            told.await
+            let sent = sends(&gateway, by.as_ref(), thread, message, None);
+            sent.await.map(drop)
         })
+    }
+
+    fn removes(&self, message: MessageId) -> JoinHandle<Result<()>> {
+        let (gateway, thread) = (self.gateway.clone(), self.start.id);
+        let remove = RemoveMessage { thread, message };
+        tokio::spawn(remove_message(gateway, self.someone(), remove))
     }
 
     fn link_drops(&mut self) {
@@ -150,26 +175,48 @@ impl Home {
     }
 
     fn lists(&self) {
+        self.lists_as(None);
+    }
+
+    fn lists_as(&self, unread: Option<u64>) {
+        let mut summary = summary(self.start.profile);
+        summary.unread = unread;
         let report = Report::Thread {
             thread: self.start.id,
             project: self.start.project,
-            summary: Box::new(summary(self.start.profile)),
+            summary: Box::new(summary),
         };
         self.near.reports(&self.gateway, report);
     }
 
-    async fn is_deleted(&mut self) {
-        let (gateway, thread) = (self.gateway.clone(), self.start.id);
-        let deleting = tokio::spawn(async move {
-            let delete = ThreadCommand::Delete.into();
-            gateway.command(gateway.id(), thread, delete).await
-        });
-        let delete = |what: &What| matches!(what, What::Thread(its) if its.command == ThreadCommand::Delete.into());
-        let order = self.near.is_asked(delete).await;
-        let gone = Report::ThreadGone { thread };
-        self.near.reports(&self.gateway, gone);
-        self.near.answers(&self.gateway, order, &());
-        soon(deleting).await.unwrap().unwrap();
+    fn deletes(&self) -> impl Future<Output = Result<()>> + Send + use<> {
+        let asked = DeleteThread {
+            thread: self.start.id,
+        };
+        delete_thread(self.gateway.clone(), self.someone(), asked)
+    }
+
+    async fn is_deleted(&mut self, unless: Option<Failure>) -> Result<()> {
+        let deleting = tokio::spawn(self.deletes());
+        let order = self.near.is_asked(is_told(ThreadCommand::Delete)).await;
+        let result = unless.map_or(Ok(Value::Null), Err);
+        self.near
+            .reports(&self.gateway, Report::Answer { order, result });
+        soon(deleting).await.unwrap()
+    }
+
+    fn reads(&self, upto: u64) -> Result<()> {
+        let thread = self.start.id;
+        let read = ReadThread { thread, upto };
+        at_once(read_thread(self.gateway.clone(), self.someone(), read))
+    }
+
+    fn listed(&self) -> Listed {
+        self.gateway.index().threads[&self.start.id].clone()
+    }
+
+    fn unread(&self) -> Option<u64> {
+        self.listed().summary.unread
     }
 }
 
@@ -180,6 +227,11 @@ fn say(id: MessageId, seen: Option<u64>) -> ThreadCommand {
         from: None,
         seen,
     }
+}
+
+fn is_told(told: ThreadCommand) -> impl Fn(&What) -> bool {
+    let told = ForThread::from(told);
+    move |what| matches!(what, What::Thread(order::Thread { command, .. }) if *command == told)
 }
 
 fn is_reading(what: &What) -> bool {
@@ -222,7 +274,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
     home.is_older = true;
     home.says_hello(&home.near, true);
     let start = home.start.clone();
-    let refused = home.gateway.begin(None, start, None, parcel()).await;
+    let refused = starts(&home.gateway, None, start, None, parcel()).await;
     assert_eq!(kind(refused), FailureKind::TooOld);
     assert!(home.near.wasnt_asked(start_of(its)));
 
@@ -241,10 +293,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
         from: None,
         seen: None,
     };
-    let near = home.near.id;
-    let told = home
-        .gateway
-        .pass_to_thread(near, None, its, said.into(), parcel());
+    let told = sends(&home.gateway, None, its, said, parcel());
     assert_eq!(kind(told.await), FailureKind::TooOld);
     assert!(
         home.near
@@ -315,7 +364,7 @@ async fn a_start_that_cant_be_saved_isnt_sent() {
 async fn a_start_that_comes_after_its_thread_was_deleted_is_refused() {
     let mut home = Home::new();
     home.lists();
-    home.is_deleted().await;
+    home.is_deleted(None).await.unwrap();
     for _ in 0..2 {
         let refused = soon(home.starts()).await.unwrap();
         assert_eq!(kind(refused), FailureKind::Gone);
@@ -358,7 +407,7 @@ async fn where_a_start_went_is_known_for_thirty_days() {
     let _starting = home.starts();
     home.near.is_asked(start_of(its)).await;
     let core = home.gateway.core();
-    let goes_to = |thread| core.parts.threads.placed_on(thread).unwrap();
+    let goes_to = |thread| core.parts.threads.starts.placed_on(thread).unwrap();
     assert_eq!(goes_to(old), None);
     assert_eq!(goes_to(newer), Some(home.far.id));
 }
@@ -374,7 +423,7 @@ async fn an_agents_message_is_sent_again_as_the_same_when_the_link_drops() {
         from: None,
         seen: None,
     };
-    let sending = home.tells(None, command);
+    let sending = home.sends(None, command);
     home.near.is_asked(message(id)).await;
     home.link_drops();
     let order = home.near.is_asked(message(id)).await;
@@ -388,7 +437,7 @@ async fn an_agents_message_isnt_sent_again_to_a_device_that_would_hear_it_twice(
     let mut home = Home::new();
     home.is_not_updated();
     let id = MessageId::made_at(4);
-    let sending = home.tells(None, say(id, None));
+    let sending = home.sends(None, say(id, None));
     home.near.is_asked(message(id)).await;
     home.link_drops();
     let refused = soon(sending).await.unwrap().unwrap_err();
@@ -398,7 +447,7 @@ async fn an_agents_message_isnt_sent_again_to_a_device_that_would_hear_it_twice(
 
 #[tokio::test]
 async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved_on() {
-    let (id, writer) = (MessageId::made_at(4), DeviceId::made_at(8));
+    let (id, writer) = (MessageId::made_at(4), DeviceId::made_at(9));
     let came = EventKind::UserMessage {
         id,
         content: vec![],
@@ -416,7 +465,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
     ] {
         let mut home = Home::new();
         home.is_not_updated();
-        let sending = home.tells(Some(writer), say(id, Some(4)));
+        let sending = home.sends(Some(home.someone()), say(id, Some(4)));
         let event = |kind| Event {
             seq: 5,
             at_ms: 1,
@@ -435,7 +484,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
         }
         let sent = soon(sending).await.unwrap();
         match goes {
-            Ok(_) => assert_eq!(sent.unwrap(), Value::Null),
+            Ok(_) => sent.unwrap(),
             Err(why) => assert_eq!(kind(sent), why),
         }
         assert!(home.near.wasnt_asked(message(id)));
@@ -451,13 +500,12 @@ async fn a_second_try_waits_for_the_first_and_so_does_a_removal_on_an_older_devi
             home.is_not_updated();
         }
         let id = MessageId::made_at(4);
-        let first = home.tells(Some(DeviceId::made_at(8)), say(id, None));
+        let first = home.sends(Some(home.someone()), say(id, None));
         let order = home.near.is_asked(message(id)).await;
-        let next = match is_older {
-            true => ThreadCommand::Remove { message: id },
-            false => say(id, None),
+        let second = match is_older {
+            true => home.removes(id),
+            false => home.sends(Some(home.someone()), say(id, None)),
         };
-        let second = home.tells(Some(DeviceId::made_at(8)), next);
         tokio::task::yield_now().await;
         assert!(
             home.near
@@ -479,5 +527,153 @@ async fn a_thread_its_device_lost_isnt_taken_for_deleted() {
     home.says_hello(&home.near, true);
     let core = home.gateway.core();
     assert!(!core.index.threads.contains_key(&home.start.id));
-    assert!(core.parts.threads.placed_on(home.start.id).is_ok());
+    assert!(core.parts.threads.starts.placed_on(home.start.id).is_ok());
+}
+
+#[tokio::test]
+async fn deleting_is_one_save_and_its_device_hears_it_once_its_back() {
+    let mut home = Home::new();
+    home.lists();
+    let near = home.near.id;
+    home.gateway.unlink(near, home.near.link);
+    assert!(home.bench.refused_at_each_write(|| at_once(home.deletes())) > 2);
+    assert_eq!(home.bench.still_to_delete(near), [home.start.id]);
+    home.near.comes_back(&home.gateway);
+    let its = (home.start.project, summary(home.start.profile));
+    let hello = Report::Hello {
+        info: WorkerInfo::default(),
+        threads: [(home.start.id, its)].into(),
+        projects: Default::default(),
+        profiles: Default::default(),
+    };
+    home.near.reports(&home.gateway, hello);
+    assert!(home.gateway.index().threads.is_empty());
+    home.near.is_asked(is_told(ThreadCommand::Delete)).await;
+}
+
+#[tokio::test]
+async fn a_thread_its_device_cant_delete_stays_in_the_list() {
+    let mut home = Home::new();
+    home.lists();
+    let before = home.listed();
+    let cant = Failure::new(FailureKind::Other, "its folder can't be removed");
+    assert_eq!(kind(home.is_deleted(Some(cant)).await), FailureKind::Other);
+    assert_eq!(home.listed(), before);
+    assert!(home.bench.still_to_delete(home.near.id).is_empty());
+    let lost = Failure::new(FailureKind::NoThread, "no such thread");
+    home.is_deleted(Some(lost)).await.unwrap();
+    assert!(home.gateway.index().threads.is_empty());
+}
+
+#[tokio::test]
+async fn an_open_thread_goes_on_where_another_device_has_it() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let its = (home.start.project, summary(home.start.profile));
+    let hello = Report::Hello {
+        info: home.gateway.index().workers[&home.far.id].clone(),
+        threads: [(thread, its)].into(),
+        projects: Default::default(),
+        profiles: Default::default(),
+    };
+    home.far.reports(&home.gateway, hello);
+    let asked = FollowThread {
+        thread,
+        after: 0,
+        turns: None,
+    };
+    let (_until_out, session) = watch::channel(());
+    let its = (home.gateway.clone(), home.someone(), asked);
+    let headers = HeaderMap::new();
+    let open = listens(its, session, &headers, threads::follow_thread);
+    let open = open.await.unwrap();
+    home.says_hello(&home.near, true);
+    assert_eq!(home.listed().worker, home.far.id);
+    let watches = |on| {
+        move |what: &What| {
+            matches!(what, What::Watch(order::Watch { thread: its, watch })
+                if *its == thread && *watch == on)
+        }
+    };
+    home.far.is_asked(watches(true)).await;
+    home.far.is_asked(is_reading).await;
+    drop(open);
+    home.far.is_asked(watches(false)).await;
+}
+
+#[tokio::test]
+async fn what_you_read_while_its_device_is_off_stays_read_and_it_hears_so() {
+    let mut home = Home::new();
+    home.lists_as(Some(5));
+    home.gateway.unlink(home.near.id, home.near.link);
+    assert!(home.bench.refused_at_each_write(|| home.reads(6)) > 1);
+    assert_eq!(home.unread(), None);
+
+    home.restarts();
+    assert_eq!(home.unread(), None);
+    home.lists_as(Some(5));
+    assert_eq!(home.unread(), None, "what was read came back");
+    home.lists_as(Some(9));
+    assert_eq!(home.unread(), Some(9), "it went on after that");
+
+    home.reads(9).unwrap();
+    let heard = is_told(ThreadCommand::Read { upto: 9 });
+    home.near.is_asked(heard).await;
+    home.lists_as(None);
+    home.lists_as(Some(8));
+    assert_eq!(
+        home.unread(),
+        Some(8),
+        "its device knew, and says otherwise"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_marked_unread_isnt_read_again_by_what_you_read_before() {
+    let mut home = Home::new();
+    home.lists_as(Some(5));
+    home.reads(5).unwrap();
+    let thread = home.start.id;
+    let asked = MarkUnread { thread };
+    let marking = tokio::spawn(mark_unread(home.gateway.clone(), home.someone(), asked));
+    let told = home.near.is_asked(is_told(ThreadCommand::Unread)).await;
+    home.near.answers(&home.gateway, told, &Value::Null);
+    soon(marking).await.unwrap().unwrap();
+    home.lists_as(Some(5));
+    assert_eq!(home.unread(), Some(5));
+}
+
+#[tokio::test]
+async fn a_thread_comes_with_what_its_device_has_of_it() {
+    let home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let unsaved = UnsavedFolder {
+        thread,
+        uncommitted: true,
+        unpushed: 2,
+    };
+    let mut info = home.gateway.index().workers[&home.near.id].clone();
+    info.threads.stale.insert(thread);
+    info.threads.unsaved.push(unsaved.clone());
+    info.threads.line = Some(Line {
+        most: 2,
+        threads: vec![ThreadId::made_at(9), thread],
+    });
+    home.near
+        .reports(&home.gateway, Report::Info { info: info.clone() });
+    let has = |held, is_stale| There {
+        held: Some(held),
+        is_stale,
+        unsaved: Some(unsaved.clone()),
+    };
+    let in_line = Held::Limit { most: 2, ahead: 1 };
+    assert_eq!(home.listed().there, has(in_line, true));
+    home.lists_as(Some(5));
+    assert_eq!(home.listed().there, has(in_line, true));
+    home.gateway.unlink(home.near.id, home.near.link);
+    assert_eq!(home.listed().there, has(Held::Away, false));
+    let again = home.bench.opened_again();
+    assert_eq!(again.index().threads[&thread].there, has(Held::Away, false));
 }

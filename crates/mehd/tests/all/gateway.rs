@@ -3,11 +3,12 @@ use meh_link::{
     answer::FailureKind,
     api::{
         AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Input, Moved, News,
-        Open, PutAway, StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why,
+        Open, StartThread, SuggestionAct, ThreadCommand, ThreadNews, UnsavedFolder, Why,
         WorkerCommand, WorkerInfo, connectors,
         devices::{FollowNews, GetIndex},
         for_worker,
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
+        threads::*,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -25,12 +26,10 @@ use meh_proto::{
     extension::Works,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     known::Known,
-    outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
     skills::Skill,
     thread::{Mark, Summary},
-    ui::{Shown, Tab},
 };
 use meh_testing::soon;
 use mehd::{
@@ -101,6 +100,7 @@ mod serving;
 mod settling;
 mod signing_out;
 mod skills;
+mod threads;
 mod trying;
 mod usage;
 mod work;
@@ -924,30 +924,44 @@ impl Remote {
             notes: Default::default(),
             message: None,
         };
-        let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
-        assert_eq!(id, start.id);
-        assert_eq!(
-            self.app
-                .post::<ThreadId>("/v1/threads", &start)
-                .await
-                .unwrap(),
-            id
-        );
+        let id = start.id;
+        for _ in ["once", "again"] {
+            let started = self.app.ask(start.clone()).await.unwrap();
+            assert_eq!((started.thread, started.device), (id, Some(self.worker)));
+        }
         let is_listed = async || self.net.gateway.index().threads.contains_key(&id);
         meh_testing::until(is_listed, |is_listed| *is_listed).await;
         id
     }
 
-    async fn send(&self, thread: ThreadId, text: &str) -> Result<Value, ClientError> {
-        let command = ThreadCommand::Send {
-            seen: None,
-            id: Some(MessageId::made_at(1)),
+    async fn send(&self, thread: ThreadId, text: &str) -> Result<(), ClientError> {
+        let message = SendMessage {
+            thread,
+            id: MessageId::made_at(1),
             content: vec![Block::text(text)],
-            from: None,
+            seen: None,
         };
-        let path = format!("/v1/threads/{thread}");
-        self.app.post::<Value>(&path, &command).await?;
-        self.app.post(&path, &command).await
+        self.app.ask(message.clone()).await?;
+        self.app.ask(message).await
+    }
+
+    async fn is_offline(&self) {
+        let is_offline = async || !self.net.gateway.index().workers[&self.worker].online;
+        meh_testing::until(is_offline, |is_offline| *is_offline).await;
+    }
+
+    async fn follow(&self, thread: ThreadId) -> Stream<ThreadNews> {
+        self.follow_after(thread, 0).await
+    }
+
+    async fn follow_after(&self, thread: ThreadId, after: u64) -> Stream<ThreadNews> {
+        let turns = None;
+        let asked = FollowThread {
+            thread,
+            after,
+            turns,
+        };
+        self.app.follow(asked).await.unwrap()
     }
 }
 
@@ -995,9 +1009,8 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     let mut remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let thread = remote.start("one").await;
-    let path = format!("/v1/threads/{thread}/events");
     let mut seen = vec![];
-    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let mut events = remote.follow(thread).await;
     assert_eq!(turn(&mut events, &mut seen).await, "one");
     remote.send(thread, "two").await.unwrap();
     assert_eq!(turn(&mut events, &mut seen).await, "two");
@@ -1013,11 +1026,7 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     drop(events);
     remote.send(thread, "three").await.unwrap();
     let last = *seen.last().unwrap();
-    let mut events = remote
-        .app
-        .stream::<ThreadNews>(&format!("{path}?after={last}"))
-        .await
-        .unwrap();
+    let mut events = remote.follow_after(thread, last).await;
     assert_eq!(turn(&mut events, &mut seen).await, "three");
 
     remote.link.abort();
@@ -1175,7 +1184,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         notes: Default::default(),
         message: None,
     };
-    let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
+    let gone = r.app.ask(start).await;
     let why = gone.unwrap_err().to_string();
     assert!(why.contains("isn't there anymore"), "{why}");
 }
@@ -1291,15 +1300,17 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("run cargo test").await;
-    let path = format!("/v1/threads/{thread}");
-    let all = format!("{path}/events");
-    let mut watching = remote.app.stream::<ThreadNews>(&all).await.unwrap();
+    let mut watching = remote.follow(thread).await;
     let first_end = until_over(&mut watching).await;
     remote.send(thread, "run cargo build").await.unwrap();
     let end = until_over(&mut watching).await;
 
-    let events = format!("{path}/events?turns=1");
-    let mut events = remote.app.stream::<ThreadNews>(&events).await.unwrap();
+    let with_the_last_turn = |after| FollowThread {
+        thread,
+        after,
+        turns: Some(1),
+    };
+    let mut events = remote.app.follow(with_the_last_turn(0)).await.unwrap();
     let ThreadNews::Turns { page } = next(&mut events).await else {
         panic!("a page of turns comes first");
     };
@@ -1313,12 +1324,16 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
     assert_eq!(skipped.len(), 1);
     assert_eq!(next(&mut events).await, ThreadNews::CaughtUp);
 
-    let older = format!("{path}/turns?before={}", newest.first);
-    let older: TurnPage = remote.app.get(&older).await.unwrap();
+    let older = ListTurns {
+        thread,
+        before: Some(newest.first),
+        limit: None,
+    };
+    let older = remote.app.ask(older).await.unwrap();
     assert_eq!((older.turns[0].first, older.before), (1, None));
 
-    let whole = format!("{path}/turns/{}", skipped[0].seq);
-    let whole: Turn = remote.app.get(&whole).await.unwrap();
+    let seq = skipped[0].seq;
+    let whole = remote.app.ask(ReadTurn { thread, seq }).await.unwrap();
     assert_eq!((whole.first, whole.last), (newest.first, newest.last));
     let brief =
         |event: &Event| matches!(&event.kind, EventKind::Step(step) if step.brief.is_some());
@@ -1330,8 +1345,7 @@ async fn a_thread_comes_by_turns_and_then_as_it_happens() {
     };
     assert_eq!(event.seq, end + 1);
 
-    let path = format!("{path}/events?turns=1&after={end}");
-    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let mut events = remote.app.follow(with_the_last_turn(end)).await.unwrap();
     let ThreadNews::Event { event } = next(&mut events).await else {
         panic!("an app that is only a little behind gets what it missed");
     };
@@ -1355,7 +1369,6 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("run cargo test").await;
-    let path = format!("/v1/threads/{thread}/events");
     let tests = Some(Tests {
         passed: 40,
         failed: 2,
@@ -1365,7 +1378,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
         tests,
         is_gone: false,
     });
-    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let mut events = remote.follow(thread).await;
     let (seq, kept) = next_step(&mut events).await;
     assert_eq!(
         (kept.brief, &kept.result[..]),
@@ -1379,11 +1392,18 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
         (brief, &[Block::text("")][..])
     );
 
-    let path = format!("/v1/threads/{thread}/log?after={}&limit=2", seq - 1);
-    let several: Vec<Event> = remote.app.get(&path).await.unwrap();
-    assert!(several.iter().all(|event| event.clone().brief() == *event));
-    let path = format!("/v1/threads/{thread}/log?after={}&limit=1", seq - 1);
-    let log: Vec<Event> = remote.app.get(&path).await.unwrap();
+    let log = async |whole| {
+        let asked = ListEvents {
+            thread,
+            after: seq - 1,
+            limit: Some(1),
+            whole,
+        };
+        remote.app.ask(asked).await.unwrap().items
+    };
+    let in_brief = log(false).await;
+    assert_eq!(in_brief[0].clone().brief(), in_brief[0]);
+    let log = log(true).await;
     let [
         Event {
             kind: EventKind::Step(asked),
@@ -1408,8 +1428,7 @@ async fn a_thread_is_named_once_after_what_you_asked() {
         listed.is_some_and(|listed| listed.summary.title == "Fix the token race")
     };
     until(&mut news, &mut index, is_named).await;
-    let path = format!("/v1/threads/{thread}/events");
-    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let mut events = remote.follow(thread).await;
     assert_eq!(turn(&mut events, &mut vec![]).await, "tokens race");
     remote.send(thread, "two").await.unwrap();
     assert_eq!(turn(&mut events, &mut vec![]).await, "two");
@@ -1430,23 +1449,30 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     }
     let open = || worker.suggestions(thread).unwrap();
     let ids: Vec<_> = open().iter().map(|suggestion| suggestion.id).collect();
-    let act = async |at: usize, act: &str| {
-        let command = json!({"do": "suggestion", "suggestion": ids[at], "act": act});
-        let path = format!("/v1/threads/{thread}");
-        remote.app.post::<Value>(&path, &command).await
+    let act = async |at: usize, act: SuggestionAct| {
+        let suggestion = ids[at];
+        let asked = ActOnSuggestion {
+            thread,
+            suggestion,
+            act,
+        };
+        remote.app.ask(asked).await
     };
 
-    act(0, "start").await.unwrap();
-    act(0, "start").await.unwrap();
-    assert!(act(0, "here").await.is_err(), "it was started already");
+    act(0, SuggestionAct::Start).await.unwrap();
+    act(0, SuggestionAct::Start).await.unwrap();
+    assert!(
+        act(0, SuggestionAct::Here).await.is_err(),
+        "it was started already"
+    );
     let id: ThreadId = ids[0].to_string().parse().unwrap();
     let own = worker.summary(id).unwrap();
     assert_eq!((own.title.as_str(), own.parent), ("Fix the footer", None));
     assert!(told(&remote.desk, id).contains("Fix the footer on phones"));
 
-    act(1, "here").await.unwrap();
+    act(1, SuggestionAct::Here).await.unwrap();
     assert!(told(&remote.desk, thread).contains("Fix the header\\n\\nFix the header on phones"));
-    act(2, "dismiss").await.unwrap();
+    act(2, SuggestionAct::Dismiss).await.unwrap();
     assert!(open().is_empty());
 }
 
@@ -1467,13 +1493,10 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         })
     };
     until(&mut news, &mut index, finished).await;
-    let tell = async |thread: ThreadId, command: ThreadCommand| {
-        let path = format!("/v1/threads/{thread}");
-        remote.app.post::<Value>(&path, &command).await.unwrap();
-    };
-    let upto = index.threads[&pinned].summary.seq;
-    tell(pinned, ThreadCommand::Read { upto }).await;
-    tell(pinned, ThreadCommand::Pin { pinned: true }).await;
+    let (thread, upto) = (pinned, index.threads[&pinned].summary.seq);
+    let pin = async |pinned| remote.app.ask(PinThread { thread, pinned }).await.unwrap();
+    remote.app.ask(ReadThread { thread, upto }).await.unwrap();
+    pin(true).await;
 
     let at_once = Archiving {
         merged_after_ms: Some(0),
@@ -1484,7 +1507,7 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     remote.desk.archive_finished(&at_once).await.unwrap();
     assert_eq!(archived(), [None, Some(Archived::Empty), None, None]);
 
-    tell(pinned, ThreadCommand::Pin { pinned: false }).await;
+    pin(false).await;
     remote.desk.archive_finished(&at_once).await.unwrap();
     let empty = Some(Archived::Empty);
     assert_eq!(archived(), [empty, empty, None, None]);
@@ -1504,11 +1527,7 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
         })
     };
     until(&mut news, &mut index, finished).await;
-    let path = format!("/v1/threads/{thread}");
-    let look = async || -> Vec<UnsavedFolder> {
-        let unsaved = json!({"do": "unsaved_folders"});
-        remote.app.post(&path, &unsaved).await.unwrap()
-    };
+    let look = async || remote.app.ask(ListUnsaved { thread }).await.unwrap();
     assert_eq!(look().await, []);
 
     let worker = remote.desk.worker();
@@ -1529,10 +1548,9 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
         unpushed: 1,
         ..changed(below)
     };
-    let archive = ThreadCommand::Archive {
-        drop_folders: vec![changed(thread), before_it_changed],
-    };
-    let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
+    let folders = vec![changed(thread), before_it_changed];
+    let archive = ArchiveAndDrop { thread, folders };
+    let put_away = remote.app.ask(archive).await.unwrap();
     assert_eq!(put_away.unsaved, [changed(below)]);
     assert_eq!(look().await, [], "it's archived, so it was looked at");
     let kept = |index: &Index| index.workers[&remote.worker].threads.unsaved == [changed(below)];
@@ -1564,20 +1582,15 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
     worker.archive(done, Archived::ByHand).await.unwrap();
     let before = worker.summary(done).unwrap();
 
-    let path = format!("/v1/threads/{top}");
-    let look = json!({"do": "unsaved_folders"});
-    let unsaved: Vec<UnsavedFolder> = remote.app.post(&path, &look).await.unwrap();
+    let unsaved = remote.app.ask(ListUnsaved { thread: top }).await.unwrap();
     let mut looked_at: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
     looked_at.sort_unstable();
     let mut wanted = [top, below_done, open];
     wanted.sort_unstable();
     assert_eq!(looked_at, wanted);
 
-    let archive = ThreadCommand::Archive {
-        drop_folders: vec![],
-    };
-    let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
-    assert_eq!(put_away, PutAway::default());
+    let put_away = remote.app.ask(ArchiveThread { thread: top }).await.unwrap();
+    assert_eq!(put_away.unsaved, []);
     let archived = |id| worker.summary(id).unwrap().archived;
     let along = Some(Archived::WithParent);
     assert_eq!(
@@ -1607,8 +1620,7 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
         )
         .await;
     };
-    let path = format!("/v1/threads/{thread}/events");
-    let mut stream = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let mut stream = remote.follow(thread).await;
     open(true).await;
     while stream.next().await.unwrap() != ThreadNews::CaughtUp {}
     drop(stream);
@@ -1780,12 +1792,7 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
         !index.workers[&remote.worker].online
     })
     .await;
-    let path = format!("/v1/threads/{thread}");
-    remote
-        .app
-        .post::<Value>(&path, &ThreadCommand::Delete)
-        .await
-        .unwrap();
+    remote.app.ask(DeleteThread { thread }).await.unwrap();
     until(&mut news, &mut index, |index| index.threads.is_empty()).await;
     assert!(remote.desk.worker().summary(thread).is_ok(), "not yet");
     remote.link = tokio::spawn(link::stay_linked(
@@ -1849,16 +1856,18 @@ async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stop
     let memory = [(thread, 640_000_000), (ThreadId::made_at(2), 1 << 30)];
     let load = nearly_out_of_memory();
     remote.desk.has_measured(1, &load, memory.into());
-    let path = format!("/v1/threads/{thread}");
     let says = async || {
-        let panels = json!({"do": "panels"});
-        let tabs: Vec<Tab> = remote.app.post(&path, &panels).await.unwrap();
+        let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
         let info = tabs.into_iter().find(|tab| tab.id == "info").unwrap();
         info.glance.map(|glance| glance.says)
     };
     assert_eq!(says().await.as_deref(), Some("640 MB"));
-    let stop = json!({"do": "panel", "panel": "info", "action": {"do": "stop"}});
-    remote.app.post::<Shown>(&path, &stop).await.unwrap();
+    let stop = UsePanel {
+        thread,
+        panel: "info".into(),
+        action: json!({"do": "stop"}),
+    };
+    remote.app.ask(stop).await.unwrap();
     assert_eq!(says().await, None);
 }
 
@@ -2055,7 +2064,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         notes: Default::default(),
         message: None,
     };
-    let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    let parent = remote.app.ask(start).await.unwrap().thread;
     let folder = here.worker().local(parent).unwrap().worktree.path;
     std::fs::write(folder.join("plan"), "plan").unwrap();
     git(
@@ -2209,11 +2218,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert_eq!(sent, "Sent.");
     let waits = use_tool("wait", wait.clone()).await.unwrap();
     assert!(waits.contains("End your turn now"), "{waits}");
-    let of_child = format!("/v1/threads/{child}");
-    let tell = async |command: ThreadCommand| {
-        remote.app.post::<Value>(&of_child, &command).await.unwrap();
-    };
-    tell(ThreadCommand::Interrupt).await;
+    remote.app.ask(StopThread { thread: child }).await.unwrap();
     let its_note = |told: &String| told.contains("needs you.");
     meh_testing::until(async || told(&here, parent), its_note).await;
     let and_this = json!({"thread": child, "message": "And this"});
@@ -2227,13 +2232,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let is_told_again = |told: &String| told.matches("needs you.").count() == 2;
     meh_testing::until(async || told(&here, parent), is_told_again).await;
     there.worker().let_turns();
-    tell(ThreadCommand::Send {
-        seen: None,
-        id: None,
-        content: vec![Block::text("Go on")],
-        from: None,
-    })
-    .await;
+    remote.send(child, "Go on").await.unwrap();
     let said = async || there.worker().last_message(child).unwrap().unwrap();
     meh_testing::until(said, |said| {
         said.contains("And this") && said.contains("Go on")
@@ -2285,16 +2284,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         |online| !online,
     )
     .await;
-    remote
-        .app
-        .post::<Value>(
-            &format!("/v1/threads/{parent}"),
-            &ThreadCommand::Archive {
-                drop_folders: vec![],
-            },
-        )
-        .await
-        .unwrap();
+    let thread = parent;
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
     let refused = use_tool("thread_send", json!({"thread": child, "message": "x"}))
         .await
         .unwrap_err();
@@ -2314,20 +2305,15 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let listed = async || gateway.index().threads[&child].summary.clone();
     meh_testing::until(listed, is_archived).await;
 
-    let path = format!("/v1/threads/{parent}");
-    remote
-        .app
-        .post::<Value>(&path, &ThreadCommand::Restore)
-        .await
-        .unwrap();
+    remote.app.ask(RestoreThread { thread }).await.unwrap();
     assert!(there.worker().summary(child).unwrap().archived.is_none());
-    remote
-        .app
-        .post::<Value>(&path, &ThreadCommand::Delete)
-        .await
-        .unwrap();
-    assert!(here.worker().summary(parent).is_err() && there.worker().summary(child).is_err());
+    remote.app.ask(DeleteThread { thread }).await.unwrap();
     meh_testing::until(async || gateway.index().threads, BTreeMap::is_empty).await;
+    let are_gone = async || {
+        let (parents, childs) = (here.worker().summary(parent), there.worker().summary(child));
+        parents.is_err() && childs.is_err()
+    };
+    meh_testing::until(are_gone, |are_gone| *are_gone).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2351,7 +2337,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         message: None,
     };
     let refused = async |on: Where| {
-        let result = remote.app.post::<ThreadId>("/v1/threads", &start(on)).await;
+        let result = remote.app.ask(start(on)).await;
         result.unwrap_err().to_string()
     };
     let work = || Some("Work".to_owned());
@@ -2404,9 +2390,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         state.projects.values().any(|it| it.group.is_some())
     })
     .await;
-    let start = start(own.clone());
-    let started = remote.app.post::<ThreadId>("/v1/threads", &start);
-    started.await.unwrap();
+    remote.app.ask(start(own.clone())).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3172,21 +3156,7 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
     )
     .await;
     assert!(remote.desk.used_agents().is_empty());
-    let content = vec![Block::text("more")];
-    let path = format!("/v1/threads/{thread}");
-    let sent = remote
-        .app
-        .post::<Value>(
-            &path,
-            &ThreadCommand::Send {
-                seen: None,
-                id: None,
-                content,
-                from: None,
-            },
-        )
-        .await;
-    let refused = sent.unwrap_err().to_string();
+    let refused = remote.send(thread, "more").await.unwrap_err().to_string();
     assert!(
         refused.starts_with("gpu-01 doesn't run threads any more"),
         "{refused}"

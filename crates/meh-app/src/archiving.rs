@@ -6,8 +6,11 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{folders, outbox::is_starting, sidebar};
-use meh_link::api::{ThreadCommand, UnsavedFolder};
+use meh_client::{folders, outbox::is_starting, sidebar, to_thread::ToThread};
+use meh_link::api::{
+    UnsavedFolder,
+    threads::{ArchiveAndDrop, ArchiveThread, ListUnsaved},
+};
 use meh_proto::id::ThreadId;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -85,7 +88,7 @@ impl Shell {
         let Some(link) = self.link(cx).filter(|_| is_online) else {
             return self.archiving.found(thread, vec![]);
         };
-        let asked = link.unsaved_folders(thread);
+        let asked = link.ask(ListUnsaved { thread });
         self.ask_either(asked, window, cx, move |shell, unsaved, window, cx| {
             let unsaved = unsaved.unwrap_or_else(|error| {
                 tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't ask about unsaved work before archiving");
@@ -210,22 +213,18 @@ impl Shell {
         }
         let index = &self.hub.read(cx).index;
         let Some(asks) = folders::before_archiving(index, thread, &unsaved) else {
-            let archive = ThreadCommand::Archive {
-                drop_folders: vec![],
-            };
-            return self.put_away(thread, archive, window, cx);
+            return self.put_away(ArchiveThread { thread }, window, cx);
         };
         let starts_ticked = asks.folders.as_ref().is_some_and(|it| it.starts_ticked);
         let deletes_folders = Rc::new(Cell::new(starts_ticked));
         let is_ticked = deletes_folders.clone();
         let archive = then(move |shell, window, cx| {
-            let drop_folders = if is_ticked.get() {
-                unsaved.clone()
-            } else {
-                vec![]
+            let folders = unsaved.clone();
+            let archive: ToThread = match is_ticked.get() && !folders.is_empty() {
+                true => ArchiveAndDrop { thread, folders }.into(),
+                false => ArchiveThread { thread }.into(),
             };
-            let archive = ThreadCommand::Archive { drop_folders };
-            shell.put_away(thread, archive, window, cx);
+            shell.put_away(archive, window, cx);
         });
         self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
         if let Some(folders) = asks.folders {

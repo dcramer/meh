@@ -44,9 +44,10 @@ use meh_client::{
     sidebar::{self, Page, Showing, State},
     skills,
     tabs::local_port,
+    to_thread::ToThread,
 };
 use meh_desktop::prefs;
-use meh_link::api::{Index, ThreadCommand};
+use meh_link::api::{Index, threads::MarkUnread};
 use meh_proto::{
     content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -492,23 +493,23 @@ impl Shell {
         self.hub.read(cx).link.clone()
     }
 
-    pub fn tell(&self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| hub.tell(thread, command, cx));
+    pub fn tell(&self, told: impl Into<ToThread>, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.tell(told, cx));
     }
 
     pub fn put_away(
         &mut self,
-        thread: ThreadId,
-        command: ThreadCommand,
+        told: impl Into<ToThread>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let told = told.into();
         let index = &self.hub.read(cx).index;
         let left = match self.at {
-            At::Thread(open) => sidebar::project_left(index, open, thread),
+            At::Thread(open) => sidebar::project_left(index, open, told.thread()),
             _ => None,
         };
-        self.tell(thread, command, cx);
+        self.tell(told, cx);
         if let Some(project) = left {
             self.go(At::New(Some(project)), window, cx);
         }
@@ -639,7 +640,7 @@ impl Shell {
 
     pub fn leave_unread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         self.left_unread = Some(thread);
-        self.tell(thread, ThreadCommand::Unread, cx);
+        self.tell(MarkUnread { thread }, cx);
     }
 
     pub fn tell_pages_whats_around(&self, cx: &mut Context<Self>) {
@@ -1287,7 +1288,7 @@ impl Shell {
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let note = notes::current(&hub.index, meh_client::now_ms())?;
+        let note = notes::current(&hub.index)?;
         let mut row = div()
             .flex()
             .flex_none()
@@ -1299,17 +1300,13 @@ impl Shell {
             .text_size(ui::CONTROL)
             .text_color(look.quiet)
             .child(div().min_w_0().truncate().child(note.text().to_owned()));
-        for (at, (label, commands)) in note.choices().into_iter().enumerate() {
+        for (at, (label, told)) in note.choices().into_iter().enumerate() {
             row = row.child(ui::button(("note", at), label, Weight::Quiet, cx).on_click(
-                cx.listener(move |shell, _, window, cx| {
-                    for (thread, command) in commands.clone() {
-                        match command {
-                            ThreadCommand::Archive { .. } => {
-                                shell.archive_or_ask(thread, window, cx);
-                            }
-                            _ => shell.tell(thread, command, cx),
-                        }
+                cx.listener(move |shell, _, window, cx| match &told {
+                    ToThread::ArchiveThread(asked) => {
+                        shell.archive_or_ask(asked.thread, window, cx);
                     }
+                    told => shell.tell(told.clone(), cx),
                 }),
             ));
         }

@@ -1,5 +1,11 @@
-use crate::blocks::reworded;
-use meh_link::api::{SuggestionAct, ThreadCommand};
+use crate::{blocks::reworded, to_thread::ToThread};
+use meh_link::api::{
+    SuggestionAct,
+    threads::{
+        ActOnSuggestion, CancelWait, DontResume, EditMessage, MoveMessage, RemoveMessage, StopTask,
+        StopThread,
+    },
+};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
@@ -192,31 +198,52 @@ pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard
 }
 
 impl Said {
-    pub fn command(&self, events: &[Event]) -> Option<ThreadCommand> {
+    pub fn tells(&self, thread: ThreadId, events: &[Event]) -> Option<ToThread> {
         Some(match self {
-            Self::DontResume => ThreadCommand::DontResume,
-            Self::StopAndSend => ThreadCommand::Interrupt,
+            Self::DontResume => DontResume { thread }.into(),
+            Self::StopAndSend => StopThread { thread }.into(),
             Self::EditMessage { message, text } => {
-                let content = reworded(queued(events, *message)?, text);
+                let (message, content) = (*message, reworded(queued(events, *message)?, text));
                 match content.is_empty() {
-                    true => ThreadCommand::Remove { message: *message },
-                    false => ThreadCommand::Edit {
-                        message: *message,
+                    true => RemoveMessage { thread, message }.into(),
+                    false => EditMessage {
+                        thread,
+                        message,
                         content,
-                    },
+                    }
+                    .into(),
                 }
             }
-            Self::RemoveMessage { message } => ThreadCommand::Remove { message: *message },
-            Self::MoveMessage { message, before } => ThreadCommand::Move {
-                message: *message,
-                before: *before,
-            },
-            Self::CancelWait { wait } => ThreadCommand::CancelWait { wait: *wait },
-            Self::Suggestion { suggestion, act } => ThreadCommand::Suggestion {
-                suggestion: *suggestion,
-                act: *act,
-            },
-            Self::StopTask { task } => ThreadCommand::StopTask { task: task.clone() },
+            Self::RemoveMessage { message } => {
+                let message = *message;
+                RemoveMessage { thread, message }.into()
+            }
+            Self::MoveMessage { message, before } => {
+                let (message, before) = (*message, *before);
+                MoveMessage {
+                    thread,
+                    message,
+                    before,
+                }
+                .into()
+            }
+            Self::CancelWait { wait } => {
+                let wait = *wait;
+                CancelWait { thread, wait }.into()
+            }
+            Self::Suggestion { suggestion, act } => {
+                let (suggestion, act) = (*suggestion, *act);
+                ActOnSuggestion {
+                    thread,
+                    suggestion,
+                    act,
+                }
+                .into()
+            }
+            Self::StopTask { task } => {
+                let task = task.clone();
+                StopTask { thread, task }.into()
+            }
             _ => return None,
         })
     }
@@ -328,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_queued_message_you_edit_keeps_its_pictures() {
-        let message = MessageId::made_at(1);
+        let (thread, message) = (ThreadId::made_at(1), MessageId::made_at(1));
         let edited = EventKind::MessageEdited {
             id: message,
             content: vec![Block::text("Look there"), picture()],
@@ -339,24 +366,30 @@ mod tests {
         ];
         let edits = |message, text: &str| {
             let text = text.to_owned();
-            Said::EditMessage { message, text }.command(&events)
+            Said::EditMessage { message, text }.tells(thread, &events)
         };
         let content = vec![picture(), Block::text("Look here")];
-        let edit = ThreadCommand::Edit { message, content };
-        assert_eq!(edits(message, " Look here "), Some(edit));
+        let edit = |content| {
+            let edit = EditMessage {
+                thread,
+                message,
+                content,
+            };
+            Some(edit.into())
+        };
+        assert_eq!(edits(message, " Look here "), edit(content));
         let content = vec![picture()];
-        let only_the_picture = ThreadCommand::Edit { message, content };
-        assert_eq!(edits(message, " "), Some(only_the_picture));
+        assert_eq!(edits(message, " "), edit(content));
         assert_eq!(edits(MessageId::made_at(2), "Look here"), None);
     }
 
     #[test]
     fn a_queued_message_without_anything_left_is_removed() {
-        let message = MessageId::made_at(1);
+        let (thread, message) = (ThreadId::made_at(1), MessageId::made_at(1));
         let events = [event(1, sent(message, vec![Block::text("Look")]))];
         let text = " ".to_owned();
-        let command = Said::EditMessage { message, text }.command(&events);
-        assert_eq!(command, Some(ThreadCommand::Remove { message }));
+        let told = Said::EditMessage { message, text }.tells(thread, &events);
+        assert_eq!(told, Some(RemoveMessage { thread, message }.into()));
     }
 
     #[test]

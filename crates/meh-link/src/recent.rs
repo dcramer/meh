@@ -82,11 +82,7 @@ mod tests {
             let (seq, at_ms) = (1, 1);
             let summary = Summary::start(&Event { seq, at_ms, kind }).unwrap();
             let (id, worker) = (ThreadId::made_at(self.next), DeviceId::made_at(self.next));
-            let listed = Listed {
-                worker,
-                project,
-                summary,
-            };
+            let listed = Listed::new(worker, project, summary);
             self.index.threads.insert(id, listed);
             id
         }

@@ -9,23 +9,17 @@ pub mod changes;
 mod commands;
 mod components;
 mod connectors;
-mod copies;
-mod following;
-mod for_agents;
 mod for_requests;
 pub mod github;
 mod handing;
 pub mod http;
-mod its_projects;
 pub mod kept;
 mod lending;
 mod links;
 mod moving;
 mod not_redone;
 mod reports;
-mod restarting;
 mod save;
-mod search;
 mod shared;
 mod store;
 mod together;
@@ -42,12 +36,11 @@ use ages::Ages;
 use base::{Board, Keep, Work, log, secrets::Secrets};
 use builds::Builds;
 use components::{agents::OpenAi, members};
-use following::Watched;
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ConnectorKey, GitHub as Account, Index, Moved, Notifications, TerminalChunk,
+        ConnectorKey, GitHub as Account, Index, Moved, Notifications,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
@@ -56,10 +49,7 @@ use meh_link::{
     shared::{Device, Refused, setting::CantSet},
     tls::GatewayCertificate,
 };
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    profile::Harness,
-};
+use meh_proto::{id::DeviceId, profile::Harness};
 use moving::Expecting;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
@@ -69,12 +59,12 @@ use shared::{
     settings::Settings,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, MutexGuard, OnceLock, Weak},
 };
 use store::Store;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::Notify;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -171,10 +161,6 @@ struct Core {
     ages: Ages,
     links: Links,
     devices: Devices,
-    watches: HashMap<ThreadId, Watched>,
-    terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
-    copies: copies::Copies,
-    sending: components::threads::OneAtATime,
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
@@ -246,7 +232,7 @@ impl Gateway {
             (parts, known)
         };
         let newest = changes::newest(None, settings.state());
-        let index = Index {
+        let mut index = Index {
             remembers_starts: true,
             state: settings.state().clone(),
             newest,
@@ -275,6 +261,7 @@ impl Gateway {
             repositories_to_confirm: vec![],
             may_answer: members::may_answer(settings.state()),
         };
+        components::threads::join(&mut index);
         let builds = Builds::open(dir, &store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let identity = Identity {
@@ -295,10 +282,6 @@ impl Gateway {
             ages,
             links: Links::default(),
             devices: Devices::default(),
-            watches: HashMap::new(),
-            terminals: HashMap::new(),
-            copies: copies::Copies::default(),
-            sending: components::threads::OneAtATime::default(),
             secrets,
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
@@ -418,16 +401,6 @@ impl Gateway {
             .store
             .read(|db| log::read(db, limit, None))?
             .items)
-    }
-
-    fn worker_of(&self, thread: ThreadId) -> Result<DeviceId> {
-        let core = self.core();
-        Ok(core
-            .index
-            .threads
-            .get(&thread)
-            .ok_or(GatewayError::NoThread)?
-            .worker)
     }
 }
 

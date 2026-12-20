@@ -1,0 +1,278 @@
+mod rights;
+
+use super::{
+    reports,
+    threads::{GIVES_UP_AFTER, passes, searches, sends, starts, takes_files},
+};
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Result, View,
+        components::{github, usage},
+        shared::api::where_it_runs,
+    },
+    log_error, now_ms,
+};
+use meh_link::{
+    answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
+    api::{
+        Ask, Index, Listed, Scope, ThreadCommand, UsableProfile, What,
+        agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
+        ask::{self, KnownComputer, KnownThread},
+        order,
+    },
+    pairing::DeviceKind,
+    place::{self, Computer},
+    search::Searched,
+    shared::Where,
+};
+use meh_proto::{
+    id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    profile::Model,
+};
+use rights::may_ask;
+use std::{collections::BTreeMap, time::Duration};
+
+fn usable_models(
+    index: &Index,
+    asker: DeviceId,
+    project: ProjectId,
+    profile: ProfileId,
+) -> Vec<Model> {
+    let offered = agents::offered(index, project, profile, &Where::Anywhere);
+    if offered.is_empty() {
+        return vec![whatever_the_agent_picks()];
+    }
+    let is_there = |its: &Offered| has(index, asker, profile, &its.model.id) != Has::No;
+    let first = agents::first_choice(&offered, is_there).map(|its| its.model.id.clone());
+    let marked = |its: Offered| Model {
+        is_default: first.as_ref() == Some(&its.model.id),
+        ..its.model
+    };
+    offered.into_iter().map(marked).collect()
+}
+
+fn whatever_the_agent_picks() -> Model {
+    Model {
+        id: EVERY_DEVICE_TAKES.to_owned(),
+        name: EVERY_DEVICE_TAKES.to_owned(),
+        description: String::new(),
+        efforts: vec![],
+        default_effort: None,
+        is_default: true,
+        is_older: false,
+    }
+}
+
+pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
+    may_ask(gateway, device, &what)?;
+    match what {
+        Ask::Computers(computers) => answer_now(computers, |its| {
+            fine(gateway.with(|core| known_computers(core.view().index(), its.project)))
+        }),
+        Ask::Profiles(profiles) => answer_now(profiles, |its| {
+            let index = |view: &View| usable_profiles(view.index(), device, &its);
+            fine(gateway.with(|core| index(&core.view())))
+        }),
+        Ask::Threads(threads) => answer_now(threads, |its| {
+            fine(gateway.with(|core| known_threads(core.view().index(), its.project)))
+        }),
+        Ask::Start(start) => {
+            answer(start, async |its| start_below(gateway, device, its).await).await
+        }
+        Ask::Thread(ask::Thread {
+            thread,
+            command,
+            parcel,
+        }) => {
+            answer(command, async |command| match command {
+                ThreadCommand::Send {
+                    id,
+                    content,
+                    from,
+                    seen,
+                } => {
+                    let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
+                    let send = ThreadCommand::Send {
+                        id: Some(id),
+                        content,
+                        from,
+                        seen,
+                    };
+                    sends(gateway, None, thread, send, parcel).await
+                }
+                command => passes(gateway, thread, command).await,
+            })
+            .await
+        }
+        Ask::Describe(describe) => relay(gateway, describe.thread, describe).await,
+        Ask::Commits(commits) => relay(gateway, commits.thread, commits).await,
+        Ask::ParcelPart(part) => relay(gateway, part.thread, part).await,
+        Ask::Finished(finished) => pass_on_news(gateway, finished).await,
+        Ask::Search(search) => {
+            answer(search, async |its| {
+                let by = gateway.lets_in(device, &[Scope::Work])?;
+                let mut answers = searches(gateway, &by, &its.search);
+                let mut searched = Searched::default();
+                while let Some(results) = answers.recv().await {
+                    searched.take(results);
+                }
+                Result::Ok(searched)
+            })
+            .await
+        }
+        Ask::Pr(pr) => {
+            answer(pr, async |its| {
+                let at_most = Duration::from_millis(its.at_most_ms);
+                github::for_device(gateway, device, &its.pr, at_most).await
+            })
+            .await
+        }
+        Ask::OpenPr(open) => answer(open, |its| github::open(gateway, device, *its.new)).await,
+        Ask::ChangePr(change) => {
+            answer(change, async |its| {
+                github::change(gateway, device, &its.pr, its.change).await
+            })
+            .await
+        }
+        Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
+        Ask::TurnsUsed(used) => answer_now(used, |its| {
+            let book = gateway.with(|core| core.view().mine::<usage::Book>().clone());
+            let had = book.take(device, &its.ledger, &its.turns);
+            had.map_err(GatewayError::from)
+        }),
+        Ask::Measured(measured) => answer_now(measured, |its| {
+            gateway.with(|core| reports::has_measured(core, device, &its))
+        }),
+    }
+}
+
+async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Result<DeviceId> {
+    let ask::Start {
+        start,
+        from,
+        parcel,
+    } = its;
+    let by = gateway.lets_in(device, &[Scope::Work])?;
+    let did = format!("started subthread {}", start.id);
+    let noted = gateway.with(|core| core.note(&by, &[did]));
+    log_error("couldn't write the audit log", noted);
+    starts(gateway, None, *start, Some(from), parcel).await
+}
+
+fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {
+    let ask::Profiles { project, only } = *asked;
+    let all = place::profiles(index, project).into_iter();
+    let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
+    let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
+        let profile = &index.state.profiles[&id];
+        let models = usable_models(index, asker, project, id);
+        let nobody_said = "no device it's signed in on has listed its models yet";
+        let has_said = index.models.contains_key(&id);
+        let no_models_because = (!has_said).then(|| nobody_said.to_owned());
+        let names = devices.iter().map(|its| index.state.device_name(*its));
+        UsableProfile {
+            id,
+            name: profile.name.clone(),
+            harness: profile.harness,
+            devices: names.collect(),
+            no_models_because,
+            models,
+        }
+    };
+    all.map(usable).collect()
+}
+
+async fn pass_on_news(gateway: &Gateway, news: order::Finished) -> Answer {
+    let gives_up_when_told = news.finished.line.is_some();
+    match relay(gateway, news.finished.parent, news).await {
+        Err(gone) if gone.kind == FailureKind::NoThread && !gives_up_when_told => {
+            written::<order::Finished>(())
+        }
+        answer => answer,
+    }
+}
+
+fn has_heard_from_all(view: &View) -> bool {
+    let index = view.index();
+    let mut devices = index.state.devices.iter();
+    devices
+        .all(|(id, device)| device.kind != DeviceKind::Computer || index.workers.contains_key(id))
+}
+
+async fn relay(gateway: &Gateway, thread: ThreadId, what: impl Into<What>) -> Answer {
+    let device = gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, thread).map_err(|gone| match has_heard_from_all(&view) {
+            true => gone.into(),
+            false => Failure::new(
+                FailureKind::Unreachable,
+                "a device that may have that thread hasn't linked yet",
+            ),
+        })
+    })?;
+    let told = gateway.ask_device(None, device, None, what.into(), GIVES_UP_AFTER);
+    Ok(told.await?)
+}
+
+fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
+    let gone = |id: DeviceId| index.workers.get(&id)?.gone_ms;
+    let all = place::computers(index, project).into_iter();
+    let known = |its: Computer| KnownComputer {
+        gone_ms: gone(its.id),
+        takes_files: takes_files(index, its.id),
+        its,
+    };
+    all.map(known).collect()
+}
+
+fn known_threads(index: &Index, project: ProjectId) -> BTreeMap<ThreadId, KnownThread> {
+    let its = index.threads.iter();
+    let its = its.filter(|(_, listed)| listed.project == project);
+    let known = |(id, listed): (&ThreadId, &Listed)| {
+        let worker = index.workers.get(&listed.worker);
+        let branch = worker.and_then(|its| its.threads.branches.get(id)).cloned();
+        let known = KnownThread {
+            listed: listed.clone(),
+            branch,
+            hears_once: worker.is_some_and(|its| its.threads.hears_once),
+        };
+        (*id, known)
+    };
+    its.map(known).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::agents::ModelsOf;
+
+    #[test]
+    fn an_agents_default_is_a_model_that_its_own_device_has() {
+        let mut index = Index::default();
+        let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
+        let [laptop, gpu, older] = [1, 2, 3].map(DeviceId::made_at);
+        let defaults = |index: &Index, asker| {
+            let models = usable_models(index, asker, project, profile);
+            let defaults = models.into_iter().filter(|its| its.is_default);
+            defaults.map(|its| its.id).collect::<Vec<_>>()
+        };
+        assert_eq!(defaults(&index, gpu), ["default"], "nobody said any");
+        let model = |id: &str, only_on| Offered {
+            model: Model {
+                id: id.into(),
+                is_default: id == "big-2",
+                ..whatever_the_agent_picks()
+            },
+            only_on,
+        };
+        let newest = model("big-2", Some([laptop].into()));
+        let models = ModelsOf {
+            said_by: [laptop, gpu].into(),
+            all: vec![newest, model("big-1", None)],
+        };
+        index.models.insert(profile, models);
+        assert_eq!(defaults(&index, laptop), ["big-2"]);
+        assert_eq!(defaults(&index, gpu), ["big-1"]);
+        assert_eq!(defaults(&index, older), ["big-2"], "it may have it");
+    }
+}

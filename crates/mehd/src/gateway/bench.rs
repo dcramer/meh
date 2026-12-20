@@ -19,8 +19,8 @@ use super::{
 };
 use meh_link::{
     api::{
-        Index, Listed, Notifications, Order, Report, Threads, What, WorkerInfo, agents::Models,
-        tools::ConnectorTools,
+        Index, Listed, Notifications, Order, Report, There, Threads, What, WorkerInfo,
+        agents::Models, tools::ConnectorTools,
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
@@ -193,7 +193,7 @@ impl Bench {
             notifications: notifications.whoever_used_it(),
             projects: projects.clone(),
             skills: skills.clone(),
-            threads: threads.clone(),
+            threads: (threads.starts.clone(), threads.listing.clone()),
             handed: core.builds.handed(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
@@ -234,6 +234,17 @@ impl Bench {
         let store = Store::open(&self.database()).unwrap();
         let settings = store.settings().unwrap();
         (settings.state().clone(), store.threads().unwrap())
+    }
+
+    pub(super) fn still_to_delete(&self, on: DeviceId) -> Vec<ThreadId> {
+        let database = Connection::open(self.database()).unwrap();
+        let mut its = database
+            .prepare("SELECT thread FROM deletions WHERE worker = ?1 ORDER BY thread")
+            .unwrap();
+        let its = its.query_map([on.to_string()], |row| row.get::<_, String>(0));
+        its.unwrap()
+            .map(|id| id.unwrap().parse().unwrap())
+            .collect()
     }
 
     pub(super) fn edits(&self, change: impl FnOnce(&mut State)) -> super::Result<()> {
@@ -293,7 +304,7 @@ pub(super) struct Everything {
     notifications: notifications::State,
     projects: projects::State,
     skills: skills::State,
-    threads: threads::State,
+    threads: (threads::Starts, threads::Listing),
     handed: BTreeMap<DeviceId, Handed>,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
@@ -311,16 +322,21 @@ struct Kept {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
     receipts: BTreeMap<DeviceId, String>,
-    starts: threads::State,
+    starts: threads::Starts,
+    read: BTreeMap<ThreadId, u64>,
 }
 
 impl Kept {
     fn by(gateway: &Gateway) -> Self {
         let core = gateway.core();
         let index = &core.index;
+        let mut threads = index.threads.clone();
+        for listed in threads.values_mut() {
+            listed.there = There::default();
+        }
         Self {
             state: index.state.clone(),
-            threads: index.threads.clone(),
+            threads,
             models: index.models.clone(),
             notifications: index.notifications.clone(),
             workers: index.workers.keys().copied().collect(),
@@ -330,7 +346,8 @@ impl Kept {
             made_on: core.parts.projects.made_on().clone(),
             brought_by: core.parts.projects.brought_by().clone(),
             receipts: core.parts.members.holds().1,
-            starts: core.parts.threads.clone(),
+            starts: core.parts.threads.starts.clone(),
+            read: core.parts.threads.listing.read.clone(),
         }
     }
 }

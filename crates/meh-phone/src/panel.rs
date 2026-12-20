@@ -1,5 +1,5 @@
 use meh_client::link::Link;
-use meh_link::client::ClientError;
+use meh_link::{api::threads::LookInFolder, client::ClientError};
 use meh_proto::{
     folder::{Entry, File, Found, Look, Place},
     id::ThreadId,
@@ -43,8 +43,8 @@ pub async fn open(
     }
 }
 
-async fn look(link: &Link, thread: ThreadId, what: Look) -> Result<Value, ClientError> {
-    let seen = link.look(thread, what).await?;
+async fn look(link: &Link, thread: ThreadId, look: Look) -> Result<Value, ClientError> {
+    let seen = link.ask(LookInFolder { thread, look }).await?;
     match seen.found {
         Found::Answer(value) => Ok(value),
         Found::Gone => Err(ClientError::GaveUp(

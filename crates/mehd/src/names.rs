@@ -151,11 +151,11 @@ pub mod tests {
             branch: branch.map(str::to_owned),
             project: "api".into(),
             computer: "atlas".into(),
-            listed: Listed {
-                worker: DeviceId::made_at(1),
-                project: ProjectId::made_at(1),
-                summary: Summary::start(&event).unwrap(),
-            },
+            listed: Listed::new(
+                DeviceId::made_at(1),
+                ProjectId::made_at(1),
+                Summary::start(&event).unwrap(),
+            ),
         }
     }
 

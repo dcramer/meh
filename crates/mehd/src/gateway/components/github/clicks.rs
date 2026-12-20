@@ -1,8 +1,8 @@
 use super::{State, pulls::pr_of};
 use crate::{gateway::View, now_ms, panels::pull_request::change_in};
-use meh_link::api::ForThread;
+use meh_link::api::threads::UsePanel;
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::DeviceId,
     pr::{PrChange, PrId},
 };
 use std::time::Duration;
@@ -36,11 +36,8 @@ impl Clicks {
     }
 }
 
-pub fn note_click(view: &mut View, worker: DeviceId, thread: ThreadId, command: &ForThread) {
-    let ForThread::Panel(its) = command else {
-        return;
-    };
-    let listed = view.index().threads.get(&thread);
+pub fn note_click(view: &mut View, worker: DeviceId, its: &UsePanel) {
+    let listed = view.index().threads.get(&its.thread);
     let pr = listed.and_then(|listed| pr_of(&listed.summary));
     if let (Some(pr), Some(change)) = (pr, change_in(&its.panel, &its.action)) {
         let clicks = &mut view.mine_mut::<State>().clicks;

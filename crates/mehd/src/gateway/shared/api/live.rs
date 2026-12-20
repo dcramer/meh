@@ -65,10 +65,6 @@ impl<T: 'static> Listener<T> {
     pub async fn hears(&self, message: &T) -> bool {
         self.out.send((self.says)(message)).await.is_ok()
     }
-
-    pub async fn leaves(&self) {
-        self.out.closed().await;
-    }
 }
 
 struct Received(mpsc::Receiver<Event>);
@@ -154,6 +150,7 @@ where
     A: Future<Output = Result<Goes>>,
 {
     let (out, events) = mpsc::channel(WAITING);
+    let left = out.clone();
     let listener = Listener {
         out,
         says: Box::new(event),
@@ -164,6 +161,7 @@ where
         tokio::select! {
             biased;
             _ = until_out.changed() => {}
+            () = left.closed() => {}
             () = goes => {}
         }
     };

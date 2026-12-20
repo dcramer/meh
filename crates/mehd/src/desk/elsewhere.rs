@@ -106,16 +106,7 @@ impl Desk {
             .map_err(say)?
             .into_iter()
             .filter(|(_, (its, _))| *its == project);
-        let listed = |(id, (project, summary))| {
-            (
-                id,
-                Listed {
-                    worker: self.own(),
-                    project,
-                    summary,
-                },
-            )
-        };
+        let listed = |(id, (project, summary))| (id, Listed::new(self.own(), project, summary));
         all.extend(here.map(listed));
         Ok(all)
     }

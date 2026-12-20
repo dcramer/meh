@@ -575,11 +575,7 @@ mod tests {
         let listed = |parent, pinned| {
             let mut summary = thread(None);
             (summary.parent, summary.pinned) = (parent, pinned);
-            Listed {
-                worker,
-                project,
-                summary,
-            }
+            Listed::new(worker, project, summary)
         };
         let by_themselves = |root_pinned, child_pinned| {
             let all = Threads::from([
@@ -609,11 +605,7 @@ mod tests {
                 }
                 let worker = DeviceId::made_at(u64::from(id == grandchild));
                 let project = ProjectId::made_at(1);
-                let listed = Listed {
-                    worker,
-                    project,
-                    summary,
-                };
+                let listed = Listed::new(worker, project, summary);
                 all.insert(id, listed);
             }
             [root, child, grandchild].map(|id| has_family_that_goes_on(&all, id))

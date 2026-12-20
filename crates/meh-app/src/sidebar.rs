@@ -22,7 +22,10 @@ use meh_client::{
     words,
 };
 use meh_link::{
-    api::{ThreadCommand, UnsavedFolder},
+    api::{
+        UnsavedFolder,
+        threads::{DeleteThread, DropFolder, PinThread, RenameThread, RestoreThread},
+    },
     concern::Concern,
 };
 use meh_proto::{extension::name_of, id::ThreadId};
@@ -694,7 +697,7 @@ impl Shell {
     }
 
     pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {
-        self.tell(thread, ThreadCommand::Pin { pinned }, cx);
+        self.tell(PinThread { thread, pinned }, cx);
     }
 
     pub fn show_thread_menu(
@@ -739,7 +742,7 @@ impl Shell {
                     &rename,
                     "Rename",
                     move |shell, title, _, cx| {
-                        shell.tell(thread, ThreadCommand::Rename { title }, cx);
+                        shell.tell(RenameThread { thread, title }, cx);
                     },
                     window,
                     cx,
@@ -766,7 +769,7 @@ impl Shell {
         }
         let away = if archived {
             Line::new("Restore", move |shell, _, cx| {
-                shell.tell(thread, ThreadCommand::Restore, cx)
+                shell.tell(RestoreThread { thread }, cx)
             })
         } else {
             let asks = sidebar::archiving_stops(&hub.index, thread).is_some();
@@ -820,7 +823,7 @@ impl Shell {
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {
-                        shell.put_away(thread, ThreadCommand::Delete, window, cx);
+                        shell.put_away(DeleteThread { thread }, window, cx);
                     }),
                     window,
                     cx,
@@ -845,8 +848,8 @@ impl Shell {
         };
         let threads: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
         let delete = then(move |shell, _, cx| {
-            for thread in &threads {
-                shell.tell(*thread, ThreadCommand::DropFolder, cx);
+            for &thread in &threads {
+                shell.tell(DropFolder { thread }, cx);
             }
         });
         self.offer_removal(asks.title, asks.text, asks.button, delete, window, cx);

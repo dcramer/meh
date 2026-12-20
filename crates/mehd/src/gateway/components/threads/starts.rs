@@ -1,4 +1,4 @@
-use super::screens::Asked;
+use super::State;
 use crate::gateway::{
     Result, Step,
     base::{
@@ -27,10 +27,9 @@ struct Placed {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct State {
+pub struct Starts {
     placed: BTreeMap<ThreadId, Placed>,
     under_way: BTreeMap<ThreadId, usize>,
-    pub(super) screens: Asked,
 }
 
 #[derive(Default)]
@@ -48,7 +47,7 @@ impl OneAtATime {
     }
 }
 
-impl State {
+impl Starts {
     pub fn placed_on(&self, thread: ThreadId) -> Result<Option<DeviceId>> {
         match self.placed.get(&thread) {
             Some(Placed {
@@ -71,29 +70,34 @@ impl State {
     }
 }
 
-pub fn load(tx: &Tx) -> Result<State> {
-    Ok(State {
+pub fn load(tx: &Tx) -> Result<Starts> {
+    Ok(Starts {
         placed: kept_or_dropped(tx, PLACED)?,
-        ..State::default()
+        ..Starts::default()
     })
 }
 
 fn put(step: &mut Step, thread: ThreadId, its: Placed) -> Result<()> {
     keep(step.tx(), PLACED, &thread, Some(&its))?;
     step.change(move |state: &mut State| {
-        state.placed.insert(thread, its);
+        state.starts.placed.insert(thread, its);
     });
     Ok(())
 }
 
 fn drop_those(step: &mut Step, which: impl Fn(&ThreadId, &Placed) -> bool) -> Result<()> {
-    let placed = &step.mine::<State>().placed;
+    let placed = &step.mine::<State>().starts.placed;
     let gone = placed.iter().filter(|(thread, its)| which(thread, its));
     let gone: Vec<_> = gone.map(|(thread, _)| *thread).collect();
     for thread in &gone {
         keep(step.tx(), PLACED, thread, None::<&Placed>)?;
     }
-    step.change(move |state: &mut State| state.placed.retain(|thread, _| !gone.contains(thread)));
+    step.change(move |state: &mut State| {
+        state
+            .starts
+            .placed
+            .retain(|thread, _| !gone.contains(thread))
+    });
     Ok(())
 }
 
@@ -135,7 +139,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
 }
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
-    let placed = &step.mine::<State>().placed;
+    let placed = &step.mine::<State>().starts.placed;
     let its: Vec<_> = placed
         .iter()
         .filter(|(_, its)| its.on == old)

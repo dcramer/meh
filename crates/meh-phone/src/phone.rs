@@ -29,12 +29,13 @@ use meh_client::{
     sidebar,
     skills::Offers,
     tells::{Host, Platform},
+    to_thread::ToThread,
     usage::{Asked as AskedUsage, Statistics, each_day_kept},
     words::sentence,
 };
 use meh_link::{
     api::{
-        Hidden, News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose,
+        Hidden, News, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
         members,
         notifications::{NotificationPage, SayHere},
@@ -42,6 +43,10 @@ use meh_link::{
             AddProfile, CancelAgentSignIn, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts,
             GetAgentSignIn, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
             SendAgentSignInCode, StartAgentSignIn, StartChatGptSignIn,
+        },
+        threads::{
+            AnswerQuestion, ArchiveThread, ChooseModel, ListTurns, MarkUnread, PinThread,
+            RenameThread, RestoreThread,
         },
         usage::UsageKept,
     },
@@ -182,7 +187,7 @@ enum Ask {
     },
     Tell {
         thread: ThreadId,
-        command: ThreadCommand,
+        command: Does,
     },
     Answer {
         thread: ThreadId,
@@ -307,6 +312,30 @@ enum Ask {
         #[serde(default)]
         at: Option<Value>,
     },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+enum Does {
+    Pin { pinned: bool },
+    Choose { choice: ModelChoice },
+    Rename { title: String },
+    Unread,
+    Archive,
+    Restore,
+}
+
+impl Does {
+    fn to(self, thread: ThreadId) -> ToThread {
+        match self {
+            Self::Pin { pinned } => PinThread { thread, pinned }.into(),
+            Self::Choose { choice } => ChooseModel { thread, choice }.into(),
+            Self::Rename { title } => RenameThread { thread, title }.into(),
+            Self::Unread => MarkUnread { thread }.into(),
+            Self::Archive => ArchiveThread { thread }.into(),
+            Self::Restore => RestoreThread { thread }.into(),
+        }
+    }
 }
 
 enum Done {
@@ -725,10 +754,12 @@ impl Actor {
             let why = "Nothing is waiting for that answer, so it's in the composer";
             return self.reply(id, Err(why.into()));
         };
-        if !self
-            .board
-            .answer(thread, question, text.clone(), Some(text.clone()))
-        {
+        let asked = AnswerQuestion {
+            thread,
+            question,
+            answer: text.clone(),
+        };
+        if !self.board.answer(asked, Some(text.clone())) {
             self.put_back(&thread.to_string(), &text);
             let why = "Another answer is on its way, so this one is in the composer";
             return self.reply(id, Err(why.into()));
@@ -994,11 +1025,13 @@ impl Actor {
                     } => {
                         let title = meh_client::title_and_where(&self.board.index, *thread);
                         let mut said = json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": null, "choices": []});
-                        let asked = self
-                            .board
-                            .link
-                            .as_ref()
-                            .map(|link| link.turns(*thread, None, 2));
+                        let asked = self.board.link.as_ref().map(|link| {
+                            link.ask(ListTurns {
+                                thread: *thread,
+                                before: None,
+                                limit: Some(2),
+                            })
+                        });
                         let ear = self.ear.clone();
                         self.runtime.spawn(async move {
                             if let Some(asked) = asked
@@ -1272,7 +1305,7 @@ impl Actor {
                 attached,
             } => self.start(id, project, &text, &attached),
             Ask::Tell { thread, command } => {
-                self.board.tell(thread, command);
+                self.board.tell(command.to(thread));
                 self.reply(id, Ok(Value::Null));
             }
             Ask::BeforeArchiving { thread } => {
@@ -2085,11 +2118,11 @@ mod tests {
                 "auto_resume": false, "failed": false, "pr": null,
                 "usage": meh_proto::event::Usage::default(), "last_active_ms": 0,
             });
-            let listed = meh_link::api::Listed {
-                worker: DeviceId::made_at(1),
+            let listed = meh_link::api::Listed::new(
+                DeviceId::made_at(1),
                 project,
-                summary: serde_json::from_value(summary).expect("a summary"),
-            };
+                serde_json::from_value(summary).expect("a summary"),
+            );
             self.actor
                 .board
                 .index

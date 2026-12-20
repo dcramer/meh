@@ -4,7 +4,9 @@ use std::sync::{LazyLock, RwLock};
 
 const SLOW_S: f64 = 0.5;
 const TIMED_BY_WHATS_INSIDE: f64 = f64::INFINITY;
-const LIMITS: [(&str, f64); 11] = [
+const LIMITS: [(&str, f64); 13] = [
+    ("ListScreens", TIMED_BY_WHATS_INSIDE),
+    ("WatchFolder", TIMED_BY_WHATS_INSIDE),
     ("connect", 2.0),
     ("open app", TIMED_BY_WHATS_INSIDE),
     ("open window", 2.0),

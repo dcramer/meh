@@ -1,5 +1,9 @@
 use crate::link::Link;
-use meh_link::{api::Index, client::ClientError, keys::replace_private};
+use meh_link::{
+    api::{Index, threads::ListEvents},
+    client::ClientError,
+    keys::replace_private,
+};
 use meh_proto::{
     event::EventKind,
     id::{DeviceId, QuestionId, ThreadId},
@@ -86,7 +90,15 @@ impl Look {
     pub async fn run(self, link: Link) -> Result<Found, ClientError> {
         let mut after = self.after;
         loop {
-            let events = link.events(self.thread, after).await?;
+            let events = link
+                .ask(ListEvents {
+                    thread: self.thread,
+                    after,
+                    limit: None,
+                    whole: false,
+                })
+                .await?
+                .items;
             let Some(last) = events.last() else {
                 return Ok(Found::Nothing);
             };

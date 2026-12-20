@@ -1,6 +1,7 @@
 pub mod devices;
 pub mod fit;
 pub mod follow;
+pub mod for_agents;
 pub mod news;
 pub mod notifications;
 mod offers;

@@ -396,10 +396,12 @@ impl Remote {
     }
 
     async fn clicks(&self, thread: ThreadId, action: Value) -> Result<Value, ClientError> {
-        let click = json!({"do": "panel", "panel": "pull_request", "action": action});
-        self.app
-            .post(&format!("/v1/threads/{thread}"), &click)
-            .await
+        let click = UsePanel {
+            thread,
+            panel: "pull_request".into(),
+            action,
+        };
+        self.app.ask(click).await.map(|shown| json!(shown))
     }
 }
 
@@ -943,12 +945,8 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
         let back = |index: &Index| index.workers[&remote.worker].online;
         until(&mut news, &mut index, back).await;
         let pinned = is_back == "once";
-        let after_what_it_missed = ThreadCommand::Pin { pinned };
-        let path = format!("/v1/threads/{thread}");
-        let app = &remote.app;
-        app.post::<Value>(&path, &after_what_it_missed)
-            .await
-            .unwrap();
+        let after_what_it_missed = PinThread { thread, pinned };
+        remote.app.ask(after_what_it_missed).await.unwrap();
         assert_eq!(summary().pinned, pinned);
         remote.idle_after(thread, 1).await;
         assert_eq!(summary().pr.unwrap().checks, Checks::Failing);
@@ -1034,18 +1032,17 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         notes: BTreeMap::new(),
         message: None,
     };
-    let post = async |start: StartThread| remote.app.post::<ThreadId>("/v1/threads", &start).await;
     let meanwhile = async {
         is_cloning().await;
         let (_, other) = new_project(3, "https://github.com/acme/other.git");
         change(&remote.app, other).await;
         github.holds_back_from.send_replace(None);
     };
-    let (failed, ()) = tokio::join!(post(start(project)), meanwhile);
+    let (failed, ()) = tokio::join!(remote.app.ask(start(project)), meanwhile);
     let why = failed.unwrap_err().to_string();
     assert!(why.contains("couldn't clone"), "{why}");
     github.set(|how| how.breaks_git = false);
-    let thread = post(start(project)).await.unwrap();
+    let thread = remote.app.ask(start(project)).await.unwrap().thread;
     let repo = |thread| remote.desk.worker().local(thread).unwrap().repo;
     let clones = remote.net.dir.join("gpu-01/repositories");
     assert_eq!(repo(thread), clones.join("api"));
@@ -1070,8 +1067,8 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         id: ThreadId::made_at(8),
         ..start(project)
     };
-    let (thread, ()) = tokio::join!(post(again), choose);
-    assert_eq!(repo(thread.unwrap()), mine);
+    let (thread, ()) = tokio::join!(remote.app.ask(again), choose);
+    assert_eq!(repo(thread.unwrap().thread), mine);
 }
 
 #[tokio::test(flavor = "multi_thread")]

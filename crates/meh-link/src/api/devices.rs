@@ -5,14 +5,13 @@ use super::{
     endpoint::{BeforeV2, Live, endpoint},
     extensions::ExtensionsThere,
     projects::ProjectsThere,
-    threads::ThreadsThere,
+    threads::{Held, There, ThreadsThere},
     updates::UpdateThere,
 };
 use crate::load::LoadReport;
 use meh_proto::{
     id::{DeviceId, ThreadId},
     profile::Harness,
-    thread::HeldBy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -132,10 +131,25 @@ impl WorkerInfo {
         !self.online && !self.update.is_restarting
     }
 
-    pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
-        let line = self.threads.line.as_ref();
-        line.is_some_and(|line| line.threads.contains(&thread))
-            .then_some(HeldBy::Limit)
+    pub fn has(&self, thread: ThreadId) -> There {
+        let mut unsaved = self.threads.unsaved.iter();
+        There {
+            held: self.keeps_waiting(thread),
+            is_stale: self.online && self.threads.stale.contains(&thread),
+            unsaved: unsaved.find(|it| it.thread == thread).cloned(),
+        }
+    }
+
+    fn keeps_waiting(&self, thread: ThreadId) -> Option<Held> {
+        let line = self.threads.line.as_ref()?;
+        let ahead = line.threads.iter().position(|it| *it == thread)?;
+        Some(match self.is_away() {
+            true => Held::Away,
+            false => Held::Limit {
+                most: line.most,
+                ahead,
+            },
+        })
     }
 
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {
@@ -177,6 +191,7 @@ pub struct AppInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Line;
     use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
     use serde_json::{Value, json};
 
@@ -244,6 +259,27 @@ mod tests {
             "hold": { "until_ms": 1, "running": 1, "threads": [thread], "can_start_anyway": true }
         }))
         .unwrap();
-        assert_eq!(with_old_hold.holds(thread), None);
+        assert_eq!(with_old_hold.has(thread).held, None);
+    }
+
+    #[test]
+    fn a_thread_in_line_says_how_many_start_before_it() {
+        let [first, second, running] = [1, 2, 3].map(ThreadId::made_at);
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        info.threads.line = Some(Line {
+            most: 1,
+            threads: vec![first, second],
+        });
+        let limit = |ahead| Some(Held::Limit { most: 1, ahead });
+        assert_eq!(info.has(first).held, limit(0));
+        assert_eq!(info.has(second).held, limit(1));
+        assert_eq!(info.has(running).held, None);
+        (info.online, info.update.is_restarting) = (false, true);
+        assert_eq!(info.has(first).held, limit(0), "it's back in a moment");
+        info.update.is_restarting = false;
+        assert_eq!(info.has(first).held, Some(Held::Away));
     }
 }

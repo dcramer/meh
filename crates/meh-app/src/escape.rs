@@ -1,6 +1,6 @@
 use crate::shell::Shell;
 use gpui_kit::*;
-use meh_link::api::ThreadCommand;
+use meh_link::api::threads::StopThread;
 use meh_proto::id::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -61,7 +61,7 @@ impl Shell {
         };
         if self.escape.asks_to_stop(thread) {
             self.escape.forget_to_ask();
-            self.tell(thread, ThreadCommand::Interrupt, cx);
+            self.tell(StopThread { thread }, cx);
         } else {
             let forgets = cx.spawn(async move |shell, cx| {
                 cx.background_executor().timer(AGAIN_WITHIN).await;

@@ -3,12 +3,11 @@ use super::{
     Gateway, GatewayError,
     access::scopes_of,
     components::{connectors, skills},
-    following::Asked,
     shared::{
         access,
         api::{
             Admitted, LARGEST_BODY, Routes, bearer, event as sent, hears_the_answer_while_sending,
-            kept_forever, let_in, problem, stream,
+            let_in, problem, stream,
         },
     },
     together, updates,
@@ -30,19 +29,14 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        BecomeWorker, ErrorCode, Expect, Expected, ForThread, Linked, MoveGateway, Moved,
-        OLDEST_API, Problem, Report, Settle, StartThread, TakeIn, TurnPage, mcp,
+        BecomeWorker, ErrorCode, Expect, Expected, Linked, MoveGateway, Moved, OLDEST_API, Problem,
+        Report, Settle, TakeIn, mcp,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
-    search::{Results, Search},
     shared::{Refused, setting::CantSet},
 };
-use meh_proto::{
-    event::Event,
-    id::{BlobId, DeviceId, ThreadId},
-    outline::Turn,
-};
+use meh_proto::id::DeviceId;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -53,7 +47,7 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
-use tracing::{Instrument, Span, field::Empty};
+use tracing::{Instrument, field::Empty};
 
 mod extract;
 mod v1;
@@ -195,20 +189,11 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 pub fn router(gateway: Gateway) -> Router {
     let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
     let members = v1::for_members()
-        .route("/v1/threads", post(start))
-        .route("/v1/threads/{thread}", post(command))
-        .route("/v1/threads/{thread}/log", get(log))
-        .route("/v1/threads/{thread}/events", get(events))
-        .route("/v1/threads/{thread}/turns", get(turns))
-        .route("/v1/threads/{thread}/turns/{at}", get(turn))
-        .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
-        .route("/v1/search", get(search))
         .route("/v1/gateway", post(move_gateway))
         .route("/v1/gateway/out", post(move_out))
         .route("/v1/gateway/expect", post(expect))
         .route("/v1/gateway/worker", post(become_worker))
         .route("/v1/gateway/settle", post(settle))
-        .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
         .route("/link/screens/{to}", post(screen))
@@ -288,40 +273,6 @@ async fn nothing_here(uri: Uri) -> Response {
 
 fn api_version(path: &str) -> Option<u32> {
     path.strip_prefix("/v")?.split('/').next()?.parse().ok()
-}
-
-#[derive(Deserialize)]
-struct Limit {
-    #[serde(default = "Limit::usual")]
-    limit: u32,
-}
-
-impl Limit {
-    fn usual() -> u32 {
-        200
-    }
-}
-
-async fn start(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(start): Json<StartThread>,
-) -> Result<Json<ThreadId>> {
-    let starting = async move { gateway.start(device, start).await };
-    let started = tokio::spawn(starting.in_current_span()).await;
-    started.map_err(io::Error::other)?.map(Json)
-}
-
-async fn command(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(thread): Path<ThreadId>,
-    Json(command): Json<ForThread>,
-) -> Result<Json<Value>> {
-    Span::current().record("rpc.method", command.method());
-    let telling = async move { gateway.command(device, thread, command).await };
-    let told = tokio::spawn(telling.in_current_span()).await;
-    told.map_err(io::Error::other)?.map(Json)
 }
 
 async fn move_gateway(
@@ -440,154 +391,6 @@ async fn pack(
 ) -> Result<Response> {
     let pack = skills::pack_for(gateway, caller, sum).await?;
     Ok(Body::from(pack).into_response())
-}
-
-#[derive(Deserialize)]
-struct After {
-    #[serde(default)]
-    after: u64,
-}
-
-#[derive(Deserialize)]
-struct AtFirst {
-    #[serde(default)]
-    turns: Option<usize>,
-}
-
-#[derive(Deserialize)]
-struct Before {
-    #[serde(default)]
-    before: Option<u64>,
-    #[serde(default = "a_few")]
-    limit: usize,
-}
-
-fn a_few() -> usize {
-    20
-}
-
-async fn turns(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(thread): Path<ThreadId>,
-    Query(Before { before, limit }): Query<Before>,
-) -> Result<Json<TurnPage>> {
-    let page = gateway.turns(device, thread, before, limit).await;
-    page.map(Json)
-}
-
-async fn turn(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path((thread, at)): Path<(ThreadId, u64)>,
-) -> Result<Json<Option<Turn>>> {
-    gateway.turn(device, thread, at).await.map(Json)
-}
-
-async fn log(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(thread): Path<ThreadId>,
-    Query(After { after }): Query<After>,
-    Query(Limit { limit }): Query<Limit>,
-) -> Result<Json<Vec<Event>>> {
-    gateway
-        .events(device, thread, after, limit as usize, limit != 1)
-        .await
-        .map(Json)
-}
-
-async fn blob(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path((thread, blob)): Path<(ThreadId, BlobId)>,
-) -> Result<Response> {
-    let blob = gateway.blob(device, thread, blob).await?;
-    Ok(kept_forever(&blob.mime, blob.bytes.0))
-}
-
-async fn events(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    UntilRemoved(mut session): UntilRemoved,
-    Path(thread): Path<ThreadId>,
-    Query(After { after }): Query<After>,
-    Query(AtFirst { turns }): Query<AtFirst>,
-) -> Result<Response> {
-    gateway.worker_of(thread)?;
-    let (out, received) = mpsc::channel(64);
-    let (news_out, mut news) = mpsc::channel(64);
-    let asked_by = meh_telemetry::here();
-    let asked = Asked { after, turns };
-    tokio::spawn(async move {
-        let send = async {
-            while let Some(news) = news.recv().await {
-                if out.send(sent(&news)).await.is_err() {
-                    return;
-                }
-            }
-        };
-        tokio::select! {
-            result = gateway.follow(device, thread, asked, news_out, asked_by) => {
-                if let Err(error) = result {
-                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "stopped following a thread");
-                }
-            }
-            () = send => {}
-            () = out.closed() => {}
-            _ = session.changed() => {}
-        }
-    });
-    Ok(stream(received))
-}
-
-async fn search(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    UntilRemoved(mut session): UntilRemoved,
-    Query(search): Query<Search>,
-) -> Response {
-    let (out, received) = mpsc::channel(16);
-    let mut answers = gateway.search(Some(device), &search);
-    tokio::spawn(async move {
-        let pass_on = async {
-            while let Some(results) = answers.recv().await {
-                if out.send(sent(&results)).await.is_err() {
-                    return;
-                }
-            }
-            let _ = out.send(sent(&Results::Done)).await;
-        };
-        tokio::select! {
-            () = pass_on => {}
-            () = out.closed() => {}
-            _ = session.changed() => {}
-        }
-    });
-    stream(received)
-}
-
-async fn terminal(
-    State(gateway): State<Gateway>,
-    UntilRemoved(mut session): UntilRemoved,
-    Path(terminal): Path<String>,
-) -> Response {
-    let (out, received) = mpsc::channel(64);
-    let mut output = gateway.terminal(&terminal);
-    tokio::spawn(async move {
-        loop {
-            let bytes = tokio::select! {
-                bytes = output.recv() => bytes,
-                () = out.closed() => return,
-                _ = session.changed() => return,
-            };
-            let Ok(bytes) = bytes else { return };
-            if out.send(sent(&bytes)).await.is_err() {
-                return;
-            }
-        }
-    });
-    stream(received)
 }
 
 async fn orders(

@@ -185,7 +185,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         notes: Default::default(),
         message: None,
     };
-    let refused = remote.app.post::<ThreadId>("/v1/threads", &start).await;
+    let refused = remote.app.ask(start).await;
     let is_no_model = |refused: ClientError| match refused {
         ClientError::Refused { code, message } => {
             assert_eq!(code, ErrorCode::NoModel);
@@ -197,16 +197,14 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     assert!(gateway.index().threads.is_empty());
 
     let thread = remote.start("Hello").await;
-    let choose = |choice| ThreadCommand::Choose { choice };
-    let path = format!("/v1/threads/{thread}");
-    let refused = remote.app.post::<Value>(&path, &choose(choice)).await;
+    let choose = async |thread, choice| remote.app.ask(ChooseModel { thread, choice }).await;
+    let refused = choose(thread, choice).await;
     is_no_model(refused.unwrap_err());
     let has_it = ModelChoice {
         model: "big-1".into(),
         effort: None,
     };
-    let chosen = remote.app.post::<Value>(&path, &choose(has_it)).await;
-    chosen.unwrap();
+    choose(thread, has_it).await.unwrap();
 
     let default = ModelChoice {
         model: agents::EVERY_DEVICE_TAKES.into(),
@@ -225,7 +223,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         notes: Default::default(),
         message: None,
     };
-    let started: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    let started = remote.app.ask(start).await.unwrap().thread;
     until(&mut news, &mut index, |index| {
         index.threads.contains_key(&started)
     })
@@ -236,27 +234,16 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         Some("high")
     );
 
-    let back = format!("/v1/threads/{started}");
-    remote
-        .app
-        .post::<Value>(
-            &back,
-            &choose(ModelChoice {
-                model: "big-1".into(),
-                effort: Some("low".into()),
-            }),
-        )
-        .await
-        .unwrap();
+    let slower = ModelChoice {
+        model: "big-1".into(),
+        effort: Some("low".into()),
+    };
+    choose(started, slower).await.unwrap();
     until(&mut news, &mut index, |index| {
         index.threads[&started].summary.choice.effort.as_deref() == Some("low")
     })
     .await;
-    remote
-        .app
-        .post::<Value>(&back, &choose(default))
-        .await
-        .unwrap();
+    choose(started, default).await.unwrap();
     until(&mut news, &mut index, |index| {
         index.threads[&started].summary.choice.effort.as_deref() == Some("high")
     })

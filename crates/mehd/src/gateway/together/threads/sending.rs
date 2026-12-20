@@ -1,0 +1,285 @@
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Keep, Result, View,
+        components::{
+            github::note_click,
+            threads::{self, PAGE, list_events},
+        },
+        shared::{
+            access::Caller,
+            api::{Reached, tells, where_it_runs, words},
+            devices::is_up_to_date,
+        },
+        together::devices::COMES_BACK_WITHIN,
+    },
+    worker::WorkerError,
+};
+use meh_link::{
+    answer::{Failure, FailureKind, read},
+    api::{
+        Index, PutAway, ThreadCommand, What, for_thread, order,
+        parcels::Parcel,
+        threads::{
+            AsksAThread as _, EditMessage, ListEvents, RemoveMessage, SendMessage, UsePanel,
+        },
+    },
+};
+use meh_proto::{
+    event::{Event, EventKind},
+    id::{DeviceId, MessageId, ThreadId},
+    ui::Shown,
+};
+use serde_json::Value;
+use std::time::Duration;
+use tokio::time::Instant;
+
+pub const GIVES_UP_AFTER: Duration = Duration::from_secs(15 * 60);
+const LINKS_AGAIN_WITHIN: Duration = Duration::from_secs(60);
+
+pub struct Passed {
+    pub answer: Result<Value>,
+    pub may_have_arrived: bool,
+}
+
+fn is_restarting(view: &View, device: DeviceId) -> bool {
+    let info = view.index().workers.get(&device);
+    info.is_some_and(|info| info.update.is_restarting)
+}
+
+fn hears_once(view: &View, device: DeviceId) -> bool {
+    let info = view.index().workers.get(&device);
+    info.is_some_and(|info| info.threads.hears_once)
+}
+
+pub fn takes_files(index: &Index, device: DeviceId) -> bool {
+    let info = index.workers.get(&device);
+    info.is_some_and(|info| info.threads.takes_files)
+}
+
+pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Result<()> {
+    if parcel.is_none() || takes_files(index, device) {
+        return Ok(());
+    }
+    let name = index.state.device_name(device);
+    let why = format!("{name} needs an update before it can get files");
+    Err(Failure::new(FailureKind::TooOld, why).into())
+}
+
+async fn comes_back(gateway: &Gateway, within: Duration, is_away: impl Fn(&View) -> bool) {
+    let mut changes = gateway.with(|core| core.view().devices().changes());
+    let is_back = async {
+        while gateway.with(|core| is_away(&core.view())) {
+            let _ = changes.changed().await;
+        }
+    };
+    let _ = tokio::time::timeout(within, is_back).await;
+}
+
+pub async fn passes_once_its_back(
+    gateway: &Gateway,
+    by: Option<&Caller>,
+    device: DeviceId,
+    what: What,
+    is_safe_twice: impl Fn(&View) -> bool,
+) -> Passed {
+    let gives_up = Instant::now() + GIVES_UP_AFTER;
+    let mut may_have_arrived = false;
+    loop {
+        let restarts = |view: &View| is_restarting(view, device);
+        comes_back(gateway, COMES_BACK_WITHIN, restarts).await;
+        let reached = gateway.reaches(by, device, what.clone(), GIVES_UP_AFTER);
+        match reached.await {
+            Reached::Not => {}
+            Reached::Lost => {
+                may_have_arrived = true;
+                let is_gone = |view: &View| {
+                    let is_away = !restarts(view) && !view.is_linked(device);
+                    is_safe_twice(view) && is_away
+                };
+                comes_back(gateway, LINKS_AGAIN_WITHIN, is_gone).await;
+            }
+            Reached::Answered(answer) => {
+                may_have_arrived = true;
+                if answer.is_err() && gateway.with(|core| restarts(&core.view())) {
+                    continue;
+                }
+                return Passed {
+                    answer,
+                    may_have_arrived,
+                };
+            }
+        }
+        let gave_up = gateway.with(|core| {
+            let view = core.view();
+            let is_away = !restarts(&view) && !view.is_linked(device);
+            let may_try_again = !may_have_arrived || is_safe_twice(&view) || restarts(&view);
+            let goes_on = !is_away && may_try_again && Instant::now() < gives_up;
+            (!goes_on).then(|| view.index().state.device_name(device))
+        });
+        if let Some(name) = gave_up {
+            let why = match may_have_arrived {
+                true => GatewayError::TooSlow(name),
+                false => GatewayError::Offline(name),
+            };
+            return Passed {
+                answer: Err(why),
+                may_have_arrived,
+            };
+        }
+    }
+}
+
+async fn is_settled_already(
+    gateway: &Gateway,
+    writer: &Caller,
+    thread: ThreadId,
+    message: MessageId,
+    seen: u64,
+) -> Result<bool> {
+    let mut since = vec![];
+    let mut after = seen;
+    loop {
+        let asked = ListEvents {
+            thread,
+            after,
+            limit: Some(PAGE),
+            whole: false,
+        };
+        let page = list_events(gateway.clone(), writer.clone(), asked).await?;
+        let Some(last) = page.items.last() else { break };
+        after = last.seq;
+        since.extend(page.items);
+    }
+    let is_it =
+        |event: &Event| matches!(&event.kind, EventKind::UserMessage { id, .. } if *id == message);
+    if since.iter().any(is_it) {
+        return Ok(true);
+    }
+    let open = gateway.with(|core| {
+        let view = core.view();
+        let its = view.index().threads.get(&thread);
+        its.and_then(|its| its.summary.question)
+    });
+    match meh_thread::too_late(&since, writer.device(), open) {
+        Some(why) => Err(Failure::from(WorkerError::TooLate(why)).into()),
+        None => Ok(false),
+    }
+}
+
+async fn waits_its_turn(gateway: &Gateway, message: MessageId) -> tokio::sync::OwnedMutexGuard<()> {
+    let sending = gateway.with(|core| {
+        let mut view = core.view();
+        view.mine_mut::<threads::State>().sending.of(message)
+    });
+    sending.lock_owned().await
+}
+
+pub async fn sends(
+    gateway: &Gateway,
+    by: Option<&Caller>,
+    thread: ThreadId,
+    command: ThreadCommand,
+    parcel: Option<Parcel>,
+) -> Result<Option<PutAway>> {
+    let (device, hears_it_once) = gateway.with(|core| {
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        may_get(view.index(), device, parcel.as_ref())?;
+        Result::Ok((device, hears_once(&view, device)))
+    })?;
+    let (message, seen) = match &command {
+        ThreadCommand::Send {
+            id: Some(id), seen, ..
+        } => (*id, *seen),
+        _ => return Err(Failure::from("a message needs an ID").into()),
+    };
+    let _alone = waits_its_turn(gateway, message).await;
+    if let Some((writer, seen)) = by.zip(seen).filter(|_| !hears_it_once)
+        && is_settled_already(gateway, writer, thread, message, seen).await?
+    {
+        return Ok(None);
+    }
+    let command = command.into();
+    let what = order::Thread {
+        thread,
+        command,
+        parcel,
+    }
+    .into();
+    if let Some(by) = by {
+        gateway.with(|core| {
+            let words = words(core.view().index(), device, &what);
+            core.act(by, Keep::Soon, |step| {
+                words.into_iter().for_each(|it| step.log_anyway(it.did));
+                Ok(())
+            })
+        })?;
+    }
+    let is_safe_twice = |view: &View| by.is_some() || hears_once(view, device);
+    let passed = passes_once_its_back(gateway, by, device, what, is_safe_twice);
+    Ok(read::<ThreadCommand>(passed.await.answer?)?)
+}
+
+pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) -> Result<()> {
+    let thread = asked.thread;
+    gateway.with(|core| {
+        let view = core.view();
+        is_up_to_date(&view.index().state, where_it_runs(&view, thread)?)
+    })?;
+    let sent = sends(&gateway, Some(&caller), thread, asked.command(), None);
+    sent.await.map(drop)
+}
+
+pub async fn passes(
+    gateway: &Gateway,
+    thread: ThreadId,
+    command: ThreadCommand,
+) -> Result<Option<PutAway>> {
+    let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
+    let what = order::Thread::new(thread, command).into();
+    let told = gateway.ask_device(None, device, None, what, GIVES_UP_AFTER);
+    Ok(read::<ThreadCommand>(told.await?)?)
+}
+
+async fn follows_it(
+    gateway: Gateway,
+    caller: Caller,
+    thread: ThreadId,
+    message: MessageId,
+    command: ThreadCommand,
+) -> Result<()> {
+    let (device, waits) = gateway.with(|core| {
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        Result::Ok((device, !hears_once(&view, device)))
+    })?;
+    if waits {
+        drop(waits_its_turn(&gateway, message).await);
+    }
+    let what = order::Thread::new(thread, command).into();
+    let told = tells(&gateway, &caller, device, what, GIVES_UP_AFTER);
+    told.await.map(drop)
+}
+
+pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
+    let (thread, message) = (asked.thread, asked.message);
+    follows_it(gateway, caller, thread, message, asked.command()).await
+}
+
+pub async fn remove_message(gateway: Gateway, caller: Caller, asked: RemoveMessage) -> Result<()> {
+    let (thread, message) = (asked.thread, asked.message);
+    follows_it(gateway, caller, thread, message, asked.command()).await
+}
+
+pub async fn use_panel(gateway: Gateway, caller: Caller, asked: UsePanel) -> Result<Shown> {
+    let thread = asked.thread;
+    let device = gateway.with(|core| {
+        let mut view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        note_click(&mut view, device, &asked);
+        Result::Ok(device)
+    })?;
+    let what = order::Thread::new(thread, asked.command()).into();
+    let told = tells(&gateway, &caller, device, what, GIVES_UP_AFTER);
+    Ok(read::<for_thread::Panel>(told.await?)?)
+}

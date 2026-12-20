@@ -48,7 +48,7 @@ impl Bench {
     }
 
     fn found(&self, words: &str) -> Vec<(ThreadId, u64, String)> {
-        let search = Search {
+        let search = SearchThreads {
             words: words.into(),
             project: None,
             file: None,
@@ -181,7 +181,7 @@ fn what_was_said_comes_before_what_was_done() {
         bench.log(talked, ran(command));
         bench.log(ran_it, ran(command));
     }
-    let search = Search {
+    let search = SearchThreads {
         words: "sqlx".into(),
         project: None,
         file: None,
@@ -243,7 +243,7 @@ fn a_file_narrows_it_to_the_threads_that_changed_it() {
     bench.log(changed, says("Rotate the token"));
     bench.log(talked, says("The token is in refresh_token.rs"));
     let search = |words: &str, file: &str| {
-        let search = Search {
+        let search = SearchThreads {
             words: words.into(),
             project: None,
             file: Some(file.into()),
@@ -302,7 +302,7 @@ fn an_agent_finds_only_its_own_project() {
     for thread in [own, other] {
         bench.log(thread, says("Bump sqlx"));
     }
-    let search = Search {
+    let search = SearchThreads {
         words: "sqlx".into(),
         project: Some(project),
         file: None,
@@ -332,7 +332,7 @@ fn the_line_starts_near_the_word_and_says_where_it_is() {
     let mut bench = Bench::new();
     let thread = bench.thread(1);
     bench.log(thread, says(&format!("First\n\n  - {long}\nLast token")));
-    let search = Search {
+    let search = SearchThreads {
         words: "tok".into(),
         project: None,
         file: None,

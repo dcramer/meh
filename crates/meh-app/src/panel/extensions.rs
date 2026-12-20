@@ -3,6 +3,7 @@ use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{API, Ask, Call, Extension, GitHub, Say, ours};
+use meh_link::api::threads::LookInFolder;
 use meh_proto::{
     extension::{Kept, Needs, Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
@@ -49,7 +50,11 @@ impl Host {
         Box::pin(async move {
             match ask {
                 Ask::Look(look) => {
-                    let seen = host.link.look(host.thread, look.clone()).await;
+                    let asked = LookInFolder {
+                        thread: host.thread,
+                        look: look.clone(),
+                    };
+                    let seen = host.link.ask(asked).await;
                     let seen = seen.map_err(|error| error.to_string())?;
                     let mut trail = host.trail.lock().unwrap();
                     trail.watched.retain(|it| it.look != look);
@@ -90,7 +95,7 @@ pub async fn place_of(link: &Link, thread: ThreadId, written: String) -> Result<
     let look = Look::Find {
         link: written.clone(),
     };
-    let seen = link.look(thread, look).await;
+    let seen = link.ask(LookInFolder { thread, look }).await;
     opening(written, seen.ok().map(|seen| seen.found))
 }
 

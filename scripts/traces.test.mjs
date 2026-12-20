@@ -54,9 +54,9 @@ test('a panel is listed by name, and one that only updates is routine', () => {
 });
 
 test('a request says what it asked for, and what is asked all the time is routine', () => {
-  const asks = (trace, method) => sent('meh-app', '', { ...span(trace, undefined, 'POST /v1/threads/{thread}', 0, 0.2), trace_id: trace, data: { 'rpc.method': method } });
-  const { traces } = collect([asks('dd44', 'thread/send'), asks('ee55', 'thread/panels'), asks('ff66', 'thread/watch_folder')]);
-  assert.deepEqual(pick(traces, read([])).shown.map(({ name }) => name), ['POST /v1/threads/{thread} thread/send']);
+  const asks = (trace, method) => sent('meh-app', '', { ...span(trace, undefined, 'POST /v2/threads/{thread}/messages', 0, 0.2), trace_id: trace, data: { 'rpc.method': method } });
+  const { traces } = collect([asks('dd44', 'SendMessage'), asks('ee55', 'ListPanels'), asks('ff66', 'WatchFolder')]);
+  assert.deepEqual(pick(traces, read([])).shown.map(({ name }) => name), ['POST /v2/threads/{thread}/messages SendMessage']);
 });
 
 test('a turn says which trace it came after', () => {

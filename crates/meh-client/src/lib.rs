@@ -50,6 +50,7 @@ pub mod subthreads;
 pub mod system;
 pub mod tabs;
 pub mod tells;
+pub mod to_thread;
 pub mod usage;
 pub mod words;
 

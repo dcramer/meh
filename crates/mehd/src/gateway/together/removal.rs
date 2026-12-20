@@ -1,3 +1,4 @@
+use super::threads as its_threads;
 use crate::gateway::{
     Components, Result, Step,
     components::{
@@ -27,7 +28,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     for device in devices {
         connectors::forget_device(step, *device);
         notifications::forget_device(step, *device);
-        threads::forget_device(step, *device)?;
+        its_threads::forget_device(step, *device)?;
         measured::forget(step, *device)?;
         devices::forget(step, *device)?;
     }
@@ -54,6 +55,6 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     projects::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
     measured::forget(step, old)?;
-    devices::forget(step, old)?;
+    devices::replace(step, old, new)?;
     connectors::replace_device(step, old, new)
 }

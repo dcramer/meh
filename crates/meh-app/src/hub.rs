@@ -21,6 +21,7 @@ use meh_client::{
     outbox::{self, Outbox},
     reach::Reach,
     settings::Wanted,
+    to_thread::ToThread,
     usage::{Statistics, each_day_kept},
 };
 use meh_desktop::{
@@ -31,7 +32,7 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        News, ThreadCommand, Why,
+        News, Why,
         devices::GetLoad,
         members::{SettleQuestion, TurnAway},
         notifications::SayHere,
@@ -1002,8 +1003,8 @@ impl Hub {
         }
     }
 
-    pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        self.board.tell(thread, command);
+    pub fn tell(&mut self, told: impl Into<ToThread>, cx: &mut Context<Self>) {
+        self.board.tell(told);
         cx.notify();
     }
 

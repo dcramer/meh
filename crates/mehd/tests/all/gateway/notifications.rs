@@ -23,9 +23,8 @@ impl Remote {
         meh_testing::until(async || self.unread(), is_wanted).await
     }
 
-    async fn tell(&self, thread: ThreadId, command: ThreadCommand) {
-        let path = format!("/v1/threads/{thread}");
-        self.app.post::<Value>(&path, &command).await.unwrap();
+    async fn reads(&self, thread: ThreadId, upto: u64) {
+        self.app.ask(ReadThread { thread, upto }).await.unwrap();
     }
 
     async fn page(&self, after: Option<&str>, limit: usize) -> NotificationPage {
@@ -69,9 +68,7 @@ async fn a_finished_thread_is_in_the_list_until_its_read_on_any_device() {
     assert_eq!(remote.unread()[&thread].what, Happened::Finished);
 
     let upto = index.threads[&thread].summary.unread.unwrap();
-    let read = ThreadCommand::Read { upto };
-    let path = format!("/v1/threads/{thread}");
-    phone.post::<Value>(&path, &read).await.unwrap();
+    phone.ask(ReadThread { thread, upto }).await.unwrap();
     until(&mut news, &mut index, |index| {
         !is_there(index) && index.threads[&thread].summary.unread.is_none()
     })
@@ -83,9 +80,7 @@ async fn what_you_read_in_time_never_was_a_notification() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.finished("one").await;
-    remote
-        .tell(thread, ThreadCommand::Read { upto: 1_000 })
-        .await;
+    remote.reads(thread, 1_000).await;
     remote.after_minutes(6);
     assert!(remote.unread().is_empty());
     assert_eq!(remote.all().await, []);
@@ -111,8 +106,8 @@ async fn all_of_them_are_read_at_once_but_not_a_question() {
     let left = remote.unread_when(|unread| unread.len() == 1).await;
     assert!(left.contains_key(&asks));
     for thread in [one, two] {
-        let summary = worker.summary(thread).unwrap();
-        assert_eq!(summary.unread, None, "reading is one act");
+        let unread = async || worker.summary(thread).unwrap().unread;
+        meh_testing::until(unread, Option::is_none).await;
     }
 
     let all = remote.all().await;
@@ -143,7 +138,7 @@ async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
     remote.after_minutes(6);
     let unread = remote.unread_when(|unread| unread.len() == 4).await;
     let upto = 1_000;
-    remote.tell(read, ThreadCommand::Read { upto }).await;
+    remote.reads(read, upto).await;
 
     let ids = [seen, asks].map(|thread| unread[&thread].id.clone()).into();
     remote.app.ask(ClearNotifications { ids }).await.unwrap();
@@ -156,11 +151,11 @@ async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
     let is_cleared = |index: &Index| index.notifications.cleared_ms > 0;
     until(&mut news, &mut index, is_cleared).await;
 
-    remote.tell(seen, ThreadCommand::Unread).await;
+    remote.app.ask(MarkUnread { thread: seen }).await.unwrap();
     remote
         .unread_when(|unread| unread.contains_key(&seen))
         .await;
-    remote.tell(seen, ThreadCommand::Read { upto }).await;
+    remote.reads(seen, upto).await;
     let all = remote.all().await;
     assert!(all.iter().any(|it| it.thread == seen), "it's new again");
 
@@ -211,9 +206,9 @@ async fn a_thread_that_archived_itself_is_read_and_unread_without_its_device() {
     remote.link.abort();
     let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
     meh_testing::until(is_offline, |is| *is).await;
-    remote.tell(thread, ThreadCommand::Read { upto: 0 }).await;
+    remote.reads(thread, 0).await;
     assert!(remote.unread().is_empty());
-    remote.tell(thread, ThreadCommand::Unread).await;
+    remote.app.ask(MarkUnread { thread }).await.unwrap();
     let unread = remote.unread();
     assert!(is_archived(&unread[&thread]));
     assert_eq!(remote.all().await.len(), 1);
@@ -228,9 +223,7 @@ async fn a_thread_on_a_device_thats_off_is_read_and_its_device_hears_of_it_later
     remote.link.abort();
     let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
     meh_testing::until(is_offline, |is| *is).await;
-    remote
-        .tell(thread, ThreadCommand::Read { upto: 1_000 })
-        .await;
+    remote.reads(thread, 1_000).await;
     let summary = || remote.net.gateway.index().threads[&thread].summary.clone();
     assert_eq!((summary().unread, remote.unread().len()), (None, 0));
 
@@ -248,9 +241,7 @@ async fn a_subthread_nobody_waits_for_is_unread_until_its_parent_is_read() {
     remote.ready().await;
     tokio::spawn(remote.desk.clone().follow());
     let parent = remote.finished("one").await;
-    remote
-        .tell(parent, ThreadCommand::Read { upto: 1_000 })
-        .await;
+    remote.reads(parent, 1_000).await;
     let child = remote.start_below(Some(parent), "two").await;
     let is_unread = async || {
         let index = remote.net.gateway.index();
@@ -260,11 +251,10 @@ async fn a_subthread_nobody_waits_for_is_unread_until_its_parent_is_read() {
     remote.after_minutes(6);
     assert!(remote.unread().contains_key(&child));
 
-    remote
-        .tell(parent, ThreadCommand::Read { upto: 1_000 })
-        .await;
+    remote.reads(parent, 1_000).await;
     assert!(remote.unread().is_empty());
-    assert_eq!(remote.desk.worker().summary(child).unwrap().unread, None);
+    let there = async || remote.desk.worker().summary(child).unwrap().unread;
+    meh_testing::until(there, Option::is_none).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -274,10 +264,7 @@ async fn what_you_archive_yourself_isnt_news() {
     let thread = remote.finished("one").await;
     remote.after_minutes(6);
     assert_eq!(remote.unread().len(), 1);
-    let archive = ThreadCommand::Archive {
-        drop_folders: vec![],
-    };
-    remote.tell(thread, archive).await;
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
     remote.unread_when(BTreeMap::is_empty).await;
 }
 

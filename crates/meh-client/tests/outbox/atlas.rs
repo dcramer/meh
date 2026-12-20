@@ -1,10 +1,11 @@
 use meh_client::{link::Link, now_ms};
 use meh_link::{
     api::{
-        Index,
+        Endpoint, Index,
         devices::GetIndex,
         members::{ResumeDevice, SettleQuestion, SuspendDevice},
         projects::RemoveProject,
+        threads::ListEvents,
     },
     client::{self, Client, Paired},
     concern::Concern,
@@ -417,10 +418,8 @@ impl Atlas {
         self.gateway.index().threads.into_keys().collect()
     }
 
-    pub fn tell(&self, thread: ThreadId, command: &Value) {
-        let path = format!("/v1/threads/{thread}");
-        let told = self.app.post::<Value>(&path, command);
-        self.time.block_on(told).unwrap();
+    pub fn hears<E: Endpoint>(&self, asked: E) {
+        self.time.block_on(self.app.ask(asked)).unwrap();
     }
 
     pub fn has_another_device(&self) -> DeviceId {
@@ -487,10 +486,20 @@ impl Atlas {
     }
 
     pub fn log(&self, thread: ThreadId) -> Vec<EventKind> {
-        let own = self.app.paired().device;
-        let events = self.gateway.events(own, thread, 0, 1000, false);
-        let events = self.time.block_on(events).unwrap_or_default();
-        events.into_iter().map(|event| event.kind).collect()
+        let mut all = vec![];
+        let mut after = Some(0);
+        while let Some(from) = after {
+            let asked = ListEvents {
+                thread,
+                after: from,
+                limit: None,
+                whole: false,
+            };
+            let events = self.time.block_on(self.app.ask(asked)).unwrap_or_default();
+            all.extend(events.items.into_iter().map(|event| event.kind));
+            after = events.next;
+        }
+        all
     }
 
     pub fn answers(&self, thread: ThreadId) -> Vec<String> {

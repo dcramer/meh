@@ -13,7 +13,10 @@ use alacritty_terminal::{
 use gpui_kit::*;
 use meh_client::link::{Following, Link};
 use meh_link::{
-    api::{TerminalAction, TerminalChunk, for_worker},
+    api::{
+        Endpoint,
+        terminals::{CloseTerminal, ResizeTerminal, TerminalNews, TypeInTerminal},
+    },
     pairing::Bytes,
 };
 use meh_proto::id::DeviceId;
@@ -53,12 +56,12 @@ impl EventListener for Asked {
 
 pub struct Terminal {
     link: Link,
-    worker: DeviceId,
+    device: DeviceId,
     pub id: String,
     term: Term<Asked>,
     parser: Processor,
     asked: Asked,
-    at: u64,
+    has_shown: bool,
     dims: Dims,
     sent: Option<Dims>,
     pub closed: bool,
@@ -76,15 +79,9 @@ impl Focusable for Terminal {
 }
 
 impl Terminal {
-    pub fn new(link: Link, worker: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
-        let following = link.follow_terminal(worker, id.clone());
-        let read = for_worker::Terminal {
-            terminal: id.clone(),
-            action: TerminalAction::Read,
-        };
-        let replay = link.ask_worker(worker, read);
-        let following =
-            cx.spawn(async move |terminal, cx| follow(following, replay, terminal, cx).await);
+    pub fn new(link: Link, device: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
+        let following = link.follow_terminal(device, id.clone());
+        let following = cx.spawn(async move |terminal, cx| follow(following, terminal, cx).await);
         let asked = Asked::default();
         let dims = Dims {
             rows: 24,
@@ -96,12 +93,12 @@ impl Terminal {
         };
         Self {
             link,
-            worker,
+            device,
             id,
             term: Term::new(config, &dims, asked.clone()),
             parser: Processor::new(),
             asked,
-            at: 0,
+            has_shown: false,
             dims,
             sent: None,
             closed: false,
@@ -113,23 +110,20 @@ impl Terminal {
         }
     }
 
-    fn show(
-        &mut self,
-        chunk: TerminalChunk,
-        live: bool,
-        window_focused: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if chunk.bytes.0.is_empty() && live {
-            self.closed = true;
-            return cx.notify();
-        }
-        let end = chunk.at + chunk.bytes.0.len() as u64;
-        let skip = self.at.saturating_sub(chunk.at).min(end - chunk.at) as usize;
-        self.parser.advance(&mut self.term, &chunk.bytes.0[skip..]);
-        self.at = self.at.max(end);
+    fn show(&mut self, news: TerminalNews, window_focused: bool, cx: &mut Context<Self>) {
+        let (bytes, so_far) = match news {
+            TerminalNews::Output { bytes, so_far, .. } => (bytes.0, so_far),
+            TerminalNews::Offline => return,
+            TerminalNews::Closed => {
+                self.closed = true;
+                return cx.notify();
+            }
+        };
+        let is_from_before = so_far && !self.has_shown;
+        self.has_shown = true;
+        self.parser.advance(&mut self.term, &bytes);
         let answers = self.asked.0.take();
-        if live && window_focused {
+        if window_focused && !is_from_before {
             answers
                 .into_iter()
                 .for_each(|text| self.write(text.into_bytes()));
@@ -138,22 +132,23 @@ impl Terminal {
     }
 
     fn write(&self, bytes: Vec<u8>) {
-        self.act(TerminalAction::Type {
+        self.ask(TypeInTerminal {
+            device: self.device,
+            terminal: self.id.clone(),
             bytes: Bytes(bytes),
         });
     }
 
-    fn act(&self, action: TerminalAction) {
-        let command = for_worker::Terminal {
-            terminal: self.id.clone(),
-            action,
-        };
-        let asked = self.link.ask_worker(self.worker, command);
+    fn ask(&self, asked: impl Endpoint<Answer = ()>) {
+        let asked = self.link.ask(asked);
         self.link.spawn(async move { drop(asked.await) });
     }
 
     pub fn close(&self) {
-        self.act(TerminalAction::Close);
+        self.ask(CloseTerminal {
+            device: self.device,
+            terminal: self.id.clone(),
+        });
     }
 
     pub fn enter(&self, line: &str) {
@@ -171,7 +166,9 @@ impl Terminal {
     fn tell_size(&mut self) {
         if self.sent != Some(self.dims) {
             self.sent = Some(self.dims);
-            self.act(TerminalAction::Resize {
+            self.ask(ResizeTerminal {
+                device: self.device,
+                terminal: self.id.clone(),
                 rows: self.dims.rows as u16,
                 columns: self.dims.columns as u16,
             });
@@ -334,31 +331,18 @@ impl Terminal {
 }
 
 async fn follow(
-    mut following: Following<TerminalChunk>,
-    replay: meh_client::link::Asked<Option<TerminalChunk>>,
+    mut following: Following<TerminalNews>,
     terminal: WeakEntity<Terminal>,
     cx: &mut AsyncApp,
 ) {
-    let shown = match replay.await {
-        Ok(Some(chunk)) => {
-            terminal.update(cx, |terminal, cx| terminal.show(chunk, false, false, cx))
-        }
-        Ok(None) | Err(_) => terminal.update(cx, |terminal, cx| {
-            terminal.closed = true;
-            cx.notify();
-        }),
-    };
-    if shown.is_err() {
-        return;
-    }
-    while let Some(chunk) = following.news.recv().await {
+    while let Some(news) = following.news.recv().await {
         let shown = terminal.update(cx, |terminal, cx| {
             let focused = cx.active_window().is_some_and(|window| {
                 window
                     .update(cx, |_, window, _| terminal.focus.is_focused(window))
                     .unwrap_or(false)
             });
-            terminal.show(chunk, true, focused, cx);
+            terminal.show(news, focused, cx);
         });
         if shown.is_err() {
             return;

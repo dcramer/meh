@@ -637,11 +637,7 @@ pub(crate) mod tests {
             let id = ThreadId::made_at(self.next);
             let mut summary = summary(title);
             change(&mut summary);
-            let listed = Listed {
-                worker: self.worker,
-                project: self.project,
-                summary,
-            };
+            let listed = Listed::new(self.worker, self.project, summary);
             self.index.threads.insert(id, listed);
             id
         }

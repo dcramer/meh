@@ -100,11 +100,11 @@ mod tests {
             "archived": archived.then_some("by_hand"),
             "usage": meh_proto::event::Usage::default(), "last_active_ms": 0,
         });
-        Listed {
+        Listed::new(
             worker,
-            project: ProjectId::made_at(1),
-            summary: serde_json::from_value(summary).expect("a summary"),
-        }
+            ProjectId::made_at(1),
+            serde_json::from_value(summary).expect("a summary"),
+        )
     }
 
     fn offered(id: &str, name: &str, only_on: Option<DeviceId>) -> Offered {

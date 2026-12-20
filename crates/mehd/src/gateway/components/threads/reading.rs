@@ -1,0 +1,101 @@
+use crate::gateway::{
+    Gateway, Result,
+    shared::{access::Caller, api::asks_about},
+};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{
+        TurnPage,
+        endpoint::File,
+        order,
+        threads::{
+            EventList, GetBlob, ListEvents, ListThreads, ListTurns, ListedThread, ReadTurn,
+            ThreadList,
+        },
+    },
+};
+use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn};
+use std::ops::Bound::{Excluded, Unbounded};
+
+pub const PAGE: usize = 200;
+const TURNS: usize = 20;
+const MOST_TURNS: usize = 100;
+
+pub fn turns_at_once(asked: usize) -> usize {
+    asked.clamp(1, MOST_TURNS)
+}
+
+pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Result<ThreadList> {
+    let most = asked.limit.unwrap_or(PAGE).clamp(1, PAGE);
+    let after = asked.after.map_or(Unbounded, Excluded::<ThreadId>);
+    let mut items: Vec<_> = gateway.with(|core| {
+        let view = core.view();
+        let all = view.index().threads.range((after, Unbounded));
+        let wanted = all.filter(|(_, listed)| {
+            let is_in_it = asked.project.is_none_or(|only| only == listed.project);
+            is_in_it && listed.summary.archived.is_some() == asked.archived
+        });
+        let item = |(thread, listed): (&ThreadId, &_)| ListedThread {
+            thread: *thread,
+            listed: Clone::clone(listed),
+        };
+        wanted.map(item).take(most + 1).collect()
+    });
+    let has_more = items.len() > most;
+    items.truncate(most);
+    let next = items.last().filter(|_| has_more).map(|last| last.thread);
+    Ok(ThreadList { items, next })
+}
+
+pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> Result<TurnPage> {
+    let ListTurns {
+        thread,
+        before,
+        limit,
+    } = asked;
+    let limit = turns_at_once(limit.unwrap_or(TURNS));
+    let turns = order::Turns {
+        thread,
+        before,
+        limit,
+    };
+    asks_about(&gateway, &caller, thread, turns).await
+}
+
+pub async fn read_turn(gateway: Gateway, caller: Caller, asked: ReadTurn) -> Result<Turn> {
+    let ReadTurn { thread, seq: at } = asked;
+    let turn = asks_about(&gateway, &caller, thread, order::Turn { thread, at }).await?;
+    let gone = || Failure::new(FailureKind::Gone, "that turn isn't there anymore");
+    Ok(turn.ok_or_else(gone)?)
+}
+
+pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) -> Result<EventList> {
+    let ListEvents {
+        thread,
+        after,
+        limit,
+        whole,
+    } = asked;
+    let limit = match whole {
+        true => 1,
+        false => limit.unwrap_or(PAGE).clamp(1, PAGE),
+    };
+    let read = order::Read {
+        thread,
+        after,
+        limit,
+        brief: !whole,
+    };
+    let page = asks_about(&gateway, &caller, thread, read).await?;
+    let is_full = page.len() >= limit;
+    let next = page.last().filter(|_| is_full).map(|last| last.seq);
+    let items = if whole { page } else { in_brief(page) };
+    Ok(EventList { items, next })
+}
+
+pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Result<File> {
+    let GetBlob { thread, blob } = asked;
+    let its = asks_about(&gateway, &caller, thread, order::Blob { thread, blob }).await?;
+    let (mime, bytes) = (its.mime, its.bytes);
+    Ok(File { mime, bytes })
+}

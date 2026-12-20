@@ -341,7 +341,7 @@ async fn an_agent_gets_the_path_of_an_attached_pdf() {
         content: vec![pdf.clone(), Block::text("Read this")],
         ..remote.new_thread("Report")
     };
-    let thread: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    let thread = remote.app.ask(start).await.unwrap().thread;
     let worker = remote.desk.worker();
     settled(worker).await;
     let heard = worker.last_message(thread).unwrap().unwrap();

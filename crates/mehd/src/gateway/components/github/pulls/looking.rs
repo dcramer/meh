@@ -374,11 +374,7 @@ mod tests {
             with(2, PrState::Draft),
             with(3, PrState::Merged),
         ] {
-            let listed = Listed {
-                worker: DeviceId::made_at(1),
-                project: ProjectId::made_at(1),
-                summary,
-            };
+            let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
             index.threads.insert(ThreadId::made_at(1), listed);
         }
         let all = how_often(&index, true, Pace::Usual);

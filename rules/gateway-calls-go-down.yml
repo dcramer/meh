@@ -146,10 +146,10 @@ rule:
   any:
     - kind: field_expression
       has: { field: value, regex: '^(gateway|core)(\(\))?(\.clone\(\))*$' }
-      not: { regex: '^(core\.(save|save_by|act|note|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+      not: { regex: '^(core\.(save|save_by|act|note|view)|gateway(\.clone\(\))*\.(ask_device|reaches|clone|lets_in|who_has|why_its_out|with))$' }
     - kind: call_expression
       all:
-        - has: { field: function, regex: '^gateway(\.clone\(\))*\.(with|ask_device|lets_in|who_has|why_its_out)$' }
+        - has: { field: function, regex: '^gateway(\.clone\(\))*\.(with|ask_device|reaches|lets_in|who_has|why_its_out)$' }
         - inside:
             kind: closure_expression
             stopBy: end

@@ -1,10 +1,8 @@
 use super::*;
-use meh_link::{
-    api::{
-        Commits, ask, order,
-        updates::{UpdateDevices, UpdateItself},
-    },
-    search::Search,
+use meh_link::api::{
+    Commits, ask, order,
+    threads::SearchThreads,
+    updates::{UpdateDevices, UpdateItself},
 };
 use meh_proto::id::ParcelId;
 
@@ -77,7 +75,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let (desk, project) = (&remote.desk, remote.project);
     let threads = async || desk.ask(ask::Threads { project }).await;
     let search = async |project| {
-        let search = Search {
+        let search = SearchThreads {
             words: "one".into(),
             project,
             file: None,

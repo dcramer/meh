@@ -3,8 +3,8 @@ mod results;
 
 use crate::{sidebar::Place, words};
 use meh_link::{
-    api::{Index, Listed},
-    search::{By, Hit, Results, Search, Searched, Words},
+    api::{Index, Listed, threads::SearchThreads},
+    search::{By, Hit, Results, Searched, Words},
 };
 use meh_proto::id::{ProjectId, ThreadId};
 pub use preview::{Near, Preview, preview};
@@ -42,10 +42,10 @@ impl Typed {
         read
     }
 
-    pub fn search(&self) -> Option<Search> {
+    pub fn search(&self) -> Option<SearchThreads> {
         let is_long = |text: &str| text.chars().count() >= FEWEST_LETTERS;
         let is_worth_it = is_long(&self.words) || self.file.as_deref().is_some_and(is_long);
-        (is_worth_it && self.no_project.is_none()).then(|| Search {
+        (is_worth_it && self.no_project.is_none()).then(|| SearchThreads {
             words: self.words.clone(),
             project: self.project,
             file: self.file.clone(),
@@ -296,7 +296,7 @@ pub(crate) mod tests {
         let api = bench.another_project("api");
         let read = |typed| Typed::read(&bench.index, typed);
         let search = read("refresh in:API token file:src/due.rs").search();
-        let expected = Search {
+        let expected = SearchThreads {
             words: "refresh token".into(),
             project: Some(api),
             file: Some("src/due.rs".into()),

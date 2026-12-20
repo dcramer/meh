@@ -10,6 +10,7 @@ use meh_link::{
     release::Version,
 };
 use meh_proto::{
+    id::ThreadId,
     profile::{Account, Harness},
     thread::HeldBy,
 };

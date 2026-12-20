@@ -10,12 +10,16 @@ use meh_client::{
     now_ms,
     outbox::{self, Before, Gone, NotSent, Notice, Outbox, Outcome, To, is_starting},
     said::Said,
+    to_thread::ToThread,
 };
 use meh_link::{
     api::{
-        Index, News, StartThread, ThreadCommand,
+        Index, News, StartThread,
         members::{ResumeDevice, SuspendDevice},
         settings::{Change, Named},
+        threads::{
+            AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, RemoveMessage, SendMessage,
+        },
     },
     client::Paired,
     keys::DeviceKey,
@@ -28,7 +32,6 @@ use meh_proto::{
     id::{MessageId, QuestionId, ThreadId},
     thread::Doing,
 };
-use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -201,11 +204,8 @@ impl<'a> App<'a> {
         listed.is_some_and(|it| !is_starting(it) && it.summary.now().doing == Doing::Over)
     }
 
-    fn put_away(&mut self, thread: ThreadId, command: &ThreadCommand) {
-        assert!(
-            self.outbox
-                .put_away(thread, command, &self.index, self.atlas.now_ms())
-        );
+    fn put_away(&mut self, told: &ToThread) {
+        assert!(self.outbox.put_away(told, &self.index, self.atlas.now_ms()));
     }
 }
 
@@ -235,13 +235,31 @@ fn while_it_works(atlas: &Atlas) -> (App<'_>, ThreadId) {
 }
 
 fn sent_from_another_device(atlas: &Atlas, thread: ThreadId, text: &str) {
-    let content = json!([{"type": "text", "text": text}]);
-    atlas.tell(thread, &json!({"do": "send", "content": content}));
+    let id = MessageId::made_at(now_ms());
+    atlas.hears(SendMessage {
+        thread,
+        id,
+        content: vec![Block::text(text)],
+        seen: None,
+    });
 }
 
-fn archive() -> ThreadCommand {
-    ThreadCommand::Archive {
-        drop_folders: vec![],
+type PutsAway = fn(ThreadId) -> ToThread;
+
+fn archive(thread: ThreadId) -> ToThread {
+    ArchiveThread { thread }.into()
+}
+
+fn delete(thread: ThreadId) -> ToThread {
+    DeleteThread { thread }.into()
+}
+
+fn yes(thread: ThreadId, question: QuestionId) -> AnswerQuestion {
+    let answer = "Yes".to_owned();
+    AnswerQuestion {
+        thread,
+        question,
+        answer,
     }
 }
 
@@ -308,7 +326,7 @@ fn a_new_thread_whose_reply_was_lost_isnt_started_twice() {
 fn a_message_waits_for_you_when_the_thread_was_archived_meanwhile() {
     let atlas = Atlas::new();
     let (mut app, thread) = left_waiting(&atlas, "Now the tests");
-    atlas.tell(thread, &json!({"do": "archive"}));
+    atlas.hears(ArchiveThread { thread });
     atlas.is_back();
     app.until("it says so", |app| !app.said.is_empty());
     assert_eq!(app.said, [Notice::NotSent(thread, NotSent::Archived)]);
@@ -337,7 +355,7 @@ fn a_message_waits_for_you_when_you_wrote_from_another_device_meanwhile() {
 fn a_message_to_a_deleted_thread_goes_with_it() {
     let atlas = Atlas::new();
     let (mut app, thread) = left_waiting(&atlas, "Now the tests");
-    atlas.tell(thread, &json!({"do": "delete"}));
+    atlas.hears(DeleteThread { thread });
     atlas.is_back();
     app.has_nothing_left();
     assert_eq!(app.gone, [Gone::Thread]);
@@ -353,7 +371,7 @@ fn a_new_thread_deleted_meanwhile_stays_deleted() {
     let thread = app.start("Fix the race");
     app.until("it starts", |_| atlas.told(thread).len() == 1);
     app.is_cut_off();
-    atlas.tell(thread, &json!({"do": "delete"}));
+    atlas.hears(DeleteThread { thread });
     atlas.is_back();
     app.until("it says so", |app| !app.said.is_empty());
     let why = NotSent::Refused("this thread was deleted".into());
@@ -388,8 +406,10 @@ fn a_picture_arrives_whole_once_after_a_quit_and_a_lost_reply() {
     else {
         panic!("{said:?}");
     };
-    let blob = atlas.handle().block_on(app.link.blob(thread, *id));
-    assert_eq!(blob.unwrap().1, bytes);
+    let blob = atlas
+        .handle()
+        .block_on(app.link.file(GetBlob { thread, blob: *id }));
+    assert_eq!(blob.unwrap().bytes.0, bytes);
 }
 
 #[test]
@@ -405,8 +425,12 @@ fn a_message_far_down_the_log_is_known_to_have_arrived() {
     atlas.until("the log is long", || {
         atlas.index().threads[&thread].summary.seq > before + 200
     });
-    let content = json!([{"type": "text", "text": "Now the tests"}]);
-    atlas.tell(thread, &json!({"do": "send", "id": id, "content": content}));
+    atlas.hears(SendMessage {
+        thread,
+        id,
+        content: vec![Block::text("Now the tests")],
+        seen: None,
+    });
     atlas.is_back();
     app.has_nothing_left();
     assert_eq!(app.said, []);
@@ -488,9 +512,12 @@ fn a_change_the_agent_was_too_quick_for_is_told_about() {
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
-    let command = ThreadCommand::Remove { message: id };
+    let remove = RemoveMessage {
+        thread,
+        message: id,
+    };
     let why = "the agent has already taken that message".to_owned();
-    assert_eq!(app.said, [Notice::NotChanged(thread, command, why)]);
+    assert_eq!(app.said, [Notice::NotChanged(remove.into(), why)]);
 }
 
 #[test]
@@ -505,10 +532,10 @@ fn a_change_to_a_new_thread_that_did_start_is_for_its_first_message() {
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
-    let [Notice::NotChanged(_, ThreadCommand::Edit { message, .. }, _)] = &app.said[..] else {
+    let [Notice::NotChanged(ToThread::EditMessage(edit), _)] = &app.said[..] else {
         panic!("{:?}", app.said);
     };
-    assert_eq!(*message, its);
+    assert_eq!(edit.message, its);
     let is_first =
         |kind: &EventKind| matches!(kind, EventKind::UserMessage { id, .. } if *id == its);
     assert!(atlas.log(thread).iter().any(is_first));
@@ -516,14 +543,15 @@ fn a_change_to_a_new_thread_that_did_start_is_for_its_first_message() {
 
 #[test]
 fn a_new_thread_whose_reply_was_lost_can_be_archived_or_deleted() {
-    for (command, is_there) in [(archive(), true), (ThreadCommand::Delete, false)] {
+    let ways: [(PutsAway, bool); 2] = [(archive, true), (delete, false)];
+    for (put_away, is_there) in ways {
         let atlas = Atlas::new();
         let mut app = App::new(&atlas);
         atlas.lose_replies();
         let thread = app.start(TAKES_LONG);
         app.until("it starts", |_| atlas.told(thread).len() == 1);
         app.is_cut_off();
-        app.put_away(thread, &command);
+        app.put_away(&put_away(thread));
         let mut app = app.quit_and_open();
         atlas.is_back();
         app.has_nothing_left();
@@ -539,7 +567,7 @@ fn a_new_thread_that_never_went_can_be_thrown_away() {
     let mut app = App::new(&atlas);
     app.is_cut_off();
     let thread = app.start("Fix the race");
-    app.put_away(thread, &archive());
+    app.put_away(&archive(thread));
     assert_eq!(app.files(), [""; 0]);
     atlas.is_back();
     app.has_nothing_to_do_later_either();
@@ -668,8 +696,11 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         let atlas = Atlas::new();
         let (mut driven, home, thread, question) = asked(&atlas);
         atlas.lose_replies();
-        let yes = || "Yes".to_owned();
-        assert!(driven.board.answer(thread, question, yes(), Some(yes())));
+        assert!(
+            driven
+                .board
+                .answer(yes(thread, question), Some("Yes".into()))
+        );
         driven.until("it arrives", |_| atlas.answers(thread) == ["Yes"]);
         assert!(answers::file(&home).exists(), "its words are kept");
         if quits {
@@ -692,17 +723,21 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
 fn an_answer_another_device_was_quicker_with_comes_back() {
     let atlas = Atlas::new();
     let (mut driven, _, thread, question) = asked(&atlas);
-    atlas.tell(
+    atlas.hears(AnswerQuestion {
         thread,
-        &json!({"do": "answer", "question": question, "answer": "No"}),
+        question,
+        answer: "No".into(),
+    });
+    assert!(
+        driven
+            .board
+            .answer(yes(thread, question), Some("Yes".into()))
     );
-    let yes = || "Yes".to_owned();
-    assert!(driven.board.answer(thread, question, yes(), Some(yes())));
     driven.until("it says so", |it| !it.said.is_empty());
     let [board::Notice::NotAnswered(answer, _)] = &driven.said[..] else {
         panic!("{:?}", driven.said);
     };
-    assert_eq!(answer.typed, Some(yes()));
+    assert_eq!(answer.typed.as_deref(), Some("Yes"));
     assert_eq!(atlas.answers(thread), ["No"]);
 }
 
@@ -738,7 +773,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     atlas.cut_off();
     driven.until("it's offline again", |it| !it.is_online);
     write(&mut driven, "One more");
-    atlas.tell(thread, &json!({"do": "archive"}));
+    atlas.hears(ArchiveThread { thread });
     atlas.is_back();
     driven.until("it says so", |it| !it.said.is_empty());
     let [board::Notice::NotSent(its, problem)] = &driven.said[..] else {

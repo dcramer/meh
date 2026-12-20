@@ -60,7 +60,7 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             parcel: Option<Parcel>,
         } => <ThreadCommand as Request>::Reply;
-        Search { search: search::Search } => search::Searched;
+        Search { search: super::threads::SearchThreads } => search::Searched;
         Pr { pr: PrId, at_most_ms: u64 } => Known<PrDetail>;
         OpenPr { new: Box<NewPr> } => Known<PrDetail>;
         ChangePr { pr: PrId, change: PrChange } => Known<PrDetail>;

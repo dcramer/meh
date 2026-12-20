@@ -1,13 +1,69 @@
+mod copies;
+mod following;
+mod listing;
+mod reading;
 mod requests;
 mod screens;
 mod starts;
 mod store;
-#[cfg(test)]
-mod tests;
+mod terminals;
 
+pub use following::{Wake, follow_thread, has_news};
+pub use listing::{
+    Due, Left, Listing, delete, device_is, forget, has_deleted, has_to_delete, is_listed, is_read,
+    is_to_delete, join, left, owed_reads, owes_no_read, threads_of, whats_new,
+};
+pub use reading::{PAGE, get_blob, list_events, list_turns, read_turn};
 pub use requests::{choose_model, routes};
 pub use screens::hand_on;
-pub use starts::{
-    OneAtATime, State, didnt_start, forget_device, goes_to, is_deleted, load, replace_device,
-};
-pub use store::{forget, put};
+pub use starts::{OneAtATime, Starts, didnt_start, goes_to, is_deleted};
+pub use terminals::{has_output, listens_to};
+
+use crate::gateway::{Result, Step, View, base::Tx};
+use copies::Copies;
+use following::Followed;
+use meh_proto::id::DeviceId;
+use screens::Asked;
+use terminals::Terminals;
+
+#[derive(Default)]
+pub struct State {
+    pub starts: Starts,
+    pub sending: OneAtATime,
+    pub listing: Listing,
+    followed: Followed,
+    terminals: Terminals,
+    screens: Asked,
+}
+
+pub fn load(tx: &Tx) -> Result<State> {
+    Ok(State {
+        starts: starts::load(tx)?,
+        listing: listing::load(tx)?,
+        ..State::default()
+    })
+}
+
+pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<Vec<Left>> {
+    starts::forget_device(step, device)?;
+    listing::forget_device(step, device)
+}
+
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    starts::replace_device(step, old, new)?;
+    listing::replace_device(step, old, new)
+}
+
+pub fn follow(view: &mut View) {
+    following::follow(view);
+}
+
+pub fn says_whats_there(view: &mut View, device: DeviceId) {
+    following::says_whats_there(view, device);
+    terminals::is_back(view, device);
+}
+
+pub fn disconnected(view: &View, device: DeviceId) {
+    following::disconnected(view, device);
+    terminals::disconnected(view, device);
+}

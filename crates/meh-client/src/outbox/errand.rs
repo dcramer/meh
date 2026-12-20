@@ -1,7 +1,10 @@
 use super::{NotSent, Owed, To};
-use crate::link::Link;
+use crate::{link::Link, to_thread::ToThread};
 use meh_link::{
-    api::{ErrorCode, ThreadCommand},
+    api::{
+        ErrorCode,
+        threads::{ArchiveThread, DeleteThread, EditMessage, RemoveMessage, SendMessage},
+    },
     client::ClientError,
 };
 use meh_proto::{
@@ -12,12 +15,12 @@ use meh_proto::{
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Arrived {
-        not_reworded: Option<(ThreadCommand, String)>,
+        not_reworded: Option<(ToThread, String)>,
     },
     NotSent(NotSent),
     Told {
         owed: Owed,
-        refused: Option<(ThreadCommand, String)>,
+        refused: Option<(ToThread, String)>,
     },
     Unsure,
 }
@@ -77,14 +80,14 @@ impl Errand {
 
     pub async fn run(self, link: Link) -> Outcome {
         if let Some((owed, command)) = self.what_is_owed() {
-            let told = tell(&link, self.thread(), command).await;
+            let told = tell(&link, command).await;
             return told.map_or(Outcome::Unsure, |refused| Outcome::Told { owed, refused });
         }
         if let Err(error) = self.send(&link).await {
             return error.into();
         }
         let told = match self.is_reworded {
-            true => tell(&link, self.thread(), self.rewording()).await,
+            true => tell(&link, self.rewording()).await,
             false => Some(None),
         };
         told.map_or(Outcome::Unsure, |not_reworded| Outcome::Arrived {
@@ -92,24 +95,24 @@ impl Errand {
         })
     }
 
-    pub(super) fn what_is_owed(&self) -> Option<(Owed, ThreadCommand)> {
-        let owed = self.owed?;
-        let command = match owed {
-            Owed::Remove => ThreadCommand::Remove { message: self.id },
+    pub(super) fn what_is_owed(&self) -> Option<(Owed, ToThread)> {
+        let (owed, thread, message) = (self.owed?, self.thread(), self.id);
+        let told = match owed {
+            Owed::Remove => RemoveMessage { thread, message }.into(),
             Owed::WordsOfAnOlderApp => self.rewording(),
-            Owed::Archive => ThreadCommand::Archive {
-                drop_folders: vec![],
-            },
-            Owed::Delete => ThreadCommand::Delete,
+            Owed::Archive => ArchiveThread { thread }.into(),
+            Owed::Delete => DeleteThread { thread }.into(),
         };
-        Some((owed, command))
+        Some((owed, told))
     }
 
-    fn rewording(&self) -> ThreadCommand {
-        ThreadCommand::Edit {
+    fn rewording(&self) -> ToThread {
+        let edit = EditMessage {
+            thread: self.thread(),
             message: self.id,
             content: self.content.clone(),
-        }
+        };
+        edit.into()
     }
 
     pub(super) fn seen(&self) -> Option<u64> {
@@ -126,34 +129,26 @@ impl Errand {
     async fn send(&self, link: &Link) -> Result<(), ClientError> {
         match &self.to {
             To::Thread { thread, .. } => {
-                let command = ThreadCommand::Send {
-                    id: Some(self.id),
+                let message = SendMessage {
+                    thread: *thread,
+                    id: self.id,
                     content: self.content.clone(),
-                    from: None,
                     seen: self.seen(),
                 };
-                link.tell_thread(*thread, command).await.map(drop)
+                link.set(message).await
             }
             To::NewThread(start) => {
                 let mut start = start.clone();
                 (start.content, start.message) = (self.content.clone(), Some(self.id));
-                link.start_thread(*start).await.map(drop)
+                link.set(*start).await
             }
         }
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "what it changes was shown when the person changed it"
-)]
-async fn tell(
-    link: &Link,
-    thread: ThreadId,
-    command: ThreadCommand,
-) -> Option<Option<(ThreadCommand, String)>> {
-    match link.tell_thread(thread, command.clone()).await {
-        Ok(_) => Some(None),
-        Err(error) => why_not(&error).map(|_| Some((command, error.to_string()))),
+async fn tell(link: &Link, told: ToThread) -> Option<Option<(ToThread, String)>> {
+    match told.clone().send(link).await {
+        Ok(()) => Some(None),
+        Err(error) => why_not(&error).map(|_| Some((told, error.to_string()))),
     }
 }

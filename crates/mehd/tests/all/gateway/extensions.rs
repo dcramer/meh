@@ -9,10 +9,7 @@ use meh_link::{
     client::Stream,
     place,
 };
-use meh_proto::{
-    extension::{CODE, InFolder, MANIFEST, Package, SERVERS, Works},
-    folder::Seen,
-};
+use meh_proto::extension::{CODE, InFolder, MANIFEST, Package, SERVERS, Tried, Works};
 
 const TOY: &str = "own:toy";
 
@@ -70,9 +67,17 @@ impl Remote {
     }
 
     async fn opens(&self, thread: ThreadId, after: u64) -> Open {
-        let see = json!({"do": "see_screens", "after": after});
-        let path = format!("/v1/threads/{thread}");
-        self.app.post(&path, &see).await.unwrap()
+        self.app.ask(ListScreens { thread, after }).await.unwrap()
+    }
+
+    async fn uses(&self, thread: ThreadId, inputs: Vec<Input>) -> Option<String> {
+        let used = UseScreen {
+            thread,
+            by: TOY.into(),
+            id: "a".into(),
+            inputs,
+        };
+        self.app.ask(used).await.unwrap()
     }
 
     async fn serves(&self, thread: ThreadId, is_on: bool) {
@@ -100,7 +105,6 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     assert!(std::path::Path::new(&data).is_dir());
     let (mut screen, first) = remote.sees_a_page(thread).await;
     assert_eq!((&*first.bytes.0, first.width), (&b"one"[..], 1280));
-    let path = format!("/v1/threads/{thread}");
 
     let heard = remote.calls(thread, "heard", json!({"what": "next"})).await;
     assert_eq!(
@@ -113,17 +117,14 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     }
 
     let text = "hi".to_owned();
-    let used = json!({"do": "use_screen", "by": TOY, "id": "a", "inputs": [Input::Text { text }]});
-    let copied: Option<String> = remote.app.post(&path, &used).await.unwrap();
+    let copied = remote.uses(thread, vec![Input::Text { text }]).await;
     assert_eq!(copied, None);
     let heard = remote.calls(thread, "heard", json!({"what": "text"})).await;
     let heard: Vec<Value> = serde_json::from_str(&heard.unwrap()).unwrap();
     assert!(heard.contains(&json!({"screen": "a", "do": "text", "text": "hi"})));
 
     for (cut, words) in [(false, Some("words")), (true, None)] {
-        let used =
-            json!({"do": "use_screen", "by": TOY, "id": "a", "inputs": [Input::Copy { cut }]});
-        let copied: Option<String> = remote.app.post(&path, &used).await.unwrap();
+        let copied = remote.uses(thread, vec![Input::Copy { cut }]).await;
         assert_eq!(copied.as_deref(), words);
     }
 
@@ -288,11 +289,12 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
     assert_eq!(open.all[0].address.as_deref(), Some(at));
     assert_eq!(open.all[0].buttons, [button]);
 
-    let press = json!({"do": "press", "button": "more", "choice": "off"});
-    let go = json!({"do": "go", "to": "http://localhost:4000/"});
-    let used = json!({"do": "use_screen", "by": TOY, "id": "a", "inputs": [press, go]});
-    let path = format!("/v1/threads/{thread}");
-    let _: Option<String> = remote.app.post(&path, &used).await.unwrap();
+    let press = Input::Press {
+        button: "more".into(),
+        choice: Some("off".into()),
+    };
+    let to = "http://localhost:4000/".to_owned();
+    remote.uses(thread, vec![press, Input::Go { to }]).await;
     let heard = remote.calls(thread, "heard", json!({"what": "go"})).await;
     assert_eq!(
         heard.unwrap(),
@@ -378,11 +380,6 @@ impl Remote {
         ));
     }
 
-    async fn is_offline(&self) {
-        let is_offline = async || !self.net.gateway.index().workers[&self.worker].online;
-        meh_testing::until(is_offline, |is_offline| *is_offline).await;
-    }
-
     async fn has_heard_all(&self) {
         let told = async || self.app.get::<Index>("/v1/index").await.unwrap().state;
         let is_heard = async || self.desk.state() == told().await;
@@ -391,9 +388,7 @@ impl Remote {
 
     async fn notes(&self, thread: ThreadId, note: Value) {
         let by = TOY.to_owned();
-        let path = format!("/v1/threads/{thread}");
-        let note = ThreadCommand::Note { by, note };
-        self.app.post::<Value>(&path, &note).await.unwrap();
+        self.app.ask(KeepNote { thread, by, note }).await.unwrap();
     }
 
     fn noted(&self, thread: ThreadId) -> Option<Value> {
@@ -434,9 +429,8 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     let (one, two) = (remote.start("One").await, remote.start("Two").await);
     remote.notes(one, json!(1)).await;
     remote.notes(two, json!(2)).await;
-    let archive = json!({"do": "archive"});
-    let path = format!("/v1/threads/{two}");
-    remote.app.post::<Value>(&path, &archive).await.unwrap();
+    let archive = ArchiveThread { thread: two };
+    remote.app.ask(archive).await.unwrap();
 
     for op in [kept(Some(package("2"))), turned(false), turned(true)] {
         change(&remote.app, [op]).await;
@@ -627,9 +621,8 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     remote.desk.tidy_extensions().await.unwrap();
     assert_eq!(cleaned(), "");
 
-    let archive = json!({"do": "archive"});
-    let path = format!("/v1/threads/{archived}");
-    remote.app.post::<Value>(&path, &archive).await.unwrap();
+    let archive = ArchiveThread { thread: archived };
+    remote.app.ask(archive).await.unwrap();
     remote.desk.tidy_extensions().await.unwrap();
     assert_eq!(cleaned(), format!("{}\n", first.display()));
     assert!(!first.exists() && second.exists() && all.join("cache/toy").is_dir());
@@ -677,28 +670,33 @@ impl Trial {
     }
 
     async fn in_the_app(&self) -> InFolder {
-        let path = format!("/v1/threads/{}", self.thread);
         let look = |look| {
-            let app = self.remote.app.clone();
-            let look = json!({"do": "look_in_folder", "look": look});
-            let path = path.clone();
-            async move { app.post::<Seen>(&path, &look).await }
+            let (app, thread) = (self.remote.app.clone(), self.thread);
+            async move { app.ask(LookInFolder { thread, look }).await }
         };
         InFolder::look("panels/toy", look).await.unwrap()
     }
 
     async fn says_it_works(&self) -> String {
         let read = self.in_the_app().await.read;
-        let path = format!("/v1/threads/{}", self.thread);
-        let said = json!({"do": "say_tried", "tried": {"read": read, "drew": "a toy"}});
-        self.remote.app.post::<()>(&path, &said).await.unwrap();
+        let tried = Tried {
+            read,
+            problem: None,
+            drew: Some("a toy".into()),
+        };
+        let thread = self.thread;
+        self.remote
+            .app
+            .ask(SayTried { thread, tried })
+            .await
+            .unwrap();
         let tried = self.remote.desk.try_extension(self.thread, "panels/toy");
         tried.await.unwrap()
     }
 
-    async fn agrees_as(&self, client: &Client, mark: String) -> Result<Value, String> {
-        let path = format!("/v1/threads/{}", self.thread);
-        let agreed = client.post(&path, &ThreadCommand::LetRun { mark }).await;
+    async fn agrees_as(&self, client: &Client, mark: String) -> Result<(), String> {
+        let thread = self.thread;
+        let agreed = client.ask(LetTrialRun { thread, mark }).await;
         agreed.map_err(|error| error.to_string())
     }
 
@@ -796,11 +794,9 @@ async fn a_new_panel_keeps_a_tried_server_and_a_new_server_asks_again() {
 async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     let trial = Trial::new().await;
     let (remote, thread) = (&trial.remote, trial.thread);
-    let path = format!("/v1/threads/{thread}");
     trial.agrees().await;
     let first = trial.who().await.unwrap();
-    let stop = ThreadCommand::StopTrying;
-    remote.app.post::<Value>(&path, &stop).await.unwrap();
+    remote.app.ask(StopTrial { thread }).await.unwrap();
     trial.stops(&first).await;
     assert_eq!(remote.desk.mcp_servers(thread), [""; 0]);
     let mark = package(include_str!("toy.mjs")).mark();
@@ -811,16 +807,9 @@ async fn a_tried_server_ends_with_the_trial_or_the_thread() {
     assert!(!trial.has_agreed(), "a yes is for one try");
     trial.agrees().await;
     let second = trial.who().await.unwrap();
-    let archive = ThreadCommand::Archive {
-        drop_folders: vec![],
-    };
-    remote.app.post::<Value>(&path, &archive).await.unwrap();
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
     trial.stops(&second).await;
-    remote
-        .app
-        .post::<Value>(&path, &ThreadCommand::Restore)
-        .await
-        .unwrap();
+    remote.app.ask(RestoreThread { thread }).await.unwrap();
     assert_eq!(remote.desk.mcp_servers(thread), [""; 0]);
 }
 
@@ -829,7 +818,6 @@ async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
     let trial = Trial::new().await;
     let (remote, thread) = (&trial.remote, trial.thread);
     let app = &remote.app;
-    let path = format!("/v1/threads/{thread}");
     let code = include_str!("toy.mjs");
     let older = code.replace("String(process.pid)", "`old ${process.pid}`");
     change(app, [kept(Some(package(&older)))]).await;
@@ -848,9 +836,7 @@ async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
     let is_new = |who: &Result<String, String>| who.as_ref().is_ok_and(|who| !who.contains("old"));
     let elsewhere = async || remote.calls(other, "who", Value::Null).await;
     meh_testing::until(elsewhere, is_new).await.unwrap();
-    app.post::<Value>(&path, &ThreadCommand::StopTrying)
-        .await
-        .unwrap();
+    app.ask(StopTrial { thread }).await.unwrap();
     assert_eq!(trial.who().await.unwrap(), tried, "the same one goes on");
     change(app, [turned(false)]).await;
     trial.stops(&tried).await;

@@ -8,7 +8,10 @@ use meh_client::{
     opening::{Opening, Screen},
     tabs::{Key, address},
 };
-use meh_link::{api::Fetch, pairing::Bytes};
+use meh_link::{
+    api::{Fetch, threads::FetchFromPort},
+    pairing::Bytes,
+};
 use meh_proto::id::ThreadId;
 use std::{
     rc::Rc,
@@ -260,8 +263,8 @@ fn serve(
             body: Bytes(request.into_body()),
         };
         let asked = match loading.lock().ok().as_deref() {
-            Some(Some(opening)) => opening.within(|| link.fetch(thread, fetch)),
-            _ => link.fetch(thread, fetch),
+            Some(Some(opening)) => opening.within(|| link.ask(FetchFromPort { thread, fetch })),
+            _ => link.ask(FetchFromPort { thread, fetch }),
         };
         link.spawn(async move {
             responder.respond(match asked.await {

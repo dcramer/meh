@@ -13,7 +13,7 @@ you need to get in, start threads and follow them. For the rest, read the code:
 | | |
 | --- | --- |
 | [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt) | Every `/v2` request |
-| [`http.rs`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/http.rs) | Every `/v1` request, in `router` |
+| [`http/v1.rs`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/http/v1.rs) | The `/v1` requests |
 | [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) | What each takes and answers |
 | [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) | Threads, events, messages and settings |
 | [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) | A complete client in Rust |
@@ -132,7 +132,7 @@ the `thread` that's new or changed and what the index says of it in `listed`. A 
 
 ## Threads
 
-`POST /v1/threads` starts one, and answers with its ID:
+`POST /v2/threads` starts one, and answers with its ID as `thread`:
 
 ```json
 {
@@ -151,23 +151,23 @@ the `thread` that's new or changed and what the index says of it in `listed`. A 
 | `choice` | One of the profile's `models` in the index. The model `default` works everywhere: the agent picks |
 | `on` | `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway [picks the device](/docs/placement/), or refuses and says why |
 
-`POST /v1/threads/{thread}` does something to it, named by `do`:
+What you do to one is below `/v2/threads/{thread}`:
 
-| `do` | With | |
+| | With | |
 | --- | --- | --- |
-| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Send it again with the same `id` if you got no answer. If it waited, add `seen`, the last event you know, and it's refused if the thread moved on |
-| `answer` | `question`, `answer` | Answer what it asked |
-| `interrupt` | | Stop this turn |
-| `read` | `upto` | You've read up to that event |
-| `archive` | | Stops it, with its subthreads |
+| `POST …/messages` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Send it again with the same `id` if you got no answer. If it waited, add `seen`, the last event you know, and it's refused if the thread moved on |
+| `POST …/questions/{question}/answer` | `answer` | Answer what it asked |
+| `POST …/stop` | | Stop this turn |
+| `POST …/read` | `upto` | You've read up to that event |
+| `POST …/archive` | | Stops it, with its subthreads |
 
-The others are in [`for_thread.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_thread.rs).
+The others are in [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/together/requests.txt).
 
 ### Following a thread
 
-`GET /v1/threads/{thread}/events?after=0` streams its events and carries on as they happen. They're numbered from 1 with no gaps, so
-connect again with `after` set to the last `seq` you have. `GET /v1/threads/{thread}/log` has the same without a
-stream, at most 200 at a time: ask again until there are no more.
+`GET /v2/threads/{thread}/events?after=0` streams its events and carries on as they happen. They're numbered from 1 with no gaps, so
+connect again with `after` set to the last `seq` you have. `GET /v2/threads/{thread}/log` has the same without a
+stream, in `items`. If there are more, ask again with `after` set to `next`.
 
 | `type` | Means |
 | --- | --- |
@@ -180,8 +180,8 @@ stream, at most 200 at a time: ask again until there are no more.
 A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. What the agent says comes as `agent_message`, and
 what it asks as `asked`. The rest are in [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs).
 
-Most of a long thread is what commands printed, so that's left out. Ask for one event to get it: `/log?after=41&limit=1` has all of
-the 42nd. `GET /v1/threads/{thread}/turns` has a page of turns at a time.
+Most of a long thread is what commands printed, so that's left out. Ask for one event to get it: `/log?after=41&whole=true` has all of
+the 42nd. `GET /v2/threads/{thread}/turns` has a page of turns at a time.
 
 ### Is it done?
 
@@ -192,7 +192,7 @@ The end of a turn needn't be the end: a thread can wait for checks and carry on 
 | --- | --- |
 | `archived` | It's over |
 | `sign_in` | Someone has to sign in, in the app |
-| `question` | It asked you something. Send an `answer` |
+| `question` | It asked you something. Answer it |
 | `running` | It's in a turn |
 | `paused_until_ms` | It's out of usage, or was cut off. With `auto_resume` it carries on by itself, and otherwise with your next message |
 | `held` | It waits for a free place on its device, and carries on by itself |
@@ -203,5 +203,5 @@ The end of a turn needn't be the end: a thread can wait for checks and carry on 
 
 ### Files
 
-`GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event. Agents make them, so never trust one as a
+`GET /v2/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event. Agents make them, so never trust one as a
 page of your own.

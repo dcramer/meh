@@ -85,7 +85,7 @@ pub struct Welcome {
 
 pub type Fingerprint = [u8; 32];
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Bytes(pub Vec<u8>);
 
 impl fmt::Debug for Bytes {

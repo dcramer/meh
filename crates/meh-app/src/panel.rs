@@ -55,8 +55,9 @@ use meh_client::{
 };
 use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::api::{
-    OnScreen, ThreadCommand,
+    OnScreen,
     settings::Change,
+    threads::{KeepNote, ListPanels, ListScreens, UsePanel, WatchFolder},
     usage::{GetThreadUsage, ThreadUsed},
 };
 use meh_proto::{
@@ -292,7 +293,7 @@ impl Shell {
         self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
             let mut after = 0;
             loop {
-                let Ok(open) = link.see_screens(thread, after).await else {
+                let Ok(open) = link.ask(ListScreens { thread, after }).await else {
                     let timer = cx.background_executor().timer(ASKS_AGAIN_AFTER);
                     timer.await;
                     continue;
@@ -351,7 +352,7 @@ impl Shell {
         };
         self.ask_what_was_used(thread, &link, window, cx);
         self.wait_to_hear(thread, window, cx);
-        let asked = link.tabs(thread);
+        let asked = link.ask(ListPanels { thread });
         self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
             if shell.side.thread == Some(thread) {
                 shell.side.heard.device = true;
@@ -472,10 +473,13 @@ impl Shell {
         if self.side.watching.as_ref().is_some_and(is_watched) {
             return;
         }
-        let watch = watched.clone();
+        let watch = WatchFolder {
+            thread,
+            watched: watched.clone(),
+        };
         let watching = cx.spawn_in(window, async move |shell, cx| {
             let has_changed = loop {
-                match link.watch(thread, watch.clone()).await {
+                match link.ask(watch.clone()).await {
                     Ok(false) => {}
                     ended => break ended.is_ok(),
                 }
@@ -809,7 +813,11 @@ impl Shell {
             return;
         }
         self.side.doing = Some(button);
-        let asked = link.panel(thread, tool.to_owned(), action);
+        let asked = link.ask(UsePanel {
+            thread,
+            panel: tool.to_owned(),
+            action,
+        });
         self.ask_either(asked, window, cx, move |shell, done, window, cx| {
             if let Err(why) = &done {
                 shell.failed("Couldn't do that", why, cx);
@@ -1007,7 +1015,14 @@ impl Shell {
             }
             return;
         }
-        let asked = opening.within(|| link.panel(thread, tool.clone(), action));
+        let asked = opening.within(|| {
+            let panel = tool.clone();
+            link.ask(UsePanel {
+                thread,
+                panel,
+                action,
+            })
+        });
         self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
                 return;
@@ -1134,7 +1149,7 @@ impl Shell {
             Say::Send { text } => {
                 self.say_to(thread, vec![Block::text(text)], cx);
             }
-            Say::Keep { keep } => self.tell(thread, ThreadCommand::Note { by, note: keep }, cx),
+            Say::Keep { keep: note } => self.tell(KeepNote { thread, by, note }, cx),
             Say::Choose { choice } => {
                 let threads = &self.hub.read(cx).index.threads;
                 let Some(project) = threads.get(&thread).map(|it| it.project) else {

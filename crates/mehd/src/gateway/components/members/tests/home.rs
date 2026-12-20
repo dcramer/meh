@@ -4,9 +4,10 @@ use crate::gateway::{
     bench::{Bench, Laptop, Worker, at_once, summary},
     components::{agents, projects},
     shared::access::Caller,
+    together::threads::delete_thread,
 };
 use meh_link::{
-    api::{ForThread, Listed, Report, Scope, ThreadCommand, WorkerInfo, members::ReplaceDevice},
+    api::{Listed, Report, Scope, WorkerInfo, members::ReplaceDevice, threads::DeleteThread},
     concern::Concern,
     shared::Project,
 };
@@ -149,8 +150,11 @@ impl Home {
     }
 
     pub async fn is_deleted(&self, thread: ThreadId) {
-        let command: ForThread = ThreadCommand::Delete.into();
-        let asked = self.gateway().command(self.laptop, thread, command);
+        let by = self
+            .gateway()
+            .lets_in(self.laptop, &[Scope::Admin])
+            .unwrap();
+        let asked = delete_thread(self.gateway().clone(), by, DeleteThread { thread });
         asked.await.unwrap();
     }
 

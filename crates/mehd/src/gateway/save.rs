@@ -452,6 +452,10 @@ impl View<'_> {
         self.board.tell(client, news);
     }
 
+    pub fn is_linked(&self, worker: DeviceId) -> bool {
+        self.links.contains_key(&worker)
+    }
+
     pub fn linked(&self) -> Vec<DeviceId> {
         self.links.keys().copied().collect()
     }
@@ -520,7 +524,6 @@ impl Core {
             secrets,
             access,
             links,
-            copies,
             builds,
             ages,
             asking_for_tools,
@@ -540,7 +543,6 @@ impl Core {
                 access,
                 links,
                 not_redone: NotRedone {
-                    copies,
                     builds,
                     ages,
                     asking_for_tools,

@@ -2,16 +2,16 @@ use crate::place::{Place, until_heard};
 use axum::{Json, Router, routing::post};
 use meh_link::{
     api::{
-        ForThread, Index, ThreadCommand,
+        Index,
         calls::{Call, ConnectorCalls, GetConnectorCalls, MOST},
-        for_thread,
+        threads::{CallInlineApp, DeleteThread},
     },
     client::Client,
     shared::McpServer,
 };
 use meh_proto::{
     event::{Event, EventKind},
-    id::ConnectorId,
+    id::{ConnectorId, ThreadId},
 };
 use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
@@ -110,20 +110,21 @@ impl Drop for Agent {
 
 struct Page {
     client: Client,
-    path: String,
+    thread: ThreadId,
     seq: u64,
     shows: Value,
 }
 
 impl Page {
     async fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
-        let call = ForThread::App(for_thread::App {
+        let call = CallInlineApp {
+            thread: self.thread,
             seq: self.seq,
             index: 0,
             method: method.into(),
             params,
-        });
-        let answer = self.client.post::<Value>(&self.path, &call).await;
+        };
+        let answer = self.client.ask(call).await;
         answer.map_err(|error| error.to_string())
     }
 }
@@ -171,7 +172,7 @@ impl Place {
         let (seq, content) = shown.expect("an app is shown");
         Page {
             client: self.person().clone(),
-            path: format!("/v1/threads/{thread}"),
+            thread,
             seq,
             shows: serde_json::to_value(&content[0]).unwrap(),
         }
@@ -610,9 +611,7 @@ async fn how_each_call_went_is_known_without_what_was_said() {
         |its: &Result<ConnectorCalls, _>| its.as_ref().is_ok_and(|its| its.calls.len() == 3);
     let again = meh_testing::until(again, is_back).await.unwrap();
     assert_eq!(again.calls[0].call, all[0]);
-    let path = format!("/v1/threads/{thread}");
-    let deleted = ThreadCommand::Delete;
-    place.person().post::<Value>(&path, &deleted).await.unwrap();
+    place.person().ask(DeleteThread { thread }).await.unwrap();
     assert_eq!(place.until_called(0).await, []);
     let used = |index: &Index| {
         let on_the_only_device = index.workers.values().next().unwrap();

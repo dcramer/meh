@@ -103,10 +103,7 @@ async fn tells(gateway: &Gateway, client: DeviceId, listener: &Listener<News>) -
         return false;
     }
     loop {
-        let heard = tokio::select! {
-            heard = news.recv() => heard,
-            () = listener.leaves() => return false,
-        };
+        let heard = news.recv().await;
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, news)) if listener.hears(&news).await => {}

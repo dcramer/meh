@@ -18,20 +18,13 @@ use tokio::{sync::oneshot, time::timeout};
 
 const BEGINS_WITHIN: Duration = Duration::from_secs(20);
 
-#[derive(Debug)]
 struct Waits {
     device: DeviceId,
     body: oneshot::Sender<Body>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Asked(Arc<Mutex<HashMap<String, Waits>>>);
-
-impl PartialEq for Asked {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
 
 impl Asked {
     fn all(&self) -> MutexGuard<'_, HashMap<String, Waits>> {

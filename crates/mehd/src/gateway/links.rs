@@ -1,13 +1,12 @@
 use super::{
     Core, Gateway, GatewayError, Result,
-    following::Wake,
     shared::access::is_in,
     together::{self, devices, follow, reports},
 };
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
-    api::{Lent, Order, Report, ThreadNews, What, mcp, order},
+    api::{Lent, Order, Report, What, mcp, order},
     release::Version,
 };
 use meh_proto::id::DeviceId;
@@ -165,7 +164,6 @@ impl Gateway {
         }
         devices::disconnected(core, worker);
         self.0.builds_changed.notify_one();
-        self.wake(core, worker, &Wake::News(ThreadNews::Offline));
     }
 
     pub async fn ticks(self) {

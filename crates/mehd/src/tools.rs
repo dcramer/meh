@@ -782,11 +782,7 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, F
     if let Ok(its) = worker.project(to) {
         let summary = worker.summary(to).map_err(say)?;
         return if its == project {
-            Ok(Listed {
-                worker: desk.own(),
-                project,
-                summary,
-            })
+            Ok(Listed::new(desk.own(), project, summary))
         } else {
             Err(nothing())
         };
@@ -1219,9 +1215,8 @@ mod tests {
     #[test]
     fn only_subthreads_that_run_or_are_about_to_count_against_the_most() {
         let [parent, another] = [1, 2].map(ThreadId::made_at);
-        let below =
-            |changes: &[Value]| {
-                let listed = changes.iter().enumerate().map(|(at, change)| {
+        let below = |changes: &[Value]| {
+            let listed = changes.iter().enumerate().map(|(at, change)| {
                 let mut summary = json!({
                     "seq": 1, "title": "t", "profile": ProfileId::made_at(1),
                     "choice": {"model": "m", "effort": null}, "parent": parent, "running": false,
@@ -1233,11 +1228,11 @@ mod tests {
                 summary.as_object_mut().unwrap().extend(change);
                 let summary = serde_json::from_value(summary).unwrap();
                 let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
-                let listed = Listed { worker, project, summary };
+                let listed = Listed::new(worker, project, summary);
                 (ThreadId::made_at(10 + at as u64), listed)
             });
-                going_below(&listed.collect(), parent)
-            };
+            going_below(&listed.collect(), parent)
+        };
         let going = [json!({"running": true}), json!({"due": true})];
         assert_eq!(below(&going), 2);
         assert_eq!(below(&[json!({"running": true, "parent": another})]), 0);
@@ -1335,11 +1330,7 @@ mod tests {
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
         let mut index = Index::default();
         index.state.projects.insert(project, Project::default());
-        let listed = Listed {
-            worker: DeviceId::made_at(1),
-            project,
-            summary: summary.clone(),
-        };
+        let listed = Listed::new(DeviceId::made_at(1), project, summary.clone());
         index.threads.insert(thread, listed);
         let sections = sidebar::sections(&index, &sidebar::Showing::default());
         let row = &sections[0].rows[0];

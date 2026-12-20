@@ -27,7 +27,7 @@ use meh_client::{
     words::{self, Room},
 };
 use meh_link::{
-    api::{StartThread, ThreadCommand},
+    api::{StartThread, threads::StopThread},
     place,
     shared::Where,
 };
@@ -737,7 +737,7 @@ impl Shell {
                 shell.composer.focus(window, cx);
                 let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
                 if !is_the_rest_of_a_double_click_on_send {
-                    shell.tell(thread, ThreadCommand::Interrupt, cx);
+                    shell.tell(StopThread { thread }, cx);
                 }
             }))
             .into_any_element()
@@ -851,9 +851,9 @@ impl Shell {
             Some(thread) => {
                 let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
                     .text_color(look.quiet)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.tell(thread, ThreadCommand::Interrupt, cx)
-                    }))
+                    .on_click(
+                        cx.listener(move |shell, _, _, cx| shell.tell(StopThread { thread }, cx)),
+                    )
                     .into_any_element();
                 (Some(stop), send.into_any_element())
             }

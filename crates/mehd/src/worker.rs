@@ -20,9 +20,11 @@ use crate::{
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
-    api::{Finished, TurnPage, UnsavedFolder, calls::Call, usage::TurnUsed},
+    api::{
+        Finished, TurnPage, UnsavedFolder, calls::Call, threads::SearchThreads, usage::TurnUsed,
+    },
     load::usual_turns,
-    search::{Hit, Search},
+    search::Hit,
     shared::Setup,
 };
 use meh_proto::{
@@ -726,7 +728,7 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.local(thread))?)
     }
 
-    pub fn search(&self, search: &Search) -> Result<Vec<Hit>> {
+    pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
         Ok(self.shared.store.with(|store| store.search(search))?)
     }
 

@@ -1,7 +1,6 @@
 use crate::{
     api::{
-        DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Hidden, Moved, Problem, Scope, TakeIn,
-        WorkerCommand,
+        DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem, Scope, TakeIn, WorkerCommand,
         endpoint::{self, BeforeV2, File, Live, Written},
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
@@ -16,7 +15,7 @@ use crate::{
     shared::State,
     tls,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::DeviceId;
 use reqwest::{
     Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -699,7 +698,17 @@ impl Client {
     }
 
     pub async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
-        let answer = check(self.asks(&asked).await?.0).await?;
+        let answer = match check(self.asks(&asked).await?.0).await {
+            Err(ClientError::Refused {
+                code: ErrorCode::UnknownRequest,
+                ..
+            }) if let Some(BeforeV2 { path, .. }) = asked.before_v2() => {
+                let (mime, bytes) = self.bytes(&path).await?;
+                let bytes = Bytes(bytes);
+                return Ok(File { mime, bytes });
+            }
+            answer => answer?,
+        };
         let mime = mime_of(&answer);
         let bytes = Bytes(answer.body().await?);
         Ok(File { mime, bytes })
@@ -743,15 +752,6 @@ impl Client {
             }
         }
         self.ask(asked.clone()).await
-    }
-
-    pub async fn tell_thread<T: DeserializeOwned>(
-        &self,
-        thread: ThreadId,
-        command: &ForThread,
-    ) -> Result<T> {
-        let path = format!("/v1/threads/{thread}");
-        self.post_to(&path, Some(&command.method()), command).await
     }
 
     pub async fn tell_worker<T: DeserializeOwned>(

@@ -1,5 +1,9 @@
 use meh_link::{
-    api::{Index, StartThread, ThreadCommand, devices::GetIndex},
+    api::{
+        Index, StartThread,
+        devices::GetIndex,
+        threads::{AnswerQuestion, ArchiveThread, ListEvents},
+    },
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
@@ -251,7 +255,7 @@ impl Place {
             message: None,
         };
         let client = self.person();
-        client.post("/v1/threads", &start).await.unwrap()
+        client.ask(start).await.unwrap().thread
     }
 
     #[track_caller]
@@ -287,26 +291,26 @@ impl Place {
     }
 
     pub async fn answer(&self, thread: ThreadId, question: QuestionId, answer: &str) {
-        let answer = answer.to_owned();
-        let command = ThreadCommand::Answer { question, answer };
-        self.tell(thread, command).await;
+        let answered = AnswerQuestion {
+            thread,
+            question,
+            answer: answer.to_owned(),
+        };
+        self.person().ask(answered).await.unwrap();
     }
 
     pub async fn archive(&self, thread: ThreadId) {
-        let drop_folders = vec![];
-        self.tell(thread, ThreadCommand::Archive { drop_folders })
-            .await;
-    }
-
-    pub async fn tell(&self, thread: ThreadId, command: ThreadCommand) {
-        let path = format!("/v1/threads/{thread}");
-        let client = self.person();
-        client.post::<Value>(&path, &command).await.unwrap();
+        self.person().ask(ArchiveThread { thread }).await.unwrap();
     }
 
     pub async fn events(&self, thread: ThreadId) -> Vec<Event> {
-        let path = format!("/v1/threads/{thread}/log?after=0&limit=200");
-        self.person().get(&path).await.unwrap()
+        let asked = ListEvents {
+            thread,
+            after: 0,
+            limit: Some(200),
+            whole: false,
+        };
+        self.person().ask(asked).await.unwrap().items
     }
 
     #[track_caller]

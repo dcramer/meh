@@ -81,7 +81,7 @@ This is the Linux app. The Windows one can't be used from here, so say it wasn't
 
 ## When it's slow, or does the wrong thing
 
-`./dev trace` lists what happened since, one line each. `./dev trace thread/send` shows one from the click to
+`./dev trace` lists what happened since, one line each. `./dev trace SendMessage` shows one from the click to
 the last program that ran, with what each step took and logged. It still works after `stop`. Look there before
 reading code or taking more pictures.
 

@@ -27,7 +27,7 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 
 | Scope | For |
 | --- | --- |
-| **`read`** | Threads, the index, what was used |
+| **`read`** | Threads and the files in their folders, the index, what was used |
 | **`operate`** | Starting and answering threads, and a new project. Nothing that loses work for good |
 | **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles |
 | **`admin`** | Everything else: devices, keys, settings, files, screens |
@@ -44,7 +44,7 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 
 ## What a worker may do
 
-Its agents ask through it, so its key can ask the same without them. `gateway/its_projects.rs` and
+Its agents ask through it, so its key can ask the same without them. `together/for_agents/rights.rs` and
 `components/github/rules.rs` check that against the shared settings, never against what the worker says of itself:
 
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.

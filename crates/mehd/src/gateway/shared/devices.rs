@@ -2,9 +2,13 @@ mod store;
 
 use crate::gateway::{
     Result, Step,
-    base::{Tx, db::kept},
+    base::{
+        Tx,
+        db::{keep, kept},
+    },
 };
 use meh_link::{
+    answer::{Failure, FailureKind},
     api::{AppInfo, Index, News, WorkerInfo},
     concern::Concern,
     pairing::Introduction,
@@ -14,7 +18,7 @@ use meh_proto::id::DeviceId;
 use std::collections::{BTreeMap, HashMap};
 use tokio::sync::watch;
 
-pub const REPLACED: &str = "replaced";
+const REPLACED: &str = "replaced";
 
 #[derive(Default)]
 pub struct Devices {
@@ -111,6 +115,11 @@ pub fn forget(step: &Step, device: DeviceId) -> Result<()> {
     Ok(store::forget(step.tx(), device)?)
 }
 
+pub fn replace(step: &Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    keep(step.tx(), REPLACED, &old, Some(&new))?;
+    forget(step, old)
+}
+
 pub fn took_the_place_of(step: &Step, new: DeviceId, old: DeviceId) -> Result<bool> {
     let replaced: BTreeMap<DeviceId, DeviceId> = kept(step.tx(), REPLACED)?;
     Ok(replaced.get(&old) == Some(&new))
@@ -152,4 +161,12 @@ pub fn others_on_its_computer(index: &Index, worker: DeviceId) -> Vec<DeviceId> 
     let is_beside = |id: &DeviceId| *id != worker && is_the_same_computer(index, worker, *id);
     let workers = index.workers.keys().copied();
     workers.filter(is_beside).collect()
+}
+
+pub fn is_up_to_date(state: &State, device: DeviceId) -> Result<()> {
+    let device = state.devices.get(&device);
+    match device.filter(|device| device.is_outdated()) {
+        Some(device) => Err(Failure::new(FailureKind::TooOld, device.has_to_update()).into()),
+        None => Ok(()),
+    }
 }

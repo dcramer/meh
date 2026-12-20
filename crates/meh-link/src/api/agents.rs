@@ -360,11 +360,7 @@ mod tests {
                 at_ms: 1,
                 kind: created,
             };
-            let listed = Listed {
-                worker: self.both[0],
-                project: self.project,
-                summary: Summary::start(&first).unwrap(),
-            };
+            let listed = Listed::new(self.both[0], self.project, Summary::start(&first).unwrap());
             self.index.threads = [(ThreadId::made_at(1), listed)].into();
         }
     }

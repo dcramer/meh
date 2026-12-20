@@ -1,5 +1,8 @@
 use super::{Failure, Result, Store};
-use meh_link::search::{By, Hit, Search, Words};
+use meh_link::{
+    api::threads::SearchThreads,
+    search::{By, Hit, Words},
+};
 use meh_proto::{
     brief::MOST_OF_A_COMMAND,
     content::Block,
@@ -328,7 +331,7 @@ impl Found {
 }
 
 impl Store {
-    pub fn search(&self, search: &Search) -> Result<Vec<Hit>> {
+    pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
         let wanted = query(&search.words);
         let file = search.file.as_deref().map(str::trim);
         let file = file.filter(|file| !file.is_empty());

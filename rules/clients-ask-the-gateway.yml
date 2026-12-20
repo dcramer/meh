@@ -3,8 +3,8 @@ language: rust
 severity: error
 message: >-
   A client doesn't ask a device for what it shows. Have the worker report it, keep it on the gateway, and ask that:
-  "Clients and devices" in docs/architecture.md. Only what sets one device up, or is live while someone looks, is passed
-  on, and then its name goes in this rule.
+  "Clients and devices" in docs/architecture.md. Only what sets one device up is passed on, and then its
+  name goes in this rule.
 files:
   - 'crates/meh-app/src/**'
   - 'crates/meh-client/src/**'
@@ -15,8 +15,6 @@ ignores: ['crates/meh-phone/src/bin/**']
 utils:
   sets-up-one-device:
     regex: '::CouldHost$'
-  is-live-while-someone-looks:
-    regex: '::Terminal$'
 rule:
   any:
     - kind: scoped_type_identifier
@@ -25,4 +23,3 @@ rule:
   not:
     any:
       - matches: sets-up-one-device
-      - matches: is-live-while-someone-looks

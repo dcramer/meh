@@ -119,21 +119,6 @@ pub struct Store {
 struct Database(Connection);
 
 impl Database {
-    fn execute(&self, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
-        aside(|| self.0.execute(sql, params))
-    }
-
-    fn all_or_nothing(
-        &self,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<()>,
-    ) -> rusqlite::Result<()> {
-        aside(|| {
-            let tx = self.0.unchecked_transaction()?;
-            work(&tx)?;
-            tx.commit()
-        })
-    }
-
     fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
         self.0.prepare(sql)
     }
@@ -142,28 +127,6 @@ impl Database {
 pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> {
     let id = profile.to_string();
     db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
-    Ok(())
-}
-
-pub(super) fn has_to_delete(
-    db: &Connection,
-    thread: ThreadId,
-    on: DeviceId,
-) -> rusqlite::Result<()> {
-    let note = "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)";
-    db.execute(note, [thread.to_string(), on.to_string()])?;
-    Ok(())
-}
-
-pub(super) fn forget_deletions(db: &Connection, worker: DeviceId) -> Result<()> {
-    let forget = "DELETE FROM deletions WHERE worker = ?1";
-    db.execute(forget, [worker.to_string()])?;
-    Ok(())
-}
-
-pub(super) fn hand_over_deletions(db: &Connection, from: DeviceId, to: DeviceId) -> Result<()> {
-    let hand_over = "UPDATE OR REPLACE deletions SET worker = ?2 WHERE worker = ?1";
-    db.execute(hand_over, [from.to_string(), to.to_string()])?;
     Ok(())
 }
 
@@ -347,30 +310,6 @@ impl Store {
         .collect()
     }
 
-    pub fn delete_there(&self, thread: ThreadId, on: &[DeviceId]) -> Result<()> {
-        self.durable.all_or_nothing(|db| {
-            let mut all = on.iter();
-            all.try_for_each(|on| has_to_delete(db, thread, *on))
-        })?;
-        Ok(())
-    }
-
-    pub fn deletions(&self, worker: DeviceId) -> Result<Vec<ThreadId>> {
-        let mut query = self
-            .durable
-            .prepare("SELECT thread FROM deletions WHERE worker = ?1")?;
-        let rows = query.query_map([worker.to_string()], |row| row.get::<_, String>(0))?;
-        rows.map(|row| id(&row?)).collect()
-    }
-
-    pub fn deleted(&self, thread: ThreadId, on: DeviceId) -> Result<()> {
-        self.durable.execute(
-            "DELETE FROM deletions WHERE thread = ?1 AND worker = ?2",
-            [thread.to_string(), on.to_string()],
-        )?;
-        Ok(())
-    }
-
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
         let line = log::Line {
             at_ms,
@@ -527,11 +466,18 @@ mod tests {
             .unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.deletions(one).unwrap(), [thread]);
-        store.delete_there(thread, &[one, other]).unwrap();
-        store.deleted(thread, one).unwrap();
-        assert!(store.deletions(one).unwrap().is_empty());
-        assert_eq!(store.deletions(other).unwrap(), [thread]);
+        let tx = store.begin(Keep::Soon).unwrap();
+        tx.execute(
+            "INSERT INTO deletions VALUES (?1, ?2)",
+            [thread.to_string(), other.to_string()],
+        )
+        .unwrap();
+        let on = |device: DeviceId| {
+            let count = "SELECT COUNT(*) FROM deletions WHERE worker = ?1";
+            tx.query_one(count, [device.to_string()], |row| row.get::<_, u32>(0))
+                .unwrap()
+        };
+        assert_eq!([on(one), on(other)], [1, 1]);
     }
 
     #[test]
@@ -711,7 +657,7 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let put = "INSERT INTO quotas (profile, readings) VALUES (?1, ?2)";
         let row = [profile.to_string(), json(&[&reading])];
-        store.durable.execute(put, row).unwrap();
+        store.durable.0.execute(put, row).unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
         let install = store.install().unwrap();
@@ -781,9 +727,9 @@ mod tests {
         let path = meh_testing::Folder::new().holds(|it| it.join("gateway.db"));
         let store = Store::open(&path).unwrap();
         let add = "INSERT INTO secrets (name, value) VALUES ('github', 'hush-4f2a')";
-        store.durable.execute(add, []).unwrap();
+        store.durable.0.execute(add, []).unwrap();
         let ends = "INSERT INTO ending VALUES (1, 'sign-in/1', 'hush-9b1c', 1)";
-        store.durable.execute(ends, []).unwrap();
+        store.durable.0.execute(ends, []).unwrap();
         (path, store)
     }
 
@@ -792,7 +738,7 @@ mod tests {
         let (path, store) = with_a_secret();
         let reads = Connection::open(&*path).unwrap();
         reads.execute_batch("BEGIN; SELECT * FROM secrets").unwrap();
-        store.durable.execute("DELETE FROM secrets", []).unwrap();
+        store.durable.0.execute("DELETE FROM secrets", []).unwrap();
         store.empty_log();
         assert!(has(&path, "hush-4f2a"), "somebody still reads it");
         assert!(store.has_old_secrets.get());

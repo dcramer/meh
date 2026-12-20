@@ -11,7 +11,7 @@ use meh_client::{
     notifications::{self, Day, History, Line},
     sidebar::State,
 };
-use meh_link::api::ThreadCommand;
+use meh_link::api::threads::{MarkUnread, RestoreThread};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::fmt;
 
@@ -342,7 +342,7 @@ impl Shell {
             restore.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
                 shell.read(thread, cx);
-                shell.tell(thread, ThreadCommand::Restore, cx);
+                shell.tell(RestoreThread { thread }, cx);
             }))
         });
         let read = line.can_read.then(|| {
@@ -359,7 +359,7 @@ impl Shell {
             let unread = button("unread", "circle-dot", "Mark as unread", cx);
             unread.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.tell(thread, ThreadCommand::Unread, cx);
+                shell.tell(MarkUnread { thread }, cx);
             }))
         });
         let buttons: Vec<_> = [restore, read, unread].into_iter().flatten().collect();

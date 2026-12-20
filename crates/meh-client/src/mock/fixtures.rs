@@ -1,7 +1,8 @@
 use crate::{crowd::Crowd, now_ms};
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, WorkerInfo,
+        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, There,
+        WorkerInfo,
         agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
@@ -128,6 +129,7 @@ impl ThreadLog {
             worker: self.worker,
             project: self.project,
             summary: self.summary.clone(),
+            there: There::default(),
         }
     }
 }

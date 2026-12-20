@@ -21,6 +21,7 @@ pub mod scope;
 pub mod screen;
 pub mod settings;
 pub mod skills;
+pub mod terminals;
 pub mod threads;
 pub mod tools;
 pub mod updates;
@@ -43,7 +44,7 @@ pub use scope::Scope;
 pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
-pub use threads::{Line, ThreadsThere, UnsavedFolder};
+pub use threads::{Line, There, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -307,6 +308,19 @@ pub struct Listed {
     pub worker: DeviceId,
     pub project: ProjectId,
     pub summary: Summary,
+    #[serde(default, skip_serializing_if = "There::is_plain")]
+    pub there: There,
+}
+
+impl Listed {
+    pub fn new(worker: DeviceId, project: ProjectId, summary: Summary) -> Self {
+        Self {
+            worker,
+            project,
+            summary,
+            there: There::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

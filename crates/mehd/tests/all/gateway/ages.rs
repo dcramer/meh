@@ -166,14 +166,13 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
     let due = now_ms() + 15 * DAY;
     old.is_outdated(due);
     assert!(old.is_outdated(due + HOUR));
-    let more = ThreadCommand::Send {
-        seen: None,
-        id: None,
+    let more = SendMessage {
+        thread,
+        id: MessageId::made_at(1),
         content: vec![Block::text("more")],
-        from: None,
+        seen: None,
     };
-    let path = format!("/v1/threads/{thread}");
-    let sent = old.app.post::<Value>(&path, &more).await;
+    let sent = old.app.ask(more).await;
     let Err(ClientError::Refused { code, message }) = sent else {
         panic!("{sent:?}");
     };

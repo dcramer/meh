@@ -3,7 +3,7 @@ use super::{
     shared::access::{Caller, not_suspended},
 };
 use axum::http::Method;
-use meh_link::api::{ForThread, Scope, ThreadCommand, for_worker::WorkerCommand, mcp};
+use meh_link::api::{Scope, for_worker::WorkerCommand, mcp};
 use meh_proto::id::DeviceId;
 use tokio::sync::watch;
 
@@ -38,48 +38,6 @@ pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
     }
 }
 
-fn scope_of_command(command: &ForThread) -> Scope {
-    let command = match command {
-        ForThread::ThreadCommand(command) => command,
-        ForThread::App(_) => return Scope::Operate,
-        ForThread::LookInFolder(_) => return Scope::Read,
-        ForThread::Panels(_)
-        | ForThread::Panel(_)
-        | ForThread::Fetch(_)
-        | ForThread::WatchFolder(_)
-        | ForThread::SeeScreens(_)
-        | ForThread::UseScreen(_)
-        | ForThread::UnsavedFolders(_)
-        | ForThread::SayTried(_) => return Scope::Admin,
-    };
-    match command {
-        ThreadCommand::Archive { drop_folders } if !drop_folders.is_empty() => Scope::Admin,
-        ThreadCommand::Send { .. }
-        | ThreadCommand::Edit { .. }
-        | ThreadCommand::Remove { .. }
-        | ThreadCommand::Move { .. }
-        | ThreadCommand::CancelWait { .. }
-        | ThreadCommand::StopTask { .. }
-        | ThreadCommand::Interrupt
-        | ThreadCommand::Answer { .. }
-        | ThreadCommand::Suggestion { .. }
-        | ThreadCommand::Choose { .. }
-        | ThreadCommand::Rename { .. }
-        | ThreadCommand::DontResume
-        | ThreadCommand::Pin { .. }
-        | ThreadCommand::Read { .. }
-        | ThreadCommand::Unread
-        | ThreadCommand::Archive { .. }
-        | ThreadCommand::Restore
-        | ThreadCommand::Keep => Scope::Operate,
-        ThreadCommand::DropFolder
-        | ThreadCommand::StopTrying
-        | ThreadCommand::Note { .. }
-        | ThreadCommand::Delete => Scope::Admin,
-        ThreadCommand::LetRun { .. } => Scope::App,
-    }
-}
-
 impl Core {
     pub(super) fn may(&self, device: DeviceId, scope: Scope) -> Result<Caller> {
         self.access.may(self.settings.state(), device, &[scope])
@@ -98,10 +56,6 @@ impl Gateway {
     pub(super) fn why_its_out(&self, device: DeviceId) -> GatewayError {
         let suspended = self.with(|core| not_suspended(core.settings.state(), device));
         suspended.err().unwrap_or(GatewayError::NotPaired)
-    }
-
-    pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<Caller> {
-        self.core().may(device, scope_of_command(command))
     }
 
     pub(super) fn may_tell_worker(

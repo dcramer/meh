@@ -15,7 +15,7 @@ use meh_client::{
     words::{self, Room},
 };
 use meh_link::{
-    api::{ThreadCommand, agents},
+    api::{agents, threads::ChooseModel},
     shared::Where,
 };
 use meh_proto::event::ModelChoice;
@@ -297,7 +297,7 @@ impl Shell {
         match self.at {
             At::Thread(thread) => {
                 if self.choice(cx).as_ref() != Some(&choice) {
-                    self.tell(thread, ThreadCommand::Choose { choice }, cx);
+                    self.tell(ChooseModel { thread, choice }, cx);
                 }
             }
             At::New(_) => self.composer.start.pick_model(choice),

@@ -2,8 +2,8 @@ use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller
 use meh_link::{
     answer::{Request as Asks, read},
     api::{
-        Endpoint, ForThread, Index, Listed, PutAway, What, for_worker::WorkerCommand, order,
-        profiles::AgentSignInStarted,
+        Endpoint, ForThread, Index, PutAway, TerminalChunk, What, for_worker::WorkerCommand, order,
+        profiles::AgentSignInStarted, threads::AsksAThread,
     },
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -26,8 +26,12 @@ pub trait Relay<To>: Endpoint {
     fn what(self) -> What;
 
     fn answer(said: Value) -> Result<Self::Answer>;
+}
 
-    fn words(&self, index: &Index) -> Option<Words>;
+pub enum Reached {
+    Not,
+    Lost,
+    Answered(Result<Value>),
 }
 
 pub trait Says<T> {
@@ -44,24 +48,24 @@ impl Says<()> for Option<PutAway> {
     fn says(self) {}
 }
 
+impl Says<PutAway> for Option<PutAway> {
+    fn says(self) -> PutAway {
+        self.unwrap_or_default()
+    }
+}
+
+impl Says<()> for Option<TerminalChunk> {
+    fn says(self) {}
+}
+
 impl Says<AgentSignInStarted> for String {
     fn says(self) -> AgentSignInStarted {
         AgentSignInStarted { terminal: self }
     }
 }
 
-pub trait ThreadRelay: Endpoint {
-    type Command: Into<ForThread> + Asks<Reply: Says<Self::Answer>>;
-
+pub trait ThreadRelay: AsksAThread<Command: Asks<Reply: Says<Self::Answer>>> {
     const WAITS: Duration = USUAL_WAIT;
-
-    fn thread(&self) -> ThreadId;
-
-    fn command(&self) -> Self::Command;
-
-    fn fits(&self, _: &Index, _: &Listed) -> Result<()> {
-        Ok(())
-    }
 }
 
 pub struct ToThread;
@@ -70,29 +74,15 @@ impl<R: ThreadRelay> Relay<ToThread> for R {
     const WAITS: Duration = <R as ThreadRelay>::WAITS;
 
     fn device(&self, view: &View) -> Result<DeviceId> {
-        let index = view.index();
-        let listed = index.threads.get(&self.thread());
-        let listed = listed.ok_or(GatewayError::NoThread)?;
-        self.fits(index, listed)?;
-        Ok(listed.worker)
+        where_it_runs(view, self.thread())
     }
 
     fn what(self) -> What {
-        let (thread, command) = (self.thread(), self.command().into());
-        order::Thread {
-            thread,
-            command,
-            parcel: None,
-        }
-        .into()
+        order::Thread::new(self.thread(), self.command()).into()
     }
 
     fn answer(said: Value) -> Result<Self::Answer> {
         Ok(read::<R::Command>(said)?.says())
-    }
-
-    fn words(&self, index: &Index) -> Option<Words> {
-        words_for(index, self.thread(), &self.command().into())
     }
 }
 
@@ -123,9 +113,13 @@ impl<R: DeviceRelay> Relay<ToDevice> for R {
     fn answer(said: Value) -> Result<Self::Answer> {
         Ok(read::<R::Command>(said)?.says())
     }
+}
 
-    fn words(&self, index: &Index) -> Option<Words> {
-        words_on(index, DeviceRelay::device(self), &self.command().into())
+pub fn words(index: &Index, device: DeviceId, what: &What) -> Option<Words> {
+    match what {
+        What::Thread(its) => words_for(index, its.thread, &its.command),
+        What::Worker(its) => words_on(index, device, &its.command),
+        _ => None,
     }
 }
 
@@ -137,7 +131,7 @@ fn words_on(index: &Index, device: DeviceId, command: &WorkerCommand) -> Option<
     })
 }
 
-pub fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option<Words> {
+fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option<Words> {
     let did = command.describe()?;
     let listed = index.threads.get(&thread);
     let title = listed.map_or("", |listed| &listed.summary.title);
@@ -151,13 +145,40 @@ pub async fn relayed<R, To>(gateway: Gateway, caller: Caller, asked: R) -> Resul
 where
     R: Relay<To>,
 {
-    let (device, words) = gateway.with(|core| {
-        let view = core.view();
-        let device = asked.device(&view)?;
-        Result::Ok((device, asked.words(view.index())))
-    })?;
-    let told = gateway.ask_device(&caller, device, words, asked.what(), R::WAITS);
+    let device = gateway.with(|core| asked.device(&core.view()))?;
+    let told = tells(&gateway, &caller, device, asked.what(), R::WAITS);
     R::answer(told.await?)
+}
+
+pub async fn tells(
+    gateway: &Gateway,
+    caller: &Caller,
+    device: DeviceId,
+    what: What,
+    within: Duration,
+) -> Result<Value> {
+    let words = gateway.with(|core| words(core.view().index(), device, &what));
+    let told = gateway.ask_device(caller, device, words, what, within);
+    told.await
+}
+
+pub fn where_it_runs(view: &View, thread: ThreadId) -> Result<DeviceId> {
+    let listed = view.index().threads.get(&thread);
+    Ok(listed.ok_or(GatewayError::NoThread)?.worker)
+}
+
+pub async fn asks_about<R>(
+    gateway: &Gateway,
+    caller: &Caller,
+    thread: ThreadId,
+    request: R,
+) -> Result<R::Reply>
+where
+    R: Asks + Into<What>,
+{
+    let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
+    let told = gateway.ask_device(caller, device, None, request.into(), USUAL_WAIT);
+    Ok(read::<R>(told.await?)?)
 }
 
 pub async fn asks<R>(
@@ -170,9 +191,9 @@ pub async fn asks<R>(
 where
     R: Asks + Into<WorkerCommand>,
 {
-    let command = request.into();
-    let words = gateway.with(|core| words_on(core.view().index(), device, &command));
-    let what = order::Worker { command }.into();
-    let told = gateway.ask_device(caller, device, words, what, within);
+    let what = order::Worker {
+        command: request.into(),
+    };
+    let told = tells(gateway, caller, device, what.into(), within);
     Ok(read::<R>(told.await?)?)
 }

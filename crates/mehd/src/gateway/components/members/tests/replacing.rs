@@ -7,11 +7,11 @@ use crate::gateway::{
     base::secrets::SecretId,
     bench::{Worker, summary},
     components::{agents::have_some_leftover, threads},
-    shared::access::is_for,
-    store::Store,
+    shared::{access::is_for, api::listens},
 };
+use axum::http::HeaderMap;
 use meh_link::{
-    api::{News, Report, Scope, ThreadCommand, What, order},
+    api::{News, Report, Scope, ThreadCommand, What, order, threads::FollowThread},
     concern::Concern,
     shared::{Profile, Project, State},
 };
@@ -20,6 +20,7 @@ use meh_proto::{
     profile::{Account, Harness},
 };
 use std::collections::BTreeSet;
+use tokio::sync::watch;
 
 fn all(some: &[ThreadId]) -> BTreeSet<ThreadId> {
     some.iter().copied().collect()
@@ -185,8 +186,7 @@ async fn a_thread_deleted_while_the_old_one_was_off_stays_deleted() {
     home.new.is_asked(deletes).await;
     home.new
         .reports(&gateway, Report::ThreadGone { thread: OURS[1] });
-    let store = Store::open(&home.bench.database()).unwrap();
-    assert!(store.deletions(home.new.id).unwrap().is_empty());
+    assert!(home.bench.still_to_delete(home.new.id).is_empty());
 }
 
 #[tokio::test]
@@ -194,8 +194,7 @@ async fn a_thread_deleted_as_the_old_one_is_replaced_is_deleted_on_the_new_one()
     let home = Home::whose_new_one_has(&OURS);
     home.replaces().unwrap();
     home.is_deleted(OURS[0]).await;
-    let store = Store::open(&home.bench.database()).unwrap();
-    assert_eq!(store.deletions(home.new.id).unwrap(), [OURS[0]]);
+    assert_eq!(home.bench.still_to_delete(home.new.id), [OURS[0]]);
     assert_eq!(home.on(home.new.id), all(&OURS[1..]));
 }
 
@@ -211,7 +210,7 @@ async fn a_thread_whose_start_wasnt_answered_goes_to_the_new_one() {
     });
     placed.unwrap();
     home.replaces().unwrap();
-    let goes_to = home.gateway().core().parts.threads.placed_on(late);
+    let goes_to = home.gateway().core().parts.threads.starts.placed_on(late);
     assert_eq!(goes_to.unwrap(), Some(home.new.id));
 }
 
@@ -225,7 +224,17 @@ async fn an_open_thread_goes_on_when_the_new_one_connects() {
                 if *thread == OURS[0] && *watch == on)
         }
     };
-    let open = gateway.watch(OURS[0]).unwrap();
+    let caller = gateway.lets_in(gateway.id(), &[Scope::Read]).unwrap();
+    let asked = FollowThread {
+        thread: OURS[0],
+        after: 0,
+        turns: None,
+    };
+    let (_until_out, session) = watch::channel(());
+    let its = (gateway, caller, asked);
+    let headers = HeaderMap::new();
+    let open = listens(its, session, &headers, threads::follow_thread);
+    let open = open.await.unwrap();
     home.replaces().unwrap();
     home.new_comes_back_with(&OURS);
     home.new.is_asked(watches(true)).await;

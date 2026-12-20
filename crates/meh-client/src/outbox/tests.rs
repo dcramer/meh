@@ -1,6 +1,7 @@
 use super::*;
 use crate::sidebar::{State, tests::Bench};
 use errand::why_not;
+use meh_link::api::threads::{ArchiveThread, DeleteThread, EditMessage, MarkUnread};
 use meh_link::{
     api::{ErrorCode, WorkerInfo},
     client::ClientError,
@@ -163,24 +164,32 @@ fn arrived() -> Outcome {
     Outcome::Arrived { not_reworded: None }
 }
 
-fn its_refusal(id: MessageId) -> (ThreadCommand, String) {
+fn its_refusal(thread: ThreadId, message: MessageId) -> (ToThread, String) {
     let content = said("Two");
-    let command = ThreadCommand::Edit {
-        message: id,
+    let edit = EditMessage {
+        thread,
+        message,
         content,
     };
-    (command, "the agent has already taken that message".into())
+    (
+        edit.into(),
+        "the agent has already taken that message".into(),
+    )
 }
 
-fn not_reworded(id: MessageId) -> Outcome {
-    let not_reworded = Some(its_refusal(id));
+fn not_reworded(thread: ThreadId, id: MessageId) -> Outcome {
+    let not_reworded = Some(its_refusal(thread, id));
     Outcome::Arrived { not_reworded }
 }
 
-fn archive() -> ThreadCommand {
-    ThreadCommand::Archive {
-        drop_folders: vec![],
-    }
+type PutsAway = fn(ThreadId) -> ToThread;
+
+fn archive(thread: ThreadId) -> ToThread {
+    ArchiveThread { thread }.into()
+}
+
+fn delete(thread: ThreadId) -> ToThread {
+    DeleteThread { thread }.into()
 }
 
 #[test]
@@ -641,7 +650,7 @@ fn a_change_made_while_the_last_one_goes_goes_too() {
     trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
     trial.outbox.reword(id, "Three", WRITTEN);
-    let said_so = trial.outbox.went(id, not_reworded(id), WRITTEN);
+    let said_so = trial.outbox.went(id, not_reworded(thread, id), WRITTEN);
     assert_eq!(said_so, None, "the last one says it");
     assert_eq!(trial.only(WRITTEN).content, said("Three"));
     trial.outbox.remove(id, WRITTEN);
@@ -658,9 +667,9 @@ fn a_change_that_was_refused_is_told_about() {
     trial.outbox.reword(id, "Two", WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
-    let said_so = trial.outbox.went(id, not_reworded(id), WRITTEN);
-    let (command, why) = its_refusal(id);
-    assert_eq!(said_so, Some(Notice::NotChanged(thread, command, why)));
+    let said_so = trial.outbox.went(id, not_reworded(thread, id), WRITTEN);
+    let (edit, why) = its_refusal(thread, id);
+    assert_eq!(said_so, Some(Notice::NotChanged(edit, why)));
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -764,17 +773,15 @@ fn what_you_remove_never_comes_back_from_a_full_disk() {
 
 #[test]
 fn a_new_thread_you_put_away_is_put_away_if_it_did_start() {
-    for (command, owed) in [
-        (archive(), Owed::Archive),
-        (ThreadCommand::Delete, Owed::Delete),
-    ] {
+    let ways: [(PutsAway, Owed); 2] = [(archive, Owed::Archive), (delete, Owed::Delete)];
+    for (put_away, owed) in ways {
         let mut trial = Trial::new();
         let (thread, id) = trial.start("Fix the race");
         let real = trial.outbox.all[0].listed().unwrap();
         trial.outbox.show(&mut trial.bench.index);
         trial.only(WRITTEN);
         let index = &trial.bench.index;
-        assert!(trial.outbox.put_away(thread, &command, index, WRITTEN));
+        assert!(trial.outbox.put_away(&put_away(thread), index, WRITTEN));
         trial.outbox.show(&mut trial.bench.index);
         assert!(trial.bench.index.threads.is_empty());
         trial.outbox.went(id, Outcome::Unsure, WRITTEN);
@@ -803,9 +810,8 @@ fn a_new_thread_you_put_away_is_forgotten_an_hour_after_it_never_came() {
     let (thread, _) = trial.start("Fix the race");
     trial.only(WRITTEN);
     trial.reopen();
-    let archive = archive();
     let index = &trial.bench.index;
-    assert!(trial.outbox.put_away(thread, &archive, index, WRITTEN));
+    assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
     let here = trial.gateway();
     let later = WRITTEN + 61 * MINUTE;
     let set = |trial: &mut Trial, online| {
@@ -824,14 +830,13 @@ fn a_new_thread_that_never_went_or_is_there_isnt_the_outboxs_to_put_away() {
     let mut trial = Trial::new();
     let (thread, _) = trial.start("Fix the race");
     let mut real = trial.outbox.all[0].listed().unwrap();
-    let archive = archive();
     let index = &trial.bench.index;
     assert!(
         !trial
             .outbox
-            .put_away(thread, &ThreadCommand::Unread, index, WRITTEN)
+            .put_away(&MarkUnread { thread }.into(), index, WRITTEN)
     );
-    assert!(trial.outbox.put_away(thread, &archive, index, WRITTEN));
+    assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
     assert_eq!(trial.files(), [""; 0]);
 
     let mut trial = Trial::new();
@@ -840,7 +845,7 @@ fn a_new_thread_that_never_went_or_is_there_isnt_the_outboxs_to_put_away() {
     real.summary.seq = 2;
     trial.bench.index.threads.insert(thread, real);
     let index = &trial.bench.index;
-    assert!(!trial.outbox.put_away(thread, &archive, index, WRITTEN));
+    assert!(!trial.outbox.put_away(&archive(thread), index, WRITTEN));
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -1267,7 +1272,7 @@ fn a_thread_put_away_while_offline_shows_nowhere_and_counts_nowhere() {
     let here = trial.gateway();
     trial
         .outbox
-        .put_away(thread, &ThreadCommand::Delete, &trial.bench.index, WRITTEN);
+        .put_away(&delete(thread), &trial.bench.index, WRITTEN);
     assert_eq!(trial.outbox.waiting(here), 0);
     assert_eq!(
         trial.outbox.rows(thread, &trial.bench.index, "atlas", true),
@@ -1315,7 +1320,7 @@ fn a_start_put_away_is_remembered_while_a_device_that_may_have_it_is_off() {
     trial.outbox.went(id, Outcome::Unsure, WRITTEN);
     trial.bench.index.workers.get_mut(&off).unwrap().online = false;
     let index = &trial.bench.index;
-    assert!(trial.outbox.put_away(thread, &archive(), index, WRITTEN));
+    assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
     let day = 24 * 60 * MINUTE;
     trial.outbox.tidy(&trial.bench.index, here, WRITTEN + day);
     assert_eq!(trial.files().len(), 1, "it may start once it's back");

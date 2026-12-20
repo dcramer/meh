@@ -21,7 +21,10 @@ use crate::{
     tells::{Answering, AppReply, Host, Tells},
 };
 use meh_link::{
-    api::{StartThread, ThreadNews, TurnPage, for_thread},
+    api::{
+        StartThread, ThreadNews, TurnPage,
+        threads::{AnswerQuestion, CallInlineApp, EventList, ListEvents, ListTurns, ReadTurn},
+    },
     client::ClientError,
 };
 use meh_proto::{
@@ -40,6 +43,14 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Span;
+
+fn step_at(events: EventList, seq: u64) -> Option<Step> {
+    let mut events = events.items.into_iter();
+    events.find_map(|event| match event.kind {
+        EventKind::Step(step) if event.seq == seq => Some(step),
+        _ => None,
+    })
+}
 
 #[cfg(test)]
 mod tests;
@@ -986,7 +997,12 @@ impl<V: View> Conversation<V> {
             return;
         }
         self.asked_before = before;
-        let (asked, mail) = (link.turns(thread, before, OLDER_TURNS), self.mail());
+        let older = ListTurns {
+            thread,
+            before,
+            limit: Some(OLDER_TURNS),
+        };
+        let (asked, mail) = (link.ask(older), self.mail());
         link.spawn(async move {
             if let Ok(page) = asked.await {
                 mail.send(What::Older(Box::new(page)));
@@ -1052,7 +1068,12 @@ impl<V: View> Conversation<V> {
                 text,
                 typed,
             } => {
-                if !board.answer(thread, question, text, typed.clone()) {
+                let asked = AnswerQuestion {
+                    thread,
+                    question,
+                    answer: text,
+                };
+                if !board.answer(asked, typed.clone()) {
                     return None;
                 }
                 self.shows(board);
@@ -1090,13 +1111,20 @@ impl<V: View> Conversation<V> {
                 return None;
             }
             Said::NeedStep { seq } => {
-                let asked = link.step(thread, seq);
-                self.bring(asked, move |step| What::Step(seq, step.ok().flatten()));
+                let asked = link.ask(ListEvents {
+                    thread,
+                    after: seq.saturating_sub(1),
+                    limit: None,
+                    whole: true,
+                });
+                self.bring(asked, move |events| {
+                    What::Step(seq, events.ok().and_then(|events| step_at(events, seq)))
+                });
                 return None;
             }
             Said::NeedTurn { seq } => {
-                let asked = link.turn(thread, seq);
-                self.bring(asked, move |turn| What::Turn(seq, turn.ok().flatten()));
+                let asked = link.ask(ReadTurn { thread, seq });
+                self.bring(asked, move |turn| What::Turn(seq, turn.ok()));
                 return None;
             }
             Said::App {
@@ -1105,13 +1133,13 @@ impl<V: View> Conversation<V> {
                 method,
                 params,
             } => {
-                let call = for_thread::App {
+                let asked = link.ask(CallInlineApp {
+                    thread,
                     seq: block.seq,
                     index: block.index,
                     method,
                     params,
-                };
-                let asked = link.app(thread, call);
+                });
                 self.bring(asked, move |answer| What::AppAnswered(id, answer));
                 return None;
             }
@@ -1171,9 +1199,9 @@ impl<V: View> Conversation<V> {
     }
 
     fn asks_for(&mut self, thread: ThreadId, said: &Said, board: &mut Board) {
-        let command = said.command(self.lock().events());
-        if let Some(command) = command {
-            board.tell(thread, command);
+        let told = said.tells(thread, self.lock().events());
+        if let Some(told) = told {
+            board.tell(told);
             self.shows(board);
         }
     }

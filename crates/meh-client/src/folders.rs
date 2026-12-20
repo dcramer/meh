@@ -97,25 +97,11 @@ pub fn before_archiving(
 }
 
 pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
-    if index
-        .workers
-        .values()
-        .all(|worker| worker.threads.unsaved.is_empty())
-    {
-        return vec![];
-    }
-    let threads: Vec<_> = [thread]
-        .into_iter()
-        .chain(family(&index.threads, thread))
-        .filter(|id| is_archived(index, *id))
-        .collect();
-    let kept = index
-        .workers
-        .values()
-        .flat_map(|worker| &worker.threads.unsaved);
-    kept.filter(|it| threads.contains(&it.thread))
-        .cloned()
-        .collect()
+    let threads = [thread].into_iter();
+    let threads = threads.chain(family(&index.threads, thread));
+    let archived = threads.filter(|id| is_archived(index, *id));
+    let kept = archived.filter_map(|id| index.threads.get(&id)?.there.unsaved.clone());
+    kept.collect()
 }
 
 pub fn ask_about(index: &Index, unsaved: &[UnsavedFolder]) -> Option<Question> {
@@ -186,8 +172,10 @@ mod tests {
             uncommitted,
             unpushed,
         };
-        let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
-        worker.threads.unsaved = vec![folder(open, true, 0), folder(child, false, 2)];
+        for its in [folder(open, true, 0), folder(child, false, 2)] {
+            let listed = bench.index.threads.get_mut(&its.thread).unwrap();
+            listed.there.unsaved = Some(its);
+        }
         assert_eq!(kept(&bench.index, top), [folder(child, false, 2)]);
         assert_eq!(kept(&bench.index, open), [], "it isn't archived");
     }

@@ -1,0 +1,100 @@
+use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::is_for};
+use meh_link::api::{Ask, StartThread, ThreadCommand, ask};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+
+const NOT_FOR_IT: &str = "this device isn't for that project";
+const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
+const ONLY_MESSAGES: &str = "an agent can only message or interrupt another thread";
+
+fn only_if(is_allowed: bool, why: &str) -> Result<()> {
+    match is_allowed {
+        true => Ok(()),
+        false => Err(GatewayError::Worker(why.into())),
+    }
+}
+
+struct Rights<'a> {
+    view: &'a View<'a>,
+    device: DeviceId,
+}
+
+impl Rights<'_> {
+    fn is_for(&self, project: ProjectId) -> bool {
+        is_for(&self.view.index().state, self.device, project)
+    }
+
+    fn runs(&self, thread: ThreadId) -> bool {
+        let listed = self.view.index().threads.get(&thread);
+        listed.is_some_and(|listed| listed.worker == self.device)
+    }
+
+    fn may_have(&self, project: ProjectId) -> Result<()> {
+        only_if(self.is_for(project), NOT_FOR_IT)
+    }
+
+    fn may_reach(&self, thread: ThreadId) -> Result<()> {
+        match self.view.index().threads.get(&thread) {
+            Some(listed) if !self.is_for(listed.project) => Err(GatewayError::NoThread),
+            _ => Ok(()),
+        }
+    }
+
+    fn may_start(&self, start: &StartThread) -> Result<()> {
+        self.may_have(start.project)?;
+        let parent = start.parent.filter(|parent| self.runs(*parent));
+        let parent = parent.and_then(|parent| self.view.index().threads.get(&parent));
+        let is_below_its_own = parent.is_some_and(|parent| parent.project == start.project);
+        let sender = start.sender.as_ref();
+        let speaks_for_it = sender.is_none_or(|sender| Some(sender.thread) == start.parent);
+        only_if(is_below_its_own && speaks_for_it, NOT_ITS_OWN)
+    }
+
+    fn may_tell(&self, told: &ask::Thread) -> Result<()> {
+        self.may_reach(told.thread)?;
+        match &told.command {
+            ThreadCommand::Interrupt => Ok(()),
+            ThreadCommand::Send { from, .. } => {
+                let from = from.as_ref();
+                let is_its_own = from.is_some_and(|from| self.runs(from.thread));
+                only_if(is_its_own, NOT_ITS_OWN)
+            }
+            _ => only_if(false, ONLY_MESSAGES),
+        }
+    }
+
+    fn may_ask(&self, what: &Ask) -> Result<()> {
+        match what {
+            Ask::Computers(its) => self.may_have(its.project),
+            Ask::Profiles(its) => self.may_have(its.project),
+            Ask::Threads(its) => self.may_have(its.project),
+            Ask::Search(its) => match its.search.project {
+                Some(project) => self.may_have(project),
+                None => only_if(false, NOT_FOR_IT),
+            },
+            Ask::Start(its) => self.may_start(&its.start),
+            Ask::Thread(its) => self.may_tell(its),
+            Ask::Describe(its) => self.may_reach(its.thread),
+            Ask::Commits(its) => self.may_reach(its.thread),
+            Ask::ParcelPart(its) => self.may_reach(its.thread),
+            Ask::Finished(its) => {
+                let news = &its.finished;
+                let is_known = self.view.index().threads.contains_key(&news.thread);
+                only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
+                self.may_reach(news.parent)
+            }
+            Ask::Pr(_)
+            | Ask::OpenPr(_)
+            | Ask::ChangePr(_)
+            | Ask::GitHubToken(_)
+            | Ask::TurnsUsed(_)
+            | Ask::Measured(_) => Ok(()),
+        }
+    }
+}
+
+pub fn may_ask(gateway: &Gateway, device: DeviceId, what: &Ask) -> Result<()> {
+    gateway.with(|core| {
+        let view = &core.view();
+        Rights { view, device }.may_ask(what)
+    })
+}

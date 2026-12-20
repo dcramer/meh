@@ -828,11 +828,7 @@ mod tests {
             })
             .unwrap();
             change(&mut summary);
-            let listed = Listed {
-                worker,
-                project: self.project,
-                summary,
-            };
+            let listed = Listed::new(worker, self.project, summary);
             self.index
                 .threads
                 .insert(ThreadId::made_at(self.next), listed);

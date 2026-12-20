@@ -71,7 +71,7 @@ impl Shell {
         let asking = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
             let opening = Opening::of(Screen::Search);
-            let mut answers = opening.within(|| link.search(&search));
+            let mut answers = opening.within(|| link.search(search));
             let mut failed = false;
             while let Some(results) = answers.news.recv().await {
                 failed |= results.is_err();

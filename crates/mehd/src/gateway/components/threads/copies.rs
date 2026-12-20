@@ -3,7 +3,7 @@ use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Copies(BTreeMap<DeviceId, BTreeMap<ThreadId, Listed>>);
+pub struct Copies(BTreeMap<DeviceId, BTreeMap<ThreadId, Listed>>);
 
 impl Copies {
     pub fn are_only(&mut self, on: DeviceId, copies: BTreeMap<ThreadId, Listed>) {

@@ -2,7 +2,7 @@ use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{agents, connectors, github, members, projects, skills},
+        components::{agents, connectors, github, members, projects, skills, threads},
         shared::{api::Software, devices},
     },
     now_ms,
@@ -48,7 +48,10 @@ fn worker_is(core: &mut Core, worker: DeviceId, info: WorkerInfo) {
         worker,
         info: Box::new(info.clone()),
     };
-    also_if_unsaved(core, news, |step| devices::worker_is(step, worker, info));
+    also_if_unsaved(core, news, |step| {
+        threads::device_is(step, worker, &info)?;
+        devices::worker_is(step, worker, info)
+    });
 }
 
 fn app_is(core: &mut Core, app: DeviceId, info: AppInfo, asks_from_now_on: bool) {
@@ -88,6 +91,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         usage: _,
     } = view.parts();
     connectors::show_each(&mut view);
+    threads::disconnected(&view, worker);
 }
 
 pub fn tick(core: &mut Core, now_ms: u64) {

@@ -1,5 +1,5 @@
 use super::{
-    Admits, Caller, Limit, UntilRemoved,
+    Admits, Caller, UntilRemoved,
     extract::{Json, Path, Query},
 };
 use crate::gateway::{
@@ -13,15 +13,21 @@ use crate::gateway::{
         members::{finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code},
         notifications::{list_notifications, say_here, see_notifications},
         projects, skills,
+        threads::{self, Wake},
         usage::{get_thread_usage, get_usage},
     },
-    shared::api::{Listener, kept_forever, listens},
+    shared::{
+        access,
+        api::{Goes, Listener, kept_forever, listens, tells, where_it_runs},
+    },
     together::{
         news::{follow_news, get_index},
         notifications::{clear_notifications, read_notifications},
+        threads::{self as threads_together, GIVES_UP_AFTER},
     },
     updates,
 };
+use crate::now_ms;
 use axum::{
     Router,
     extract::State,
@@ -30,13 +36,15 @@ use axum::{
     routing::{get, post},
 };
 use meh_link::{
-    answer::Failure,
+    answer::{Failure, FailureKind},
     api::{
-        AddProfiles, AskedUpdate, ConnectorUse, FinishChatGpt, FinishSignIn, FoundAccount,
-        GitHubRepository, Hidden, Index, NewestAgent, News, Scope, SetSecret, SignInStarted,
-        SignedOut, SkillsThere, StartChatGpt, StartSignIn, TakeSecrets, WantSkills, WorkerCommand,
+        AddProfiles, AskedUpdate, ConnectorUse, FinishChatGpt, FinishSignIn, ForThread,
+        FoundAccount, GitHubRepository, Hidden, Index, NewestAgent, News, Scope, SetSecret,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
+        TerminalChunk, ThreadCommand, TurnPage, WantSkills, WorkerCommand,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
+        for_thread,
         github::{
             FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
             SignedOutOfGitHub, StartGitHubSignIn,
@@ -49,9 +57,15 @@ use meh_link::{
             ClearNotifications, ListNotifications, Notification, ReadNotifications, SayHere,
             SeeNotifications,
         },
+        order,
         profiles::{ChatGptSignInStarted, StartChatGptSignIn},
         projects::{AddProject, AddProjectFrom, StartProject},
         skills::{CheckSkills, UpdateSkills},
+        threads::{
+            ChooseModel, DeleteThread, EditMessage, FollowThread, GetBlob, ListEvents, ListTurns,
+            MarkUnread, ReadThread, ReadTurn, RemoveMessage, RestoreThread, SearchThreads,
+            SendMessage, UsePanel,
+        },
         tools::{ConnectorTools, GetConnectorTools},
         updates::{
             BuildTaken, CheckAgent, GiveBuildPart, OfferBuilds, Offered, UpdateAgent, UpdateDevices,
@@ -62,8 +76,10 @@ use meh_link::{
     pairing::{Bytes, DeviceKind},
 };
 use meh_proto::{
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    event::Event,
+    id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     known::Known,
+    outline::Turn,
     pr::{PrDetail, PrId},
     profile::Harness,
 };
@@ -134,6 +150,15 @@ pub fn for_members() -> Router<Gateway> {
         )
         .route("/v1/connectors/{connector}/look", post(look_at_connector))
         .route("/v1/connectors/{connector}/tools", get(connector_tools))
+        .route("/v1/threads", post(start_thread))
+        .route("/v1/threads/{thread}", post(tell_thread))
+        .route("/v1/threads/{thread}/log", get(list_events))
+        .route("/v1/threads/{thread}/events", get(follow_thread))
+        .route("/v1/threads/{thread}/turns", get(list_turns))
+        .route("/v1/threads/{thread}/turns/{at}", get(read_turn))
+        .route("/v1/threads/{thread}/blobs/{blob}", get(get_blob))
+        .route("/v1/search", get(search_threads))
+        .route("/v1/terminals/{terminal}", get(follow_terminal))
 }
 
 async fn pair_start(
@@ -519,8 +544,7 @@ async fn add_project(
 async fn goes_on<T: Send + 'static>(
     work: impl Future<Output = Result<T>> + Send + 'static,
 ) -> Result<Json<T>> {
-    let done = tokio::spawn(work.in_current_span()).await;
-    done.map_err(io::Error::other)?.map(Json)
+    to_the_end(work).await.map(Json)
 }
 
 async fn tell_worker(
@@ -681,4 +705,273 @@ async fn change(
     Json(changes): Json<Vec<Signed>>,
 ) -> Result<Json<()>> {
     gateway.change(device, &changes).map(Json)
+}
+
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::spawn(work.in_current_span()).await;
+    done.map_err(io::Error::other)?
+}
+
+async fn start_thread(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(start): Json<StartThread>,
+) -> Result<Json<ThreadId>> {
+    let started = to_the_end(threads_together::start_thread(gateway, caller, start)).await?;
+    Ok(Json(started.thread))
+}
+
+fn scope_of_command(command: &ForThread) -> Scope {
+    let command = match command {
+        ForThread::ThreadCommand(command) => command,
+        ForThread::App(_) => return Scope::Operate,
+        ForThread::LookInFolder(_) => return Scope::Read,
+        ForThread::Panels(_)
+        | ForThread::Panel(_)
+        | ForThread::Fetch(_)
+        | ForThread::WatchFolder(_)
+        | ForThread::SeeScreens(_)
+        | ForThread::UseScreen(_)
+        | ForThread::UnsavedFolders(_)
+        | ForThread::SayTried(_) => return Scope::Admin,
+    };
+    match command {
+        ThreadCommand::Archive { drop_folders } if !drop_folders.is_empty() => Scope::Admin,
+        ThreadCommand::Send { .. }
+        | ThreadCommand::Edit { .. }
+        | ThreadCommand::Remove { .. }
+        | ThreadCommand::Move { .. }
+        | ThreadCommand::CancelWait { .. }
+        | ThreadCommand::StopTask { .. }
+        | ThreadCommand::Interrupt
+        | ThreadCommand::Answer { .. }
+        | ThreadCommand::Suggestion { .. }
+        | ThreadCommand::Choose { .. }
+        | ThreadCommand::Rename { .. }
+        | ThreadCommand::DontResume
+        | ThreadCommand::Pin { .. }
+        | ThreadCommand::Read { .. }
+        | ThreadCommand::Unread
+        | ThreadCommand::Archive { .. }
+        | ThreadCommand::Restore
+        | ThreadCommand::Keep => Scope::Operate,
+        ThreadCommand::DropFolder
+        | ThreadCommand::StopTrying
+        | ThreadCommand::Note { .. }
+        | ThreadCommand::Delete => Scope::Admin,
+        ThreadCommand::LetRun { .. } => Scope::App,
+    }
+}
+
+async fn tell_thread(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(thread): Path<ThreadId>,
+    Json(command): Json<ForThread>,
+) -> Result<Json<Value>> {
+    Span::current().record("rpc.method", command.method());
+    let caller = gateway.lets_in(caller.device(), &[scope_of_command(&command)])?;
+    to_the_end(told(gateway, caller, thread, command))
+        .await
+        .map(Json)
+}
+
+async fn told(
+    gateway: Gateway,
+    caller: access::Caller,
+    thread: ThreadId,
+    command: ForThread,
+) -> Result<Value> {
+    let done = match command {
+        ForThread::Panel(for_thread::Panel { panel, action }) => {
+            let asked = UsePanel {
+                thread,
+                panel,
+                action,
+            };
+            let shown = threads_together::use_panel(gateway, caller, asked).await?;
+            return Ok(json!(shown));
+        }
+        ForThread::ThreadCommand(ThreadCommand::Send {
+            id, content, seen, ..
+        }) => {
+            let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
+            let asked = SendMessage {
+                thread,
+                id,
+                content,
+                seen,
+            };
+            threads_together::send_message(gateway, caller, asked).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Edit { message, content }) => {
+            let asked = EditMessage {
+                thread,
+                message,
+                content,
+            };
+            threads_together::edit_message(gateway, caller, asked).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Remove { message }) => {
+            let asked = RemoveMessage { thread, message };
+            threads_together::remove_message(gateway, caller, asked).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Choose { choice }) => {
+            threads::choose_model(gateway, caller, ChooseModel { thread, choice }).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
+            let asked = ReadThread { thread, upto };
+            threads_together::read_thread(gateway, caller, asked).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Unread) => {
+            threads_together::mark_unread(gateway, caller, MarkUnread { thread }).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Restore) => {
+            threads_together::restore_thread(gateway, caller, RestoreThread { thread }).await
+        }
+        ForThread::ThreadCommand(ThreadCommand::Delete) => {
+            threads_together::delete_thread(gateway, caller, DeleteThread { thread }).await
+        }
+        command => {
+            let device = gateway.with(|core| where_it_runs(&core.view(), thread))?;
+            let what = order::Thread::new(thread, command).into();
+            return tells(&gateway, &caller, device, what, GIVES_UP_AFTER).await;
+        }
+    };
+    done.map(|()| Value::Null)
+}
+
+#[derive(Deserialize)]
+struct Limit {
+    #[serde(default = "Limit::usual")]
+    limit: u32,
+}
+
+impl Limit {
+    fn usual() -> u32 {
+        200
+    }
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: u64,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    turns: Option<usize>,
+}
+
+async fn list_events(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(thread): Path<ThreadId>,
+    Query(After { after, limit, .. }): Query<After>,
+) -> Result<Json<Vec<Event>>> {
+    let asked = ListEvents {
+        thread,
+        after,
+        limit,
+        whole: limit == Some(1),
+    };
+    let listed = threads::list_events(gateway, caller, asked).await?;
+    Ok(Json(listed.items))
+}
+
+async fn follow_thread(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    UntilRemoved(session): UntilRemoved,
+    headers: HeaderMap,
+    Path(thread): Path<ThreadId>,
+    Query(After { after, turns, .. }): Query<After>,
+) -> Result<Response> {
+    let asked = FollowThread {
+        thread,
+        after,
+        turns,
+    };
+    let asked = (gateway, caller, asked);
+    listens(asked, session, &headers, threads::follow_thread).await
+}
+
+#[derive(Deserialize)]
+struct Before {
+    #[serde(default)]
+    before: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn list_turns(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(thread): Path<ThreadId>,
+    Query(Before { before, limit }): Query<Before>,
+) -> Result<Json<TurnPage>> {
+    let asked = ListTurns {
+        thread,
+        before,
+        limit,
+    };
+    threads::list_turns(gateway, caller, asked).await.map(Json)
+}
+
+async fn read_turn(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path((thread, seq)): Path<(ThreadId, u64)>,
+) -> Result<Json<Option<Turn>>> {
+    let turn = threads::read_turn(gateway, caller, ReadTurn { thread, seq }).await;
+    match turn {
+        Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => Ok(Json(None)),
+        turn => turn.map(|turn| Json(Some(turn))),
+    }
+}
+
+async fn get_blob(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path((thread, blob)): Path<(ThreadId, BlobId)>,
+) -> Result<Response> {
+    let File { mime, bytes } = threads::get_blob(gateway, caller, GetBlob { thread, blob }).await?;
+    Ok(kept_forever(&mime, bytes.0))
+}
+
+async fn search_threads(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    UntilRemoved(session): UntilRemoved,
+    headers: HeaderMap,
+    Query(asked): Query<SearchThreads>,
+) -> Result<Response> {
+    let asked = (gateway, caller, asked);
+    listens(asked, session, &headers, threads_together::search_threads).await
+}
+
+async fn follow_terminal(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    UntilRemoved(session): UntilRemoved,
+    headers: HeaderMap,
+    Path(terminal): Path<String>,
+) -> Result<Response> {
+    let follows = |gateway: Gateway, _, terminal: String, listener: Listener<TerminalChunk>| async move {
+        let mut output = gateway.with(|core| threads::listens_to(&mut core.view(), &terminal));
+        let goes: Goes = Box::pin(async move {
+            loop {
+                let heard = output.recv().await;
+                match heard {
+                    Ok((_, Wake::News(chunk))) if listener.hears(&chunk).await => {}
+                    Ok((_, Wake::Away | Wake::Back)) => {}
+                    Ok(_) | Err(_) => return,
+                }
+            }
+        });
+        Ok(goes)
+    };
+    listens((gateway, caller, terminal), session, &headers, follows).await
 }

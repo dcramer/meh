@@ -27,32 +27,32 @@ fn read_these(step: &mut Step, ids: &[String]) -> Result<Vec<Unheard>> {
 
 pub async fn read_notifications(
     gateway: Gateway,
-    caller: Caller,
+    _: Caller,
     asked: ReadNotifications,
 ) -> Result<()> {
-    let unheard = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+    gateway.with(|core| {
+        let unheard = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             read_these(step, &asked.ids)
-        })
-    })?;
-    hear(&gateway, &caller, unheard).await;
-    Ok(())
+        })?;
+        hear(&mut core.view(), unheard);
+        Ok(())
+    })
 }
 
 pub async fn clear_notifications(
     gateway: Gateway,
-    caller: Caller,
+    _: Caller,
     asked: ClearNotifications,
 ) -> Result<()> {
-    let unheard = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+    gateway.with(|core| {
+        let unheard = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             let unheard = read_these(step, &asked.ids)?;
             notifications::clear(step)?;
             Ok(unheard)
-        })
-    })?;
-    hear(&gateway, &caller, unheard).await;
-    Ok(())
+        })?;
+        hear(&mut core.view(), unheard);
+        Ok(())
+    })
 }
 
 pub fn tick(core: &mut Core, now_ms: u64) {

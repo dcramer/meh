@@ -5,7 +5,9 @@ use gpui_kit::{
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 use meh_client::link::Link;
-use meh_link::api::{self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen};
+use meh_link::api::{
+    self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
+};
 use meh_proto::id::ThreadId;
 use meh_video::{CantDecode, Decoder};
 use std::{
@@ -331,7 +333,12 @@ impl Screen {
         self.is_sending = true;
         let inputs = std::mem::take(&mut self.waiting);
         let (by, id) = (self.by.clone(), self.id.clone());
-        let sent = self.link.use_screen(self.thread, by, id, inputs);
+        let sent = self.link.ask(UseScreen {
+            thread: self.thread,
+            by,
+            id,
+            inputs,
+        });
         cx.spawn(async move |screen, cx| {
             let sent = sent.await;
             let _ = screen.update(cx, |screen, cx| {

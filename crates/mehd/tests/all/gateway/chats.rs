@@ -1,5 +1,4 @@
 use super::*;
-use meh_proto::ui::Tab;
 use mehd::{
     runner::SessionSetup as _,
     worker::{Cleanup, OnUnsaved},
@@ -223,9 +222,8 @@ async fn an_agent_is_told_its_in_a_chat_and_opens_no_pull_requests() {
         why_not("pr_open", open).await,
         "a chat has no repository to open a pull request in"
     );
-    let path = format!("/v1/threads/{chat}");
-    let panels = json!({"do": "panels"});
-    let tabs: Vec<Tab> = c.remote.app.post(&path, &panels).await.unwrap();
+    let panels = ListPanels { thread: chat };
+    let tabs = c.remote.app.ask(panels).await.unwrap();
     let ids: Vec<_> = tabs.iter().map(|tab| &*tab.id).collect();
     assert!(ids.contains(&"terminal"), "{ids:?}");
     assert!(!ids.contains(&"pull_request"), "{ids:?}");

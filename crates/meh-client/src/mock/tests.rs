@@ -69,7 +69,10 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         .find_map(|(&id, listed)| listed.summary.question.map(|q| (id, q)))
         .expect("typical scenario has a thread waiting on a question");
 
-    board.tell(asking_thread, ThreadCommand::Pin { pinned: true });
+    board.tell(PinThread {
+        thread: asking_thread,
+        pinned: true,
+    });
     let mut seen_pinned = false;
     hears(
         &mut seen_pinned,
@@ -85,12 +88,12 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     )
     .await;
 
-    assert!(board.answer(
-        asking_thread,
+    let answer = AnswerQuestion {
+        thread: asking_thread,
         question,
-        "Refresh silently and hide the banner".into(),
-        None,
-    ));
+        answer: "Refresh silently and hide the banner".into(),
+    };
+    assert!(board.answer(answer, None));
     let mut answered = false;
     hears(
         &mut answered,
@@ -118,7 +121,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     let model = board.index.models[&profile].all[0].model.id.clone();
     let new_id = ThreadId::made_at(mock.now());
     let started = link
-        .start_thread(StartThread {
+        .ask(StartThread {
             id: new_id,
             on: Where::Anywhere,
             project,
@@ -136,7 +139,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         })
         .await
         .unwrap();
-    assert_eq!(started, new_id);
+    assert_eq!(started.thread, new_id);
 
     let mut finished = false;
     hears(
@@ -155,9 +158,17 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     )
     .await;
 
-    let events = link.events(new_id, 0).await.unwrap();
+    let events = link.ask(ListEvents {
+        thread: new_id,
+        after: 0,
+        limit: None,
+        whole: false,
+    });
     assert!(
         events
+            .await
+            .unwrap()
+            .items
             .iter()
             .any(|e| matches!(e.kind, EventKind::AgentMessage { .. }))
     );
@@ -180,7 +191,7 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     let notifications = link.ask(ListNotifications::default()).await.unwrap();
     assert!(!notifications.items.is_empty());
 
-    let mut search = link.search(&Search {
+    let mut search = link.search(SearchThreads {
         words: "invoice".into(),
         project: None,
         file: None,

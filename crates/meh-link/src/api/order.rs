@@ -109,10 +109,20 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             at: Option<u64>,
         } => String;
-        Search { search: search::Search } => Vec<search::Hit>;
+        Search { search: super::threads::SearchThreads } => Vec<search::Hit>;
         Commits { thread: ThreadId } => super::Commits;
         ParcelPart { thread: ThreadId, parcel: ParcelId, file: usize, at: u64 } => Bytes;
         Finished { finished: super::Finished } => ();
         ArchiveWithParent { thread: ThreadId } => ();
+    }
+}
+
+impl Thread {
+    pub fn new(thread: ThreadId, command: impl Into<ForThread>) -> Self {
+        Self {
+            thread,
+            command: command.into(),
+            parcel: None,
+        }
     }
 }

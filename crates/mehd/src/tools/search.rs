@@ -5,7 +5,7 @@ use crate::{
     problem::Problem,
     words::{say, when},
 };
-use meh_link::{api::ask, search::Search};
+use meh_link::api::{ask, threads::SearchThreads};
 use meh_proto::id::ThreadId;
 
 pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<String>) -> Answer {
@@ -14,7 +14,7 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
         return Err(Problem::usage("give a word or a file to look for"));
     }
     let project = desk.worker().project(own).map_err(say)?;
-    let search = Search {
+    let search = SearchThreads {
         words,
         project: Some(project),
         file,

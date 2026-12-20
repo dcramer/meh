@@ -257,11 +257,11 @@ mod tests {
             "auto_resume": false, "failed": false, "pr": null,
             "usage": meh_proto::event::Usage::default(), "last_active_ms": 0,
         });
-        Listed {
-            worker: DeviceId::made_at(1),
+        Listed::new(
+            DeviceId::made_at(1),
             project,
-            summary: serde_json::from_value(summary).expect("a summary"),
-        }
+            serde_json::from_value(summary).expect("a summary"),
+        )
     }
 
     #[test]

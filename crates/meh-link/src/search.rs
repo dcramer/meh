@@ -1,29 +1,6 @@
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Search {
-    #[serde(default)]
-    pub words: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<ProjectId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-}
-
-impl Search {
-    pub fn path(&self) -> String {
-        let mut asks = url::form_urlencoded::Serializer::for_suffix(
-            "/v1/search?".to_owned(),
-            "/v1/search?".len(),
-        );
-        asks.append_pair("words", &self.words);
-        asks.extend_pairs(self.project.map(|id| ("project", id.to_string())));
-        asks.extend_pairs(self.file.as_ref().map(|file| ("file", file)));
-        asks.finish()
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -131,25 +108,6 @@ mod tests {
         assert_eq!(read(sent.clone()).best.by, By::Unknown);
         sent.as_object_mut().unwrap().remove("by");
         assert_eq!(read(sent).best.by, By::Unknown);
-    }
-
-    #[test]
-    fn anything_typed_fits_in_a_path() {
-        let search = |words: &str, project| Search {
-            words: words.into(),
-            project,
-            file: None,
-        };
-        let path = search("a&b #491 é", None).path();
-        assert_eq!(path, "/v1/search?words=a%26b+%23491+%C3%A9");
-        let project = ProjectId::made_at(1);
-        let path = search("a", Some(project)).path();
-        assert_eq!(path, format!("/v1/search?words=a&project={project}"));
-        let search = Search {
-            file: Some("src/due.rs".into()),
-            ..search("", None)
-        };
-        assert_eq!(search.path(), "/v1/search?words=&file=src%2Fdue.rs");
     }
 
     #[test]

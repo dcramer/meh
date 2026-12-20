@@ -1,4 +1,4 @@
-use super::{news, notifications as its_threads, offers};
+use super::{news, notifications as its_notifications, offers, threads as its_threads};
 use crate::gateway::{
     components::{
         agents, connectors, devices, extensions, github, members, notifications, projects, skills,
@@ -17,12 +17,13 @@ pub fn routes() -> Routes {
         .and(members::routes())
         .and(news::routes())
         .and(notifications::routes())
-        .and(its_threads::routes())
+        .and(its_notifications::routes())
         .and(offers::routes())
         .and(projects::routes())
         .and(settings::routes())
         .and(skills::routes())
         .and(threads::routes())
+        .and(its_threads::routes())
         .and(usage::routes())
 }
 
@@ -62,12 +63,14 @@ mod tests {
         let mut said = vec![];
         for file in fs::read_dir(types).unwrap() {
             let path = file.unwrap().path();
-            if path.ends_with("endpoint.rs") {
+            if path.is_dir() || path.ends_with("endpoint.rs") {
                 continue;
             }
             let code = fs::read_to_string(path).unwrap();
-            let names = code.split("\nendpoint!(").skip(1);
-            said.extend(names.map(|it| it.split(':').next().unwrap().trim().to_owned()));
+            for says in ["\nendpoint!(", "\nasks_a_thread!("] {
+                let names = code.split(says).skip(1);
+                said.extend(names.map(|it| it.split(':').next().unwrap().trim().to_owned()));
+            }
         }
         let mut answered: Vec<_> = all().iter().map(|it| it.name.to_owned()).collect();
         said.sort();

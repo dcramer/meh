@@ -120,7 +120,7 @@ pub fn thread_changed(
     thread: ThreadId,
     before: Option<&Listed>,
     after: &Listed,
-) -> Result<Option<u64>> {
+) -> Result<()> {
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
     let (before, summary) = (before.map(|before| &before.summary), &after.summary);
     let is_put_back = state.put_back.contains(&thread);
@@ -137,7 +137,7 @@ pub fn thread_changed(
             let known = store::one(step.tx(), &row.is.id)?;
             let was_read = known.is_some_and(|known| known.is.read_ms.is_some());
             if was_read && summary.unread.is_some() {
-                return Ok(summary.unread);
+                return Ok(());
             }
             let last = match is_put_back {
                 true => store::last(step.tx(), thread)?,
@@ -157,7 +157,7 @@ pub fn thread_changed(
             drop_or_read(step, below)?;
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 fn keep(step: &mut Step, row: Row) -> Result<()> {
@@ -217,21 +217,12 @@ fn keep_as_read(step: &mut Step, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItsDevice {
-    Hears,
-    IsOff,
-}
-
-pub fn read(step: &mut Step, thread: ThreadId, its_device: ItsDevice) -> Result<()> {
+pub fn read(step: &mut Step, thread: ThreadId) -> Result<()> {
     let row = step.mine::<State>().unread.get(&thread);
     if row.is_none_or(|row| row.is.what.needs_you()) {
         return Ok(());
     }
-    match its_device {
-        ItsDevice::Hears => drop_or_read(step, thread),
-        ItsDevice::IsOff => keep_as_read(step, thread),
-    }
+    drop_or_read(step, thread)
 }
 
 pub fn threads_of(step: &Step, ids: &[String]) -> Vec<ThreadId> {

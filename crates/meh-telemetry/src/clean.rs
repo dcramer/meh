@@ -279,7 +279,8 @@ fn path(found: &str) -> String {
     if let Some((_, library)) = plain.split_once("/registry/src/") {
         return library.split_once('/').map_or("", |(_, it)| it).to_owned();
     }
-    if plain.starts_with("/rustc/") || plain.starts_with("/v1/") || plain.starts_with("/link/") {
+    let is_a_request = matches!(plain.as_bytes(), [b'/', b'v', b'0'..=b'9', b'/', ..]);
+    if is_a_request || plain.starts_with("/rustc/") || plain.starts_with("/link/") {
         return plain;
     }
     if ["and/or", "application/json", "text/html", "I/O"].contains(&plain.as_str()) {
@@ -686,6 +687,10 @@ mod tests {
             (
                 "error sending request for url (https://linux-01.tail1234.ts.net:7433/v1/threads)",
                 "error sending request for url (https://…)",
+            ),
+            (
+                "POST /v2/threads/{thread}/messages",
+                "POST /v2/threads/{thread}/messages",
             ),
             (
                 "couldn't clone git@github.com:acme/api.git",

@@ -1,7 +1,10 @@
 use super::{
-    Core, Gateway, Result,
+    Core, Gateway, GatewayError, Result,
     components::{skills, threads},
-    shared::{access::Caller, api::Words},
+    shared::{
+        access::Caller,
+        api::{Reached, Words},
+    },
     together::work,
 };
 use axum::body::Body;
@@ -15,19 +18,40 @@ impl Gateway {
         work(&mut self.core())
     }
 
-    pub(super) async fn ask_device(
+    pub(super) async fn ask_device<'a>(
         &self,
-        caller: &Caller,
+        by: impl Into<Option<&'a Caller>>,
         device: DeviceId,
         words: Option<Words>,
         what: What,
         within: Duration,
     ) -> Result<Value> {
-        if let Some(Words { did, goes_on }) = words {
-            self.audit(&mut self.core(), caller.device(), &did, goes_on);
+        let by = by.into();
+        if let Some((by, Words { did, goes_on })) = by.zip(words) {
+            self.audit(&mut self.core(), by.device(), &did, goes_on);
         }
-        self.relay_within(device, caller.device(), what, within)
-            .await
+        match self.reaches(by, device, what, within).await {
+            Reached::Answered(answer) => answer,
+            Reached::Not | Reached::Lost => {
+                let name = self.core().device_name(device);
+                Err(GatewayError::Offline(name))
+            }
+        }
+    }
+
+    pub(super) async fn reaches(
+        &self,
+        by: Option<&Caller>,
+        device: DeviceId,
+        what: What,
+        within: Duration,
+    ) -> Reached {
+        let sent = self.core().send(device, by.map(Caller::device), what);
+        let Ok(wait) = sent else {
+            return Reached::Not;
+        };
+        let answer = self.answer_within(device, wait, within).await;
+        answer.map_or(Reached::Lost, Reached::Answered)
     }
 
     pub async fn works(self) {

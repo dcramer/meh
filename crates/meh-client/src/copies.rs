@@ -3,7 +3,11 @@ use crate::{
     link::{Asked, Link},
 };
 use meh_link::{
-    api::{Index, Listed, TurnPage},
+    api::{
+        Index, Listed, TurnPage,
+        threads::{GetBlob, ListTurns},
+    },
+    client::ClientError,
     icons::sum_of,
 };
 use meh_proto::{
@@ -44,6 +48,23 @@ impl From<TurnPage> for Copy {
             before: page.before,
         }
     }
+}
+
+fn newest(thread: ThreadId, limit: usize) -> ListTurns {
+    ListTurns {
+        thread,
+        before: None,
+        limit: Some(limit),
+    }
+}
+
+async fn picture(
+    link: Link,
+    thread: ThreadId,
+    blob: BlobId,
+) -> Result<(String, Vec<u8>), ClientError> {
+    let file = link.file(GetBlob { thread, blob }).await?;
+    Ok((file.mime, file.bytes.0))
 }
 
 fn events_of(turns: Vec<Turn>) -> Vec<Event> {
@@ -324,14 +345,14 @@ impl Copies {
 
     pub fn blob(&self, link: &Link, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
         let Some(disk) = self.disk() else {
-            return link.blob(thread, blob);
+            return link.run(picture(link.clone(), thread, blob));
         };
         let asks = link.clone();
         link.run(async move {
             if let Some(kept) = disk.picture(thread, blob) {
                 return Ok(kept);
             }
-            let (mime, bytes) = asks.blob(thread, blob).await?;
+            let (mime, bytes) = picture(asks, thread, blob).await?;
             disk.keep_picture(thread, blob, &mime, &bytes);
             Ok((mime, bytes))
         })
@@ -415,14 +436,14 @@ impl Copies {
 
     async fn bring(&self, link: &Link, thread: ThreadId) {
         if let Some(mut copy) = self.packed(thread).and_then(|packed| packed.unpack()) {
-            let Ok(newest) = link.turns(thread, None, NEWEST_TURNS).await else {
+            let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
             };
             if copy.put_newest(newest) {
                 return self.came(thread, &copy);
             }
         }
-        if let Ok(page) = link.turns(thread, None, TURNS_AT_FIRST).await {
+        if let Ok(page) = link.ask(newest(thread, TURNS_AT_FIRST)).await {
             self.came(thread, &page.into());
         }
     }
@@ -632,11 +653,7 @@ mod tests {
             let mut summary = summary("Fix the login page");
             (summary.seq, summary.last_active_ms) = (seq, id);
             summary.pretend("running", running);
-            let listed = Listed {
-                worker,
-                project: ProjectId::made_at(1),
-                summary,
-            };
+            let listed = Listed::new(worker, ProjectId::made_at(1), summary);
             index.threads.insert(thread(id), listed);
         }
         index

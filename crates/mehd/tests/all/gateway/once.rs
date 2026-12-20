@@ -81,10 +81,11 @@ impl Office {
             on: Where::Computer { id: own.own() },
             ..remote.new_thread("Parent")
         };
-        let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+        let parent = remote.app.ask(start).await.unwrap().thread;
         settled(own.worker()).await;
 
         remote.link.abort();
+        remote.is_offline().await;
         let nothing = tokio::spawn(async {});
         let mut office = Self {
             remote,

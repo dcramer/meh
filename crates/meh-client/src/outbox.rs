@@ -1,6 +1,6 @@
-use crate::words::sentence;
+use crate::{to_thread::ToThread, words::sentence};
 use meh_link::{
-    api::{Index, Listed, StartThread, ThreadCommand, WorkerInfo},
+    api::{Index, Listed, StartThread, WorkerInfo},
     place,
     shared::Where,
 };
@@ -266,7 +266,7 @@ pub struct Item<'a> {
 #[derive(Debug, PartialEq)]
 pub enum Notice {
     NotSent(ThreadId, NotSent),
-    NotChanged(ThreadId, ThreadCommand, String),
+    NotChanged(ToThread, String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -478,18 +478,13 @@ impl Outbox {
         self.take_away(id, owed, now_ms);
     }
 
-    pub fn put_away(
-        &mut self,
-        thread: ThreadId,
-        command: &ThreadCommand,
-        index: &Index,
-        now_ms: u64,
-    ) -> bool {
-        let owed = match command {
-            ThreadCommand::Archive { .. } => Owed::Archive,
-            ThreadCommand::Delete => Owed::Delete,
+    pub fn put_away(&mut self, told: &ToThread, index: &Index, now_ms: u64) -> bool {
+        let owed = match told {
+            ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => Owed::Archive,
+            ToThread::DeleteThread(_) => Owed::Delete,
             _ => return false,
         };
+        let thread = told.thread();
         let mut all = self.all.iter();
         let start = all.find(|unsent| {
             unsent.starts().is_some_and(|start| start.id == thread)
@@ -671,7 +666,7 @@ impl Outbox {
                 }
                 self.let_go_what_was_held(id, thread);
                 let not_reworded = not_reworded.filter(|_| is_done);
-                not_reworded.map(|(command, why)| Notice::NotChanged(thread, command, why))
+                not_reworded.map(|(told, why)| Notice::NotChanged(told, why))
             }
             Outcome::Told { owed, refused } => {
                 if unsent.owed != Some(owed) {
@@ -679,7 +674,7 @@ impl Outbox {
                     return None;
                 }
                 self.drop(id);
-                refused.map(|(command, why)| Notice::NotChanged(thread, command, why))
+                refused.map(|(told, why)| Notice::NotChanged(told, why))
             }
         }
     }
@@ -879,9 +874,5 @@ fn listed(
     };
     let mut summary = Summary::not_created_yet(&created, goes).ok()?;
     summary.notes.clone_from(&start.notes);
-    Some(Listed {
-        worker,
-        project: start.project,
-        summary,
-    })
+    Some(Listed::new(worker, start.project, summary))
 }

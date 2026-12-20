@@ -21,9 +21,10 @@ use crate::{
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, ForThread, Index, News, PutAway, SkillsThere, StartThread,
-        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, Why, WorkerCommand,
+        Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, TurnPage,
+        Why,
         devices::{GetIndex, GetLoad},
+        endpoint::File,
         notifications::{
             ClearNotifications, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -31,24 +32,33 @@ use meh_link::{
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         settings::ChangeSettings,
         skills::{GetProjectSkills, GetThreadSkills},
-        threads::{ChooseModel, PinThread, RenameThread},
+        terminals::TerminalNews,
+        threads::{
+            ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, CancelWait,
+            ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
+            KeepNote, KeepThread, LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns,
+            ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
+            RenameThread, RestoreThread, SearchThreads, SendMessage, StartedThread, StopTask,
+            StopThread, StopTrial,
+        },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     client::{ClientError, Paired},
     load::LoadReport,
-    search::{By, Hit, Results, Search, Words},
+    pairing::Bytes,
+    search::{By, Hit, Results, Words},
     shared::Project,
 };
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, TurnEnd, Usage},
-    id::{BlobId, DeviceId, MessageId, ThreadId},
+    id::{DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
     skills::Skill,
     thread::Summary,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -91,6 +101,10 @@ impl World {
             news: vec![],
             thread_news: HashMap::new(),
         }
+    }
+
+    fn log(&self, thread: ThreadId) -> Result<&ThreadLog, ClientError> {
+        self.threads.get(&thread).ok_or_else(no_thread)
     }
 
     fn broadcast(&mut self, told: Told) {
@@ -530,145 +544,226 @@ impl Mock {
                 })
             }
             meh_link::api::notifications::SayHere::NAME => reply(&()),
+            StartThread::NAME => {
+                drop(world);
+                self.start(parse(body)?)
+            }
+            _ => {
+                drop(world);
+                self.handle_thread_ask(name, body)
+            }
+        }
+    }
+
+    fn handle_thread_ask(&self, name: &'static str, body: Value) -> Result<Value, ClientError> {
+        #[derive(Deserialize)]
+        struct About {
+            thread: ThreadId,
+        }
+        let Ok(About { thread }) = parse(body.clone()) else {
+            return Err(unavailable());
+        };
+        if !self.lock().threads.contains_key(&thread) {
+            return Err(no_thread());
+        }
+        match name {
+            ListPanels::NAME => reply(&Vec::<meh_proto::ui::Tab>::new()),
+            ListUnsaved::NAME => reply(&Vec::<meh_link::api::UnsavedFolder>::new()),
+            ListScreens::NAME => reply(&meh_link::api::Open::default()),
+            ListTurns::NAME => {
+                let ListTurns { before, limit, .. } = parse(body)?;
+                let limit = limit.unwrap_or(crate::copies::TURNS_AT_FIRST);
+                reply(&Self::turn_page(self.lock().log(thread)?, before, limit))
+            }
+            ReadTurn::NAME => {
+                let ReadTurn { seq, .. } = parse(body)?;
+                let turns = turns_of(&self.lock().log(thread)?.events);
+                let mut turns = turns.into_iter();
+                let turn = turns.find(|turn| turn.first <= seq && seq <= turn.last);
+                reply(&turn.ok_or_else(|| ClientError::Refused {
+                    code: ErrorCode::Gone,
+                    message: "that turn isn't there".into(),
+                })?)
+            }
+            ListEvents::NAME => {
+                let asked: ListEvents = parse(body)?;
+                let limit = if asked.whole { Some(1) } else { asked.limit };
+                let world = self.lock();
+                let later = world.log(thread)?.events.iter();
+                let later = later.filter(|event| event.seq > asked.after);
+                let items = later.take(limit.unwrap_or(usize::MAX)).cloned().collect();
+                reply(&EventList { items, next: None })
+            }
+            SendMessage::NAME => {
+                let SendMessage { id, content, .. } = parse(body)?;
+                let text = plain_text(&content);
+                self.append_event(
+                    thread,
+                    EventKind::UserMessage {
+                        id,
+                        content,
+                        device: Some(self.0.paired.device),
+                        queued: false,
+                        from: None,
+                    },
+                );
+                agent::respond_to_prompt(self.clone(), thread, text);
+                reply(&())
+            }
+            AnswerQuestion::NAME => {
+                let AnswerQuestion {
+                    question, answer, ..
+                } = parse(body)?;
+                self.append_event(
+                    thread,
+                    EventKind::Answered {
+                        id: question,
+                        answer: answer.clone(),
+                        device: self.0.paired.device,
+                        queued: false,
+                    },
+                );
+                self.isnt_unread(thread);
+                agent::respond_to_answer(self.clone(), thread, answer);
+                reply(&())
+            }
+            StopThread::NAME => {
+                self.append_event(
+                    thread,
+                    EventKind::TurnFinished {
+                        end: TurnEnd::Interrupted,
+                        usage: Usage::default().into(),
+                    },
+                );
+                reply(&())
+            }
+            ReadThread::NAME | MarkUnread::NAME => {
+                let unread = name == MarkUnread::NAME;
+                let because = None;
+                self.append_event(thread, EventKind::Unread { unread, because });
+                if !unread {
+                    self.isnt_unread(thread);
+                }
+                reply(&())
+            }
+            ArchiveThread::NAME | ArchiveAndDrop::NAME => {
+                let why = Archived::ByHand;
+                self.append_event(thread, EventKind::Archived { why });
+                reply(&PutAway::default())
+            }
+            RestoreThread::NAME => {
+                self.append_event(thread, EventKind::Restored);
+                reply(&())
+            }
+            DeleteThread::NAME => {
+                let mut world = self.lock();
+                world.threads.remove(&thread);
+                world.index.threads.remove(&thread);
+                world.index.notifications.unread.remove(&thread);
+                world.broadcast_thread(thread, ThreadNews::Gone);
+                world.broadcast(Told::News(News::ThreadGone { thread }));
+                reply(&())
+            }
+            ActOnSuggestion::NAME
+            | CancelWait::NAME
+            | DontResume::NAME
+            | DropFolder::NAME
+            | EditMessage::NAME
+            | KeepNote::NAME
+            | KeepThread::NAME
+            | LetTrialRun::NAME
+            | MoveMessage::NAME
+            | RemoveMessage::NAME
+            | StopTask::NAME
+            | StopTrial::NAME => reply(&()),
             _ => Err(unavailable()),
         }
     }
 
-    fn handle_tell_thread(
-        &self,
-        thread: ThreadId,
-        command: ForThread,
-    ) -> Result<Value, ClientError> {
-        {
-            let world = self.lock();
-            Self::check_online(&world)?;
-            if !world.threads.contains_key(&thread) {
-                return Err(ClientError::Refused {
-                    code: ErrorCode::NoThread,
-                    message: "thread not found".into(),
-                });
-            }
+    fn handle_file(&self, name: &'static str, body: Value) -> Result<File, ClientError> {
+        let world = self.lock();
+        Self::check_online(&world)?;
+        if name != GetBlob::NAME {
+            return Err(unavailable());
         }
-        match command {
-            ForThread::Panels(_) => reply(&Vec::<meh_proto::ui::Tab>::new()),
-            ForThread::UnsavedFolders(_) => reply(&Vec::<meh_link::api::UnsavedFolder>::new()),
-            ForThread::SeeScreens(_) => reply(&meh_link::api::Open::default()),
-            ForThread::ThreadCommand(command) => match command {
-                ThreadCommand::Send {
-                    id, content, from, ..
-                } => {
-                    let message_id = id.unwrap_or_else(|| MessageId::made_at(self.now()));
-                    let text = plain_text(&content);
-                    self.append_event(
-                        thread,
-                        EventKind::UserMessage {
-                            id: message_id,
-                            content,
-                            device: Some(self.0.paired.device),
-                            queued: false,
-                            from,
-                        },
-                    );
-                    agent::respond_to_prompt(self.clone(), thread, text);
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Answer { question, answer } => {
-                    self.append_event(
-                        thread,
-                        EventKind::Answered {
-                            id: question,
-                            answer: answer.clone(),
-                            device: self.0.paired.device,
-                            queued: false,
-                        },
-                    );
-                    {
-                        let mut world = self.lock();
-                        if world.index.notifications.unread.remove(&thread).is_some() {
-                            world.broadcast(Told::News(News::Notified {
-                                thread,
-                                notification: None,
-                            }));
-                        }
-                    }
-                    agent::respond_to_answer(self.clone(), thread, answer);
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Interrupt => {
-                    self.append_event(
-                        thread,
-                        EventKind::TurnFinished {
-                            end: TurnEnd::Interrupted,
-                            usage: Usage::default().into(),
-                        },
-                    );
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Pin { pinned } => {
-                    self.append_event(thread, EventKind::Pinned { pinned });
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Rename { title } => {
-                    self.append_event(thread, EventKind::Renamed { title });
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Choose { choice } => {
-                    self.append_event(thread, EventKind::ModelChanged { choice });
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Read { .. } => {
-                    self.append_event(
-                        thread,
-                        EventKind::Unread {
-                            unread: false,
-                            because: None,
-                        },
-                    );
-                    let mut world = self.lock();
-                    if world.index.notifications.unread.remove(&thread).is_some() {
-                        world.broadcast(Told::News(News::Notified {
-                            thread,
-                            notification: None,
-                        }));
-                    }
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Unread => {
-                    self.append_event(
-                        thread,
-                        EventKind::Unread {
-                            unread: true,
-                            because: None,
-                        },
-                    );
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Archive { .. } => {
-                    self.append_event(
-                        thread,
-                        EventKind::Archived {
-                            why: Archived::ByHand,
-                        },
-                    );
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Restore => {
-                    self.append_event(thread, EventKind::Restored);
-                    reply(&Option::<PutAway>::None)
-                }
-                ThreadCommand::Delete => {
-                    let mut world = self.lock();
-                    world.threads.remove(&thread);
-                    world.index.threads.remove(&thread);
-                    world.index.notifications.unread.remove(&thread);
-                    world.broadcast_thread(thread, ThreadNews::Gone);
-                    world.broadcast(Told::News(News::ThreadGone { thread }));
-                    reply(&Option::<PutAway>::None)
-                }
-                _ => reply(&Option::<PutAway>::None),
+        let GetBlob { thread, blob } = parse(body)?;
+        let blob = world.log(thread)?.blobs.get(&blob).cloned();
+        let (mime, bytes) = blob.ok_or_else(|| ClientError::Refused {
+            code: ErrorCode::Gone,
+            message: "blob not found".into(),
+        })?;
+        let bytes = Bytes(bytes);
+        Ok(File { mime, bytes })
+    }
+
+    fn isnt_unread(&self, thread: ThreadId) {
+        let mut world = self.lock();
+        if world.index.notifications.unread.remove(&thread).is_some() {
+            world.broadcast(Told::News(News::Notified {
+                thread,
+                notification: None,
+            }));
+        }
+    }
+
+    fn start(&self, start: StartThread) -> Result<Value, ClientError> {
+        let mut world = self.lock();
+        let at_ms = self.advance_clock(&mut world);
+        let worker = world
+            .index
+            .workers
+            .iter()
+            .find(|(_, info)| info.online)
+            .map(|(id, _)| *id)
+            .unwrap_or(self.0.paired.gateway);
+        let title = start
+            .title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| title_from(&start.content));
+        let first = Event {
+            seq: 1,
+            at_ms,
+            kind: EventKind::Created {
+                title,
+                profile: start.profile,
+                choice: start.choice,
+                parent: start.parent,
             },
-            _ => Err(unavailable()),
-        }
+        };
+        let summary = Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;
+        let mut log = ThreadLog {
+            worker,
+            project: start.project,
+            events: vec![first],
+            summary,
+            blobs: HashMap::new(),
+        };
+        let prompt = plain_text(&start.content);
+        let message_id = start.message.unwrap_or_else(|| MessageId::made_at(at_ms));
+        log.push(
+            at_ms + 1,
+            EventKind::UserMessage {
+                id: message_id,
+                content: start.content,
+                device: Some(self.0.paired.device),
+                queued: false,
+                from: start.sender,
+            },
+        );
+        let listed = log.listed();
+        world.threads.insert(start.id, log);
+        world.index.threads.insert(start.id, listed.clone());
+        world.broadcast(Told::News(News::Thread {
+            thread: start.id,
+            listed: Box::new(listed),
+        }));
+        drop(world);
+        agent::respond_to_prompt(self.clone(), start.id, prompt);
+        reply(&StartedThread {
+            thread: start.id,
+            device: Some(worker),
+        })
     }
 
     fn turn_page(log: &ThreadLog, before: Option<u64>, limit: usize) -> TurnPage {
@@ -700,163 +795,8 @@ impl Fake for Mock {
         Box::pin(async move { answer })
     }
 
-    fn start_thread(&self, start: StartThread) -> BoxFuture<Result<ThreadId, ClientError>> {
-        let created = (|| {
-            let mut world = self.lock();
-            Self::check_online(&world)?;
-            let at_ms = self.advance_clock(&mut world);
-            let worker = world
-                .index
-                .workers
-                .iter()
-                .find(|(_, info)| info.online)
-                .map(|(id, _)| *id)
-                .unwrap_or(self.0.paired.gateway);
-            let title = start
-                .title
-                .clone()
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| title_from(&start.content));
-            let first = Event {
-                seq: 1,
-                at_ms,
-                kind: EventKind::Created {
-                    title,
-                    profile: start.profile,
-                    choice: start.choice,
-                    parent: start.parent,
-                },
-            };
-            let summary =
-                Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;
-            let mut log = ThreadLog {
-                worker,
-                project: start.project,
-                events: vec![first],
-                summary,
-                blobs: HashMap::new(),
-            };
-            let prompt = plain_text(&start.content);
-            let message_id = start.message.unwrap_or_else(|| MessageId::made_at(at_ms));
-            log.push(
-                at_ms + 1,
-                EventKind::UserMessage {
-                    id: message_id,
-                    content: start.content,
-                    device: Some(self.0.paired.device),
-                    queued: false,
-                    from: start.sender,
-                },
-            );
-            let listed = log.listed();
-            world.threads.insert(start.id, log);
-            world.index.threads.insert(start.id, listed.clone());
-            world.broadcast(Told::News(News::Thread {
-                thread: start.id,
-                listed: Box::new(listed),
-            }));
-            Ok((start.id, prompt))
-        })();
-        if let Ok((thread, prompt)) = &created {
-            agent::respond_to_prompt(self.clone(), *thread, prompt.clone());
-        }
-        Box::pin(async move { created.map(|(id, _)| id) })
-    }
-
-    fn tell_thread(
-        &self,
-        thread: ThreadId,
-        command: ForThread,
-    ) -> BoxFuture<Result<Value, ClientError>> {
-        let answer = self.handle_tell_thread(thread, command);
-        Box::pin(async move { answer })
-    }
-
-    fn tell_worker(
-        &self,
-        _worker: DeviceId,
-        _command: WorkerCommand,
-    ) -> BoxFuture<Result<Value, ClientError>> {
-        Box::pin(async { Err(unavailable()) })
-    }
-
-    fn turns(
-        &self,
-        thread: ThreadId,
-        before: Option<u64>,
-        limit: usize,
-    ) -> BoxFuture<Result<TurnPage, ClientError>> {
-        let answer = {
-            let world = self.lock();
-            match Self::check_online(&world) {
-                Err(error) => Err(error),
-                Ok(()) => match world.threads.get(&thread) {
-                    Some(log) => Ok(Self::turn_page(log, before, limit)),
-                    None => Err(ClientError::Refused {
-                        code: ErrorCode::NoThread,
-                        message: "thread not found".into(),
-                    }),
-                },
-            }
-        };
-        Box::pin(async move { answer })
-    }
-
-    fn turn(&self, thread: ThreadId, at: u64) -> BoxFuture<Result<Option<Turn>, ClientError>> {
-        let answer = {
-            let world = self.lock();
-            match Self::check_online(&world) {
-                Err(error) => Err(error),
-                Ok(()) => Ok(world.threads.get(&thread).and_then(|log| {
-                    turns_of(&log.events)
-                        .into_iter()
-                        .find(|turn| turn.first <= at && at <= turn.last)
-                })),
-            }
-        };
-        Box::pin(async move { answer })
-    }
-
-    fn events(&self, thread: ThreadId, after: u64) -> BoxFuture<Result<Vec<Event>, ClientError>> {
-        let answer = {
-            let world = self.lock();
-            match Self::check_online(&world) {
-                Err(error) => Err(error),
-                Ok(()) => Ok(world
-                    .threads
-                    .get(&thread)
-                    .map(|log| {
-                        log.events
-                            .iter()
-                            .filter(|event| event.seq > after)
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default()),
-            }
-        };
-        Box::pin(async move { answer })
-    }
-
-    fn blob(
-        &self,
-        thread: ThreadId,
-        blob: BlobId,
-    ) -> BoxFuture<Result<(String, Vec<u8>), ClientError>> {
-        let answer = {
-            let world = self.lock();
-            match Self::check_online(&world) {
-                Err(error) => Err(error),
-                Ok(()) => world
-                    .threads
-                    .get(&thread)
-                    .and_then(|log| log.blobs.get(&blob).cloned())
-                    .ok_or_else(|| ClientError::Refused {
-                        code: ErrorCode::NoThread,
-                        message: "blob not found".into(),
-                    }),
-            }
-        };
+    fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File, ClientError>> {
+        let answer = self.handle_file(name, body);
         Box::pin(async move { answer })
     }
 
@@ -913,7 +853,7 @@ impl Fake for Mock {
         rx
     }
 
-    fn search(&self, search: &Search) -> UnboundedReceiver<Result<Results, ClientError>> {
+    fn search(&self, search: &SearchThreads) -> UnboundedReceiver<Result<Results, ClientError>> {
         let (tx, rx) = unbounded_channel();
         let world = self.lock();
         let needle = search.words.trim().to_ascii_lowercase();
@@ -968,19 +908,22 @@ impl Fake for Mock {
         rx
     }
 
-    fn follow_terminal(
-        &self,
-        _worker: DeviceId,
-        _terminal: String,
-    ) -> UnboundedReceiver<TerminalChunk> {
+    fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {
         let (tx, rx) = unbounded_channel();
-        let _ = tx.send(TerminalChunk {
+        let printed = b"$ echo 'Mock terminal session'\r\nMock terminal session\r\n$ ";
+        let _ = tx.send(TerminalNews::Output {
             at: 0,
-            bytes: meh_link::pairing::Bytes(
-                b"$ echo 'Mock terminal session'\r\nMock terminal session\r\n$ ".to_vec(),
-            ),
+            bytes: Bytes(printed.to_vec()),
+            so_far: true,
         });
         rx
+    }
+}
+
+fn no_thread() -> ClientError {
+    ClientError::Refused {
+        code: ErrorCode::NoThread,
+        message: "thread not found".into(),
     }
 }
 
