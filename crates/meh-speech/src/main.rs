@@ -14,10 +14,7 @@ fn main() -> anyhow::Result<()> {
     let model = std::env::args_os().nth(1).map(PathBuf::from);
     let model = model.context("say where the model is")?;
     let (hears, sounds) = channel();
-    std::thread::spawn(move || {
-        take_orders(&hears);
-        std::process::exit(0);
-    });
+    std::thread::spawn(move || take_orders(&hears));
     listen(model, &sounds).or_else(|error| say(&Heard::Failed(Trouble::Engine(error.to_string()))))
 }
 
