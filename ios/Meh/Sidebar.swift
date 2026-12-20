@@ -66,7 +66,7 @@ struct Sidebar: View {
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
-        case .settings, .usage, .profile, .devices: true
+        case .settings, .usage, .profiles, .profile, .devices: true
         default: false
         }
     }
@@ -213,7 +213,13 @@ struct Sidebar: View {
             else if place["new_thread"] != nil { .newThread }
             else if place["usage"] != nil { .usage }
             else if let profile = place["profile"] as? String { .profile(profile) }
-            else if place["settings"] != nil { .settings }
+            else if let settings = place["settings"] as? String {
+                switch settings {
+                case "Devices": .devices
+                case "Profiles": .profiles
+                default: .settings
+                }
+            }
             else if place["notifications"] != nil { .notifications }
             else { nil }
         return Found(

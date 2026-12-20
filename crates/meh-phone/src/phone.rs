@@ -48,7 +48,7 @@ use meh_link::{
         screen::FollowScreen,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, ListTurns, MarkUnread, PinThread,
-            RenameThread, RestoreThread, UseScreen,
+            RenameThread, RestoreThread, StopThread, UseScreen,
         },
         usage::UsageKept,
     },
@@ -332,6 +332,7 @@ enum Ask {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Does {
+    Stop,
     Pin { pinned: bool },
     Choose { choice: ModelChoice },
     Rename { title: String },
@@ -343,6 +344,7 @@ enum Does {
 impl Does {
     fn to(self, thread: ThreadId) -> ToThread {
         match self {
+            Self::Stop => StopThread { thread }.into(),
             Self::Pin { pinned } => PinThread { thread, pinned }.into(),
             Self::Choose { choice } => ChooseModel { thread, choice }.into(),
             Self::Rename { title } => RenameThread { thread, title }.into(),
@@ -2969,6 +2971,20 @@ mod tests {
         assert!(!is_archived(&bench));
         let trouble = bench.trouble();
         assert!(trouble.starts_with("Couldn't archive"), "{trouble}");
+    }
+
+    #[test]
+    fn stopping_a_thread_sends_a_stop_command_and_reports_if_that_fails() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.heard();
+        bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "stop"}}));
+        let heard = bench.heard();
+        let said = heard.iter().find(|said| said["heard"] == "reply").unwrap();
+        assert_eq!(said["ok"], Value::Null);
+        bench.happens();
+        let trouble = bench.trouble();
+        assert!(trouble.starts_with("Couldn't stop"), "{trouble}");
     }
 
     #[test]

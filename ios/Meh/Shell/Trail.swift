@@ -5,6 +5,7 @@ enum Place: Hashable {
     case newThread
     case usage
     case settings
+    case profiles
     case profile(String)
     case devices
     case notifications

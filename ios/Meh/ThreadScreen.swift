@@ -10,6 +10,7 @@ struct ThreadScreen: View {
     let showsFiles: Bool
     @State private var sending = false
     @State private var justSent = false
+    @State private var stopping = false
     @State private var skills = SkillPicker()
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
@@ -56,6 +57,10 @@ struct ThreadScreen: View {
         .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
         .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
+        .onChange(of: thread) { stopping = false }
+        .onChange(of: info?.stoppable) { _, canStop in
+            if canStop != true { stopping = false }
+        }
     }
 
     private var next: (thread: String, title: String)? {
@@ -167,8 +172,8 @@ struct ThreadScreen: View {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
                 TalkButton(draft: thread, skills: skills)
                 if info?.stoppable == true && !gateway.canSend(thread) && !sending {
-                    StopButton(hasQueue: gateway.hasQueue, isOff: justSent) {
-                        acts.interrupt(thread)
+                    StopButton(hasQueue: gateway.hasQueue, isOff: justSent || stopping) {
+                        stop()
                     }
                 } else {
                     SendButton(isOff: !gateway.canSend(thread) || sending) {
@@ -196,6 +201,16 @@ struct ThreadScreen: View {
         while sending { try? await Task.sleep(for: .milliseconds(100)) }
         try? await Task.sleep(for: .seconds(3))
         ShotMarks.answered = true
+    }
+
+    private func stop() {
+        let here = thread
+        stopping = true
+        acts.stop(here)
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            if thread == here { stopping = false }
+        }
     }
 
     private func send() {

@@ -149,6 +149,7 @@ struct Shell: View {
             }
             switch now {
             case .usage: show([.usage])
+            case .profiles: show([.profiles])
             case .profile(let id): show([.profiles, .profile(id)])
             case .devices: show([.devices])
             case .settings: break
@@ -158,7 +159,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .usage, .profile, .devices: trail.place = .settings
+            case .usage, .profiles, .profile, .devices: trail.place = .settings
             default: break
             }
         }
@@ -404,7 +405,7 @@ struct Shell: View {
                     )
                 case .newThread:
                     NewThreadScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }
-                case .settings, .usage, .profile, .devices:
+                case .settings, .usage, .profiles, .profile, .devices:
                     SettingsScreen(
                         showSidebar: showSidebar,
                         open: { navPath.append($0) }

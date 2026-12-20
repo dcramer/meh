@@ -76,7 +76,7 @@ struct ThreadInfo: Codable, Sendable {
     let lastActiveMs: UInt64
 
     var livesOnOffline: String? {
-        online ? nil : "\(workerName) is offline, and this conversation lives there"
+        online ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
     }
 }
 
