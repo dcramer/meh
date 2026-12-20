@@ -291,7 +291,7 @@ impl Tools {
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
                 let said = if listed.worker == desk.own() {
-                    describe(desk, which, limit, at)?
+                    describe(desk, which, limit, at).await?
                 } else {
                     let what = order::Describe {
                         thread: which,
@@ -1082,7 +1082,18 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     Ok(reply)
 }
 
-pub fn describe(
+pub async fn describe(
+    desk: &Desk,
+    thread: ThreadId,
+    limit: usize,
+    at: Option<u64>,
+) -> Result<String, String> {
+    let desk = desk.clone();
+    let describing = meh_telemetry::blocking(move || described(&desk, thread, limit, at));
+    describing.await.map_err(say)?
+}
+
+fn described(
     desk: &Desk,
     thread: ThreadId,
     limit: usize,

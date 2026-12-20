@@ -1811,9 +1811,12 @@ impl Session {
                 desk.answered(its.ask, Some(its.result));
                 fine(())
             }),
-            What::Describe(describe) => answer_now(describe, |its| {
-                tools::describe(desk, its.thread, its.limit, its.at)
-            }),
+            What::Describe(describe) => {
+                answer(describe, |its| {
+                    tools::describe(desk, its.thread, its.limit, its.at)
+                })
+                .await
+            }
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
             What::Commits(commits) => answer(commits, |its| desk.commits(its.thread)).await,
             What::ParcelPart(part) => answer(part, |its| desk.parcel_part(its)).await,

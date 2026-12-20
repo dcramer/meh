@@ -219,49 +219,109 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     unreachable!("the loop only ends by returning")
 }
 
-fn mainline(dir: &Path) -> Option<String> {
-    let remote = git(
-        dir,
-        [
-            "rev-parse",
-            "--abbrev-ref",
-            "--verify",
-            "--quiet",
-            "origin/HEAD",
-        ],
-    )
-    .ok()?;
-    let local = remote.trim_start_matches("origin/").to_owned();
-    let ahead = is_ancestor(dir, &remote, &format!("refs/heads/{local}"));
-    Some(if ahead { local } else { remote })
+fn descends(dir: &Path, older: &str, newer: &str) -> Option<bool> {
+    match git(dir, ["merge-base", "--is-ancestor", older, newer]) {
+        Ok(_) => Some(true),
+        Err(GitError::Git(why)) if why.is_empty() => Some(false),
+        Err(_) => None,
+    }
 }
 
 fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
-    git(dir, ["merge-base", "--is-ancestor", older, newer]).is_ok()
+    descends(dir, older, newer) == Some(true)
 }
 
-fn since(tree: &Worktree) -> String {
-    let joined = || {
-        let main = mainline(&tree.path)?;
-        let missing = format!("HEAD..{main}");
-        let args = ["rev-list", "--first-parent", &missing];
-        let missing = git(&tree.path, args).ok()?;
-        let joined = match missing.lines().last() {
-            Some(oldest) => format!("{oldest}^1"),
-            None => main,
-        };
-        git(&tree.path, ["rev-parse", "--verify", "--quiet", &joined]).ok()
-    };
-    let started = &tree.base;
-    match joined() {
-        Some(joined)
-            if is_ancestor(&tree.path, started, &joined)
-                || !is_ancestor(&tree.path, started, "HEAD") =>
-        {
-            joined
-        }
-        _ => started.clone(),
+#[derive(Clone, Debug, PartialEq)]
+struct Heads {
+    own: String,
+    remote: String,
+    local: Option<String>,
+}
+
+impl Heads {
+    fn main(&self, mut is_older: impl FnMut(&str, &str) -> bool) -> &str {
+        let ahead = self.local.as_ref();
+        ahead
+            .filter(|local| is_older(&self.remote, local))
+            .unwrap_or(&self.remote)
     }
+}
+
+fn heads(dir: &Path) -> Option<Heads> {
+    let format = "--format=%(HEAD) %(objectname) %(refname) %(symref)";
+    let origin = "refs/remotes/origin/HEAD";
+    let said = git(dir, ["for-each-ref", format, origin, "refs/heads"]).ok()?;
+    let all = said.lines().filter_map(|line| {
+        let (is_own, rest) = line.split_at_checked(2)?;
+        let mut parts = rest.split(' ');
+        let (commit, name) = (parts.next()?, parts.next()?);
+        Some((is_own == "* ", commit, name, parts.next()))
+    });
+    let all: Vec<_> = all.collect();
+    let (_, remote, _, points_to) = all.iter().find(|(_, _, name, _)| *name == origin)?;
+    let main = points_to.and_then(|to| to.strip_prefix("refs/remotes/origin/"));
+    let local = all.iter().find(|(_, _, name, _)| {
+        let name = name.strip_prefix("refs/heads/");
+        name.is_some() && name == main
+    });
+    let own = all.iter().find(|(is_own, ..)| *is_own);
+    let own = match own {
+        Some((_, commit, ..)) => (*commit).to_owned(),
+        None => git(dir, ["rev-parse", "--verify", "--quiet", "HEAD"]).ok()?,
+    };
+    Some(Heads {
+        own,
+        remote: (*remote).to_owned(),
+        local: local.map(|(_, commit, ..)| (*commit).to_owned()),
+    })
+}
+
+type Started = (String, Heads);
+
+static SINCE: LazyLock<Mutex<HashMap<PathBuf, (Started, String)>>> = LazyLock::new(Mutex::default);
+
+fn since(tree: &Worktree) -> String {
+    let started = &tree.base;
+    let Some(heads) = heads(&tree.path) else {
+        return started.clone();
+    };
+    let of = (started.clone(), heads);
+    let known = || SINCE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((known_for, since)) = known().get(&tree.path)
+        && *known_for == of
+    {
+        return since.clone();
+    }
+    let Some((since, is_sure)) = find_since(&tree.path, started, &of.1) else {
+        return started.clone();
+    };
+    if is_sure {
+        known().insert(tree.path.clone(), (of, since.clone()));
+    }
+    since
+}
+
+fn find_since(dir: &Path, started: &str, heads: &Heads) -> Option<(String, bool)> {
+    let own = &heads.own;
+    let mut is_sure = true;
+    let mut is_older = |older: &str, newer: &str| {
+        let is = descends(dir, older, newer);
+        is_sure &= is.is_some();
+        is == Some(true)
+    };
+    let main = heads.main(&mut is_older);
+    let missing = format!("{own}..{main}");
+    let missing = git(dir, ["rev-list", "--first-parent", &missing]).ok()?;
+    let joined = match missing.lines().last() {
+        Some(oldest) => format!("{oldest}^1"),
+        None => main.to_owned(),
+    };
+    let joined = git(dir, ["rev-parse", "--verify", "--quiet", &joined]).ok()?;
+    let since = match is_older(started, &joined) || !is_older(started, own) {
+        true => joined,
+        false => started.to_owned(),
+    };
+    Some((since, is_sure))
 }
 
 pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
@@ -804,8 +864,9 @@ pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
         ],
         passage,
     );
-    if let Some(main) = mainline(repo) {
-        return Ok(main);
+    if let Some(heads) = heads(repo) {
+        let is_older = |older: &str, newer: &str| is_ancestor(repo, older, newer);
+        return Ok(heads.main(is_older).to_owned());
     }
     if fetched.is_ok() || remote(repo).is_none() {
         one_at_a_time(repo, || make_the_first_commit(repo, false))?;
@@ -1641,6 +1702,51 @@ gpgsign = false
         assert!(diff(&tree, "README.md").unwrap().contains("+two"));
         assert!(diff(&tree, "né w.txt").unwrap().contains("+a"));
         assert!(has_commits(&tree).unwrap());
+    }
+
+    #[test]
+    fn looking_again_asks_git_only_what_can_have_changed() {
+        let repo = Repo::new();
+        super::git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
+        let tree = repo.thread("Look again");
+        commit(&tree.path, "own.txt");
+        let asked = || {
+            let spans = meh_telemetry::testing::spans(false, || {
+                let _look = tracing::info_span!("look").entered();
+                changes(&tree).unwrap();
+            });
+            let asked = spans.iter().filter(|span| span.op == "process");
+            asked.map(|span| span.name.clone()).collect::<Vec<_>>()
+        };
+        let usual = ["git for-each-ref", "git diff", "git ls-files"];
+        assert!(asked().len() > usual.len(), "nothing is known yet");
+        assert_eq!(asked(), usual);
+        fs::write(tree.path.join("new.txt"), "a").unwrap();
+        assert_eq!(asked(), usual);
+        commit(&tree.path, "another.txt");
+        assert!(asked().len() > usual.len(), "it has another commit");
+        assert_eq!(asked(), usual);
+    }
+
+    #[test]
+    fn what_a_thread_changed_stays_right_as_branches_move() {
+        let repo = Repo::new();
+        super::git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
+        let tree = repo.thread("Moves on");
+        commit(&tree.path, "own.txt");
+        let paths = || {
+            let changes = changes(&tree).unwrap().into_iter();
+            changes.map(|change| change.path).collect::<Vec<_>>()
+        };
+        assert_eq!(paths(), ["own.txt"]);
+        commit(&repo.repo(), "theirs.txt");
+        super::git(&repo.repo(), ["push", "--quiet", "origin", "HEAD"]).unwrap();
+        assert_eq!(paths(), ["own.txt"]);
+        let main = super::git(&repo.repo(), ["rev-parse", "HEAD"]).unwrap();
+        super::git(&tree.path, ["merge", "--quiet", "--no-edit", &main]).unwrap();
+        assert_eq!(paths(), ["own.txt"], "what it merged isn't its own");
+        super::git(&tree.path, ["checkout", "--quiet", "--detach", &main]).unwrap();
+        assert_eq!(paths(), [""; 0]);
     }
 
     #[test]
