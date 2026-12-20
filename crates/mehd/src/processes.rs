@@ -293,7 +293,10 @@ mod tests {
     #[tokio::test]
     async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
-        let mut late = start(thread, "trap 'sleep 600 & exit' TERM; sleep 600 & wait");
+        let mut late = start(
+            thread,
+            "trap 'trap - TERM; sleep 600 & exit' TERM; sleep 600 & wait",
+        );
         has_two(thread).await;
         let reaper = std::thread::spawn(move || late.wait());
         let never_long_enough_to_kill = || Duration::ZERO;
@@ -306,7 +309,7 @@ mod tests {
     async fn stops_an_agent_with_what_it_runs_and_not_what_it_left_running() {
         let folder = meh_testing::Folder::new();
         let [agent, left, ready] = ["agent", "left", "ready"].map(|name| folder.join(name));
-        std::fs::copy("/bin/sh", &agent).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &agent).unwrap();
         let script = "(sleep 60 & echo $! > left); sleep 60 & touch ready; wait";
         let thread = ThreadId::made_at(1);
         let environment = environment(thread, None);
@@ -328,7 +331,7 @@ mod tests {
     async fn stops_a_threads_agent_and_not_what_started_it() {
         let folder = meh_testing::Folder::new();
         let agent = folder.join("agent");
-        std::fs::copy("/bin/sleep", &agent).unwrap();
+        std::os::unix::fs::symlink("/bin/sleep", &agent).unwrap();
         let script = format!("{} 60 & exec sleep 60", agent.display());
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut server, mut untouched) = (start(ours, &script), start(other, &script));
