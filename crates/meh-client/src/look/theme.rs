@@ -6,6 +6,7 @@ use serde_json::Value;
 pub enum Theme {
     #[default]
     System,
+    SentryDark,
     MehDark,
     GithubDark,
     OneDark,
@@ -17,7 +18,7 @@ pub enum Theme {
     RosePine,
     SolarizedDark,
     AyuDark,
-    SentryDark,
+    SentryLight,
     MehLight,
     GithubLight,
     OneLight,
@@ -26,12 +27,12 @@ pub enum Theme {
     GruvboxLight,
     SolarizedLight,
     AyuLight,
-    SentryLight,
 }
 
 impl Theme {
     pub const ALL: [Self; 22] = [
         Self::System,
+        Self::SentryDark,
         Self::MehDark,
         Self::GithubDark,
         Self::OneDark,
@@ -43,7 +44,7 @@ impl Theme {
         Self::RosePine,
         Self::SolarizedDark,
         Self::AyuDark,
-        Self::SentryDark,
+        Self::SentryLight,
         Self::MehLight,
         Self::GithubLight,
         Self::OneLight,
@@ -52,12 +53,12 @@ impl Theme {
         Self::GruvboxLight,
         Self::SolarizedLight,
         Self::AyuLight,
-        Self::SentryLight,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::System => "System",
+            Self::SentryDark => "Sentry Dark",
             Self::MehDark => "Meh Dark",
             Self::GithubDark => "GitHub Dark",
             Self::OneDark => "One Dark",
@@ -69,7 +70,7 @@ impl Theme {
             Self::RosePine => "Rosé Pine",
             Self::SolarizedDark => "Solarized Dark",
             Self::AyuDark => "Ayu Dark",
-            Self::SentryDark => "Sentry Dark",
+            Self::SentryLight => "Sentry Light",
             Self::MehLight => "Meh Light",
             Self::GithubLight => "GitHub Light",
             Self::OneLight => "One Light",
@@ -78,7 +79,6 @@ impl Theme {
             Self::GruvboxLight => "Gruvbox Light",
             Self::SolarizedLight => "Solarized Light",
             Self::AyuLight => "Ayu Light",
-            Self::SentryLight => "Sentry Light",
         }
     }
 
