@@ -406,7 +406,7 @@ project, choose this phone and build once, so Xcode makes one"
     [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. docs/releasing.md says how to give this clone the DSN:
 git config meh.sentryDsn \"\$(gh variable get MEH_SENTRY_DSN)\"
 Or go without, with MEH_SENTRY_DSN=none"
-    signer
+    team=GYRQ5A56S5
     key_dir=$(mktemp -d)
     trap 'rm -rf "$key_dir"' EXIT
     apple_key "$key_dir"

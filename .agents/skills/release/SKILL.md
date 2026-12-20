@@ -115,11 +115,8 @@ Run these before compiling so missing tools fail in seconds:
 - **For iOS TestFlight (`./dev ios testflight`):**
   - Needs Xcode (`xcodebuild -version`), `xcodegen` (`command -v xcodegen || brew install xcodegen`), and Rust iOS
     target (`rustup target list --installed | grep -qx aarch64-apple-ios || rustup target add aarch64-apple-ios`).
-  - Needs an `Apple Development` certificate in the login keychain
-    (`security find-identity -v -p codesigning | grep "Apple Development:"`). If missing, a human must sign into Xcode
-    once (Settings > Accounts > Manage Certificates > `+` > Apple Development).
-  - Needs `meh.appleKey` + `meh.appleIssuer` + `.p8` file, `meh.sentryDsn`, and Sentry auth (already logged in or
-    `SENTRY_AUTH_TOKEN` set).
+  - Needs `meh.appleKey` + `meh.appleIssuer` + `.p8` file (Xcode makes the certificate with it), `meh.sentryDsn`, and
+    Sentry auth (already logged in or `SENTRY_AUTH_TOKEN` set).
 
 ## 3. Build, sign, notarize, and verify the macOS package
 
@@ -172,5 +169,4 @@ This builds `meh-phone` for `aarch64-apple-ios`, archives and uploads `tools.meh
 | Keychain prompt or error on a locked Mac | Pass `MAC_CERTIFICATE` + `MAC_CERTIFICATE_PASSWORD` from `~/meh_secrets.env` in env so `./dev package mac --sign` uses a temp keychain |
 | `MAC_CERTIFICATE has no valid Developer ID Application certificate` | Wrong password, expired cert, wrong cert type, or `.p12` exported on OpenSSL 3 without `-legacy` |
 | `Apple didn't accept ...` | Read the `notarytool log` JSON printed to stderr; fix the cited binary, entitlement, or dylib |
-| `there's no Apple Development certificate` | Ask the user to add an Apple Development cert in Xcode (Settings > Accounts > Manage Certificates) |
 | `Sentry didn't get the debug files` | Set `SENTRY_AUTH_TOKEN` or have the user run `npx sentry@4.8.0 auth login` |

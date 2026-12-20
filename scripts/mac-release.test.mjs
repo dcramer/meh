@@ -480,7 +480,7 @@ esac`,
   }
 });
 
-test('ios.sh testflight passes .p8 env vars to xcodebuild', async () => {
+test('ios.sh testflight signs for the team that has the app, with the .p8 from the environment', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'meh-ios-p8-'));
   try {
     const bin = join(folder, 'bin');
@@ -531,6 +531,7 @@ exit 0`,
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
     assert.match(calls, /xcodebuild archive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
+    assert.match(calls, /xcodebuild archive .* DEVELOPMENT_TEAM=GYRQ5A56S5 /);
     assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
   } finally {
     await rm(folder, { recursive: true });

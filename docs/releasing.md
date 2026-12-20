@@ -168,8 +168,7 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
 3. **For iOS TestFlight (`./dev ios testflight`):**
    - Install Xcode, `brew install xcodegen`, and `rustup target add aarch64-apple-ios`.
-   - Have an **Apple Development** certificate in your login keychain (Xcode > Settings > Accounts > Manage Certificates
-     > **+** > Apple Development).
+   - With the `.p8` key, Xcode makes the certificate it needs in the team that has the app.
    - Run `./dev ios testflight`.
 
 4. **For signed and notarized macOS builds (`./dev package mac --sign`):**
