@@ -862,6 +862,20 @@ test("what two fingers hold stays under them, also away from the middle", async 
   assert.ok(Math.abs(held(closer).x - held(whole).x) < 0.01 && Math.abs(held(closer).y - held(whole).y) < 0.01, JSON.stringify([held(whole), held(closer)]));
 });
 
+test("what a Mac's trackpad pinches stays under the pointer", async () => {
+  const tab = await looksAt(1);
+  const whole = await place(tab);
+  const at = { clientX: whole.x + 150, clientY: whole.y + 100 };
+  await tab.run(`const on = document.querySelector(${JSON.stringify(picture)});
+    const say = (type, scale) => on.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, ...${JSON.stringify(at)} }), { scale }));
+    say("gesturestart", 1);
+    for (const scale of [1.2, 1.6, 2, 3]) say("gesturechange", scale);`);
+  const closer = await place(tab);
+  assert.ok(Math.abs(closer.width / whole.width - 3) < 0.01);
+  assert.ok(Math.abs((at.clientX - closer.x) / closer.width - 150 / whole.width) < 0.01);
+  assert.ok(Math.abs((at.clientY - closer.y) / closer.height - 100 / whole.height) < 0.01);
+});
+
 test("a slow double tap zooms, and only its second tap is kept from the system", async () => {
   const tab = await looksAt(1, { platform: "mobile", width: 390, height: 760 });
   await tab.run("window.kept = []; document.addEventListener('touchstart', (event) => kept.push(event.defaultPrevented))");

@@ -241,12 +241,13 @@ export class Viewer {
     this.#stage.addEventListener("gesturestart", (event) => {
       event.preventDefault();
       before = 1;
+      if (!this.#hands.areDown) this.#pinched = this.#zoom;
     });
     this.#stage.addEventListener("gesturechange", (event) => {
       event.preventDefault();
       if (this.#hands.areDown) return;
       const pinch = event as MouseEvent & { scale: number };
-      this.#scale(pinch.scale / before, this.#hands.place(pinch), false);
+      this.#pinch(pinch.scale / before, this.#hands.place(pinch), MIDDLE);
       before = pinch.scale;
     });
   }
