@@ -269,6 +269,7 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     };
     let is_over = |its: &Summary| its.seq > 2 && !its.goes_on_by_itself();
     meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
+    worker.settled().await;
     assert!(worker.hold_turns());
     for state in [CheckState::Passed, CheckState::Failed] {
         let desk = &apart.there;
