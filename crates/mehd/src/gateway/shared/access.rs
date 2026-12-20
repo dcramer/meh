@@ -20,6 +20,7 @@ use std::{
 use tokio::sync::watch;
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -79,9 +80,17 @@ pub enum Moving {
     Done(Box<Moved>),
 }
 
+struct Expecting {
+    app: DeviceId,
+    from: DeviceId,
+    ticket: Hidden,
+    until: Instant,
+}
+
 pub struct Access {
     is: Identity,
     moving: Moving,
+    expecting: Option<Expecting>,
     challenges: Challenges,
     used_challenges: Used,
     tokens: HashMap<String, (DeviceId, Instant)>,
@@ -93,6 +102,7 @@ impl Access {
         Self {
             is,
             moving: Moving::No,
+            expecting: None,
             challenges,
             used_challenges: Used::default(),
             tokens: HashMap::new(),
@@ -149,6 +159,7 @@ impl Access {
     }
 
     pub fn ends_for_who_is_out(&mut self, settings: &State) {
+        self.expecting.take_if(|it| !is_in(settings, it.app));
         self.tokens
             .retain(|_, (device, _)| is_in(settings, *device));
         self.sessions.retain(|device, _| is_in(settings, *device));
@@ -164,6 +175,32 @@ impl Access {
 
     pub fn moves(&mut self, moving: Moving) {
         self.moving = moving;
+    }
+
+    pub fn expect(&mut self, app: DeviceId, from: DeviceId) -> Hidden {
+        let ticket = Hidden(random());
+        self.expecting = Some(Expecting {
+            app,
+            from,
+            ticket: ticket.clone(),
+            until: Instant::now() + TICKET_LIFE,
+        });
+        ticket
+    }
+
+    pub fn expects(&self, ticket: &Hidden) -> bool {
+        let expecting = self.expecting.as_ref();
+        expecting.is_some_and(|it| it.ticket == *ticket && it.until > Instant::now())
+    }
+
+    pub fn takes_from(&mut self, from: DeviceId, ticket: &Hidden) -> Result<()> {
+        self.is_the_gateway()?;
+        let is_expected = self.expects(ticket);
+        let expected = self.expecting.take_if(|_| is_expected);
+        let expected = expected.filter(|it| it.from == from);
+        expected.ok_or(GatewayError::SignedOut)?;
+        self.moving = Moving::Taking;
+        Ok(())
     }
 
     pub fn is_the_gateway(&self) -> Result<()> {

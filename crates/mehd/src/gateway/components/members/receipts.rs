@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 const KIND: &str = "receipt";
 const KEY_KIND: &str = "receipt-key";
+pub const RECEIPT_KEYS: (&str, &str) = ("kept", "kind = 'receipt-key'");
 const OWN: &str = "own";
 const TWICE_ISNT_CHANCE: u32 = 2;
 

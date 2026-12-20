@@ -133,6 +133,34 @@ fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
 }
 
 #[test]
+fn a_ticket_is_for_one_gateway_and_one_move() {
+    let (mut settings, mut access) = a_gateway();
+    let app = settings.joins(DeviceKind::App);
+    let [before, another] = [1, 2].map(DeviceId::made_at);
+    let first = access.expect(app, before);
+    let ticket = access.expect(app, before);
+    assert!(!access.expects(&first), "the last one asked for counts");
+    assert!(access.takes_from(before, &first).is_err());
+    assert!(access.expects(&ticket));
+    assert!(access.takes_from(another, &ticket).is_err());
+    assert!(!access.expects(&ticket), "it was used");
+    access.is_the_gateway().unwrap();
+
+    let ticket = access.expect(app, before);
+    access.ends_for_who_is_out(&settings.0);
+    assert!(access.expects(&ticket));
+    settings.0.devices.remove(&app);
+    access.ends_for_who_is_out(&settings.0);
+    assert!(!access.expects(&ticket), "who asked for it was removed");
+
+    let ticket = access.expect(app, before);
+    access.takes_from(before, &ticket).unwrap();
+    assert!(matches!(access.moving(), Moving::Taking));
+    let again = access.takes_from(before, &ticket);
+    assert!(matches!(again, Err(GatewayError::Moving(_))));
+}
+
+#[test]
 fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     let (mut settings, access) = a_gateway();
     let app = settings.joins(DeviceKind::App);

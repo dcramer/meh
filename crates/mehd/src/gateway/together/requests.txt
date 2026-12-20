@@ -24,6 +24,7 @@ GET    /v2/debug-report                 admin    GetDebugReport
 DELETE /v2/devices/{device}             admin    RemoveDevice
 GET    /v2/devices/{device}/accounts    profiles GetAccounts
 POST   /v2/devices/{device}/agents/{harness} profiles InstallAgent
+POST   /v2/devices/{device}/check-gateway app      CheckGateway
 PUT    /v2/devices/{device}/clone-folder admin    UseCloneFolder
 GET    /v2/devices/{device}/clone-folders admin    GetCloneFolders
 POST   /v2/devices/{device}/extensions/{extension}/check admin    CheckExtension
@@ -46,6 +47,12 @@ POST   /v2/extensions                   admin    AddExtension
 GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
 GET    /v2/gateway                      anyone   SeeGateway
+POST   /v2/gateway/expect               app      ExpectGateway
+PUT    /v2/gateway/incoming             ticket   SendGateway
+POST   /v2/gateway/join                 app      JoinGateway
+POST   /v2/gateway/move                 app      MoveGateway
+POST   /v2/gateway/out                  app      MoveOut
+POST   /v2/gateway/settle               member   SettleMove
 GET    /v2/github/repositories          admin    GetRepositories
 POST   /v2/github/sign-in               admin    StartGitHubSignIn
 POST   /v2/github/sign-in/finish        admin    FinishGitHubSignIn

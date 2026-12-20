@@ -129,7 +129,7 @@ pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
 
 pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> Result<(), String> {
     let home = desk.home();
-    let mut config = Config::load(home).map_err(say)?;
+    let config = Config::load(home).map_err(say)?;
     let Role::Worker { paired, hosted } = config.role else {
         return Err("this device doesn't belong to that gateway".into());
     };
@@ -143,8 +143,7 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
         return Err("a thread is running there. Wait for it, or stop it".into());
     }
     let was_gateway = hosted.is_some();
-    config.name.clone_from(&to.name);
-    config.role = Role::Gateway {
+    let role = Role::Gateway {
         listen: hosted.as_ref().map_or_else(Vec::new, |h| h.listen.clone()),
         port,
         from: Some(Before { paired, hosted }),
@@ -156,7 +155,10 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
         replace_private(&home.0.join("gateway.db"), &database.0)?;
         let secrets = serde_json::to_vec(&secrets.0)?;
         replace_private(&home.0.join("secrets.json"), &secrets)?;
-        config.save(home)
+        Config::change(home, |config| {
+            config.name.clone_from(&to.name);
+            config.role = role;
+        })
     };
     keep().map_err(|error| {
         forget(home, was_gateway);
@@ -202,8 +204,18 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     }
 }
 
+async fn works_for(gateway: &Gateway, before: DeviceId) {
+    while !gateway.is_linked(before) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool {
-    if !is_it_me(&before.paired, gateway.id(), gateway.key()).await {
+    let is_it = tokio::select! {
+        is_it = is_it_me(&before.paired, gateway.id(), gateway.key()) => is_it,
+        () = works_for(gateway, before.paired.gateway) => true,
+    };
+    if !is_it {
         tracing::warn!("the gateway before this one carries on instead");
         go_back(home, before);
         again_in(Duration::ZERO);
@@ -211,14 +223,13 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
     }
     gateway.carry_on();
     tracing::info!("this device is the gateway now");
-    let saved = Config::load(home).and_then(|mut config| {
+    trial::forget_gateway_once_it_works(home);
+    let saved = Config::change(home, |config| {
         if let Role::Gateway { from, .. } = &mut config.role {
             *from = None;
         }
-        config.save(home)
     });
     log_error("couldn't save that this is the gateway", saved);
-    trial::forget_gateway_once_it_works(home);
     let noted = gateway.isnt_the_gateway(before.paired.gateway);
     log_error("couldn't note who the gateway is", noted);
     true
@@ -242,12 +253,11 @@ pub async fn give_up(home: &Home) -> bool {
 }
 
 fn go_back(home: &Home, before: &Before) -> bool {
-    let saved = Config::load(home).and_then(|mut config| {
+    let saved = Config::change(home, |config| {
         config.role = Role::Worker {
             paired: before.paired.clone(),
             hosted: before.hosted.clone(),
         };
-        config.save(home)
     });
     let saved = log_error("couldn't save who the gateway is", saved).is_some();
     if saved {
@@ -279,19 +289,29 @@ fn let_go(gateway: &Gateway) {
     }
 }
 
+pub async fn could_move(
+    gateway: &Gateway,
+    device: DeviceId,
+    to: DeviceId,
+) -> Result<(String, Moved), GatewayError> {
+    let (own, name) = gateway.may_move(device, to)?;
+    let command = for_worker::CouldHost {};
+    let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
+    let mut new = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
+    if new.gateway != to {
+        return Err(refuse(format!("{name} didn't say who it is")));
+    }
+    new.name = name;
+    Ok((own, new))
+}
+
 pub async fn hand_over(
     gateway: Gateway,
     device: DeviceId,
     to: DeviceId,
 ) -> Result<Moved, GatewayError> {
-    let (own, name) = gateway.may_move(device, to)?;
-    let command = for_worker::CouldHost {};
-    let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
-    let mut new = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
-    new.name.clone_from(&name);
-    if new.gateway != to {
-        return Err(refuse(format!("{name} didn't say who it is")));
-    }
+    let (own, new) = could_move(&gateway, device, to).await?;
+    let name = new.name.clone();
     reach::everybody_reaches(&gateway, device, &own, &new).await?;
     let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &name)?;
@@ -299,13 +319,8 @@ pub async fn hand_over(
         gateway.note_move(device, &name);
         let database = gateway.all_it_keeps()?;
         let home = Home(gateway.folder().to_owned());
-        let mut config = Config::load(&home)?;
         let paired = new.paired(gateway.id());
-        let Role::Gateway { to: heading, .. } = &mut config.role else {
-            return Err(refuse(format!("{own} isn't set up as a gateway")));
-        };
-        *heading = Some(Box::new(paired.clone()));
-        config.save(&home)?;
+        heads_for(&home, &own, &paired, |_| ())?;
         let hand = gateway.hand(to, new.clone(), database);
         let handed = timeout(HAND, hand).await;
         let handed = handed.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())));
@@ -353,28 +368,48 @@ pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     Config::load(home)
 }
 
-pub(crate) fn step_back(home: &Home) -> io::Result<()> {
-    let mut config = Config::load(home)?;
-    if let Role::Gateway { to, .. } = &mut config.role {
-        *to = None;
+fn heads_for(
+    home: &Home,
+    own: &str,
+    new: &Paired,
+    also: impl FnOnce(&mut Config),
+) -> Result<(), GatewayError> {
+    let is_a_gateway = Config::change(home, |config| {
+        let Role::Gateway { to, .. } = &mut config.role else {
+            return false;
+        };
+        *to = Some(Box::new(new.clone()));
+        also(config);
+        true
+    })?;
+    match is_a_gateway {
+        true => Ok(()),
+        false => Err(refuse(format!("{own} isn't set up as a gateway"))),
     }
-    config.save(home)
+}
+
+pub(crate) fn step_back(home: &Home) -> io::Result<()> {
+    Config::change(home, |config| {
+        if let Role::Gateway { to, .. } = &mut config.role {
+            *to = None;
+        }
+    })
 }
 
 pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
-    let mut config = Config::load(home)?;
-    config.calls_off.retain(|it| it.gateway != paired.gateway);
-    if let Role::Gateway { listen, port, .. } = &config.role {
-        config.role = Role::Worker {
-            paired: Box::new(paired),
-            hosted: Some(config::Hosted {
-                listen: listen.clone(),
-                port: *port,
-                until_ms: crate::now_ms() + POINT.as_millis() as u64,
-            }),
-        };
-    }
-    config.save(home)?;
+    Config::change(home, |config| {
+        config.calls_off.retain(|it| it.gateway != paired.gateway);
+        if let Role::Gateway { listen, port, .. } = &config.role {
+            config.role = Role::Worker {
+                paired: Box::new(paired),
+                hosted: Some(config::Hosted {
+                    listen: listen.clone(),
+                    port: *port,
+                    until_ms: crate::now_ms() + POINT.as_millis() as u64,
+                }),
+            };
+        }
+    })?;
     trial::forget_gateway(home);
     keep_no_secrets(home);
     Ok(())
@@ -428,11 +463,10 @@ async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
 
 pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
     let new = now.with(to);
-    let saved = Config::load(home).and_then(|mut config| {
+    let saved = Config::change(home, |config| {
         if let Role::Worker { paired, .. } = &mut config.role {
             **paired = new.clone();
         }
-        config.save(home)
     });
     log_error("couldn't save who the gateway is", saved);
     tracing::info!("{} is the gateway now", to.name);

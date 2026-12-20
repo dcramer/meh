@@ -398,6 +398,10 @@ impl View<'_> {
         self.access.beyond_doubt(&self.board.state, device)
     }
 
+    pub fn expects(&self, ticket: &Hidden) -> bool {
+        self.access.expects(ticket)
+    }
+
     pub fn challenge(&self) -> Bytes {
         self.access.challenge()
     }

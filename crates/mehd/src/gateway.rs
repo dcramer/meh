@@ -50,7 +50,6 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
-use moving::Expecting;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
 use shared::{
@@ -165,7 +164,6 @@ struct Core {
     new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
     access: Access,
-    expecting: Option<Expecting>,
     is_proven: bool,
     offers_release: bool,
     builds: Builds,
@@ -286,7 +284,6 @@ impl Gateway {
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
             access: Access::new(identity, Challenges::new()?),
-            expecting: None,
             is_proven: false,
             offers_release: false,
             builds,

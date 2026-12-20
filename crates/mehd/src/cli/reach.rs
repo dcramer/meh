@@ -151,6 +151,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
         },
         ClientError::TooOld => Problem::from(text).hint(INSTALL_AGAIN),
         ClientError::GaveUp(_)
+        | ClientError::OlderGateway { .. }
         | ClientError::Moved(_)
         | ClientError::Pairing(_)
         | ClientError::Unreadable(_)

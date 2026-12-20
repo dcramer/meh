@@ -7,7 +7,7 @@ use crate::{
     now_ms,
 };
 use meh_link::{
-    api::BecomeWorker,
+    api::moving::JoinGateway,
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -26,10 +26,10 @@ fn next_key(home: &Home) -> PathBuf {
 pub async fn become_worker(
     gateway: Gateway,
     app: DeviceId,
-    ask: BecomeWorker,
+    ask: JoinGateway,
 ) -> Result<DeviceId, GatewayError> {
     let own = gateway.may_move_out(app)?;
-    if ask.of == gateway.id() {
+    if ask.gateway == gateway.id() {
         return Err(refuse(format!("{own} is the gateway already")));
     }
     let home = Home(gateway.folder().to_owned());
@@ -41,10 +41,11 @@ pub async fn become_worker(
         let at = addresses.join(" or ");
         return Err(refuse(format!("{own} can't reach that gateway at {at}")));
     }
+    let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, "another gateway")?;
     let mut joined = Err(refuse(format!("{own} can't reach that gateway")));
     for address in &answers {
-        joined = join(&home, address, &ask.code, ask.of).await;
+        joined = join(&home, address, &ask.code.0, ask.gateway).await;
         if joined.is_ok() {
             break;
         }
@@ -68,11 +69,11 @@ async fn join(
         .parse()
         .map_err(|_| refuse("that isn't a code".into()))?;
     let key = DeviceKey::generate().replace(&next_key(home))?;
-    let mut config = Config::load(home)?;
+    let name = Config::load(home)?.name;
     let introduction = Introduction {
         id: DeviceId::made_at(now_ms()),
         key: key.public(),
-        name: config.name.clone(),
+        name,
         kind: DeviceKind::Computer,
     };
     let id = introduction.id;
@@ -84,26 +85,27 @@ async fn join(
             paired.gateway_name
         )));
     }
-    config.device = id;
-    config.name = another_name.unwrap_or(config.name);
-    config.role = Role::Worker {
-        paired: Box::new(paired),
-        hosted: None,
-    };
-    (config.taken, config.was_gateway) = (None, true);
-    config.save(home)?;
+    Config::change(home, |config| {
+        config.device = id;
+        config.role = Role::Worker {
+            paired: Box::new(paired),
+            hosted: None,
+        };
+        if let Some(name) = another_name {
+            config.name = name;
+        }
+        (config.taken, config.was_gateway) = (None, true);
+    })?;
     Ok(id)
 }
 
 pub fn finish(home: &Home) -> io::Result<()> {
-    let mut config = Config::load(home)?;
-    if !config.was_gateway {
+    if !Config::load(home)?.was_gateway {
         return Ok(());
     }
     take_key(&next_key(home), &home.0.join("device.key"))?;
     moving::forget(home, false);
-    config.was_gateway = false;
-    config.save(home)
+    Config::change(home, |config| config.was_gateway = false)
 }
 
 fn take_key(next: &Path, key: &Path) -> io::Result<()> {

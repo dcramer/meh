@@ -1,9 +1,6 @@
 use super::{Result, Since, Told};
 use meh_link::{
-    api::{
-        ErrorCode, ThreadNews, WorkerCommand, endpoint::File, terminals::TerminalNews,
-        threads::SearchThreads,
-    },
+    api::{ErrorCode, ThreadNews, endpoint::File, terminals::TerminalNews, threads::SearchThreads},
     client::{ClientError, Paired},
     search::Results,
 };
@@ -27,10 +24,6 @@ pub trait Fake: Send + Sync {
     fn ask(&self, name: &'static str, body: Value) -> BoxFuture<Result<Value>>;
 
     fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File>>;
-
-    fn tell_worker(&self, _worker: DeviceId, _command: WorkerCommand) -> BoxFuture<Result<Value>> {
-        Box::pin(async { Err(unavailable()) })
-    }
 
     fn follow(&self) -> UnboundedReceiver<Told>;
 

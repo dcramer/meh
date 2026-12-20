@@ -3,24 +3,21 @@ use super::{
     Gateway, GatewayError,
     access::scopes_of,
     components::{connectors, skills},
+    moving,
     shared::{
         access,
         api::{
-            Admitted, LARGEST_BODY, Routes, bearer, event as sent, hears_the_answer_while_sending,
-            let_in, problem, stream,
+            Admitted, LARGEST_BODY, Routes, event as sent, hears_the_answer_while_sending, let_in,
+            problem, stream,
         },
     },
     together, updates,
 };
-use crate::{
-    moving::{self, moving_out, stepping_in},
-    passage::Errand,
-    ports,
-};
+use crate::{passage::Errand, ports};
 use axum::{
     Router,
     body::Bytes as Body,
-    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
+    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
     http::{StatusCode, Uri, Version, request::Parts},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
@@ -28,10 +25,7 @@ use axum::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{
-        BecomeWorker, ErrorCode, Expect, Expected, Linked, MoveGateway, Moved, OLDEST_API, Problem,
-        Report, Settle, TakeIn, mcp,
-    },
+    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, mcp},
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::{Refused, setting::CantSet},
@@ -189,11 +183,6 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 pub fn router(gateway: Gateway) -> Router {
     let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
     let members = v1::for_members()
-        .route("/v1/gateway", post(move_gateway))
-        .route("/v1/gateway/out", post(move_out))
-        .route("/v1/gateway/expect", post(expect))
-        .route("/v1/gateway/worker", post(become_worker))
-        .route("/v1/gateway/settle", post(settle))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
         .route("/link/screens/{to}", post(screen))
@@ -203,9 +192,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_members));
-    let expected = Router::new()
-        .route("/v1/gateway/take", post(take_in))
-        .layer(DefaultBodyLimit::max(LARGEST_BODY));
+    let expected = v1::for_tickets().layer(DefaultBodyLimit::max(LARGEST_BODY));
     open.merge(members)
         .merge(expected)
         .merge(routes().into_router())
@@ -256,7 +243,9 @@ async fn traced(request: Request, next: Next) -> Response {
 }
 
 fn routes() -> Routes {
-    together::requests::routes().and(updates::routes())
+    together::requests::routes()
+        .and(updates::routes())
+        .and(moving::routes())
 }
 
 pub fn requests() -> Vec<Listed> {
@@ -273,78 +262,6 @@ async fn nothing_here(uri: Uri) -> Response {
 
 fn api_version(path: &str) -> Option<u32> {
     path.strip_prefix("/v")?.split('/').next()?.parse().ok()
-}
-
-async fn move_gateway(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(MoveGateway { to }): Json<MoveGateway>,
-) -> Result<Json<Moved>> {
-    let moving = tokio::spawn(moving::hand_over(gateway, device, to));
-    let moved = moving.await.map_err(io::Error::other)?;
-    moved.map(Json)
-}
-
-async fn move_out(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(expected): Json<Expected>,
-) -> Result<Json<Moved>> {
-    let moving = tokio::spawn(moving_out::move_out(gateway, device, expected));
-    let moved = moving.await.map_err(io::Error::other)?;
-    moved.map(Json)
-}
-
-async fn expect(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(Expect { from }): Json<Expect>,
-) -> Result<Json<Expected>> {
-    gateway.expect(device, from).map(Json)
-}
-
-async fn become_worker(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(ask): Json<BecomeWorker>,
-) -> Result<Json<DeviceId>> {
-    let joining = tokio::spawn(stepping_in::become_worker(gateway, device, ask));
-    let joined = joining.await.map_err(io::Error::other)?;
-    joined.map(Json)
-}
-
-struct HasTicket;
-
-impl FromRequestParts<Gateway> for HasTicket {
-    type Rejection = GatewayError;
-
-    async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
-        let ticket = bearer(parts).filter(|ticket| gateway.expects(ticket));
-        ticket.ok_or(GatewayError::SignedOut)?;
-        if let Some(ConnectInfo(guest)) = parts.extensions.get::<ConnectInfo<Guest>>() {
-            guest.is_known_now();
-        }
-        Ok(Self)
-    }
-}
-
-async fn take_in(
-    State(gateway): State<Gateway>,
-    _: HasTicket,
-    Json(take): Json<TakeIn>,
-) -> Result<Json<()>> {
-    let renews = gateway.clone();
-    let _still = renews.stands_still().await?;
-    let taking = meh_telemetry::blocking(move || moving_out::take_in(&gateway, &take));
-    taking.await.map_err(io::Error::other)?.map(Json)
-}
-
-async fn settle(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(Settle { stays }): Json<Settle>,
-) -> Result<Json<()>> {
-    moving_out::settle(&gateway, device, stays).map(Json)
 }
 
 async fn carries(

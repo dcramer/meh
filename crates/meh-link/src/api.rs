@@ -12,6 +12,7 @@ pub mod github;
 pub mod icons;
 pub mod mcp;
 pub mod members;
+pub mod moving;
 pub mod notifications;
 pub mod order;
 pub mod parcels;
@@ -88,41 +89,12 @@ pub struct Moved {
     pub certificate: Bytes,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct MoveGateway {
-    pub to: DeviceId,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Expect {
-    pub from: DeviceId,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Expected {
-    pub to: Moved,
-    pub release: String,
-    pub ticket: String,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TakeIn {
     pub from: DeviceId,
     pub name: String,
     pub database: Bytes,
     pub secrets: Lent,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BecomeWorker {
-    pub of: DeviceId,
-    pub addresses: Vec<String>,
-    pub code: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Settle {
-    pub stays: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

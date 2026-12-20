@@ -16,9 +16,10 @@ use crate::gateway::{
         threads::{self, Wake},
         usage::{get_thread_usage, get_usage},
     },
+    moving,
     shared::{
         access,
-        api::{Goes, Listener, kept_forever, listens, tells, where_it_runs},
+        api::{Goes, Listener, has_a_ticket, kept_forever, listens, tells, where_it_runs},
     },
     together::{
         news::{follow_news, get_index},
@@ -27,10 +28,13 @@ use crate::gateway::{
     },
     updates,
 };
-use crate::now_ms;
+use crate::{
+    moving::moving_out::{self, Incoming},
+    now_ms,
+};
 use axum::{
     Router,
-    extract::State,
+    extract::{FromRequest, Request, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -39,9 +43,9 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AskedUpdate, ConnectorUse, FinishChatGpt, FinishSignIn, ForThread,
-        FoundAccount, GitHubRepository, Hidden, Index, NewestAgent, News, Scope, SetSecret,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
-        TerminalChunk, ThreadCommand, TurnPage, WantSkills, WorkerCommand,
+        FoundAccount, GitHubRepository, Hidden, Index, Moved, NewestAgent, News, Scope, SetSecret,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, TerminalChunk, ThreadCommand, TurnPage, WantSkills, WorkerCommand,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         for_thread,
@@ -53,6 +57,7 @@ use meh_link::{
         members::{
             FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
         },
+        moving::{ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut, SettleMove},
         notifications::{
             ClearNotifications, ListNotifications, Notification, ReadNotifications, SayHere,
             SeeNotifications,
@@ -101,6 +106,11 @@ pub fn for_strangers() -> Router<Gateway> {
 
 pub fn for_members() -> Router<Gateway> {
     Router::new()
+        .route("/v1/gateway", post(move_gateway))
+        .route("/v1/gateway/out", post(move_out))
+        .route("/v1/gateway/expect", post(expect))
+        .route("/v1/gateway/worker", post(become_worker))
+        .route("/v1/gateway/settle", post(settle))
         .route("/v1/codes", post(new_code))
         .route("/v1/index", get(index))
         .route("/v1/news", get(news))
@@ -159,6 +169,84 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/threads/{thread}/blobs/{blob}", get(get_blob))
         .route("/v1/search", get(search_threads))
         .route("/v1/terminals/{terminal}", get(follow_terminal))
+}
+
+pub fn for_tickets() -> Router<Gateway> {
+    Router::new().route("/v1/gateway/take", post(take_in))
+}
+
+async fn move_gateway(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<MoveGateway>,
+) -> Result<Json<Moved>> {
+    goes_on(moving::move_gateway(gateway, caller, asked)).await
+}
+
+async fn move_out(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(expected): Json<Expected>,
+) -> Result<Json<Moved>> {
+    goes_on(moving::move_out(gateway, caller, MoveOut { expected })).await
+}
+
+async fn expect(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<ExpectGateway>,
+) -> Result<Json<Expected>> {
+    goes_on(moving::expect_gateway(gateway, caller, asked)).await
+}
+
+#[derive(Deserialize)]
+struct BecomeWorker {
+    of: DeviceId,
+    addresses: Vec<String>,
+    code: Hidden,
+}
+
+async fn become_worker(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(BecomeWorker {
+        of: gateway_of,
+        addresses,
+        code,
+    }): Json<BecomeWorker>,
+) -> Result<Json<DeviceId>> {
+    let asked = JoinGateway {
+        gateway: gateway_of,
+        addresses,
+        code,
+    };
+    goes_on(moving::join_gateway(gateway, caller, asked)).await
+}
+
+async fn settle(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(asked): Json<SettleMove>,
+) -> Result<Json<()>> {
+    moving::settle_move(gateway, caller, asked).await.map(Json)
+}
+
+async fn take_in(State(gateway): State<Gateway>, request: Request) -> Result<Json<()>> {
+    let ticket = has_a_ticket(&gateway, &request)?;
+    let Json(TakeIn {
+        from,
+        name,
+        database,
+        secrets,
+    }) = Json::from_request(request, &gateway).await?;
+    let incoming = Incoming {
+        from,
+        name,
+        database,
+        secrets,
+    };
+    let taken = moving_out::take_in(gateway, ticket, incoming).await;
+    taken.map(Json)
 }
 
 async fn pair_start(

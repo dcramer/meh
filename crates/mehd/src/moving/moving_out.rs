@@ -7,7 +7,10 @@ use crate::{
     update::trial,
 };
 use meh_link::{
-    api::{Expected, Lent, Moved, Settle, TakeIn},
+    api::{
+        Hidden, Lent, Moved,
+        moving::{Expected, SendGateway, SettleMove},
+    },
     client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::Bytes,
@@ -26,6 +29,13 @@ const SETTLE: Duration = Duration::from_secs(10);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DATABASE: &str = "gateway.db";
 const SECRETS: &str = "secrets.json";
+
+pub struct Incoming {
+    pub from: DeviceId,
+    pub name: String,
+    pub database: Bytes,
+    pub secrets: Lent,
+}
 
 fn folder(home: &Home) -> PathBuf {
     home.0.join("moving")
@@ -62,11 +72,18 @@ pub async fn move_out(
             new.name
         )));
     }
+    let home = Home(gateway.folder().to_owned());
+    let not_called_off = Config::load(&home)?.calls_off;
+    if not_called_off.iter().any(|it| it.gateway == new.gateway) {
+        return Err(refuse(format!(
+            "{} hasn't heard yet that the last move was called off. Try again in a minute",
+            new.name
+        )));
+    }
     reach::everybody_reaches(&gateway, app, &own, &new).await?;
     new.addresses = reach::nearest_first(new.addresses).await;
     let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &new.name)?;
-    let home = Home(gateway.folder().to_owned());
     if let Err(error) = hand_everything(&gateway, &home, app, &own, &mut new, ticket).await {
         let_go(&gateway);
         call_off(&home, gateway.key());
@@ -89,27 +106,20 @@ async fn hand_everything(
     app: DeviceId,
     own: &str,
     new: &mut Moved,
-    ticket: String,
+    ticket: Hidden,
 ) -> Result<(), GatewayError> {
     gateway.note_move(app, &new.name);
     let (name, database) = gateway.all_it_keeps_for(new)?;
     new.name = name;
     let paired = new.paired(gateway.id());
-    let mut config = Config::load(home)?;
-    let Role::Gateway { to, .. } = &mut config.role else {
-        return Err(refuse(format!("{own} isn't set up as a gateway")));
-    };
-    *to = Some(Box::new(paired.clone()));
-    config.calls_off.retain(|it| it.gateway != paired.gateway);
-    config.calls_off.push(paired.clone());
-    config.save(home)?;
-    let take = TakeIn {
+    moving::heads_for(home, own, &paired, |config| {
+        config.calls_off.push(paired.clone());
+    })?;
+    let asked = SendGateway {
         from: gateway.id(),
         name: new.name.clone(),
-        database,
-        secrets: Lent::default(),
     };
-    let handed = client::hand_in(new, &ticket, &take).await;
+    let handed = client::hand_in(new, &ticket, &asked, database).await;
     let started = handed.is_ok() && moving::answers(&paired, gateway.key()).await;
     if !started {
         moving::step_back(home)?;
@@ -129,9 +139,11 @@ async fn tell(to: &Paired, key: &DeviceKey, stays: bool) -> bool {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
         return true;
     };
-    match client.post("/v1/gateway/settle", &Settle { stays }).await {
+    match client.ask(SettleMove { stays }).await {
         Ok(()) | Err(ClientError::Moved(_) | ClientError::WrongGateway { .. }) => true,
-        Err(ClientError::Refused { code, .. }) => code.is_certain(),
+        Err(ClientError::Refused { code, .. }) => {
+            code.is_certain() && !code.needs_a_newer_gateway()
+        }
         Err(_) => false,
     }
 }
@@ -157,9 +169,8 @@ async fn call_one_off(home: Home, key: DeviceKey, to: Paired) {
     let mut wait = Duration::from_secs(1);
     while is_called_off(&home, &to) {
         if tell(&to, &key, false).await && is_called_off(&home, &to) {
-            let forgotten = Config::load(&home).and_then(|mut config| {
+            let forgotten = Config::change(&home, |config| {
                 config.calls_off.retain(|it| *it != to);
-                config.save(&home)
             });
             log_error("couldn't save that a move was called off", forgotten);
             return;
@@ -169,9 +180,22 @@ async fn call_one_off(home: Home, key: DeviceKey, to: Paired) {
     }
 }
 
-pub fn take_in(gateway: &Gateway, take: &TakeIn) -> Result<(), GatewayError> {
+pub async fn take_in(
+    gateway: Gateway,
+    ticket: Hidden,
+    incoming: Incoming,
+) -> Result<(), GatewayError> {
+    let still = gateway.stands_still().await?;
+    let keeps = meh_telemetry::blocking(move || {
+        let _still = still;
+        keep_all(&gateway, &ticket, &incoming)
+    });
+    keeps.await.map_err(io::Error::other)?
+}
+
+fn keep_all(gateway: &Gateway, ticket: &Hidden, take: &Incoming) -> Result<(), GatewayError> {
     let home = Home(gateway.folder().to_owned());
-    gateway.wait_for(take.from)?;
+    gateway.takes_from(take.from, ticket)?;
     let worker = gateway.worker();
     if worker.is_some_and(|worker| !worker.hold_turns()) {
         gateway.carry_on();
@@ -188,19 +212,19 @@ pub fn take_in(gateway: &Gateway, take: &TakeIn) -> Result<(), GatewayError> {
     Ok(())
 }
 
-fn keep(gateway: &Gateway, home: &Home, take: &TakeIn) -> Result<(), GatewayError> {
+fn keep(gateway: &Gateway, home: &Home, take: &Incoming) -> Result<(), GatewayError> {
     let _ = std::fs::remove_dir_all(folder(home));
     put(&before(home), &gateway.all_it_keeps()?, &BTreeMap::new())?;
     put(&incoming(home), &take.database, &take.secrets.0)?;
     gateway.is_known_in(&incoming(home))?;
-    let mut config = Config::load(home)?;
-    config.taken = Some(Taken {
-        from: take.from,
-        name_before: std::mem::replace(&mut config.name, take.name.clone()),
-        started: false,
-        undo: false,
-    });
-    Ok(config.save(home)?)
+    Ok(Config::change(home, |config| {
+        config.taken = Some(Taken {
+            from: take.from,
+            name_before: std::mem::replace(&mut config.name, take.name.clone()),
+            started: false,
+            undo: false,
+        });
+    })?)
 }
 
 fn put(folder: &Path, database: &Bytes, secrets: &BTreeMap<String, String>) -> io::Result<()> {
@@ -210,8 +234,7 @@ fn put(folder: &Path, database: &Bytes, secrets: &BTreeMap<String, String>) -> i
 }
 
 pub fn put_in_place(home: &Home) -> io::Result<()> {
-    let mut config = Config::load(home)?;
-    let Some(taken) = config.taken.clone() else {
+    let Some(taken) = Config::load(home)?.taken else {
         let _ = std::fs::remove_dir_all(folder(home));
         return Ok(());
     };
@@ -230,23 +253,18 @@ pub fn put_in_place(home: &Home) -> io::Result<()> {
         std::fs::rename(from.join(DATABASE), home.0.join(DATABASE))?;
     }
     if taken.undo {
-        config.taken = None;
-        config.name = taken.name_before;
         trial::forget_gateway(home);
-        config.save(home)?;
+        Config::change(home, |config| {
+            config.taken = None;
+            config.name = taken.name_before;
+        })?;
         let _ = std::fs::remove_dir_all(folder(home));
     }
     Ok(())
 }
 
 fn change(home: &Home, change: impl FnOnce(&mut Taken)) -> io::Result<bool> {
-    let mut config = Config::load(home)?;
-    let Some(taken) = &mut config.taken else {
-        return Ok(false);
-    };
-    change(taken);
-    config.save(home)?;
-    Ok(true)
+    Config::change(home, |config| config.taken.as_mut().map(change).is_some())
 }
 
 pub fn give_up(home: &Home) -> bool {
@@ -297,16 +315,12 @@ pub fn settle(gateway: &Gateway, device: DeviceId, stays: bool) -> Result<(), Ga
 }
 
 fn settled(gateway: &Gateway, home: &Home) {
-    let taken = Config::load(home).and_then(|mut config| {
-        let taken = config.taken.take();
-        config.save(home)?;
-        Ok(taken)
-    });
+    trial::forget_gateway_once_it_works(home);
+    let taken = Config::change(home, |config| config.taken.take());
     let Some(Some(taken)) = log_error("couldn't save that this is the gateway", taken) else {
         return;
     };
     let _ = std::fs::remove_dir_all(folder(home));
-    trial::forget_gateway_once_it_works(home);
     gateway.carry_on();
     tracing::info!("this device is the gateway now");
     let noted = gateway.isnt_the_gateway(taken.from);

@@ -3,8 +3,7 @@ language: rust
 severity: error
 message: >-
   A client doesn't ask a device for what it shows. Have the worker report it, keep it on the gateway, and ask that:
-  "Clients and devices" in docs/architecture.md. Only what sets one device up is passed on, and then its
-  name goes in this rule.
+  "Clients and devices" in docs/architecture.md.
 files:
   - 'crates/meh-app/src/**'
   - 'crates/meh-client/src/**'
@@ -12,14 +11,8 @@ files:
   - 'crates/meh-phone/src/**'
   - 'crates/mehd/src/cli/**'
 ignores: ['crates/meh-phone/src/bin/**']
-utils:
-  sets-up-one-device:
-    regex: '::CouldHost$'
 rule:
   any:
     - kind: scoped_type_identifier
     - kind: scoped_identifier
   regex: '^([a-z_]+::)*for_worker::[A-Z]'
-  not:
-    any:
-      - matches: sets-up-one-device

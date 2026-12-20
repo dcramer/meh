@@ -463,11 +463,10 @@ impl Linking {
                 if let Some(old) = &self.old {
                     old.point_to(now.moved());
                 }
-                let saved = Config::load(&self.home).and_then(|mut config| {
+                let saved = Config::change(&self.home, |config| {
                     if let Role::Worker { paired, .. } = &mut config.role {
                         **paired = now;
                     }
-                    config.save(&self.home)
                 });
                 log_error("couldn't save the gateway's new addresses", saved);
             };
@@ -597,11 +596,10 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
         }
         tokio::time::sleep(NETWORK).await;
     }
-    let saved = Config::load(&home).and_then(|mut config| {
+    let saved = Config::change(&home, |config| {
         if let Role::Worker { hosted, .. } = &mut config.role {
             *hosted = None;
         }
-        config.save(&home)
     });
     log_error("couldn't stop pointing to the new gateway", saved);
     moving::forget(&home, false);

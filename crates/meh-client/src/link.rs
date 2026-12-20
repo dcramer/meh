@@ -1,9 +1,8 @@
 use crate::copies::TURNS_AT_FIRST;
 use meh_link::{
-    answer::Request,
     api::{
-        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, Frame, Hidden, Index, MoveGateway,
-        Moved, News, SkillsThere, ThreadNews, WantSkills, Whose, WorkerCommand,
+        Endpoint, ErrorCode, Frame, Hidden, Index, News, SkillsThere, ThreadNews, WantSkills,
+        Whose,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::GetExtensionPackage,
@@ -29,7 +28,6 @@ use meh_proto::{
     extension::Package,
     id::{DeviceId, ThreadId},
 };
-use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
@@ -65,13 +63,16 @@ fn is_out(out: SignedOutOfGitHub) -> Result<()> {
 }
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
-    format!("{gateway} needs a newer mehd for this")
+    let gateway = gateway.to_owned();
+    ClientError::OlderGateway { gateway }.to_string()
 }
 
 fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
     match error {
         ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
-            ClientError::GaveUp(needs_a_newer_mehd(&at.gateway_name))
+            ClientError::OlderGateway {
+                gateway: at.gateway_name.clone(),
+            }
         }
         error => error,
     }
@@ -148,20 +149,6 @@ impl Peer {
                 let body = serde_json::to_value(&asked)
                     .map_err(|e| ClientError::Unreadable(e.to_string()))?;
                 fake.file(E::NAME, body).await
-            }
-        }
-    }
-
-    async fn tell_worker<T: DeserializeOwned>(
-        &self,
-        worker: DeviceId,
-        command: &WorkerCommand,
-    ) -> Result<T> {
-        match self {
-            Self::Remote(client) => client.tell_worker(worker, command).await,
-            Self::Fake(fake) => {
-                let value = fake.tell_worker(worker, command.clone()).await?;
-                serde_json::from_value(value).map_err(|e| ClientError::Unreadable(e.to_string()))
             }
         }
     }
@@ -559,20 +546,6 @@ impl Link {
         })
     }
 
-    fn post<T: DeserializeOwned + Send + 'static>(
-        &self,
-        path: String,
-        body: impl Serialize + Send + Sync + 'static,
-    ) -> Asked<T> {
-        match &self.peer {
-            Peer::Remote(client) => {
-                let client = client.clone();
-                self.run(async move { client.post(&path, &body).await })
-            }
-            Peer::Fake(_) => self.run(async { Err(unavailable()) }),
-        }
-    }
-
     pub fn file(&self, asked: impl Endpoint<Answer = File>) -> Asked<File> {
         let peer = self.peer.clone();
         self.run(async move { peer.file(asked).await })
@@ -602,22 +575,6 @@ impl Link {
 
     pub fn index(&self) -> Asked<Index> {
         self.ask(GetIndex {})
-    }
-
-    pub fn hand_gateway_to(&self, to: DeviceId) -> Asked<Moved> {
-        self.post("/v1/gateway".into(), MoveGateway { to })
-    }
-
-    pub fn expect_gateway(&self, from: DeviceId) -> Asked<Expected> {
-        self.post("/v1/gateway/expect".into(), Expect { from })
-    }
-
-    pub fn move_out_to(&self, expected: Expected) -> Asked<Moved> {
-        self.post("/v1/gateway/out".into(), expected)
-    }
-
-    pub fn work_for(&self, another: BecomeWorker) -> Asked<DeviceId> {
-        self.post("/v1/gateway/worker".into(), another)
     }
 
     pub fn new_code(&self) -> Asked<NewCode> {
@@ -662,17 +619,6 @@ impl Link {
                 .abort_handle(),
         };
         Frames { frames, task }
-    }
-
-    pub fn ask_worker<R>(&self, worker: DeviceId, request: R) -> Asked<R::Reply>
-    where
-        R: Request<Reply: Send + 'static> + Into<WorkerCommand>,
-    {
-        let (peer, command) = (self.peer.clone(), request.into());
-        self.run(async move {
-            let told = peer.tell_worker(worker, &command).await;
-            told.map_err(|error| name_an_older_gateway(error, peer.paired()))
-        })
     }
 
     pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {

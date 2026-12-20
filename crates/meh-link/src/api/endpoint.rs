@@ -60,6 +60,7 @@ pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + seale
     const SCOPE: Scope;
     const MOST: usize = USUAL_MOST;
     const MEANS: Means = Means::Done;
+    const SENDS_A_FILE: bool = false;
 
     fn in_path(&self) -> Vec<(&'static str, String)>;
 
@@ -162,6 +163,10 @@ pub struct Written {
     pub body: Option<Vec<u8>>,
 }
 
+fn is_in_the_query<E: Endpoint>() -> bool {
+    E::METHOD == Method::GET || E::SENDS_A_FILE
+}
+
 pub fn write<E: Endpoint>(asked: &E) -> Result<Written, String> {
     let mut path = E::PATH.to_owned();
     let Value::Object(mut fields) = serde_json::to_value(asked).map_err(|it| it.to_string())?
@@ -176,7 +181,7 @@ pub fn write<E: Endpoint>(asked: &E) -> Result<Written, String> {
         path = path.replace(&format!("{{{name}}}"), &encoded);
         fields.remove(name);
     }
-    if E::METHOD != Method::GET {
+    if !is_in_the_query::<E>() {
         let body = serde_json::to_vec(&fields).map_err(|error| error.to_string())?;
         return Ok(Written {
             path,
@@ -196,7 +201,7 @@ pub fn read<E: Endpoint>(
     query: &str,
     body: &[u8],
 ) -> Result<E, String> {
-    if E::METHOD == Method::GET {
+    if is_in_the_query::<E>() {
         let query: Vec<(String, String)> =
             serde_urlencoded::from_str(query).map_err(|error| error.to_string())?;
         let is_in_path = |name: &String| in_path.iter().any(|(it, _)| it == name);
@@ -262,6 +267,16 @@ mod tests {
 
     endpoint!(Leave: POST "/v2/leave" (), Member => ());
 
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct SendBackup {
+        name: String,
+        at: u64,
+    }
+
+    endpoint!(SendBackup: PUT "/v2/backups/{name}" (name), Ticket => () {
+        const SENDS_A_FILE: bool = true;
+    });
+
     const NAMES: [&str; 6] = ["a b", "a/b", "a%2Fb", "{thread}", "é?#&=+", "..a"];
 
     fn secret(name: &str) -> SetSecret {
@@ -316,6 +331,19 @@ mod tests {
             ..found("a")
         };
         assert_eq!(as_the_gateway_reads(&asked).unwrap(), asked);
+    }
+
+    #[test]
+    fn beside_a_file_the_rest_is_in_the_query() {
+        let asked = SendBackup {
+            name: "a b".into(),
+            at: 7,
+        };
+        let written = write(&asked).unwrap();
+        assert_eq!(written.path, "/v2/backups/a%20b?at=7");
+        assert_eq!(written.body, None);
+        let path = [("name".to_owned(), "a b".to_owned())];
+        assert_eq!(read::<SendBackup>(&path, "at=7", b"a file"), Ok(asked));
     }
 
     #[test]

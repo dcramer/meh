@@ -809,12 +809,13 @@ async fn an_older_app_can_still_send_one_to_a_worker_itself() {
     let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
     worker.is_on(How::Works);
     let new = new(LINUX, "1.0.0", 10);
+    let to_it = format!("/v1/workers/{}", worker.id);
     let build = for_worker::TakeBuild {
         build: new.build.clone(),
     };
     let () = group
         .app
-        .tell_worker(worker.id, &build.into())
+        .post(&to_it, &WorkerCommand::from(build))
         .await
         .unwrap();
     let part = for_worker::TakePart {
@@ -824,7 +825,7 @@ async fn an_older_app_can_still_send_one_to_a_worker_itself() {
     };
     let whole: bool = group
         .app
-        .tell_worker(worker.id, &part.into())
+        .post(&to_it, &WorkerCommand::from(part))
         .await
         .unwrap();
     assert!(whole);

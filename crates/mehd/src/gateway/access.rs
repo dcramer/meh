@@ -13,6 +13,10 @@ pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
         ("GET", "/v1/index") | ("POST", "/v1/changes") => &[Scope::Member],
         ("POST", "/v1/updates" | "/v1/gateway/settle") => &[Scope::Admin, Scope::Work],
         (
+            "POST",
+            "/v1/gateway" | "/v1/gateway/out" | "/v1/gateway/expect" | "/v1/gateway/worker",
+        ) => &[Scope::App],
+        (
             "GET",
             "/v1/news"
             | "/v1/search"

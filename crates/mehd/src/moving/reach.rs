@@ -36,9 +36,15 @@ pub(super) async fn everybody_reaches(
         return Err(refuse(format!("{own} can't reach {} at {at}", new.name)));
     }
     if !cut_off.is_empty() {
+        let what_helps = match gateway.is_shut_in_wsl(new.gateway) {
+            true => {
+                "It's in WSL, where only its own PC can connect to it. Install Tailscale in it first"
+            }
+            false => "Put them on the same network, or remove what you don't use anymore",
+        };
+        let cut_off = words::all(&cut_off);
         return Err(refuse(format!(
-            "{} can't reach {}. Put them on the same network, or remove what you don't use anymore",
-            words::all(&cut_off),
+            "{cut_off} can't reach {}. {what_helps}",
             new.name
         )));
     }

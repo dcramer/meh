@@ -1,8 +1,11 @@
+mod requests;
+
+pub use requests::{expect_gateway, join_gateway, move_gateway, move_out, routes, settle_move};
+
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
     components::{agents, connectors, github},
-    random,
     save::While,
     shared::devices::another_name,
     shared::{access::Moving, settings::StagedSettings},
@@ -10,30 +13,18 @@ use super::{
 };
 use crate::{home::Home, log_error, update::trial};
 use meh_link::{
-    api::{Expected, Lent, Moved, News, Scope, order, work::Kind},
+    api::{Hidden, Lent, Moved, News, moving::Expected, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
 };
 use meh_proto::id::DeviceId;
-use std::{
-    path::Path,
-    sync::MutexGuard,
-    time::{Duration, Instant},
-};
-
-const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
-
-pub(super) struct Expecting {
-    from: DeviceId,
-    ticket: String,
-    until: Instant,
-}
+use std::{path::Path, sync::MutexGuard, time::Duration};
 
 impl Gateway {
-    pub fn may_move(&self, device: DeviceId, to: DeviceId) -> Result<(String, String)> {
-        let core = self.core();
+    pub fn may_move(&self, app: DeviceId, to: DeviceId) -> Result<(String, String)> {
+        let mut core = self.core();
+        core.view().beyond_doubt(app)?;
         let refuse = |why: String| Err(GatewayError::Worker(why.into()));
-        core.may(device, Scope::App)?;
         let (own, name) = (core.device_name(self.0.own), core.device_name(to));
         if to == self.0.own {
             return refuse(format!("{own} is the gateway already"));
@@ -65,9 +56,16 @@ impl Gateway {
         Ok((own, name))
     }
 
+    pub fn is_shut_in_wsl(&self, device: DeviceId) -> bool {
+        let core = self.core();
+        let its = core.index.workers.get(&device);
+        let wsl = its.and_then(|info| info.wsl.as_ref());
+        wsl.is_some_and(|wsl| wsl.is_shut_in)
+    }
+
     pub fn may_move_out(&self, app: DeviceId) -> Result<String> {
-        let core = self.changing()?;
-        core.may(app, Scope::App)?;
+        let mut core = self.changing()?;
+        core.view().beyond_doubt(app)?;
         let own = core.device_name(self.0.own);
         let mut threads = core.index.threads.values();
         if threads.any(|listed| listed.worker == self.0.own && listed.summary.now().is_running()) {
@@ -80,7 +78,7 @@ impl Gateway {
 
     pub fn expect(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
-        core.may(app, Scope::App)?;
+        core.view().beyond_doubt(app)?;
         if trial::is_on(&Home(self.0.folder.clone())) {
             let why = "it was just updated. Try again in a few minutes";
             return Err(GatewayError::Worker(why.into()));
@@ -97,12 +95,7 @@ impl Gateway {
             })
         });
         let to = to.ok_or_else(|| GatewayError::Worker("it hasn't started yet".into()))?;
-        let ticket = random();
-        core.expecting = Some(Expecting {
-            from,
-            ticket: ticket.clone(),
-            until: Instant::now() + TICKET_LIFE,
-        });
+        let ticket = core.access.expect(app, from);
         self.audit(&mut core, app, "asked to take over another gateway", false);
         Ok(Expected {
             to,
@@ -111,18 +104,8 @@ impl Gateway {
         })
     }
 
-    pub fn expects(&self, ticket: &str) -> bool {
-        let core = self.core();
-        let expecting = core.expecting.as_ref();
-        expecting.is_some_and(|it| it.ticket == ticket && it.until > Instant::now())
-    }
-
-    pub fn wait_for(&self, from: DeviceId) -> Result<()> {
-        let mut core = self.changing()?;
-        let expected = core.expecting.take().filter(|it| it.from == from);
-        expected.ok_or(GatewayError::SignedOut)?;
-        core.access.moves(Moving::Taking);
-        Ok(())
+    pub fn takes_from(&self, from: DeviceId, ticket: &Hidden) -> Result<()> {
+        self.core().access.takes_from(from, ticket)
     }
 
     pub fn let_nobody_in(&self) {

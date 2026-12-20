@@ -1,4 +1,4 @@
-use crate::{limits::capital, reach::Reach, words};
+use crate::{limits::capital, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AppInfo, Handout, Index, NewVersion, Step, WorkerInfo},
@@ -346,16 +346,6 @@ pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
     Some(index.state.devices.get(&device)?.name.clone())
 }
 
-pub fn cut_off_by(index: &Index, new_gateway: DeviceId) -> Vec<DeviceId> {
-    if Reach::of(index, new_gateway) != Reach::OnlyItsPc {
-        return vec![];
-    }
-    let pc_of = |id: &DeviceId| Some(&index.workers.get(id)?.wsl.as_ref()?.pc);
-    let its = pc_of(&new_gateway);
-    let others = index.workers.keys().filter(|id| pc_of(id) != its);
-    others.copied().collect()
-}
-
 pub fn could_be_gateway(index: &Index, gateway: DeviceId) -> Option<Vec<(DeviceId, String)>> {
     let others = index.workers.iter().filter(|(id, _)| **id != gateway);
     let others: Vec<_> = others
@@ -641,15 +631,12 @@ pub(crate) mod tests {
         assert_eq!(as_windows_says_it.as_deref(), Some("Ubuntu"));
         assert_eq!(system_on(&bench.index, first, "office"), None);
         assert_eq!(by_pc(&bench.index, &ids), ids.map(Home::Device));
-        assert_eq!(cut_off_by(&bench.index, first), [second]);
-        assert!(cut_off_by(&bench.index, second).is_empty());
         bench.at(second).wsl = on("desk", true);
         let pc = Home::Pc {
             name: "desk".into(),
             systems: ids.to_vec(),
         };
         assert_eq!(by_pc(&bench.index, &ids), [pc]);
-        assert!(cut_off_by(&bench.index, first).is_empty());
         assert_eq!(load_of_pc(&bench.index, &ids), None);
         let load = |cpu_percent, left_bytes| Load {
             cpu_percent,

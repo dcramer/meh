@@ -1,11 +1,12 @@
 use crate::{
     api::{
-        DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem, Scope, TakeIn, WorkerCommand,
+        DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem, Scope,
         endpoint::{self, BeforeV2, File, Live, Written},
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
         },
+        moving::SendGateway,
         proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
@@ -108,6 +109,8 @@ pub enum ClientError {
     Refused { code: ErrorCode, message: String },
     #[error("{0}")]
     GaveUp(String),
+    #[error("{gateway} needs a newer mehd for this")]
+    OlderGateway { gateway: String },
     #[error("this version of meh is too old for your gateway")]
     TooOld,
     #[error("{} is your gateway now", .0.name)]
@@ -172,18 +175,24 @@ async fn as_a_stranger<E: Endpoint>(address: &str, asked: &E) -> Result<E::Answe
     ask_as_a_stranger(&http(tls)?, address, asked).await
 }
 
-pub async fn hand_in(to: &Moved, ticket: &str, take: &TakeIn) -> Result<()> {
+pub async fn hand_in(
+    to: &Moved,
+    Hidden(ticket): &Hidden,
+    asked: &SendGateway,
+    database: Bytes,
+) -> Result<()> {
     let expected = crate::shared::certificate(&to.certificate)
         .ok_or_else(|| ClientError::Tls("the gateway's certificate is damaged".to_owned()))?;
     let http = http(tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?)?;
     let address = to.addresses.first().ok_or(ClientError::Lost)?;
-    let (path, body) = ("/v1/gateway/take", serde_json::to_vec(take));
+    let Written { path, .. } = written(asked)?;
+    let asks = Asks::for_one_of::<SendGateway>(&path);
     let request = http
-        .post(format!("https://{address}{path}"))
+        .request(asks.method.clone(), format!("https://{address}{path}"))
         .bearer_auth(ticket)
-        .header("content-type", "application/json")
-        .body(body.expect("requests always serialize"));
-    read(send(request, &Asks::new(Method::POST, path), address).await?).await
+        .header("content-type", "application/octet-stream")
+        .body(database.0);
+    read(send(request, &asks, address).await?).await
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
@@ -309,6 +318,15 @@ impl<'a> Asks<'a> {
             does: None,
         }
     }
+
+    fn for_one_of<E: Endpoint>(path: &'a str) -> Self {
+        Self {
+            method: E::METHOD,
+            path,
+            route: E::PATH.to_owned(),
+            does: Some(E::NAME),
+        }
+    }
 }
 
 async fn send(request: reqwest::RequestBuilder, asks: &Asks<'_>, address: &str) -> Result<Answer> {
@@ -394,12 +412,7 @@ async fn ask_as_a_stranger<E: Endpoint>(
     asked: &E,
 ) -> Result<E::Answer> {
     let Written { path, body } = written(asked)?;
-    let asks = Asks {
-        method: E::METHOD,
-        path: &path,
-        route: E::PATH.to_owned(),
-        does: Some(E::NAME),
-    };
+    let asks = Asks::for_one_of::<E>(&path);
     let post = async |asks: &Asks<'_>, body| {
         let request = http.request(
             asks.method.clone(),
@@ -677,7 +690,9 @@ impl Client {
     }
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T> {
-        self.post_to(path, None, body).await
+        let body = serde_json::to_vec(body).expect("requests always serialize");
+        let asks = Asks::new(Method::POST, path);
+        read(self.request(&asks, Some(body)).await?.0).await
     }
 
     async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<Way>)> {
@@ -688,12 +703,7 @@ impl Client {
                 message: format!("{} KB is the most it can be", E::MOST / 1024),
             });
         }
-        let asks = Asks {
-            method: E::METHOD,
-            path: &path,
-            route: E::PATH.to_owned(),
-            does: Some(E::NAME),
-        };
+        let asks = Asks::for_one_of::<E>(&path);
         self.request(&asks, body).await
     }
 
@@ -752,29 +762,6 @@ impl Client {
             }
         }
         self.ask(asked.clone()).await
-    }
-
-    pub async fn tell_worker<T: DeserializeOwned>(
-        &self,
-        worker: DeviceId,
-        command: &WorkerCommand,
-    ) -> Result<T> {
-        let path = format!("/v1/workers/{worker}");
-        self.post_to(&path, Some(&command.method()), command).await
-    }
-
-    async fn post_to<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        does: Option<&str>,
-        body: &impl Serialize,
-    ) -> Result<T> {
-        let body = serde_json::to_vec(body).expect("requests always serialize");
-        let asks = Asks {
-            does,
-            ..Asks::new(Method::POST, path)
-        };
-        read(self.request(&asks, Some(body)).await?.0).await
     }
 
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {

@@ -1,7 +1,10 @@
 use crate::catching_up::{CatchUp, Stuck};
 use meh_client::link::{Asked, Link};
 use meh_link::{
-    api::{BecomeWorker, Index, Moved, for_worker},
+    api::{
+        Index, Moved,
+        moving::{CheckGateway, ExpectGateway, JoinGateway, MoveGateway, MoveOut},
+    },
     client::{ClientError, Paired, can_reach},
     keys::DeviceKey,
     release::Version,
@@ -13,13 +16,13 @@ use tokio::runtime::Handle;
 pub fn move_gateway(link: &Link, to: DeviceId, name: String) -> Asked<Moved> {
     let own = link.clone();
     link.run(async move {
-        let there = own.ask_worker(to, for_worker::CouldHost {}).await?;
+        let there = own.ask(CheckGateway { device: to }).await?;
         if !can_reach(&there.addresses).await {
             let at = there.addresses.join(" or ");
             let message = format!("this app can't reach {name} at {at}, so nothing changed");
             return Err(ClientError::GaveUp(message));
         }
-        own.hand_gateway_to(to).await
+        own.ask(MoveGateway { to }).await
     })
 }
 
@@ -70,12 +73,12 @@ async fn step_in(old: &Link, new: &Link) -> Result<DeviceId, Stuck> {
     addresses.extend(code.addresses);
     let mut known = BTreeSet::new();
     addresses.retain(|address| known.insert(address.clone()));
-    let ask = BecomeWorker {
-        of: new.paired().gateway,
+    let ask = JoinGateway {
+        gateway: new.paired().gateway,
         addresses,
-        code: code.code.0,
+        code: code.code,
     };
-    let joined = old.work_for(ask).await;
+    let joined = old.ask(ask).await;
     let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;
     for wait in WAITS {
         let index = new.index().await;
@@ -93,7 +96,7 @@ const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
 fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
     let name = at.gateway_name.clone();
     let message = match error {
-        ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
+        ClientError::OlderGateway { .. } => {
             let gateway = at.gateway;
             return Stuck::Older { gateway, name };
         }
@@ -121,10 +124,11 @@ async fn hand_over(old: &Link, new: &Link) -> Result<Moved, Stuck> {
             name: there.gateway_name.clone(),
         });
     }
-    let expected = new.expect_gateway(from.gateway).await;
+    let from_it = ExpectGateway { from: from.gateway };
+    let expected = new.ask(from_it).await;
     let expected = expected.map_err(|error| didnt_move(error, there))?;
     let to = expected.to.gateway;
-    match old.move_out_to(expected).await {
+    match old.ask(MoveOut { expected }).await {
         Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
         Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
             match who_is_it_now(old).await? {
@@ -168,10 +172,8 @@ mod tests {
     fn a_move_that_didnt_happen_says_which_end_stopped_it() {
         let at = maximus();
         let said = |error| ClientError::from(didnt_move(error, &at)).to_string();
-        let old = ClientError::Refused {
-            code: ErrorCode::UnknownRequest,
-            message: "the gateway doesn't know that request".into(),
-        };
+        let gateway = at.gateway_name.clone();
+        let old = ClientError::OlderGateway { gateway };
         assert!(said(old).starts_with("maximus has an older mehd"));
         let address = "10.9.0.2:7433".to_owned();
         assert_eq!(

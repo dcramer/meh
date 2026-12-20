@@ -68,7 +68,8 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
                 let problem = serde_json::from_slice::<Problem>(&answer);
                 let refused = problem.is_ok_and(|it| {
                     let needs_github = it.error.contains("GitHub isn't signed in");
-                    it.code == Some(ErrorCode::Refused) && !needs_github
+                    let needs_a_ticket = it.code == Some(ErrorCode::SignedOut);
+                    needs_a_ticket || it.code == Some(ErrorCode::Refused) && !needs_github
                 });
                 let what = format!("{} {kind:?} {body:?}", it.name);
                 assert_eq!(refused, !may(kind, it.scope), "{what}");

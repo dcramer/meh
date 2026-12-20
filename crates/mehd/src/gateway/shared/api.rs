@@ -18,17 +18,18 @@ use axum::{
     extract::{
         ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, RawPathParams, Request, State,
     },
-    http::{HeaderMap, Method, StatusCode, header, request::Parts},
+    http::{Extensions, HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{MethodFilter, on},
 };
 use meh_link::{
     api::{
-        Endpoint, Scope,
+        Endpoint, Hidden, Scope,
         endpoint::{self, File, Means},
         error::{Detailed, PROBLEM},
     },
     listen::Guest,
+    pairing,
 };
 use std::{any::TypeId, io};
 use tokio::{sync::watch, task::JoinHandle};
@@ -118,8 +119,8 @@ impl Routes {
     {
         const {
             assert!(
-                E::SCOPE.is_for_a_device(),
-                "on is for a device that's let in"
+                E::SCOPE.is_for_a_device() && !E::SENDS_A_FILE,
+                "on is for a device that's let in, and what it says"
             )
         };
         let answers = move |State(gateway): State<Gateway>, request: Request| {
@@ -140,6 +141,36 @@ impl Routes {
         A: Future<Output = Result<File>> + Send + 'static,
     {
         self.adds::<E, _, _>(does, |File { mime, bytes }| kept_forever(&mime, bytes.0))
+    }
+
+    pub fn takes_file<E, F, A>(mut self, does: F) -> Self
+    where
+        E: Endpoint<Answer = ()>,
+        F: Fn(Gateway, Hidden, E, pairing::Bytes) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<()>> + Send + 'static,
+    {
+        const {
+            assert!(
+                matches!(E::SCOPE, Scope::Ticket) && E::SENDS_A_FILE,
+                "takes_file is for who has a ticket, and sends a file"
+            )
+        };
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let does = does.clone();
+            async move {
+                Span::current().record("rpc.method", E::NAME);
+                let answer = async {
+                    let ticket = has_a_ticket(&gateway, &request)?;
+                    let (asked, file) = read_with_body(request).await?;
+                    let file = pairing::Bytes(file.into());
+                    does(gateway, ticket, asked, file).await
+                };
+                let answer = answer.await;
+                answer.map_or_else(|error| problem(&error), |answer| said::<E>(&answer))
+            }
+        };
+        self.adds_at::<E, _, _>(answers);
+        self
     }
 
     pub fn relay<R: Relay<To>, To: 'static>(self) -> Self {
@@ -166,17 +197,31 @@ pub struct Admitted {
     pub until_out: watch::Receiver<()>,
 }
 
-pub fn bearer(parts: &Parts) -> Option<&str> {
-    let header = parts.headers.get(header::AUTHORIZATION)?;
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let header = headers.get(header::AUTHORIZATION)?;
     header.to_str().ok()?.strip_prefix("Bearer ")
 }
 
-pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admitted> {
-    let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
-    let (device, until_out) = gateway.who_has(token)?;
-    if let Some(ConnectInfo(guest)) = parts.extensions.get::<ConnectInfo<Guest>>() {
+fn is_known_now(extensions: &Extensions) {
+    if let Some(ConnectInfo(guest)) = extensions.get::<ConnectInfo<Guest>>() {
         guest.is_known_now();
     }
+}
+
+pub fn has_a_ticket(gateway: &Gateway, request: &Request) -> Result<Hidden> {
+    let ticket = bearer(request.headers()).ok_or(GatewayError::SignedOut)?;
+    let ticket = Hidden(ticket.to_owned());
+    if !gateway.with(|core| core.view().expects(&ticket)) {
+        return Err(GatewayError::SignedOut);
+    }
+    is_known_now(request.extensions());
+    Ok(ticket)
+}
+
+pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admitted> {
+    let token = bearer(&parts.headers).ok_or(GatewayError::SignedOut)?;
+    let (device, until_out) = gateway.who_has(token)?;
+    is_known_now(&parts.extensions);
     let caller = gateway.lets_in(device, scopes)?;
     Ok(Admitted { caller, until_out })
 }
@@ -229,6 +274,11 @@ async fn heard<T: 'static>(
 }
 
 async fn read<E: Endpoint>(request: Request) -> Result<E> {
+    let (asked, _) = read_with_body(request).await?;
+    Ok(asked)
+}
+
+async fn read_with_body<E: Endpoint>(request: Request) -> Result<(E, Bytes)> {
     let (mut parts, body) = request.into_parts();
     let unreadable = |why: String| GatewayError::Unreadable(why);
     let in_path = RawPathParams::from_request_parts(&mut parts, &()).await;
@@ -245,7 +295,8 @@ async fn read<E: Endpoint>(request: Request) -> Result<E> {
         StatusCode::PAYLOAD_TOO_LARGE => GatewayError::TooLarge,
         _ => unreadable(error.body_text()),
     })?;
-    endpoint::read(&in_path, &query, &body).map_err(unreadable)
+    let asked = endpoint::read(&in_path, &query, &body).map_err(unreadable)?;
+    Ok((asked, body))
 }
 
 pub fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {

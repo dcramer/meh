@@ -29,7 +29,7 @@ Ask in this order:
 The gateway passes on what someone does to a thread, what they look at live, such as a terminal, and setting up a device.
 Everything else a device knows, it reports, and the gateway keeps it.
 
-- **`rules/clients-ask-the-gateway.yml` lists what may still be asked of a device.** Take names out of it, and add none.
+- **A client never asks a device itself.** `rules/clients-ask-the-gateway.yml` checks it.
 - **What's for several devices is one request,** and what should hold for one that's off is a shared setting.
 - **Lists that meh ships with,** such as known connectors, come from the gateway.
 - **What a client keeps is a copy that may be gone,** on a `Shelf`. Never a key.

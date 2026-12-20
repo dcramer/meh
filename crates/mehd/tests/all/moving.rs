@@ -3,16 +3,23 @@ mod told;
 use crate::kept;
 use meh_link::{
     api::{
-        ErrorCode, Expected, Index, Lent, Linked, Moved, Order, Report, Reports, Settle, TakeIn,
-        What, WorkerCommand,
+        ErrorCode, Hidden, Index, Lent, Linked, Moved, Order, Report, Reports, TakeIn, What,
+        WorkerCommand,
         devices::{FollowNews, GetIndex},
-        for_worker, order,
+        for_worker,
+        members::MakeCode,
+        moving::{
+            CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
+            SettleMove,
+        },
+        order,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
+    release::Version,
     shared::McpServer,
-    tls::GatewayCertificate,
+    tls::{self, GatewayCertificate},
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use mehd::{
@@ -286,7 +293,7 @@ impl Net {
     }
 
     async fn move_to(&self, to: DeviceId) -> Result<Moved, ClientError> {
-        self.app.post("/v1/gateway", &json!({ "to": to })).await
+        self.app.ask(MoveGateway { to }).await
     }
 }
 
@@ -352,11 +359,7 @@ async fn another_computer_becomes_the_gateway() {
     let id = net.with_secret().await;
 
     let gpu = net.gpu.device();
-    let could = WorkerCommand::from(for_worker::CouldHost {});
-    let there: Moved = old
-        .post(&format!("/v1/workers/{gpu}"), &could)
-        .await
-        .unwrap();
+    let there: CouldBeAt = old.ask(CheckGateway { device: gpu }).await.unwrap();
     assert!(client::can_reach(&there.addresses).await);
     let install = old.ask(GetIndex {}).await.unwrap().state.install;
     assert!(install.is_some());
@@ -409,19 +412,13 @@ async fn another_computer_becomes_the_gateway() {
     assert!(matches!(refused, ClientError::Moved(_)), "{refused}");
 
     let laptop = net.laptop.device();
-    let third: Moved = new
-        .post("/v1/gateway", &json!({ "to": laptop }))
-        .await
-        .unwrap();
+    let third: Moved = new.ask(MoveGateway { to: laptop }).await.unwrap();
     let new = Client::new(new.paired().with(&third), net.key.clone()).unwrap();
     linked(&new, &[&net.atlas, &net.gpu, &net.laptop]).await;
     let told = away.ask(GetIndex {}).await.unwrap_err();
     assert!(matches!(told, ClientError::Moved(to) if to.gateway == laptop));
 
-    let back: Moved = new
-        .post("/v1/gateway", &json!({ "to": atlas }))
-        .await
-        .unwrap();
+    let back: Moved = new.ask(MoveGateway { to: atlas }).await.unwrap();
     let paired = new.paired().with(&back);
     let home = Client::new(paired, net.key.clone()).unwrap();
     let index = linked(&home, &[&net.atlas, &net.gpu, &net.laptop]).await;
@@ -626,6 +623,25 @@ async fn a_move_that_is_cut_off(puts: Puts) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_gateway_is_it_once_the_one_before_works_for_it() {
+    let mut net = Net::new().await;
+    let there = handed_over(&mut net, as_it_is);
+    let atlas = net.atlas.device();
+    net.atlas.set_role(|_| Role::Worker {
+        paired: Box::new(there.paired(atlas)),
+        hosted: None,
+    });
+    net.gpu.run(&[]);
+    net.atlas.run(&[]);
+    let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
+    linked(&app, &[&net.atlas, &net.gpu]).await;
+    let Role::Gateway { from, .. } = net.gpu.config().role else {
+        panic!("it went back")
+    };
+    assert_eq!(from, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_computer_that_cant_be_the_gateway_goes_back() {
     let mut net = Net::new().await;
     let _taken = std::net::TcpListener::bind(("127.0.0.1", net.gpu.port.number)).unwrap();
@@ -680,8 +696,8 @@ impl Another {
     }
 
     async fn expects(&self, from: &Computer) -> Expected {
-        let from = json!({ "from": from.device() });
-        self.app.post("/v1/gateway/expect", &from).await.unwrap()
+        let from = from.device();
+        self.app.ask(ExpectGateway { from }).await.unwrap()
     }
 
     async fn is_as_before(&self) {
@@ -694,6 +710,11 @@ impl Another {
         assert_eq!((config.name.as_str(), config.taken), ("maximus", None));
         assert!(!self.computer.home.join("moving").exists());
     }
+}
+
+async fn goes_out(app: &Client, to: &Expected) -> Result<Moved, ClientError> {
+    let expected = to.clone();
+    app.ask(MoveOut { expected }).await
 }
 
 async fn is_called_off(computer: &Computer) {
@@ -711,7 +732,9 @@ async fn everything_moves_to_another_gateway() {
     let expected = other.expects(&net.atlas).await;
     net.atlas.was_updated_with(HUSH);
     other.computer.was_updated_with(STALE);
-    let moved: Moved = old.post("/v1/gateway/out", &expected).await.unwrap();
+    let signs_receipts = kept::receipt_key(&net.atlas.home);
+    assert_ne!(net.atlas.files_with(&signs_receipts), NOWHERE);
+    let moved: Moved = old.ask(MoveOut { expected }).await.unwrap();
     assert_eq!(moved.gateway, other.computer.device());
     let new = Client::new(old.paired().with(&moved), net.key.clone()).unwrap();
     let all = [&net.atlas, &net.gpu, &net.laptop, &other.computer];
@@ -725,6 +748,8 @@ async fn everything_moves_to_another_gateway() {
     assert!(other.computer.keeps(HUSH));
     assert_eq!(other.computer.files_with(STALE), NOWHERE);
     assert_eq!(net.atlas.files_with(HUSH), NOWHERE);
+    assert_eq!(net.atlas.files_with(&signs_receipts), NOWHERE);
+    assert_eq!(kept::receipt_key(&other.computer.home), signs_receipts);
     assert_eq!(other.computer.config().taken, None);
     assert!(!other.computer.home.join("moving").exists());
     assert!(net.atlas.config().calls_off.is_empty());
@@ -759,9 +784,12 @@ async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
     let other = Another::new().await;
     let (before, of) = (net.atlas.device(), other.computer.device());
     let there = other.app.paired().addresses.clone();
-    let ask =
-        |addresses: &[String], code: &str| json!({"of": of, "addresses": addresses, "code": code});
-    let asks = async |body| net.app.post::<DeviceId>("/v1/gateway/worker", &body).await;
+    let ask = |addresses: &[String], code: &str| JoinGateway {
+        gateway: of,
+        addresses: addresses.to_vec(),
+        code: Hidden(code.to_owned()),
+    };
+    let asks = async |asked: JoinGateway| net.app.ask(asked).await;
 
     let wrong = asks(ask(&there, "AAAAAA")).await.unwrap_err();
     assert!(
@@ -771,20 +799,21 @@ async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
     let nowhere = asks(ask(&["127.0.0.1:1".into()], "AAAAAA")).await;
     let why = nowhere.unwrap_err().to_string();
     assert!(why.contains("can't reach"), "{why}");
-    let own_code: Value = net.app.post("/v1/codes", &json!({})).await.unwrap();
-    let own = json!({"of": before, "addresses": there, "code": own_code["code"]});
+    let own_code = net.app.ask(MakeCode::default()).await.unwrap().code;
+    let own = JoinGateway {
+        gateway: before,
+        ..ask(&there, &own_code.0)
+    };
     let why = asks(own).await.unwrap_err().to_string();
     assert!(why.contains("already"), "{why}");
     assert_eq!(net.atlas.device(), before);
     assert!(net.atlas.keeps(HUSH));
     net.app.ask(GetIndex {}).await.unwrap();
 
-    let code: Value = other.app.post("/v1/codes", &json!({})).await.unwrap();
+    let Hidden(code) = other.app.ask(MakeCode::default()).await.unwrap().code;
     let its_own = net.app.paired().addresses.iter().cloned();
     let with_its_own: Vec<_> = its_own.chain(there).collect();
-    let joined = asks(ask(&with_its_own, code["code"].as_str().unwrap()))
-        .await
-        .unwrap();
+    let joined = asks(ask(&with_its_own, &code)).await.unwrap();
     assert_ne!(joined, before);
     let index = linked(&other.app, &[&net.atlas, &other.computer]).await;
     assert_eq!(index.state.devices[&joined].name, "atlas");
@@ -806,39 +835,37 @@ async fn nothing_moves_without_being_asked_for_at_both_ends() {
     let expected = other.expects(&net.atlas).await;
 
     let wrong = Expected {
-        ticket: "guessed".into(),
+        ticket: Hidden("guessed".into()),
         ..expected.clone()
     };
-    let refused = net.app.post::<Moved>("/v1/gateway/out", &wrong).await;
+    let refused = goes_out(&net.app, &wrong).await;
     assert!(refused.is_err());
+    is_called_off(&net.atlas).await;
     let older = Expected {
         release: "0.0.1".into(),
         ..expected.clone()
     };
-    let refused = net.app.post::<Moved>("/v1/gateway/out", &older).await;
+    let refused = goes_out(&net.app, &older).await;
     let why = refused.unwrap_err().to_string();
     assert!(why.contains("Update it first"), "{why}");
     let mut nowhere = expected.clone();
     nowhere.to.addresses = vec!["127.0.0.1:1".into()];
-    let refused = net.app.post::<Moved>("/v1/gateway/out", &nowhere).await;
+    let refused = goes_out(&net.app, &nowhere).await;
     let why = refused.unwrap_err().to_string();
     assert!(why.contains("atlas can't reach maximus"), "{why}");
 
     let worker = net.gpu.client();
-    let asks = worker.post::<Moved>("/v1/gateway/out", &expected).await;
+    let asks = goes_out(&worker, &expected).await;
     let why = asks.unwrap_err().to_string();
     assert!(why.contains("only a client"), "{why}");
-    let from = json!({ "from": net.gpu.device() });
-    let asks = worker.post::<Expected>("/v1/gateway/expect", &from).await;
+    let from = net.gpu.device();
+    let asks = worker.ask(ExpectGateway { from }).await;
     assert!(asks.is_err());
 
     is_called_off(&net.atlas).await;
     other.is_as_before().await;
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
-    net.app
-        .post::<Moved>("/v1/gateway/out", &expected)
-        .await
-        .unwrap();
+    goes_out(&net.app, &expected).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -852,7 +879,7 @@ async fn a_move_out_that_would_cut_a_device_off_changes_nothing() {
 
     let mut expected = other.expects(&net.atlas).await;
     expected.to.addresses.push("127.0.0.1:1".into());
-    let refused = net.app.post::<Moved>("/v1/gateway/out", &expected).await;
+    let refused = goes_out(&net.app, &expected).await;
     let refused = refused.unwrap_err().to_string();
     assert!(
         refused.starts_with("laptop can't reach maximus"),
@@ -967,6 +994,13 @@ async fn a_move_out_that_is_given_up_on(puts: Puts) {
     net.atlas.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     assert_eq!(net.atlas.config().calls_off.len(), 1);
+    let again = Expected {
+        to: other.app.paired().moved(),
+        release: Version::own().to_string(),
+        ticket: Hidden("used".into()),
+    };
+    let refused = goes_out(&net.app, &again).await.unwrap_err().to_string();
+    assert!(refused.contains("was called off"), "{refused}");
     other.computer.run(&[]);
     is_called_off(&net.atlas).await;
     other.is_as_before().await;
@@ -1015,16 +1049,16 @@ async fn an_older_gateway_moves_to_a_newer_one_with_its_secrets() {
         database: Bytes(std::fs::read(old.join("gateway.db")).unwrap()),
         secrets: Lent(serde_json::from_slice(&secrets).unwrap()),
     };
-    client::hand_in(&expected.to, &expected.ticket, &take)
-        .await
-        .unwrap();
+    let (tls, _) = tls::noting().unwrap();
+    let http = reqwest::Client::builder().tls_backend_preconfigured(tls);
+    let to = format!("https://{}/v1/gateway/take", expected.to.addresses[0]);
+    let asks = http.build().unwrap().post(to).json(&take);
+    let taken = asks.bearer_auth(&expected.ticket.0).send().await.unwrap();
+    assert!(taken.status().is_success(), "{taken:?}");
     let key = DeviceKey::load_or_create(&net.atlas.home.join("device.key")).unwrap();
     net.atlas.stop();
     let atlas = Client::new(expected.to.paired(net.atlas.device()), key).unwrap();
-    let settles = async || {
-        let stays = Settle { stays: true };
-        atlas.post::<()>("/v1/gateway/settle", &stays).await
-    };
+    let settles = async || atlas.ask(SettleMove { stays: true }).await;
     meh_testing::until(settles, Result::is_ok).await.unwrap();
 
     let new = Client::new(net.app.paired().with(&expected.to), net.key.clone()).unwrap();

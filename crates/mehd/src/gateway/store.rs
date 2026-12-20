@@ -9,7 +9,7 @@ use super::{
         log,
         secrets::{self, Secrets},
     },
-    components::{agents, connectors, devices, extensions, skills, usage},
+    components::{agents, connectors, devices, extensions, members, skills, usage},
     shared::settings::{Settings, StagedSettings},
 };
 use crate::{
@@ -108,7 +108,8 @@ const STEPS: [Step; 22] = [
     Step::Sql(connectors::SERVICES),
     Step::Code(connectors::own_servers_are_connectors_for_one_project),
 ];
-const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
+const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
+const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
 
 pub struct Store {
     durable: Database,
@@ -139,19 +140,23 @@ pub fn look(path: &Path) -> Result<Settings> {
 }
 
 pub fn has_secrets(path: &Path) -> bool {
-    path.exists() && count_secrets(path).is_none_or(|count| count > 0)
+    has_any(path, &SECRETS)
 }
 
-fn count_secrets(path: &Path) -> Option<i64> {
+fn has_any(path: &Path, of: &[(&str, &str)]) -> bool {
+    path.exists() && count(path, of).is_none_or(|count| count > 0)
+}
+
+fn count(path: &Path, of: &[(&str, &str)]) -> Option<i64> {
     let db = Connection::open(path).ok()?;
-    let count = |table: &&str| match has_table(&db, table).ok()? {
+    let count = |(table, which): &(&str, &str)| match has_table(&db, table).ok()? {
         false => Some(0),
         true => {
-            let all = format!("SELECT count(*) FROM {table}");
+            let all = format!("SELECT count(*) FROM {table} WHERE {which}");
             db.query_row(&all, [], |row| row.get(0)).ok()
         }
     };
-    HOLD_SECRETS.iter().map(count).sum()
+    of.iter().map(count).sum()
 }
 
 fn has_table(db: &Connection, table: &str) -> Result<bool> {
@@ -163,14 +168,14 @@ pub fn empty_secrets(path: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(true);
     }
-    if !has_secrets(path) && !private::beside(path).any(|file| file.exists()) {
+    if !has_any(path, &KEYS) && !private::beside(path).any(|file| file.exists()) {
         return Ok(true);
     }
     let db = open(path, "FULL")?;
-    if has_secrets(path) {
-        for table in HOLD_SECRETS {
+    if has_any(path, &KEYS) {
+        for (table, which) in KEYS {
             if has_table(&db, table)? {
-                db.execute(&format!("DELETE FROM {table}"), [])?;
+                db.execute(&format!("DELETE FROM {table} WHERE {which}"), [])?;
             }
         }
     }

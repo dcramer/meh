@@ -28,6 +28,13 @@ pub fn secrets(gateway: &Path) -> BTreeMap<String, String> {
     all.map(Result::unwrap).collect()
 }
 
+pub fn receipt_key(gateway: &Path) -> String {
+    let db = Connection::open(gateway.join("gateway.db")).unwrap();
+    let key = "SELECT held FROM kept WHERE kind = 'receipt-key'";
+    let key: String = db.query_row(key, [], |row| row.get(0)).unwrap();
+    serde_json::from_str(&key).unwrap()
+}
+
 pub fn keeps(gateway: &Path, secret: &str) -> bool {
     secrets(gateway).values().any(|it| it.contains(secret))
 }

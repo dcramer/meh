@@ -2,8 +2,14 @@ use super::*;
 use crate::gateway::{
     bench::{Bench, allow, project},
     components::github::tests::{HOUR, Pretend, is_signed_in, session, shows_no_token},
+    http,
+    shared::access::Moving,
 };
-use meh_proto::id::ProjectId;
+use axum::{body::Body, http::Request};
+use meh_link::api::{endpoint, moving::SendGateway};
+use meh_proto::id::{DeviceId, ProjectId};
+use std::task::{Context, Waker};
+use tower_service::Service;
 
 const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
 
@@ -147,6 +153,35 @@ async fn the_gateway_waits_for_a_renewal_before_it_goes() {
     let answers = async { github.may_answer.add_permits(1) };
     tokio::join!(goes, answers);
     assert_eq!(kept_token(&bench), has("gho-2"));
+}
+
+#[tokio::test]
+async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    github.answers_nothing_yet();
+    is_signed_in(&bench, now_ms() + HOUR / 4);
+    has_asked(&github, 1).await;
+    let (app, from) = (bench.gateway.id(), DeviceId::made_at(2));
+    let ticket = bench.gateway.core().access.expect(app, from);
+    let name = "atlas".to_owned();
+    let sent = endpoint::write(&SendGateway { from, name }).unwrap();
+    let request = Request::put(sent.path)
+        .header("authorization", format!("Bearer {}", ticket.0))
+        .body(Body::from("a database"))
+        .unwrap();
+    let mut router = http::router(bench.gateway.clone());
+    let mut asking = Box::pin(router.call(request));
+    let mut nothing_wakes = Context::from_waker(Waker::noop());
+    let answer = asking.as_mut().poll(&mut nothing_wakes);
+    assert!(answer.is_pending(), "it waits for the renewal");
+    drop(asking);
+    github.may_answer.add_permits(1);
+    it_ends(&bench).await;
+    drop(bench.gateway.stands_still().await.unwrap());
+    let core = bench.gateway.core();
+    assert!(core.access.expects(&ticket));
+    assert!(matches!(core.access.moving(), Moving::No));
 }
 
 #[tokio::test]

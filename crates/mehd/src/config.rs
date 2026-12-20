@@ -13,11 +13,14 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString, io, net::IpAddr, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration,
+    ffi::OsString, io, net::IpAddr, os::unix::fs::PermissionsExt, path::PathBuf, sync::Mutex,
+    time::Duration,
 };
 use tokio::sync::watch;
 
 const ANSWERS: Duration = Duration::from_secs(15);
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -142,6 +145,14 @@ impl Config {
         replace_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
     }
 
+    pub fn change<T>(home: &Home, change: impl FnOnce(&mut Self) -> T) -> io::Result<T> {
+        let _alone = ONE_AT_A_TIME.lock().unwrap();
+        let mut config = Self::load(home)?;
+        let done = change(&mut config);
+        config.save(home)?;
+        Ok(done)
+    }
+
     pub fn belongs_to(&self) -> Option<&str> {
         match &self.role {
             Role::Gateway { .. } => Some("itself, as a gateway"),
@@ -208,13 +219,10 @@ impl Config {
             Role::Gateway { listen: held, .. } if listen.is_empty() || *held == listen => {
                 return Ok(());
             }
+            Role::Gateway { listen: held, .. } => *held = listen,
             role => {
-                let held = match role {
-                    Role::Gateway { port, .. } => Some(*port),
-                    _ => None,
-                };
                 *role = Role::Gateway {
-                    port: held.unwrap_or_else(|| free_port(&listen)),
+                    port: free_port(&listen),
                     listen,
                     from: None,
                     to: None,
@@ -301,6 +309,54 @@ mod tests {
         assert_eq!(home_from(None).0, usual);
         assert_eq!(home_from(Some("".into())).0, usual);
         assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));
+    }
+
+    #[test]
+    fn changes_at_the_same_time_all_stay() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.clone());
+        let config = Config::load(&home).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| Config::change(&home, |config| config.name.push('!')).unwrap());
+            }
+        });
+        let name = Config::load(&home).unwrap().name;
+        assert_eq!(name, config.name + "!!!!!!!!");
+    }
+
+    #[test]
+    fn a_new_address_to_listen_at_changes_nothing_about_a_move() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.clone());
+        let mut config = Config::load(&home).unwrap();
+        let paired = Box::new(Paired {
+            device: config.device,
+            gateway: DeviceId::made_at(1),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "atlas".into(),
+            addresses: vec![],
+            certificate: meh_link::pairing::Bytes(vec![]),
+        });
+        let before = Some(Before {
+            paired: paired.clone(),
+            hosted: None,
+        });
+        config.role = Role::Gateway {
+            listen: vec![],
+            port: PORTS.start,
+            from: before.clone(),
+            to: Some(paired.clone()),
+        };
+        let listen: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap()];
+        config.become_gateway(&home, listen.clone()).unwrap();
+        let stays = Role::Gateway {
+            listen,
+            port: PORTS.start,
+            from: before,
+            to: Some(paired),
+        };
+        assert_eq!(Config::load(&home).unwrap().role, stays);
     }
 
     #[test]

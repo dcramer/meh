@@ -810,15 +810,6 @@ impl Shell {
     ) {
         let hub = self.hub.read(cx);
         let now = hub.gateway_name();
-        let cut_off = devices::cut_off_by(&hub.index, to);
-        if !cut_off.is_empty() {
-            let names: Vec<_> = cut_off.iter().map(|id| hub.device_name(*id)).collect();
-            let words = format!(
-                "{name} is in WSL, where only its own PC can connect to it. {} couldn't. Install Tailscale in it first.",
-                words::all(&names)
-            );
-            return self.cant(words, cx);
-        }
         self.confirm(
             format!("Make {name} your gateway?"),
             format!(
