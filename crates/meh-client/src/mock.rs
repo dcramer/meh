@@ -52,6 +52,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, TurnEnd, Usage},
+    gist,
     id::{DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
@@ -722,11 +723,7 @@ impl Mock {
             .find(|(_, info)| info.online)
             .map(|(id, _)| *id)
             .unwrap_or(self.0.paired.gateway);
-        let title = start
-            .title
-            .clone()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| title_from(&start.content));
+        let title = gist::title(start.title.as_deref(), &start.content);
         let first = Event {
             seq: 1,
             at_ms,
@@ -971,16 +968,6 @@ fn plain_text(blocks: &[Block]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn title_from(blocks: &[Block]) -> String {
-    let text = plain_text(blocks);
-    let line = text.lines().next().unwrap_or("New thread").trim();
-    if line.is_empty() {
-        return "New thread".into();
-    }
-    let truncated: String = line.chars().take(60).collect();
-    truncated
 }
 
 fn find_ranges(haystack: &str, needle: &str) -> Vec<std::ops::Range<usize>> {

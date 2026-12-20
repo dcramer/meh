@@ -6,7 +6,16 @@ use crate::{
 const MOST: usize = 160;
 const MOST_OF_A_QUESTION: usize = 1200;
 
-pub fn title(content: &[Block]) -> String {
+pub fn given(title: &str) -> Option<&str> {
+    Some(title.trim()).filter(|title| !title.is_empty())
+}
+
+pub fn title(its: Option<&str>, content: &[Block]) -> String {
+    let its = its.and_then(given);
+    its.map_or_else(|| title_from(content), str::to_owned)
+}
+
+fn title_from(content: &[Block]) -> String {
     const MAX: usize = 48;
     let text = content.iter().find_map(|block| match block {
         Block::Text { text } => text.lines().map(str::trim).find(|line| !line.is_empty()),
@@ -197,6 +206,16 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_is_called_what_it_was_given_or_else_what_was_asked() {
+        let asked = [Block::text("\nFix the race. It fails on Mondays.")];
+        assert_eq!(title(Some(" Mondays "), &asked), "Mondays");
+        for nothing in [None, Some(""), Some(" \n")] {
+            assert_eq!(title(nothing, &asked), "Fix the race");
+            assert_eq!(title(nothing, &[]), "New thread");
+        }
+    }
+
+    #[test]
     fn a_whole_question_keeps_its_lines() {
         assert_eq!(
             whole_question("Drop `old`?\n\n- **Yes:** it's unused\n- **No**\n"),
@@ -282,7 +301,7 @@ mod tests {
 
     #[test]
     fn titles_are_short() {
-        let title = |text: &str| title(&[Block::text(text)]);
+        let title = |text: &str| title(None, &[Block::text(text)]);
         assert_eq!(title("\n Fix the race. Then test it."), "Fix the race");
         assert_eq!(title("Why is CI red?"), "Why is CI red?");
         assert_eq!(
@@ -291,6 +310,6 @@ mod tests {
         );
         let long = title("Two concurrent requests can both see an expired token and refresh");
         assert_eq!(long, "Two concurrent requests can both see an expired…");
-        assert_eq!(super::title(&[]), "New thread");
+        assert_eq!(super::title(None, &[]), "New thread");
     }
 }

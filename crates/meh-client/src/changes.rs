@@ -11,6 +11,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, Event, EventKind, TurnEnd},
+    gist,
     id::{DeviceId, ThreadId},
     thread::Summary,
 };
@@ -364,8 +365,8 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
             })
         }
         ToThread::RenameThread(asked) => {
-            let title = asked.title.trim();
-            (summary.title != title && !title.is_empty()).then(|| EventKind::Renamed {
+            let title = gist::given(&asked.title)?;
+            (summary.title != title).then(|| EventKind::Renamed {
                 title: title.to_owned(),
             })
         }

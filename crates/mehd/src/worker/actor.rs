@@ -33,6 +33,7 @@ use handing::wasnt_taken;
 use meh_proto::{
     content::Block,
     event::{CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
+    gist,
     id::{DeviceId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
@@ -520,10 +521,7 @@ impl Actor {
             }
             Command::Choose(_) => {}
             Command::Rename(title) => {
-                let title = title.trim().to_owned();
-                if title.is_empty() {
-                    return Err(WorkerError::Empty);
-                }
+                let title = gist::given(&title).ok_or(WorkerError::Empty)?.to_owned();
                 let mut local = self.next_local();
                 local.titled = true;
                 self.commit(Change {

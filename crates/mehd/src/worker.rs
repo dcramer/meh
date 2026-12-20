@@ -913,9 +913,8 @@ impl Worker {
         if store.with(|store| store.was_deleted(thread))? {
             return Err(WorkerError::Deleted);
         }
-        let title = new.title.filter(|title| !title.trim().is_empty());
-        let titled = title.is_some();
-        let title = title.unwrap_or_else(|| gist::title(&new.content));
+        let titled = new.title.as_deref().and_then(gist::given).is_some();
+        let title = gist::title(new.title.as_deref(), &new.content);
         let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
         let tree =
             meh_telemetry::blocking(move || worktree::create(&repo, &root, &name, &from)).await??;

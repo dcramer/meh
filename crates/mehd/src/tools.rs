@@ -1023,10 +1023,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         message: None,
     };
     let thread = new.id;
-    let title = new
-        .title
-        .clone()
-        .unwrap_or_else(|| gist::title(&new.content));
+    let title = gist::title(new.title.as_deref(), &new.content);
     let mut computer = desk.own();
     if on == here {
         let its = desk.share_files(thread, &thread.to_string(), &files)?;

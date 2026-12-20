@@ -882,7 +882,7 @@ fn listed(
         seq: 1,
         at_ms: now_ms,
         kind: EventKind::Created {
-            title: (start.title.clone()).unwrap_or_else(|| gist::title(content)),
+            title: gist::title(start.title.as_deref(), content),
             profile: start.profile,
             choice: start.choice.clone(),
             parent: start.parent,
