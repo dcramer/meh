@@ -166,7 +166,6 @@ private struct SkillList: View {
         .frame(height: height)
         .background(look.pop)
         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-        .overlay { RoundedRectangle(cornerRadius: Rounded.popup).strokeBorder(look.line, lineWidth: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Skills")
         .named("Skills")

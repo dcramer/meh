@@ -149,7 +149,6 @@ impl Shell {
         let size = window.viewport_size();
         let is_roomy = size.height >= ROOM_TO_SPARE;
         let (look, sky) = (look(cx), face.read(cx).sky(cx));
-        let is_day = face.read(cx).is_day();
         let edge = || div().flex_grow(1.).flex_shrink_0().min_h(px(28.));
         let questions = div()
             .id("setup")
@@ -204,7 +203,6 @@ impl Shell {
                         .h_full()
                         .overflow_hidden()
                         .bg(sky.ground)
-                        .when(!is_day, |side| side.border_l_1().border_color(look.raise))
                         .child(face.clone()),
                 )
             })

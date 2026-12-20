@@ -709,9 +709,6 @@ impl Shell {
             .h(px(20.))
             .px(px(7.))
             .rounded(px(5.))
-            .border_1()
-            .border_dashed()
-            .border_color(look(cx).line)
             .text_size(px(12.))
             .text_color(look(cx).faint)
             .on_click(cx.listener(move |shell, _, window, cx| {

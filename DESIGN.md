@@ -17,7 +17,7 @@ colors:
     rail: "#0c0d0e"
     raise: "#28292c"
     raise-2: "#36373a"
-    pop: "#26272a"
+    pop: "#2f3033"
     line: "#3c3d40"
     text: "#f1efeb"
     quiet: "#acabaa"
@@ -31,8 +31,8 @@ colors:
     ink: "#ffffff"
     rail: "#ebe9e5"
     raise: "#f0eeea"
-    raise-2: "#e1dfdb"
-    pop: "#ffffff"
+    raise-2: "#d8d6d2"
+    pop: "#e2e0dc"
     line: "#d5d3cf"
     text: "#1b1c1e"
     quiet: "#555658"
@@ -152,7 +152,7 @@ system's own menus and keyboard are up to each app.
 ## Elevation & Depth
 
 - **No shadows, and no borders to set a box apart.** Give it a ground that differs enough to see. The sidebar is darkest, then
-  the page, then cards and the composer, then what you said. Only a popup also gets a `line`.
+  the page, then cards and the composer, then popups, then what you said.
 - **A field is `raise-2` and never gets an outline.** `ui::input` draws them all.
 - **What you point at is fainter than what's chosen.** Choosing something never moves what's next to it.
 - **A toast is `text` with `ink` on it:** what happened on top, why below.

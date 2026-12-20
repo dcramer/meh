@@ -84,7 +84,11 @@ fn a_ground_can_be_told_from_what_it_is_on() {
             (its.raise, its.ink, 1.1),
             (its.raise_2, its.ink, 1.2),
             (its.raise_2, its.panel, 1.12),
-            (its.raise_2, its.pop, 1.15),
+            (its.pop, its.ink, 1.2),
+            (its.pop, its.rail, 1.05),
+            (its.pop, its.raise, 1.05),
+            (its.raise_2, its.pop, 1.05),
+            (its.raise_3, its.pop, 1.15),
         ] {
             let found = one.contrast(other);
             assert!(found >= least, "{name}: {one} on {other} is {found}");

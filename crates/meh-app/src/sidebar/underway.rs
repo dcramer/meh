@@ -77,7 +77,7 @@ impl Shell {
             .relative()
             .bg(if is_open { look.pick } else { look.hover })
             .hover(|style| style.bg(look.pick))
-            .child(self.spots.record_borderless(SPOT.into()))
+            .child(self.spots.record(SPOT.into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if shows == Some(Shows::Ready) {
                     shell.restart_app(cx);

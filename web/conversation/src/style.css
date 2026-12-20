@@ -390,12 +390,12 @@ figcaption code { font-size: 12px; }
 .plot .hair { stroke: var(--faint); opacity: 0; }
 .plot .hair.on { opacity: 1; }
 .plot .looking [data-at]:not(.on) { opacity: 0.45; }
-.menu { position: fixed; z-index: 5; min-width: 160px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--pop); font-size: var(--control); line-height: 20px; color: var(--text); user-select: none; -webkit-user-select: none; }
+.menu { position: fixed; z-index: 5; min-width: 160px; padding: 6px; border-radius: 10px; background: var(--pop); font-size: var(--control); line-height: 20px; color: var(--text); user-select: none; -webkit-user-select: none; }
 .menu > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 9px; border-radius: 6px; outline: none; }
 .menu > button:is(:hover, :focus) { background: var(--raise-3); }
 .menu .icon { stroke: var(--quiet); }
 .menu > .when { padding: 4px 9px 5px; font-size: 12px; line-height: 18px; color: var(--quiet); }
-.tip { position: absolute; top: 4px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--pop); font-size: 12px; line-height: 18px; color: var(--quiet); pointer-events: none; white-space: nowrap; max-width: 100%; }
+.tip { position: absolute; top: 4px; padding: 6px 10px; border-radius: 10px; background: var(--pop); font-size: 12px; line-height: 18px; color: var(--quiet); pointer-events: none; white-space: nowrap; max-width: 100%; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
 .key.line { height: 3px; width: 12px; vertical-align: 4px; }
 .under { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; padding: 8px 0 4px; font-size: 12px; color: var(--quiet); }
@@ -409,8 +409,8 @@ figcaption code { font-size: 12px; }
 .bar-line i { height: 14px; border-radius: 0 4px 4px 0; }
 .bar-value { font-variant-numeric: tabular-nums; }
 
-.app { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.app figcaption { padding: 8px calc(var(--bleed) - 1px); font-size: 12px; color: var(--faint); background: var(--raise); }
+.app { border-radius: 12px; overflow: hidden; background: var(--raise); }
+.app figcaption { padding: 8px var(--bleed); font-size: 12px; color: var(--faint); }
 .app figcaption .name { color: var(--code); }
 .stage { position: relative; overflow: hidden; }
 .frame { position: relative; }

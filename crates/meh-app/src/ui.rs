@@ -547,12 +547,10 @@ pub fn popup(cx: &App) -> Div {
         .flex()
         .flex_col()
         .rounded(px(10.))
-        .border_1()
-        .border_color(look.line)
         .bg(look.pop)
         .text_color(look.text)
         .text_size(CONTROL)
-        .p(px(5.))
+        .p(px(6.))
 }
 
 pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {

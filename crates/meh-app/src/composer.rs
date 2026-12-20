@@ -934,7 +934,7 @@ impl Shell {
             )
             .child(chips)
             .child(self.holes.record())
-            .child(self.spots.record("composer".into()))
+            .child(self.spots.record_borderless("composer".into()))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
                 shell.attach_files(paths.paths().to_vec(), window, cx);

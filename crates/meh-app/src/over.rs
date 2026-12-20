@@ -1022,7 +1022,7 @@ impl Shell {
         let popup = ui::popup(cx)
             .w(ui::MENU)
             .child(rows)
-            .child(self.spots.record("inside".into()));
+            .child(self.spots.record_borderless("inside".into()));
         let popup = ui::float(popup, ("inside", inside.opened), &self.holes, cx);
         let row = ("opens", inside.of);
         let (anchor, at) = self.spots.beside(row, "list", ui::MENU, size.width);
@@ -1149,7 +1149,7 @@ impl Shell {
             .when(matches!(list.kind, Kind::Models), |popup| {
                 popup.children(self.render_model_notes(cx))
             })
-            .child(self.spots.record("list".into()))
+            .child(self.spots.record_borderless("list".into()))
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
                 let inside = match &shell.over {
                     Some(Over::List(list)) => list.inside.is_some(),

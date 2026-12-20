@@ -80,7 +80,7 @@ impl Shell {
         let icon = Some(button.icon.as_str()).filter(|icon| ui::has_icon(icon));
         let icon = ui::icon(icon.unwrap_or("circle")).text_color(look(cx).quiet);
         ui::icon_button_with(icon, id.clone(), button.name.clone(), &self.holes, cx)
-            .child(self.spots.record_borderless(id.clone().into()))
+            .child(self.spots.record(id.clone().into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if button.choices.is_empty() {
                     return shell.press_on_screen(button.id.clone(), None, cx);
