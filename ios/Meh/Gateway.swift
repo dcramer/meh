@@ -88,14 +88,71 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let gateway: Bool
     let you: Bool
     let online: Bool
+    let worker: Bool
+    let agents: [String]
+    let installingAgents: [String]
     let system: String
     let release: String
 }
 
-struct ProfileInfo: Codable, Identifiable, Sendable {
+struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let online: Bool
+    let signedIn: Bool
+    let installing: Bool
+    let installed: Bool
+    let canSignIn: Bool
+    let detail: String
+}
+
+struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let agent: String
+    let harness: String
+    let icon: String
+    let account: String
+    let group: String?
+    let needsSignIn: Bool
+    let isShared: Bool
+    let canSignInAgain: Bool
+    let signInMethod: String?
+    let devices: [ProfileDevice]
+    let removeSummary: String
+    let limitsAbout: String?
+}
+
+struct SignInWay: Codable, Identifiable, Equatable, Sendable {
+    let by: String
+    let name: String
+    let detail: String
+    var id: String { by }
+}
+
+struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
+    let harness: String
+    let name: String
+    let shortName: String
+    let icon: String
+    let keyTitle: String
+    let keyPlaceholder: String
+    let siteName: String
+    let ways: [SignInWay]
+    var id: String { harness }
+}
+
+struct SignInPrompt: Equatable, Sendable {
+    let profile: String
+    let device: String
+}
+
+struct AgentSignInState: Codable, Equatable, Sendable {
+    let stage: String
+    let url: String?
+    let code: String?
+    let complaint: String?
 }
 
 struct StartPlace: Codable, Identifiable, Equatable, Sendable {
@@ -134,6 +191,8 @@ private struct ViewHeard: Codable {
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
     let profiles: [ProfileInfo]
+    let groups: [String]
+    let agentChoices: [AgentChoice]
     let news: RowState?
     let unread: [NotificationLine]
     let history: NotificationHistory?
@@ -219,6 +278,10 @@ final class Gateway {
     var projects: [ProjectInfo] = []
     var devices: [DeviceInfo] = []
     var profiles: [ProfileInfo] = []
+    var groups: [String] = []
+    var agentChoices: [AgentChoice] = []
+    var signInPrompt: SignInPrompt?
+    var chatGptCallback: String?
     private(set) var start: StartChoices?
     private(set) var models: [String: Models] = [:]
     private(set) var news: RowState?
@@ -398,6 +461,14 @@ final class Gateway {
             if let ask = PageAsk(said) { pageAsked?(ask) }
         case "go": goTo = said["thread"] as? String
         case "start_over": startOver = said["project"] as? String
+        case "sign_in":
+            if let profile = said["profile"] as? String, let device = said["device"] as? String {
+                signInPrompt = SignInPrompt(profile: profile, device: device)
+            }
+        case "chatgpt_callback":
+            if let back = said["back"] as? String {
+                chatGptCallback = back
+            }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -485,6 +556,8 @@ final class Gateway {
         projects = view.projects
         devices = view.devices
         profiles = view.profiles
+        groups = view.groups
+        agentChoices = view.agentChoices
         news = view.news
         unread = view.unread
         history = view.history

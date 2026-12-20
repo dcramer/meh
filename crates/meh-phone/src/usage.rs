@@ -68,7 +68,7 @@ fn card(
         })
         .collect();
     let note = if waits {
-        Some("Not signed in. Sign in from your computer.".to_owned())
+        Some("Not signed in.".to_owned())
     } else if windows.is_empty() {
         Some(limits.about)
     } else {

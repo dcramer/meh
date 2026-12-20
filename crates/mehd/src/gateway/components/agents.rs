@@ -1,5 +1,6 @@
 mod adding;
 mod chatgpt;
+mod handoff;
 mod leftover;
 mod profiles;
 mod requests;
@@ -37,6 +38,7 @@ use std::{
 };
 
 use chatgpt::ChatGpt;
+use handoff::Handoffs;
 use leftover::Leftover;
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 use tried::Tried;
@@ -56,6 +58,7 @@ pub struct State {
     found: Vec<FoundModels>,
     tried: Vec<Tried>,
     chatgpt: ChatGpt,
+    handoffs: Handoffs,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +90,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
         found: vec![],
         tried: vec![],
         chatgpt: ChatGpt::at(openai),
+        handoffs: Handoffs::default(),
     })
 }
 
@@ -125,6 +129,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     tried::forget(step, &[old]);
     forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
+    handoff::forget(step, &[old]);
     models_forgotten(step, &[old], &[])
 }
 
@@ -133,6 +138,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     tried::forget(step, devices);
     forget_found(step, devices);
     chatgpt::forget(step, devices);
+    handoff::forget(step, devices);
     models_forgotten(step, devices, profiles)
 }
 

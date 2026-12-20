@@ -1,4 +1,8 @@
-use super::{Hidden, endpoint::endpoint};
+use super::{
+    Hidden,
+    endpoint::endpoint,
+    settings::{Change, Grouped, Named},
+};
 use crate::shared::{
     State,
     setting::{CantSet, Setting},
@@ -16,7 +20,7 @@ pub struct GetAccounts {
 }
 
 endpoint!(
-    GetAccounts: GET "/v2/devices/{device}/accounts" (device), Admin => Vec<SignedInAccount>
+    GetAccounts: GET "/v2/devices/{device}/accounts" (device), Profiles => Vec<SignedInAccount>
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,7 +39,7 @@ pub struct AddProfile {
     pub from: ProfileSource,
 }
 
-endpoint!(AddProfile: POST "/v2/profiles" (), Admin => ProfileId);
+endpoint!(AddProfile: POST "/v2/profiles" (), Profiles => ProfileId);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -65,13 +69,60 @@ pub struct StartAgentSignIn {
 }
 
 endpoint!(
-    StartAgentSignIn: POST "/v2/devices/{device}/sign-ins" (device), Admin => AgentSignInStarted
+    StartAgentSignIn: POST "/v2/devices/{device}/sign-ins" (device), Profiles => AgentSignInStarted
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSignInStarted {
     pub terminal: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum AgentSignInState {
+    Starting,
+    Open {
+        url: String,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    Checking,
+    Done {
+        #[serde(default)]
+        complaint: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetAgentSignIn {
+    pub device: DeviceId,
+    pub terminal: String,
+}
+
+endpoint!(
+    GetAgentSignIn: GET "/v2/devices/{device}/sign-ins/{terminal}" (device, terminal), Profiles => AgentSignInState
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SendAgentSignInCode {
+    pub device: DeviceId,
+    pub terminal: String,
+    pub code: Hidden,
+}
+
+endpoint!(
+    SendAgentSignInCode: POST "/v2/devices/{device}/sign-ins/{terminal}/code" (device, terminal), Profiles => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelAgentSignIn {
+    pub device: DeviceId,
+    pub terminal: String,
+}
+
+endpoint!(
+    CancelAgentSignIn: DELETE "/v2/devices/{device}/sign-ins/{terminal}" (device, terminal), Profiles => ()
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FinishAgentSignIn {
@@ -83,7 +134,7 @@ pub struct FinishAgentSignIn {
 }
 
 endpoint!(
-    FinishAgentSignIn: POST "/v2/devices/{device}/sign-ins/finish" (device), Admin => ProfileId
+    FinishAgentSignIn: POST "/v2/devices/{device}/sign-ins/finish" (device), Profiles => ProfileId
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +144,7 @@ pub struct StartChatGptSignIn {
     pub profile: Option<ProfileId>,
 }
 
-endpoint!(StartChatGptSignIn: POST "/v2/chatgpt/sign-in" (), Admin => ChatGptSignInStarted);
+endpoint!(StartChatGptSignIn: POST "/v2/chatgpt/sign-in" (), Profiles => ChatGptSignInStarted);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatGptSignInStarted {
@@ -109,14 +160,67 @@ pub struct FinishChatGptSignIn {
     pub group: Option<String>,
 }
 
-endpoint!(FinishChatGptSignIn: POST "/v2/chatgpt/sign-in/finish" (), Admin => ProfileId);
+endpoint!(FinishChatGptSignIn: POST "/v2/chatgpt/sign-in/finish" (), Profiles => ProfileId);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameProfile {
+    pub profile: ProfileId,
+    pub name: String,
+}
+
+endpoint!(RenameProfile: PUT "/v2/profiles/{profile}/name" (profile), Profiles => ());
+
+impl Setting for RenameProfile {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        Change::Name {
+            of: Named::Profile(self.profile),
+            name: self.name.clone(),
+        }
+        .apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        Change::Name {
+            of: Named::Profile(self.profile),
+            name: self.name.clone(),
+        }
+        .describe(state)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupProfile {
+    pub profile: ProfileId,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+endpoint!(GroupProfile: PUT "/v2/profiles/{profile}/group" (profile), Profiles => ());
+
+impl Setting for GroupProfile {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        Change::Group {
+            of: Grouped::Profile(self.profile),
+            group: self.group.clone(),
+        }
+        .apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        Change::Group {
+            of: Grouped::Profile(self.profile),
+            group: self.group.clone(),
+        }
+        .describe(state)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveProfile {
     pub profile: ProfileId,
 }
 
-endpoint!(RemoveProfile: DELETE "/v2/profiles/{profile}" (profile), Admin => ());
+endpoint!(RemoveProfile: DELETE "/v2/profiles/{profile}" (profile), Profiles => ());
 
 impl Setting for RemoveProfile {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
@@ -151,7 +255,12 @@ mod tests {
             profile,
             group: None,
         };
-        let shown = format!("{add:?} {finish:?}");
+        let code = SendAgentSignInCode {
+            device,
+            terminal: "sign-in-1".into(),
+            code: Hidden("4/hush".into()),
+        };
+        let shown = format!("{add:?} {finish:?} {code:?}");
         assert!(!shown.contains("hush"), "{shown}");
     }
 }

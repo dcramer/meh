@@ -9,6 +9,20 @@ pub enum Harness {
     Antigravity,
 }
 
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub name: &'static str,
+    pub hosts: &'static [&'static str],
+    pub ends: Ends,
+    pub refuses_with: &'static [&'static str],
+}
+
+#[derive(Clone, Copy)]
+pub enum Ends {
+    WithACodeToPaste { asked_for_with: &'static str },
+    WithACodeToEnterThere,
+}
+
 struct Named {
     name: &'static str,
     short: &'static str,
@@ -17,6 +31,7 @@ struct Named {
     main_limit: &'static str,
     other_ways: &'static [(&'static str, &'static str)],
     plan_token: Option<&'static str>,
+    site: Site,
 }
 
 const CLAUDE_CODE: Named = Named {
@@ -34,6 +49,14 @@ const CLAUDE_CODE: Named = Named {
         ("/login managed key", "Anthropic Console"),
     ],
     plan_token: Some("CLAUDE_CODE_OAUTH_TOKEN"),
+    site: Site {
+        name: "Claude",
+        hosts: &["claude.ai", "claude.com", "platform.claude.com"],
+        ends: Ends::WithACodeToPaste {
+            asked_for_with: "Paste code",
+        },
+        refuses_with: &["Couldn't log in: "],
+    },
 };
 
 const CODEX: Named = Named {
@@ -44,6 +67,12 @@ const CODEX: Named = Named {
     main_limit: "codex",
     other_ways: &[("apiKey", "Codex's own API key")],
     plan_token: None,
+    site: Site {
+        name: "ChatGPT",
+        hosts: &["auth.openai.com"],
+        ends: Ends::WithACodeToEnterThere,
+        refuses_with: &["Error logging in"],
+    },
 };
 
 const ANTIGRAVITY: Named = Named {
@@ -54,6 +83,14 @@ const ANTIGRAVITY: Named = Named {
     main_limit: "",
     other_ways: &[],
     plan_token: None,
+    site: Site {
+        name: "Google",
+        hosts: &["accounts.google.com"],
+        ends: Ends::WithACodeToPaste {
+            asked_for_with: "paste the authorization code",
+        },
+        refuses_with: &[],
+    },
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -79,12 +116,16 @@ impl FromStr for Harness {
 impl Harness {
     pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
 
-    fn named(self) -> &'static Named {
+    const fn named(self) -> &'static Named {
         match self {
             Self::ClaudeCode => &CLAUDE_CODE,
             Self::Codex => &CODEX,
             Self::Antigravity => &ANTIGRAVITY,
         }
+    }
+
+    pub const fn site(self) -> &'static Site {
+        &self.named().site
     }
 
     pub fn name(self) -> &'static str {

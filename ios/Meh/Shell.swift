@@ -5,6 +5,7 @@ enum Place: Hashable {
     case newThread
     case usage
     case settings
+    case profile(String)
     case notifications
     case nothing
 }
@@ -59,6 +60,8 @@ struct Shell: View {
     let acts: Acts
     @State var sidebarOut: Bool
     @Binding var place: Place
+    @State private var profileReturn: Place = .settings
+    @State private var promptedSignIn: SignInPrompt?
     @GestureState private var pulled: CGFloat = 0
     @State private var reserved: EdgeInsets?
     @Environment(Gateway.self) private var gateway
@@ -98,6 +101,26 @@ struct Shell: View {
         .modifier(Asking(acts: acts))
         .environment(acts)
         .onChange(of: acts.left) { place = .newThread }
+        .onChange(of: gateway.signInPrompt) { _, prompt in
+            if let prompt {
+                gateway.signInPrompt = nil
+                promptedSignIn = prompt
+            }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { promptedSignIn != nil },
+                set: { if !$0 { promptedSignIn = nil } }
+            )
+        ) {
+            if let prompt = promptedSignIn,
+               let profile = gateway.profiles.first(where: { $0.id == prompt.profile })
+            {
+                AddProfileSheet(existing: profile, initialDevice: prompt.device) { _ in
+                    promptedSignIn = nil
+                }
+            }
+        }
         .animation(Motion.usual, value: sidebarOut)
         .onChange(of: place) { _, now in
             if case .thread(let thread) = now {
@@ -188,9 +211,23 @@ struct Shell: View {
             case .newThread:
                 NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
             case .usage:
-                UsageScreen(showSidebar: showSidebar)
+                UsageScreen(showSidebar: showSidebar, back: { place = .settings }) { id in
+                    profileReturn = .usage
+                    place = .profile(id)
+                }
             case .settings:
-                SettingsScreen(showSidebar: showSidebar)
+                SettingsScreen(
+                    showSidebar: showSidebar,
+                    openProfile: { id in
+                        profileReturn = .settings
+                        place = .profile(id)
+                    },
+                    openUsage: { place = .usage }
+                )
+            case .profile(let id):
+                ProfileScreen(id: id, showSidebar: showSidebar) {
+                    place = profileReturn
+                }
             case .notifications:
                 NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
             case .nothing:

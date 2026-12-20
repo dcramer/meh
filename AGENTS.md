@@ -7,7 +7,7 @@
 - **A client is an interface to it.** It shows what the gateway says, and sends what someone wants. It never asks a
   device, goes through several, or works out what another client needs too. Design the gateway's API for that first.
 - **The desktop app is a full client:** it manages everything. **The iPhone app is a thin one:** it reads, answers and
-  starts threads, and manages nothing.
+  starts threads, and manages profiles.
 
 ## Commands
 `./dev` lists the rest.

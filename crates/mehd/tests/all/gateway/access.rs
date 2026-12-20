@@ -325,3 +325,57 @@ async fn a_phone_reads_starts_and_answers_threads() {
         phone.post::<Value>(&its, &command).await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_manages_profiles_without_admin_access() {
+    use meh_link::api::profiles::{
+        AddProfile, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
+    };
+    use meh_proto::profile::{Account, Harness};
+
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = phone(&net, &laptop).await;
+    let id = ProfileId::made_at(1);
+    let added = phone
+        .ask(AddProfile {
+            id,
+            group: None,
+            from: ProfileSource::Found {
+                harness: Harness::Antigravity,
+                account: Account::Subscription {
+                    email: None,
+                    plan: None,
+                },
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(added, id);
+    assert_eq!(net.gateway.index().state.profiles[&id].name, "Antigravity");
+
+    phone
+        .ask(RenameProfile {
+            profile: id,
+            name: "Neon".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(net.gateway.index().state.profiles[&id].name, "Neon");
+
+    phone
+        .ask(GroupProfile {
+            profile: id,
+            group: Some("Work".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        net.gateway.index().state.profiles[&id].group.as_deref(),
+        Some("Work")
+    );
+
+    phone.ask(RemoveProfile { profile: id }).await.unwrap();
+    assert!(!net.gateway.index().state.profiles.contains_key(&id));
+    is_refused("terminal", phone.get("/v1/terminals/one").await);
+}

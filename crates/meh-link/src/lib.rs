@@ -22,4 +22,5 @@ pub mod search;
 pub mod seen;
 pub mod servers;
 pub mod shared;
+pub mod sign_in;
 pub mod tls;

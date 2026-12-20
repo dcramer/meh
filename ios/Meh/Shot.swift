@@ -9,6 +9,7 @@ enum Screen: String, CaseIterable, Sendable {
     case new
     case usage
     case settings
+    case profile
     case devices
     case notifications
 

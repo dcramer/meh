@@ -2,10 +2,13 @@ import SwiftUI
 
 struct SettingsScreen: View {
     let showSidebar: () -> Void
+    let openProfile: (String) -> Void
+    let openUsage: () -> Void
     @State private var code: [String: Any]?
     @State private var making = false
     @State private var removing: DeviceInfo?
     @State private var unpairing = false
+    @State private var addingProfile = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -19,6 +22,47 @@ struct SettingsScreen: View {
                         ThemeRow()
                         SpeechRow()
                     }
+                    VStack(alignment: .leading, spacing: 12) {
+                        RowGroup(title: "Profiles") {
+                            if gateway.profiles.isEmpty {
+                                Panel {
+                                    Text("A profile is an agent and the account it uses.")
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                }
+                            } else {
+                                ForEach(gateway.profiles) { profile in
+                                    ProfileRow(profile: profile) { openProfile(profile.id) }
+                                }
+                            }
+                        }
+                        PlainButton(words: "Add profile") { addingProfile = true }
+                            .disabled(!gateway.devices.contains { $0.worker && $0.online })
+                    }
+                    Button(action: openUsage) {
+                        Panel {
+                            HStack(spacing: 14) {
+                                Icon(name: "gauge")
+                                    .foregroundStyle(look.quiet)
+                                    .frame(width: 20)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Usage")
+                                        .font(.sans(Size.control, .semibold))
+                                        .foregroundStyle(look.text)
+                                    Text("Limits and token totals")
+                                        .font(.control)
+                                        .foregroundStyle(look.quiet)
+                                }
+                                Spacer(minLength: 0)
+                                Icon(name: "chevron-left", size: 14)
+                                    .foregroundStyle(look.quiet)
+                                    .rotationEffect(.degrees(180))
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    }
+                    .buttonStyle(Press())
+                    .named("Usage")
                     VStack(alignment: .leading, spacing: 12) {
                         RowGroup(title: "Devices") {
                             ForEach(gateway.devices) { device in
@@ -70,6 +114,9 @@ struct SettingsScreen: View {
             }
         }
         .background(look.ink)
+        .sheet(isPresented: $addingProfile) {
+            AddProfileSheet { added in openProfile(added) }
+        }
         .onAppear {
             gateway.trouble = nil
             if Shot.asked?.screen == .devices { makeCode() }
@@ -97,6 +144,51 @@ struct SettingsScreen: View {
             }
             making = false
         }
+    }
+}
+
+private struct ProfileRow: View {
+    let profile: ProfileInfo
+    let open: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: open) {
+            Panel {
+                HStack(spacing: 14) {
+                    Icon(name: profile.icon, size: 22)
+                        .foregroundStyle(look.code)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(profile.name)
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                        Text(profile.account)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if let group = profile.group {
+                        Text(group)
+                            .font(.note)
+                            .foregroundStyle(look.quiet)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    }
+                    if profile.needsSignIn {
+                        StateMark(state: .needsYou)
+                    }
+                    Icon(name: "chevron-left", size: 14)
+                        .foregroundStyle(look.quiet)
+                        .rotationEffect(.degrees(180))
+                }
+            }
+        }
+        .buttonStyle(Press())
+        .named(profile.name)
     }
 }
 

@@ -17,24 +17,26 @@ A new way to lock a device out needs a way back that fits these rules.
 
 Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is the table:
 
-| | `read` | `operate` | `admin` | `work` | `app` | `member` |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Desktop app** | Yes | Yes | Yes | | Yes | Yes |
-| **Script** | Yes | Yes | Yes | | | Yes |
-| **Phone** | Yes | Yes | | | | Yes |
-| **Worker** | | | | Yes | | Yes |
-| **The gateway's own device** | Yes | Yes | Yes | Yes | | Yes |
+| | `read` | `operate` | `profiles` | `admin` | `work` | `app` | `member` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Desktop app** | Yes | Yes | Yes | Yes | | Yes | Yes |
+| **Script** | Yes | Yes | Yes | Yes | | | Yes |
+| **Phone** | Yes | Yes | Yes | | | | Yes |
+| **Worker** | | | | | Yes | | Yes |
+| **The gateway's own device** | Yes | Yes | Yes | Yes | Yes | | Yes |
 
 | Scope | For |
 | --- | --- |
 | **`read`** | Threads, the index, what was used |
 | **`operate`** | Starting and answering threads, and a new project. Nothing that loses work for good |
+| **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles |
 | **`admin`** | Everything else: devices, keys, settings, files, screens |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`app`** | Choosing the gateway, and letting an extension's program run. Only for somebody who sees the desktop app |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |
 
-- **A phone manages nothing,** since it's easier to lose. It can't say whether a device is yours either.
+- **A phone only manages profiles,** not devices, files or settings, since it's easier to lose. It can't say whether a
+  device is yours either.
 - **A `/v2` request doesn't compile without a scope.** For `/v1`, `gateway/access.rs` has it, and what isn't listed there
   needs `admin`.
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.

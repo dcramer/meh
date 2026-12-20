@@ -1,9 +1,10 @@
+pub use meh_link::sign_in::{Ends, Site};
 use meh_proto::profile::{Account, Harness};
 
 pub struct About {
     pub ways: &'static [Way],
     pub key: Key,
-    pub site: Site,
+    pub site: &'static Site,
     pub accounts: Accounts,
     pub limits: Limits,
 }
@@ -61,19 +62,6 @@ pub struct Key {
     pub starts: &'static str,
 }
 
-pub struct Site {
-    pub name: &'static str,
-    pub hosts: &'static [&'static str],
-    pub ends: Ends,
-    pub refuses_with: &'static [&'static str],
-}
-
-#[derive(Clone, Copy)]
-pub enum Ends {
-    WithACodeToPaste { asked_for_with: &'static str },
-    WithACodeToEnterThere,
-}
-
 pub struct Accounts {
     pub plan_starts: &'static str,
     pub plan_of: &'static str,
@@ -105,14 +93,7 @@ const CLAUDE_CODE: About = About {
         title: "Add a Claude API key",
         starts: "sk-ant-…",
     },
-    site: Site {
-        name: "Claude",
-        hosts: &["claude.ai", "claude.com", "platform.claude.com"],
-        ends: Ends::WithACodeToPaste {
-            asked_for_with: "Paste code",
-        },
-        refuses_with: &["Couldn't log in: "],
-    },
+    site: Harness::ClaudeCode.site(),
     accounts: Accounts {
         plan_starts: "Claude ",
         plan_of: "",
@@ -141,12 +122,7 @@ const CODEX: About = About {
         title: "Add an OpenAI API key",
         starts: "sk-…",
     },
-    site: Site {
-        name: "ChatGPT",
-        hosts: &["auth.openai.com"],
-        ends: Ends::WithACodeToEnterThere,
-        refuses_with: &["Error logging in"],
-    },
+    site: Harness::Codex.site(),
     accounts: Accounts {
         plan_starts: "",
         plan_of: "ChatGPT ",
@@ -180,14 +156,7 @@ const ANTIGRAVITY: About = About {
         title: "Add a Gemini API key",
         starts: "AIza…",
     },
-    site: Site {
-        name: "Google",
-        hosts: &["accounts.google.com"],
-        ends: Ends::WithACodeToPaste {
-            asked_for_with: "paste the authorization code",
-        },
-        refuses_with: &[],
-    },
+    site: Harness::Antigravity.site(),
     accounts: Accounts {
         plan_starts: "",
         plan_of: "",

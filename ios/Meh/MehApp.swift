@@ -105,6 +105,7 @@ struct Root: View {
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
         .onChange(of: look) { tellLook(look) }
         .onChange(of: gateway.hasView) { placeFirst() }
+        .onChange(of: gateway.profiles.isEmpty) { placeFirst() }
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
         .onChange(of: gateway.standing) {
             if gateway.standing == .unpaired { placed = false }
@@ -139,6 +140,11 @@ struct Root: View {
     }
 
     private func placeFirst() {
+        if shot?.screen == .profile, let first = gateway.profiles.first {
+            placed = true
+            place = .profile(first.id)
+            return
+        }
         guard gateway.hasView, !placed || place == .nothing else { return }
         placed = true
         let rows = gateway.sections.flatMap(\.rows)
@@ -148,6 +154,7 @@ struct Root: View {
         case .new: place = .newThread
         case .usage: place = .usage
         case .settings, .devices: place = .settings
+        case .profile: place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: place = .notifications
         default: place = first.map(Place.thread) ?? .nothing
         }
@@ -169,6 +176,9 @@ struct Root: View {
             return true
         case .usage:
             return gateway.usage.map { !$0.asking } ?? false
+        case .profile:
+            if case .profile = place { return gateway.standing == .online && placed }
+            return false
         case .new, .settings, .devices, .notifications:
             return gateway.standing == .online && placed
         }

@@ -6,7 +6,7 @@ use meh_link::{
     api::{
         connectors::{ChangeConnector, RemoveConnector},
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice},
-        profiles::RemoveProfile,
+        profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::{RemoveProject, RemoveProjectServer},
         settings::{Change, ChangeSettings},
     },
@@ -59,6 +59,8 @@ wanted!(
     ReplaceDevice,
     RemoveProject,
     RemoveProjectServer,
+    RenameProfile,
+    GroupProfile,
     RemoveProfile,
     ChangeConnector,
     RemoveConnector,

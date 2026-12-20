@@ -38,6 +38,12 @@ struct Sidebar: View {
 
     private var gutter: CGFloat { hide == nil ? 12 : 0 }
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var isInSettings: Bool {
+        switch place {
+        case .settings, .usage, .profile: true
+        default: false
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,13 +77,10 @@ struct Sidebar: View {
             .scrollDismissesKeyboard(.immediately)
             trouble
             if !isLooking {
-                VStack(spacing: Size.betweenThreads) {
-                    Line(icon: "gauge", words: "Usage", isOn: place == .usage) { go(.usage) }
-                    HStack(spacing: 2) {
-                        Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
-                        Bell(isOn: place == .notifications) { go(.notifications) }
-                            .padding(.trailing, Self.markColumn)
-                    }
+                HStack(spacing: 2) {
+                    Line(icon: "settings", words: "Settings", isOn: isInSettings) { go(.settings) }
+                    Bell(isOn: place == .notifications) { go(.notifications) }
+                        .padding(.trailing, Self.markColumn)
                 }
                 .padding(.top, 8)
             }
@@ -176,6 +179,7 @@ struct Sidebar: View {
             if let thread = place["thread"] as? String { .thread(thread) }
             else if place["new_thread"] != nil { .newThread }
             else if place["usage"] != nil { .usage }
+            else if let profile = place["profile"] as? String { .profile(profile) }
             else if place["settings"] != nil { .settings }
             else if place["notifications"] != nil { .notifications }
             else { nil }

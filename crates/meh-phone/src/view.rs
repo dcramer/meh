@@ -1,3 +1,4 @@
+use crate::profiles;
 use meh_client::{
     notifications::{self, History},
     now_ms,
@@ -7,7 +8,7 @@ use meh_client::{
     search, sidebar,
     system::{System, device_icon},
 };
-use meh_link::{api::Index, shared::Where};
+use meh_link::{api::Index, pairing::DeviceKind, shared::Where};
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
@@ -56,7 +57,7 @@ fn one_found(found: search::Found) -> Value {
         sidebar::Place::Project(project) => json!({"project": project}),
         sidebar::Place::NewThread => json!({"new_thread": true}),
         sidebar::Place::Settings(page) => json!({"settings": page.name()}),
-        sidebar::Place::Profile(_) => json!({"usage": true}),
+        sidebar::Place::Profile(id) => json!({"profile": id}),
         sidebar::Place::Notifications => json!({"notifications": true}),
         _ => json!({"elsewhere": true}),
     };
@@ -178,17 +179,32 @@ pub fn build(
                 "gateway": device.gateway.is_some(),
                 "you": *id == own,
                 "online": worker.map(|it| it.online).or(app.map(|it| it.online)).unwrap_or(false),
+                "worker": device.kind == DeviceKind::Computer,
+                "agents": worker.map(|it| {
+                    meh_proto::profile::Harness::ALL
+                        .into_iter()
+                        .filter(|harness| meh_link::place::presence(it, *harness) == meh_link::place::Presence::Here)
+                        .map(meh_proto::profile::Harness::slug)
+                        .collect::<Vec<_>>()
+                }).unwrap_or_default(),
+                "installing_agents": worker.map(|it| {
+                    meh_proto::profile::Harness::ALL
+                        .into_iter()
+                        .filter(|harness| matches!(
+                            meh_link::place::presence(it, *harness),
+                            meh_link::place::Presence::Coming | meh_link::place::Presence::ComingOrFailed
+                        ))
+                        .map(meh_proto::profile::Harness::slug)
+                        .collect::<Vec<_>>()
+                }).unwrap_or_default(),
                 "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),
                 "release": worker.map(|it| it.update.release.clone()).or(app.map(|it| it.release.clone())).unwrap_or_default(),
             })
         })
         .collect();
-    let profiles: Vec<Value> = index
-        .state
-        .profiles
-        .iter()
-        .map(|(id, profile)| json!({"id": id, "name": profile.name, "agent": profile.harness.short_name()}))
-        .collect();
+    let profiles = profiles::list(index);
+    let groups = profiles::groups(index);
+    let agent_choices = profiles::agent_choices();
     json!({
         "heard": "view",
         "greeting": say(Moment::NewThread, now_ms()),
@@ -200,6 +216,8 @@ pub fn build(
         "projects": projects,
         "devices": devices,
         "profiles": profiles,
+        "groups": groups,
+        "agent_choices": agent_choices,
         "news": notifications::news(index).map(state),
         "unread": notifications::unread(index, now),
         "history": history.map(|all| {

@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{
-    is_set_up_again, models_found,
+    handoff, is_set_up_again, models_found,
     profiles::{New, is_another, no_keys_for, takes},
     remember_models, remembered_models,
 };
@@ -128,7 +128,7 @@ fn adds(
     new: New,
     models: Option<(DeviceId, Vec<Model>)>,
 ) -> Result<ProfileId> {
-    let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
+    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let harness = new.harness;
@@ -226,7 +226,15 @@ pub(super) async fn start(
     asked: StartAgentSignIn,
 ) -> Result<AgentSignInStarted> {
     is_wanted(&gateway, &caller, asked.device, asked.harness)?;
-    relayed(gateway, caller, asked).await
+    let started = relayed(gateway.clone(), caller.clone(), asked).await?;
+    handoff::watch(
+        &gateway,
+        &caller,
+        asked.device,
+        asked.harness,
+        &started.terminal,
+    );
+    Ok(started)
 }
 
 pub(super) async fn finish(

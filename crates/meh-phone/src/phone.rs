@@ -2,7 +2,7 @@ use crate::{
     drafts::{self, Drafts},
     models::Models,
     naming::name_to_pair_with,
-    skills,
+    profiles, skills,
     speech::Speech,
     starting::Starting,
     usage, view,
@@ -33,8 +33,15 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, members,
+        Hidden, News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose,
+        agents::InstallAgent,
+        members,
         notifications::{NotificationPage, SayHere},
+        profiles::{
+            AddProfile, CancelAgentSignIn, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts,
+            GetAgentSignIn, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
+            SendAgentSignInCode, StartAgentSignIn, StartChatGptSignIn,
+        },
         usage::UsageKept,
     },
     client::{self, ClientError, Paired},
@@ -48,6 +55,7 @@ use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     extension::Notes,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    profile::{Account, Harness},
     words,
 };
 use serde::Deserialize;
@@ -202,6 +210,89 @@ enum Ask {
     NewCode,
     RemoveDevice {
         device: DeviceId,
+    },
+    RenameProfile {
+        profile: ProfileId,
+        name: String,
+    },
+    GroupProfile {
+        profile: ProfileId,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    RemoveProfile {
+        profile: ProfileId,
+    },
+    GetAccounts {
+        device: DeviceId,
+    },
+    InstallAgent {
+        device: DeviceId,
+        harness: String,
+    },
+    AddFoundProfile {
+        harness: String,
+        account: Account,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    AddKeyProfile {
+        device: DeviceId,
+        harness: String,
+        key: String,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    AddCloudProfile {
+        device: DeviceId,
+        project: String,
+        #[serde(default)]
+        location: String,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    StartAgentSignIn {
+        device: DeviceId,
+        harness: String,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+    },
+    PollAgentSignIn {
+        device: DeviceId,
+        terminal: String,
+    },
+    SendAgentSignInCode {
+        device: DeviceId,
+        terminal: String,
+        code: String,
+    },
+    CancelAgentSignIn {
+        device: DeviceId,
+        terminal: String,
+    },
+    FinishAgentSignIn {
+        device: DeviceId,
+        harness: String,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    StartChatGptSignIn {
+        #[serde(default)]
+        profile: Option<ProfileId>,
+    },
+    FinishChatGptSignIn {
+        back: String,
+        device: DeviceId,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+        #[serde(default)]
+        group: Option<String>,
     },
 }
 
@@ -1167,6 +1258,204 @@ impl Actor {
                 self.board.change(members::RemoveDevice { device });
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::RenameProfile { profile, name } => {
+                self.board.change(RenameProfile { profile, name });
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::GroupProfile { profile, group } => {
+                self.board.change(GroupProfile { profile, group });
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::RemoveProfile { profile } => {
+                self.board.change(RemoveProfile { profile });
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::GetAccounts { device } => {
+                let device_name = view::device_name(&self.board.index, device);
+                let asked = link.ask(GetAccounts { device });
+                self.asking(id, async move {
+                    let found = asked.await?;
+                    Ok(json!({"accounts": profiles::found_accounts(found, &device_name)}))
+                });
+            }
+            Ask::InstallAgent { device, harness } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(InstallAgent { device, harness });
+                self.asking(id, async move {
+                    asked.await?;
+                    Ok(Value::Null)
+                });
+            }
+            Ask::AddFoundProfile {
+                harness,
+                account,
+                group,
+            } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(AddProfile {
+                    id: ProfileId::made_at(now_ms()),
+                    group,
+                    from: ProfileSource::Found { harness, account },
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
+            Ask::AddKeyProfile {
+                device,
+                harness,
+                key,
+                profile,
+                group,
+            } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(AddProfile {
+                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
+                    group,
+                    from: ProfileSource::Key {
+                        device,
+                        harness,
+                        key: Hidden(key),
+                    },
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
+            Ask::AddCloudProfile {
+                device,
+                project,
+                location,
+                profile,
+                group,
+            } => {
+                let location = location.trim().to_owned();
+                let location = if location.is_empty() {
+                    "global".to_owned()
+                } else {
+                    location
+                };
+                let asked = link.ask(AddProfile {
+                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
+                    group,
+                    from: ProfileSource::Cloud {
+                        device,
+                        project: project.trim().to_owned(),
+                        location,
+                    },
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
+            Ask::StartAgentSignIn {
+                device,
+                harness,
+                profile,
+            } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(StartAgentSignIn {
+                    device,
+                    harness,
+                    profile,
+                });
+                self.asking(id, async move {
+                    let started = asked.await?;
+                    Ok(json!({"terminal": started.terminal}))
+                });
+            }
+            Ask::PollAgentSignIn { device, terminal } => {
+                let asked = link.ask(GetAgentSignIn { device, terminal });
+                self.asking(id, asked);
+            }
+            Ask::SendAgentSignInCode {
+                device,
+                terminal,
+                code,
+            } => {
+                let asked = link.ask(SendAgentSignInCode {
+                    device,
+                    terminal,
+                    code: Hidden(code),
+                });
+                self.asking(id, async move {
+                    asked.await?;
+                    Ok(Value::Null)
+                });
+            }
+            Ask::CancelAgentSignIn { device, terminal } => {
+                let asked = link.ask(CancelAgentSignIn { device, terminal });
+                self.asking(id, async move {
+                    let _ = asked.await;
+                    Ok(Value::Null)
+                });
+            }
+            Ask::FinishAgentSignIn {
+                device,
+                harness,
+                profile,
+                group,
+            } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(FinishAgentSignIn {
+                    device,
+                    harness,
+                    profile: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
+                    group,
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
+            Ask::StartChatGptSignIn { profile } => {
+                let ear = self.ear.clone();
+                let link = link.clone();
+                self.asking(id, async move {
+                    let door = profiles::Door::open()
+                        .await
+                        .map_err(|error| ClientError::GaveUp(error.to_string()))?;
+                    let redirect = door.redirect();
+                    let started = link.ask(StartChatGptSignIn { redirect, profile }).await?;
+                    tokio::spawn(async move {
+                        let limit = Duration::from_secs(10 * 60);
+                        if let Ok(Ok(back)) = tokio::time::timeout(limit, door.wait()).await {
+                            ear(json!({"heard": "chatgpt_callback", "back": back}).to_string());
+                        }
+                    });
+                    Ok(json!({"url": started.url}))
+                });
+            }
+            Ask::FinishChatGptSignIn {
+                back,
+                device,
+                profile,
+                group,
+            } => {
+                let asked = link.ask(FinishChatGptSignIn {
+                    back: Hidden(back),
+                    device,
+                    profile: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
+                    group,
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
         }
     }
 
@@ -1214,7 +1503,13 @@ impl Actor {
             }
             Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
             Wants::SignIn => {
-                self.is_elsewhere("Sign in on your computer, under Settings, then Profiles");
+                if let Some(listed) = self.board.index.threads.get(&thread) {
+                    self.tell(json!({
+                        "heard": "sign_in",
+                        "profile": listed.summary.profile,
+                        "device": listed.worker,
+                    }));
+                }
             }
             Wants::UpdateNow => {
                 self.is_elsewhere("Update it on your computer, under Settings, then Devices");
@@ -2381,11 +2676,19 @@ mod tests {
     fn what_only_a_computer_can_do_says_so() {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
-        for call in ["signIn", "updateNow", "changeLimit"] {
+        for call in ["updateNow", "changeLimit"] {
             says(&mut bench, thread, json!({"call": call}));
             let trouble = bench.trouble();
             assert!(trouble.contains("on your computer"), "{call}: {trouble}");
         }
+        says(&mut bench, thread, json!({"call": "signIn"}));
+        let heard = bench.heard();
+        let sign_in = heard
+            .iter()
+            .find(|said| said["heard"] == "sign_in")
+            .expect("sign_in");
+        assert!(sign_in["profile"].is_string());
+        assert!(sign_in["device"].is_string());
     }
 
     fn answers(thread: ThreadId, question: QuestionId, text: &str) -> Value {

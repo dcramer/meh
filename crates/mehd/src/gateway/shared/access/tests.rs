@@ -65,13 +65,16 @@ fn what_each_kind_of_device_may() {
     let (mut settings, access) = a_gateway();
     let [app, script, phone, worker] = KINDS.map(|kind| settings.joins(kind));
     for (device, scopes) in [
-        (app, &["read", "operate", "admin", "app", "member"][..]),
-        (script, &["read", "operate", "admin", "member"]),
-        (phone, &["read", "operate", "member"]),
+        (
+            app,
+            &["read", "operate", "profiles", "admin", "app", "member"][..],
+        ),
+        (script, &["read", "operate", "profiles", "admin", "member"]),
+        (phone, &["read", "operate", "profiles", "member"]),
         (worker, &["work", "member"]),
         (
             access.own(),
-            &["read", "operate", "admin", "work", "member"],
+            &["read", "operate", "profiles", "admin", "work", "member"],
         ),
     ] {
         assert_eq!(has(&access, &settings.0, device), scopes);

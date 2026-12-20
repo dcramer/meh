@@ -87,7 +87,7 @@ final class LayoutTests: XCTestCase {
         hinge.angle = .pi / 2
         phone.see(phone.named("Hide the sidebar"), "columns, half folded")
         let crease = phone.window.midX
-        let sidebar = phone.named("Usage").frame
+        let sidebar = phone.named("Settings").frame
         let composer = phone.see(phone.named("Message"), "the composer, half folded").frame
         phone.shoot("duo-half")
         XCTAssertLessThanOrEqual(sidebar.maxX, crease, "nothing of the sidebar crosses the crease")

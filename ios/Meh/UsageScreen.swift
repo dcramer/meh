@@ -35,24 +35,36 @@ struct Usage: Codable, Sendable {
 
 struct UsageScreen: View {
     let showSidebar: () -> Void
+    let back: () -> Void
+    let openProfile: (String) -> Void
+    @State private var addingProfile = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Usage", showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "Usage", back: back, showSidebar: showSidebar) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if let usage = gateway.usage {
                         if usage.profiles.isEmpty {
-                            Text("There are no profiles yet. Add one on your computer, under Settings, then Profiles.")
-                                .font(.reading)
-                                .foregroundStyle(look.quiet)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 14) {
+                                Text("There are no profiles yet.")
+                                    .font(.reading)
+                                    .foregroundStyle(look.quiet)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                PlainButton(words: "Add profile") { addingProfile = true }
+                                    .disabled(!gateway.devices.contains { $0.worker && $0.online })
+                            }
                         } else {
                             RowGroup(title: "Profiles") {
-                                ForEach(usage.profiles) { ProfileCard(profile: $0) }
+                                ForEach(usage.profiles) { profile in
+                                    Button { openProfile(profile.id) } label: {
+                                        ProfileCard(profile: profile)
+                                    }
+                                    .buttonStyle(Press())
+                                }
                             }
                             RowGroup(title: usage.period) {
                                 Panel { Total(usage: usage) }
@@ -67,6 +79,9 @@ struct UsageScreen: View {
             }
         }
         .background(look.ink)
+        .sheet(isPresented: $addingProfile) {
+            AddProfileSheet { added in openProfile(added) }
+        }
         .onAppear { gateway.tell(["ask": "usage", "on": true]) }
         .onDisappear { gateway.tell(["ask": "usage", "on": false]) }
     }

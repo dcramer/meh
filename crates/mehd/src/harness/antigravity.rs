@@ -68,8 +68,15 @@ impl super::OnDevice for OnDevice {
         self.settings_folder().join("antigravity-cli").is_dir()
     }
 
-    fn sign_of_a_sign_in(&self, _: Option<&Path>) -> SignOfASignIn {
-        SignOfASignIn::default()
+    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
+        let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
+        let cli = folder.join("antigravity-cli");
+        let is_kept = cli.join("antigravity-oauth-token").is_file()
+            || cli.join("jetski_state.pbtxt").is_file();
+        SignOfASignIn {
+            is_kept,
+            account: None,
+        }
     }
 
     fn also_takes(&self) -> Option<AlsoTakes> {
@@ -290,5 +297,21 @@ mod tests {
         };
         drop(spare);
         meh_testing::until(async || file.exists(), |is_there| !is_there).await;
+    }
+
+    #[test]
+    fn sign_of_a_sign_in_notices_token_or_state_file() {
+        use crate::harness::OnDevice as _;
+        let folder = meh_testing::Folder::new();
+        let cli = folder.join("antigravity-cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        assert!(!OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        let token = cli.join("antigravity-oauth-token");
+        std::fs::write(&token, "token").unwrap();
+        assert!(OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        std::fs::remove_file(&token).unwrap();
+        assert!(!OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
+        std::fs::write(cli.join("jetski_state.pbtxt"), "state").unwrap();
+        assert!(OnDevice.sign_of_a_sign_in(Some(folder.as_path())).is_kept);
     }
 }

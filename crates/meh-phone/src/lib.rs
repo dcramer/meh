@@ -2,6 +2,7 @@ mod drafts;
 mod models;
 mod naming;
 mod phone;
+mod profiles;
 mod skills;
 mod speech;
 mod starting;

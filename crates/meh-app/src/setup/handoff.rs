@@ -6,27 +6,12 @@ use crate::{
     ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_client::harness::{Ends, Site, about};
-use meh_link::api::profiles::StartAgentSignIn;
+use meh_client::harness::{Site, about};
+use meh_link::{
+    api::profiles::StartAgentSignIn,
+    sign_in::{find_complaint, read},
+};
 use meh_proto::{id::DeviceId, profile::Harness};
-
-fn owns(site: &Site, link: &str) -> bool {
-    let rest = link.strip_prefix("https://").unwrap_or_default();
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    site.hosts.contains(&host)
-}
-
-fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
-    let links = shown.match_indices("https://");
-    let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
-    let page = links.find(|link| owns(site, link))?;
-    match site.ends {
-        Ends::WithACodeToPaste { asked_for_with } => {
-            shown.contains(asked_for_with).then_some((page, None))
-        }
-        Ends::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
-    }
-}
 
 pub struct Handoff {
     terminal: Entity<Terminal>,
@@ -70,7 +55,7 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
-        let site = &about(harness).site;
+        let site = about(harness).site;
         let asked = link.ask(StartAgentSignIn {
             device: worker,
             harness,
@@ -193,123 +178,5 @@ impl Shell {
         }
         content.push(self.foot(left, buttons, cx));
         content
-    }
-}
-
-fn find_link(text: &str) -> Option<String> {
-    let start = text.find("https://")?;
-    let mut link = String::new();
-    for line in text[start..].lines() {
-        let part = line.split_whitespace().next().unwrap_or_default();
-        link.push_str(part);
-        if part.len() < line.len() || part.is_empty() {
-            break;
-        }
-    }
-    Some(link)
-}
-
-fn find_code(text: &str) -> Option<String> {
-    let is_code = |word: &&str| {
-        let part = |part: &str| {
-            let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
-            (4..=5).contains(&part.len()) && part.chars().all(plain)
-        };
-        word.split_once('-')
-            .is_some_and(|(a, b)| part(a) && part(b))
-    };
-    text.split_whitespace().find(is_code).map(str::to_owned)
-}
-
-const ANY_PROGRAM_SAYS: [&str; 2] = ["error: ", "failed to "];
-
-fn find_complaint(site: &Site, text: &str) -> Option<String> {
-    let starts = site.refuses_with.iter().chain(&ANY_PROGRAM_SAYS);
-    let at = starts.filter_map(|start| text.rfind(start)).max()?;
-    let said = text[at..].split_whitespace().collect::<Vec<_>>().join(" ");
-    let its = site.refuses_with.iter().filter(|its| its.ends_with(": "));
-    let bare = its.filter_map(|its| said.strip_prefix(its)).next();
-    Some(bare.unwrap_or(&said).to_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::find_link;
-    use meh_proto::profile::Harness;
-
-    fn read(harness: Harness, shown: &str) -> Option<(String, Option<String>)> {
-        super::read(&super::about(harness).site, shown)
-    }
-
-    fn find_complaint(harness: Harness, shown: &str) -> Option<String> {
-        super::find_complaint(&super::about(harness).site, shown)
-    }
-
-    #[test]
-    fn a_link_is_found_even_when_its_broken_up() {
-        assert_eq!(
-            find_link("Open https://a.dev/x?y  now\nhi").as_deref(),
-            Some("https://a.dev/x?y")
-        );
-        assert_eq!(
-            find_link("https://a.dev/long\ner/path   \nnext").as_deref(),
-            Some("https://a.dev/longer/path")
-        );
-        assert_eq!(find_link("nothing here"), None);
-    }
-
-    #[test]
-    fn claude_waits_for_the_whole_link() {
-        let page = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c&state=abc";
-        let early = "Opening browser to sign in…\nhttps://claude.ai/oauth/auth";
-        assert_eq!(read(Harness::ClaudeCode, early), None);
-        let all =
-            format!("If the browser didn't open, visit:\n{page}\n\nPaste code here if prompted > ");
-        assert_eq!(
-            read(Harness::ClaudeCode, &all),
-            Some((page.to_owned(), None))
-        );
-        let elsewhere = all.replace("claude.ai", "claude.ai.evil.example");
-        assert_eq!(read(Harness::ClaudeCode, &elsewhere), None);
-    }
-
-    #[test]
-    fn google_waits_for_a_code_to_be_pasted() {
-        let page = "https://accounts.google.com/o/oauth2/auth?client_id=1&state=abc";
-        let shown = format!("See https://antigravity.google/terms\n\n  {page}\n");
-        assert_eq!(read(Harness::Antigravity, &shown), None);
-        let all = format!(
-            "{shown}\nThen paste the authorization code, or the full URL of the page you land on, \
-             and press Enter:"
-        );
-        assert_eq!(
-            read(Harness::Antigravity, &all),
-            Some((page.to_owned(), None))
-        );
-        let elsewhere = all.replace("accounts.google.com", "accounts.google.com.evil.example");
-        assert_eq!(read(Harness::Antigravity, &elsewhere), None);
-    }
-
-    #[test]
-    fn codes_are_read_where_they_are_shown() {
-        let codex = "1. Open this link in your browser\n   https://auth.openai.com/codex/device\n\n\
-                     2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
-        let page = "https://auth.openai.com/codex/device".to_owned();
-        assert_eq!(
-            read(Harness::Codex, codex),
-            Some((page, Some("AB12-CD34E".into())))
-        );
-    }
-
-    #[test]
-    fn a_refused_code_says_so_in_the_agents_own_words() {
-        let shown = "Paste code here if prompted > Couldn't log in: That code wasn't accepted.\n";
-        let complaint = |shown| find_complaint(Harness::ClaudeCode, shown);
-        assert_eq!(complaint(shown).unwrap(), "That code wasn't accepted.");
-        assert_eq!(complaint("Logged in."), None);
-        let shown = "Error logging in with device code: it expired\n";
-        let complaint = find_complaint(Harness::Codex, shown);
-        assert_eq!(complaint.as_deref(), Some(shown.trim()));
-        assert_eq!(find_complaint(Harness::ClaudeCode, shown), None);
     }
 }

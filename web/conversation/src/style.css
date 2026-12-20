@@ -60,7 +60,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :is(.more, .hint, .pick, .under, .many) { line-height: 18px; }
 
 .scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 0 var(--bleed); }
-main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: calc(max(var(--margin), (100vw - var(--reading)) / 2) - var(--bleed)); padding-top: 4px; padding-bottom: calc(24px + var(--inset) + var(--dock) + var(--tray)); }
+main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: calc(max(var(--margin), (100vw - var(--reading)) / 2) - var(--bleed)); padding-top: 4px; padding-bottom: calc(16px + var(--inset) + var(--dock) + var(--tray)); }
 .fade-top { position: sticky; top: 0; z-index: 2; height: 20px; margin-bottom: -20px; pointer-events: none; background: linear-gradient(to top, transparent, var(--ink)); }
 .fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--dock-seen) + 20px); margin-top: calc(-20px - var(--inset) - var(--dock-seen)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
@@ -76,6 +76,8 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .turn { contain: layout style; padding-bottom: 28px; }
 .turn:empty { padding-bottom: 0; }
 .turn:has(> :only-child:is(.line, .fold)) { padding-bottom: 10px; }
+main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
+main:has(> .sending[hidden]) > .log > .turn:last-child > .entry:last-child { padding-bottom: 0; }
 .entry { position: relative; padding-bottom: 14px; }
 :is(.agent, .did, .line) + .you { margin-top: 10px; }
 :is(.agent, .did, .line) + :is(.did, .line) { margin-top: -6px; }
@@ -138,7 +140,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .act code, .step-line code { font-size: 12px; color: inherit; }
 .background { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0 calc(-1 * var(--bleed)) 14px; padding: 10px var(--bleed); border-radius: 8px; background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .background[hidden] { display: none; }
-main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden]) > .background { margin-top: -30px; }
+main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden]) > .background { margin-top: 10px; }
 .background li { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; gap: 0 calc(var(--indent) - var(--mark)); }
 .background .mark { display: flex; padding-top: 3px; }
 .background .said { color: var(--text); font-weight: 600; }
