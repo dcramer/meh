@@ -81,31 +81,63 @@ print or commit it). It holds:
 
 - `MAC_CERTIFICATE` (base64 `.p12` Developer ID Application certificate) and `MAC_CERTIFICATE_PASSWORD`
 - `APPLE_KEY` (base64 or raw `.p8`), `APPLE_KEY_ID`, and `APPLE_ISSUER`
-- `MEH_SENTRY_DSN`, `MEH_GITHUB_APP`, and `SENTRY_AUTH_TOKEN`
+- `MEH_SENTRY_DSN` and `MEH_GITHUB_APP` (optional `SENTRY_AUTH_TOKEN` if not already logged into Sentry)
 
-Load it in the same shell before signing or releasing:
-
-```sh
-chmod 600 ~/meh_secrets.env
-set -a && . ~/meh_secrets.env && set +a
-```
-
-To also save the non-secret built-in settings on this clone:
+Install it once on this Mac — skipping anything already configured so existing settings and tokens are never
+overridden:
 
 ```sh
-git config meh.sentryDsn "$MEH_SENTRY_DSN"
-git config meh.githubApp "$MEH_GITHUB_APP"
+sh -eu -c '
+  chmod 600 ~/meh_secrets.env
+  set -a && . ~/meh_secrets.env && set +a
+  set_if_missing() {
+    git config "$1" > /dev/null 2>&1 || [ -z "${2:-}" ] || git config "$1" "$2"
+  }
+  set_if_missing meh.sentryDsn "${MEH_SENTRY_DSN:-}"
+  set_if_missing meh.githubApp "${MEH_GITHUB_APP:-}"
+  set_if_missing meh.appleKey "${APPLE_KEY_ID:-}"
+  set_if_missing meh.appleIssuer "${APPLE_ISSUER:-}"
+  if [ -n "${APPLE_KEY:-}" ] && [ -n "${APPLE_KEY_ID:-}" ]; then
+    mkdir -p -m 700 ~/.appstoreconnect/private_keys
+    p8="$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_KEY_ID.p8"
+    if [ ! -f "$p8" ]; then
+      (
+        umask 077
+        case "$APPLE_KEY" in
+          *"BEGIN PRIVATE KEY"*) printf "%s\n" "$APPLE_KEY" > "$p8" ;;
+          *) printf "%s" "$APPLE_KEY" | base64 --decode > "$p8" ;;
+        esac
+      )
+    fi
+  fi
+  if [ -n "${MAC_CERTIFICATE:-}" ] && [ -n "${MAC_CERTIFICATE_PASSWORD:-}" ] &&
+     ! security find-identity -v -p codesigning | grep -q "\"Developer ID Application: "; then
+    p12=$(mktemp)
+    trap "rm -f \"$p12\"" EXIT
+    (umask 077 && printf "%s" "$MAC_CERTIFICATE" | base64 --decode > "$p12")
+    security import "$p12" -k ~/Library/Keychains/login.keychain-db -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+  fi
+'
 ```
 
-To push the Apple signing secrets to GitHub Actions (when ready for CI):
+After that, `./dev package mac --sign` and `./dev ios testflight` work directly without loading `~/meh_secrets.env`
+each time. (On a locked Mac where the login keychain can't be unlocked, pass `MAC_CERTIFICATE` and
+`MAC_CERTIFICATE_PASSWORD` in the environment instead.)
+
+To push any missing Apple signing secrets to GitHub Actions (skips secrets already set):
 
 ```sh
-for name in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
-  eval "printf '%s' \"\$$name\"" | gh secret set "$name" -R dcramer/meh
-done
+sh -eu -c '
+  set -a && . ~/meh_secrets.env && set +a
+  existing=$(gh secret list -R dcramer/meh --json name -q ".[].name")
+  for name in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
+    printf "%s\n" "$existing" | grep -qx "$name" && continue
+    eval "val=\${$name:-}"
+    [ -n "$val" ] || continue
+    printf "%s" "$val" | gh secret set "$name" -R dcramer/meh
+  done
+'
 ```
-
-Then run `./dev package mac --sign` or `./dev ios testflight` in a shell with `~/meh_secrets.env` loaded.
 
 ### Setting up from scratch with a `.p8` key
 
