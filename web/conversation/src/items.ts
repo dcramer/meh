@@ -60,6 +60,8 @@ export function standsAlone(block: Block): boolean {
   return block.type !== "text" && block.type !== "structured";
 }
 
+export const textsOf = (content: Placed[]) => content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));
+
 export type FileLink = Extract<Block, { type: "resource_link" }>;
 
 export const isFile = (block: Block): block is FileLink => block.type === "resource_link" && /^file:/i.test(block.uri);
@@ -116,6 +118,11 @@ export interface Stretch {
   work: Set<Item>;
   plan: ItemOf<"plan"> | null;
   workedMs: number;
+}
+
+export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "reply"> | null {
+  const isAnswer = (item: Item): item is ItemOf<"said" | "reply"> => (item.is === "said" || item.is === "reply") && !work.has(item);
+  return settled ? (items.filter(isAnswer).at(-1) ?? null) : null;
 }
 
 export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";

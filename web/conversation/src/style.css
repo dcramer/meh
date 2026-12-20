@@ -83,15 +83,9 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 :is(.agent, .did, .line) + :is(.did, .line) { margin-top: -6px; }
 :is(.did, .line) + .agent { margin-top: 6px; }
 .past .what { color: var(--yours); }
-.stamp { display: flex; align-items: center; gap: 8px; width: fit-content; height: 20px; margin: 2px 0 6px; line-height: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; opacity: 0; transition: opacity var(--quick); }
-.entry:hover .stamp, .stamp:focus-within { opacity: 1; }
-.entry:has(> .stamp) { padding-bottom: 0; }
-.entry.aside { padding-bottom: 14px; }
-.aside > .stamp { display: none; }
-.you > .stamp, .from > .stamp { flex-direction: row-reverse; margin-left: auto; }
-.from > .stamp { margin-block: 0; }
-.agent:not(.aside):last-child { margin-bottom: -14px; }
-main:has(> .sending[hidden]) > .log > .turn:last-child > .agent:not(.aside):last-child { margin-bottom: -6px; }
+.fold { display: flex; justify-content: space-between; gap: 12px; }
+.stamp { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; line-height: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+@media (hover: none) { .stamp { display: none; } }
 .agent:not(.aside) + :is(.did, .line) { margin-top: 0; }
 .what { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -268,7 +262,8 @@ th { font-weight: 600; color: var(--quiet); }
 .diff .del { background: var(--removed-row); color: var(--removed-text); }
 .codebox > .copy { position: absolute; top: 8px; right: 8px; width: 25px; height: 25px; background: var(--chip); box-shadow: 4px 0 0 4px var(--ground), 0 0 4px 4px var(--ground); opacity: 0; }
 .codebox:hover > .copy, .codebox > .copy:focus-visible { opacity: 1; }
-.stamp > .copy { width: 22px; height: 20px; margin-inline: -4px; color: inherit; }
+.stamp > .copy { width: 22px; height: 22px; margin-right: -4px; }
+.stamp > .copy:not(:hover) { color: inherit; }
 @media (hover: none) { .codebox > .copy { position: static; margin: 6px 0 0 auto; box-shadow: none; opacity: 1; } }
 
 .steps { list-style: none; display: flex; flex-direction: column; gap: 4px; }
@@ -363,6 +358,11 @@ figcaption code { font-size: 12px; }
 .plot .hair { stroke: var(--faint); opacity: 0; }
 .plot .hair.on { opacity: 1; }
 .plot .looking [data-at]:not(.on) { opacity: 0.45; }
+.menu { position: fixed; z-index: 5; min-width: 160px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--pop); font-size: var(--control); line-height: 20px; color: var(--text); user-select: none; -webkit-user-select: none; }
+.menu > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 9px; border-radius: 6px; outline: none; }
+.menu > button:is(:hover, :focus) { background: var(--raise-3); }
+.menu .icon { stroke: var(--quiet); }
+.menu > .when { padding: 4px 9px 5px; font-size: 12px; line-height: 18px; color: var(--quiet); }
 .tip { position: absolute; top: 4px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--pop); font-size: 12px; line-height: 18px; color: var(--quiet); pointer-events: none; white-space: nowrap; max-width: 100%; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
 .key.line { height: 3px; width: 12px; vertical-align: 4px; }

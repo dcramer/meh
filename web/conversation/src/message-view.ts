@@ -3,14 +3,24 @@ import { el, icon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, answersOf, isFile, isPicture } from "./items.ts";
-import { MarkdownView, copyButton, drawSaid } from "./markdown-view.ts";
-import { clock, fully } from "./time.ts";
+import { type Item, type ItemOf, type Placed, answersOf, isFile, isPicture, textsOf } from "./items.ts";
+import { MarkdownView, drawSaid } from "./markdown-view.ts";
+import { Stamp } from "./stamp.ts";
+import { fully } from "./time.ts";
 import { asks } from "./words.ts";
 
 const SHORT = { chars: 300, lines: 6 };
 const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
 const NOT_WORDS = ".md > :not(p, ul, ol, blockquote, h2, h3, h4, h5, h6)";
+
+const views = new WeakMap<Element, MessageView>();
+
+export const messageAt = (node: Element | null) => views.get(node?.closest(".entry") ?? document.body) ?? null;
+
+export function messageNear(node: Element | null): MessageView | null {
+  const inTurn = [...(node?.closest(".turn")?.querySelectorAll(".entry") ?? [])];
+  return messageAt(node) ?? inTurn.map(messageAt).findLast((message) => message?.said) ?? null;
+}
 
 export class MessageView implements ItemView {
   readonly el: HTMLElement;
@@ -18,12 +28,12 @@ export class MessageView implements ItemView {
   #key: string;
   #what: HTMLElement;
   #words = el("div", { class: "words" });
-  #time = el("time");
-  #copy: HTMLButtonElement;
+  #stamp: Stamp | null = null;
   #texts: MarkdownView[] = [];
   #rest: Tiles | null = null;
   #drawn = 0;
   #said = "";
+  #when = "";
   #whose: "yours" | "theirs" | "agents";
   #more: HTMLElement | null = null;
 
@@ -32,22 +42,29 @@ export class MessageView implements ItemView {
     this.#key = item.key;
     this.#whose = item.is !== "message" ? "agents" : item.from === "you" ? "yours" : "theirs";
     const answers = answersOf(item);
-    this.#copy = copyButton(() => context.send({ call: "copy", text: this.#said }), "Copy message");
-    const stamp = el("div", { class: "stamp" }, this.#copy, this.#time);
-    const from = item.is === "message" && item.from === "thread" && el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), stamp);
-    this.el = row(item, from, answers !== null && this.#asked(answers.question), this.#words);
+    if (this.#whose === "theirs") this.#stamp = new Stamp(context.send);
+    const from = this.#stamp && item.is === "message" && el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), this.#stamp.el);
+    this.el = row(item, from ?? false, answers !== null && this.#asked(answers.question), this.#words);
     this.el.classList.add({ yours: "you", theirs: "theirs", agents: "agent" }[this.#whose]);
     this.el.classList.toggle("task", item.is === "message" && !!item.isTask);
     this.#what = this.el.querySelector<HTMLElement>(".what")!;
-    if (!from) this.el.append(stamp);
+    views.set(this.el, this);
     this.update(item);
+  }
+
+  get said(): string {
+    return this.#said;
+  }
+
+  get when(): string {
+    return this.#when;
   }
 
   update(item: Item) {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
-    const texts = content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));
+    const texts = textsOf(content);
     this.#said = texts.join("\n\n");
-    this.#copy.hidden = !this.#said;
+    this.#stamp?.show(what.at, this.#said);
     const plain = what.is === "message" && what.from === "you";
     const { opened, keep } = this.#context;
     texts.forEach((text, i) => {
@@ -59,8 +76,7 @@ export class MessageView implements ItemView {
       view.update(text, what.is === "said" && what.live);
     });
     const device = this.#context.names.devices[answersOf(item)?.device ?? ""];
-    this.#time.textContent = device ? `${clock(what.at)}, from ${device}` : clock(what.at);
-    this.#time.title = fully(what.at);
+    this.#when = device ? `${fully(what.at)}, from ${device}` : fully(what.at);
     this.#attach(content.filter(({ block }) => block.type !== "text"));
   }
 

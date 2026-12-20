@@ -10,6 +10,8 @@ import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
+import { MessageMenu } from "./message-menu.ts";
+import { messageNear } from "./message-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
@@ -93,6 +95,7 @@ const frames = new AppFrames({
 });
 
 const viewer = new Viewer(send, tellClosable);
+const menu = new MessageMenu(send, tellClosable);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
@@ -145,7 +148,7 @@ const dock = new Dock(answer, (full, seen) => {
     root.style.setProperty("--dock-seen", `${seen}px`);
   });
 }, tellClosable);
-document.body.append(box, latest, tray.el, dock.el, aloud.el);
+document.body.append(box, latest, tray.el, dock.el, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
@@ -238,7 +241,8 @@ function drawAside() {
 }
 
 function dismiss(): boolean {
-  if (viewer.open) viewer.close();
+  if (menu.isOpen) menu.close();
+  else if (viewer.open) viewer.close();
   else if (dock.isWarning) dock.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
@@ -246,7 +250,7 @@ function dismiss(): boolean {
 }
 
 function tellClosable() {
-  const on = viewer.open || dock.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || dock.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -421,6 +425,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     waiting.clear();
     frames.clear();
     tray.clear();
+    menu.close();
     if (viewer.open) viewer.close();
     if (id !== thread) {
       opened.clear();
@@ -558,6 +563,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   latest() {
     scroll.toBottom();
+  },
+  copyMessage() {
+    const said = messageNear(getSelection()?.anchorNode?.parentElement ?? document.activeElement)?.said;
+    if (said) send({ call: "copy", text: said });
   },
   find({ seq, words }) {
     wanted = { seq, words };

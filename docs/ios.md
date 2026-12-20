@@ -13,6 +13,7 @@ On purpose. Anything else that differs is a bug.
 | **Layout** | The sidebar slides over a thread. From 600 points wide it's a column, on an iPad or a Mac too. A Duo has its buttons down the side where iOS puts its bars. Closed, it shows the last step of threads › thread › changes, and open, the last two. Half folded, nothing sits on the crease. No tab bar, no swipe between threads |
 | **The panel** | Changes, files, attachments and live screens, on a sheet or beside the thread. A changed file unfolds in place, and long lines wrap. Settings that manage something say that it's on your computer |
 | **A typed answer while the gateway is away** | It's tried, and comes back if it failed. The app has often only just been opened |
+| **A message's time and copy** | No time. Hold the text, and Copy message is in the menu that selects it |
 | **Send while you dictate** | Stops, waits for the last words and sends |
 | **An agent is working** | Light runs through the words. A small empty circle looks like something to tick |
 | **Pairing** | By camera, or a pasted `meh://pair/` link. Nobody types a code |

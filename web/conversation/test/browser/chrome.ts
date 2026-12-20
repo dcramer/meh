@@ -165,6 +165,11 @@ export class Tab {
     await this.send("Input.dispatchMouseEvent", { type, x, y, ...pressed });
   }
 
+  async rightClick(on: string) {
+    const at = await this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + 20, y: r.y + 12 }`);
+    for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });
+  }
+
   async key(key: string) {
     await this.send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key.length === 1 ? key : undefined });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", key });

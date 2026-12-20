@@ -45,6 +45,23 @@ final class ThreadTests: XCTestCase {
         phone.shoot("model-switched")
     }
 
+    func testHoldingAMessageCopiesAllOfIt() {
+        let phone = Phone(paired: true)
+        let message = "quick: say why the sky is blue"
+        phone.tap("New thread")
+        phone.send(message)
+        phone.see(phone.app.webViews.staticTexts[message].firstMatch, "the message").press(forDuration: 1)
+        let copy = phone.see(phone.app.menuItems["Copy message"].firstMatch, "what holding it offers")
+        phone.shoot("message-held")
+        copy.tap()
+        let composer = phone.see(phone.named("Message"), "the composer")
+        composer.tap()
+        composer.press(forDuration: 1.2)
+        phone.see(phone.app.menuItems["Paste"], "Paste, in the menu").tap()
+        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", message), object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 10), .completed, "the whole message is copied")
+    }
+
     func testAThreadIsRenamedPinnedAndArchived() {
         let phone = Phone(paired: true)
         phone.openThread("Deploy the docs")

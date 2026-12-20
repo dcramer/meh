@@ -35,7 +35,7 @@ test("while it works you see the latest it said and what it does now, and the re
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
   await tell(finished);
   assert.equal(await now(), undefined);
-  assert.match(await clock(), /^Worked for 3m \d\ds$/);
+  assert.match(await clock(), /^Worked for 3m \d\ds\s+\d\d:\d\d$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
@@ -197,7 +197,7 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished);
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d Worked for .*It builds\. \d\d:\d\d 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d\d:\d\d It builds\. 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is a row below that opens it", async () => {
@@ -822,7 +822,7 @@ test("what a finished thread waits for keeps its distance from what came last", 
         return Math.round(document.querySelector("${next}").getBoundingClientRect().top - shown.getBoundingClientRect().bottom)`);
     }
   }
-  assert.deepEqual(gaps, { "step .waits": 14, "step .going": 14, "card .waits": 14, "card .going": 14, "message .waits": 22, "message .going": 22 });
+  assert.deepEqual(gaps, { "step .waits": 14, "step .going": 14, "card .waits": 14, "card .going": 14, "message .waits": 14, "message .going": 14 });
 });
 
 test("why a thread hasn't started keeps its distance from the task it was given", async () => {
@@ -837,33 +837,69 @@ test("why a thread hasn't started keeps its distance from the task it was given"
   assert.equal(await tab.run(`return Math.round(document.querySelector(".held").getBoundingClientRect().top - document.querySelector(".turn:last-child > .task > .what").getBoundingClientRect().bottom)`), 24);
 });
 
-test("a message has its own copy button, with the keyboard too, and a long one of yours is cut", async () => {
-  const { tab } = await host.open("finished", {
-    edit: (scene) => {
-      const event = scene.events.find((one) => one.kind === "user_message") as { content: { text: string }[] };
-      event.content[0]!.text = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join("\n");
-    },
-  });
+test("the line above an answer copies it, with the keyboard too", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run("window.copy = document.querySelector('.fold .copy'); copy.click()");
+  const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : []));
+  assert.match(copied[0]!, /^Refresh is now single-flight/);
+  const looks = "return [copy.title, copy.querySelector('.icon').getAttribute('class')]";
+  assert.deepEqual(await tab.run(looks), ["Copied", "icon is-done"]);
+  await tab.until("return copy.title === 'Copy message'");
+  assert.deepEqual(await tab.run(looks), ["Copy message", "icon is-copy"]);
+  await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await tab.run("copy.focus({ focusVisible: true })");
+  assert.equal(await tab.run("return copy.matches(':focus-visible')"), true);
+});
+
+const lines = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join("\n");
+const asksInFortyLines = (scene: Scene) => {
+  const event = scene.events.find((one) => one.kind === "user_message") as { content: { text: string }[] };
+  event.content[0]!.text = lines;
+};
+
+test("a long message of yours is cut", async () => {
+  const { tab } = await host.open("finished", { edit: asksInFortyLines });
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
   const height = "return document.querySelector('.you .words').getBoundingClientRect().height";
   assert.ok((await tab.run<number>(height)) < 320);
   await tab.run(`${button("Show all")}.click(); ${frame}`);
   assert.ok((await tab.run<number>(height)) > 900);
-  await tab.run("window.copies = [...document.querySelectorAll('.stamp .copy')]; copies[0].click(); copies.at(-1).click()");
-  const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : []));
-  assert.match(copied[0]!, /^Line 1\nLine 2\n[^]*Line 40$/);
-  assert.match(copied[1]!, /^Refresh is now single-flight/);
-  const looks = "return [copies[0].title, copies[0].querySelector('.icon').getAttribute('class')]";
-  assert.deepEqual(await tab.run(looks), ["Copied", "icon is-done"]);
-  await tab.until("return copies[0].title === 'Copy message'");
-  assert.deepEqual(await tab.run(looks), ["Copy message", "icon is-copy"]);
-  await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await tab.run(`copies[0].focus({ focusVisible: true }); ${atRest}`);
-  assert.equal(await tab.run("return getComputedStyle(copies[0].parentElement).opacity"), "1");
 });
 
-test("a message's time and copy button have room of their own", async () => {
-  for (const scene of ["finished", "heard", "task", "everything", "delegated"] as const) {
+test("a right-click on a message copies all of it, and says when it came", async () => {
+  const { tab } = await host.open("finished", { edit: asksInFortyLines });
+  await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
+  const isOpen = "return !document.querySelector('.menu').hidden";
+  await tab.rightClick(".you .words");
+  assert.match(await tab.run("return document.querySelector('.menu').innerText.replace(/\\s+/g, ' ')"), /^Copy message .*\d:\d\d/);
+  assert.equal((await calls(tab)).some((call) => call.call === "closable" && call.on), true);
+  await tab.run("meh.hear({ tell: 'dismiss' })");
+  assert.equal(await tab.run(isOpen), false);
+  await tab.rightClick(".you .words");
+  await tab.run("document.querySelector('.menu button').click()");
+  assert.deepEqual((await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : [])), [lines]);
+  await tab.until("return document.querySelector('.menu').hidden");
+});
+
+test("a right-click on what you selected gets the system's own menu", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run("getSelection().selectAllChildren(document.querySelector('.agent .words'))");
+  await tab.rightClick(".agent .words");
+  assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
+});
+
+test("the phone's menu copies the message you hold, or the answer when it's something else", async () => {
+  const { tab } = await host.open("finished", { platform: "mobile", width: 390 });
+  assert.equal(await tab.run("return [...document.querySelectorAll('.stamp')].some((stamp) => stamp.checkVisibility())"), false);
+  for (const held of [".you p", ".agent p", ".made"]) {
+    await tab.run(`getSelection().selectAllChildren(document.querySelector(${JSON.stringify(held)})); meh.hear({ tell: "copyMessage" })`);
+  }
+  const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text.split(" ")[0]] : []));
+  assert.deepEqual(copied, ["Two", "Refresh", "Refresh"]);
+});
+
+test("a time and copy button have room of their own", async () => {
+  for (const scene of ["finished", "heard", "task", "everything"] as const) {
     for (const width of [1000, 360]) {
       const { tab } = await host.open(scene, { width, height: 2400 });
       const seen = await tab.run<{ shown: number; covered: string[] }>(`
@@ -885,15 +921,21 @@ test("a message's time and copy button have room of their own", async () => {
   }
 });
 
-test("what an agent says while it works has no time or copy button, and its answer does", async () => {
-  const stamps = "return [...document.querySelectorAll('.agent')].map((said) => said.querySelector('.stamp').checkVisibility())";
+test("a time and copy button come with the answer, and not before", async () => {
+  const stamps = "return [...document.querySelectorAll('.fold .stamp')].map((stamp) => stamp.checkVisibility())";
   const { tab: working } = await host.open("running");
-  const shown = await working.run<boolean[]>(stamps);
-  assert.ok(shown.length > 0 && shown.every((one) => !one), `${shown}`);
+  assert.equal((await working.run<boolean[]>(stamps)).at(-1), false);
   const { tab: done } = await host.open("finished");
   assert.equal((await done.run<boolean[]>(stamps)).at(-1), true);
-  await done.run(`document.querySelectorAll(".fold .act:enabled").forEach((fold) => fold.click()); ${frame}`);
-  assert.equal(await done.run("return [...document.querySelectorAll('.agent.past .stamp')].some((past) => past.checkVisibility())"), false);
+});
+
+test("a message keeps no empty line under it", async () => {
+  for (const platform of ["desktop", "mobile"] as const) {
+    const { tab } = await host.open("finished", { platform });
+    await tab.run(atRest);
+    const gap = await tab.run<number>("return document.querySelector('.fold').getBoundingClientRect().top - document.querySelector('.you .what').getBoundingClientRect().bottom");
+    assert.equal(Math.round(gap), 14, platform);
+  }
 });
 
 test("a card's name shows without pointing at it", async () => {
@@ -1008,7 +1050,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   await tell(finished);
   await tell({ kind: "delivered", messages: [], answers: ["q1"] });
   assert.equal(await tray(), "");
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d$/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now$/);
 });
 
 test("an answer you give while you read back takes you to it", async () => {

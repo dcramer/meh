@@ -51,7 +51,8 @@ test("a number shows what Enter sends, and the answer is your message when the l
   assert.equal(await tab.run(text(".you > .what > .asked")), "How should I handle it? Show all");
   await tab.run("document.querySelector('.asked button').click()");
   assert.equal(await tab.run(text(".you > .what > .asked")), "sqlx 0.9 removes the offline mode your CI uses (SQLX_OFFLINE in ci.yml). How should I handle it?");
-  assert.match(await tab.run(text(".you:has(.asked) time")), /^\d\d:\d\d, from your phone$/);
+  await tab.rightClick(".you:has(.asked) .words");
+  assert.match(await tab.run(text(".menu .when")), /\d:\d\d.*, from your phone$/);
 });
 
 test("an answer that looks like a key is held until you say so", async () => {

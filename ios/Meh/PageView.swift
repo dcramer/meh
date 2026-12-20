@@ -51,7 +51,9 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         configuration.userContentController = controller
         configuration.setURLSchemeHandler(self, forURLScheme: "meh")
         configuration.setURLSchemeHandler(self, forURLScheme: "meh-app")
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let page = HeldPage(frame: .zero, configuration: configuration)
+        page.copiesMessage = { [weak gateway] in gateway?.tell(["ask": "copy_message"]) }
+        webView = page
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.isOpaque = false
@@ -297,6 +299,18 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+private final class HeldPage: WKWebView {
+    var copiesMessage: (() -> Void)?
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        let isTyping = canPerformAction(#selector(paste(_:)), withSender: nil)
+        guard builder.system == .context, !isTyping else { return }
+        let copy = UIAction(title: "Copy message") { [weak self] _ in self?.copiesMessage?() }
+        builder.insertSibling(UIMenu(options: .displayInline, children: [copy]), beforeMenu: .standardEdit)
     }
 }
 

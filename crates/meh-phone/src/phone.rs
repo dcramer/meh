@@ -159,6 +159,7 @@ enum Ask {
     PageSaid {
         said: Value,
     },
+    CopyMessage,
     OpenLink {
         url: String,
     },
@@ -1366,6 +1367,10 @@ impl Actor {
             }
             Ask::OpenLink { url } => {
                 self.open_link(&url);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::CopyMessage => {
+                self.page.copy_message();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Join { on } => {

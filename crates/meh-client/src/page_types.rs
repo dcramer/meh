@@ -552,6 +552,7 @@ fn tells() -> String {
             words: &["text".into()],
         },
         Tells::Latest,
+        Tells::CopyMessage,
         Tells::Dismiss,
         Tells::AppReply {
             id: 1,

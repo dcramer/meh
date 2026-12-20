@@ -150,6 +150,7 @@ pub enum Tells<'a> {
         words: &'a [String],
     },
     Latest,
+    CopyMessage,
     Dismiss,
     AppReply {
         id: u64,

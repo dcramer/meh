@@ -253,6 +253,7 @@ export type Tell =
   | { "tell": "reply", text: string }
   | { "tell": "find", seq: number, words: Array<string> }
   | { "tell": "latest" }
+  | { "tell": "copyMessage" }
   | { "tell": "dismiss" }
   | { "tell": "appReply", id: number, reply: AppReply };
 

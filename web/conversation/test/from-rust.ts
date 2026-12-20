@@ -224,6 +224,7 @@ export const tells: Tell[] = [
   {"tell":"reply","text":"text"},
   {"tell":"find","seq":1,"words":["text"]},
   {"tell":"latest"},
+  {"tell":"copyMessage"},
   {"tell":"dismiss"},
   {"tell":"appReply","id":1,"reply":{"result":null}},
 ];

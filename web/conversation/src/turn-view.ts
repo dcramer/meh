@@ -3,7 +3,7 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isRunning, lead, runningNow, stretches, textsOf } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -12,9 +12,14 @@ import { StepsView } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
+import { Stamp } from "./stamp.ts";
 import { spent } from "./time.ts";
 import type { Spot } from "./turns.ts";
 import * as words from "./words.ts";
+
+const A_SECOND = 1000;
+
+const hasFold = ({ quiet }: Turn, stretch: Stretch) => !stretch.settled || stretch.work.size > 0 || quiet || (answerIn(stretch) !== null && stretch.workedMs >= A_SECOND);
 
 type Drawn = { view: ItemView; rev: number };
 
@@ -120,7 +125,7 @@ export class TurnView {
     for (const stretch of all) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
-      if (!stretch.settled || stretch.work.size || turn.quiet) {
+      if (hasFold(turn, stretch)) {
         nodes.push(this.#fold(key, stretch, open));
         folds.add(key);
       }
@@ -280,12 +285,14 @@ class Fold {
   #shown = "";
   #of: { turn: Turn; stretch: Stretch } | null = null;
   #button: HTMLButtonElement;
+  #stamp: Stamp;
 
   constructor(context: ViewContext, toggle: () => void, near: () => void) {
     this.#context = context;
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
-    this.el = el("div", { class: "entry fold" }, this.#button);
+    this.#stamp = new Stamp(context.send);
+    this.el = el("div", { class: "entry fold" }, this.#button, this.#stamp.el);
   }
 
   show(turn: Turn, stretch: Stretch, open: boolean) {
@@ -295,6 +302,9 @@ class Fold {
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
+    const answer = answerIn(stretch);
+    this.#stamp.el.hidden = !answer;
+    if (answer) this.#stamp.show(answer.at, textsOf(answer.content).join("\n\n"));
     this.tick(clock());
   }
 
@@ -357,9 +367,9 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 20 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
+    }, 14 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item))), ...all.flatMap(({ plan }) => plan ?? [])];
-  const folds = all.filter(({ work }) => work.size).length;
+  const folds = all.filter((stretch) => hasFold(turn, stretch)).length;
   return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
 }

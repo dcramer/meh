@@ -1327,6 +1327,10 @@ impl<V: View> Conversation<V> {
         Ok(())
     }
 
+    pub fn copy_message(&self) {
+        self.tell(&Tells::CopyMessage);
+    }
+
     pub fn latest(&self) {
         self.tell(&Tells::Latest);
     }
