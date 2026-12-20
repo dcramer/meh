@@ -2,7 +2,7 @@ export const HOSTILE_MARKDOWN = [
   `<script>pwned()</script><img src=x onerror="pwned()"><svg onload=pwned()>`,
   `<iframe srcdoc="<script>parent.pwned()</script>"></iframe><style>*{display:none}</style>`,
   `[script](javascript:pwned()) [split](java\tscript:pwned()) [data](data:text/html,<script>pwned()</script>) [vb](vbscript:pwned())`,
-  `[blob](blob:http://localhost/x) [file](file:///etc/passwd) [entity](&#106;avascript:pwned()) [scheme](meh-app://x/y)`,
+  `[blob](blob:http://localhost/x) [file](file:///etc/passwd) [share](file://evil.test/x) [entity](&#106;avascript:pwned()) [scheme](meh-app://x/y)`,
   `![tracker](http://127.0.0.1:9/pixel.png?thread=secret) ![x](javascript:pwned())`,
   `[" onmouseover="pwned()](https://example.com/"onmouseover="pwned()) <a href="javascript:pwned()">click</a>`,
   `[https://github.com/login](https://evil.example/login)`,

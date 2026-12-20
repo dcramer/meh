@@ -104,6 +104,8 @@ test("links go to the web, to mail or to a file", () => {
   assert.equal(md("[a](<my docs/a b.md>) [c](my%20docs/100%.md)"), "<p><a file my docs/a b.md>a</a> <a file my%20docs/100%.md>c</a></p>");
   assert.equal(md("[a](C:\\work\\_a\\a.rs:41)"), "<p><a file C:\\work\\_a\\a.rs:41>a</a></p>");
   assert.equal(md("[a](my%20docs/a.md)"), "<p><a file my docs/a.md>a</a></p>");
+  assert.equal(md("[notes.md](file:///work/notes.md#L10-L20)"), "<p><a file /work/notes.md#L10-L20>notes.md</a></p>");
+  assert.equal(md("[a](file:///C:/work/my%20file.rs:4)"), "<p><a file C:/work/my file.rs:4>a</a></p>");
 });
 
 test("an image is a link, because loading it would tell someone you looked", () => {
@@ -114,7 +116,7 @@ test("what you typed is left as you typed it", () => {
   assert.equal(md("# not a heading\n*star* 1. x\n- y `code`", true), "<p># not a heading⏎*star* 1. x⏎- y <code>code</code></p>");
 });
 
-test("only http, https, mailto and relative paths are targets", () => {
+test("only http, https, mailto and local paths are targets", () => {
   const url = (address: string) => target(address) as { url?: string; path?: string } | null;
   assert.equal(url("HTTPS://X.test/a")?.url, "https://x.test/a");
   assert.equal(url("mailto:a@x.test")?.url, "mailto:a@x.test");
@@ -122,9 +124,17 @@ test("only http, https, mailto and relative paths are targets", () => {
     "./src/a.rs:4:2", "src/a.rs:10-20", "a.rs:41", "a.rs:10-20", "a.rs#L10-L20", "/work/src/a.rs:4",
     "C:\\work\\src\\a.rs", "c:/work/src/a.rs:4", "\\\\wsl.localhost\\Ubuntu\\work\\a.rs:4", "\\\\wsl$\\Ubuntu\\a.rs",
   ]) assert.equal(url(path)?.path, path);
+  for (const [address, expected] of [
+    ["file:///work/src/a.rs#L10-L20", "/work/src/a.rs#L10-L20"],
+    ["FILE://localhost/work/my%20docs/a.md:4", "/work/my docs/a.md:4"],
+    ["file:///C:/work/src/a.rs", "C:/work/src/a.rs"],
+    ["file:///C%3A/work/src/a.rs#L4", "C:/work/src/a.rs#L4"],
+  ] as const) assert.deepEqual(target(address), { path: expected }, address);
   for (const bad of [
     "javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\nscript:alert(1)", "\u0001javascript:alert(1)", " javascript:alert(1)",
-    "data:text/html,x", "vbscript:x", "blob:http://x/1", "file:///etc/passwd", "meh-app://x/", "//evil.test/x", "\\\\evil\\x", "\\\\wsl.localhost.evil\\x", "C:", "C:x",
+    "data:text/html,x", "vbscript:x", "blob:http://x/1", "file://evil.test/x", "file://localhost.evil/x", "file:////evil/x",
+    "file:///%2f/evil/x", "file:///\\\\evil\\x", "file:///", "file://localhost/", "file:x", "fi\tle:///x",
+    "meh-app://x/", "//evil.test/x", "\\\\evil\\x", "\\\\wsl.localhost.evil\\x", "C:", "C:x",
     "https://", "#top", "", "x.y:javascript",
   ]) assert.equal(target(bad), null, bad);
 });
@@ -140,7 +150,10 @@ test("hostile markdown makes no target but safe ones, and tags stay text", () =>
     Object.values(value).forEach(walk);
   };
   parse(HOSTILE_MARKDOWN).forEach(walk);
-  for (const to of targets) assert.match("url" in to ? to.url : `file ${to.path}`, /^https?:\/\//);
+  for (const to of targets) {
+    if ("url" in to) assert.match(to.url, /^https?:\/\//);
+    else assert.equal(to.path, "/etc/passwd");
+  }
   assert.ok(texts.join("").includes(`<script>pwned()</script><img src=x onerror="pwned()">`));
 });
 

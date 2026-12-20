@@ -530,9 +530,22 @@ export function target(address: string): Target | null {
       return null;
     }
   }
+  if (/^file:/i.test(clean)) {
+    const path = filePath(address);
+    return path ? { path } : null;
+  }
   const isElsewhere = /^[^/?#.]*:/.test(clean) || /^[^/]*:(?!\d+(?:[:-]\d+)*$)/.test(clean) || /^(?:\/\/|#|\\\\)/.test(clean);
   if (!clean || (isElsewhere && !WINDOWS_PATH.test(clean))) return null;
   return { path: unescaped(address).replace(/[\u0000-\u001f\u007f]/g, "").trim() };
+}
+
+function filePath(address: string): string | null {
+  const match = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(address.trim());
+  if (!match) return null;
+  const decoded = unescaped(match[1]!).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const path = /^\/[a-z]:\//i.test(decoded) ? decoded.slice(1) : decoded;
+  if (!path || path === "/" || /^\/[\\/]/.test(path)) return null;
+  return path;
 }
 
 function unescaped(path: string): string {
