@@ -783,8 +783,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     std::fs::write(place.folder.join("agents/claude.mjs"), SCRIPTED_CLAUDE_MJS).unwrap();
 
     let bg_dest = place.folder.join("home/bg-program");
-    std::fs::copy(meh_testing::lasting_program(&place.folder), &bg_dest).unwrap();
-    std::fs::set_permissions(&bg_dest, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(meh_testing::lasting_program(&place.folder), &bg_dest).unwrap();
 
     place.start();
     let is_up = |said: &Said| said.out.contains("Listening");

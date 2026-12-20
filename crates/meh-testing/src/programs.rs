@@ -1,11 +1,68 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+fn is_script(path: &Path) -> bool {
+    let mut head = [0u8; 2];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok_and(|()| &head == b"#!")
+}
+
+fn node_shebang() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path)
+        .map(|folder| folder.join("node"))
+        .find(|program| program.is_file())
+        .and_then(|program| std::fs::canonicalize(program).ok());
+    if let Some(node) = found
+        && let Some(text) = node.to_str()
+        && text.len() <= 120
+        && !text.chars().any(char::is_whitespace)
+        && !is_script(&node)
+    {
+        return format!("#!{text}");
+    }
+    "#!/usr/bin/env node".to_owned()
+}
 
 #[track_caller]
 pub fn lasting_program(folder: &Path) -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut all = std::env::split_paths(&path).map(|folder| folder.join("sleep"));
-    let from_the_system = all.find(|program| program.is_file()).expect("sleep");
     let shows_its_environment = folder.join("sleep");
-    std::fs::copy(from_the_system, &shows_its_environment).expect("a copy of sleep");
+    let script = format!(
+        "{}\nconst seconds = Number(process.argv[2]);\nsetTimeout(() => {{}}, (Number.isFinite(seconds) ? seconds : 600) * 1000);\n",
+        node_shebang()
+    );
+    std::fs::write(&shows_its_environment, script).expect("a lasting program");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            &shows_its_environment,
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("executable lasting program");
+    }
     shows_its_environment
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::Folder;
+    use std::process::Command;
+
+    #[test]
+    fn runs_and_waits_until_stopped() {
+        let folder = Folder::new();
+        let program = lasting_program(&folder);
+        assert!(Command::new(&program).arg("0").status().unwrap().success());
+        let mut child = Command::new(&program).arg("60").spawn().unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        child.kill().unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
 }
