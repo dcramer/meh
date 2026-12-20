@@ -85,6 +85,7 @@ struct Shell: View {
                             .sheet(isPresented: hasPanel) {
                                 if trail.panel != nil {
                                     panel(canExpand: false, coversMessage: true)
+                                        .environment(gateway)
                                         .presentationDetents([.large])
                                         .presentationDragIndicator(.visible)
                                 }
