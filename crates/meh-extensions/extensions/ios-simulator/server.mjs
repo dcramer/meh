@@ -1045,7 +1045,11 @@ const starts = async (wanted) => {
   if (phone !== its) throw new Error(WENT_OFF);
 };
 
+let closing = Promise.resolve();
 const gone = (its) => {
+  if (its.isGone) return;
+  its.isGone = true;
+  closing = its.isOff;
   its.link?.destroy();
   its.serves?.kill();
   its.boots.kill();
@@ -1059,7 +1063,10 @@ const gone = (its) => {
 
 const closes = async () => {
   const its = phone;
-  if (!its) return false;
+  if (!its) {
+    await closing;
+    return false;
+  }
   gone(its);
   await its.isOff;
   return true;

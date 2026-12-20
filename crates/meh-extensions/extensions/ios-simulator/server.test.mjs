@@ -206,7 +206,7 @@ const pretendIdb = (...args) => {
   const [what, id] = args;
   if (what === "--boot") {
     changes(FOLDER, id, "Booted");
-    process.once("SIGTERM", () => {
+    process.on("SIGTERM", () => {
       changes(FOLDER, id, "Shutdown");
       process.exit();
     });
