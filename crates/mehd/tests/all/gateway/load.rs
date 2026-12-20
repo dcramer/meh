@@ -3,9 +3,9 @@ use meh_link::{
     api::devices::GetLoad,
     disk::{Taken, Why},
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
-    shared::advanced::{Limit, WorktreeLimit},
+    shared::advanced::{Limit, TemporaryLimit},
 };
-use mehd::desk::Stayed;
+use mehd::desk::Tried;
 
 const GIB: u64 = 1 << 30;
 
@@ -56,7 +56,6 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
     let its = |memory_bytes| ThreadLoad {
         thread,
         memory_bytes,
-        disk_bytes: 12 * GIB,
         taken: Taken::by_a_worktree(12 * GIB),
         goes_at_ms: None,
     };
@@ -99,7 +98,9 @@ async fn what_a_thread_uses_goes_once_its_stopped_or_deleted() {
         .has_measured(now_ms(), &load, [(thread, GIB)].into());
     let uses = async || {
         let threads = load_of(&remote.app, remote.worker).await.threads;
-        threads.first().map(|it| (it.memory_bytes, it.disk_bytes))
+        threads
+            .first()
+            .map(|it| (it.memory_bytes, it.taken.all_bytes()))
     };
     meh_testing::until(uses, |uses| *uses == Some((GIB, GIB))).await;
     remote.desk.has_stopped_all_of(thread);
@@ -148,27 +149,27 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
     let removed = async || {
-        let mut stayed = Stayed::default();
-        desk.make_room(&mut stayed, hours_later).await.unwrap();
+        let mut tried = Tried::default();
+        desk.clean_worktrees(&mut tried, hours_later).await.unwrap();
         let is_removed = |thread: &ThreadId| worker.local(*thread).unwrap().removed;
         threads.iter().map(is_removed).collect::<Vec<_>>()
     };
     let limit = async |limit| {
-        let limit = Limit::Worktrees(limit);
+        let limit = Limit::Temporary(limit);
         change(&remote.app, [Asks::Set(Change::Advanced { limit })]).await;
-        let is_known = async || worker.advanced().worktrees;
-        let Limit::Worktrees(wanted) = limit else {
+        let is_known = async || worker.advanced().temporary;
+        let Limit::Temporary(wanted) = limit else {
             unreachable!()
         };
         meh_testing::until(is_known, |now| *now == wanted).await;
     };
-    limit(WorktreeLimit::Unlimited).await;
+    limit(TemporaryLimit::Unlimited).await;
     assert_eq!(removed().await, [false; 3]);
-    limit(WorktreeLimit::Bytes(6 * GB)).await;
+    limit(TemporaryLimit::Bytes(6 * GB)).await;
     assert_eq!(removed().await, [false; 3], "they fit");
-    limit(WorktreeLimit::Bytes(5 * GB)).await;
+    limit(TemporaryLimit::Bytes(5 * GB)).await;
     assert_eq!(removed().await, [true, false, false], "one is enough");
-    limit(WorktreeLimit::Bytes(GB)).await;
+    limit(TemporaryLimit::Bytes(GB)).await;
     assert_eq!(removed().await, [true; 3]);
     let archived = threads.iter().map(|it| worker.summary(*it).unwrap());
     assert!(archived.into_iter().all(|it| it.archived.is_none()));
@@ -194,8 +195,8 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     std::fs::write(&edited, "by hand").unwrap();
     let is_removed_in = async |hours: u64| {
         let later = now_ms() + hours * 60 * 60 * 1000;
-        let mut stayed = Stayed::default();
-        desk.make_room(&mut stayed, later).await.unwrap();
+        let mut tried = Tried::default();
+        desk.clean_worktrees(&mut tried, later).await.unwrap();
         worker.local(thread).unwrap().removed
     };
     let in_a_day = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 60 * 60);
@@ -223,4 +224,31 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     meh_testing::until(is_back, |it| *it).await;
     desk.note_what_came_back().unwrap();
     meh_testing::until(report, |it| it.cleaned[0].came_back).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archived_threads_worktree_stays_while_its_pinned() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let thread = remote.start("Fix the race").await;
+    let finished = |index: &Index| {
+        let listed = index.threads.get(&thread);
+        listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+    };
+    until(&mut news, &mut index, finished).await;
+    settled(worker).await;
+    let pins = async |pinned| remote.app.ask(PinThread { thread, pinned }).await.unwrap();
+    let is_removed = async || {
+        let later = now_ms() + 30 * 24 * 60 * 60 * 1000;
+        desk.clean_worktrees(&mut Tried::default(), later)
+            .await
+            .unwrap();
+        worker.local(thread).unwrap().removed
+    };
+    pins(true).await;
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
+    assert!(!is_removed().await);
+    pins(false).await;
+    assert!(is_removed().await);
 }

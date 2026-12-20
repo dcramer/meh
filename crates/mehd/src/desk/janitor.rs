@@ -1,13 +1,17 @@
-mod archived;
 mod archiving;
 mod cleaned;
 mod leftovers;
-mod making_room;
 mod measuring;
+mod snapshots;
+mod tried;
+mod worktrees;
 
-use crate::{desk::Desk, log_error, now_ms, worker::WorkerError};
+use crate::{
+    desk::{Desk, extensions::Leftover},
+    log_error, now_ms,
+    worker::WorkerError,
+};
 pub use archiving::has_family_that_goes_on;
-pub use making_room::Stayed;
 pub use measuring::{Owners, Part};
 use meh_link::shared::Archiving;
 use meh_thread::Due;
@@ -15,6 +19,7 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
+pub use tried::Tried;
 
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -25,8 +30,8 @@ enum Chore {
     KeepDiskSpare,
     FindStale,
     MeasureFolders,
-    CleanArchived,
-    MakeRoom,
+    CleanWorktrees,
+    ForgetSnapshots,
     NoteWhatCameBack,
     CleanChats,
     CleanFiles,
@@ -42,8 +47,8 @@ impl Chore {
         Self::MeasureFolders,
     ];
     const SLOW: [Self; 7] = [
-        Self::CleanArchived,
-        Self::MakeRoom,
+        Self::CleanWorktrees,
+        Self::ForgetSnapshots,
         Self::NoteWhatCameBack,
         Self::CleanChats,
         Self::CleanFiles,
@@ -68,8 +73,8 @@ impl Chore {
             Self::KeepDiskSpare => "couldn't keep space for when the disk is full",
             Self::FindStale => "couldn't look for old threads",
             Self::MeasureFolders => "couldn't measure the folders",
-            Self::CleanArchived => "couldn't clean up old folders",
-            Self::MakeRoom => "couldn't make room for worktrees",
+            Self::CleanWorktrees => "couldn't clean up worktrees",
+            Self::ForgetSnapshots => "couldn't delete old snapshots",
             Self::NoteWhatCameBack => "couldn't note what came back",
             Self::CleanChats => "couldn't clean up after chats",
             Self::CleanFiles => "couldn't clean up old files",
@@ -84,7 +89,8 @@ struct Janitor {
     chores: &'static [Chore],
     began: HashMap<Chore, Instant>,
     due: Due,
-    stayed: Stayed,
+    worktrees: Tried<worktrees::Attempt>,
+    extensions: Tried<Leftover>,
 }
 
 impl Janitor {
@@ -95,7 +101,8 @@ impl Janitor {
             chores,
             began: wait.map(|chore| (*chore, now)).collect(),
             due: Due::default(),
-            stayed: Stayed::default(),
+            worktrees: Tried::default(),
+            extensions: Tried::default(),
         }
     }
 
@@ -121,12 +128,12 @@ impl Janitor {
             }
             Chore::FindStale => desk.find_stale(),
             Chore::MeasureFolders => desk.measure_folders().await,
-            Chore::CleanArchived => desk.clean_archived(&mut self.due).await,
-            Chore::MakeRoom => desk.make_room(&mut self.stayed, now_ms()).await,
+            Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
+            Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,
             Chore::CleanFiles => desk.clean_files().await,
-            Chore::TidyExtensions => desk.tidy_extensions().await,
+            Chore::TidyExtensions => desk.tidy_extensions(&mut self.extensions).await,
             Chore::ForgetSkills => Ok(desk.forget_skills().await?),
         }
     }

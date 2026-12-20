@@ -59,12 +59,16 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let reads = bench.store.reads();
     assert_eq!(reads.open().unwrap(), [open, no_folder].into());
     assert_eq!(reads.open_without_a_folder().unwrap(), [no_folder].into());
-    let folders = reads.archived_with_a_folder().unwrap();
-    let folders: Vec<_> = folders.into_iter().map(|(at, id, _)| (at, id)).collect();
-    assert_eq!(folders, [(10, sooner), (20, later)]);
-    let worktrees = reads.with_a_worktree().unwrap().into_iter();
-    let worktrees: Vec<_> = worktrees.map(|(id, ..)| id).collect();
-    assert_eq!(worktrees, [later], "a chat has none");
+    let folders = reads.with_a_folder().unwrap().into_iter();
+    let folders: Vec<_> = folders
+        .map(|(id, _, summary, local)| (id, summary.archived_at_ms, local.is_chat))
+        .collect();
+    let wanted = [
+        (open, None, true),
+        (later, Some(20), false),
+        (sooner, Some(10), true),
+    ];
+    assert_eq!(folders, wanted);
     let due = |by| {
         let due = reads.to_forget(by).unwrap().into_iter();
         due.map(|(id, _)| id).collect::<Vec<_>>()
@@ -90,7 +94,6 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (OPEN_AND_KEPT, "threads_open"),
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),
-        (WITH_A_WORKTREE, "threads_with_a_folder"),
         (&*TO_FORGET.replace("?1", "9"), "threads_to_forget"),
     ] {
         let plan = format!("EXPLAIN QUERY PLAN {query}");

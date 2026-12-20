@@ -1,5 +1,5 @@
 use crate::{desk::Desk, worker::WorkerError};
-use meh_thread::WORKTREE_STAYS_ARCHIVED_MS;
+use meh_thread::STAYS_ARCHIVED_MS;
 use std::{collections::HashSet, path::Path, time::Duration};
 
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
@@ -30,7 +30,7 @@ impl Desk {
         }
         let clean = move || {
             remove_unused(files.folder(), |one| match over.contains(one) {
-                true => Some(Duration::from_millis(WORKTREE_STAYS_ARCHIVED_MS)),
+                true => Some(Duration::from_millis(STAYS_ARCHIVED_MS)),
                 false => (!used.contains(one)).then_some(MAY_BE_STARTING),
             })
         };

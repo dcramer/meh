@@ -243,7 +243,8 @@ meh deletes `PLUGIN_DATA`, and ends every program the server started. For anythi
 file called `clean-up` in `PLUGIN_DATA`, and list the full path of each folder it made there, one per line. meh counts them
 as temporary work, and shows how much of a disk your extension uses. Before that folder goes, or once a finished thread's
 [worktree](/docs/worktrees/#deleting-it-without-losing-work) went, meh starts the server once more with `MEH_CLEAN_UP` set. It
-has a minute, and then has to exit. meh deletes `clean-up` afterwards, so ask again if the thread goes on.
+has a minute to delete what it listed, and then has to exit. If something is still there, meh tries again later. Once all of it
+is gone, meh deletes `clean-up`, so ask again if the thread goes on.
 
 **A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
 see that and the exact command before they agree.

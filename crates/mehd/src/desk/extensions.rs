@@ -1,13 +1,11 @@
 mod here;
+mod tidying;
 
 pub use here::{Here, wanted_by};
+pub use tidying::Leftover;
 
-use super::{
-    Desk,
-    janitor::{Owners, Part},
-};
+use super::Desk;
 use crate::{
-    connectors, log_error,
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -21,7 +19,7 @@ use meh_proto::{
     id::ThreadId,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -34,7 +32,6 @@ pub const FOR: &str = "MEH_FOR";
 const CODE: &str = "code";
 const DATA: &str = "data";
 const CACHE: &str = "cache";
-const CLEAN_UP: &str = "clean-up";
 const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
 const MOST_SAID: u64 = 64 * 1024;
 const GONE: &str = "extensions-gone";
@@ -176,95 +173,6 @@ impl Desk {
         self.worker().set_setting(GONE, &gone)
     }
 
-    pub(super) fn finds_what_extensions_leave(&self) -> impl FnOnce() -> Owners + use<> {
-        let (state, home) = (self.state(), self.home().clone());
-        let ids = state.extensions.keys();
-        let ids: HashMap<_, _> = ids
-            .map(|id| (here::folder_of(&state, id), id.clone()))
-            .collect();
-        move || left_in(&home.extensions().join(DATA), &home.0, &ids)
-    }
-
-    pub async fn tidy_extensions(&self) -> Result<(), WorkerError> {
-        self.forget_trials_that_are_over()?;
-        let Some(state) = self.heard_state() else {
-            return Ok(());
-        };
-        let tried = self.0.trials.all_serving();
-        let ids = tried.iter().filter_map(|serving| match &serving.source {
-            connectors::Source::Extension { id, .. } => Some(&**id),
-            _ => None,
-        });
-        let kept = state.extensions.keys().map(String::as_str);
-        let kept: BTreeSet<_> = kept
-            .chain(ids)
-            .map(|id| here::folder_of(&state, id))
-            .collect();
-        let newest = state.extensions.iter();
-        let newest = newest.filter_map(|(id, kept)| {
-            let mark = kept.package()?.mark();
-            Some((name_of(id).to_owned(), mark))
-        });
-        let code = self.extensions(&state).into_iter().chain(tried);
-        let code = code.filter_map(|serving| match serving.source {
-            connectors::Source::Extension { id, mark } => {
-                Some((name_of(&id).to_owned(), mark.to_string()))
-            }
-            _ => None,
-        });
-        let code: BTreeSet<_> = code.chain(newest).collect();
-        let texts = |threads: BTreeSet<ThreadId>| -> BTreeSet<_> {
-            threads.iter().map(ToString::to_string).collect()
-        };
-        let threads = texts(self.worker().look_up(|reads| reads.open())?);
-        let have_no_worktree = self
-            .worker()
-            .look_up(|reads| reads.open_without_a_folder())?;
-        let have_no_worktree = texts(have_no_worktree);
-        let all = self.home().extensions();
-        let is_in_use = |thread: &str, name: &str| {
-            threads.contains(thread) && !have_no_worktree.contains(thread) && kept.contains(name)
-        };
-        for (thread, name) in to_clean_up(&all.join(DATA), is_in_use)? {
-            let cleaned = self.clean_up(&thread, &name).await;
-            log_error("couldn't let an extension clean up", cleaned);
-            let asked = all.join(DATA).join(&thread).join(&name).join(CLEAN_UP);
-            if asked.exists() {
-                fs::remove_file(asked)?;
-            }
-        }
-        let tidying = meh_telemetry::blocking(move || {
-            keep_only(&all.join(CODE), |name, mark| {
-                code.contains(&(name.to_owned(), mark.to_owned()))
-            })?;
-            keep_only(&all.join(DATA), |thread, name| {
-                threads.contains(thread) && kept.contains(name)
-            })?;
-            for (name, path) in within(&all.join(CACHE))? {
-                if !kept.contains(&name) {
-                    fs::remove_dir_all(path)?;
-                }
-            }
-            io::Result::Ok(())
-        });
-        Ok(tidying.await??)
-    }
-
-    async fn clean_up(&self, thread: &str, folder: &str) -> Result<(), String> {
-        let (all, name) = (self.home().extensions(), here::name_in(folder));
-        let code = within(&all.join(CODE).join(name)).map_err(say)?;
-        let mut code = code.into_iter().map(|(_, root)| root);
-        let root = code.find(|root| root.join(SERVERS).is_file());
-        let ready = Ready {
-            root: root.ok_or("its files are gone")?,
-            data: all.join(DATA).join(thread).join(folder),
-            cache: all.join(CACHE).join(folder),
-            node: self.0.catalog.node().await?,
-        };
-        let marked = processes::environment(thread.parse().map_err(say)?, None);
-        ready.clean_up(name, marked).await
-    }
-
     async fn run_check(&self, id: &str, mark: &str, package: &Package) -> Result<Works, String> {
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
@@ -318,57 +226,6 @@ fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
             })
             .collect(),
     }
-}
-
-fn to_clean_up(
-    folder: &Path,
-    stays: impl Fn(&str, &str) -> bool,
-) -> io::Result<Vec<(String, String)>> {
-    let mut all = vec![];
-    for (thread, folder) in within(folder)? {
-        for (name, data) in within(&folder)? {
-            if !stays(&thread, &name) && data.join(CLEAN_UP).exists() {
-                all.push((thread.clone(), name));
-            }
-        }
-    }
-    Ok(all)
-}
-
-fn left_in(data: &Path, home: &Path, ids: &HashMap<String, String>) -> Owners {
-    let mut owners = Owners::new();
-    let all = within(data).unwrap_or_default().into_iter();
-    let all = all.filter_map(|(thread, folder)| Some((thread.parse().ok()?, folder)));
-    for (thread, folder) in all {
-        for (name, data) in within(&folder).unwrap_or_default() {
-            let id = ids.get(&name).cloned();
-            let id = id.unwrap_or_else(|| here::name_in(&name).to_owned());
-            let made = fs::read_to_string(data.join(CLEAN_UP)).unwrap_or_default();
-            let made = made.lines().map(|line| PathBuf::from(line.trim()));
-            for path in made.filter(|path| path.is_absolute() && !home.starts_with(path)) {
-                let its = (thread, Part::MadeBy(id.clone()));
-                owners.entry(path).or_insert(its);
-            }
-            owners.insert(data, (thread, Part::KeptBy(id)));
-        }
-    }
-    owners
-}
-
-fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
-    let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    for (outer, folder) in within(folder)? {
-        let (stay, go): (Vec<_>, Vec<_>) = within(&folder)?
-            .into_iter()
-            .partition(|(inner, _)| stays(&outer, inner));
-        for (_, path) in go {
-            fs::remove_dir_all(path)?;
-        }
-        if stay.is_empty() {
-            fs::remove_dir(folder)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -428,39 +285,5 @@ mod tests {
             let its = fs::read_to_string(root.join("server.mjs")).unwrap();
             assert_eq!(its.len(), 1 << 16);
         }
-    }
-
-    #[test]
-    fn what_an_extension_says_it_made_counts_apart_from_what_it_keeps() {
-        let all = meh_testing::Folder::new();
-        let (thread, data) = (ThreadId::made_at(1), all.join("data"));
-        let its = data.join(thread.to_string()).join("phone.7");
-        fs::create_dir_all(&its).unwrap();
-        let home = all.join("home");
-        let lists = format!("/devices/one\n\nrelative\n/\n{}\n", all.display());
-        fs::write(its.join(CLEAN_UP), lists).unwrap();
-        let ids = HashMap::from([("phone.7".to_owned(), "from/phone".to_owned())]);
-        let id = || "from/phone".to_owned();
-        let left = left_in(&data, &home, &ids);
-        let wanted = [
-            (PathBuf::from("/devices/one"), (thread, Part::MadeBy(id()))),
-            (its, (thread, Part::KeptBy(id()))),
-        ];
-        assert_eq!(left, wanted.into());
-    }
-
-    #[test]
-    fn what_nobody_uses_any_more_goes() {
-        let all = meh_testing::Folder::new();
-        for path in ["toy/new", "toy/old", "gone/new"] {
-            fs::create_dir_all(all.join(path)).unwrap();
-        }
-        let keep = || keep_only(&all, |name, mark| (name, mark) == ("toy", "new"));
-        keep().unwrap();
-        keep().unwrap();
-        assert!(all.join("toy/new").is_dir() && !all.join("toy/old").exists());
-        assert!(!all.join("gone").exists());
-        fs::remove_dir_all(&all).unwrap();
-        keep().unwrap();
     }
 }

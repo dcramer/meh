@@ -5901,6 +5901,7 @@ name = "meh-thread"
 version = "0.1.0"
 dependencies = [
  "meh-proto",
+ "meh-testing",
  "serde",
  "serde_json",
 ]

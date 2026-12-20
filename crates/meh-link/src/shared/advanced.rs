@@ -4,7 +4,7 @@ use std::{fmt::Display, ops::RangeInclusive};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
-const WORKTREES: RangeInclusive<u64> = GB..=100_000 * GB;
+const TEMPORARY: RangeInclusive<u64> = GB..=100_000 * GB;
 const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
 const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
@@ -15,7 +15,7 @@ const PARCEL: RangeInclusive<u64> = MB..=GB;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WorktreeLimit {
+pub enum TemporaryLimit {
     #[default]
     Automatic,
     Bytes(u64),
@@ -26,7 +26,8 @@ pub enum WorktreeLimit {
 #[serde(default)]
 pub struct Advanced {
     pub finished_days: Option<u32>,
-    pub worktrees: WorktreeLimit,
+    #[serde(rename = "worktrees")]
+    pub temporary: TemporaryLimit,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
     pub app_cache_bytes: u64,
@@ -45,7 +46,8 @@ impl Default for Advanced {
 #[serde(rename_all = "snake_case")]
 pub enum Limit {
     FinishedDays(Option<u32>),
-    Worktrees(WorktreeLimit),
+    #[serde(rename = "worktrees")]
+    Temporary(TemporaryLimit),
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
     AppCacheBytes(u64),
@@ -57,7 +59,7 @@ pub enum Limit {
 impl Advanced {
     pub const USUAL: Self = Self {
         finished_days: Some(1),
-        worktrees: WorktreeLimit::Automatic,
+        temporary: TemporaryLimit::Automatic,
         archived_days: Some(30),
         archived_bytes: None,
         app_cache_bytes: 200 * MB,
@@ -95,11 +97,11 @@ impl Advanced {
                 }
                 self.finished_days = days;
             }
-            Limit::Worktrees(most) => {
-                if let WorktreeLimit::Bytes(bytes) = &most {
-                    within(&WORKTREES, bytes, size)?;
+            Limit::Temporary(most) => {
+                if let TemporaryLimit::Bytes(bytes) = &most {
+                    within(&TEMPORARY, bytes, size)?;
                 }
-                self.worktrees = most;
+                self.temporary = most;
             }
             Limit::ArchivedDays(days) => {
                 if let Some(days) = &days {
@@ -146,13 +148,13 @@ impl Limit {
             Self::FinishedDays(None) => {
                 "kept finished threads' temporary work until they're archived".to_owned()
             }
-            Self::Worktrees(WorktreeLimit::Automatic) => {
+            Self::Temporary(TemporaryLimit::Automatic) => {
                 "let temporary work be cleaned up when a disk is low".to_owned()
             }
-            Self::Worktrees(WorktreeLimit::Bytes(bytes)) => {
+            Self::Temporary(TemporaryLimit::Bytes(bytes)) => {
                 format!("limited each device's temporary work to {}", words(bytes))
             }
-            Self::Worktrees(WorktreeLimit::Unlimited) => {
+            Self::Temporary(TemporaryLimit::Unlimited) => {
                 "took the limit off temporary work".to_owned()
             }
             Self::ArchivedDays(Some(1)) => "kept archived work for 1 day".to_owned(),
@@ -186,7 +188,7 @@ mod tests {
         let forever = read(json!({ "archived_days": null }));
         assert_eq!(forever.archived_stays_ms(), None);
         let some = read(json!({ "worktrees": { "bytes": 5 }, "archived_days": 7 }));
-        assert_eq!(some.worktrees, WorktreeLimit::Bytes(5));
+        assert_eq!(some.temporary, TemporaryLimit::Bytes(5));
         assert_eq!(some.archived_stays_ms(), Some(7 * DAY_MS));
         assert_eq!(some.turns_alone, 8);
     }
@@ -196,7 +198,7 @@ mod tests {
         let mut advanced = Advanced::default();
         let nothing = [
             Limit::FinishedDays(Some(0)),
-            Limit::Worktrees(WorktreeLimit::Bytes(0)),
+            Limit::Temporary(TemporaryLimit::Bytes(0)),
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),
             Limit::AppCacheBytes(0),

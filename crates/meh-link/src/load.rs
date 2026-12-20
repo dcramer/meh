@@ -66,8 +66,6 @@ pub struct ThreadLoad {
     #[serde(default)]
     pub memory_bytes: u64,
     #[serde(default)]
-    pub disk_bytes: u64,
-    #[serde(default)]
     pub taken: Taken,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_at_ms: Option<u64>,

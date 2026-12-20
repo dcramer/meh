@@ -9,7 +9,7 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::id::{DeviceId, ThreadId};
-use meh_thread::worktree_goes_at_ms;
+use meh_thread::{Worktree, when_it_goes};
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,16 +60,17 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
     let goes_at_ms = |thread: &ThreadId, taken: &Taken| {
         let listed = view.index().threads.get(thread)?;
         let is_archived = listed.summary.archived.is_some();
-        let is_chat = view.index().state.is_for_chats(listed.project);
-        let is_used = is_chat || memory.get(thread).is_some_and(|bytes| *bytes > 0);
+        let is_used = memory.get(thread).is_some_and(|bytes| *bytes > 0);
         if taken.goes_bytes() == 0 || (is_used && !is_archived) {
             return None;
         }
-        let unsaved = listed.there.unsaved.is_some();
-        let goes_at_ms = worktree_goes_at_ms(&listed.summary, unsaved, stays_ms)?;
-        let worked_in_ms = taken.worked_in_ms.filter(|_| !is_archived);
-        let until_unused_ms = worked_in_ms.zip(stays_ms).map(|(at, stays)| at + stays);
-        Some(goes_at_ms.max(until_unused_ms.unwrap_or(0)))
+        let its = Worktree {
+            is_for_a_chat: view.index().state.is_for_chats(listed.project),
+            has_unsaved: listed.there.unsaved.is_some(),
+            is_dropped: false,
+            worked_in_ms: taken.worked_in_ms,
+        };
+        when_it_goes(&listed.summary, its, stays_ms).at_ms
     };
     let runs_there = |thread: &ThreadId| {
         let listed = view.index().threads.get(thread);
@@ -81,7 +82,6 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         ThreadLoad {
             thread,
             memory_bytes: memory.get(&thread).copied().unwrap_or(0),
-            disk_bytes: taken.all_bytes(),
             goes_at_ms: goes_at_ms(&thread, &taken),
             taken,
         }

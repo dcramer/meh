@@ -15,9 +15,7 @@ const OPEN_WITHOUT_A_FOLDER: &str =
 const OPEN_AND_KEPT: &str = "SELECT id, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
-const WITH_A_FOLDER: &str = "SELECT id, archived_at_ms, project FROM threads
-     WHERE archived_at_ms IS NOT NULL AND removed IS NOT 1 ORDER BY archived_at_ms, id";
-const WITH_A_WORKTREE: &str = "SELECT id, project, summary, local
+const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
      FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
 const TO_FORGET: &str = "SELECT id, summary FROM threads
      WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
@@ -84,20 +82,10 @@ impl Reads<'_> {
         Ok(chats.map(|local| local.repo).collect())
     }
 
-    pub fn archived_with_a_folder(&self) -> Result<Vec<(u64, ThreadId, ProjectId)>> {
+    pub fn with_a_folder(&self) -> Result<Vec<(ThreadId, ProjectId, Summary, Local)>> {
         self.each(WITH_A_FOLDER, [], |row| {
-            let at_ms = row.get::<_, i64>(1)?.cast_unsigned();
-            Ok((at_ms, id(row)?, project(row, 2)?))
+            Ok((id(row)?, project(row, 1)?, json(row, 2)?, json(row, 3)?))
         })
-    }
-
-    pub fn with_a_worktree(&self) -> Result<Vec<(ThreadId, ProjectId, Summary)>> {
-        let all = self.each(WITH_A_WORKTREE, [], |row| {
-            let its = (id(row)?, project(row, 1)?, json(row, 2)?);
-            Ok((its, json::<Local>(row, 3)?.is_chat))
-        })?;
-        let all = all.into_iter().filter(|(_, is_chat)| !is_chat);
-        Ok(all.map(|(its, _)| its).collect())
     }
 
     pub fn to_forget(&self, archived_by_ms: u64) -> Result<Vec<(ThreadId, Summary)>> {

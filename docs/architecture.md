@@ -143,9 +143,11 @@ What meh deletes on a device without being asked, so nobody has to look after th
 
 | | Where |
 | --- | --- |
-| **When a thread's things may go** | `meh-thread/src/letting_go.rs`. The janitor and the gateway both ask it, so a device's page says what will happen |
+| **When a worktree may go** | `meh-thread/src/worktree.rs`. The janitor and the gateway both ask it, so a device's page says what will happen |
 | **Archiving what's finished** | `janitor/archiving.rs` |
-| **Worktrees** | `janitor/archived.rs` once archived, `janitor/making_room.rs` by age, limit or a low disk |
+| **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
+| **What an extension made** | `mehd/src/desk/extensions/tidying.rs` |
+| **Archived threads' output and pictures** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway. `meh-thread/src/letting_go.rs` says when |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleaned.rs` |
 | **What something else owns,** such as skills | With its owner, which the chore calls |
@@ -154,7 +156,8 @@ What meh deletes on a device without being asked, so nobody has to look after th
 someone's script or deletes a lot. If it's a thread's and takes space, give it a `Part` too, so it's measured, shown and counts
 towards the limit. An extension [lists what it made](../web/site/src/content/docs/docs/extension-spec.mdx) and needs no code here.
 
-- **Look at what's there now.** A chore keeps no list of what to do, so a restart or a failure costs a round and nothing else.
+- **Look at what's there now.** A chore keeps no list of what to do, so a restart costs a round and nothing else. If one thing
+  can fail every minute, `Tried` makes it wait an hour.
 - **Whoever can't tell, keeps it.** An error, or not having heard from the gateway yet, is never a reason to delete.
 - **Only what can be made again goes early.** The rest goes in a snapshot first, or waits until the time for archived work is over.
 - **Whole things, least recently used first.** Half a thread's output is no use to anyone.

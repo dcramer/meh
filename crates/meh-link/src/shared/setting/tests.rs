@@ -13,7 +13,7 @@ use crate::{
     pairing::DeviceKind,
     shared::{
         Device, Diagnostics, For, McpServer, Profile, Project, Setup,
-        advanced::{Limit, WorktreeLimit},
+        advanced::{Limit, TemporaryLimit},
     },
 };
 use meh_proto::{
@@ -252,7 +252,7 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         ),
         (
             Change::Advanced {
-                limit: Limit::Worktrees(WorktreeLimit::Bytes(100_000_000_000)),
+                limit: Limit::Temporary(TemporaryLimit::Bytes(100_000_000_000)),
             },
             "limited each device's temporary work to 100 GB",
         ),

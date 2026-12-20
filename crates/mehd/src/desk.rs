@@ -53,7 +53,7 @@ use accounts::Place;
 use extensions::Here;
 use found_servers::{Found, Places};
 use guarded::Guard;
-pub use janitor::Stayed;
+pub use janitor::Tried;
 use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},

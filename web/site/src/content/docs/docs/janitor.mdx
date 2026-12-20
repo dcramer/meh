@@ -28,7 +28,7 @@ simulators. On every [worker](/docs/worker/), a janitor puts away what's no long
 ## What it leaves alone
 
 - **A thread that isn't done:** one that runs, waits for something or needs you.
-- **A thread you're using:** one that's pinned, or open on your screen.
+- **A thread you're using:** one that's pinned, or open on your screen until you archive it.
 - **Work that would be lost.** What isn't committed goes in a snapshot first. Where a snapshot would miss some,
   [the worktree stays](/docs/worktrees/#deleting-it-without-losing-work).
 

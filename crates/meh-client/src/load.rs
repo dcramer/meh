@@ -211,7 +211,6 @@ mod tests {
         let uses = |thread, memory_bytes| ThreadLoad {
             thread,
             memory_bytes,
-            disk_bytes: 0,
             taken: Taken::default(),
             goes_at_ms: None,
         };

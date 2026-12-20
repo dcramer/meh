@@ -39,6 +39,11 @@ fn turned(on: bool) -> Asks {
 }
 
 impl Remote {
+    async fn tidies(&self) {
+        let mut never_tried = mehd::desk::Tried::default();
+        self.desk.tidy_extensions(&mut never_tried).await.unwrap();
+    }
+
     async fn calls(&self, thread: ThreadId, tool: &str, about: Value) -> Result<String, String> {
         let asked = json!({"name": tool, "arguments": about});
         let proxy = self.desk.proxy();
@@ -677,12 +682,12 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let cleaned = || std::fs::read_to_string(all.join("cleaned")).unwrap_or_default();
     std::fs::write(first.join("clean-up"), "").unwrap();
     std::fs::write(second.join("clean-up"), "").unwrap();
-    remote.desk.tidy_extensions().await.unwrap();
+    remote.tidies().await;
     assert_eq!(cleaned(), "");
 
     let archive = ArchiveThread { thread: archived };
     remote.app.ask(archive).await.unwrap();
-    remote.desk.tidy_extensions().await.unwrap();
+    remote.tidies().await;
     assert_eq!(cleaned(), format!("{}\n", first.display()));
     assert!(!first.exists() && second.exists() && all.join("cache/toy").is_dir());
 
@@ -691,18 +696,49 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let worker = remote.desk.worker();
     let makes_room = async || worker.make_room(finished, None).await.unwrap();
     meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
-    remote.desk.tidy_extensions().await.unwrap();
-    remote.desk.tidy_extensions().await.unwrap();
+    remote.tidies().await;
+    remote.tidies().await;
     let two = format!("{}\n{}\n", first.display(), fourth.display());
     assert_eq!(cleaned(), two, "once, when its worktree went");
     assert!(fourth.exists() && !asks.exists());
 
     change(&remote.app, [is_removed()]).await;
     remote.has_heard_all().await;
-    remote.desk.tidy_extensions().await.unwrap();
+    remote.tidies().await;
     assert_eq!(cleaned(), format!("{two}{}\n", second.display()));
     assert!(!second.exists() && !third.exists() && !fourth.exists());
     assert!(!all.join("cache/toy").exists());
+}
+
+#[tokio::test]
+async fn what_an_extension_couldnt_clean_up_is_tried_again() {
+    let remote = remote().await;
+    remote.ready().await;
+    let toy = package(include_str!("toy.mjs"));
+    change(&remote.app, [Asks::Extension(toy)]).await;
+    let thread = remote.start("Archived").await;
+    remote.serves(thread, true).await;
+    let show = json!({"jpeg": "one", "title": "a"});
+    let data = PathBuf::from(remote.calls(thread, "show", show).await.unwrap());
+    let made = meh_testing::Folder::new();
+    std::fs::write(data.join("clean-up"), made.display().to_string()).unwrap();
+    let cleaned = data.ancestors().nth(3).unwrap().join("cleaned");
+    let times = || std::fs::read_to_string(&cleaned).unwrap().lines().count();
+
+    remote.app.ask(ArchiveThread { thread }).await.unwrap();
+    change(&remote.app, [is_removed()]).await;
+    remote.has_heard_all().await;
+    let mut tried = mehd::desk::Tried::default();
+    for _ in 0..2 {
+        remote.desk.tidy_extensions(&mut tried).await.unwrap();
+        assert_eq!(times(), 1, "not again right away");
+        assert!(data.join("clean-up").exists(), "so it still counts");
+    }
+
+    std::fs::remove_dir_all(&*made).unwrap();
+    remote.tidies().await;
+    assert_eq!(times(), 2);
+    assert!(!data.exists());
 }
 
 struct Trial {

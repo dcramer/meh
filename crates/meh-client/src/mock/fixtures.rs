@@ -1191,7 +1191,6 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
             ThreadLoad {
                 thread,
                 memory_bytes: (240 + i * 90) * (1 << 20),
-                disk_bytes: taken.all_bytes(),
                 goes_at_ms: (i > 0).then(|| now + 8 * 60 * 60 * 1000),
                 taken,
             }

@@ -263,7 +263,6 @@ mod tests {
         ThreadLoad {
             thread,
             memory_bytes: 0,
-            disk_bytes: taken.all_bytes(),
             taken,
             goes_at_ms,
         }

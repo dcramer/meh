@@ -4,7 +4,7 @@ use crate::{
     words,
 };
 use meh_link::{
-    shared::advanced::{Advanced, Limit, WorktreeLimit},
+    shared::advanced::{Advanced, Limit, TemporaryLimit},
     size::{GB, MB},
 };
 
@@ -22,7 +22,7 @@ pub struct Choice {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sized {
-    Worktrees,
+    Temporary,
     Archived,
     AppCache,
     Parcel,
@@ -76,7 +76,7 @@ impl Row {
 
 fn said(limit: Limit) -> String {
     match limit {
-        Limit::Worktrees(most) => size_of(most).words(),
+        Limit::Temporary(most) => size_of(most).words(),
         Limit::ArchivedBytes(most) => most.map_or(Size::NoLimit, Size::Bytes).words(),
         Limit::AppCacheBytes(bytes) | Limit::ParcelBytes(bytes) => Size::Bytes(bytes).words(),
         Limit::FinishedDays(None) => "Until archived".to_owned(),
@@ -89,11 +89,11 @@ fn said(limit: Limit) -> String {
     }
 }
 
-fn size_of(worktrees: WorktreeLimit) -> Size {
-    match worktrees {
-        WorktreeLimit::Automatic => Size::Automatic,
-        WorktreeLimit::Unlimited => Size::NoLimit,
-        WorktreeLimit::Bytes(bytes) => Size::Bytes(bytes),
+fn size_of(most: TemporaryLimit) -> Size {
+    match most {
+        TemporaryLimit::Automatic => Size::Automatic,
+        TemporaryLimit::Unlimited => Size::NoLimit,
+        TemporaryLimit::Bytes(bytes) => Size::Bytes(bytes),
     }
 }
 
@@ -101,7 +101,7 @@ impl Sized {
     pub fn field(self) -> SizeField {
         let usual = Advanced::USUAL;
         match self {
-            Self::Worktrees => SizeField {
+            Self::Temporary => SizeField {
                 usual: Size::Automatic,
                 also: &[Size::Automatic, Size::NoLimit],
                 example: 200 * GB,
@@ -126,7 +126,7 @@ impl Sized {
 
     pub fn now(self, now: &Advanced) -> Size {
         match self {
-            Self::Worktrees => size_of(now.worktrees),
+            Self::Temporary => size_of(now.temporary),
             Self::Archived => now.archived_bytes.map_or(Size::NoLimit, Size::Bytes),
             Self::AppCache => Size::Bytes(now.app_cache_bytes),
             Self::Parcel => Size::Bytes(now.parcel_bytes),
@@ -139,10 +139,10 @@ impl Sized {
             Size::Automatic | Size::NoLimit => None,
         };
         match self {
-            Self::Worktrees => Limit::Worktrees(match size {
-                Size::Automatic => WorktreeLimit::Automatic,
-                Size::NoLimit => WorktreeLimit::Unlimited,
-                Size::Bytes(bytes) => WorktreeLimit::Bytes(bytes),
+            Self::Temporary => Limit::Temporary(match size {
+                Size::Automatic => TemporaryLimit::Automatic,
+                Size::NoLimit => TemporaryLimit::Unlimited,
+                Size::Bytes(bytes) => TemporaryLimit::Bytes(bytes),
             }),
             Self::Archived => Limit::ArchivedBytes(bytes),
             Self::AppCache => {
@@ -169,14 +169,14 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
             "A finished thread keeps its worktree, and what extensions made for it, until you archive it or the limit below is reached."
         }
     };
-    let about_worktrees = match now.worktrees {
-        WorktreeLimit::Automatic => {
+    let about_limit = match now.temporary {
+        TemporaryLimit::Automatic => {
             "Counts all of it on each device. When a disk is low, or past a size you type, archived threads' goes first, then finished ones', least recently used first."
         }
-        WorktreeLimit::Bytes(_) => {
+        TemporaryLimit::Bytes(_) => {
             "The most on each device. Past it, archived threads' goes first, then finished ones', least recently used first."
         }
-        WorktreeLimit::Unlimited => {
+        TemporaryLimit::Unlimited => {
             "Nothing goes sooner, even when the disk is full. Or type a size, or Automatic."
         }
     };
@@ -199,9 +199,9 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
             finished.map(Limit::FinishedDays),
         ),
         Row::typed(
-            ["temporary-limit", "Temporary work limit", about_worktrees],
-            Limit::Worktrees(now.worktrees),
-            Sized::Worktrees,
+            ["temporary-limit", "Temporary work limit", about_limit],
+            Limit::Temporary(now.temporary),
+            Sized::Temporary,
         ),
         Row::among(
             [
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn every_size_can_be_saved_and_left_empty_its_the_usual_one() {
         for what in [
-            Sized::Worktrees,
+            Sized::Temporary,
             Sized::Archived,
             Sized::AppCache,
             Sized::Parcel,
