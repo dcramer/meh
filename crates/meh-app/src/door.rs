@@ -18,6 +18,7 @@ use meh_link::api::members::Waiting;
 use meh_proto::id::DeviceId;
 
 pub const WRONG: &str = "That isn't it. Try again.";
+pub const WHAT_IT_GETS: &str = "It can then run things on your devices.";
 
 pub struct LettingIn {
     device: DeviceId,
@@ -181,6 +182,7 @@ impl Shell {
                     .children(trouble)
             }
             None => {
+                let gets = div().text_color(paper.quiet).child(WHAT_IT_GETS);
                 let approve = button("approve", "Approve", true).on_click(cx.listener(
                     move |shell, _, _, cx| {
                         shell.hub.update(cx, |hub, cx| hub.approve(device, cx));
@@ -191,7 +193,13 @@ impl Shell {
                         shell.hub.update(cx, |hub, _| hub.turn_away(device));
                     },
                 ));
-                div().flex().gap(px(6.)).child(approve).child(not_mine)
+                let buttons = div().flex().gap(px(6.)).child(approve).child(not_mine);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(gets)
+                    .child(buttons)
             }
         };
         let not_now = letting.is_some().then(|| {

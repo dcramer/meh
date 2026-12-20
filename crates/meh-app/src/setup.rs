@@ -6,6 +6,7 @@ mod github;
 mod handoff;
 mod installer;
 mod let_in;
+mod like_ssh;
 mod meet;
 mod new_project;
 mod profile;
@@ -66,6 +67,7 @@ use {
     bring::Bring,
     github::SigningIn,
     let_in::LetIn,
+    like_ssh::Place,
     meet::Looking,
     new_project::Making,
     profile::Adding,
@@ -88,6 +90,7 @@ pub enum Step {
     Welcome,
     Meet,
     LetIn(Box<LetIn>),
+    LikeSsh(Place),
     Choose,
     Another {
         whose: Whose,
@@ -713,6 +716,10 @@ impl Shell {
                     face.update(cx, |face, cx| face.step_aside(cx));
                 }
                 self.meet(cx);
+            }
+            Step::LikeSsh(place) => {
+                let place = place.clone();
+                self.set_up_at(place, window, cx);
             }
             Step::Meet | Step::LetIn(_) | Step::Choose | Step::TooHere { .. } | Step::Bring(_) => {}
             Step::Clones { .. } if typed.is_empty() => {}

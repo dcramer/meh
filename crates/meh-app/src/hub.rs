@@ -1,6 +1,6 @@
 use crate::{
-    icons::Icons, leaving::Leaving, look, notifications::Tag, packages::Packages, setup::Pick,
-    shell::At, speech::Speech, updates::AppUpdates,
+    door::WHAT_IT_GETS, icons::Icons, leaving::Leaving, look, notifications::Tag,
+    packages::Packages, setup::Pick, shell::At, speech::Speech, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -952,7 +952,7 @@ impl Hub {
             cx.show_system_notification(SystemNotification {
                 tag: Tag::Door(its.device).to_string().into(),
                 title: format!("Let {} in?", its.name).into(),
-                body: "It wants to use your meh.".into(),
+                body: WHAT_IT_GETS.into(),
                 actions: vec![action(APPROVE, "Approve"), action(NOT_MINE, "Not mine")],
             });
         }

@@ -6,7 +6,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     over::Line,
-    setup::{Pick, Setup, Step, Whose, let_in::place_name, online, stage::Stage},
+    setup::{Pick, Setup, Step, Whose, let_in::place_name, like_ssh::Place, online, stage::Stage},
     shell::{GAP, Shell, logo},
     titlebar,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
@@ -127,6 +127,7 @@ impl Shell {
             _ if setup.stage == Stage::CutOff => self.render_cut_off(cx),
             Step::Meet => self.render_meet(cx),
             Step::LetIn(let_in) => self.render_let_in(let_in, cx),
+            Step::LikeSsh(place) => self.render_like_ssh(place, cx),
             Step::TooHere { .. } => self.render_too_here(cx),
             Step::Another { .. } => self.render_another(cx),
             Step::Bring(_) => {
@@ -287,17 +288,19 @@ impl Shell {
             );
         }
         let waiting = setup.waiting;
-        let (title, detail, whose) = match setup.leaving {
-            Some(_) => ("Another device", "", Whose::Either),
-            None => ("A server", "", Whose::New),
+        let is_leaving = setup.leaving.is_some();
+        let title = match is_leaving {
+            true => "Another device",
+            false => "A server",
         };
         rows.push(
-            answer("elsewhere", title, detail, waiting, cx)
+            answer("elsewhere", title, "", waiting, cx)
                 .when(waiting, |row| row.opacity(0.5))
                 .child(chevron(cx))
-                .on_click(
-                    cx.listener(move |shell, _, window, cx| shell.reach_another(whose, window, cx)),
-                ),
+                .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
+                    true => shell.reach_another(Whose::Either, window, cx),
+                    false => shell.set_up_first(Place::Server, window, cx),
+                })),
         );
         let mut content = vec![
             heading("Where should your agents run?").into_any_element(),
@@ -313,7 +316,6 @@ impl Shell {
             content.insert(1, text(what, cx).into_any_element());
         }
         content.extend(self.render_shares(setup, cx));
-        let is_leaving = setup.leaving.is_some();
         let back = ui::button("stay", "Back", Weight::Plain, cx)
             .when(waiting, |button| button.opacity(0.5))
             .children(names::off(waiting))
@@ -392,9 +394,9 @@ impl Shell {
             _ => answer(id, title, detail, setup.waiting, cx)
                 .when(setup.waiting, |row| row.opacity(0.5))
                 .child(chevron(cx))
-                .on_click(
-                    cx.listener(move |shell, _, _, cx| shell.run_agents_on(pick.clone(), cx)),
-                ),
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.set_up_first(Place::On(pick.clone()), window, cx)
+                })),
         }
     }
 

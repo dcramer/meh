@@ -3,6 +3,7 @@ use crate::{
     setup::{
         Moved, Pick, Setup, Step, Whose,
         first_run::{answer, chevron, group, own_name},
+        like_ssh::Place,
         standing_here,
     },
     shell::Shell,
@@ -154,7 +155,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_up_this_one(&mut self, cx: &mut Context<Self>) {
+    fn set_up_this_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_fresh(cx);
         let systems = self.setup.as_ref().and_then(|setup| setup.systems.as_ref());
         let only = match systems.map(Vec::as_slice) {
@@ -163,7 +164,7 @@ impl Shell {
             _ => None,
         };
         if let Some(only) = only {
-            self.run_agents_on(only, cx);
+            self.set_up_first(Place::On(only), window, cx);
         }
     }
 
@@ -242,11 +243,12 @@ impl Shell {
                 let yes = row("yes", yes).on_click(
                     cx.listener(|shell, _, window, cx| shell.connect_to_ones_own(window, cx)),
                 );
-                let this = row("this", format!("No, set up this {}", own_name()))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.set_up_this_one(cx)));
-                let server = row("server", "No, set up a server".to_owned()).on_click(
-                    cx.listener(|shell, _, window, cx| shell.reach_another(Whose::New, window, cx)),
+                let this = row("this", format!("No, set up this {}", own_name())).on_click(
+                    cx.listener(|shell, _, window, cx| shell.set_up_this_one(window, cx)),
                 );
+                let server = row("server", "No, set up a server".to_owned()).on_click(cx.listener(
+                    |shell, _, window, cx| shell.set_up_first(Place::Server, window, cx),
+                ));
                 vec![
                     heading("Already use meh?").into_any_element(),
                     group(vec![yes, this, server]).into_any_element(),

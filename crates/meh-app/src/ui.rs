@@ -615,6 +615,22 @@ pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
         .child(words.into())
 }
 
+pub fn gets(words: &'static str, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .gap(px(8.))
+        .items_start()
+        .text_size(CONTROL)
+        .line_height(relative(1.5))
+        .child(
+            div()
+                .pt(px(2.))
+                .child(icon("lock").text_color(look(cx).quiet)),
+        )
+        .child(div().min_w_0().child(words))
+        .into_any_element()
+}
+
 pub fn get_tailscale(cx: &App) -> AnyElement {
     let get = button("tailscale", "Get Tailscale", Weight::Quiet, cx)
         .on_click(|_, _, cx| cx.open_url(meh_client::reach::TAILSCALE));

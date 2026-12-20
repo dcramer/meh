@@ -489,7 +489,7 @@ async function stop() {
 }
 
 const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:enter', `click:${name}`, 'wait:Message'];
-const setup = ['click:Continue', 'click:No, set up this', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
+const setup = ['click:Continue', 'click:No, set up this', 'click:Set up this', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
   const wanted = { agents: ['claude', 'codex'], theme: 'meh_dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };

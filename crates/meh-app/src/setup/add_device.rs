@@ -900,6 +900,10 @@ impl Shell {
             .child(ui::label(SSH_NAME, cx))
             .child(line);
         content.push(name.into_any_element());
+        content.push(ui::gets(
+            "Agents can do anything this user can, and don't ask first.",
+            cx,
+        ));
         content.extend(is_shut_in.then(|| self.render_here(cx)).flatten());
         let command = ui::button("command", "Use a command instead", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
@@ -939,7 +943,7 @@ impl Shell {
         }
         let Some(code) = &new.code else { return vec![] };
         let link = client::phone_invitation(&self.ways_in(code, cx), &code.code.0);
-        let words = "Point the phone's camera at this, or open meh on it. meh takes it from there.";
+        let words = "Point the phone's camera at this, or open meh on it.";
         let copied = link.clone();
         let copy = self
             .copy_button("copy-phone-link", "Copy link", cx)
@@ -953,6 +957,7 @@ impl Shell {
                 .justify_center()
                 .child(scannable(&link))
                 .into_any_element(),
+            ui::gets("Whoever unlocks it can run things on your devices.", cx),
             waits_to_pair(cx),
         ];
         content.extend(self.why_tailscale(cx));

@@ -1,23 +1,52 @@
 ---
 title: Security
-description: What a tricked agent can reach, what protects the rest, and what goes online.
+description: What you give meh when you connect a device, and what keeps it yours.
 ---
 
 import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
-import Trust from "../../../drawings/Trust.astro";
 
-<Status is="partial">There's no sandbox yet. Agents can do anything on their device that your user can.</Status>
+**Treat meh like SSH.** Agents don't ask first, and can do anything your user can. Every app you connect can start one, on any
+device that runs them. So whoever can open meh on your phone can run things on your server.
 
-<Trust />
+<Sky
+  bodies={{
+    phone: { is: "phone", at: [0, 0], name: "Your phone", text: "Whoever unlocks it" },
+    laptop: { is: "star", at: [0, 1], name: "Your laptop", text: "Whoever unlocks it" },
+    gateway: { is: "sun", at: [1, 0.5], name: "Gateway", text: "Has every key" },
+    server: { is: "planet", at: [2, 0], name: "Home server", text: "Runs agents as you" },
+    pc: { is: "planet", at: [2, 1], name: "PC with a GPU", text: "Runs agents as you" },
+  }}
+  beams={[
+    { from: "phone", to: "gateway" },
+    { from: "laptop", to: "gateway" },
+    { from: "gateway", to: "server" },
+    { from: "gateway", to: "pc" },
+  ]}
+  caption="A new device only gets in with <a href='/docs/pairing/'>a code from you</a>."
+/>
+
+## Keep your devices locked
+
+| | Protect it with | If it's lost or stolen |
+| --- | --- | --- |
+| **Phone** | A passcode | [Remove it](/docs/pairing/#removing-a-device). It's cut off at once |
+| **Computer with the app** | A password, and an encrypted disk. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop) | The same |
+| **Worker** | The same | Remove it, then change its sign-ins and the keys it was lent |
+| **Gateway** | The same. It belongs on the device you trust most | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
+
+A phone can't change devices, keys or settings, because it's the easiest to lose.
 
 ## If an agent is tricked
 
 <Plate name="bait" alt="A moon stares at a star. The star is on a fish hook." />
 
-This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow instructions they find there.
+<Status is="partial">There's no [sandbox](/docs/sandbox/) yet.</Status>
+
+A lock doesn't help here. Agents read web pages, issues and other people's code, and sometimes follow instructions they find there.
 
 <Route
   stops={[
@@ -60,10 +89,6 @@ Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
 | --- | --- | --- |
 | **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there and what it's called, ask to be let in, and keep new connections out while they flood it |
 | **A false gateway** | Devices remember the real one's certificate | |
-| **A stolen laptop** with only the app | [Remove it](/docs/pairing/#removing-a-device), and it's cut off at once | Until then it can do all you can. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop), so encrypt its disk |
-| **A stolen phone** | The same | Until then it can read your threads and tell an agent to do harm |
-| **A stolen worker** | The same | It has threads, code, sign-ins and the keys it was lent. Change them |
-| **A stolen gateway** | Nothing but its disk's encryption | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
 | **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false. On a Mac, it may be able to let a site know it was opened |
 | **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
 
