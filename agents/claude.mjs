@@ -16,6 +16,7 @@ const aboutToStart = new Set();
 
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.on('error', () => process.exit(0));
+process.on('unhandledRejection', (cause) => console.error(cause));
 console.log = console.info = console.debug = (...args) => console.error(...args);
 
 const send = (message) => write(JSON.stringify(message) + '\n');

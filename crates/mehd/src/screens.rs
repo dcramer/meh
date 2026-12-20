@@ -1,4 +1,4 @@
-use crate::now_ms;
+use crate::{json_lines, now_ms};
 use axum::body::{Body, Bytes as Raw};
 use meh_link::{
     api::{Button, Frame, Input, OnScreen, Open, Picture},
@@ -706,9 +706,8 @@ async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key) {
     };
     let writing = async {
         while let Some(message) = telling.recv().await {
-            let mut line = serde_json::to_vec(&message).expect("a message is always valid JSON");
-            line.push(b'\n');
-            if writer.write_all(&line).await.is_err() {
+            let line = json_lines::write(&message);
+            if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
         }
@@ -736,7 +735,7 @@ async fn read(
         if !matches!(read, Ok(1..)) || told.last() != Some(&b'\n') {
             return;
         }
-        match serde_json::from_slice(&told) {
+        match json_lines::read(&told) {
             Ok(FromProgram::Picture {
                 screen,
                 picture,

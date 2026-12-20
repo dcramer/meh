@@ -15,6 +15,7 @@ pub mod git;
 pub mod harness;
 pub mod home;
 pub mod install;
+mod json_lines;
 pub mod link;
 mod load;
 pub mod log;

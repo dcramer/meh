@@ -1,5 +1,5 @@
 use crate::{
-    door,
+    door, json_lines,
     problem::{Problem, Result},
     search_path::shell,
     tools::definitions::INSTRUCTIONS,
@@ -75,12 +75,12 @@ fn mcp(server: Option<String>) -> Result<()> {
     let one_line_at_a_time = Arc::new(Mutex::new(io::stdout()));
     let send = move |message: Value| {
         let mut out = one_line_at_a_time.lock().unwrap();
-        let _ = writeln!(out, "{message}").and_then(|()| out.flush());
+        let line = json_lines::write(&message);
+        let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
     };
     let in_progress = Arc::new(InProgress::default());
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        let message = serde_json::from_str::<Value>(&line);
+    for line in io::stdin().lock().split(b'\n') {
+        let message = json_lines::read::<Value>(&line?);
         let Some(mut message) = message.ok().filter(Value::is_object) else {
             continue;
         };

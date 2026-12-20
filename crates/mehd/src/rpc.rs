@@ -1,4 +1,7 @@
-use crate::adapter::terms::{self, Rules};
+use crate::{
+    adapter::terms::{self, Rules},
+    json_lines,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -162,7 +165,7 @@ pub fn connect_within(
 
     tokio::spawn(async move {
         while let Some(message) = outbox.recv().await {
-            let line = format!("{message}\n");
+            let line = json_lines::write(&message);
             if writer.write_all(line.as_bytes()).await.is_err() || writer.flush().await.is_err() {
                 break;
             }
@@ -184,8 +187,12 @@ pub fn connect_within(
             if let Err(why) = check(&line) {
                 break RpcError::NotTaken(why);
             }
-            if let Ok(message) = serde_json::from_slice(&line) {
-                receive(message, &shared, &inbox);
+            match json_lines::read(&line) {
+                Ok(message) => receive(message, &shared, &inbox),
+                Err(error) if line.starts_with(b"{") => {
+                    tracing::warn!("a program sent something meh can't read: {error}");
+                }
+                Err(_) => {}
             }
         };
         let to_what_was_sent = match &why {
@@ -222,7 +229,7 @@ fn receive(mut message: Value, calls: &Mutex<Calls>, inbox: &mpsc::UnboundedSend
     let Some(id) = id.as_ref().and_then(Value::as_u64) else {
         return;
     };
-    let result = match message.get("error") {
+    let result = match message.get("error").filter(|error| !error.is_null()) {
         Some(error) => {
             let text = error["message"]
                 .as_str()
@@ -408,6 +415,21 @@ mod tests {
             peer.request("late", Value::Null).await,
             Err(RpcError::Closed)
         );
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_half_an_emoji_still_comes() {
+        let (ours, theirs) = duplex(4096);
+        let (reader, writer) = split(ours);
+        let (peer, _incoming) = connect(reader, writer, None);
+        let (_reader, mut theirs) = split(theirs);
+        let said = br#"{"id":1,"error":null,"result":"cut \ud83d"}"#;
+        theirs
+            .write_all(&[said, &b"\n"[..]].concat())
+            .await
+            .unwrap();
+        let reply = meh_testing::soon(peer.request("a", Value::Null)).await;
+        assert_eq!(reply, Ok("cut \u{fffd}".into()));
     }
 
     #[tokio::test]

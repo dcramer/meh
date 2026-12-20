@@ -26,6 +26,7 @@ const pretendTools = (endpoint) => {
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_tabs: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_close: () => "closed",
+    poem: () => "one line\u2028another",
   };
   createInterface({ input: process.stdin }).on("line", async (line) => {
     const { id, params } = JSON.parse(line);
@@ -53,9 +54,14 @@ const tests = () => {
       env: { ...process.env, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen") },
       stdio: ["pipe", "pipe", "inherit"],
     });
-    createInterface({ input: server.stdout }).on("line", (line) => {
-      const { id, result } = JSON.parse(line);
-      answers.get(id)(result);
+    let begun = "";
+    server.stdout.setEncoding("utf8").on("data", (more) => {
+      const lines = `${begun}${more}`.split("\n");
+      begun = lines.pop();
+      for (const line of lines) {
+        const { id, result } = JSON.parse(line);
+        answers.get(id)(result);
+      }
     });
     screen = await connected;
     listening.close();
@@ -236,6 +242,10 @@ const tests = () => {
     await call("use", { url });
     await lists(() => used(first) >= before[0] + 2);
     assert.deepEqual([used(first), used(second)], [before[0] + 2, before[1]]);
+  });
+
+  test("what a page says comes whole, whichever way its lines end", async () => {
+    assert.equal(await call("poem"), "one line\u2028another");
   });
 
   test("closing it ends the browser, and the next page starts one", async () => {

@@ -58,6 +58,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'dies') {
         throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
       }
+      if (options.resume === 'strays') void Promise.reject(new Error('nobody looked at this'));
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
       }
@@ -362,6 +363,28 @@ test('a thread only has one Claude Code: the next one starts once the one before
     if (said.length === 4) sidecar.stdin.end();
   }
   assert.deepEqual(said.slice(0, 4), ['1 started', '2 started', '1 closed', '3 started']);
+});
+
+test('trouble in one thread never ends the others', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const start = (run, resume) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread: run, claude_code, resume, as_it_is: true } }) + '\n');
+  start(1, 'stays');
+  const said = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { id, method, params } = JSON.parse(line);
+    if (method && method !== 'closed') continue;
+    said.push(method ? `${params.run} closed` : `${id} started`);
+    if (id === 1) start(2, 'strays');
+    if (method) {
+      sidecar.stdin.write('{"id": 3, "method\n');
+      start(4, 'stays');
+    }
+    if (id === 4) sidecar.stdin.end();
+  }
+  assert.deepEqual(said.slice(0, 4), ['1 started', '2 started', '2 closed', '4 started']);
 });
 
 test('a start that is stopped before Claude Code runs never runs it', async () => {

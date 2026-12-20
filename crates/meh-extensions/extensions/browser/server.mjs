@@ -802,7 +802,18 @@ const wasUsed = ({ content = [] } = {}) => {
   current.used = (current.used ?? 0) + 1;
   tell();
 };
-createInterface({ input: tools.stdout }).on("line", async (line) => {
+const eachLine = (from, hear) => {
+  let parts = [];
+  from.setEncoding("utf8").on("data", (more) => {
+    const [ends, ...begins] = more.split("\n");
+    parts.push(ends);
+    for (const next of begins) {
+      hear(parts.join(""));
+      parts = [next];
+    }
+  });
+};
+eachLine(tools.stdout, async (line) => {
   const { id, method, result } = JSON.parse(line);
   const tool = method ? undefined : calls.get(id);
   if (tool) {
