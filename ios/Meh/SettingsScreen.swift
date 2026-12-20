@@ -314,7 +314,7 @@ struct DeviceScreen: View {
 
     private func status(of device: DeviceInfo) -> String {
         if device.you { return "This \(Platform.device)" }
-        return device.online ? "Online" : "Offline"
+        return device.state
     }
 
     private func role(of device: DeviceInfo) -> String {
@@ -588,8 +588,7 @@ private struct DeviceRow: View {
 
     private var detail: String {
         if device.you { return "This \(Platform.device)" }
-        let standing = device.online ? "online" : "offline"
-        return device.gateway ? "Gateway, \(standing)" : standing.capitalized
+        return device.gateway ? "Gateway, \(device.state.lowercased())" : device.state
     }
 }
 

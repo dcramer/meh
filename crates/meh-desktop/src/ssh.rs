@@ -34,7 +34,7 @@ const LAST_WORDS: Duration = Duration::from_secs(3);
 pub enum Goal {
     Join {
         to: Joining,
-        online: BTreeSet<DeviceId>,
+        were_online: BTreeSet<DeviceId>,
         leaves: bool,
     },
     Gateway {
@@ -365,8 +365,10 @@ fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order
         SshError::Unsupported(what)
     })?;
     let is_worker = there.role == "worker";
-    if let Goal::Join { online, .. } = goal
-        && let Some(device) = there.device.filter(|it| is_worker && online.contains(it))
+    if let Goal::Join { were_online, .. } = goal
+        && let Some(device) = there
+            .device
+            .filter(|it| is_worker && were_online.contains(it))
     {
         return Err(SshError::AlreadyYours(device));
     }
@@ -770,7 +772,7 @@ esac
                 addresses: addresses.iter().map(ToString::to_string).collect(),
                 code: "K7Q4M2".into(),
             },
-            online: [id(2)].into(),
+            were_online: [id(2)].into(),
             leaves: false,
         }
     }

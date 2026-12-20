@@ -1,5 +1,5 @@
 mod commands;
-mod devices;
+pub(crate) mod devices;
 mod logs;
 mod manual;
 mod out;

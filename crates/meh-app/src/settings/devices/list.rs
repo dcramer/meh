@@ -1,4 +1,4 @@
-use super::{joined, load::says, offline};
+use super::{joined, load::says};
 use crate::{
     logos,
     look::look,
@@ -17,6 +17,7 @@ use meh_client::{
     words,
 };
 use meh_link::{
+    api::devices::DeviceIs,
     load::{Load, Short},
     pairing::DeviceKind,
     place,
@@ -85,8 +86,8 @@ impl Warnings {
         self.0.push((tone, words.into()));
     }
 
-    fn add_load(&mut self, load: Option<&Load>) {
-        for what in load.map(Load::short_of).unwrap_or_default() {
+    fn add_shortages(&mut self, short_of: &[Short]) {
+        for what in short_of {
             let tone = match what {
                 Short::Disk => Tone::NeedsYou,
                 Short::Memory | Short::Cpu => Tone::Short,
@@ -116,6 +117,7 @@ struct Line {
     warnings: Warnings,
     running: usize,
     load: Option<Load>,
+    short_of: Vec<Short>,
     is_nested: bool,
     is_faint: bool,
     chevron: &'static str,
@@ -188,20 +190,22 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         let hub = self.hub.read(cx);
         let device = hub.index.state.devices.get(&id)?;
-        let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let load = hub.index.loads.get(&id).filter(|_| pc.is_none()).cloned();
         let update = self.update_of(id, cx);
         let mut warnings = self.warnings(id, cx);
-        warnings.add_load(load.as_ref());
+        let its = hub.index.device(id);
+        let short_of = match pc {
+            Some(_) => vec![],
+            None => its.short_of.clone(),
+        };
+        warnings.add_shortages(&short_of);
 
         let mut about = vec![];
         if self.gateway(cx) == Some(id) {
             about.push("Gateway".to_owned());
         }
-        if device.suspended.is_some() {
-            about.push("Suspended".to_owned());
-        } else if info.is_away() {
-            about.push(offline(&info, meh_client::now_ms()));
+        if matches!(its.is, DeviceIs::Suspended | DeviceIs::Offline) {
+            about.push(devices::since_when(&its, meh_client::now_ms()));
         }
         if device.no_threads {
             about.push("Doesn't run threads".to_owned());
@@ -233,14 +237,15 @@ impl Shell {
             icon: logos::device(hub, id),
             beside: beside.collect(),
             warnings,
-            running: if info.online {
+            running: if its.is_online() {
                 self.running_on(id, cx)
             } else {
                 0
             },
             load,
+            short_of,
             is_nested: pc.is_some(),
-            is_faint: info.is_away(),
+            is_faint: !its.is_there(),
             chevron: "chevron-right",
         };
         let open = cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx));
@@ -251,9 +256,9 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let update = self.update_of(id, cx);
         let mut warnings = Warnings::default();
-        let info = index.workers.get(&id).filter(|info| !info.is_away());
-        for problem in info.iter().flat_map(|info| info.all_problems()) {
-            warnings.add(Tone::Failed, capital(&problem));
+        let its = index.device(id);
+        for problem in &its.problems {
+            warnings.add(Tone::Failed, capital(problem));
         }
         if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, self.what_it_waits_for(&update, cx));
@@ -261,6 +266,7 @@ impl Shell {
         if self.gateway(cx) == Some(id) && Reach::of(index, id) == Reach::OnlyItsPc {
             warnings.add(Tone::Note, "Only reachable from this PC");
         }
+        let info = index.workers.get(&id).filter(|_| its.is_there());
         if info.is_some_and(|info| info.to_stay_on.is_some()) {
             warnings.add(Tone::Note, "No autostart");
         }
@@ -279,8 +285,13 @@ impl Shell {
         let is_kept = |id: &DeviceId| hub.prefs.awake.iter().any(|it| it.device == *id);
         let is_here = systems.iter().any(is_kept);
         let what = if is_here { "This PC" } else { "Windows PC" };
-        let online = |id: &&DeviceId| hub.index.workers.get(id).is_some_and(|it| !it.is_away());
-        let online = systems.iter().filter(online).count();
+        let there = systems.iter().map(|id| hub.index.device(*id));
+        let there: Vec<_> = there.filter(|its| its.is_there()).collect();
+        let online = there.len();
+        let all_short = [Short::Disk, Short::Memory, Short::Cpu].into_iter();
+        let short_of: Vec<_> = all_short
+            .filter(|what| there.iter().any(|its| its.is_short_of(*what)))
+            .collect();
         let is_ready = |id: &&DeviceId| {
             let sign = self.sign(**id, &self.update_of(**id, cx), cx);
             sign.is_some_and(|sign| sign.shows == Shows::Ready)
@@ -296,7 +307,7 @@ impl Shell {
             about.push(words::count(updates, "update"));
         }
         let mut warnings = Warnings::default();
-        warnings.add_load(load.as_ref());
+        warnings.add_shortages(&short_of);
         for id in systems.iter().filter(|_| !is_open) {
             let its = devices::without_its_pc(&hub.device_name(*id), name);
             warnings.add_all_of(&its, self.warnings(*id, cx));
@@ -310,6 +321,7 @@ impl Shell {
             warnings,
             running: if is_open { 0 } else { running.sum() },
             load,
+            short_of,
             is_nested: false,
             is_faint: false,
             chevron: if is_open {
@@ -379,7 +391,8 @@ impl Shell {
         let gauges = [Short::Cpu, Short::Memory, Short::Disk].map(|what| {
             let gauge = line.load.as_ref().map(|load| {
                 let id = SharedString::from(format!("{what:?}-{}", line.id));
-                self.gauge(id, load, what, columns.is_wide, cx)
+                let is_short = line.short_of.contains(&what);
+                self.gauge(id, load, what, is_short, columns.is_wide, cx)
             });
             let cell = div().flex_none().w(columns.of(what));
             cell.children(gauge)
@@ -441,11 +454,11 @@ impl Shell {
         id: SharedString,
         load: &Load,
         what: Short,
+        is_short: bool,
         has_number: bool,
         cx: &App,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let is_short = load.is_short_of(what);
         let level = if is_short { look.text } else { look.quiet };
         let says = says(load, what);
         let share = f32::from(says.percent_used) / 100.;
@@ -505,24 +518,15 @@ fn small(words: impl Into<SharedString>, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Room;
     use std::prelude::v1::test;
 
     #[test]
     fn a_warning_looks_like_the_worst_of_them_and_names_that_first() {
         assert!(Warnings::default().worst_first().is_none());
-        let nearly_full = Room {
-            left_bytes: 1,
-            all_bytes: 100,
-        };
-        let load = Load {
-            memory: nearly_full,
-            disk: nearly_full,
-            ..Load::default()
-        };
+        let short_of = [Short::Disk, Short::Memory];
         let mut warnings = Warnings::default();
         warnings.add(Tone::Note, "No autostart");
-        warnings.add_load(Some(&load));
+        warnings.add_shortages(&short_of);
         let (tone, lines) = warnings.worst_first().unwrap();
         assert_eq!(tone, Tone::NeedsYou);
         assert_eq!(lines, ["Low disk", "Low memory", "No autostart"]);
@@ -530,7 +534,7 @@ mod tests {
         let mut pc = Warnings::default();
         let mut its = Warnings::default();
         its.add(Tone::Failed, "Its folder is gone");
-        pc.add_load(Some(&load));
+        pc.add_shortages(&short_of);
         pc.add_all_of("Ubuntu", its);
         let (tone, lines) = pc.worst_first().unwrap();
         assert_eq!(tone, Tone::Failed);

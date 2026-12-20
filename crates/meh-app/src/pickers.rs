@@ -11,11 +11,10 @@ use meh_client::{
     compose::{self, Place},
     harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    usage,
-    words::{self, Room},
+    usage, words,
 };
 use meh_link::{
-    api::{agents, threads::ChooseModel},
+    api::{agents, profiles::Room, threads::ChooseModel},
     shared::Where,
 };
 use meh_proto::event::ModelChoice;
@@ -156,17 +155,16 @@ impl Shell {
                     ..line
                 }
             } else {
-                let readings = hub.index.quotas.get(&id).map_or(&[][..], |all| all);
                 let out = candidate.room.is_out();
                 let meters = if out || on {
                     vec![]
                 } else {
-                    limits::meters(readings, now)
+                    limits::meters(&hub.index.profile(id, now), now)
                 };
                 let right = match (&candidate.room, spent(id)) {
                     _ if on || !meters.is_empty() => String::new(),
                     (Room::PerUse, Some(spent)) => spent,
-                    (room, _) => room.say(now),
+                    (room, _) => words::room(room, now),
                 };
                 Line {
                     title: candidate.name,

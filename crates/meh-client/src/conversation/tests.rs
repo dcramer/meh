@@ -437,7 +437,8 @@ async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offlin
         let listed = index.threads.get_mut(&thread).unwrap();
         listed.status.is_away = true;
         let worker = listed.worker;
-        index.workers.get_mut(&worker).unwrap().gone_ms = Some(9_000);
+        let info = index.workers.get_mut(&worker).unwrap();
+        (info.online, info.gone_ms) = (false, Some(9_000));
     });
     bench.page.shows(&bench.board);
     let told = bench.told("summary");

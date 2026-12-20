@@ -8,7 +8,6 @@ use crate::{
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
-    compose,
     harness::{By, CHATGPT, about},
     link::Asked,
     now_ms, words,
@@ -17,13 +16,13 @@ use meh_desktop::{browser::Door, setup};
 use meh_link::{
     api::{
         Hidden,
-        agents::InstallAgent,
+        agents::{InstallAgent, Presence},
         profiles::{
             AddProfile, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts, ProfileSource,
             SignedInAccount, StartChatGptSignIn,
         },
     },
-    place::{self, Presence, presence},
+    place,
     shared::Profile,
 };
 use meh_proto::{
@@ -97,9 +96,8 @@ impl Adding {
     }
 
     pub fn has_its_agent(&self, hub: &Hub) -> bool {
-        let info = hub.index.workers.get(&self.worker);
-        matches!(self.stage, Stage::Installing)
-            && info.is_some_and(|info| presence(info, self.harness) == Presence::Here)
+        let its = hub.index.device(self.worker);
+        matches!(self.stage, Stage::Installing) && its.presence(self.harness) == Presence::Here
     }
 
     fn new(worker: DeviceId, harness: Harness) -> Self {
@@ -136,8 +134,7 @@ impl Shell {
 
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gateway = self.link(cx).map(|link| link.paired().gateway);
-        let is_online =
-            |id: &DeviceId, hub: &Hub| hub.index.workers.get(id).is_some_and(|info| info.online);
+        let is_online = |id: &DeviceId, hub: &Hub| hub.index.device(*id).is_online();
         let hub = self.hub.read(cx);
         let here = match (self.at, &self.composer.start.on) {
             (At::New(Some(project)), Some(on)) => place::sign_in_at(&hub.index, project, on),
@@ -169,12 +166,9 @@ impl Shell {
             _ => None,
         }
         .and_then(|project| project.group.clone());
-        let info = index.workers.get(&worker);
-        let used = info.and_then(|info| {
-            Harness::ALL
-                .into_iter()
-                .find(|harness| presence(info, *harness) == Presence::Here)
-        });
+        let its = index.device(worker);
+        let mut all = Harness::ALL.into_iter();
+        let used = all.find(|harness| its.presence(*harness) == Presence::Here);
         let adding = Adding::new(worker, used.unwrap_or(Harness::ALL[0]));
         self.setup = Some(Setup::profile(adding, group, window, cx));
         self.over = None;
@@ -198,8 +192,7 @@ impl Shell {
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let could = |id: &DeviceId| {
-            place::could_use(&index.state, *id, profile)
-                && index.workers.get(id).is_some_and(|info| info.online)
+            place::could_use(&index.state, *id, profile) && index.device(*id).is_online()
         };
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let worker = self
@@ -273,8 +266,8 @@ impl Shell {
         let Some(adding) = self.adding() else { return };
         let (worker, harness) = (adding.worker, adding.harness);
         let hub = self.hub.read(cx);
-        let info = hub.index.workers.get(&worker);
-        if info.is_some_and(|info| presence(info, harness) != Presence::Here) {
+        let is_known = hub.index.workers.contains_key(&worker);
+        if is_known && hub.index.device(worker).presence(harness) != Presence::Here {
             return self.install_agent(cx);
         }
         let Some(adding) = self.adding() else { return };
@@ -685,8 +678,8 @@ impl Shell {
             ),
             Stage::Installing => {
                 let agent = adding.harness.name();
-                let info = self.hub.read(cx).index.workers.get(&adding.worker);
-                let why = info.map(|info| compose::why_its_not_installed(info, adding.harness));
+                let its = self.hub.read(cx).index.device(adding.worker);
+                let why = its.agent(adding.harness).map(|its| its.problems.clone());
                 let why = why.into_iter().flatten();
                 let mut content: Vec<_> = why.map(|why| failed(why, cx)).collect();
                 content.push(busy("This can take a minute", cx));

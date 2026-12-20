@@ -1,3 +1,7 @@
+mod state;
+
+pub use state::{AgentState, AgentUpdate, Presence};
+
 use super::{
     Index,
     endpoint::{Means, endpoint},

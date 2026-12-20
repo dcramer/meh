@@ -23,6 +23,7 @@ pub mod scope;
 pub mod screen;
 pub mod settings;
 pub mod skills;
+mod states;
 pub mod terminals;
 pub mod threads;
 pub mod tools;
@@ -46,6 +47,7 @@ pub use scope::Scope;
 pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
+pub use states::States;
 pub use threads::{Line, There, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
@@ -129,6 +131,8 @@ pub struct Index {
     pub connector_tools: BTreeMap<ConnectorId, String>,
     #[serde(default)]
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
+    #[serde(default)]
+    pub states: Option<States>,
     #[serde(default)]
     pub work: work::Work,
     #[serde(default)]
@@ -380,6 +384,16 @@ impl Index {
                 Some(models) => drop(self.models.insert(profile, models)),
                 None => drop(self.models.remove(&profile)),
             },
+            News::DeviceIs { device, state } => {
+                states::keep(&mut self.said().devices, device, state.map(|its| *its));
+            }
+            News::ProfileIs { profile, state } => {
+                states::keep(&mut self.said().profiles, profile, state.map(|its| *its));
+            }
+            News::ExtensionIs { extension, state } => {
+                states::keep(&mut self.said().extensions, extension, state);
+            }
+            News::NeedsGitHub { needs } => self.said().needs_github = needs,
             News::Icons { icons } => self.icons = icons,
             News::ConnectorTools { connector, sum } => match sum {
                 Some(sum) => drop(self.connector_tools.insert(connector, sum)),
@@ -463,6 +477,22 @@ pub enum News {
         signed_out: BTreeSet<ConnectorId>,
         #[serde(default)]
         may_still_be_let_in: BTreeSet<ConnectorId>,
+    },
+    DeviceIs {
+        device: DeviceId,
+        state: Option<Box<devices::DeviceState>>,
+    },
+    ProfileIs {
+        profile: ProfileId,
+        state: Option<Box<profiles::ProfileState>>,
+    },
+    ExtensionIs {
+        extension: String,
+        state: Option<extensions::ExtensionState>,
+    },
+    #[serde(rename = "needs_github")]
+    NeedsGitHub {
+        needs: bool,
     },
     Icons {
         icons: BTreeMap<String, Icon>,

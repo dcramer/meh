@@ -1,5 +1,4 @@
 use meh_client::{
-    compose,
     limits::{self, LOW},
     usage::{self, DAYS_SHOWN, Statistics, Used},
     words,
@@ -53,7 +52,7 @@ fn card(
 ) -> Value {
     let past = statistics.known().and_then(|known| known.readings.get(&id));
     let limits = limits::limits(index, id, past.map_or(&[], Vec::as_slice), now);
-    let waits = compose::needs_sign_in(index, id);
+    let waits = index.profile(id, now).needs_sign_in;
     let windows: Vec<_> = limits
         .windows
         .iter()

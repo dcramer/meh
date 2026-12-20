@@ -13,8 +13,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
-    words::{self, Room},
+    words,
 };
+use meh_link::api::profiles::Room;
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
@@ -110,8 +111,9 @@ impl Shell {
         let model = self
             .choice(cx)
             .map_or_else(String::new, |choice| choice.model);
-        let room = Room::with_model(index, id, &model, meh_client::now_ms())?;
-        Some((index.state.profiles.get(&id)?.name.clone(), room))
+        let its = index.profile(id, meh_client::now_ms());
+        let name = index.state.profiles.get(&id)?.name.clone();
+        Some((name, its.room_with(&model).clone()))
     }
 
     fn chips_at(&self, fit: Fit, cx: &App) -> Vec<Chip> {

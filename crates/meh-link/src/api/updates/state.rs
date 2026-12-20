@@ -1,11 +1,11 @@
 use super::NewVersion;
 use crate::{
     api::{Handout, Index, Step, WorkerInfo},
+    known::if_known,
     release::{Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub type Updates = BTreeMap<DeviceId, UpdateState>;
@@ -90,13 +90,6 @@ pub struct UpdateState {
     #[serde(deserialize_with = "if_known")]
     pub can: Option<Act>,
     pub when_its_back: bool,
-}
-
-fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    from: D,
-) -> Result<Option<T>, D::Error> {
-    let said = Option::<Value>::deserialize(from)?;
-    Ok(said.and_then(|said| serde_json::from_value(said).ok()))
 }
 
 fn read(version: &str) -> Option<Version> {
@@ -296,7 +289,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn what_a_newer_gateway_offers_or_says_about_the_next_try_doesnt_hide_the_rest() {

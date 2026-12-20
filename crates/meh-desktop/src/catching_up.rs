@@ -161,7 +161,7 @@ async fn start_here(here: Here) -> Result<(), ClientError> {
 }
 
 async fn answers(link: &Link, own: DeviceId) -> Result<(), ClientError> {
-    let is_online = |index: Index| index.workers.get(&own).is_some_and(|info| info.online);
+    let is_online = |index: Index| index.device(own).is_online();
     while !link.index().await.is_ok_and(is_online) {
         tokio::time::sleep(BETWEEN).await;
     }
@@ -216,7 +216,8 @@ async fn changed(
         let Ok(index) = link.index().await else {
             continue;
         };
-        let Some(now) = index.workers.get(&own).filter(|info| info.online) else {
+        let is_online = index.device(own).is_online();
+        let Some(now) = index.workers.get(&own).filter(|_| is_online) else {
             continue;
         };
         if is_another(before, now) {

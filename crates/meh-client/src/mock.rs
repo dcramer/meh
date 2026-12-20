@@ -108,7 +108,17 @@ impl World {
     }
 
     fn broadcast(&mut self, told: Told) {
-        self.news.retain(|tx| match &told {
+        self.tell(&told);
+        if let Told::News(news) = &told {
+            for state in self.index.states_after(news, self.clock_ms) {
+                self.index.apply(state.clone());
+                self.tell(&Told::News(state));
+            }
+        }
+    }
+
+    fn tell(&mut self, told: &Told) {
+        self.news.retain(|tx| match told {
             Told::News(news) => tx.send(Told::News(news.clone())).is_ok(),
             Told::Offline(why) => tx.send(Told::Offline(why.clone())).is_ok(),
             Told::Refused(why) => tx.send(Told::Refused(why.clone())).is_ok(),

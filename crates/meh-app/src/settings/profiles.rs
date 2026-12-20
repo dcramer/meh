@@ -76,7 +76,7 @@ impl Shell {
         let look = look(cx);
         let index = &self.hub.read(cx).index;
         let limits = limits::limits(index, id, &[], meh_client::now_ms()).windows;
-        let waits = compose::needs_sign_in(index, id);
+        let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
         let used = self.used(id, cx).filter(|_| limits.is_empty() && !waits);
         let used = used.filter(|used| used.tokens > 0).map(|used| {
             let much = used.billed;
@@ -162,7 +162,7 @@ impl Shell {
         let Some(profile) = index.state.profiles.get(&id).cloned() else {
             return vec![];
         };
-        let waits = compose::needs_sign_in(index, id);
+        let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
         let sign_in = waits.then(|| {
             let button = ui::button("sign-in", "Sign in", Weight::Plain, cx).on_click(
                 cx.listener(move |shell, _, window, cx| shell.sign_in_to(id, window, cx)),

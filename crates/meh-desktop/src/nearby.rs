@@ -122,7 +122,8 @@ struct Peer {
     #[serde(rename = "UserID")]
     user: u64,
     #[serde(default)]
-    online: bool,
+    #[serde(rename = "Online")]
+    is_online: bool,
     #[serde(rename = "TailscaleIPs", default)]
     ips: Option<Vec<std::net::IpAddr>>,
 }
@@ -132,7 +133,7 @@ fn own_peers(said: &[u8]) -> Vec<std::net::IpAddr> {
         return vec![];
     };
     let peers = peer.unwrap_or_default().into_values();
-    let mine = peers.filter(|peer| peer.online && peer.user == own.user);
+    let mine = peers.filter(|peer| peer.is_online && peer.user == own.user);
     mine.filter_map(|peer| peer.ips?.into_iter().find(std::net::IpAddr::is_ipv4))
         .collect()
 }

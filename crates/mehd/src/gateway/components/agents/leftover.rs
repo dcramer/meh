@@ -8,8 +8,7 @@ use crate::gateway::{
     shared::devices::others_on_its_computer,
 };
 use meh_link::{
-    api::{OwnSignIn, WorkerCommand, WorkerInfo, for_worker, order},
-    place::{Presence, presence},
+    api::{OwnSignIn, WorkerCommand, WorkerInfo, agents::Presence, for_worker, order},
     shared::Profile,
 };
 use meh_proto::{
@@ -66,7 +65,7 @@ impl Leftover {
 
 fn has_a_copy_of_mehs_own(info: &WorkerInfo, of: Harness) -> bool {
     let version = info.agents.versions.get(of.name());
-    presence(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
+    Presence::of(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
 }
 
 fn is_sure_whose_it_was(info: &WorkerInfo, of: Harness) -> bool {
@@ -99,7 +98,7 @@ fn without_whats_not_mehs(
     notes.retain(|of, note| {
         let is_unsure = note.was_signed_out && !is_sure_whose_it_was(info, *of);
         has_a_profile(profiles, *of)
-            || match presence(info, *of) {
+            || match Presence::of(info, *of) {
                 Presence::Here => is_unsure || has_a_copy_of_mehs_own(info, *of),
                 Presence::Absent => false,
                 Presence::Coming
@@ -221,7 +220,7 @@ pub(super) fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Resu
     let notes = without_whats_not_mehs(notes, now, &step.settings().profiles);
     let told = step.mine::<State>().leftover.told.get(&worker);
     let is_gone =
-        |of: &&Harness| !notes.contains_key(of) && presence(now, **of) == Presence::Absent;
+        |of: &&Harness| !notes.contains_key(of) && Presence::of(now, **of) == Presence::Absent;
     for of in told.into_iter().flatten().filter(is_gone) {
         audit(step, worker, *of)?;
     }

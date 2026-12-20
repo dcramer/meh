@@ -337,10 +337,7 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
 }
 
 pub fn is_online(index: &Index, listed: &Listed) -> bool {
-    index
-        .workers
-        .get(&listed.worker)
-        .is_some_and(|worker| worker.online)
+    index.device(listed.worker).is_online()
 }
 
 pub fn waiting(index: &Index) -> Vec<ThreadId> {

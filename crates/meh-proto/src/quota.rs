@@ -1,3 +1,4 @@
+use crate::profile::Harness;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -14,6 +15,11 @@ pub struct Reading {
 impl Reading {
     pub fn limit_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.limit)
+    }
+
+    pub fn is_general(&self) -> bool {
+        let limit = self.limit.as_str();
+        matches!(limit, "" | "all") || Harness::ALL.iter().any(|of| of.main_limit() == limit)
     }
 
     pub fn left_percent(&self, now_ms: u64) -> Option<f64> {

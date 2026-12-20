@@ -2,17 +2,19 @@ use crate::{
     answer::{Failure, FailureKind},
     api::{
         ConnectorUse, Index, WorkerInfo,
-        agents::{self, Has, has},
+        agents::{self, Has, Presence, has},
+        devices::DeviceIs,
         extensions::ExtensionThere,
     },
-    load::Load,
+    known::those_known,
+    load::{Load, Short},
     pairing::DeviceKind,
     shared::{Connector, Device, For, Project, State, Where, shares},
 };
 use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
-    profile::{Account, Harness},
+    profile::Account,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -352,63 +354,22 @@ pub fn could_sign_in(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
         && info.is_some_and(|info| info.online && info.agents.own_sign_ins.is_some())
 }
 
-pub fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {
-    let can_run_nothing = |(id, info): (&DeviceId, &WorkerInfo)| {
-        let takes_threads = index.state.devices.get(id)?.takes_threads();
-        let asked = info.agents.own_sign_ins.as_ref()?;
-        let is_sure = info
-            .agents
-            .installed
-            .iter()
-            .all(|agent| asked.contains_key(agent))
-            && info.agents.installing.iter().flatten().next().is_none();
-        if !takes_threads || !is_sure || !info.agents.profiles.is_empty() {
-            return None;
-        }
-        let profiles = index.state.profiles.iter();
-        let could = profiles.filter(|(profile, _)| could_sign_in(index, *id, **profile));
-        let first = could.min_by_key(|(profile, its)| {
-            let is_there = info
-                .agents
-                .installed
-                .iter()
-                .any(|agent| agent == its.harness.name());
-            (!is_there, **profile)
-        });
-        Some((*id, *first?.0))
-    };
-    index.workers.iter().filter_map(can_run_nothing).collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Presence {
-    Here,
-    Coming,
-    ComingOrFailed,
-    Failed,
-    Absent,
-    Unknown,
-}
-
-pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
-    let names = |list: &[String]| list.iter().any(|name| name == harness.name());
-    match &info.agents.installing {
-        _ if names(&info.agents.installed) => Presence::Here,
-        Some(coming) if !names(coming) => Presence::Absent,
-        _ if info.agent_failure(harness).is_some() => Presence::Failed,
-        Some(_) if info.agents.failed_agents.is_none() && may_have_failed(info) => {
-            Presence::ComingOrFailed
-        }
-        Some(_) => Presence::Coming,
-        None => Presence::Unknown,
+pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> Option<ProfileId> {
+    let takes_threads = index.state.devices.get(&id)?.takes_threads();
+    let asked = info.agents.own_sign_ins.as_ref()?;
+    let installed = &info.agents.installed;
+    let is_sure = installed.iter().all(|agent| asked.contains_key(agent))
+        && info.agents.installing.iter().flatten().next().is_none();
+    if !takes_threads || !is_sure || !info.agents.profiles.is_empty() {
+        return None;
     }
-}
-
-pub fn may_have_failed(info: &WorkerInfo) -> bool {
-    match &info.agents.failed_agents {
-        Some(failed) => !failed.is_empty(),
-        None => !info.problems.is_empty(),
-    }
+    let profiles = index.state.profiles.iter();
+    let could = profiles.filter(|(profile, _)| could_sign_in(index, id, **profile));
+    let first = could.min_by_key(|(profile, its)| {
+        let is_there = installed.iter().any(|agent| agent == its.harness.name());
+        (!is_there, **profile)
+    });
+    first.map(|(profile, _)| *profile)
 }
 
 pub fn pick(
@@ -537,7 +498,7 @@ fn choose(
     let best = left.into_iter().min_by_key(|id| {
         let info = &index.workers[id];
         let has_checkout = info.projects.has.contains(&project);
-        let agent = presence(info, shared.harness);
+        let agent = Presence::of(info, shared.harness);
         let (cant_run, has_to_get_it) = (agent == Presence::Failed, agent != Presence::Here);
         (
             cant_run,
@@ -570,6 +531,8 @@ pub struct Computer {
     pub running: usize,
     #[serde(default)]
     pub load: Option<Load>,
+    #[serde(default, deserialize_with = "those_known")]
+    pub short_of: Vec<Short>,
     #[serde(default)]
     pub is_updating: bool,
     #[serde(default)]
@@ -582,7 +545,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
         .filter(|id| runs(index, *id, project).is_ok())
         .filter(|id| can_have(index, *id, project).is_ok())
         .map(|id| {
-            let info = &index.workers[&id];
+            let (info, its) = (&index.workers[&id], index.device(id));
             let name = |id: &ProfileId| Some(index.state.profiles.get(id)?.name.clone());
             let to_sign_in = allowed(&index.state, project).into_iter();
             let to_sign_in = to_sign_in.filter(|its| {
@@ -595,12 +558,13 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                 id,
                 name: index.state.devices[&id].name.clone(),
                 tags: tags(index, id),
-                online: info.online,
+                online: its.is_online(),
                 profiles: ready.filter_map(name).collect(),
                 to_sign_in: to_sign_in.filter_map(|its| name(&its)).collect(),
                 running: index.threads.values().filter(running).count(),
                 load: index.loads.get(&id).cloned(),
-                is_updating: !info.online && info.update.is_restarting,
+                short_of: its.short_of.clone(),
+                is_updating: its.is == DeviceIs::Restarting,
                 lacks: lacks(index, id),
             }
         })
@@ -692,6 +656,7 @@ mod tests {
         shared::{Connector, For, McpServer, Profile},
     };
     use meh_proto::extension::{Kept, Package};
+    use meh_proto::profile::Harness;
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
         id::ThreadId,
@@ -1192,6 +1157,12 @@ mod tests {
         bench.info(mac).online = false;
         let away = refused("mac is offline");
         assert_eq!(start(&bench, claude, &on(mac)), away);
+    }
+
+    fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {
+        let all = index.workers.iter();
+        all.filter_map(|(id, info)| Some((*id, sign_in_wanted(index, *id, info)?)))
+            .collect()
     }
 
     #[test]

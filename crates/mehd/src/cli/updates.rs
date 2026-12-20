@@ -11,6 +11,7 @@ use crate::{
 use meh_link::{
     api::{
         AskedUpdate, NewVersion, WorkerInfo,
+        devices::DeviceState,
         updates::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
         },
@@ -114,6 +115,7 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
         let update = reach.index.update_of(*id).or(is_out);
         Known {
             id: *id,
+            its: reach.index.device(*id).into_owned(),
             info,
             update,
         }
@@ -122,15 +124,15 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
     if check {
         return list(&reach, &known, out);
     }
-    if let [Known { id, info, .. }] = known.as_slice()
-        && !info.online
+    if let [Known { id, its, .. }] = known.as_slice()
+        && !its.is_online()
     {
-        return Err(devices::is_offline(&reach.device_name(*id), info));
+        return Err(devices::isnt_there(&reach.device_name(*id), its));
     }
     let (ready, away): (Vec<_>, Vec<_>) = known
         .iter()
         .filter(|it| could_start(it))
-        .partition(|it| it.info.online);
+        .partition(|it| it.its.is_online());
     if ready.is_empty() && away.is_empty() {
         return list(&reach, &known, out);
     }
@@ -163,7 +165,10 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
             "after": answer.after,
         }));
     }
-    for Known { id, info, update } in away {
+    for Known {
+        id, its, update, ..
+    } in away
+    {
         let name = reach.device_name(*id);
         match update.as_ref().map(|update| &update.is) {
             Some(
@@ -177,7 +182,7 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
                 let version = version_name(version);
                 out.say(format!("{name} is off, and gets {version} once it's back."));
             }
-            _ => failed.push((name.clone(), devices::is_offline(&name, info))),
+            _ => failed.push((name.clone(), devices::isnt_there(&name, its))),
         }
     }
     out.data(&data);
@@ -203,6 +208,7 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
 
 struct Known {
     id: DeviceId,
+    its: DeviceState,
     info: WorkerInfo,
     update: Option<UpdateState>,
 }
@@ -222,14 +228,20 @@ async fn newest(reach: &Reach) -> Option<UpdateState> {
 fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     let mut data = vec![];
     let mut rows = vec![];
-    for Known { id, info, update } in known {
+    for Known {
+        id,
+        its,
+        info,
+        update,
+    } in known
+    {
         let name = reach.device_name(*id);
         let next = update.as_ref();
         let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
         let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
-            "device": id, "name": name, "release": info.update.release, "online": info.online,
+            "device": id, "name": name, "release": info.update.release, "online": its.is_online(),
             "update": update,
         }));
     }
@@ -249,14 +261,19 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::devices::DeviceIs;
 
     #[test]
     fn whats_given_up_there_isnt_asked_for_again_also_while_its_off() {
         let known = |online, was_sent, how| {
-            let mut info = WorkerInfo {
-                online,
-                ..WorkerInfo::default()
+            let its = DeviceState {
+                is: match online {
+                    true => DeviceIs::Online,
+                    false => DeviceIs::Offline,
+                },
+                ..DeviceState::default()
             };
+            let mut info = WorkerInfo::default();
             info.update.next = Some(NewVersion {
                 was_sent,
                 rolled_back: Some("crashed".into()),
@@ -275,7 +292,12 @@ mod tests {
                 when_its_back: !online,
             });
             let id = DeviceId::made_at(1);
-            Known { id, info, update }
+            Known {
+                id,
+                its,
+                info,
+                update,
+            }
         };
         for online in [true, false] {
             assert!(!could_start(&known(online, true, Failing::RolledBack)));

@@ -2,7 +2,8 @@ use crate::{limits::capital, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{
-        AppInfo, Index, WorkerInfo,
+        Index, WorkerInfo,
+        devices::{DeviceIs, DeviceState},
         updates::{Again, Failing, UpdateState, Updating},
     },
     load::Load,
@@ -97,7 +98,10 @@ fn failed_by_itself(is: &Updating) -> bool {
 
 impl Asked {
     pub fn to_start(index: &Index, id: DeviceId) -> Option<Self> {
-        let is = index.update_of(id).filter(|_| is_online(index, id))?.is;
+        let is = index
+            .update_of(id)
+            .filter(|_| index.device(id).is_online())?
+            .is;
         is.version().is_some().then_some(Self(is))
     }
 
@@ -189,10 +193,28 @@ pub fn versions(info: &WorkerInfo) -> String {
     own.into_iter().chain(agents).collect::<Vec<_>>().join(", ")
 }
 
-pub fn seen(info: &AppInfo, now: u64) -> String {
-    match info.online {
-        true => "Connected".to_owned(),
-        false => format!("Seen {}", words::ago(info.seen_ms, now)),
+pub fn seen(app: &DeviceState, now: u64) -> String {
+    match (app.is, app.seen_ms) {
+        (DeviceIs::Online, _) => "Connected".to_owned(),
+        (DeviceIs::Offline, Some(seen)) => format!("Seen {}", words::ago(seen, now)),
+        (is, _) => in_a_word(is).to_owned(),
+    }
+}
+
+pub fn in_a_word(is: DeviceIs) -> &'static str {
+    match is {
+        DeviceIs::Online => "Online",
+        DeviceIs::Restarting => "Updating",
+        DeviceIs::Offline => "Offline",
+        DeviceIs::Suspended => "Suspended",
+        DeviceIs::Unknown => "",
+    }
+}
+
+pub fn since_when(device: &DeviceState, now: u64) -> String {
+    match (device.is, device.seen_ms) {
+        (DeviceIs::Offline, Some(since)) => format!("Offline since {}", words::when(since, now)),
+        (is, _) => in_a_word(is).to_owned(),
     }
 }
 
@@ -242,11 +264,6 @@ pub fn system_on(index: &Index, device: DeviceId, pc: &str) -> Option<String> {
     is_it.then(|| wsl.system.clone())
 }
 
-pub fn is_online(index: &Index, device: DeviceId) -> bool {
-    let info = index.workers.get(&device);
-    info.is_some_and(|info| info.online)
-}
-
 pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
     let info = index.workers.get(&device);
     if let Some(wsl) = info.and_then(|info| info.wsl.as_ref()) {
@@ -258,12 +275,15 @@ pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
 pub fn could_be_gateway(index: &Index, gateway: DeviceId) -> Option<Vec<(DeviceId, String)>> {
     let others = index.workers.iter().filter(|(id, _)| **id != gateway);
     let others: Vec<_> = others
-        .filter_map(|(id, info)| Some((*id, info.online, index.state.devices.get(id)?)))
+        .filter_map(|(id, _)| {
+            let is_online = index.device(*id).is_online();
+            Some((*id, is_online, index.state.devices.get(id)?))
+        })
         .collect();
     if others.is_empty() {
         return None;
     }
-    let online = others.into_iter().filter(|(_, online, _)| *online);
+    let online = others.into_iter().filter(|(_, is_online, _)| *is_online);
     let mut could: Vec<_> = online
         .map(|(id, _, device)| (id, device.name.clone()))
         .collect();
@@ -293,7 +313,9 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use meh_link::api::{AgentVersion, AgentsThere, Handout, NewVersion, Step, UpdateThere};
+    use meh_link::api::{
+        AgentVersion, AgentsThere, AppInfo, Handout, NewVersion, Step, UpdateThere,
+    };
     use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
@@ -316,11 +338,15 @@ pub(crate) mod tests {
 
     #[test]
     fn an_app_says_when_it_was_last_open() {
-        let app = |online, ago| AppInfo {
-            online,
-            seen_ms: NOW - ago,
-            release: "0.4.3".into(),
-            ..AppInfo::default()
+        let app = |online, ago| {
+            let info = AppInfo {
+                online,
+                seen_ms: NOW - ago,
+                ..AppInfo::default()
+            };
+            let (mut index, id) = (Index::default(), DeviceId::made_at(1));
+            index.apps.insert(id, info);
+            index.device(id).into_owned()
         };
         assert_eq!(seen(&app(true, 90_000_000), NOW), "Connected");
         assert_eq!(seen(&app(false, 5 * 60_000), NOW), "Seen 5 minutes ago");

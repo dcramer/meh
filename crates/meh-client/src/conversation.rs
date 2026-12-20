@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage, WorkerInfo,
+        ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
         threads::{AnswerQuestion, CallInlineApp, EventList, ListEvents, ListTurns, ReadTurn},
     },
     client::ClientError,
@@ -52,7 +52,7 @@ fn step_at(events: EventList, seq: u64) -> Option<Step> {
 }
 
 fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
-    let gone = || index.workers.get(&listed.worker)?.gone_ms;
+    let gone = || index.device(listed.worker).seen_ms;
     let is_away = listed.status.is_away;
     is_away.then(|| gone().unwrap_or(listed.summary.last_active_ms))
 }
@@ -508,10 +508,10 @@ impl<V: View> Conversation<V> {
         let worker = listed.map(|listed| listed.worker);
         let away = worker.filter(|worker| !self.workers_here.contains(worker));
         let device = away.and_then(|worker| board.index.state.devices.get(&worker));
-        let info = away.and_then(|worker| board.index.workers.get(&worker));
+        let is_there = away.is_some_and(|worker| board.index.device(worker).is_there());
         let computer = device.map(|device| Computer {
             name: device.name.clone(),
-            is_offline: info.is_none_or(WorkerInfo::is_away),
+            is_offline: !is_there,
         });
         if self.computer != computer {
             self.computer = computer;

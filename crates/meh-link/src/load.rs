@@ -91,7 +91,7 @@ impl Room {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Short {
     Disk,
@@ -110,7 +110,7 @@ impl Short {
 }
 
 impl Load {
-    pub fn is_short_of(&self, what: Short) -> bool {
+    fn is_short_of(&self, what: Short) -> bool {
         match what {
             Short::Disk => !self.disk.has_a_tenth_left() && self.disk.left_bytes < LOW_DISK,
             Short::Memory => !self.memory.has_a_tenth_left(),

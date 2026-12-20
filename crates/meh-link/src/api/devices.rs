@@ -1,3 +1,7 @@
+mod state;
+
+pub use state::{DeviceIs, DeviceState};
+
 use super::{
     CloneFolders, Diagnosis, Index, News,
     agents::AgentsThere,

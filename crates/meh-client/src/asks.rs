@@ -3,7 +3,6 @@ use meh_link::{
     api::{Index, members},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
-    place,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -133,9 +132,10 @@ pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
         all.retain(|it| it.device == own && !it.is_about_joining());
         return all;
     }
-    let sign_ins = place::sign_ins_wanted(index).into_iter();
+    let sign_ins = index.workers.keys();
+    let sign_ins = sign_ins.filter_map(|id| Some((id, index.device(*id).wants_sign_in?)));
     all.extend(sign_ins.map(|(device, profile)| Ask {
-        device,
+        device: *device,
         about: About::SignIn(profile),
         since_ms: None,
         answers: vec![Answer::RunNoThreads, Answer::SignIn(profile)],

@@ -15,9 +15,10 @@ use super::{
     },
     store::Store,
 };
+use crate::now_ms;
 use meh_link::{
     api::{
-        Index, Listed, Notifications, Order, Report, There, Threads, What, WorkerInfo,
+        Index, Listed, Notifications, Order, Report, States, There, Threads, What, WorkerInfo,
         agents::Models, tools::ConnectorTools,
     },
     keys::DeviceKey,
@@ -243,6 +244,8 @@ impl Bench {
             updates,
             usage: _,
         } = &core.parts;
+        let states = States::of(&core.index, now_ms());
+        assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");
         let database = Connection::open(self.database()).unwrap();
         let rows = |table: String| {
             let mut all = database.prepare(&format!("SELECT * FROM {table}")).unwrap();

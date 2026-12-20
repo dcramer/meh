@@ -1,6 +1,9 @@
 use crate::{devices::Shows, limits::capital, words};
 use meh_link::{
-    api::{AgentVersion, Index, NewestAgent, WorkerInfo},
+    api::{
+        Index, NewestAgent,
+        agents::{AgentState, AgentUpdate},
+    },
     release::Version,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -34,27 +37,22 @@ fn read(version: &str) -> Option<Version> {
     version.parse().ok()
 }
 
-fn versions(
-    index: &Index,
-    of: Harness,
-) -> impl Iterator<Item = (DeviceId, &WorkerInfo, &AgentVersion)> {
-    let workers = index.workers.iter();
-    workers.filter_map(move |(id, info)| Some((*id, info, info.agents.versions.get(of.name())?)))
+fn states(index: &Index, of: Harness) -> Vec<(DeviceId, AgentState)> {
+    let all = index.workers.keys();
+    all.filter_map(|id| Some((*id, index.device(*id).agent(of)?.clone())))
+        .collect()
 }
 
 pub fn standing(index: &Index, of: Harness, now: u64) -> Option<Standing> {
-    let mut has: Vec<_> = versions(index, of)
-        .filter_map(|(.., its)| read(&its.version))
-        .collect();
-    has.sort();
-    let ours = has.last()?.to_string();
+    let states = states(index, of);
+    let versions = states.iter();
+    let versions = versions.filter_map(|(_, its)| read(its.version.as_ref()?));
+    let ours = versions.max()?.to_string();
     let newest = index.newest_agents.get(of.name());
-    let is_newer = |its: &AgentVersion, newest: Version| read(&its.version) < Some(newest);
     let known = newest.and_then(|its| read(&its.version));
-    let mut behind: Vec<_> = versions(index, of)
-        .filter(|(.., its)| known.is_some_and(|newest| is_newer(its, newest)))
-        .map(|(id, info, its)| behind(index, id, info, its, now))
-        .collect();
+    let behind = states.iter();
+    let behind = behind.filter_map(|(id, its)| behind_on(index, *id, its, now));
+    let mut behind: Vec<_> = behind.collect();
     behind.sort_by_key(|its| its.name.to_lowercase());
     let act = match behind.iter().any(|its| its.can_update) {
         true => Some(Act::Update),
@@ -83,48 +81,34 @@ fn checked(newest: &NewestAgent, is_newest: bool, now: u64) -> String {
     }
 }
 
-fn behind(
-    index: &Index,
-    device: DeviceId,
-    info: &WorkerInfo,
-    its: &AgentVersion,
-    now: u64,
-) -> Behind {
-    let is_automatic = !index.state.no_updates;
-    let name = index.state.devices.get(&device);
-    let name = name.map(|device| device.name.clone()).unwrap_or_default();
-    let problem = its.next.as_ref().and_then(|next| next.problem.as_ref());
-    let words = match &its.next {
-        _ if its.is_given => "Runs the one MEH_AGENTS points at".to_owned(),
-        _ if info.is_away() && is_automatic => "Updates when it's back".to_owned(),
-        _ if info.is_away() => "Offline".to_owned(),
-        Some(next) => match (&next.problem, next.by_ms) {
-            (Some(why), _) => {
-                let again = if is_automatic {
-                    ". It keeps trying"
-                } else {
-                    ""
-                };
-                format!("{}{again}", capital(why))
-            }
-            (None, Some(by)) => format!(
-                "Updates once no turn is running, or by {}",
-                words::when(by, now)
-            ),
-            (None, None) => "Downloading".to_owned(),
-        },
-        None if is_automatic => "Updates soon".to_owned(),
-        None => String::new(),
+fn behind_on(index: &Index, device: DeviceId, its: &AgentState, now: u64) -> Option<Behind> {
+    let update = its.behind.as_ref()?;
+    let words = match update {
+        AgentUpdate::IsGiven => "Runs the one MEH_AGENTS points at".to_owned(),
+        AgentUpdate::WhenItsBack => "Updates when it's back".to_owned(),
+        AgentUpdate::IsAway => "Offline".to_owned(),
+        AgentUpdate::Failed {
+            why,
+            tries_again: true,
+        } => format!("{}. It keeps trying", capital(why)),
+        AgentUpdate::Failed { why, .. } => capital(why),
+        AgentUpdate::Waits { by_ms } => format!(
+            "Updates once no turn is running, or by {}",
+            words::when(*by_ms, now)
+        ),
+        AgentUpdate::Downloads => "Downloading".to_owned(),
+        AgentUpdate::Soon => "Updates soon".to_owned(),
+        AgentUpdate::Out | AgentUpdate::Unknown => String::new(),
     };
-    Behind {
+    Some(Behind {
         device,
-        name,
-        version: its.version.clone(),
+        name: index.state.device_name(device),
+        version: its.version.clone().unwrap_or_default(),
         words,
-        went_wrong: problem.is_some() && !info.is_away(),
-        can_update: info.online && !its.is_given,
-        is_given: its.is_given,
-    }
+        went_wrong: matches!(update, AgentUpdate::Failed { .. }),
+        can_update: its.can_update,
+        is_given: *update == AgentUpdate::IsGiven,
+    })
 }
 
 pub fn mark(index: &Index, of: Harness, now: u64) -> Option<(Shows, String)> {
@@ -143,7 +127,7 @@ pub fn mark(index: &Index, of: Harness, now: u64) -> Option<(Shows, String)> {
 mod tests {
     use super::*;
     use crate::devices::tests::Bench;
-    use meh_link::api::NextAgent;
+    use meh_link::api::{AgentVersion, NextAgent};
 
     const NOW: u64 = 1_790_000_000_000;
     const OF: Harness = Harness::ClaudeCode;

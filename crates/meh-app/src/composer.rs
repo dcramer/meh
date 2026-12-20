@@ -23,11 +23,10 @@ use meh_client::{
     limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
-    sidebar,
-    words::{self, Room},
+    sidebar, words,
 };
 use meh_link::{
-    api::{StartThread, threads::StopThread},
+    api::{StartThread, profiles::Room, threads::StopThread},
     place,
     shared::Where,
 };

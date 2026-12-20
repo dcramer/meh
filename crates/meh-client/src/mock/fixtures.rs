@@ -1,7 +1,8 @@
 use crate::{crowd::Crowd, now_ms};
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, WorkerInfo,
+        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
+        WorkerInfo,
         agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
@@ -140,6 +141,11 @@ pub struct Seed {
     pub now_ms: u64,
 }
 
+fn as_a_gateway(index: Index, now: u64) -> Index {
+    let states = Some(States::of(&index, now));
+    Index { states, ..index }
+}
+
 pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     let now = now_ms();
     let app_id = DeviceId::made_at(now.saturating_sub(10 * DAY));
@@ -244,7 +250,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         index.state.settle(now);
         return Seed {
             paired,
-            index,
+            index: as_a_gateway(index, now),
             threads: HashMap::new(),
             usage: UsageKept::default(),
             loads: HashMap::new(),
@@ -1051,7 +1057,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 
     Seed {
         paired,
-        index,
+        index: as_a_gateway(index, now),
         threads,
         usage,
         loads,

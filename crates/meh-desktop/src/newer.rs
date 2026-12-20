@@ -3,7 +3,10 @@ use meh_link::{api::Index, release::Version};
 use meh_proto::id::DeviceId;
 
 pub fn that_fits<'a>(index: &Index, id: DeviceId, carried: &'a [Carried]) -> Option<&'a Carried> {
-    let info = index.workers.get(&id).filter(|info| info.online)?;
+    let info = index
+        .workers
+        .get(&id)
+        .filter(|_| index.device(id).is_online())?;
     let running = info.update.build.as_ref()?;
     let own: Version = info.update.release.parse().ok()?;
     let mut carried = carried.iter();

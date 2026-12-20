@@ -82,7 +82,7 @@ async fn step_in(old: &Link, new: &Link) -> Result<DeviceId, Stuck> {
     let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;
     for wait in WAITS {
         let index = new.index().await;
-        let is_there = |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
+        let is_there = |index: Index| index.device(joined).is_online();
         if index.is_ok_and(is_there) {
             break;
         }

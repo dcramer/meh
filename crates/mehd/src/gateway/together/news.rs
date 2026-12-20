@@ -10,7 +10,7 @@ use crate::gateway::{
     },
 };
 use meh_link::api::{
-    Index, News, Scope,
+    Index, News, Scope, States,
     devices::{FollowNews, GetIndex},
 };
 use meh_proto::id::DeviceId;
@@ -72,6 +72,10 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
             .into_iter()
             .collect(),
         updates,
+        states: Some(States {
+            devices: [(worker, index.device(worker).into_owned())].into(),
+            ..States::default()
+        }),
         ..Index::default()
     }
 }

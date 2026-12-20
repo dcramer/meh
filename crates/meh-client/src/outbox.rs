@@ -1,6 +1,6 @@
 use crate::{to_thread::ToThread, words::sentence};
 use meh_link::{
-    api::{Index, Listed, StartThread, WorkerInfo},
+    api::{Index, Listed, StartThread},
     place,
     shared::Where,
 };
@@ -164,15 +164,16 @@ impl Unsent {
 
     fn would_be_listed(&self, index: &Index) -> bool {
         let may = self.may_run_on(index);
-        may.is_none_or(|may| may.iter().all(|id| index.workers[id].online))
+        may.is_none_or(|may| may.iter().all(|id| index.device(*id).is_online()))
     }
 
     fn is_reachable(&self, index: &Index) -> bool {
         if let Some(may) = self.may_run_on(index) {
-            return may.iter().any(|id| index.workers[id].takes_messages());
+            return may.iter().any(|id| index.device(*id).is_there());
         }
-        let worker = self.worker(index).and_then(|id| index.workers.get(&id));
-        worker.is_none_or(WorkerInfo::takes_messages)
+        let worker = self.worker(index);
+        let worker = worker.filter(|id| index.workers.contains_key(id));
+        worker.is_none_or(|id| index.device(id).is_there())
     }
 
     fn can_be_taken(&self, index: &Index) -> bool {
@@ -770,7 +771,8 @@ impl Outbox {
         let all = self.all.iter().filter(|unsent| !unsent.is_taken_away());
         let its = all.filter(|unsent| unsent.thread() == thread);
         its.map(|unsent| {
-            let is_away = |id: &DeviceId| index.workers.get(id).is_some_and(|info| !info.online);
+            let is_away =
+                |id: &DeviceId| index.workers.contains_key(id) && !index.device(*id).is_online();
             let device = unsent.worker(index);
             let device = device.filter(|id| is_away(id) || !unsent.can_be_taken(index));
             let device = device.and_then(|id| index.state.devices.get(&id));

@@ -37,9 +37,11 @@ impl Called {
     pub fn so_far(index: &Index, id: ConnectorId) -> Self {
         let all = index.workers.iter().filter_map(|(worker, info)| {
             let its = info.connectors.used.get(&id)?;
-            its.called_ms
-                .is_some()
-                .then_some((*worker, its.called_ms, info.online))
+            its.called_ms.is_some().then_some((
+                *worker,
+                its.called_ms,
+                index.device(*worker).is_online(),
+            ))
         });
         let kept = index.connectors.get(&id);
         Self {
@@ -82,14 +84,13 @@ pub fn calls(index: &Index, its: &ConnectorCalls, now: u64) -> Vec<Call> {
 }
 
 pub fn whose_are_missing(index: &Index, its: &ConnectorCalls) -> Option<String> {
-    let is_online = |worker: &DeviceId| index.workers.get(worker).is_some_and(|its| its.online);
     let name = |worker: &DeviceId| {
         let device = index.state.devices.get(worker)?;
         Some(servers::readable(&device.name))
     };
-    let silent = |are_online: bool, one: &str, several: &str| {
+    let silent = |are_there: bool, one: &str, several: &str| {
         let silent = its.silent.iter();
-        let silent = silent.filter(|worker| is_online(worker) == are_online);
+        let silent = silent.filter(|worker| index.device(**worker).is_there() == are_there);
         let names: Vec<_> = silent.filter_map(name).collect();
         let (did, whose) = match names.len() {
             0 => return None,

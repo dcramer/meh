@@ -14,6 +14,7 @@ use meh_link::{
         updates::{Failing, GiveBuildPart, OfferBuilds, Updating},
     },
     build::{Build, MOST_REPEATS, PART, pack},
+    client::{ClientError, Stream},
     pairing::Bytes,
     release::name as version_name,
 };
@@ -63,15 +64,15 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
     Ok(())
 }
 
-async fn follow(
-    mut news: meh_link::client::Stream<News>,
-    id: DeviceId,
-    sum: &str,
-) -> Result<Option<DeviceId>> {
+async fn follow(mut news: Stream<News>, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
     let mut index = Index::default();
     let mut before = None;
     loop {
-        index.apply(news.next().await.map_err(|error| error.to_string())?);
+        match news.next().await {
+            Ok(news) => index.apply(news),
+            Err(ClientError::Unreadable(_)) => continue,
+            Err(error) => return Err(error.to_string().into()),
+        }
         let Some(update) = index.workers.get(&id).map(|info| &info.update) else {
             continue;
         };
@@ -82,10 +83,10 @@ async fn follow(
             };
         }
         let runs_it = update.build.as_ref().is_some_and(|its| its.sum == sum);
-        if update.is_restarting || runs_it {
+        let now = index.update_of(id).map(|update| update.is);
+        if matches!(now, Some(Updating::Restarting { .. })) || runs_it {
             return Ok(None);
         }
-        let now = index.update_of(id).map(|update| update.is);
         if *before.get_or_insert_with(|| now.clone()) == now {
             continue;
         }
@@ -113,10 +114,11 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
         None => own(&reach)?,
     };
     let name = reach.device_name(id);
-    let info = reach.index.workers.get(&id).cloned().unwrap_or_default();
-    if !info.online {
-        return Err(devices::is_offline(&name, &info));
+    let its = reach.index.device(id);
+    if !its.is_online() {
+        return Err(devices::isnt_there(&name, &its));
     }
+    let info = reach.index.workers.get(&id).cloned().unwrap_or_default();
     let shown = version_name(&build.version);
     let running = info.update.build.as_ref();
     let is_running = running.is_some_and(|running| running.sum == build.sum);

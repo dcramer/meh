@@ -1,6 +1,6 @@
 use super::Moved;
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use crate::known::if_known;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::VariantArray)]
 #[serde(rename_all = "snake_case")]
@@ -100,15 +100,10 @@ pub struct Detailed<'a> {
     pub moved: Option<&'a Moved>,
 }
 
-fn if_known<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ErrorCode>, D::Error> {
-    let code = Value::deserialize(from)?;
-    Ok(serde_json::from_value(code).ok())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn a_code_from_a_newer_gateway_or_none_from_an_older_one_can_be_read() {

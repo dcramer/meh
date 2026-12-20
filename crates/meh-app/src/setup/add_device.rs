@@ -24,7 +24,7 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        WorkerInfo,
+        Index,
         members::{NewCode, ReplaceDevice},
     },
     client,
@@ -43,7 +43,7 @@ const LATE: Duration = Duration::from_secs(45);
 
 pub struct NewDevice {
     known: BTreeSet<DeviceId>,
-    online: BTreeSet<DeviceId>,
+    were_online: BTreeSet<DeviceId>,
     again: Option<DeviceId>,
     pub joined: Option<DeviceId>,
     pub view: View,
@@ -116,10 +116,10 @@ enum Stands {
 }
 
 impl NewDevice {
-    fn new(known: BTreeSet<DeviceId>, online: BTreeSet<DeviceId>, view: View) -> Self {
+    fn new(known: BTreeSet<DeviceId>, were_online: BTreeSet<DeviceId>, view: View) -> Self {
         Self {
             known,
-            online,
+            were_online,
             again: None,
             joined: None,
             view,
@@ -132,12 +132,8 @@ impl NewDevice {
         }
     }
 
-    pub fn has_joined(
-        &self,
-        workers: &BTreeMap<DeviceId, WorkerInfo>,
-        is_reaching: bool,
-    ) -> Option<DeviceId> {
-        let is_online = |id: &DeviceId| workers.get(id).is_some_and(|info| info.online);
+    pub fn has_joined(&self, index: &Index, is_reaching: bool) -> Option<DeviceId> {
+        let is_online = |id: &DeviceId| index.device(*id).is_online();
         if self.joined.is_some() || matches!(self.view, View::Adding) {
             return self.joined.filter(is_online);
         }
@@ -154,12 +150,12 @@ impl NewDevice {
         };
         let may_be_back = |id: &DeviceId| match self.again {
             Some(again) => again == *id,
-            None => has_a_command && !self.online.contains(id),
+            None => has_a_command && !self.were_online.contains(id),
         };
         let is_it = |id: &&DeviceId| {
             is_online(id) && (!self.known.contains(id) || (!is_reaching && may_be_back(id)))
         };
-        workers.keys().find(is_it).copied()
+        index.workers.keys().find(is_it).copied()
     }
 
     pub fn asks_for_a_code(&self) -> bool {
@@ -615,7 +611,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         all.retain(|(what, ..)| {
             let device = self.device_there(what, cx);
-            !device.is_some_and(|device| devices::is_online(index, device))
+            !device.is_some_and(|device| index.device(device).is_online())
         });
         all
     }
@@ -1226,8 +1222,7 @@ impl Shell {
                 )),
                 Stands::Failed(why) => row.detail(why.clone()).refused(true),
                 Stands::Joined(id) => {
-                    let info = hub.index.workers.get(id);
-                    let is_online = info.is_some_and(|info| info.online);
+                    let is_online = hub.index.device(*id).is_online();
                     let words = match (is_online, added.was) {
                         (true, Some(_)) => "Online",
                         (true, None) => "Joined",
@@ -1279,7 +1274,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .children(self.agent_lines(worker, &info, agents, cx))
+            .children(self.agent_lines(worker, agents, cx))
             .into_any_element();
         let mut rows = vec![self.group_row(Grouped::Device(worker), cx)];
         rows.extend(self.clones_row(worker, &info, cx));

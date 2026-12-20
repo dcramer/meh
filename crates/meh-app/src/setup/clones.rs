@@ -27,7 +27,7 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         let now = info.projects.clones_to.clone()?;
         let row = Row::new("Cloned repos").code(now.clone());
-        let row = match info.online {
+        let row = match self.hub.read(cx).index.device(id).is_online() {
             false => row,
             true => row.control(
                 ui::button("change-clones", "Change", Weight::Plain, cx)

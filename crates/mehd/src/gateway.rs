@@ -28,7 +28,7 @@ use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        GitHub as Account, Hidden, Index, Moved, Notifications, Scope,
+        Hidden, Index, Moved, Scope,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
@@ -46,7 +46,7 @@ use shared::{
     settings::Settings,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, MutexGuard, OnceLock, Weak},
 };
@@ -208,27 +208,11 @@ impl Gateway {
             threads: store.threads()?,
             workers: known.workers,
             quotas: store.quotas()?,
-            sign_ins: BTreeMap::new(),
-            keys: BTreeMap::new(),
-            signed_out: BTreeSet::new(),
-            may_still_be_let_in: BTreeSet::new(),
             apps: known.apps,
-            loads: BTreeMap::new(),
-            prs: BTreeMap::new(),
-            github: Account::default(),
-            skills: BTreeMap::new(),
-            handouts: None,
             updates: Some(BTreeMap::new()),
-            notifications: Notifications::default(),
-            newest_agents: BTreeMap::new(),
-            icons: BTreeMap::new(),
-            models: BTreeMap::new(),
-            connector_tools: BTreeMap::new(),
-            connectors: BTreeMap::new(),
-            work: BTreeMap::new(),
             questions: members::questions(settings.state()),
-            waiting: vec![],
             may_answer: members::may_answer(settings.state()),
+            ..Index::default()
         };
         components::threads::join(&mut index);
         let identity = Identity {

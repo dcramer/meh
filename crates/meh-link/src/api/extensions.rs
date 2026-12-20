@@ -1,3 +1,7 @@
+mod state;
+
+pub use state::{ExtensionOn, ExtensionState};
+
 use super::endpoint::{File, endpoint};
 use crate::shared::{
     State,

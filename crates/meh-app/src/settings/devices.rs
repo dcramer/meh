@@ -32,6 +32,7 @@ use meh_desktop::moving;
 use meh_link::{
     api::{
         WorkerInfo,
+        devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
         updates::UpdateState,
@@ -39,7 +40,6 @@ use meh_link::{
     },
     client::is_on_a_tailnet,
     concern::{Concern, Suspended},
-    load::Short,
     pairing::DeviceKind,
     place, release,
     shared::Device,
@@ -263,13 +263,7 @@ impl Shell {
 
     fn needs_you(&self, id: DeviceId, cx: &App) -> bool {
         let hub = self.hub.read(cx);
-        let update = self.update_of(id, cx);
-        let info = hub.index.workers.get(&id);
-        let has_problem =
-            info.is_some_and(|info| !info.is_away() && info.all_problems().next().is_some());
-        let load = hub.index.loads.get(&id);
-        let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
-        has_problem || has_low_disk || update.has_failed()
+        hub.index.device(id).needs_you
     }
 
     fn suspended(&self, id: DeviceId, cx: &App) -> Option<Suspended> {
@@ -287,15 +281,15 @@ impl Shell {
         let hub = self.hub.read(cx);
         let device = hub.index.state.devices.get(&id)?;
         let (name, is_own) = (device.name.clone(), id == hub.device);
+        let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
         let what = match device.kind {
-            _ if device.suspended.is_some() => "Suspended",
+            _ if is_suspended => "Suspended",
             DeviceKind::Script => "Script",
             _ => "",
         };
         let icon = logos::device(hub, id);
-        let info = hub.index.apps.get(&id).cloned();
-        let info = info.filter(|_| device.suspended.is_none());
-        let seen = info.map(|info| devices::seen(&info, meh_client::now_ms()));
+        let is_known = hub.index.apps.contains_key(&id) && !is_suspended;
+        let seen = is_known.then(|| devices::seen(&hub.index.device(id), meh_client::now_ms()));
         let more = ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
                 let at = shell.spots.menu(("app", at));
@@ -392,8 +386,9 @@ impl Shell {
         if info.tags.contains("windows") {
             about.push("In WSL on a Windows PC".into());
         }
-        if self.suspended(id, cx).is_none() && info.is_away() {
-            about.push(offline(&info, now));
+        let its = hub.index.device(id).into_owned();
+        if its.is == DeviceIs::Offline {
+            about.push(devices::since_when(&its, now));
         }
         if let Some(load) = hub.loads.last_load(&hub.index, id) {
             let cores = words::count(load.cores.into(), "core");
@@ -415,7 +410,7 @@ impl Shell {
         };
         let mut content = vec![head.render()];
         content.extend(self.moves_the_gateway(id, cx));
-        let waiting = self.what_needs_you(id, &info, &update, cx);
+        let waiting = self.what_needs_you(id, &info, &its, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, &info, cx));
         content.extend(self.render_heaviest(id, cx));
@@ -439,6 +434,7 @@ impl Shell {
         &self,
         id: DeviceId,
         info: &WorkerInfo,
+        its: &DeviceState,
         update: &UpdateState,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
@@ -446,7 +442,7 @@ impl Shell {
         let mut rows: Vec<_> = open.map(|it| self.ask_row(it, cx)).collect();
         if let Some(suspended) = self.suspended(id, cx) {
             rows.push(self.suspended_row(id, suspended, cx));
-        } else if info.is_away() {
+        } else if its.is == DeviceIs::Offline {
             let row = match self.hub.read(cx).place_here(id) {
                 Some(_) => Row::new("It's on this computer").detail("Puts mehd back if it's gone."),
                 None => Row::new("Is it turned on?")
@@ -454,8 +450,8 @@ impl Shell {
             };
             rows.push(row.control(self.way_back(id, cx)).render(cx));
         }
-        for problem in info.all_problems().filter(|_| !info.is_away()) {
-            rows.push(failed(capital(&problem), cx).render(cx));
+        for problem in &its.problems {
+            rows.push(failed(capital(problem), cx).render(cx));
         }
         if self.has_failed_to_update(id, update, cx) {
             let act = self.sign(id, update, cx).and_then(|sign| sign.act);
@@ -466,7 +462,7 @@ impl Shell {
                 None => row.render(cx),
             });
         }
-        if let Some(words) = info.to_stay_on.clone().filter(|_| !info.is_away()) {
+        if let Some(words) = info.to_stay_on.clone().filter(|_| its.is_there()) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
         rows
@@ -859,21 +855,20 @@ impl Shell {
                 cx,
             );
         })];
-        let info = hub.index.workers.get(&id);
         if is_gateway {
             lines.extend(self.move_line(id, at, cx));
             lines.push(Line::new(
                 "Use another gateway…",
                 move |shell, window, cx| shell.use_another_gateway(window, cx),
             ));
-        } else if info.is_some_and(|info| info.online) {
+        } else if hub.index.device(id).is_online() {
             let name = name.clone();
             lines.push(Line::new(
                 "Make it the gateway…",
                 move |shell, window, cx| shell.confirm_move(id, name.clone(), window, cx),
             ));
         }
-        let is_suspended = device.suspended.is_some();
+        let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
         if is_suspended {
             lines.push(Line::new("Resume", move |shell, _, cx| {
                 shell.change(resumes(id), cx);
@@ -940,13 +935,6 @@ impl Shell {
             window,
             cx,
         );
-    }
-}
-
-fn offline(info: &WorkerInfo, now: u64) -> String {
-    match info.gone_ms {
-        Some(ms) => format!("Offline since {}", words::when(ms, now)),
-        None => "Offline".into(),
     }
 }
 

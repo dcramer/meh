@@ -11,11 +11,10 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Diagnosis, WorkerInfo,
-        devices::GetReport,
+        Diagnosis,
+        devices::{DeviceIs, DeviceState, GetReport},
         members::{RemoveDevice, ResumeDevice, SuspendDevice},
     },
-    load::Load,
     pairing::DeviceKind,
     place,
 };
@@ -94,11 +93,14 @@ fn running(reach: &Reach, id: DeviceId) -> usize {
         .count()
 }
 
-fn state(info: &WorkerInfo) -> String {
-    match info.gone_ms {
-        _ if info.online => "online".to_owned(),
-        Some(ms) => format!("offline since {}", words::when(ms, now_ms())),
-        None => "offline".to_owned(),
+pub fn say(its: &DeviceState, now: u64) -> String {
+    match (its.is, its.seen_ms) {
+        (DeviceIs::Online, _) => "online".to_owned(),
+        (DeviceIs::Restarting, _) => "updating, and back soon".to_owned(),
+        (DeviceIs::Suspended, _) => "suspended".to_owned(),
+        (DeviceIs::Offline, Some(ms)) => format!("offline since {}", words::when(ms, now)),
+        (DeviceIs::Offline, None) => "offline".to_owned(),
+        (DeviceIs::Unknown, _) => String::new(),
     }
 }
 
@@ -115,15 +117,12 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
         let is_gateway = id == reach.gateway();
         let device = reach.index.state.devices.get(&id);
         let group = device.and_then(|device| device.group.clone());
-        let suspended = device.is_some_and(|device| device.suspended.is_some());
+        let its = reach.index.device(id);
         let load = reach.index.loads.get(&id);
         rows.push(vec![
             name.clone(),
-            match suspended {
-                true => "suspended".to_owned(),
-                false => state(info),
-            },
-            if info.online {
+            say(&its, now_ms()),
+            if its.is_online() {
                 format!("{running} running")
             } else {
                 String::new()
@@ -140,11 +139,12 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
-            "device": id, "name": name, "online": info.online, "suspended": suspended, "gone_ms": info.gone_ms,
+            "device": id, "name": name, "is": its.is, "online": its.is_online(),
+            "suspended": its.is == DeviceIs::Suspended, "gone_ms": its.seen_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.update.release, "system": info.system,
-            "problems": info.all_problems().collect::<Vec<_>>(), "update": info.update.next, "load": load,
-            "short_of": load.map(Load::short_of).unwrap_or_default(),
+            "problems": its.problems, "update": info.update.next, "load": load,
+            "short_of": its.short_of,
         }));
     }
     match &tag {
@@ -154,8 +154,11 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
     out.data(&data);
 }
 
-pub fn is_offline(name: &str, info: &WorkerInfo) -> Problem {
-    let text = words::offline(name, None, info.gone_ms, now_ms());
+pub fn isnt_there(name: &str, its: &DeviceState) -> Problem {
+    if its.is == DeviceIs::Restarting {
+        return Problem::unreachable(format!("{name} is updating, and back soon"));
+    }
+    let text = words::offline(name, None, its.seen_ms, now_ms());
     Problem::unreachable(text.trim_end_matches('.'))
         .detail("Check that it's on, and on the same network or tailnet as your gateway.")
         .hint(format!(
@@ -192,9 +195,9 @@ pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> 
 
 async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     let name = reach.device_name(id);
-    let info = &reach.index.workers[&id];
-    if !info.online {
-        return Err(is_offline(&name, info));
+    let its = reach.index.device(id);
+    if !its.is_online() {
+        return Err(isnt_there(&name, &its));
     }
     let Diagnosis { report, problems } = reach.ask(GetReport { device: id }).await?;
     out.say(&report);

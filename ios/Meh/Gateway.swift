@@ -60,6 +60,7 @@ struct ThreadInfo: Codable, Sendable {
     let worker: String
     let workerName: String
     let workerIcon: String
+    let workerState: String
     let online: Bool
     let agent: String?
     let profileName: String?
@@ -90,6 +91,7 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let icon: String
     let gateway: Bool
     let you: Bool
+    let state: String
     let online: Bool
     let worker: Bool
     let agents: [String]

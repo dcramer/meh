@@ -1,0 +1,138 @@
+use crate::{
+    api::{
+        Index, WorkerInfo,
+        agents::{AgentState, Presence},
+    },
+    known::those_known,
+    load::{Load, Short},
+    place,
+};
+use meh_proto::{
+    id::{DeviceId, ProfileId},
+    profile::Harness,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceIs {
+    Online,
+    Restarting,
+    Offline,
+    Suspended,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceState {
+    pub is: DeviceIs,
+    pub seen_ms: Option<u64>,
+    pub problems: Vec<String>,
+    #[serde(deserialize_with = "those_known")]
+    pub short_of: Vec<Short>,
+    pub needs_you: bool,
+    pub wants_sign_in: Option<ProfileId>,
+    pub has_its_agents: bool,
+    pub agents: BTreeMap<String, AgentState>,
+}
+
+impl DeviceState {
+    pub fn is_online(&self) -> bool {
+        self.is == DeviceIs::Online
+    }
+
+    pub fn is_there(&self) -> bool {
+        matches!(self.is, DeviceIs::Online | DeviceIs::Restarting)
+    }
+
+    pub fn is_short_of(&self, what: Short) -> bool {
+        self.short_of.contains(&what)
+    }
+
+    pub fn agent(&self, harness: Harness) -> Option<&AgentState> {
+        self.agents.get(harness.name())
+    }
+
+    pub fn presence(&self, harness: Harness) -> Presence {
+        self.agent(harness).map(|its| its.is).unwrap_or_default()
+    }
+
+    pub fn agents_here(&self) -> Vec<String> {
+        let here = self.agents.iter();
+        let here = here.filter(|(_, its)| its.is == Presence::Here);
+        here.map(|(name, _)| name.clone()).collect()
+    }
+
+    pub fn why_an_agent_is_missing(&self) -> Option<&str> {
+        let mut why = self.agents.values().flat_map(|its| &its.problems);
+        why.next().map(String::as_str)
+    }
+
+    pub fn is_looking_for_agents(&self) -> bool {
+        let is = |wanted| self.agents.values().any(|its| its.is == wanted);
+        self.agents.is_empty() || (is(Presence::Unknown) && !is(Presence::Here))
+    }
+
+    fn of_an_app(index: &Index, app: DeviceId) -> Option<Self> {
+        let info = index.apps.get(&app)?;
+        Some(Self {
+            is: is(index, app, info.online, false),
+            seen_ms: (!info.online).then_some(info.seen_ms),
+            ..Self::default()
+        })
+    }
+
+    fn never_seen(index: &Index, id: DeviceId) -> Option<Self> {
+        index.state.devices.contains_key(&id).then(|| Self {
+            is: is(index, id, false, false),
+            ..Self::default()
+        })
+    }
+
+    fn of_a_worker(index: &Index, worker: DeviceId, info: &WorkerInfo) -> Self {
+        let is = is(index, worker, info.online, info.update.is_restarting);
+        let is_there = matches!(is, DeviceIs::Online | DeviceIs::Restarting);
+        let problems: Vec<_> = match is_there {
+            true => info.all_problems().collect(),
+            false => vec![],
+        };
+        let load = index.loads.get(&worker);
+        let short_of = load.map(Load::short_of).unwrap_or_default();
+        let update = index.update_of(worker);
+        let has_failed = update.is_some_and(|update| update.has_failed());
+        Self {
+            is,
+            seen_ms: info.gone_ms.filter(|_| !info.online),
+            needs_you: !problems.is_empty() || short_of.contains(&Short::Disk) || has_failed,
+            problems,
+            short_of,
+            wants_sign_in: place::sign_in_wanted(index, worker, info),
+            has_its_agents: match &info.agents.installing {
+                Some(coming) => coming.is_empty(),
+                None => !info.agents.installed.is_empty(),
+            },
+            agents: AgentState::all(index, info),
+        }
+    }
+
+    pub(in crate::api) fn of(index: &Index, id: DeviceId) -> Option<Self> {
+        match index.workers.get(&id) {
+            Some(info) => Some(Self::of_a_worker(index, id, info)),
+            None => Self::of_an_app(index, id).or_else(|| Self::never_seen(index, id)),
+        }
+    }
+}
+
+fn is(index: &Index, device: DeviceId, is_online: bool, is_restarting: bool) -> DeviceIs {
+    let its = index.state.devices.get(&device);
+    match (is_online, is_restarting) {
+        _ if its.is_some_and(|its| its.suspended.is_some()) => DeviceIs::Suspended,
+        (true, _) => DeviceIs::Online,
+        (false, true) => DeviceIs::Restarting,
+        (false, false) => DeviceIs::Offline,
+    }
+}

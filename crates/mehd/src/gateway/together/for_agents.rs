@@ -231,10 +231,9 @@ async fn relay(gateway: &Gateway, thread: ThreadId, what: impl Into<What>) -> An
 }
 
 fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
-    let gone = |id: DeviceId| index.workers.get(&id)?.gone_ms;
     let all = place::computers(index, project).into_iter();
     let known = |its: Computer| KnownComputer {
-        gone_ms: gone(its.id),
+        gone_ms: index.device(its.id).seen_ms,
         takes_files: takes_files(index, its.id),
         its,
     };

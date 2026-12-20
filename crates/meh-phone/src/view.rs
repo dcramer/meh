@@ -1,5 +1,6 @@
 use crate::profiles;
 use meh_client::{
+    devices,
     notifications::{self, History},
     now_ms,
     pleasantries::{Moment, say},
@@ -8,8 +9,12 @@ use meh_client::{
     search, sidebar,
     system::{System, device_icon},
 };
-use meh_link::{api::Index, pairing::DeviceKind, shared::Where};
-use meh_proto::{id::DeviceId, thread::State};
+use meh_link::{
+    api::{Index, agents::Presence},
+    pairing::DeviceKind,
+    shared::Where,
+};
+use meh_proto::{id::DeviceId, profile::Harness, thread::State};
 use serde_json::{Value, json};
 
 pub fn state(state: State) -> &'static str {
@@ -129,10 +134,8 @@ pub fn build(
         .map(|(id, listed)| {
             let summary = &listed.summary;
             let profile = index.state.profiles.get(&summary.profile);
-            let online = index
-                .workers
-                .get(&listed.worker)
-                .is_some_and(|worker| worker.online);
+            let device = index.device(listed.worker);
+            let online = device.is_online();
             (
                 id.to_string(),
                 json!({
@@ -143,6 +146,7 @@ pub fn build(
                     "worker": listed.worker,
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
+                    "worker_state": devices::in_a_word(device.is),
                     "online": online,
                     "agent": profile.map(|it| it.harness.short_name()),
                     "profile_name": profile.map(|it| it.name.clone()),
@@ -173,31 +177,23 @@ pub fn build(
         .map(|(id, device)| {
             let worker = index.workers.get(id);
             let app = index.apps.get(id);
+            let its = index.device(*id);
+            let agents = |are: &dyn Fn(Presence) -> bool| {
+                let all = Harness::ALL.into_iter();
+                let all = all.filter(|harness| are(its.presence(*harness)));
+                all.map(Harness::slug).collect::<Vec<_>>()
+            };
             json!({
                 "id": id,
                 "name": device.name,
                 "icon": icon(index, *id),
                 "gateway": device.gateway.is_some(),
                 "you": *id == own,
-                "online": worker.map(|it| it.online).or(app.map(|it| it.online)).unwrap_or(false),
+                "online": its.is_online(),
                 "worker": device.kind == DeviceKind::Computer,
-                "agents": worker.map(|it| {
-                    meh_proto::profile::Harness::ALL
-                        .into_iter()
-                        .filter(|harness| meh_link::place::presence(it, *harness) == meh_link::place::Presence::Here)
-                        .map(meh_proto::profile::Harness::slug)
-                        .collect::<Vec<_>>()
-                }).unwrap_or_default(),
-                "installing_agents": worker.map(|it| {
-                    meh_proto::profile::Harness::ALL
-                        .into_iter()
-                        .filter(|harness| matches!(
-                            meh_link::place::presence(it, *harness),
-                            meh_link::place::Presence::Coming | meh_link::place::Presence::ComingOrFailed
-                        ))
-                        .map(meh_proto::profile::Harness::slug)
-                        .collect::<Vec<_>>()
-                }).unwrap_or_default(),
+                "state": devices::in_a_word(its.is),
+                "agents": agents(&|is| is == Presence::Here),
+                "installing_agents": agents(&Presence::is_on_its_way),
                 "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),
                 "release": worker.map(|it| it.update.release.clone()).or(app.map(|it| it.release.clone())).unwrap_or_default(),
             })

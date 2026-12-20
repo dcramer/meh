@@ -524,10 +524,7 @@ impl Kept {
     }
 
     fn wanted(&mut self, index: &Index) -> Vec<ThreadId> {
-        let is_online = |listed: &Listed| {
-            let worker = index.workers.get(&listed.worker);
-            worker.is_some_and(|worker| worker.online)
-        };
+        let is_online = |listed: &Listed| index.device(listed.worker).is_online();
         let likely = |listed: &Listed| {
             let summary = &listed.summary;
             let first = summary.pinned || listed.status.needs.is_some();

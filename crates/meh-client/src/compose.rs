@@ -2,14 +2,14 @@ mod bullets;
 
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
-use crate::{
-    outbox::{To, Unsent},
-    words::Room,
-};
+use crate::outbox::{To, Unsent};
 use meh_link::{
-    api::{Index, Whose, WorkerInfo, agents},
-    place::{self, Presence, presence},
-    recent,
+    api::{
+        Index, Whose, WorkerInfo,
+        agents::{self, Presence},
+        profiles::Room,
+    },
+    place, recent,
     shared::{State, Where},
 };
 use meh_proto::{
@@ -53,9 +53,7 @@ impl Start {
     pub fn usual(index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let could_run = |on: &Where| {
             let may = place::may(index, project, on).unwrap_or_default();
-            let mut online = may
-                .into_iter()
-                .filter(|id| index.workers[id].takes_messages());
+            let mut online = may.into_iter().filter(|id| index.device(*id).is_there());
             online.any(|id| place::can_have(index, id, project).is_ok())
         };
         let recent = recent::device(index, project).map(|id| Where::Computer { id });
@@ -63,7 +61,7 @@ impl Start {
         let on = used.find(could_run).or_else(|| {
             let places = computers(index, project, last);
             let may = |place: &&Computer| {
-                place.online && place::runs(index, place.worker, project).is_ok()
+                place.is_there && place::runs(index, place.worker, project).is_ok()
             };
             let place = places.iter().filter(may).find(|place| place.has_checkout);
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
@@ -179,8 +177,8 @@ impl Start {
         !index.workers.get(on).is_some_and(has_it)
             && index
                 .workers
-                .values()
-                .any(|info| info.online && has_it(info))
+                .iter()
+                .any(|(id, info)| index.device(*id).is_online() && has_it(info))
     }
 
     pub fn whose_skills(&self, project: ProjectId) -> Option<Whose> {
@@ -285,7 +283,7 @@ pub fn name(index: &Index, id: DeviceId) -> String {
 pub struct Computer {
     pub worker: DeviceId,
     pub name: String,
-    pub online: bool,
+    pub is_there: bool,
     pub has_checkout: bool,
     pub last_used: bool,
 }
@@ -298,13 +296,13 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
             Some(Computer {
                 worker,
                 name: index.state.devices.get(&worker)?.name.clone(),
-                online: info.takes_messages(),
+                is_there: index.device(worker).is_there(),
                 has_checkout: info.projects.has.contains(&project),
                 last_used: last == Some(&Where::Computer { id: worker }),
             })
         })
         .collect();
-    computers.sort_by_key(|c| (!c.last_used, !c.has_checkout, !c.online, c.name.clone()));
+    computers.sort_by_key(|c| (!c.last_used, !c.has_checkout, !c.is_there, c.name.clone()));
     computers
 }
 
@@ -358,7 +356,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
     let online = |on: &Where| {
         place::matching(index, on)
             .iter()
-            .any(|id| index.workers[id].takes_messages())
+            .any(|id| index.device(*id).is_there())
     };
     let place = |on: Where, about: String, refused: Option<String>| {
         let used_last = (last == Some(&on)).then(|| "Last used here".to_owned());
@@ -406,7 +404,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
         };
         let why = refused(&on)
             .or_else(|| place::can_have(index, computer.worker, project).err())
-            .or_else(|| (!computer.online).then(|| "Offline".to_owned()));
+            .or_else(|| (!computer.is_there).then(|| "Offline".to_owned()));
         place(on, about, why)
     });
     let one = one.collect();
@@ -424,43 +422,19 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn why_its_not_installed(info: &WorkerInfo, harness: Harness) -> Vec<String> {
-    match &info.agents.failed_agents {
-        Some(_) => info.agent_failure(harness).into_iter().collect(),
-        None => info.problems.clone(),
-    }
-}
-
-pub fn why_its_agents_arent_ready(info: &WorkerInfo) -> Option<String> {
-    match &info.agents.failed_agents {
-        Some(_) => info.agent_failures().next(),
-        None => info.problems.first().cloned(),
-    }
-}
-
-pub fn has_its_agents(info: &WorkerInfo) -> bool {
-    match &info.agents.installing {
-        Some(coming) => coming.is_empty(),
-        None => !info.agents.installed.is_empty(),
-    }
-}
-
 fn about_its_agent(
     index: &Index,
     worker: DeviceId,
     profile: ProfileId,
     is_refused: bool,
 ) -> Option<String> {
-    let info = index.workers.get(&worker).filter(|info| info.online)?;
+    let its = Some(index.device(worker)).filter(|its| its.is_online())?;
     let harness = index.state.profiles.get(&profile)?.harness;
     let (agent, computer) = (harness.name(), name(index, worker));
-    match presence(info, harness) {
+    match its.presence(harness) {
         Presence::Failed => {
-            let failure = info.agents.failed_agents.as_ref()?.get(agent)?;
-            Some(format!(
-                "{agent} can't run on {computer} yet: {}.",
-                failure.why
-            ))
+            let why = its.agent(harness)?.why.as_ref()?;
+            Some(format!("{agent} can't run on {computer} yet: {why}."))
         }
         Presence::Unknown if !is_refused => None,
         Presence::Coming | Presence::Unknown => Some(format!(
@@ -552,8 +526,8 @@ pub fn sign_outs_on(index: &Index, worker: DeviceId) -> Vec<(String, String)> {
 }
 
 pub fn is_anywhere(index: &Index, harness: Harness) -> bool {
-    let mut all = index.workers.values();
-    all.any(|info| presence(info, harness) == Presence::Here)
+    let mut all = index.workers.keys();
+    all.any(|id| index.device(*id).presence(harness) == Presence::Here)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -591,13 +565,12 @@ pub fn candidates(
         .into_iter()
         .map(|(id, project)| {
             let profile = &index.state.profiles[&id];
-            let readings = index.quotas.get(&id).map_or(&[][..], |readings| readings);
             Candidate {
                 profile: id,
                 name: profile.name.clone(),
                 harness: profile.harness,
                 account: crate::words::account(profile.harness, &profile.account),
-                room: Room::of(profile, readings, now),
+                room: index.profile(id, now).room.clone(),
                 signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
                 used_last: last == Some(id),
             }
@@ -610,14 +583,6 @@ pub fn candidates(
             .then(b.room.rank().total_cmp(&a.room.rank()))
     });
     (candidates, hidden)
-}
-
-pub fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
-    let workers = index.workers.iter();
-    let mut could = workers
-        .filter(|(id, _)| place::could_use(&index.state, **id, profile))
-        .peekable();
-    could.peek().is_some() && could.all(|(_, info)| !info.agents.profiles.contains(&profile))
 }
 
 pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool {
@@ -641,7 +606,7 @@ mod tests {
         sidebar::tests::Bench,
     };
     use meh_link::{
-        api::{AgentFailure, AgentsThere, ProjectsThere, WorkerInfo},
+        api::{AgentFailure, AgentsThere, ProjectsThere, WorkerInfo, devices::DeviceState},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
@@ -803,13 +768,16 @@ mod tests {
         let mut bench = Bench::new();
         bench.index.workers.clear();
         let id = add_profile(&mut bench, 1, "work");
-        assert!(!needs_sign_in(&bench.index, id), "no device to sign in on");
+        assert!(
+            !bench.index.profile(id, NOW).needs_sign_in,
+            "no device to sign in on"
+        );
         let first = add_computer(&mut bench, "linux-01", WorkerInfo::default());
         add_computer(&mut bench, "linux-02", WorkerInfo::default());
-        assert!(needs_sign_in(&bench.index, id));
+        assert!(bench.index.profile(id, NOW).needs_sign_in);
         let info = bench.index.workers.get_mut(&first).unwrap();
         info.agents.profiles.insert(id);
-        assert!(!needs_sign_in(&bench.index, id));
+        assert!(!bench.index.profile(id, NOW).needs_sign_in);
         bench
             .index
             .workers
@@ -821,10 +789,16 @@ mod tests {
         for device in bench.index.state.devices.values_mut() {
             device.group = Some("Home".into());
         }
-        assert!(needs_sign_in(&bench.index, id), "Home projects can use it");
+        assert!(
+            bench.index.profile(id, NOW).needs_sign_in,
+            "Home projects can use it"
+        );
         let profile = bench.index.state.profiles.get_mut(&id).unwrap();
         profile.group = Some("Work".into());
-        assert!(!needs_sign_in(&bench.index, id), "no device may have it");
+        assert!(
+            !bench.index.profile(id, NOW).needs_sign_in,
+            "no device may have it"
+        );
     }
 
     #[test]
@@ -835,9 +809,18 @@ mod tests {
             ["git is missing"]
         );
         let failures: Vec<_> = info.agent_failures().collect();
-        assert_eq!(why_its_not_installed(&info, Harness::Codex), failures);
-        assert_eq!(why_its_agents_arent_ready(&info).as_ref(), failures.first());
-        assert!(why_its_not_installed(&info, Harness::ClaudeCode).is_empty());
+        let its = state(&info);
+        assert_eq!(its.agent(Harness::Codex).unwrap().problems, failures);
+        assert_eq!(its.why_an_agent_is_missing(), Some(failures[0].as_str()));
+        let why = its.agent(Harness::Codex).unwrap().why.as_deref();
+        assert_eq!(why, Some("no network"));
+        assert!(its.agent(Harness::ClaudeCode).unwrap().problems.is_empty());
+    }
+
+    fn state(info: &WorkerInfo) -> DeviceState {
+        let (mut index, id) = (Index::default(), DeviceId::made_at(1));
+        index.workers.insert(id, info.clone());
+        index.device(id).into_owned()
     }
 
     fn with_a_failure(harness: Harness, about_the_device: &str) -> WorkerInfo {
@@ -866,11 +849,15 @@ mod tests {
         });
         let info: WorkerInfo = serde_json::from_value(sent).unwrap();
         assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
-        assert_eq!(why_its_not_installed(&info, Harness::Codex), said);
-        assert_eq!(why_its_agents_arent_ready(&info).as_deref(), Some(said[0]));
         assert_eq!(info.agent_failures().next(), None);
-        assert_eq!(presence(&info, Harness::Codex), Presence::ComingOrFailed);
-        assert!(place::may_have_failed(&info), "so it can't say to wait");
+        let its = state(&info);
+        assert_eq!(its.agent(Harness::Codex).unwrap().problems, said);
+        assert_eq!(its.presence(Harness::Codex), Presence::ComingOrFailed);
+        assert_eq!(
+            its.why_an_agent_is_missing(),
+            Some(said[0]),
+            "so it can't say to wait"
+        );
     }
 
     #[test]
@@ -1458,18 +1445,18 @@ mod tests {
             }
         };
         let of = |info: &WorkerInfo| {
-            [Harness::ClaudeCode, Harness::Codex].map(|harness| presence(info, harness))
+            [Harness::ClaudeCode, Harness::Codex].map(|harness| state(info).presence(harness))
         };
         let only_claude = info(&["Claude Code"], Some(&[]));
         assert_eq!(of(&only_claude), [Presence::Here, Presence::Absent]);
-        assert!(has_its_agents(&only_claude));
+        assert!(state(&only_claude).has_its_agents);
         let adding = info(&["Claude Code"], Some(&["Codex"]));
         assert_eq!(of(&adding), [Presence::Here, Presence::Coming]);
-        assert!(!has_its_agents(&adding));
+        assert!(!state(&adding).has_its_agents);
         let failing = with_a_failure(Harness::Codex, "git is missing");
         assert_eq!(of(&failing), [Presence::Absent, Presence::Failed]);
         assert_eq!(of(&info(&[], None)), [Presence::Unknown, Presence::Unknown]);
-        assert!(!has_its_agents(&info(&[], None)));
-        assert!(has_its_agents(&info(&["Claude Code", "Codex"], None)));
+        assert!(!state(&info(&[], None)).has_its_agents);
+        assert!(state(&info(&["Claude Code", "Codex"], None)).has_its_agents);
     }
 }

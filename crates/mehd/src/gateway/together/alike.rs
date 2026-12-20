@@ -1,8 +1,11 @@
-use crate::{gateway::components::notifications, tools};
-use meh_client::{notifications::unread, sidebar, subthreads};
+use crate::{cli::devices::say, gateway::components::notifications, tools, words::when};
+use meh_client::{devices, notifications::unread, sidebar, subthreads};
 use meh_link::{
     api::{Index, Line, Listed, WorkerInfo, notifications::Notification},
-    shared::Project,
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    place,
+    shared::{Device as Shared, Project},
 };
 use meh_proto::{
     event::{
@@ -280,4 +283,52 @@ fn an_archived_thread_is_that_and_nothing_else() {
     };
     assert_eq!(agents(&[ARCHIVED, DUE]), "archived");
     assert_eq!(agents(&[ARCHIVED, DUE, MERGED]), "merged and archived");
+}
+
+#[test]
+fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
+    let (id, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+    let since = when(1_000, 2_000);
+    let gone = format!("offline since {since}");
+    let table = [
+        ((true, false), ["Online", "online", "online, 0 running"]),
+        (
+            (false, true),
+            [
+                "Updating",
+                "updating, and back soon",
+                "updating, and back soon",
+            ],
+        ),
+        ((false, false), ["Offline", &gone, &gone]),
+    ];
+    for ((online, is_restarting), expected) in table {
+        let mut index = Index::default();
+        let key = DeviceKey::generate().public();
+        let device = Shared::new("gpu-01".into(), DeviceKind::Computer, key);
+        index.state.devices.insert(id, device);
+        let remote = Some("git@github.com:acme/api.git".to_owned());
+        let shared = Project {
+            remote,
+            ..Project::default()
+        };
+        index.state.projects.insert(project, shared);
+        let mut info = WorkerInfo {
+            online,
+            gone_ms: (!online).then_some(1_000),
+            ..WorkerInfo::default()
+        };
+        info.update.is_restarting = is_restarting;
+        index.workers.insert(id, info);
+        let its = index.device(id);
+        let computer = place::computers(&index, project).remove(0);
+        let agents = tools::how(&computer, its.seen_ms, 2_000);
+        let said = [devices::in_a_word(its.is), &say(&its, 2_000), &agents];
+        assert_eq!(said, expected);
+        let mut runs = thread(None);
+        RUNS(&mut runs);
+        let info = index.workers.get(&id);
+        let listed = Listed::new(id, project, runs).on(ThreadId::made_at(1), info);
+        assert_eq!(listed.status.is_away, !its.is_there());
+    }
 }

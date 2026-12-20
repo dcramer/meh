@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     asks::{self, About},
-    compose, connectors, extensions, folders,
+    connectors, extensions, folders,
     sidebar::{self, Group, Page, Row, Section},
     words,
 };
@@ -69,11 +69,13 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let mut profiles = index.state.profiles.keys();
         match page {
-            Page::Profiles => profiles.any(|id| compose::needs_sign_in(index, *id)),
+            Page::Profiles => {
+                let now = meh_client::now_ms();
+                profiles.any(|id| index.profile(*id, now).needs_sign_in)
+            }
             Page::Connectors => {
                 let mut connectors = connectors::rows(index).into_iter();
-                connectors::needs_github(index)
-                    || connectors.any(|connector| connector.waits_for_you())
+                index.needs_github() || connectors.any(|connector| connector.waits_for_you())
             }
             Page::Devices => self.a_device_needs_you(cx),
             Page::Extensions => !extensions::work_nowhere(index).is_empty(),

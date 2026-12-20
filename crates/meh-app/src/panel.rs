@@ -547,8 +547,8 @@ impl Shell {
         self.follow_trial(window, cx);
         let hub = self.hub.read(cx);
         let worker = hub.index.threads.get(&thread).map(|listed| listed.worker);
-        let info = worker.and_then(|worker| hub.index.workers.get(&worker));
-        let there = hub.cut_off().is_none() && info.is_some_and(|info| info.online);
+        let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());
+        let there = hub.cut_off().is_none() && is_online;
         if self.side.there.replace(there) == Some(false) && there {
             return self.side_back(window, cx);
         }

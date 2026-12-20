@@ -29,7 +29,7 @@ use meh_link::{
         ask::{self, KnownComputer},
         family, order,
     },
-    load::Load,
+    load::{Load, Short},
     place,
     shared::{State, Where},
 };
@@ -828,6 +828,18 @@ fn or_none(lines: Vec<String>) -> String {
     }
 }
 
+pub fn how(its: &place::Computer, gone_ms: Option<u64>, now: u64) -> String {
+    match gone_ms {
+        _ if its.online => match its.load.as_ref().map(|load| load.most_turns) {
+            Some(most @ 1..) => format!("online, {} of {most} turns running", its.running),
+            _ => format!("online, {} running", its.running),
+        },
+        _ if its.is_updating => "updating, and back soon".to_owned(),
+        Some(ms) => format!("offline since {}", words::when(ms, now)),
+        None => "offline".to_owned(),
+    }
+}
+
 async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
     let mut all = known_computers(desk, thread).await?;
     let tag = tag.map(str::to_lowercase);
@@ -847,15 +859,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
             ""
         };
         let tags: Vec<_> = its.tags.iter().map(String::as_str).collect();
-        let state = match gone_ms {
-            _ if its.online => match its.load.as_ref().map(|load| load.most_turns) {
-                Some(most @ 1..) => format!("online, {} of {most} turns running", its.running),
-                _ => format!("online, {} running", its.running),
-            },
-            _ if its.is_updating => "updating, and back soon".to_owned(),
-            Some(ms) => format!("offline since {}", words::when(*ms, now_ms())),
-            None => "offline".to_owned(),
-        };
+        let state = how(its, *gone_ms, now_ms());
         let mut profiles = if its.profiles.is_empty() {
             "None of this project's profiles can run there".to_owned()
         } else {
@@ -866,7 +870,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
             profiles += &format!(". Once the person signs in, which meh asks for: {names}");
         }
         let load = its.load.as_ref().filter(|_| its.online);
-        let load = load.map(|load| format!(" {}", said(load)));
+        let load = load.map(|load| format!(" {}", said(load, &its.short_of)));
         let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
         let lacks = its.lacks.iter();
         let lacks = lacks.map(|(name, what)| format!(" {name} needs {what} there."));
@@ -881,7 +885,7 @@ fn quoted(names: &[String]) -> String {
     names.join(", ")
 }
 
-fn said(load: &Load) -> String {
+fn said(load: &Load, short_of: &[Short]) -> String {
     let room = format!(
         "{} cores, {}% in use. {} of {} of memory left, and {} of disk.",
         load.cores,
@@ -890,7 +894,7 @@ fn said(load: &Load) -> String {
         load.memory_in_all(),
         load.disk_left()
     );
-    let short = load.short_of().into_iter();
+    let short = short_of.iter();
     room + &short
         .map(|it| format!(" {}.", it.words()))
         .collect::<String>()

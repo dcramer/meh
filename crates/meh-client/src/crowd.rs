@@ -1,4 +1,4 @@
-use meh_link::api::Index;
+use meh_link::api::{Index, devices::DeviceIs};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Account,
@@ -39,12 +39,16 @@ impl Crowd {
     }
 
     pub fn join(&self, index: &mut Index) {
+        let worker = index
+            .workers
+            .keys()
+            .find(|id| index.device(**id).is_online());
+        let said = worker.map(|id| index.device(*id).into_owned());
         let state = &mut index.state;
         let project = state.real_projects().next().map(|(_, its)| its.clone());
         let profile = state.profiles.values().next().cloned();
         let connector = state.connectors.values().next().cloned();
-        let worker = index.workers.iter().find(|(_, info)| info.online);
-        let device = worker.and_then(|(id, info)| Some((state.devices.get(id)?, info)));
+        let device = worker.and_then(|id| Some((state.devices.get(id)?, index.workers.get(id)?)));
         let device = device.map(|(device, info)| (device.clone(), info.clone()));
         for (at, member) in self.0.iter().enumerate() {
             let team = TEAMS[at % TEAMS.len()];
@@ -85,7 +89,14 @@ impl Crowd {
                     .profiles
                     .extend(self.0.iter().map(|it| it.profile));
                 state.devices.entry(member.device).or_insert(it);
+                let mut its = said.clone().unwrap_or_default();
+                if !info.online {
+                    its.is = DeviceIs::Offline;
+                }
                 index.workers.entry(member.device).or_insert(info);
+                if let Some(states) = &mut index.states {
+                    states.devices.entry(member.device).or_insert(its);
+                }
             }
         }
     }

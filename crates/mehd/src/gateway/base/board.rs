@@ -1,4 +1,5 @@
-use meh_link::api::{Index, News};
+use crate::now_ms;
+use meh_link::api::{Index, News, States};
 use meh_proto::id::DeviceId;
 use std::ops::Deref;
 use tokio::sync::broadcast;
@@ -15,10 +16,23 @@ pub struct Board {
 impl Board {
     pub fn new(index: Index) -> Self {
         let (news, _) = broadcast::channel(NEWS_HELD);
+        let states = Some(States::of(&index, now_ms()));
+        let index = Index { states, ..index };
         Self { index, news }
     }
 
     pub fn show(&mut self, news: News) {
+        self.tell_all(news.clone());
+        let states = self.index.states_after(&news, now_ms());
+        states.into_iter().for_each(|state| self.tell_all(state));
+    }
+
+    pub fn show_states_at(&mut self, now_ms: u64) {
+        let states = self.index.states_that_changed(now_ms);
+        states.into_iter().for_each(|state| self.tell_all(state));
+    }
+
+    fn tell_all(&mut self, news: News) {
         self.index.apply(news.clone());
         let _ = self.news.send((None, news));
     }
@@ -47,7 +61,16 @@ impl Deref for Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::load::Load;
+    use meh_link::{
+        api::{WorkerInfo, devices::DeviceIs, profiles::Room},
+        load::Load,
+        shared::Profile,
+    };
+    use meh_proto::{
+        id::ProfileId,
+        profile::{Account, Harness},
+        quota::Reading,
+    };
 
     #[test]
     fn what_clients_hear_is_what_the_index_has() {
@@ -63,5 +86,77 @@ mod tests {
         assert_eq!(board.loads.len(), 1);
         assert_eq!(news.try_recv().unwrap().0, Some(client));
         assert_eq!(board.notifications.seen_ms, 0, "it's for one, not saved");
+    }
+
+    fn told(news: &mut broadcast::Receiver<Heard>) -> Vec<News> {
+        std::iter::from_fn(|| news.try_recv().ok())
+            .map(|(_, news)| news)
+            .collect()
+    }
+
+    #[test]
+    fn a_state_is_told_when_it_changes_and_at_no_other_time() {
+        let worker = DeviceId::made_at(1);
+        let mut board = Board::new(Index::default());
+        let (mut index, mut news) = board.follow();
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        let mut shows = |board: &mut Board, info: &WorkerInfo| {
+            let info = Box::new(info.clone());
+            board.show(News::Worker { worker, info });
+            let told = told(&mut news);
+            told.iter().for_each(|news| index.apply(news.clone()));
+            assert_eq!(index, **board);
+            let states = told.into_iter().filter_map(|news| match news {
+                News::DeviceIs { device, state } => Some((device, state?.is)),
+                _ => None,
+            });
+            states.collect::<Vec<_>>()
+        };
+        assert_eq!(shows(&mut board, &info), [(worker, DeviceIs::Online)]);
+        info.threads.disk_bytes = 7;
+        assert_eq!(shows(&mut board, &info), [], "that says nothing about it");
+        (info.online, info.update.is_restarting) = (false, true);
+        assert_eq!(shows(&mut board, &info), [(worker, DeviceIs::Restarting)]);
+        info.update.is_restarting = false;
+        assert_eq!(shows(&mut board, &info), [(worker, DeviceIs::Offline)]);
+    }
+
+    #[test]
+    fn usage_that_is_out_comes_back_once_its_time_is_over() {
+        let (now, profile) = (now_ms(), ProfileId::made_at(1));
+        let mut index = Index::default();
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let its = Profile {
+            name: "Claude".into(),
+            harness: Harness::ClaudeCode,
+            account,
+            group: None,
+        };
+        index.state.profiles.insert(profile, its);
+        let mut board = Board::new(index);
+        let until_ms = now + 60_000;
+        let readings = vec![Reading {
+            limit: "all".into(),
+            name: None,
+            window: "5-hour".into(),
+            used_percent: 100.,
+            resets_at_ms: Some(until_ms),
+            as_of_ms: now,
+        }];
+        board.show(News::Quota { profile, readings });
+        let room = |board: &Board| board.profile(profile, now).room.clone();
+        assert_eq!(room(&board), Room::Out { until_ms });
+        let (_, mut news) = board.follow();
+        board.show_states_at(until_ms - 1);
+        assert_eq!(told(&mut news), []);
+        board.show_states_at(until_ms);
+        assert_eq!(told(&mut news).len(), 1);
+        assert_eq!(room(&board), Room::Unknown);
     }
 }

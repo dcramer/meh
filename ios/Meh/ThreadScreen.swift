@@ -115,7 +115,7 @@ struct ThreadScreen: View {
 
     private var device: TopBarDevice? {
         guard let info, gateway.workers > 1 || !info.online else { return nil }
-        return TopBarDevice(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), offline")
+        return TopBarDevice(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), \(info.workerState.lowercased())")
     }
 
     @ViewBuilder

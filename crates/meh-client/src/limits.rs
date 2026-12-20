@@ -1,8 +1,11 @@
 use crate::{
     harness,
-    words::{self, Room, ago, clock, when},
+    words::{self, ago, clock, when},
 };
-use meh_link::api::Index;
+use meh_link::api::{
+    Index,
+    profiles::{Meter, ProfileState, Room},
+};
 use meh_proto::{id::ProfileId, quota::Reading};
 
 const MINUTE: u64 = 60_000;
@@ -32,33 +35,35 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
     let Some(profile) = index.state.profiles.get(&id) else {
         return Limits::default();
     };
-    let latest = index.quotas.get(&id).map_or(&[][..], |readings| readings);
+    let its = index.profile(id, now);
+    let latest = &its.meters;
     let about = if profile.account.pays_per_use() {
         "Billed for what you use, with no limit of its own.".to_owned()
     } else if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
         elsewhere.about.to_owned()
     } else {
         let elsewhere = harness::about(profile.harness).limits_elsewhere;
-        match latest.iter().map(|r| r.as_of_ms).max() {
+        match latest.iter().map(|its| its.reading.as_of_ms).max() {
             None => "Its limits show here after its first reply.".to_owned(),
             Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
         }
     };
     Limits {
-        windows: latest.iter().map(|reading| window(reading, now)).collect(),
-        pace: latest.iter().find_map(|reading| pace(reading, past, now)),
+        windows: latest.iter().map(|its| window(its, now)).collect(),
+        pace: latest.iter().find_map(|its| pace(its, past, now)),
         about,
     }
 }
 
-fn window(reading: &Reading, now: u64) -> Window {
+fn window(its: &Meter, now: u64) -> Window {
+    let reading = &its.reading;
     let length = capital(&reading.window);
-    let name = if words::is_general(reading) {
+    let name = if reading.is_general() {
         length
     } else {
         format!("{}, {}", capital(reading.limit_name()), reading.window)
     };
-    let left = reading.left_percent(now);
+    let left = its.left_percent;
     let old = left.is_some() && is_old(reading.as_of_ms, now);
     let resets = match (left, reading.resets_at_ms) {
         (_, None) => String::new(),
@@ -89,7 +94,8 @@ pub fn capital(text: &str) -> String {
     })
 }
 
-fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
+fn pace(its: &Meter, past: &[Reading], now: u64) -> Option<String> {
+    let latest = &its.reading;
     let resets = latest.resets_at_ms.filter(|at| *at > now)?;
     let same = |reading: &&Reading| {
         let near = reading
@@ -103,7 +109,7 @@ fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
         .min_by_key(|reading| reading.as_of_ms)?;
     let took = latest.as_of_ms.checked_sub(first.as_of_ms)?;
     let used = latest.used_percent - first.used_percent;
-    let left = latest.left_percent(now)?;
+    let left = its.left_percent?;
     if took < TREND || used <= 0.0 || left < 1.0 {
         return None;
     }
@@ -112,7 +118,7 @@ fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
     let early = resets
         .checked_sub(out)
         .filter(|early| *early >= 5 * MINUTE)?;
-    let window = if words::is_general(latest) {
+    let window = if latest.is_general() {
         latest.window.clone()
     } else {
         format!("{} {}", capital(latest.limit_name()), latest.window)
@@ -124,14 +130,13 @@ fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
     ))
 }
 
-pub fn meters(readings: &[Reading], now: u64) -> Vec<(String, f64, bool)> {
-    let mut general: Vec<_> = words::for_any_model(readings, now)
-        .into_iter()
-        .filter_map(|reading| {
-            let left = reading.left_percent(now)?;
-            Some((reading.window.clone(), left, is_old(reading.as_of_ms, now)))
-        })
-        .collect();
+pub fn meters(its: &ProfileState, now: u64) -> Vec<(String, f64, bool)> {
+    let general = its.meters.iter().filter(|its| its.is_for_any_model);
+    let general = general.filter_map(|its| {
+        let is_old = is_old(its.reading.as_of_ms, now);
+        Some((its.reading.window.clone(), its.left_percent?, is_old))
+    });
+    let mut general: Vec<_> = general.collect();
     if general.len() > 2 {
         general.drain(1..general.len() - 1);
     }
@@ -162,6 +167,14 @@ mod tests {
 
     const NOW: u64 = 1_797_300_000_000;
 
+    fn meter(reading: &Reading) -> Meter {
+        Meter {
+            reading: reading.clone(),
+            left_percent: reading.left_percent(NOW),
+            is_for_any_model: reading.is_general(),
+        }
+    }
+
     fn reading(limit: &str, window: &str, used: f64, as_of: u64, resets: u64) -> Reading {
         Reading {
             name: None,
@@ -180,31 +193,31 @@ mod tests {
         let before = reading("claude", "5-hour", 95.0, NOW - 4 * HOUR, NOW - 3 * HOUR);
         let now = |used| reading("claude", "5-hour", used, NOW, resets);
         assert_eq!(
-            pace(&now(80.0), &[before.clone(), first.clone()], NOW).unwrap(),
+            pace(&meter(&now(80.0)), &[before.clone(), first.clone()], NOW).unwrap(),
             format!(
                 "At this pace the 5-hour runs out around {}, 80 minutes before it resets.",
                 clock(NOW + 40 * MINUTE)
             )
         );
         assert_eq!(
-            pace(&now(40.0), std::slice::from_ref(&first), NOW),
+            pace(&meter(&now(40.0)), std::slice::from_ref(&first), NOW),
             None,
             "on track"
         );
         assert_eq!(
-            pace(&now(20.0), std::slice::from_ref(&first), NOW),
+            pace(&meter(&now(20.0)), std::slice::from_ref(&first), NOW),
             None,
             "unused"
         );
-        assert_eq!(pace(&now(80.0), &[], NOW), None, "nothing to go by");
+        assert_eq!(pace(&meter(&now(80.0)), &[], NOW), None, "nothing to go by");
         assert_eq!(
-            pace(&now(80.0), std::slice::from_ref(&before), NOW),
+            pace(&meter(&now(80.0)), std::slice::from_ref(&before), NOW),
             None,
             "that was another window"
         );
         let just = reading("claude", "5-hour", 78.0, NOW - MINUTE, resets);
         assert_eq!(
-            pace(&now(80.0), std::slice::from_ref(&just), NOW),
+            pace(&meter(&now(80.0)), std::slice::from_ref(&just), NOW),
             None,
             "one turn isn't a pace"
         );
@@ -213,7 +226,7 @@ mod tests {
     #[test]
     fn a_window_says_what_it_knows_and_how_old_that_is() {
         let words = |r: &Reading| {
-            let shown = window(r, NOW);
+            let shown = window(&meter(r), NOW);
             let left = shown.left.map(|left| format!("{left:.0}% left"));
             [Some(shown.name), left, Some(shown.resets)]
                 .into_iter()
@@ -247,8 +260,21 @@ mod tests {
             reading("opus", "week", 80.0, NOW, NOW + 1),
             reading("claude", "week", 20.0, NOW, NOW + 1),
         ];
+        let mut bench = Bench::new();
+        let id = ProfileId::made_at(1);
+        let profile = Profile {
+            name: "Work".into(),
+            harness: Harness::ClaudeCode,
+            account: Account::Subscription {
+                email: None,
+                plan: None,
+            },
+            group: None,
+        };
+        bench.index.state.profiles.insert(id, profile);
+        bench.index.quotas.insert(id, all.into());
         assert_eq!(
-            meters(&all, NOW),
+            meters(&bench.index.profile(id, NOW), NOW),
             [("5-hour".into(), 92.0, false), ("week".into(), 80.0, false)]
         );
     }

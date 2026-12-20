@@ -1,8 +1,5 @@
-use crate::{
-    compose,
-    words::{self, Room},
-};
-use meh_link::api::{Index, agents::Offered};
+use crate::{compose, words};
+use meh_link::api::{Index, agents::Offered, profiles::Room};
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Model};
 
 const SHORT: usize = 6;
@@ -33,7 +30,7 @@ impl Offer {
     }
 
     pub fn aside(&self, now_ms: u64) -> String {
-        let both = [self.room.say(now_ms), self.only_on.clone()];
+        let both = [words::room(&self.room, now_ms), self.only_on.clone()];
         let both = both.into_iter().filter(|words| !words.is_empty());
         both.collect::<Vec<_>>().join(", ")
     }
@@ -62,12 +59,12 @@ impl Menu {
         chosen: &ModelChoice,
         now_ms: u64,
     ) -> Self {
-        let readings = index.quotas.get(&profile).map_or(&[][..], |all| all);
+        let state = index.profile(profile, now_ms);
         let its = offered.iter().find(|its| its.model.id == chosen.model);
         let efforts = its.map_or(vec![], |its| efforts(&its.model, chosen));
         let offers = offered.into_iter().map(|its| Offer {
             choice: switched(&its.model, chosen),
-            room: Room::of_model(&its.model, readings, now_ms),
+            room: state.room_of(&its.model.id),
             only_on: its.only_on.map_or_else(String::new, |on| {
                 let mut names: Vec<_> = on.iter().map(|id| compose::name(index, *id)).collect();
                 names.sort();

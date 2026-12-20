@@ -1,7 +1,7 @@
 use crate::{settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
-        Index, Listed, SuggestionAct, There, family,
+        Index, Listed, States, SuggestionAct, There, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
@@ -62,6 +62,7 @@ struct Settings {
     state: State,
     questions: Vec<Question>,
     may_answer: BTreeSet<DeviceId>,
+    states: Option<States>,
 }
 
 impl Deref for Shown {
@@ -134,6 +135,7 @@ impl Real {
             index.state = settings.state;
             index.questions = settings.questions;
             index.may_answer = settings.may_answer;
+            index.states = settings.states;
         }
         if let Some(notifications) = self.notifications.take() {
             index.notifications = notifications;
@@ -167,6 +169,7 @@ impl Real {
             state: index.state.clone(),
             questions: index.questions.clone(),
             may_answer: index.may_answer.clone(),
+            states: index.states.clone(),
         });
         let is_in = |device: &DeviceId| {
             let its = state.devices.get(device);
@@ -177,7 +180,7 @@ impl Real {
             its.is_some_and(|its| its.concerns.contains_key(&question.about))
         });
         index.may_answer.retain(|app| is_in(app).is_some());
-        index.state = state;
+        index.expect(state, at_ms);
         true
     }
 
@@ -476,6 +479,8 @@ mod tests {
     use meh_link::api::UnsavedFolder;
     use meh_link::api::notifications::{Happened, Notification};
     use meh_link::api::{
+        News, WorkerInfo,
+        devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, SettleQuestion, SuspendDevice},
         projects::RemoveProject,
         settings::{self, Named},
@@ -566,6 +571,44 @@ mod tests {
             assert_eq!(app.shown.questions, [question], "it was refused");
             assert_eq!(app.shown.may_answer, [device].into());
         }
+    }
+
+    #[test]
+    fn how_a_device_is_follows_what_you_set_until_the_gateway_says_it() {
+        let device = DeviceId::made_at(1);
+        let mut bench = Bench::new();
+        let key = DeviceKey::generate().public();
+        let its = Device::new("forge".into(), DeviceKind::Computer, key);
+        bench.index.state.devices.insert(device, its);
+        let info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        bench.index.workers.insert(device, info);
+        let mut told = DeviceState {
+            is: DeviceIs::Online,
+            problems: vec!["only the gateway knows".into()],
+            ..DeviceState::default()
+        };
+        bench.index.states = Some(States {
+            devices: [(device, told.clone())].into(),
+            ..States::default()
+        });
+        let is = |app: &App| app.shown.device(device).is;
+        let mut app = App::new(bench);
+        let sent = Change::Settings(SuspendDevice { device }.into());
+        let sent = app.shown.add(sent, NOW).unwrap();
+        assert_eq!(is(&app), DeviceIs::Suspended);
+        app.shown.beneath(|index| {
+            told.problems.push("and this is newer".into());
+            index.apply(News::DeviceIs {
+                device,
+                state: Some(Box::new(told.clone())),
+            });
+        });
+        assert_eq!(is(&app), DeviceIs::Suspended, "other news doesn't undo it");
+        assert!(app.shown.forget(sent));
+        assert_eq!(*app.shown.device(device), told, "it was refused");
     }
 
     #[test]

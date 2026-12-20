@@ -172,7 +172,7 @@ impl Shell {
                                 code: new.code.0,
                                 addresses: new.addresses,
                             },
-                            online: online(shell.hub.read(cx)).into_iter().collect(),
+                            were_online: online(shell.hub.read(cx)).into_iter().collect(),
                             leaves,
                         };
                         shell.reach_for(host, goal, window, cx);

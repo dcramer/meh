@@ -42,15 +42,15 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        CloneFolders, ErrorCode, Index, WorkerInfo,
-        devices::GetIndex,
+        CloneFolders, ErrorCode, Index,
+        agents::Presence,
+        devices::{DeviceState, GetIndex},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, ProjectOffer, StartProject},
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
-    place::{self, Presence},
     problem::Reason,
     shared::For,
 };
@@ -144,15 +144,13 @@ fn added(found: SignedInAccount) -> AddProfile {
 }
 
 impl Agents {
-    fn asks(&mut self, info: Option<&WorkerInfo>) -> bool {
-        let Some(info) = info.filter(|info| info.online) else {
-            return false;
-        };
-        let some = !info.agents.installed.is_empty() || compose::has_its_agents(info);
-        if !some || self.asked.as_ref() == Some(&info.agents.installed) {
+    fn asks(&mut self, its: &DeviceState) -> bool {
+        let installed = its.agents_here();
+        let has_some = !installed.is_empty() || its.has_its_agents;
+        if !its.is_online() || !has_some || self.asked.as_ref() == Some(&installed) {
             return false;
         }
-        self.asked = Some(info.agents.installed.clone());
+        self.asked = Some(installed);
         true
     }
 }
@@ -369,7 +367,6 @@ impl Setup {
 
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
         let hub = hub.read(cx);
-        let info = |id: &DeviceId| hub.index.workers.get(id);
         let was_let_in = self.stage.is_let_in();
         self.stage = self.stage.with(&hub.status);
         match &mut self.step {
@@ -400,14 +397,14 @@ impl Setup {
             Step::Computer(new) => match new.has_paired(&hub.index.state.devices) {
                 Some(devices) => Moved::Paired(devices),
                 None => new
-                    .has_joined(&hub.index.workers, self.reaching.is_some())
+                    .has_joined(&hub.index, self.reaching.is_some())
                     .map_or(Moved::No, Moved::Joined),
             },
             Step::New(making) => {
                 making.worker = making.worker.or(online(hub).first().copied());
                 Moved::No
             }
-            Step::Joined { worker, agents } => match agents.asks(info(worker)) {
+            Step::Joined { worker, agents } => match agents.asks(&hub.index.device(*worker)) {
                 true => Moved::AskAccounts(*worker),
                 false => Moved::No,
             },
@@ -424,12 +421,8 @@ impl Setup {
 }
 
 pub fn online(hub: &Hub) -> Vec<DeviceId> {
-    hub.index
-        .workers
-        .iter()
-        .filter(|(_, info)| info.online)
-        .map(|(id, _)| *id)
-        .collect()
+    let all = hub.index.workers.keys().copied();
+    all.filter(|id| hub.index.device(*id).is_online()).collect()
 }
 
 fn look_for_systems(cx: &mut Context<Shell>) {
@@ -530,33 +523,35 @@ impl Shell {
         let Some(Settling { gateway, agents }) = &mut self.settling else {
             return;
         };
-        let (gateway, info) = (*gateway, hub.index.workers.get(gateway));
-        if agents.asks(info) {
+        let gateway = *gateway;
+        let its = hub.index.device(gateway);
+        if agents.asks(&its) {
             return self.find_accounts(gateway, window, cx);
         }
         let has_a_profile = !hub.index.state.profiles.is_empty();
-        let is_settled = agents.found.as_ref().is_some_and(|found| {
-            info.is_some_and(compose::has_its_agents) && (found.is_empty() || has_a_profile)
-        });
+        let is_settled = agents
+            .found
+            .as_ref()
+            .is_some_and(|found| its.has_its_agents && (found.is_empty() || has_a_profile));
         if is_settled {
             self.settling = None;
         }
     }
 
-    fn settles_on<'a>(&self, cx: &'a App) -> Option<&'a WorkerInfo> {
+    fn why_it_waits(&self, cx: &App) -> Option<String> {
         let gateway = self.settling.as_ref()?.gateway;
-        self.hub.read(cx).index.workers.get(&gateway)
+        let its = self.hub.read(cx).index.device(gateway);
+        its.why_an_agent_is_missing().map(str::to_owned)
     }
 
     pub fn is_getting_agents_ready(&self, cx: &App) -> bool {
-        let info = self.settles_on(cx);
-        self.settling.is_some() && !info.is_some_and(place::may_have_failed)
+        self.settling.is_some() && self.why_it_waits(cx).is_none()
     }
 
     pub fn why_no_agent_is_ready(&self, cx: &App) -> Option<String> {
         let is_first = self.hub.read(cx).index.state.profiles.is_empty();
-        let info = self.settles_on(cx).filter(|_| is_first)?;
-        compose::why_its_agents_arent_ready(info).map(|why| sentence(&why))
+        let why = self.why_it_waits(cx).filter(|_| is_first)?;
+        Some(sentence(&why))
     }
 
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1326,14 +1321,13 @@ impl Shell {
     pub fn agent_lines(
         &self,
         worker: DeviceId,
-        info: &WorkerInfo,
         agents: &Agents,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let problems = info.all_problems();
-        let mut lines: Vec<_> = problems.map(|problem| failed(problem, cx)).collect();
-        let is_looking = info.agents.installing.is_none() && info.agents.installed.is_empty();
-        if is_looking {
+        let its = self.hub.read(cx).index.device(worker).into_owned();
+        let problems = its.problems.iter();
+        let mut lines: Vec<_> = problems.map(|it| failed(it.clone(), cx)).collect();
+        if its.is_looking_for_agents() {
             if lines.is_empty() {
                 lines.push(busy("Looking for the agents you use", cx));
             }
@@ -1341,7 +1335,7 @@ impl Shell {
         }
         let used = Harness::ALL
             .into_iter()
-            .filter(|harness| place::presence(info, *harness) != Presence::Absent);
+            .filter(|harness| its.presence(*harness) != Presence::Absent);
         let used: Vec<_> = used.collect();
         if used.is_empty() {
             let sign_in = ui::button("sign-in-here", "Sign in", Weight::Plain, cx).on_click(
@@ -1352,7 +1346,7 @@ impl Shell {
             return lines;
         }
         let rows = used.into_iter().filter_map(|harness| {
-            let detail = self.agent_detail(worker, harness, info, agents, cx)?;
+            let detail = self.agent_detail(worker, harness, agents, cx)?;
             let mark = ui::agent(harness, &look(cx));
             Some(
                 Row::new(harness.name())
@@ -1372,11 +1366,11 @@ impl Shell {
         &self,
         worker: DeviceId,
         harness: Harness,
-        info: &WorkerInfo,
         agents: &Agents,
         cx: &App,
     ) -> Option<String> {
-        match place::presence(info, harness) {
+        let index = &self.hub.read(cx).index;
+        match index.device(worker).presence(harness) {
             Presence::Here => {}
             Presence::Coming | Presence::Unknown => return Some("Installing".into()),
             Presence::ComingOrFailed | Presence::Failed | Presence::Absent => return None,
@@ -1391,7 +1385,6 @@ impl Shell {
         if !mine.is_empty() {
             return Some(mine.join(". "));
         }
-        let index = &self.hub.read(cx).index;
         let lent = index.state.profiles.iter().find(|(id, profile)| {
             profile.harness == harness
                 && profile.account.is_shared()

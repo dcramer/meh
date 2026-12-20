@@ -17,10 +17,7 @@ use meh_link::{
     },
     shared::{Connector, For},
 };
-use meh_proto::{
-    id::{ConnectorId, DeviceId, ProjectId},
-    pr::github_repository,
-};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 pub use page::{FailedOn, failed_on, scopes, used};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
@@ -66,13 +63,6 @@ impl Row {
             None => problem,
         }
     }
-}
-
-pub fn needs_github(index: &Index) -> bool {
-    let mut projects = index.state.projects.values();
-    let is_there = |remote: &String| github_repository(remote).is_some();
-    let uses_it = projects.any(|project| project.remote.as_ref().is_some_and(is_there));
-    uses_it && !index.github.is_signed_in() && !index.github.cannot_sign_in
 }
 
 pub fn rows(index: &Index) -> Vec<Row> {
@@ -391,7 +381,7 @@ const FOUND_TOOLS: &str = "Tools found on your devices";
 
 fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
     let github = &index.github;
-    let needs_you = needs_github(index);
+    let needs_you = index.needs_github();
     let about = match (github.is_signed_in(), tools.is_empty()) {
         (false, _) if needs_you || github.is_over => "To follow, open and merge pull requests",
         (true, false) => "Pull requests and tools",
@@ -474,16 +464,16 @@ mod tests {
                 ..Project::default()
             };
             index.state.projects.insert(ProjectId::made_at(at), project);
-            needs_github(&index)
+            index.needs_github()
         };
         assert!(!add(1, "git@gitlab.com:acme/calc.git"));
         assert!(add(2, "git@github.com:acme/calc.git"));
         index.github.who = Some("dana".into());
-        assert!(!needs_github(&index));
+        assert!(!index.needs_github());
         index.github.is_over = true;
-        assert!(needs_github(&index));
+        assert!(index.needs_github());
         index.github.cannot_sign_in = true;
-        assert!(!needs_github(&index), "there's nothing to do about it");
+        assert!(!index.needs_github(), "there's nothing to do about it");
     }
 
     #[test]

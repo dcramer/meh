@@ -8,7 +8,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::load::agents_running;
 use meh_link::{
-    api::WorkerInfo,
+    api::{WorkerInfo, devices::DeviceState},
     load::{Load, Short, disk_size},
 };
 use meh_proto::id::DeviceId;
@@ -66,13 +66,14 @@ impl Shell {
             return Some(section("Load", [day?]));
         }
         let turns = agents_running(&self.hub.read(cx).index, id, &load);
-        let meters = meters(&load, info, cx);
+        let its = self.hub.read(cx).index.device(id).into_owned();
+        let meters = meters(&load, info, &its, cx);
         let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
         Some(section_with("Load", ui::quiet(turns, cx), rows))
     }
 }
 
-fn meters(load: &Load, info: &WorkerInfo, cx: &App) -> Stateful<Div> {
+fn meters(load: &Load, info: &WorkerInfo, its: &DeviceState, cx: &App) -> Stateful<Div> {
     let folders = match info.threads.disk_bytes {
         0 => format!("Of {}", load.disk_in_all()),
         taken => format!("Worktrees take up {}", disk_size(taken)),
@@ -90,11 +91,11 @@ fn meters(load: &Load, info: &WorkerInfo, cx: &App) -> Stateful<Div> {
     let meters = meters.map(|(what, name, left, note)| {
         let look = look(cx);
         let says = says(load, what);
-        let level = match load.is_short_of(what) {
+        let level = match its.is_short_of(what) {
             true => look.text,
             false => look.quiet,
         };
-        let has_low_disk = what == Short::Disk && load.is_short_of(what);
+        let has_low_disk = what == Short::Disk && its.is_short_of(what);
         let dot = has_low_disk.then(|| needs_you(cx));
         let number = div()
             .flex_none()

@@ -1,9 +1,6 @@
 use crate::words;
-use meh_link::{
-    api::{Index, extensions::Check, extensions::ExtensionThere},
-    place,
-};
-use meh_proto::{extension::Works, id::DeviceId};
+use meh_link::api::{Index, extensions::ExtensionOn};
+use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,87 +10,39 @@ pub struct OnDevices {
     pub to_check: Vec<DeviceId>,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Trouble {
-    Lacks(String),
-    NotChecked(String),
-    Checking,
-}
-
-impl Trouble {
-    fn of(there: &ExtensionThere) -> Option<Self> {
-        match (&there.check, &there.works) {
-            (Check::Running, Works::Ready) => None,
-            (Check::Running, _) => Some(Self::Checking),
-            (Check::Failed { why }, _) => Some(Self::NotChecked(why.clone())),
-            (_, Works::Missing { what, .. }) => Some(Self::Lacks(what.clone())),
-            _ => None,
-        }
-    }
-
-    fn says(&self, names: &[String]) -> String {
-        let on = words::all(names);
-        match self {
-            Self::Lacks(what) if names.len() == 1 => format!("{on} needs {what}"),
-            Self::Lacks(what) => format!("{on} need {what}"),
-            Self::NotChecked(why) => format!("{on} couldn't be checked: {why}"),
-            Self::Checking => format!("Checking {on}"),
-        }
-    }
-}
-
-fn there<'a>(
-    index: &'a Index,
-    id: &'a str,
-) -> impl Iterator<Item = (DeviceId, &'a ExtensionThere)> {
-    let runs = |device: &DeviceId| {
-        let its = index.state.devices.get(device);
-        its.is_some_and(|its| !its.no_threads)
-    };
-    let workers = index.workers.iter().filter(move |(id, _)| runs(id));
-    workers.filter_map(move |(device, info)| {
-        let mut all = place::checked(index, info);
-        let (_, there) = all.find(|(its, _)| *its == id)?;
-        Some((*device, there))
+fn says(is: &ExtensionOn, names: &[String]) -> Option<String> {
+    let on = words::all(names);
+    Some(match is {
+        ExtensionOn::Lacks { what } if names.len() == 1 => format!("{on} needs {what}"),
+        ExtensionOn::Lacks { what } => format!("{on} need {what}"),
+        ExtensionOn::NotChecked { why } => format!("{on} couldn't be checked: {why}"),
+        ExtensionOn::Checking => format!("Checking {on}"),
+        ExtensionOn::Ready | ExtensionOn::Unknown => return None,
     })
 }
 
 pub fn on_devices(index: &Index, id: &str) -> Vec<OnDevices> {
     let mut all = BTreeMap::<_, Vec<_>>::new();
-    for (device, there) in there(index, id) {
-        if let Some(trouble) = Trouble::of(there) {
-            all.entry(trouble).or_default().push(device);
-        }
+    for (device, is) in index.extension(id).into_owned().on {
+        all.entry(is).or_default().push(device);
     }
-    let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|info| info.online);
-    let all = all.into_iter().map(|(trouble, devices)| {
+    let all = all.into_iter().filter_map(|(is, devices)| {
         let names = devices.iter().map(|id| index.state.device_name(*id));
         let names: Vec<_> = names.collect();
-        let is_checking = trouble == Trouble::Checking;
-        OnDevices {
-            says: trouble.says(&names),
+        let is_checking = is == ExtensionOn::Checking;
+        let could_look = |id: &DeviceId| !is_checking && index.device(*id).is_online();
+        Some(OnDevices {
+            says: says(&is, &names)?,
             is_checking,
-            to_check: match is_checking {
-                true => vec![],
-                false => devices.into_iter().filter(is_online).collect(),
-            },
-        }
+            to_check: devices.into_iter().filter(could_look).collect(),
+        })
     });
     all.collect()
 }
 
 pub fn work_nowhere(index: &Index) -> Vec<(String, String)> {
-    let ids = index.state.extensions.keys();
-    let all = ids.filter_map(|id| {
-        let is_open = there(index, id)
-            .any(|(_, there)| there.works == Works::Ready || there.check == Check::Running);
-        let mut lacks = there(index, id).filter_map(|(_, there)| match &there.works {
-            Works::Missing { what, .. } => Some(what.clone()),
-            _ => None,
-        });
-        let what = lacks.next().filter(|_| !is_open)?;
-        Some((id.clone(), what))
-    });
+    let all = index.state.extensions.keys();
+    let all = all.filter_map(|id| Some((id.clone(), index.extension(id).works_nowhere.clone()?)));
     all.collect()
 }
 
@@ -112,12 +61,15 @@ pub fn alert(index: &Index, name: impl Fn(&str) -> String) -> Option<String> {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{WorkerInfo, extensions::ExtensionsThere},
+        api::{
+            WorkerInfo,
+            extensions::{Check, ExtensionThere, ExtensionsThere},
+        },
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::Device,
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{Kept, Package, Works};
 
     const PHONE: &str = "own:phone";
 

@@ -455,6 +455,10 @@ impl View<'_> {
         self.board.show(news);
     }
 
+    pub fn show_states_at(&mut self, now_ms: u64) {
+        self.board.show_states_at(now_ms);
+    }
+
     pub fn asks_for_tools(&self, worker: DeviceId) -> bool {
         let link = self.links.get(&worker);
         link.is_some_and(|link| link.asks_for_tools)

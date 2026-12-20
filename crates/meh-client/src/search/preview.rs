@@ -1,7 +1,7 @@
 use super::{Looking, Quoted, results::name};
 use crate::{
     connectors::{self, WayIn},
-    devices::is_online,
+    devices,
     limits::{capital, meters},
     project_name,
     sidebar::{Page, Place},
@@ -10,11 +10,7 @@ use crate::{
     words::{age, ago},
 };
 use meh_link::api::{Index, Listed};
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::State,
-    words::when,
-};
+use meh_proto::{id::ThreadId, thread::State, words::when};
 use std::cmp::Reverse;
 
 const MOST_THREADS: usize = 5;
@@ -56,7 +52,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             }
         }
         Place::Device(id) => Preview {
-            facts: vec![("State", online(index, id).into())],
+            facts: vec![("State", devices::in_a_word(index.device(id).is).into())],
             near_is: "Latest threads",
             near: latest(index, |its| its.worker == id, now),
             ..Preview::default()
@@ -77,10 +73,9 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         }
         Place::Profile(id) => {
             let agent = state.profiles.get(&id).map(|its| its.harness.name());
-            let readings = index.quotas.get(&id);
             Preview {
                 facts: agent.map(|it| ("Agent", it.into())).into_iter().collect(),
-                left: readings.map_or_else(Vec::new, |its| meters(its, now)),
+                left: meters(&index.profile(id, now), now),
                 ..Preview::default()
             }
         }
@@ -197,7 +192,11 @@ fn of_page(index: &Index, page: Page) -> Preview {
             let devices = devices.filter_map(|id| Some((*id, state.devices.get(id)?)));
             let devices = devices.map(|(id, its)| {
                 let icon = device_icon(index, id, System::of(index, id));
-                near(icon, &its.name, online(index, id).into())
+                near(
+                    icon,
+                    &its.name,
+                    devices::in_a_word(index.device(id).is).into(),
+                )
             });
             devices.collect()
         }
@@ -236,13 +235,6 @@ fn of_page(index: &Index, page: Page) -> Preview {
             near: list.into_iter().take(MOST_NAMES).collect(),
             ..Preview::default()
         },
-    }
-}
-
-fn online(index: &Index, device: DeviceId) -> &'static str {
-    match is_online(index, device) {
-        true => "Online",
-        false => "Offline",
     }
 }
 

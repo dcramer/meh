@@ -1,0 +1,128 @@
+use crate::{
+    api::{AgentVersion, Index, WorkerInfo},
+    release::Version,
+};
+use meh_proto::profile::Harness;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence {
+    Here,
+    Coming,
+    ComingOrFailed,
+    Failed,
+    Absent,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum AgentUpdate {
+    IsGiven,
+    WhenItsBack,
+    IsAway,
+    Failed {
+        why: String,
+        #[serde(default)]
+        tries_again: bool,
+    },
+    Waits {
+        by_ms: u64,
+    },
+    Downloads,
+    Soon,
+    Out,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentState {
+    pub is: Presence,
+    pub problems: Vec<String>,
+    pub why: Option<String>,
+    pub version: Option<String>,
+    pub behind: Option<AgentUpdate>,
+    pub can_update: bool,
+}
+
+impl Presence {
+    pub fn of(info: &WorkerInfo, harness: Harness) -> Self {
+        let names = |list: &[String]| list.iter().any(|name| name == harness.name());
+        match &info.agents.installing {
+            _ if names(&info.agents.installed) => Self::Here,
+            Some(coming) if !names(coming) => Self::Absent,
+            _ if info.agent_failure(harness).is_some() => Self::Failed,
+            Some(_) if info.agents.failed_agents.is_none() && !info.problems.is_empty() => {
+                Self::ComingOrFailed
+            }
+            Some(_) => Self::Coming,
+            None => Self::Unknown,
+        }
+    }
+
+    pub fn is_on_its_way(self) -> bool {
+        matches!(self, Self::Coming | Self::ComingOrFailed)
+    }
+}
+
+impl AgentUpdate {
+    fn of(info: &WorkerInfo, its: &AgentVersion, is_automatic: bool) -> Self {
+        match &its.next {
+            _ if its.is_given => Self::IsGiven,
+            _ if info.is_away() && is_automatic => Self::WhenItsBack,
+            _ if info.is_away() => Self::IsAway,
+            Some(next) => match (&next.problem, next.by_ms) {
+                (Some(why), _) => Self::Failed {
+                    why: why.clone(),
+                    tries_again: is_automatic,
+                },
+                (None, Some(by_ms)) => Self::Waits { by_ms },
+                (None, None) => Self::Downloads,
+            },
+            None if is_automatic => Self::Soon,
+            None => Self::Out,
+        }
+    }
+}
+
+impl AgentState {
+    fn of(index: &Index, info: &WorkerInfo, harness: Harness) -> Self {
+        let is = Presence::of(info, harness);
+        let failed = info.agents.failed_agents.as_ref();
+        let its = info.agents.versions.get(harness.name());
+        let newest = index.newest_agents.get(harness.name());
+        let read = |version: &str| version.parse::<Version>().ok();
+        let is_behind = |its: &AgentVersion| {
+            let newest = newest.and_then(|its| read(&its.version));
+            newest.is_some_and(|newest| read(&its.version) < Some(newest))
+        };
+        let behind = its.filter(|its| is_behind(its));
+        Self {
+            is,
+            problems: match failed {
+                Some(_) => info.agent_failure(harness).into_iter().collect(),
+                None if matches!(is, Presence::Here | Presence::Absent) => vec![],
+                None => info.problems.clone(),
+            },
+            why: failed
+                .and_then(|failed| failed.get(harness.name()))
+                .map(|failure| failure.why.clone()),
+            version: its.map(|its| its.version.clone()),
+            behind: behind.map(|its| AgentUpdate::of(info, its, !index.state.no_updates)),
+            can_update: behind.is_some_and(|its| info.online && !its.is_given),
+        }
+    }
+
+    pub fn all(index: &Index, info: &WorkerInfo) -> BTreeMap<String, Self> {
+        let all = Harness::ALL.into_iter();
+        let all = all.map(|of| (of.name().to_owned(), Self::of(index, info, of)));
+        all.collect()
+    }
+}

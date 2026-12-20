@@ -15,6 +15,7 @@ use crate::{
 use meh_link::{
     api::{
         WorkerInfo,
+        devices::DeviceState,
         updates::{Failing, Updating},
     },
     release::{VERSION, name},
@@ -224,11 +225,17 @@ fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
     let others = reach.index.workers.iter();
     let others = others.filter(|(id, _)| **id != own && is_let_in(id));
     others
-        .flat_map(|(&id, info)| {
+        .flat_map(|(&id, _)| {
             let update = reach.index.update_of(id).map(|update| update.is);
             let update = update.filter(needs_a_word);
             let update = update.and_then(|is| updates::say(&is, |id| reach.device_name(id), now));
-            wrong_with(id, &reach.device_name(id), info, update, now)
+            wrong_with(
+                id,
+                &reach.device_name(id),
+                &reach.index.device(id),
+                update,
+                now,
+            )
         })
         .collect()
 }
@@ -236,7 +243,7 @@ fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
 fn wrong_with(
     device: DeviceId,
     name: &str,
-    info: &WorkerInfo,
+    its: &DeviceState,
     update: Option<String>,
     now: u64,
 ) -> Vec<Wrong> {
@@ -247,11 +254,11 @@ fn wrong_with(
         problem,
         hint,
     };
-    if !info.online {
-        let since = words::offline(name, None, info.gone_ms, now);
+    if !its.is_there() {
+        let since = words::offline(name, None, its.seen_ms, now);
         return vec![wrong(since, Some(format!("meh doctor {typed}")))];
     }
-    let problems = info.all_problems();
+    let problems = its.problems.iter();
     let problems = problems.map(|problem| wrong(format!("{name}: {problem}"), None));
     let update = update.map(|what| {
         wrong(
@@ -273,6 +280,7 @@ fn needs_a_word(is: &Updating) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::devices::DeviceIs;
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
@@ -293,20 +301,23 @@ mod tests {
 
     #[test]
     fn whats_wrong_elsewhere_says_what_to_type_about_it() {
-        let lines = |name: &str, info: &WorkerInfo, update: Option<&str>| {
+        let lines = |name: &str, its: &DeviceState, update: Option<&str>| {
             let update = update.map(str::to_owned);
-            let wrong = wrong_with(DeviceId::made_at(1), name, info, update, 0);
+            let wrong = wrong_with(DeviceId::made_at(1), name, its, update, 0);
             wrong.iter().map(Wrong::line).collect::<Vec<_>>()
         };
-        let away = WorkerInfo::default();
+        let away = DeviceState {
+            is: DeviceIs::Offline,
+            ..DeviceState::default()
+        };
         assert_eq!(
             lines("Ubuntu on desk", &away, None),
             ["Ubuntu on desk is offline.  meh doctor 'Ubuntu on desk'"]
         );
-        let mut there = WorkerInfo {
-            online: true,
+        let mut there = DeviceState {
+            is: DeviceIs::Online,
             problems: vec!["git isn't installed".into()],
-            ..WorkerInfo::default()
+            ..DeviceState::default()
         };
         assert_eq!(
             lines("gpu-01", &there, None),
@@ -314,6 +325,9 @@ mod tests {
         );
         there.problems.clear();
         assert!(lines("gpu-01", &there, None).is_empty());
+        there.is = DeviceIs::Restarting;
+        assert!(lines("gpu-01", &there, None).is_empty(), "it's back soon");
+        there.is = DeviceIs::Online;
         let is_out = "0.4.3 is out, waiting for your go-ahead";
         assert_eq!(
             lines("gpu-01", &there, Some(is_out)),

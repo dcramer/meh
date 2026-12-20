@@ -9,11 +9,14 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    compose,
+    compose, devices,
     limits::{self, LOW},
     load, usage, words,
 };
-use meh_link::load::{Load, Short};
+use meh_link::{
+    api::devices::DeviceState,
+    load::{Load, Short},
+};
 use meh_proto::id::{DeviceId, ProfileId};
 
 struct Gauge {
@@ -24,13 +27,13 @@ struct Gauge {
     is_short: bool,
 }
 
-fn gauges_of(load: &Load) -> [Gauge; 3] {
+fn gauges_of(load: &Load, its: &DeviceState) -> [Gauge; 3] {
     let gauge = |what, name: &str, about, percent: u8| Gauge {
         name: name.into(),
         about,
         percent: Some(percent.into()),
         says: format!("{percent}%"),
-        is_short: load.is_short_of(what),
+        is_short: its.is_short_of(what),
     };
     let left = |size: String| format!("{size} left");
     let (memory, disk) = (load.memory.percent_used(), load.disk.percent_used());
@@ -101,12 +104,13 @@ impl Shell {
         let index = &hub.index;
         let name = compose::name(index, id);
         let load = index.loads.get(&id);
+        let its = index.device(id);
         let about = match load {
-            _ if !index.workers.get(&id).is_some_and(|info| info.online) => "Offline".to_owned(),
+            _ if !its.is_online() => devices::in_a_word(its.is).to_owned(),
             Some(load) => load::agents_running(index, id, load),
             None => String::new(),
         };
-        let gauges = load.map(gauges_of).into_iter().flatten();
+        let gauges = load.map(|load| gauges_of(load, &its)).into_iter().flatten();
         let gauges = gauges.map(|gauge| gauge.render(cx)).collect();
         let icon = ui::icon(logos::device(hub, id))
             .size(ui::AGENT)
@@ -262,7 +266,11 @@ mod tests {
             disk: room(395_000_000_000, 1_000_000_000_000),
             most_turns: 16,
         };
-        let said = gauges_of(&load).map(|it| (it.about, it.percent, it.says, it.is_short));
+        let its = DeviceState {
+            short_of: vec![Short::Cpu],
+            ..DeviceState::default()
+        };
+        let said = gauges_of(&load, &its).map(|it| (it.about, it.percent, it.says, it.is_short));
         let row = |about: &str, percent, says: &str, is_short| {
             (about.to_owned(), Some(percent), says.to_owned(), is_short)
         };

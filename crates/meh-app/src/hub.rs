@@ -895,8 +895,10 @@ impl Hub {
             });
         }
         let is_open = |it: &Ask| open.iter().any(|its| its.tag() == it.tag());
-        let workers = &self.board.index.workers;
-        let is_away = |it: &Ask| workers.get(&it.device).is_some_and(|info| !info.online);
+        let index = &self.board.index;
+        let is_away = |it: &Ask| {
+            index.workers.contains_key(&it.device) && !index.device(it.device).is_online()
+        };
         let answered: Vec<_> = self
             .announced
             .extract_if(.., |it| !is_open(it) && !is_away(it))
@@ -1145,7 +1147,7 @@ impl Hub {
         let mut its: Vec<_> = ours
             .filter(|id| self.place_here(*id).as_ref() == Some(place))
             .collect();
-        its.sort_by_key(|id| (devices::is_online(&self.board.index, *id), *id));
+        its.sort_by_key(|id| (self.board.index.device(*id).is_online(), *id));
         its.pop()
     }
 }

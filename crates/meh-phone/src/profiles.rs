@@ -1,13 +1,13 @@
 use meh_client::{
-    compose,
+    compose, devices,
     harness::{By, about},
     system::{System, device_icon},
     words,
 };
 use meh_link::{
-    api::{Index, profiles::SignedInAccount},
+    api::{Index, agents::Presence, profiles::SignedInAccount},
     pairing::DeviceKind,
-    place::{self, Presence, presence},
+    place,
     shared::Profile,
 };
 use meh_proto::{
@@ -96,7 +96,7 @@ fn by_name(by: By) -> &'static str {
 fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let method = By::of(&profile.account);
     let devices = devices_for(index, id, profile, method.is_some());
-    let needs_sign_in = compose::needs_sign_in(index, id);
+    let needs_sign_in = index.profile(id, meh_client::now_ms()).needs_sign_in;
     let limits_about = if profile.account.pays_per_use() {
         None
     } else if let Some(elsewhere) = meh_client::harness::limits_seen_elsewhere(&profile.account) {
@@ -136,22 +136,21 @@ fn devices_for(index: &Index, id: ProfileId, profile: &Profile, can_method: bool
     devices
         .into_iter()
         .map(|(device_id, device)| {
-            let worker = index.workers.get(&device_id);
-            let online = worker.is_some_and(|w| w.online);
-            let signed_in = worker.is_some_and(|w| w.agents.profiles.contains(&id));
-            let state = worker.map(|w| presence(w, profile.harness));
-            let installing = matches!(state, Some(Presence::Coming | Presence::ComingOrFailed));
-            let installed = state == Some(Presence::Here);
-            let detail = if !online {
-                "Offline"
-            } else if signed_in {
-                "Signed in"
-            } else if installing {
-                "Installing…"
-            } else if !installed {
-                "Not installed"
-            } else {
-                "Not signed in"
+            let its = index.device(device_id);
+            let online = its.is_online();
+            let signed_in = compose::is_signed_in(index, device_id, id);
+            let agent = its.agent(profile.harness);
+            let is = agent.map(|agent| agent.is).unwrap_or_default();
+            let installing = is.is_on_its_way();
+            let installed = is == Presence::Here;
+            let why = agent.and_then(|agent| agent.why.as_deref());
+            let detail = match why {
+                _ if !online => devices::in_a_word(its.is).to_owned(),
+                _ if signed_in => "Signed in".to_owned(),
+                _ if installed => "Not signed in".to_owned(),
+                _ if installing => "Installing…".to_owned(),
+                Some(why) => format!("Not installed yet: {why}"),
+                None => "Not installed".to_owned(),
             };
             json!({
                 "id": device_id,

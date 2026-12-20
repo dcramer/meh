@@ -105,6 +105,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
 pub fn tick(core: &mut Core, now_ms: u64) {
     give_up_on_restarts(core, now_ms);
     look_who_is_outdated(core, now_ms);
+    core.view().show_states_at(now_ms);
     members::tick(&mut core.view(), now_ms);
 }
 

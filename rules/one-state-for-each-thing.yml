@@ -1,0 +1,47 @@
+id: one-state-for-each-thing
+language: rust
+severity: error
+message: >-
+  The gateway says how each device, agent, profile and extension is, once, in Index::states. Ask Index::device,
+  profile, extension or needs_github, and don't work it out from what a device reported. If the state doesn't say what
+  you need, add it there: "wrong if two clients answered differently" in docs/architecture.md.
+files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-desktop/src/**'
+  - 'crates/meh-phone/src/**'
+  - 'crates/mehd/src/cli/**'
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+  - 'crates/meh-client/src/crowd.rs'
+  - 'crates/meh-client/src/mock.rs'
+  - 'crates/meh-client/src/mock/**'
+rule:
+  all:
+    - not:
+        inside:
+          stopBy: end
+          kind: mod_item
+          has:
+            field: name
+            regex: '^tests$'
+    - any:
+        - kind: field_identifier
+          regex: '^(online|gone_ms|is_restarting|is_proving|installed|installing|failed_agents|own_sign_ins|quotas)$'
+        - kind: shorthand_field_identifier
+          regex: '^(online|gone_ms|is_restarting|is_proving|installed|installing|failed_agents|own_sign_ins|quotas)$'
+        - kind: field_identifier
+          regex: '^(is_away|takes_messages|agent_failure|agent_failures|short_of|left_percent)$'
+          inside:
+            kind: field_expression
+            inside:
+              kind: call_expression
+              field: function
+        - kind: identifier
+          regex: '^(is_away|takes_messages|agent_failure|agent_failures|short_of|left_percent)$'
+          inside:
+            kind: scoped_identifier
+        - pattern: States::of($$$)
+        - pattern: Presence::of($$$)
+        - pattern: place::checked($$$)
