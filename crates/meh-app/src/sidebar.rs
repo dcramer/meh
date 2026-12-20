@@ -541,7 +541,13 @@ impl Shell {
         };
         let has_mark = is_archiving || is_pin || row.state != State::Quiet;
         let mark = has_mark.then(|| in_marks(mark));
-        let detail = (!row.detail.is_empty()).then(|| {
+        let is_slow = self.archiving.is_slow(thread);
+        let detail = match is_slow {
+            true => "Checking".to_owned(),
+            false => row.detail.clone(),
+        };
+        let pr = row.pr.as_ref().filter(|_| !is_slow);
+        let detail = (!detail.is_empty()).then(|| {
             div()
                 .flex_none()
                 .text_size(px(12.))
@@ -551,8 +557,8 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .children(row.pr.as_ref().map(|pr| ui::pr(pr, &look).size(px(12.))))
-                .child(row.detail.clone())
+                .children(pr.map(|pr| ui::pr(pr, &look).size(px(12.))))
+                .child(detail)
         });
         let id = SharedString::from(format!("thread-{key}"));
         let own = id.clone();

@@ -6,7 +6,7 @@ import { frame, hostForTests } from "./host.ts";
 
 const host = hostForTests();
 
-const AROUND_ONE_BLOCK = new Set<Tell["tell"]>(["start", "only", "look", "names", "computer", "inset", "choose", "pullRequest", "subthreads", "held"]);
+const AROUND_ONE_BLOCK = new Set<Tell["tell"]>(["start", "only", "look", "names", "computer", "inset", "covered", "choose", "pullRequest", "subthreads", "held"]);
 
 const hearsAll = async (all: Tell[]) => {
   const { tab } = await host.open("finished");
@@ -18,3 +18,13 @@ const hearsAll = async (all: Tell[]) => {
 test("a page with a thread hears each thing Rust can tell it", () => hearsAll(tells.filter(({ tell }) => tell !== "only")));
 
 test("a page with one block hears each thing it's told", () => hearsAll(tells.filter(({ tell }) => AROUND_ONE_BLOCK.has(tell))));
+
+test("a covered page can't be clicked until it's uncovered", async () => {
+  const { tab } = await host.open("finished");
+  const hits = (covered: boolean) =>
+    tab.run<string>(`meh.hear({ tell: "covered", covered: ${covered} }); ${frame} return document.elementFromPoint(innerWidth / 2, 60).tagName`);
+  const before = await tab.run<string>("return document.elementFromPoint(innerWidth / 2, 60).tagName");
+  assert.notEqual(before, "HTML");
+  assert.equal(await hits(true), "HTML");
+  assert.equal(await hits(false), before);
+});

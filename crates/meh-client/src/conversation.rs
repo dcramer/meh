@@ -268,6 +268,7 @@ pub struct Conversation<V> {
     setup: Option<Setup>,
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
+    covered: bool,
     number: Option<usize>,
     closable: bool,
     queues: bool,
@@ -319,6 +320,7 @@ impl<V: View> Conversation<V> {
             setup: None,
             workers_here: BTreeSet::new(),
             inset: (0., false),
+            covered: false,
             number: None,
             closable: false,
             queues: false,
@@ -412,6 +414,7 @@ impl<V: View> Conversation<V> {
             names,
         });
         self.tell_inset();
+        self.tell_covered();
         self.tell_computer();
         self.tell_number();
         self.tell_pr();
@@ -431,6 +434,18 @@ impl<V: View> Conversation<V> {
     fn tell_inset(&self) {
         let (bottom, joined) = self.inset;
         self.tell(&Tells::Inset { bottom, joined });
+    }
+
+    pub fn set_covered(&mut self, covered: bool) {
+        if self.covered != covered {
+            self.covered = covered;
+            self.tell_covered();
+        }
+    }
+
+    fn tell_covered(&self) {
+        let covered = self.covered;
+        self.tell(&Tells::Covered { covered });
     }
 
     fn names_the_computer(&mut self, board: &Board) {

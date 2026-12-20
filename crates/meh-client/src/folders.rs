@@ -1,4 +1,7 @@
-use crate::{sidebar::archiving_stops, words};
+use crate::{
+    sidebar::{archiving_stops, is_archived},
+    words,
+};
 use meh_link::api::{Index, UnsavedFolder, family};
 use meh_proto::id::ThreadId;
 
@@ -24,6 +27,12 @@ pub struct FoldersToo {
     pub starts_ticked: bool,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Checking {
+    pub text: String,
+    pub button: &'static str,
+}
+
 fn is_chat(index: &Index, thread: ThreadId) -> bool {
     let listed = index.threads.get(&thread);
     listed.is_some_and(|listed| index.state.is_for_chats(listed.project))
@@ -31,6 +40,21 @@ fn is_chat(index: &Index, thread: ThreadId) -> bool {
 
 fn are_chats(index: &Index, unsaved: &[UnsavedFolder]) -> bool {
     unsaved.iter().any(|it| is_chat(index, it.thread))
+}
+
+pub fn while_checking(index: &Index, thread: ThreadId) -> Checking {
+    let worker_of = |id| index.threads.get(&id).map(|listed| listed.worker);
+    let below = family(&index.threads, thread).into_iter();
+    let below = below.filter(|id| worker_of(*id) == worker_of(thread) && !is_archived(index, *id));
+    let (what, button) = match below.count() as u64 + 1 {
+        1 if is_chat(index, thread) => ("its files".to_owned(), "Archive and keep them"),
+        1 => ("its worktree".to_owned(), "Archive and keep it"),
+        several => (words::count(several, "worktree"), "Archive and keep them"),
+    };
+    Checking {
+        text: format!("Checking {what} for unsaved work"),
+        button,
+    }
 }
 
 pub fn before_archiving(
@@ -83,7 +107,7 @@ pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
     let threads: Vec<_> = [thread]
         .into_iter()
         .chain(family(&index.threads, thread))
-        .filter(|id| crate::sidebar::is_archived(index, *id))
+        .filter(|id| is_archived(index, *id))
         .collect();
     let kept = index
         .workers
@@ -190,6 +214,31 @@ mod tests {
             (&*asks.text, asks.button),
             ("They would be lost.", "Delete files")
         );
+    }
+
+    #[test]
+    fn it_says_what_its_checking_and_counts_only_whats_looked_at() {
+        let mut bench = Bench::new();
+        let race = bench.thread("Fix the race", |_| {});
+        let says = |bench: &Bench, thread| {
+            let Checking { text, button } = while_checking(&bench.index, thread);
+            (text, button)
+        };
+        let one = "Checking its worktree for unsaved work".to_owned();
+        assert_eq!(says(&bench, race), (one.clone(), "Archive and keep it"));
+        bench.thread("Done", |s| {
+            s.parent = Some(race);
+            s.archived = Some(meh_proto::event::Archived::Merged);
+        });
+        assert_eq!(says(&bench, race).0, one, "that one was looked at before");
+        bench.thread("Write tests", |s| s.parent = Some(race));
+        let two = "Checking 2 worktrees for unsaved work".to_owned();
+        assert_eq!(says(&bench, race), (two, "Archive and keep them"));
+
+        let chats = bench.chats_in(None);
+        let chat = bench.chat(chats, "Compare phones");
+        let files = "Checking its files for unsaved work".to_owned();
+        assert_eq!(says(&bench, chat), (files, "Archive and keep them"));
     }
 
     #[test]

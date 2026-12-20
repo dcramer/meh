@@ -516,6 +516,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
     });
   },
+  covered({ covered }) {
+    document.body.inert = covered;
+  },
   computer({ name }) {
     setComputer(name);
   },

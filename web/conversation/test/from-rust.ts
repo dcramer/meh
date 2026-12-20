@@ -216,6 +216,7 @@ export const tells: Tell[] = [
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work"}},"models":{"00000000000000000000000001":{"opus":"Opus"}}}},
   {"tell":"computer","name":"desk"},
   {"tell":"inset","bottom":8.0,"joined":true},
+  {"tell":"covered","covered":true},
   {"tell":"choose","number":1},
   {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text"}},
   {"tell":"reply","text":"text"},

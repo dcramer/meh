@@ -1,12 +1,18 @@
 use crate::{
+    look::look,
+    motion,
     over::{Also, then},
-    shell::Shell,
+    shell::{At, Shell},
+    ui::{self, Weight},
 };
-use gpui_kit::{Context, Window};
+use gpui_kit::*;
 use meh_client::{folders, outbox::is_starting, sidebar};
 use meh_link::api::{ThreadCommand, UnsavedFolder};
 use meh_proto::id::ThreadId;
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+
+const BEFORE_IT_COVERS: Duration = Duration::from_millis(500);
+const UNDER_THE_COVER: f32 = 0.28;
 
 #[derive(Default)]
 pub struct Archiving(BTreeMap<ThreadId, Looked>);
@@ -15,11 +21,27 @@ pub struct Archiving(BTreeMap<ThreadId, Looked>);
 struct Looked {
     unsaved: Option<Vec<UnsavedFolder>>,
     is_wanted: bool,
+    is_slow: bool,
+    until_slow: Option<Task<()>>,
 }
 
 impl Archiving {
     pub fn is_wanted(&self, thread: ThreadId) -> bool {
         self.0.get(&thread).is_some_and(|looked| looked.is_wanted)
+    }
+
+    pub fn is_slow(&self, thread: ThreadId) -> bool {
+        self.0.get(&thread).is_some_and(|looked| looked.is_slow)
+    }
+
+    fn slows(&mut self, thread: ThreadId) {
+        if let Some(looked) = self.0.get_mut(&thread) {
+            looked.is_slow = true;
+        }
+    }
+
+    fn give_up(&mut self, thread: ThreadId) {
+        self.0.remove(&thread);
     }
 
     fn begin(&mut self, thread: ThreadId) {
@@ -80,12 +102,97 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.archiving.is_wanted(thread) {
+            return;
+        }
         if !self.archiving.0.contains_key(&thread) {
             self.look_before_archiving(thread, window, cx);
         }
         self.archiving.want(thread);
         self.archive_once_known(thread, window, cx);
+        if let Some(looked) = self.archiving.0.get_mut(&thread) {
+            looked.until_slow = Some(cx.spawn_in(window, async move |shell, cx| {
+                cx.background_executor().timer(BEFORE_IT_COVERS).await;
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.archiving.slows(thread);
+                    shell.cover_changed(thread, window, cx);
+                });
+            }));
+        }
         cx.notify();
+    }
+
+    pub fn covered(&self) -> Option<ThreadId> {
+        match self.at {
+            At::Thread(thread) if self.archiving.is_slow(thread) => Some(thread),
+            _ => None,
+        }
+    }
+
+    fn cover_changed(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.at == At::Thread(thread) && self.over.is_none() {
+            self.focus_main(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn dont_archive(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.archiving.give_up(thread);
+        self.cover_changed(thread, window, cx);
+    }
+
+    fn archive_unchecked(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.archiving.found(thread, vec![]);
+        self.archive_once_known(thread, window, cx);
+        cx.notify();
+    }
+
+    pub fn render_cover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.covered()?;
+        let look = look(cx);
+        let says = folders::while_checking(&self.hub.read(cx).index, thread);
+        let cancel = ui::button("dont-archive", "Cancel", Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, window, cx| shell.dont_archive(thread, window, cx)),
+        );
+        let archive = ui::button("archive-unchecked", says.button, Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, window, cx| shell.archive_unchecked(thread, window, cx)),
+        );
+        let card = ui::popup(cx)
+            .id("checking")
+            .role(Role::Dialog)
+            .w(px(340.))
+            .max_w_full()
+            .p(px(14.))
+            .gap(px(14.))
+            .child(ui::busy(says.text, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(cancel)
+                    .child(archive),
+            );
+        let opened = SharedString::from(format!("checking-{thread}"));
+        let card = motion::arrive(card, opened, motion::QUICK, cx);
+        let card = div().relative().child(self.holes.record()).child(card);
+        let faded = Rgba {
+            a: 1. - UNDER_THE_COVER,
+            ..look.ink
+        };
+        let cover = div()
+            .id("cover")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(16.))
+            .bg(faded)
+            .child(card);
+        Some(cover.into_any_element())
     }
 
     fn archive_once_known(
@@ -94,9 +201,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_covered = self.covered() == Some(thread);
         let Some(unsaved) = self.archiving.take_ready(thread) else {
             return;
         };
+        if was_covered {
+            self.cover_changed(thread, window, cx);
+        }
         let index = &self.hub.read(cx).index;
         let Some(asks) = folders::before_archiving(index, thread, &unsaved) else {
             let archive = ThreadCommand::Archive {
@@ -130,6 +241,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::test;
 
     #[test]
     fn it_goes_on_once_its_wanted_and_the_answer_is_there_whichever_comes_first() {
@@ -153,5 +265,21 @@ mod tests {
         assert_eq!(archiving.take_ready(other), Some(vec![]));
         archiving.found(other, vec![]);
         assert_eq!(archiving.take_ready(other), None, "it's asked once");
+    }
+
+    #[test]
+    fn once_given_up_a_late_answer_archives_nothing() {
+        let thread = ThreadId::made_at(1);
+        let mut archiving = Archiving::default();
+        archiving.slows(thread);
+        assert!(!archiving.is_slow(thread), "nobody asked");
+        archiving.begin(thread);
+        archiving.want(thread);
+        archiving.slows(thread);
+        assert!(archiving.is_slow(thread));
+        archiving.give_up(thread);
+        archiving.found(thread, vec![]);
+        assert_eq!(archiving.take_ready(thread), None);
+        assert!(!archiving.is_slow(thread) && !archiving.is_wanted(thread));
     }
 }

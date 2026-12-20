@@ -538,6 +538,7 @@ fn tells() -> String {
             bottom: 8.,
             joined: true,
         },
+        Tells::Covered { covered: true },
         Tells::Choose { number: Some(1) },
         Tells::Answering {
             answer: Some(&Answering {
