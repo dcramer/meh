@@ -68,11 +68,6 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let listed = self.listed_devices(cx);
         let search = self.search_page(Page::Devices, listed.len(), window, cx);
-        let hub = self.hub.read(cx);
-        let ours = hub.prefs.tunnels.iter().map(|host| (host.clone(), None));
-        let others = hub.prefs.other_tunnels.iter();
-        let others = others.map(|other| (other.host.clone(), Some(other.name.clone())));
-        let tunnels: Vec<_> = ours.chain(others).collect();
         let add = ui::button("new-device", "Add device", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
         let head = Head::new("Devices");
@@ -85,13 +80,6 @@ impl Shell {
         content.extend(self.render_asks_here(cx));
         content.extend(search.field);
         content.push(list);
-        if !tunnels.is_empty() {
-            let rows = tunnels.into_iter().enumerate();
-            let rows: Vec<_> = rows
-                .map(|(at, host)| self.tunnel_row(at, host, cx))
-                .collect();
-            content.push(section("Connected over SSH", rows));
-        }
         content.push(self.render_clients(cx));
         content.push(self.render_updates(cx));
         content
@@ -320,29 +308,6 @@ impl Shell {
             row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
         Some(row.control(more).render(cx))
-    }
-
-    fn tunnel_row(
-        &self,
-        at: usize,
-        (host, to): (String, Option<String>),
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let stop = host.clone();
-        let stop = ui::button(("tunnel", at), "Stop", Weight::Plain, cx).on_click(cx.listener(
-            move |shell, _, _, cx| {
-                shell.hub.update(cx, |hub, cx| {
-                    hub.remember(cx, |prefs| prefs.stop_carrying(&stop));
-                    hub.keep_tunnels();
-                });
-            },
-        ));
-        let works = "Works while this app is open";
-        let detail = match to {
-            Some(gateway) => format!("To {gateway}. {works}"),
-            None => works.to_owned(),
-        };
-        Row::new(host).detail(detail).control(stop).render(cx)
     }
 
     fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -899,6 +899,14 @@ esac
     }
 
     #[test]
+    fn a_host_is_never_an_option() {
+        assert!(is_host("dana@cloud-01"));
+        for bad in ["", "-oProxyCommand=x", "a b"] {
+            assert!(!is_host(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_passphrase_is_asked_for_by_the_name_of_its_key() {
         let label = |prompt: &str| question(prompt, "", oneshot::channel().0).label();
         for prompt in [

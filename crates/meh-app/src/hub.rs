@@ -1,6 +1,6 @@
 use crate::{
     icons::Icons, leaving::Leaving, look, notifications::Tag, packages::Packages, setup::Pick,
-    shell::At, speech::Speech, tunnel::Tunnels, updates::AppUpdates,
+    shell::At, speech::Speech, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -114,7 +114,6 @@ pub struct Hub {
     pub(crate) packages: Packages,
     crowd: Option<Crowd>,
     pub status: Status,
-    pub tunnels: Tunnels,
     pub updates: AppUpdates,
     pub speech: Entity<Speech>,
     pub leaving: Option<Leaving>,
@@ -179,7 +178,6 @@ impl Hub {
         prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
         let cache = Cache::open(&folder.0.join("cache"), VERSION)?;
-        let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let waiting = Outbox::open(outbox::folder(&folder.0));
@@ -204,7 +202,6 @@ impl Hub {
             cache,
             crowd: Crowd::pretended(),
             status: Status::Connecting,
-            tunnels,
             updates,
             speech,
             leaving: None,
@@ -267,7 +264,6 @@ impl Hub {
         }
         let network = Network::start()?;
         let cache = Cache::memory();
-        let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(None);
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let (board, mut happened) = Board::new(Outbox::memory(), Answers::memory());
@@ -292,7 +288,6 @@ impl Hub {
             cache,
             crowd: None,
             status: Status::Connecting,
-            tunnels,
             updates,
             speech,
             leaving: None,
@@ -350,7 +345,6 @@ impl Hub {
         self.following = None;
         self.saving = None;
         self.keeping_index = None;
-        self.tunnels = Tunnels::new(self.network.handle());
         self.updates = AppUpdates::new(None);
         self.crowd = None;
         self.hosted_here = false;
@@ -443,12 +437,6 @@ impl Hub {
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
         let key = self.folder.keep_key(&key)?;
-        if let Some(before) = self.prefs.paired.clone() {
-            let address = self.board.link.as_ref().and_then(Link::address);
-            let address = address.or_else(|| before.addresses.first().cloned());
-            let address = address.unwrap_or_default();
-            self.prefs.leave_tunnels(&before, address, paired.gateway);
-        }
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
@@ -512,7 +500,6 @@ impl Hub {
                 }
             }
         }));
-        self.keep_tunnels();
         self.bring_icons(cx);
         self.bring_packages(cx);
         if in_wsl.is_some() {
@@ -595,13 +582,6 @@ impl Hub {
 
     pub fn is_shut_in(&self) -> bool {
         self.reach() == Reach::OnlyItsPc
-    }
-
-    pub fn keep_tunnels(&mut self) {
-        if self.is_mock() {
-            return;
-        }
-        self.tunnels.keep(&self.prefs, self.board.link.as_ref());
     }
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {

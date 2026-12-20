@@ -50,7 +50,6 @@ mod titlebar;
 mod toasts;
 #[cfg(not(target_os = "macos"))]
 mod tray;
-mod tunnel;
 mod ui;
 mod unsent;
 mod update_ring;
