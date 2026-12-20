@@ -338,37 +338,74 @@ enum Ask {
     },
 }
 
-impl Ask {
-    fn works_while_locked(&self) -> bool {
-        matches!(
-            self,
-            Self::Lock
-                | Self::Unlock
-                | Self::InFront
-                | Self::InBack
-                | Self::FallsAsleep
-                | Self::Leaving
-                | Self::Covered { .. }
-                | Self::Theme { .. }
-                | Self::Zone { .. }
-                | Self::Draft { .. }
-                | Self::Unwatch { .. }
-        )
-    }
+enum WhileLocked {
+    Works,
+    Waits,
+    IsRefused,
+}
 
-    fn waits_while_locked(&self) -> bool {
-        matches!(
-            self,
+impl Ask {
+    fn while_locked(&self) -> WhileLocked {
+        match self {
+            Self::Lock
+            | Self::Unlock
+            | Self::InFront
+            | Self::InBack
+            | Self::FallsAsleep
+            | Self::Leaving
+            | Self::Covered { .. }
+            | Self::Theme { .. }
+            | Self::Zone { .. }
+            | Self::Draft { .. }
+            | Self::Unwatch { .. } => WhileLocked::Works,
             Self::PageSaid { .. }
-                | Self::Open { .. }
-                | Self::OpenLink { .. }
-                | Self::Jump { .. }
-                | Self::Close
-                | Self::Join { .. }
-                | Self::Compose { .. }
-                | Self::Usage { .. }
-                | Self::History { .. }
-        )
+            | Self::Blob { .. }
+            | Self::Frame { .. }
+            | Self::Open { .. }
+            | Self::OpenLink { .. }
+            | Self::Close
+            | Self::Join { .. }
+            | Self::Panel { .. }
+            | Self::Compose { .. }
+            | Self::Jump { .. }
+            | Self::Skills { .. }
+            | Self::Usage { .. }
+            | Self::History { .. }
+            | Self::OlderHistory
+            | Self::GetAccounts { .. }
+            | Self::StartAgentSignIn { .. }
+            | Self::PollAgentSignIn { .. }
+            | Self::CancelAgentSignIn { .. }
+            | Self::FinishAgentSignIn { .. }
+            | Self::StartChatGptSignIn { .. }
+            | Self::FinishChatGptSignIn { .. } => WhileLocked::Waits,
+            Self::Pair { .. }
+            | Self::Mock { .. }
+            | Self::Forget
+            | Self::ChooseLock { .. }
+            | Self::Say { .. }
+            | Self::Start { .. }
+            | Self::Answer { .. }
+            | Self::Tell { .. }
+            | Self::BeforeArchiving { .. }
+            | Self::RunOn { .. }
+            | Self::RunAs { .. }
+            | Self::UseModel { .. }
+            | Self::SeeNotifications
+            | Self::ReadNotifications { .. }
+            | Self::ClearNotifications { .. }
+            | Self::CopyMessage
+            | Self::Watch { .. }
+            | Self::UseScreen { .. }
+            | Self::RenameProfile { .. }
+            | Self::GroupProfile { .. }
+            | Self::RemoveProfile { .. }
+            | Self::InstallAgent { .. }
+            | Self::AddFoundProfile { .. }
+            | Self::AddKeyProfile { .. }
+            | Self::AddCloudProfile { .. }
+            | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
+        }
     }
 }
 
@@ -1433,13 +1470,13 @@ impl Actor {
     }
 
     fn ask(&mut self, Asked { id, ask }: Asked) {
-        if self.is_locked() && !ask.works_while_locked() {
-            if ask.waits_while_locked() {
-                self.asked_while_locked.push(Asked { id, ask });
-            } else if id.is_some() {
-                self.reply(id, Err("meh is locked".into()));
+        if self.is_locked() {
+            match ask.while_locked() {
+                WhileLocked::Works => {}
+                WhileLocked::Waits => return self.asked_while_locked.push(Asked { id, ask }),
+                WhileLocked::IsRefused if id.is_none() => return,
+                WhileLocked::IsRefused => return self.reply(id, Err("meh is locked".into())),
             }
-            return;
         }
         match ask {
             Ask::Lock => {
@@ -2663,6 +2700,29 @@ mod tests {
         assert_eq!(went_on(&bench), [None, None]);
         bench.ask(json!({"ask": "unlock"}));
         assert_eq!(went_on(&bench), [Some(json!("go")), Some(json!("found"))]);
+    }
+
+    #[test]
+    fn a_sign_in_you_left_meh_for_and_what_loads_meanwhile_wait_until_its_you() {
+        let (mut bench, thread, _) = locked();
+        let on = bench.gateway();
+        let asks = [
+            json!({"ask": "poll_agent_sign_in", "device": on, "terminal": "1"}),
+            json!({"ask": "finish_agent_sign_in", "device": on, "harness": "nothing"}),
+            json!({"ask": "finish_chat_gpt_sign_in", "device": on, "back": "?code=1"}),
+            json!({"ask": "panel", "thread": thread, "panel": "changes"}),
+            json!({"ask": "frame", "path": "/nothing"}),
+            json!({"ask": "blob", "blob": "nothing"}),
+        ];
+        for ask in &asks {
+            bench.ask(ask.clone());
+        }
+        assert_eq!(bench.heard(), [json!(null); 0], "nothing is refused");
+        assert_eq!(bench.actor.asked_while_locked.len(), asks.len());
+        bench.ask(json!({"ask": "unlock"}));
+        assert!(bench.actor.asked_while_locked.is_empty());
+        let replies = |said: &Value| said["heard"] == "reply" && said["error"] != "meh is locked";
+        assert!(bench.heard().iter().filter(|said| replies(said)).count() > 1);
     }
 
     #[test]
