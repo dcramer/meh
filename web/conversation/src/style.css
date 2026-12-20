@@ -147,6 +147,7 @@ main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden
 .background .printed { font-family: var(--mono); }
 .background .output { grid-column: 2 / -1; margin-top: 6px; }
 .now-line { font-variant-numeric: tabular-nums; }
+.now-line .took { line-height: 1; }
 :is(.now-line, .background) .act > span:first-child { display: block; min-width: 0; padding-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .made { display: flex; flex-wrap: wrap; gap: 8px; font-size: var(--control); line-height: 20px; font-variant-numeric: tabular-nums; }
