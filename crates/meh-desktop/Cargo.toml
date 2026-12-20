@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+mdns-sd.workspace = true
 meh-client.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true

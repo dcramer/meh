@@ -1,10 +1,10 @@
 use super::{
-    may_remove, may_settle, may_suspend, pairing, replace,
+    knocking, may_remove, may_settle, may_suspend, pairing, replace,
     signing_in::{make_challenge, sign_in},
 };
 use crate::{
     gateway::{
-        Gateway, Keep, Result, View, While,
+        Gateway, GatewayError, Keep, Result, View, While,
         base::log,
         shared::{access::Caller, api::Routes},
     },
@@ -14,12 +14,12 @@ use meh_link::{
     api::{
         Hidden,
         members::{
-            FinishPairing, GetLog, Leave, Log, MakeCode, NewCode, PairingFinished, PairingStarted,
-            RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, StartPairing, SuspendDevice,
-            TypeCode,
+            FinishPairing, GatewaySeen, GetLog, Knock, Knocked, Leave, Log, MakeCode, NewCode,
+            PairingFinished, PairingStarted, RemoveDevice, ReplaceDevice, ResumeDevice, SeeGateway,
+            SettleQuestion, StartPairing, SuspendDevice, TurnAway, TypeCode,
         },
     },
-    pairing::Code,
+    pairing::{Code, PairError},
 };
 
 pub fn routes() -> Routes {
@@ -28,6 +28,9 @@ pub fn routes() -> Routes {
         .open(finish_pairing)
         .open(make_challenge)
         .open(sign_in)
+        .open(see_gateway)
+        .open(knock)
+        .on(turn_away)
         .on(make_code)
         .on(type_code)
         .on(get_log)
@@ -48,8 +51,40 @@ pub async fn finish_pairing(gateway: Gateway, asked: FinishPairing) -> Result<Pa
     gateway.with(|core| {
         let tried = pairing::tried(&mut core.view(), &asked.pairing)?;
         let during = While::ItsTheGateway;
-        core.save_by(Some(device), during, Keep::ForSure, |step| {
+        let finished = core.save_by(Some(device), during, Keep::ForSure, |step| {
             pairing::finish(step, tried, asked)
+        });
+        if let Err(GatewayError::Pairing(PairError::Mismatch)) = &finished {
+            knocking::typed_wrong(&mut core.view(), device);
+        }
+        finished
+    })
+}
+
+pub async fn see_gateway(gateway: Gateway, _: SeeGateway) -> Result<GatewaySeen> {
+    gateway.with(|core| {
+        let view = core.view();
+        view.still_works()?;
+        let own = view.own();
+        let its = view.index().state.devices.get(&own);
+        let its = its.ok_or(GatewayError::NotPaired)?;
+        Ok(GatewaySeen {
+            gateway: own,
+            name: its.name.clone(),
+        })
+    })
+}
+
+pub async fn knock(gateway: Gateway, asked: Knock) -> Result<Knocked> {
+    gateway.with(|core| knocking::knock(&mut core.view(), asked, now_ms()))
+}
+
+pub async fn turn_away(gateway: Gateway, caller: Caller, asked: TurnAway) -> Result<()> {
+    gateway.with(|core| {
+        core.act(&caller, Keep::Soon, |step| {
+            step.beyond_doubt(&caller)?;
+            knocking::turn_away(step, asked.device);
+            Ok(())
         })
     })
 }
@@ -80,7 +115,7 @@ pub async fn type_code(gateway: Gateway, caller: Caller, asked: TypeCode) -> Res
     let Hidden(code) = asked.code;
     let code: Code = code.parse()?;
     asks_for_a_code(&gateway, &caller, |view| {
-        pairing::takes(view, caller.device(), code, now_ms());
+        pairing::takes(view, caller.device(), code, asked.device, now_ms());
     })
 }
 

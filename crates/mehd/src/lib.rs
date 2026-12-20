@@ -1,4 +1,5 @@
 pub mod adapter;
+mod announcing;
 mod arriving;
 mod aside;
 pub mod cli;

@@ -2,9 +2,11 @@
 
 mod archiving;
 mod chips;
+mod code_boxes;
 mod composer;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
+mod door;
 mod edge;
 mod emblem;
 mod engraving;
@@ -184,10 +186,15 @@ fn start(
     cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
     cx.on_system_notification_response(|response, cx| {
-        shell::come_back(
-            notifications::Tag::read(&response.tag).map(notifications::Tag::opens),
-            cx,
-        );
+        let tag = notifications::Tag::read(&response.tag);
+        if let (Some(notifications::Tag::Door(device)), Some(action)) = (tag, &response.action_id) {
+            let hub = hub::hub(cx);
+            if action == hub::NOT_MINE {
+                return hub.update(cx, |hub, _| hub.turn_away(device));
+            }
+            hub.update(cx, |hub, cx| hub.approve(device, cx));
+        }
+        shell::come_back(tag.and_then(notifications::Tag::opens), cx);
     });
     follow_openings(openings, cx);
     #[cfg(not(target_os = "macos"))]

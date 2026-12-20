@@ -17,10 +17,15 @@ use meh_link::{
 };
 use meh_proto::{id::DeviceId, profile::Account};
 use std::path::{Path, PathBuf};
+use tokio::sync::watch;
 
 pub fn is_a_command(typed: &str) -> bool {
     let first = typed.split_whitespace().next();
     first.is_some_and(|first| ["curl", "meh"].contains(&first))
+}
+
+pub fn is_only_a_code(typed: &str) -> bool {
+    typed.parse::<Code>().is_ok() && typed == typed.to_uppercase()
 }
 
 pub fn is_an_address(typed: &str) -> bool {
@@ -54,16 +59,18 @@ fn introduce(device: DeviceId, key: &DeviceKey, name: String) -> Introduction {
     }
 }
 
-pub async fn pair_once_let_in(
+pub async fn ask_to_be_let_in(
     addresses: Vec<String>,
     code: Code,
     device: DeviceId,
     key: DeviceKey,
+    heard: watch::Sender<Option<bool>>,
 ) -> Result<Paired, ClientError> {
     for address in &addresses {
         if client::can_reach(std::slice::from_ref(address)).await {
             let introduction = introduce(device, &key, own_name());
-            let paired = client::pair_once_let_in(address, &code, introduction, None).await?;
+            let paired =
+                client::pair_once_let_in(address, &code, introduction, None, heard).await?;
             return Ok(paired.0);
         }
     }
@@ -827,6 +834,8 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
     fn a_command_a_link_and_a_host_are_told_apart() {
         assert!(is_a_command("curl -fsSk https://192.168.1.24:7432 | sh"));
         assert!(!is_a_command("https://192.168.1.24:7433#K7Q4M2"));
+        assert!(is_only_a_code("K7Q4M2"));
+        assert!(!is_only_a_code("server"), "it's a name too");
         assert!(is_an_address("https://192.168.1.24:7433#K7Q4M2"));
         assert!(is_an_address("192.168.1.24:7433"));
         assert!(is_an_address("meh://pair/192.168.1.24:7433/#K7Q4M2"));

@@ -13,7 +13,7 @@ There's no release, so the downloads here don't work yet. Until then,
 [build it yourself](https://github.com/dcramer/meh#readme).
 :::
 
-Install the app. It asks where your agents should run.
+Install the app. If it finds your meh on the network, it offers to connect. Else it asks where your agents should run.
 
 <Ways />
 
@@ -29,7 +29,7 @@ If a device has things an agent shouldn't touch, have only the app there and run
 
 ## On another device
 
-Choose **Another device** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The app puts mehd there and
+Choose **No, set up a server** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The app puts mehd there and
 connects to it. Without SSH, choose **Use a command**, run it there, and paste the link it prints back into the app.
 
 The app and your other devices have to reach the gateway, on the same network or
@@ -42,16 +42,20 @@ The app looks before it asks:
 | This device is already | |
 | --- | --- |
 | **A gateway** | The app connects to it. Its settings and threads stay as they are |
-| **Another gateway's device** | It offers to connect to that gateway. Type the code it shows where you already use meh, in **Settings > Devices > Add device** |
-| **A device of a gateway that's gone for good** | Choose **This device, without** it. It becomes a gateway itself and keeps its threads |
+| **Another gateway's device** | It asks that gateway to let the app in |
+| **A device of a gateway that's gone for good** | Choose **Start fresh**. It becomes a gateway itself and keeps its threads |
+| **Nothing yet** | It looks for a gateway on your network and among your own Tailscale devices, and asks if it's yours |
 
-To use your gateway from one more computer without running agents there, open **Add device** where you already use meh, choose
-**Show a link**, and paste it in the new app.
+The new app shows a code. The app you already use asks to let it in: choose **Approve** and type the code. Then the new one asks if
+agents should run there too.
+
+If the two can't find each other, choose **Add device > Computer** where you already use meh, copy the link and paste it in the
+new app.
 
 ## On Windows
 
-The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`. The app does the rest, and keeps WSL
-running while it's open.
+The app runs on Windows by itself, and needs nothing else if your agents run on another device. To run them on the PC too, install
+WSL with `wsl --install`. The app does the rest, and keeps WSL running while it's open.
 
 Other devices can't usually connect to WSL. So when you add one, the app offers to make it your gateway instead, and WSL goes on
 running threads for it. If you have several WSL systems, **Add device** lists the others.
@@ -72,8 +76,8 @@ sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 
 ## Add a device
 
-In **Settings > Devices**, choose **Add device** and type what you'd type after `ssh`, or choose **No SSH? Use a command**. The
-device joins your gateway and can run threads.
+In **Settings > Devices**, choose **Add device > Server** and type what you'd type after `ssh`, or choose **Use a command
+instead**. The device joins your gateway and can run threads.
 
 It needs macOS or Linux, and git 2.20 or newer. On a Windows PC, run the command in WSL. meh installs
 [the agents](/docs/updates/#agents) itself.

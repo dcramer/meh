@@ -41,3 +41,10 @@ pub fn icons() -> Option<SocketAddr> {
     let at = cfg!(debug_assertions).then(|| at.parse())?;
     Some(at.expect("MEH_PRETEND_ICONS is an address"))
 }
+
+pub fn nearby() -> Option<Vec<String>> {
+    let addresses = std::env::var("MEH_PRETEND_NEARBY").ok();
+    let addresses = addresses.unwrap_or_default();
+    let all = addresses.split(',').filter(|address| !address.is_empty());
+    name().map(|_| all.map(str::to_owned).collect())
+}

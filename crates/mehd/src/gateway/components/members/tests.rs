@@ -1,6 +1,7 @@
 mod codes;
 mod copies;
 mod home;
+mod knocking;
 mod pairing;
 mod questions;
 mod removing;

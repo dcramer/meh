@@ -1,5 +1,6 @@
 use crate::{
     adapter::agents::Agents,
+    announcing::Announcing,
     config::{Config, Hosted, Role},
     desk::{Desk, models::Retries},
     doctor,
@@ -226,9 +227,12 @@ impl Daemon {
                     let (gateway, listen) = (gateway.clone(), listen.clone());
                     let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
                     async move {
+                        let mut announcing = Announcing::new(gateway.id());
+                        announcing.keep_at(&listen::addresses(&listen, port));
                         loop {
                             tokio::time::sleep(NETWORK).await;
                             let now = listen::addresses(&listen, port);
+                            announcing.keep_at(&now);
                             say(&listen, &now);
                             let moved = listen_on(&gateway, &now, &listening).await;
                             log_error("couldn't listen on a new network", moved);

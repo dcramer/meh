@@ -1,3 +1,4 @@
+mod knocking;
 pub mod pairing;
 mod questions;
 mod receipts;
@@ -17,12 +18,14 @@ use crate::gateway::{
 use meh_link::{api::members::ReplaceDevice, shared::setting::CantSet};
 use meh_proto::id::DeviceId;
 
+pub use knocking::tick;
 pub use questions::{may_answer, questions};
 pub use requests::{finish_pairing, make_code, routes, start_pairing, type_code};
 pub use signing_in::{make_challenge, sign_in};
 
 pub struct State {
     codes: pairing::Codes,
+    knocks: knocking::Knocks,
     receipts: receipts::Receipts,
 }
 
@@ -42,6 +45,7 @@ impl State {
 pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         codes: pairing::Codes::default(),
+        knocks: knocking::Knocks::default(),
         receipts: receipts::Receipts::load(tx)?,
     })
 }

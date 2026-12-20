@@ -30,8 +30,11 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        News, ThreadCommand, Why, devices::GetLoad, members::SettleQuestion,
-        notifications::SayHere, settings::Change as Setting,
+        News, ThreadCommand, Why,
+        devices::GetLoad,
+        members::{SettleQuestion, TurnAway},
+        notifications::SayHere,
+        settings::Change as Setting,
     },
     client::Paired,
     concern::Concern,
@@ -67,6 +70,8 @@ pub enum HubEvent {
     NotAnswered(Answer, Problem),
 }
 
+const APPROVE: &str = "approve";
+pub const NOT_MINE: &str = "not mine";
 const COPIES: Limits = Limits {
     early: 200,
     bytes: 16 << 20,
@@ -117,6 +122,8 @@ pub struct Hub {
     used: Option<Instant>,
     added_here: BTreeMap<DeviceId, Said>,
     announced: Vec<Ask>,
+    pub approving: Option<DeviceId>,
+    at_the_door: BTreeSet<DeviceId>,
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
     pub on_screen: Option<ThreadId>,
@@ -203,6 +210,8 @@ impl Hub {
             notified: BTreeMap::new(),
             used: None,
             added_here: BTreeMap::new(),
+            approving: None,
+            at_the_door: BTreeSet::new(),
             announced: vec![],
             last_used: None,
             answered_in: BTreeMap::new(),
@@ -490,6 +499,7 @@ impl Hub {
                     self.follow_settings(cx);
                     self.follow_asks(cx);
                 }
+                self.follow_the_door(cx);
                 self.follow_updates(cx);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
@@ -772,6 +782,43 @@ impl Hub {
                 });
             }
             self.announced.push(it);
+        }
+    }
+
+    pub fn approve(&mut self, device: DeviceId, cx: &mut Context<Self>) {
+        self.approving = Some(device);
+        cx.notify();
+    }
+
+    pub fn turn_away(&self, device: DeviceId) {
+        if let Some(link) = &self.board.link {
+            drop(link.ask(TurnAway { device }));
+        }
+    }
+
+    fn follow_the_door(&mut self, cx: &mut Context<Self>) {
+        let waiting = &self.board.index.waiting;
+        let waits = |device: &DeviceId| waiting.iter().any(|it| it.device == *device);
+        for gone in self.at_the_door.extract_if(.., |it| !waits(it)) {
+            let tag = Tag::Door(gone).to_string();
+            cx.dismiss_system_notification(&tag).detach();
+        }
+        self.approving = self.approving.filter(waits);
+        let is_seen = cx.active_window().is_some();
+        for its in waiting {
+            if !self.at_the_door.insert(its.device) || is_seen {
+                continue;
+            }
+            let action = |id: &'static str, label: &'static str| SystemNotificationAction {
+                id: id.into(),
+                label: label.into(),
+            };
+            cx.show_system_notification(SystemNotification {
+                tag: Tag::Door(its.device).to_string().into(),
+                title: format!("Let {} in?", its.name).into(),
+                body: "It wants to use your meh.".into(),
+                actions: vec![action(APPROVE, "Approve"), action(NOT_MINE, "Not mine")],
+            });
         }
     }
 

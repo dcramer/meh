@@ -267,7 +267,11 @@ async fn a_device_in_doubt_lets_nobody_in_or_out_but_can_leave() {
     let codes = async |by: &Client| {
         [
             by.ask(MakeCode::default()).await.map(drop),
-            by.ask(TypeCode { code: code.clone() }).await,
+            by.ask(TypeCode {
+                code: code.clone(),
+                device: None,
+            })
+            .await,
             by.post::<Value>("/v1/codes", &json!({})).await.map(drop),
             by.post::<Value>("/v1/codes", &typed).await.map(drop),
         ]

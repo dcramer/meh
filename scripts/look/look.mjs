@@ -40,6 +40,9 @@ const USAGE = `./dev look start            build meh and open it as someone new 
 ./dev look see              what can be clicked now
 ./dev look stop
 
+LOOK_BESIDE=macbook ./dev look start    another computer, new to meh, which finds the first one's gateway.
+                            Put it before do, see and stop too
+
 Steps, in order:
   click:Continue            by name, once it's there. It scrolls to what's further down, and gives up
                             once nothing new was there for 5 seconds. For what takes longer, wait: first.
@@ -60,8 +63,10 @@ says quick, fail, long, huge or slow.`;
 
 const here = import.meta.dirname;
 const repo = resolve(here, '../..');
-const pictures = join(repo, 'target/look');
-const base = join(tmpdir(), `meh-look-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
+const beside = process.env.LOOK_BESIDE;
+const pictures = join(repo, 'target/look', beside ?? '');
+const first = join(tmpdir(), `meh-look-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
+const base = beside ? `${first}-${beside}` : first;
 const socket = join(base, 'look.sock');
 const home = join(base, 'home');
 const names = join(base, 'names.json');
@@ -70,6 +75,10 @@ const opened = join(base, 'opened');
 const fail = (words) => {
   console.error(words);
   process.exit(1);
+};
+const nearby = () => {
+  const { role } = JSON.parse(read(join(first, 'home/.meh/meh.json')) || '{}');
+  return role?.role === 'gateway' ? `127.0.0.1:${role.port}` : '';
 };
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
@@ -203,7 +212,7 @@ const environment = (display) => ({
   NO_PROXY: 'localhost,127.0.0.1,::1',
   DBUS_SESSION_BUS_ADDRESS: 'disabled:',
   XDG_RUNTIME_DIR: join(base, 'run'),
-  MEH_HOME: join(home, '.meh'),
+  MEH_HOME: join(home, beside ? 'mehd' : '.meh'),
   MEH_APP_HOME: join(home, '.meh/app'),
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
@@ -240,7 +249,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_PRETEND_NEWEST_AGENT, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && { npm_config_cache: join(homedir(), '.npm'), npm_config_prefer_offline: 'true' }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
+    const env = { ...environment(display), MEH_PRETEND: beside ?? (wsl ? 'desk' : 'atlas'), ...(beside && { MEH_PRETEND_NEARBY: nearby() }), MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && { npm_config_cache: join(homedir(), '.npm'), npm_config_prefer_offline: 'true' }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
     if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_ICONS: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
@@ -479,7 +488,7 @@ async function stop() {
 }
 
 const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:enter', `click:${name}`, 'wait:Message'];
-const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
+const setup = ['click:Continue', 'click:No, set up this', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
   const wanted = { agents: ['claude', 'codex'], theme: 'meh_dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };
@@ -515,6 +524,7 @@ async function start([app, mehd, ...options]) {
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
+  if (beside && !/^[\w-]+$/.test(beside)) fail('LOOK_BESIDE is a name for the other computer');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
@@ -530,7 +540,7 @@ async function start([app, mehd, ...options]) {
     if (child.exitCode === null && child.pid && Date.now() < end) continue;
     fail(read(join(base, 'look.log')).trim() || "it didn't start");
   }
-  const steps = setup.map((step) => (wanted.wsl && step === 'click:This device' ? `click:${wanted.wsl[0]}, in WSL` : step));
+  const steps = setup.flatMap((step) => (wanted.wsl?.length > 1 && step === 'click:No, set up this' ? [step, `click:${wanted.wsl[0]}, in WSL`] : step));
   await tell(ready ? [...steps, ...wanted.projects.flatMap(add)] : []);
   console.log('meh is open. ./dev look see lists what can be clicked');
 }

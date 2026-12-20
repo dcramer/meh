@@ -583,9 +583,9 @@ impl Link {
         self.ask(MakeCode { kind })
     }
 
-    pub fn accept_code(&self, code: String) -> Asked<()> {
+    pub fn accept_code(&self, code: String, device: Option<DeviceId>) -> Asked<()> {
         let code = Hidden(code);
-        self.ask(TypeCode { code })
+        self.ask(TypeCode { code, device })
     }
 
     pub fn start_thread(&self, start: StartThread) -> Asked<ThreadId> {

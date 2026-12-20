@@ -6,6 +6,7 @@ use crate::{
     ToggleSidebar, ToggleTerminal, Up,
     archiving::Archiving,
     composer::Composer,
+    door::LettingIn,
     edge::Held,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
@@ -148,6 +149,7 @@ pub struct Shell {
     pub news: News,
     pub places: Places,
     pub toasts: Toasts,
+    pub letting_in: Option<LettingIn>,
     pub side: Side,
     pub loaded: Loaded,
     pub held: Option<WeakEntity<Held>>,
@@ -382,6 +384,7 @@ impl Shell {
             news: News::default(),
             places: Places::default(),
             toasts: Toasts::default(),
+            letting_in: None,
             side: Side::default(),
             loaded: Loaded::default(),
             held: None,
@@ -417,7 +420,7 @@ impl Shell {
         }
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
-            shell.use_the_gateway_here(cx);
+            shell.meet(cx);
         } else if !shell.hub.read(cx).prefs.welcomed {
             shell.hub.update(cx, |hub, cx| {
                 hub.remember(cx, |prefs| prefs.welcomed = true)
@@ -585,6 +588,7 @@ impl Shell {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
         }
+        self.follow_the_door(window, cx);
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);
         self.learn_notifications(cx);
@@ -1825,7 +1829,7 @@ impl Render for Shell {
             .child(body)
             .children(self.render_setup_dialog(window, cx))
             .children(self.render_over(window, cx))
-            .children(self.render_toasts(cx))
+            .children(self.render_toasts(window, cx))
             .children(titlebar::render_buttons(sky, window, cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
     }

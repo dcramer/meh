@@ -2,7 +2,7 @@ use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{agents, connectors, github, projects, skills},
+        components::{agents, connectors, github, members, projects, skills},
         shared::{api::Software, devices},
     },
     now_ms,
@@ -92,6 +92,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
 
 pub fn tick(core: &mut Core, now_ms: u64) {
     give_up_on_restarts(core, now_ms);
+    members::tick(&mut core.view(), now_ms);
 }
 
 fn give_up_on_restarts(core: &mut Core, now_ms: u64) {

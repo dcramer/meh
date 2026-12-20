@@ -28,7 +28,11 @@ fn a_code_is_told_or_it_isnt_made() {
     let types = || {
         let code = Hidden("K7Q4M2".into());
         let caller = its.caller(its.laptop);
-        at_once(type_code(its.gateway(), caller, TypeCode { code }))
+        at_once(type_code(
+            its.gateway(),
+            caller,
+            TypeCode { code, device: None },
+        ))
     };
     types().unwrap();
     types().unwrap();
@@ -45,7 +49,11 @@ fn who_is_in_doubt_makes_and_takes_no_code() {
     let makes = at_once(make_code(its.gateway(), caller(), MakeCode::default()));
     assert!(why(makes.map(drop)).contains("this device itself"));
     let code = Hidden("K7Q4M2".into());
-    let types = at_once(type_code(its.gateway(), caller(), TypeCode { code }));
+    let types = at_once(type_code(
+        its.gateway(),
+        caller(),
+        TypeCode { code, device: None },
+    ));
     assert!(why(types).contains("this device itself"));
     assert_eq!(its.bench.everything(), before);
 }
@@ -74,7 +82,7 @@ fn a_code_doesnt_count_while_who_opened_it_is_out() {
         });
         edits.unwrap();
     };
-    let opens = || gateway.with(|core| takes(&mut core.view(), by, code(), now_ms()));
+    let opens = || gateway.with(|core| takes(&mut core.view(), by, code(), None, now_ms()));
     let starts = || {
         let asked = StartPairing {
             message: Joining::start(&code()).1,

@@ -20,7 +20,11 @@
   </dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>meh turns what you say into text on this Mac. The sound isn't kept or sent anywhere.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_meh._tcp</string>
+  </array>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>meh connects to your gateway when it's on another computer on this network.</string>
+  <string>meh finds and connects to your other computers on this network.</string>
 </dict>
 </plist>

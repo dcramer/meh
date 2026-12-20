@@ -1,11 +1,13 @@
 use crate::{
+    code_boxes,
+    door::WRONG,
     groups::Grouped,
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
     setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
-    ui::{self, Weight, busy, done, failed, field, sentence, text, working},
+    ui::{self, Weight, busy, done, failed, field, sentence, text},
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -35,7 +37,7 @@ use std::{
     time::Duration,
 };
 
-pub const COMPUTER_OR_SERVER: &str = "Another computer or server";
+const SSH_NAME: &str = "SSH name";
 const MANY: usize = 4;
 const LATE: Duration = Duration::from_secs(45);
 
@@ -47,15 +49,23 @@ pub struct NewDevice {
     pub view: View,
     code: Option<NewCode>,
     own_code: Code,
+    typed: Option<Typed>,
     systems: Option<Vec<wsl::System>>,
     ticked: BTreeSet<String>,
     is_late: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Typed {
+    waiting: Option<(DeviceId, u32)>,
+}
+
 pub enum View {
     Start,
+    Computer,
+    Link,
     Phone,
-    App,
+    Server,
     Command,
     NothingYet,
     Failed(Failed),
@@ -66,7 +76,13 @@ pub enum View {
 impl View {
     fn needs_others_to_connect(&self) -> bool {
         match self {
-            Self::Start | Self::Phone | Self::App | Self::Command | Self::NothingYet => true,
+            Self::Start
+            | Self::Computer
+            | Self::Link
+            | Self::Phone
+            | Self::Server
+            | Self::Command
+            | Self::NothingYet => true,
             Self::Failed(_) | Self::Systems | Self::Adding => false,
         }
     }
@@ -109,6 +125,7 @@ impl NewDevice {
             view,
             code: None,
             own_code: Code::generate(),
+            typed: None,
             systems: (!wsl::is_here()).then(Vec::new),
             ticked: BTreeSet::new(),
             is_late: false,
@@ -127,7 +144,13 @@ impl NewDevice {
         let has_a_command = match &self.view {
             View::Command | View::NothingYet => true,
             View::Failed(failed) => failed.next == Next::Command,
-            View::Start | View::Systems | View::Adding | View::Phone | View::App => false,
+            View::Start
+            | View::Computer
+            | View::Link
+            | View::Phone
+            | View::Server
+            | View::Systems
+            | View::Adding => false,
         };
         let may_be_back = |id: &DeviceId| match self.again {
             Some(again) => again == *id,
@@ -139,12 +162,16 @@ impl NewDevice {
         workers.keys().find(is_it).copied()
     }
 
+    pub fn asks_for_a_code(&self) -> bool {
+        matches!(self.view, View::Computer)
+    }
+
     pub fn knew(&self, device: DeviceId) -> bool {
         self.known.contains(&device)
     }
 
     pub fn has_paired(&self, devices: &BTreeMap<DeviceId, Device>) -> Option<Vec<DeviceId>> {
-        let is_waiting = matches!(self.view, View::Phone | View::App | View::NothingYet);
+        let is_waiting = matches!(self.view, View::Computer | View::Link | View::Phone);
         let is_an_app =
             |device: &Device| matches!(device.kind, DeviceKind::App | DeviceKind::Phone);
         let new = devices.iter().filter(|(id, _)| !self.known.contains(id));
@@ -193,7 +220,7 @@ impl Shell {
         }
         let Some(setup) = &mut self.setup else { return };
         if let Step::Computer(new) = &mut setup.step {
-            (new.again, new.view) = (Some(device), View::Start);
+            (new.again, new.view) = (Some(device), View::Server);
         }
         if let Some(host) = host {
             let field = setup.field.clone();
@@ -253,12 +280,11 @@ impl Shell {
         let id = setup.id;
         let like = match &view {
             View::Command if is_shut_in => "https://…",
-            View::NothingYet => "K7Q4M2",
             View::Systems => "Find a system",
             _ => "forge, or you@192.168.1.30",
         };
         let needs_a_code = match &view {
-            View::Phone | View::App => true,
+            View::Phone | View::Link => true,
             View::Command => !is_shut_in,
             View::Failed(failed) => failed.next == Next::Command,
             _ => false,
@@ -266,7 +292,7 @@ impl Shell {
         let shows_a_command = matches!(view, View::Command);
         setup.start_typing(like, window, cx);
         if let Some(new) = self.new_device(id) {
-            new.view = view;
+            (new.view, new.typed) = (view, None);
         }
         if needs_a_code || shows_a_command {
             self.open_installer(cx);
@@ -311,8 +337,7 @@ impl Shell {
         };
         let own_code = new.own_code.clone();
         match new.view {
-            View::Start if !typed.is_empty() => self.add_typed(typed, window, cx),
-            View::NothingYet if !typed.is_empty() => self.accept_code(typed, window, cx),
+            View::Start | View::Server if !typed.is_empty() => self.add_typed(typed, window, cx),
             View::Command if is_shut_in && !typed.is_empty() => {
                 if setup::is_a_command(&typed) {
                     let words = "That's the command. Run it on the other device, then paste the link it prints.";
@@ -329,26 +354,56 @@ impl Shell {
         }
     }
 
-    pub fn accept_code(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(link), Some(setup)) = (self.link(cx), &mut self.setup) else {
+    pub fn typed_new_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = &self.setup else { return };
+        let (id, field) = (setup.id, setup.field.clone());
+        let typed = code_boxes::typed(&field, window, cx);
+        if let Some(new) = self.new_device(id) {
+            new.typed = None;
+        }
+        let Some(typed) = typed else { return };
+        let Ok(code) = typed else {
+            return self.that_code_was_wrong(WRONG.into(), window, cx);
+        };
+        let waiting = match self.waiting_at_the_door(cx) {
+            [only] => Some((only.device, only.typed_wrong)),
+            _ => None,
+        };
+        let device = waiting.map(|(device, _)| device);
+        if let Some(new) = self.new_device(id) {
+            new.typed = Some(Typed { waiting });
+        }
+        let Some(link) = self.link(cx) else { return };
+        let sent = link.accept_code(code.reveal().to_owned(), device);
+        self.ask_either(sent, window, cx, move |shell, accepted, window, cx| {
+            if let Err(why) = accepted
+                && shell.new_device(id).is_some_and(|new| new.typed.is_some())
+            {
+                shell.that_code_was_wrong(why, window, cx);
+            }
+        });
+    }
+
+    fn that_code_was_wrong(&mut self, why: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = &mut self.setup else { return };
+        setup.trouble = Some(why);
+        let (id, field) = (setup.id, setup.field.clone());
+        code_boxes::clear(&field, window, cx);
+        if let Some(new) = self.new_device(id) {
+            new.typed = None;
+        }
+        cx.notify();
+    }
+
+    pub fn follow_the_new_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.adds_a_device().and_then(|(_, new)| new.typed);
+        let Some((device, before)) = typed.and_then(|typed| typed.waiting) else {
             return;
         };
-        setup.waiting = true;
-        let id = setup.id;
-        self.ask_either(
-            link.accept_code(typed),
-            window,
-            cx,
-            move |shell, accepted, _, cx| {
-                if shell.setup.as_ref().is_none_or(|setup| setup.id != id) {
-                    return;
-                }
-                match accepted {
-                    Ok(()) => {}
-                    Err(error) => shell.setup_failed(error, cx),
-                }
-            },
-        );
+        let mut waiting = self.waiting_at_the_door(cx).iter();
+        if waiting.any(|it| it.device == device && it.typed_wrong > before) {
+            self.that_code_was_wrong(WRONG.into(), window, cx);
+        }
     }
 
     pub fn wait_for(&mut self, joined: Option<DeviceId>, cx: &mut Context<Self>) {
@@ -394,6 +449,16 @@ impl Shell {
         });
         self.adding = adding.collect();
         self.show_view(View::Adding, window, cx);
+        self.add_the_next(window, cx);
+    }
+
+    pub fn add_unseen(&mut self, what: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let stands = Stands::Waits;
+        self.adding = vec![Added {
+            what,
+            was: None,
+            stands,
+        }];
         self.add_the_next(window, cx);
     }
 
@@ -491,6 +556,10 @@ impl Shell {
             };
             let (name, why) = (self.name_of_added(added, cx), why.clone());
             let did = if added.was.is_some() { "start" } else { "add" };
+            let name = match added.was {
+                None if matches!(added.what, Pick::Here) => format!("this {}", own_name()),
+                _ => name,
+            };
             return self.failed(format!("Couldn't {did} {name}"), &why, cx);
         }
         let is_new = |added: &&Added| added.was.is_none();
@@ -635,7 +704,11 @@ impl Shell {
         row.control(button).render(cx)
     }
 
-    pub fn render_add_device(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+    pub fn render_add_device(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Vec<AnyElement>) {
         let again = self.adds_a_device().and_then(|(_, new)| new.again);
         let title = match again {
             Some(device) => format!("Set up {} again", self.hub.read(cx).device_name(device)),
@@ -657,10 +730,15 @@ impl Shell {
         match &new.view {
             View::Start => (title, self.render_start(cx)),
             View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
-            View::App => (
-                "Use meh on another computer".into(),
-                self.render_app_link(new, cx),
+            View::Computer => (
+                "Open meh on it".into(),
+                self.render_new_code(new, window, cx),
             ),
+            View::Link => (
+                "Paste this into meh there".into(),
+                self.render_link(new, cx),
+            ),
+            View::Server => (title, self.render_server(cx)),
             View::Command if self.hub.read(cx).is_shut_in() => {
                 let title = "Set up your new gateway".to_owned();
                 (title, self.render_gateway_command(new, cx))
@@ -678,7 +756,7 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.show_view(View::NothingYet, window, cx)
                     }));
-                let back = self.view_button("by-name", "Back", || View::Start, cx);
+                let back = self.view_button("by-name", "Back", || View::Server, cx);
                 content.push(self.foot(Some(stuck.into_any_element()), vec![back], cx));
                 (title, content)
             }
@@ -701,33 +779,6 @@ impl Shell {
     ) -> AnyElement {
         ui::button(id, words, Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, window, cx| shell.show_view(view(), window, cx)))
-            .into_any_element()
-    }
-
-    pub fn render_name_field(
-        &self,
-        label: &'static str,
-        ready: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(setup) = &self.setup else {
-            return div().into_any_element();
-        };
-        let input = ui::input(&setup.field).aria_label(label);
-        let line = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(names::field(label, input)))
-            .child(self.next_button("Set up", ready, cx));
-        let about = "What you'd type after ssh. meh asks for a password if it needs one. A link or a code from meh works too.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(ui::label(label, cx))
-            .child(line)
-            .child(ui::quiet(about, cx).line_height(relative(1.45)))
             .into_any_element()
     }
 
@@ -770,55 +821,102 @@ impl Shell {
     }
 
     fn render_start(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.hub.read(cx).is_shut_in() {
+            return self.render_server(cx);
+        }
+        let choice = |icon: &'static str, words: &'static str, view: fn() -> View| {
+            Row::new(words)
+                .icon(icon, cx)
+                .opens(
+                    words,
+                    cx.listener(move |shell, _, window, cx| shell.show_view(view(), window, cx)),
+                )
+                .render(cx)
+        };
+        let choices = [
+            choice("laptop", "Computer", || View::Computer),
+            choice("smartphone", "Phone", || View::Phone),
+            choice("server", "Server", || View::Server),
+        ];
+        let mut content = vec![group(choices)];
+        content.extend(self.render_here(cx));
+        content.push(self.foot(None, vec![], cx));
+        content
+    }
+
+    fn render_new_code(
+        &self,
+        new: &NewDevice,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
+        let boxes = code_boxes::render(&setup.field, &look(cx), false, window, cx);
+        let state = match new.typed {
+            Some(_) => busy("Waiting for it to connect", cx),
+            None => text("Type the code it shows", cx).into_any_element(),
+        };
+        let mut content = vec![boxes.into_any_element(), state];
+        content.extend(self.why_tailscale(cx));
+        let link = ui::button("link", "Copy a link instead", Weight::Quiet, cx)
+            .text_color(look(cx).quiet)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Link, window, cx)));
+        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        content.push(self.foot(Some(link.into_any_element()), vec![back], cx));
+        content
+    }
+
+    fn render_server(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(setup) = &self.setup else {
             return vec![];
         };
         let hub = self.hub.read(cx);
-        let hub_is_shut_in = hub.is_shut_in();
+        let is_shut_in = hub.is_shut_in();
         let mut content = vec![];
-        if hub_is_shut_in {
+        if is_shut_in {
             let title = format!("Another computer can't reach {}", hub.gateway_name());
             let words = "It's in WSL, which only this PC can connect to. So the other computer becomes your gateway. Your settings can move there, and this PC keeps running threads.";
             content.push(notice(title, words, cx));
         }
         let ready = !setup.field.read(cx).value().trim().is_empty() && !setup.waiting;
-        content.push(self.render_name_field(COMPUTER_OR_SERVER, ready, cx));
-        let is_again = self
-            .adds_a_device()
-            .is_some_and(|(_, new)| new.again.is_some());
-        content.extend((!is_again).then(|| self.render_here(cx)).flatten());
-        if !hub_is_shut_in && !is_again {
-            content.push(self.render_only_the_app(cx));
-        }
-        let command = ui::button("command", "No SSH? Use a command", Weight::Quiet, cx)
+        let input = ui::input(&setup.field).aria_label(SSH_NAME);
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(names::field(SSH_NAME, input)),
+            )
+            .child(self.next_button("Add", ready, cx));
+        let name = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(ui::label(SSH_NAME, cx))
+            .child(line);
+        content.push(name.into_any_element());
+        content.extend(is_shut_in.then(|| self.render_here(cx)).flatten());
+        let command = ui::button("command", "Use a command instead", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
             .on_click(
                 cx.listener(|shell, _, window, cx| shell.show_view(View::Command, window, cx)),
             );
-        content.push(self.foot(Some(command.into_any_element()), vec![], cx));
+        let is_again = self
+            .adds_a_device()
+            .is_some_and(|(_, new)| new.again.is_some());
+        let back = (!is_shut_in && !is_again)
+            .then(|| self.view_button("by-name", "Back", || View::Start, cx));
+        content.push(self.foot(
+            Some(command.into_any_element()),
+            back.into_iter().collect(),
+            cx,
+        ));
         content
-    }
-
-    fn render_only_the_app(&self, cx: &mut Context<Self>) -> AnyElement {
-        let phone = ui::button("phone", "Show a code", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Phone, window, cx)));
-        let phone = Row::new("iPhone or iPad")
-            .detail("It scans a code with its camera")
-            .icon("smartphone", cx)
-            .control(phone);
-        let app = ui::button("app", "Show a link", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::App, window, cx)));
-        let app = Row::new("Another computer")
-            .detail("You paste a link into meh there")
-            .icon("laptop", cx)
-            .control(app);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(ui::label("Only the app", cx))
-            .child(group([phone.render(cx), app.render(cx)]))
-            .into_any_element()
     }
 
     fn render_no_code(&self, new: &NewDevice, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -863,19 +961,14 @@ impl Shell {
         content
     }
 
-    fn render_app_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let back = self.view_button("by-name", "Back", || View::Start, cx);
+    fn render_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let back = self.view_button("by-name", "Back", || View::Computer, cx);
         if let Some(no_code) = self.render_no_code(new, cx) {
             return vec![no_code, self.foot(None, vec![back], cx)];
         }
         let Some(code) = &new.code else { return vec![] };
         let link = client::invitation(&self.ways_in(code, cx), &code.code.0);
-        let words = "Open meh there, choose Another device and paste this link.";
-        let mut content = vec![
-            text(words, cx).into_any_element(),
-            self.command_box(link, cx),
-            waits_to_pair(cx),
-        ];
+        let mut content = vec![self.command_box(link, cx), waits_to_pair(cx)];
         content.extend(self.why_tailscale(cx));
         content.push(self.foot(None, vec![back], cx));
         content
@@ -925,19 +1018,8 @@ impl Shell {
     }
 
     fn render_nothing_yet(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
         let gateway = self.hub.read(cx).gateway_name();
-        let input = ui::input(&setup.field).aria_label("Code it shows");
-        let code = div()
-            .w(px(104.))
-            .child(names::field("Code it shows", input));
-        let accept = ui::button("accept", "Let it in", Weight::Plain, cx)
-            .when(setup.waiting, |button| button.opacity(0.5))
-            .children(names::off(setup.waiting))
-            .children(working(setup.waiting, Weight::Plain, cx))
-            .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
+        let type_it = self.view_button("type-it", "Type it", || View::Computer, cx);
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [
             Row::new(format!("It can't reach {gateway}"))
@@ -949,7 +1031,7 @@ impl Shell {
                 .control(command),
             Row::new("It belongs to another gateway")
                 .detail("Run meh setup reset there, then the command again."),
-            Row::new("It shows a code").show(code).control(accept),
+            Row::new("It shows a code").control(type_it),
         ];
         let back = self.view_button("back-to-command", "Back", || View::Command, cx);
         vec![
@@ -983,7 +1065,7 @@ impl Shell {
         let again = ui::button("again", words, Weight::Main, cx).on_click(cx.listener(
             move |shell, _, window, cx| shell.reach_again(host.clone(), leaves, window, cx),
         ));
-        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        let back = self.view_button("by-name", "Back", || View::Server, cx);
         content.push(self.foot(None, vec![back, again.into_any_element()], cx));
         content
     }

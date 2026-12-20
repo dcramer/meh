@@ -9,7 +9,7 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::{fmt, str::FromStr};
 
 const ALPHABET: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-const CODE_LEN: usize = 6;
+pub const CODE_LEN: usize = 6;
 pub const CODE_LIFETIME_MS: u64 = 10 * 60 * 1000;
 pub const MAX_TRIES: u8 = 5;
 

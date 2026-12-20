@@ -178,7 +178,7 @@ async fn new_code(
         let made = make_code(gateway, caller, MakeCode { kind }).await?;
         return Ok(Json(made).into_response());
     };
-    type_code(gateway, caller, TypeCode { code }).await?;
+    type_code(gateway, caller, TypeCode { code, device: None }).await?;
     Ok(Json(()).into_response())
 }
 

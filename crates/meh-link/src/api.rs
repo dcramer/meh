@@ -70,6 +70,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_PORT: u16 = 7433;
+pub const ANNOUNCED_AS: &str = "_meh._tcp.local.";
 pub const OLDEST_API: u32 = 1;
 
 pub fn proof_of_key(gateway: DeviceId, challenge: &Bytes) -> Vec<u8> {
@@ -165,6 +166,8 @@ pub struct Index {
     pub work: work::Work,
     #[serde(default)]
     pub questions: Vec<members::Question>,
+    #[serde(default)]
+    pub waiting: Vec<members::Waiting>,
     #[serde(default)]
     pub may_answer: BTreeSet<DeviceId>,
     #[serde(default)]
@@ -402,6 +405,7 @@ impl Index {
                 Some(doing) => drop(self.work.insert(key, doing)),
                 None => drop(self.work.remove(&key)),
             },
+            News::Waiting { waiting } => self.waiting = waiting,
             News::RepositoriesToConfirm { repositories } => {
                 self.repositories_to_confirm = repositories;
             }
@@ -497,6 +501,9 @@ pub enum News {
     Work {
         key: work::Key,
         doing: Option<work::Doing>,
+    },
+    Waiting {
+        waiting: Vec<members::Waiting>,
     },
     RepositoriesToConfirm {
         repositories: Vec<projects::RepositoryToConfirm>,

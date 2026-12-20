@@ -4,8 +4,8 @@ use crate::{
         WorkerCommand,
         endpoint::{self, BeforeV2, File, Live, Written},
         members::{
-            Challenge, FinishPairing, MakeChallenge, PairingFinished, PairingStarted, SignIn,
-            StartPairing, Token,
+            Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
+            PairingStarted, SeeGateway, SignIn, StartPairing, Token,
         },
         proof_of_key,
     },
@@ -23,6 +23,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    convert::Infallible,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -161,6 +162,15 @@ pub async fn can_reach(addresses: &[String]) -> bool {
         }
     }
     false
+}
+
+pub async fn see_gateway(address: &str) -> Result<GatewaySeen> {
+    as_a_stranger(address, &SeeGateway {}).await
+}
+
+async fn as_a_stranger<E: Endpoint>(address: &str, asked: &E) -> Result<E::Answer> {
+    let (tls, _) = tls::noting().map_err(|e| ClientError::Tls(e.to_string()))?;
+    ask_as_a_stranger(&http(tls)?, address, asked).await
 }
 
 pub async fn hand_in(to: &Moved, ticket: &str, take: &TakeIn) -> Result<()> {
@@ -545,8 +555,26 @@ pub async fn pair_once_let_in(
     code: &Code,
     introduction: Introduction,
     machine: Option<String>,
+    heard: watch::Sender<Option<bool>>,
 ) -> Result<(Paired, Option<String>)> {
-    const ASKS_EVERY: Duration = Duration::from_secs(2);
+    let knock = Knock {
+        device: introduction.id,
+        name: introduction.name.clone(),
+    };
+    tokio::select! {
+        paired = keep_pairing(address, code, introduction, machine) => paired,
+        never = keep_knocking(address, knock, heard) => match never {},
+    }
+}
+
+const ASKS_EVERY: Duration = Duration::from_secs(2);
+
+async fn keep_pairing(
+    address: &str,
+    code: &Code,
+    introduction: Introduction,
+    machine: Option<String>,
+) -> Result<(Paired, Option<String>)> {
     let until = Instant::now() + Duration::from_millis(CODE_LIFETIME_MS);
     loop {
         let (introduction, machine) = (introduction.clone(), machine.clone());
@@ -557,6 +585,23 @@ pub async fn pair_once_let_in(
             }) if Instant::now() < until => tokio::time::sleep(ASKS_EVERY).await,
             done => return done,
         }
+    }
+}
+
+async fn keep_knocking(
+    address: &str,
+    knock: Knock,
+    heard: watch::Sender<Option<bool>>,
+) -> Infallible {
+    loop {
+        match as_a_stranger(address, &knock).await {
+            Ok(Knocked::Heard) => drop(heard.send_replace(Some(true))),
+            Ok(Knocked::TurnedAway | Knocked::Unknown) | Err(ClientError::Refused { .. }) => {
+                heard.send_replace(Some(false));
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(ASKS_EVERY).await;
     }
 }
 

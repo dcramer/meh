@@ -122,6 +122,8 @@ endpoint!(MakeCode: POST "/v2/codes" (), Admin => NewCode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TypeCode {
     pub code: Hidden,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceId>,
 }
 
 endpoint!(TypeCode: POST "/v2/codes/typed" (), Admin => () {
@@ -129,6 +131,50 @@ endpoint!(TypeCode: POST "/v2/codes/typed" (), Admin => () {
         Some(BeforeV2::sent_to("/v1/codes", json!(self)))
     }
 });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeeGateway {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewaySeen {
+    pub gateway: DeviceId,
+    pub name: String,
+}
+
+endpoint!(SeeGateway: GET "/v2/gateway" (), Anyone => GatewaySeen);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Knock {
+    pub device: DeviceId,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Knocked {
+    Heard,
+    TurnedAway,
+    #[serde(other)]
+    Unknown,
+}
+
+endpoint!(Knock: POST "/v2/knocks" (), Anyone => Knocked);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub device: DeviceId,
+    pub name: String,
+    pub since_ms: u64,
+    #[serde(default)]
+    pub typed_wrong: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnAway {
+    pub device: DeviceId,
+}
+
+endpoint!(TurnAway: POST "/v2/knocks/{device}/turn-away" (device), Admin => ());
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLog {

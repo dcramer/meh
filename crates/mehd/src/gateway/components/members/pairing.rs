@@ -1,4 +1,4 @@
-use super::State;
+use super::{State, knocking};
 use crate::gateway::{
     GatewayError, Result, Step, View,
     shared::{access::is_in, devices::another_name, signing_in::random},
@@ -21,6 +21,7 @@ struct Open {
     offer: Offer,
     by: Option<DeviceId>,
     only: Option<DeviceKind>,
+    typed_for: Option<DeviceId>,
 }
 
 #[derive(Default)]
@@ -30,9 +31,14 @@ pub struct Codes {
 }
 
 impl Codes {
-    fn opens(&mut self, offer: Offer, by: Option<DeviceId>, only: Option<DeviceKind>) {
-        self.open = Some(Open { offer, by, only });
+    fn opens(&mut self, open: Open) {
+        self.open = Some(open);
         self.attempts.clear();
+    }
+
+    pub fn is_typed_for(&self, device: DeviceId) -> bool {
+        let typed_for = self.open.as_ref().and_then(|open| open.typed_for);
+        typed_for == Some(device)
     }
 
     pub fn close(&mut self) {
@@ -128,6 +134,7 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         tracing::warn!(device = %id, concern, "a device needs a look");
     }
     step.change(|its: &mut State| its.codes.close());
+    knocking::let_in(step, id);
     Ok(PairingFinished {
         welcome,
         confirmation,
@@ -143,7 +150,12 @@ pub fn make(
     let code = Code::generate();
     let shown = Hidden(code.reveal().to_owned());
     let codes = &mut view.mine_mut::<State>().codes;
-    codes.opens(Offer::new(code, now_ms), by, only);
+    codes.opens(Open {
+        offer: Offer::new(code, now_ms),
+        by,
+        only,
+        typed_for: None,
+    });
     NewCode {
         code: shown,
         expires_ms: now_ms + CODE_LIFETIME_MS,
@@ -151,14 +163,24 @@ pub fn make(
     }
 }
 
-pub fn takes(view: &mut View, by: DeviceId, code: Code, now_ms: u64) {
+pub fn takes(view: &mut View, by: DeviceId, code: Code, device: Option<DeviceId>, now_ms: u64) {
     let codes = &mut view.mine_mut::<State>().codes;
-    codes.opens(Offer::from_device(code, now_ms), Some(by), None);
+    codes.opens(Open {
+        offer: Offer::from_device(code, now_ms),
+        by: Some(by),
+        only: None,
+        typed_for: device,
+    });
 }
 
 pub fn offers(view: &mut View, code: Code, now_ms: u64) {
     let codes = &mut view.mine_mut::<State>().codes;
-    codes.opens(Offer::new(code, now_ms), None, None);
+    codes.opens(Open {
+        offer: Offer::new(code, now_ms),
+        by: None,
+        only: None,
+        typed_for: None,
+    });
 }
 
 fn addresses_of(settings: &shared::State, own: DeviceId) -> Vec<String> {

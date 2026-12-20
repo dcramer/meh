@@ -6,6 +6,7 @@ pub mod giving;
 pub mod installer;
 pub mod licenses;
 pub mod moving;
+pub mod nearby;
 pub mod newer;
 pub mod prefs;
 mod said;

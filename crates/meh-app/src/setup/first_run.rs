@@ -6,13 +6,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     over::Line,
-    setup::{
-        Pick, Setup, Step,
-        let_in::{ANOTHER_WAY_IN, LetIn, place_name},
-        online,
-        reach::NAME_OR_LINK,
-        stage::Stage,
-    },
+    setup::{Pick, Setup, Step, Whose, let_in::place_name, online, stage::Stage},
     shell::{GAP, Shell, logo},
     titlebar,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
@@ -39,6 +33,7 @@ const ROOM_TO_SPARE: Pixels = px(700.);
 const CORNER: Pixels = px(10.);
 const MANY_SYSTEMS: usize = 4;
 const MOST_OFFERS: usize = 100;
+const WHERE_LINKS_ARE: &str = "On your other computer: Add device, Computer, Copy a link.";
 
 pub fn own_name() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -66,12 +61,13 @@ fn plain_row(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
+    let detail = detail.into();
     div()
         .id(id.into())
         .flex()
         .items_center()
         .gap(px(12.))
-        .min_h(px(60.))
+        .min_h(px(56.))
         .px(px(15.))
         .py(px(10.))
         .bg(look.raise)
@@ -81,13 +77,13 @@ fn plain_row(
                 .flex_1()
                 .min_w_0()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
-                .child(
+                .children((!detail.is_empty()).then(|| {
                     div()
                         .text_color(look.quiet)
                         .text_size(ui::CONTROL)
                         .line_height(relative(1.45))
-                        .child(detail.into()),
-                ),
+                        .child(detail)
+                })),
         )
 }
 
@@ -129,6 +125,9 @@ impl Shell {
         let content = match &setup.step {
             Step::Welcome => return self.render_welcome(face, window, cx),
             _ if setup.stage == Stage::CutOff => self.render_cut_off(cx),
+            Step::Meet => self.render_meet(cx),
+            Step::LetIn(let_in) => self.render_let_in(let_in, cx),
+            Step::TooHere { .. } => self.render_too_here(cx),
             Step::Another { .. } => self.render_another(cx),
             Step::Bring(_) => {
                 let (title, mut content) = self.render_bring(cx);
@@ -237,33 +236,9 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return vec![];
         };
-        let own = own_name();
         let mut rows = vec![];
-        for (at, (place, gateway)) in setup.gateways_known_here().into_iter().enumerate() {
-            let detail = match &place {
-                Pick::Here => format!("{} already runs threads for it.", place_name(&place)),
-                Pick::Wsl(system) => format!("{system} already runs threads for it."),
-            };
-            let title = format!("Connect to {}", gateway.name);
-            rows.push(
-                answer(("known", at), title, detail, setup.waiting, cx)
-                    .when(setup.waiting, |row| row.opacity(0.5))
-                    .child(chevron(cx))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.ask_to_be_let_in(gateway.clone(), window, cx)
-                    })),
-            );
-        }
-        let mut leaves_one = vec![];
-        let mut add = |rows: &mut Vec<_>, place: Pick, at, cx: &mut Context<Self>| {
-            let row = self.place(setup, place.clone(), at, cx);
-            match setup.belongs_to(&place) {
-                Some(_) => leaves_one.push(row),
-                None => rows.push(row),
-            }
-        };
         if !wsl::is_here() {
-            add(&mut rows, Pick::Here, 0, cx);
+            rows.push(self.place(setup, Pick::Here, 0, cx));
         }
         let mut systems: Vec<_> = setup.systems.iter().flatten().collect();
         systems.sort_by_key(|system| (system.standing.is_none(), !system.is_default));
@@ -274,7 +249,7 @@ impl Shell {
         };
         systems.truncate(systems.len() - hidden);
         for (at, system) in systems.into_iter().enumerate() {
-            add(&mut rows, Pick::Wsl(system.name.clone()), at + 1, cx);
+            rows.push(self.place(setup, Pick::Wsl(system.name.clone()), at + 1, cx));
         }
         if hidden > 0 {
             let what = format!("{hidden} more on this PC.");
@@ -312,19 +287,18 @@ impl Shell {
             );
         }
         let waiting = setup.waiting;
-        let this = if own == "device" { "one" } else { own };
-        let reach = format!(
-            "One that stays on and this {this} can reach, such as a server. Or one that has meh already."
-        );
+        let (title, detail, whose) = match setup.leaving {
+            Some(_) => ("Another device", "", Whose::Either),
+            None => ("A server", "", Whose::New),
+        };
         rows.push(
-            answer("elsewhere", "Another device", reach, waiting, cx)
+            answer("elsewhere", title, detail, waiting, cx)
                 .when(waiting, |row| row.opacity(0.5))
                 .child(chevron(cx))
                 .on_click(
-                    cx.listener(|shell, _, window, cx| shell.run_agents_elsewhere(window, cx)),
+                    cx.listener(move |shell, _, window, cx| shell.reach_another(whose, window, cx)),
                 ),
         );
-        rows.extend(leaves_one);
         let mut content = vec![
             heading("Where should your agents run?").into_any_element(),
             group(rows).into_any_element(),
@@ -338,10 +312,25 @@ impl Shell {
             };
             content.insert(1, text(what, cx).into_any_element());
         }
-        if let Some(on) = setup.shares {
-            let switch = ui::switch("share", "Share diagnostics", on, cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.share_from_the_start(!on, cx)));
-            content.push(
+        content.extend(self.render_shares(setup, cx));
+        let is_leaving = setup.leaving.is_some();
+        let back = ui::button("stay", "Back", Weight::Plain, cx)
+            .when(waiting, |button| button.opacity(0.5))
+            .children(names::off(waiting))
+            .on_click(cx.listener(move |shell, _, window, cx| match is_leaving {
+                true => shell.stay(window, cx),
+                false if !waiting => shell.back_to_the_start(cx),
+                false => {}
+            }));
+        content.push(div().flex().child(back).into_any_element());
+        content
+    }
+
+    pub fn render_shares(&self, setup: &Setup, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let on = setup.shares?;
+        let switch = ui::switch("share", "Share diagnostics", on, cx)
+            .on_click(cx.listener(move |shell, _, _, cx| shell.share_from_the_start(!on, cx)));
+        Some(
                 div()
                     .px(px(16.))
                     .flex()
@@ -366,16 +355,7 @@ impl Shell {
                     )
                     .child(switch)
                     .into_any_element(),
-            );
-        }
-        if setup.leaving.is_some() {
-            let back = ui::button("stay", "Back", Weight::Plain, cx)
-                .when(waiting, |button| button.opacity(0.5))
-                .children(names::off(waiting))
-                .on_click(cx.listener(|shell, _, window, cx| shell.stay(window, cx)));
-            content.push(div().flex().child(back).into_any_element());
-        }
-        content
+            )
     }
 
     fn place(&self, setup: &Setup, pick: Pick, at: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -385,15 +365,12 @@ impl Shell {
         let has_a_gateway = setup.standing_of(&pick) == Some(&Standing::Gateway);
         let (title, detail) = match setup.belongs_to(&pick) {
             Some(gateway) => (
-                format!("{name}, without {}", gateway.name),
-                format!(
-                    "If {} is gone for good. Threads here stay here.",
-                    gateway.name
-                ),
+                name,
+                format!("Leaves {}. Threads here stay here.", gateway.name),
             ),
             None if has_a_gateway => (name, "Has meh already. This app connects to it.".into()),
-            None if wsl::is_here() => (name, "Simplest. Threads stop when this PC sleeps.".into()),
-            None => (name, "Simplest. Threads stop when it sleeps.".into()),
+            None if wsl::is_here() => (name, "Threads stop when this PC sleeps".into()),
+            None => (name, "Threads stop when it sleeps".into()),
         };
         let id = ("where", at);
         match &setup.trouble {
@@ -426,9 +403,9 @@ impl Shell {
             return vec![];
         };
         let Step::Another {
+            whose,
             code,
             by_hand,
-            let_in,
             ..
         } = &setup.step
         else {
@@ -443,7 +420,7 @@ impl Shell {
             .children(names::off(is_let_in))
             .on_click(cx.listener(move |shell, _, window, cx| match is_reaching {
                 true => shell.stop_reaching(window, cx),
-                false => shell.back_to_choose(cx),
+                false => shell.back_to_the_start(cx),
             }));
         let foot = div().flex().items_center().gap(px(8.)).child(back);
         if let Some((title, mut content, buttons)) = self.render_reaching(cx) {
@@ -451,33 +428,47 @@ impl Shell {
             content.push(foot.children(buttons).into_any_element());
             return content;
         }
-        let title = let_in.as_ref().map(LetIn::title);
-        let title = title.unwrap_or_else(|| "Connect to another device".to_owned());
+        let (title, name) = match whose {
+            Whose::Own => ("Connect to your meh", "Link or SSH name"),
+            Whose::New => ("Set up a server", "SSH name"),
+            Whose::Either => ("Connect to another device", "Link or SSH name"),
+        };
         let mut content = vec![heading(title).into_any_element()];
-        if let Some(let_in) = let_in {
-            content.extend(self.render_let_in(let_in, code, cx));
+        let nearby = setup.gateways_nearby();
+        if *whose == Whose::Own && !by_hand && setup.found_none_at_first() {
+            match nearby.is_empty() {
+                true => content.push(text(WHERE_LINKS_ARE, cx).into_any_element()),
+                false => content.push(self.nearby_rows(nearby, cx)),
+            }
         }
         let typed = setup.field.read(cx).value();
         let is_link = setup::is_an_address(typed.trim());
         let read = client::read_invitation(&typed).filter(|_| is_link);
         let lacks_code = !by_hand && read.is_some_and(|(_, code)| code.is_none());
         if by_hand {
-            let command = self.install_command(|it| it.gateway_command(code), cx);
+            let (label, command) = match whose {
+                Whose::Own => (
+                    "Run this where your gateway is",
+                    self.command_box("meh setup code".into(), cx),
+                ),
+                Whose::New | Whose::Either => (
+                    "Run this on it, in any terminal",
+                    self.install_command(|it| it.gateway_command(code), cx),
+                ),
+            };
             content.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(ui::label("Run this on it, in any terminal", cx))
+                    .child(ui::label(label, cx))
                     .child(command)
-                    .child(ui::quiet("If it has meh already: meh setup code", cx))
                     .into_any_element(),
             );
         }
         let name = match by_hand {
             true => "Then paste the link it prints",
-            false if let_in.is_some() => ANOTHER_WAY_IN,
-            false => NAME_OR_LINK,
+            false => name,
         };
         content.push(field(name, &setup.field, cx));
         if lacks_code {
@@ -526,7 +517,7 @@ impl Shell {
                 foot.child(self.next_button(connect, true, cx))
             })
             .child(div().flex_1())
-            .children(let_in.is_none().then_some(other))
+            .child(other)
             .into_any_element(),
         );
         content

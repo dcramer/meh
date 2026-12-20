@@ -2,7 +2,7 @@ use crate::{
     look::look,
     names,
     setup::{
-        Setup, Step,
+        Setup, Step, Whose,
         add_device::{Failed, LATE_WORDS, Next, View, steps},
         online,
     },
@@ -36,15 +36,13 @@ pub struct SwitchTo {
 
 impl Shell {
     pub fn add_typed(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
-        let is_a_code = typed.parse::<Code>().is_ok() && typed == typed.to_uppercase();
-        if is_a_code {
-            self.show_view(View::NothingYet, window, cx);
+        if setup::is_only_a_code(&typed) {
+            self.show_view(View::Computer, window, cx);
             if let Some(setup) = &self.setup {
-                let shown = typed.clone();
                 let field = setup.field.clone();
-                field.update(cx, |field, cx| field.set_value(shown, window, cx));
+                field.update(cx, |field, cx| field.set_value(typed, window, cx));
             }
-            return self.accept_code(typed, window, cx);
+            return self.typed_new_code(window, cx);
         }
         if setup::is_a_command(&typed) {
             let words =
@@ -114,7 +112,7 @@ impl Shell {
             return;
         };
         let mut setup = Setup::another_gateway(&self.hub, window, cx);
-        setup.step = Step::another();
+        setup.step = Step::another(Whose::Either);
         setup.start_typing("atlas", window, cx);
         let link = match &code {
             Some(code) => client::invitation(&addresses, code.reveal()),
@@ -521,7 +519,6 @@ fn from_afar(why: &str, host: &str) -> String {
     why.replace("this device", host).replace(" here", " there")
 }
 
-pub const NAME_OR_LINK: &str = "A device you reach with SSH, or a link from meh";
 const WINDOWS: &str = "Threads run in WSL there. Open a terminal in WSL on it and use a command, or install the meh app on it.";
 
 #[cfg(test)]

@@ -5,8 +5,9 @@ use super::{
 use meh_link::{
     api::{members::GetLog, proof_of_key},
     keys::Purpose,
-    pairing::Joining,
+    pairing::{Code, Joining},
 };
+use tokio::sync::watch;
 
 fn introduces(key: &DeviceKey) -> Introduction {
     Introduction {
@@ -44,7 +45,7 @@ async fn a_code_and_the_log_come_from_an_older_gateway_too() {
         let made = app.ask(MakeCode { kind }).await.unwrap();
         net.join_with(made, "phone", DeviceKind::Phone).await;
         let code = Hidden("K7Q4M2".into());
-        app.ask(TypeCode { code }).await.unwrap();
+        app.ask(TypeCode { code, device: None }).await.unwrap();
         let limit = Some(2);
         let log = app.ask(GetLog { limit, after: None }).await.unwrap();
         let did = log.items.iter().map(|it| it.what.as_str());
@@ -52,6 +53,43 @@ async fn a_code_and_the_log_come_from_an_older_gateway_too() {
         assert_eq!(did, ["asked to add a device", did[1]]);
         assert!(did[1].starts_with("paired the phone phone"), "{did:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_app_finds_the_gateway_and_an_app_lets_it_in_with_its_code() {
+    let net = Net::new().await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let seen = client::see_gateway(&net.address).await.unwrap();
+    assert_eq!(seen.gateway, net.gateway.id());
+    assert_eq!(
+        seen.name,
+        net.gateway.index().state.devices[&seen.gateway].name
+    );
+
+    let (key, code) = (DeviceKey::generate(), Code::generate());
+    let new = introduces(&key);
+    let device = new.id;
+    let (heard, mut is_heard) = watch::channel(None);
+    let (address, its_code) = (net.address.clone(), code.clone());
+    let joins = tokio::spawn(async move {
+        client::pair_once_let_in(&address, &its_code, new, None, heard).await
+    });
+    is_heard
+        .wait_for(|heard| *heard == Some(true))
+        .await
+        .unwrap();
+    let waiting = app.ask(GetIndex {}).await.unwrap().waiting;
+    let waiting: Vec<_> = waiting.iter().map(|it| (it.device, &it.name[..])).collect();
+    assert_eq!(waiting, [(device, "desktop")]);
+
+    let code = Hidden(code.reveal().to_owned());
+    let device = Some(device);
+    app.ask(TypeCode { code, device }).await.unwrap();
+    let (paired, _) = joins.await.unwrap().unwrap();
+    assert_eq!(paired.gateway, seen.gateway);
+    let index = app.ask(GetIndex {}).await.unwrap();
+    assert_eq!(index.waiting, []);
+    assert!(index.state.devices.contains_key(&paired.device));
 }
 
 async fn posts(address: &str, path: &str, body: Value) -> Value {

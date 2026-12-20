@@ -6,6 +6,7 @@ mod github;
 mod handoff;
 mod installer;
 mod let_in;
+mod meet;
 mod new_project;
 mod profile;
 mod reach;
@@ -64,6 +65,7 @@ use {
     bring::Bring,
     github::SigningIn,
     let_in::LetIn,
+    meet::Looking,
     new_project::Making,
     profile::Adding,
     reach::{Reaching, SwitchTo},
@@ -83,12 +85,18 @@ pub enum Step {
         folders: Option<CloneFolders>,
     },
     Welcome,
+    Meet,
+    LetIn(Box<LetIn>),
     Choose,
     Another {
+        whose: Whose,
         code: Code,
         by_hand: bool,
         typed: usize,
-        let_in: Option<LetIn>,
+    },
+    TooHere {
+        place: Pick,
+        settles: Option<DeviceId>,
     },
     Project {
         worker: Option<DeviceId>,
@@ -105,6 +113,13 @@ pub enum Step {
     Connector,
     Skills,
     GitHub(SigningIn),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Own,
+    New,
+    Either,
 }
 
 #[derive(Default)]
@@ -150,6 +165,7 @@ pub struct Setup {
     pub picked: Option<Pick>,
     pub here: Option<Standing>,
     pub systems: Option<Vec<wsl::System>>,
+    pub looking: Option<Looking>,
     pub shares: Option<bool>,
     pub stage: Stage,
     pub field: Entity<InputState>,
@@ -199,12 +215,12 @@ pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<
 }
 
 impl Step {
-    pub fn another() -> Self {
+    pub fn another(whose: Whose) -> Self {
         Self::Another {
+            whose,
             code: Code::generate(),
             by_hand: false,
             typed: 0,
-            let_in: None,
         }
     }
 }
@@ -221,7 +237,7 @@ fn standing_here() -> Option<Standing> {
 impl Setup {
     pub fn again(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let mut setup = Self::another_gateway(hub, window, cx);
-        setup.step = Step::another();
+        setup.step = Step::another(Whose::Either);
         setup.start_typing("atlas", window, cx);
         setup
     }
@@ -251,6 +267,7 @@ impl Setup {
             picked: None,
             here: None,
             systems: Some(vec![]),
+            looking: None,
             shares: None,
             stage: Stage::Asking,
             field: new_field(placeholder, window, cx),
@@ -280,6 +297,7 @@ impl Setup {
 
     pub fn first(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let mut setup = Self::unpaired(hub, window, cx);
+        setup.step = Step::Meet;
         if !hub.read(cx).prefs.welcomed {
             setup.step = Step::Welcome;
             setup.face = Some(cx.new(|_| Face::new()));
@@ -349,19 +367,23 @@ impl Setup {
         let was_let_in = self.stage.is_let_in();
         self.stage = self.stage.with(&hub.status);
         match &mut self.step {
-            Step::Choose | Step::Another { .. } if self.stage.is_let_in() => match &hub.status {
-                Status::Online if hub.index.state.real_projects().next().is_some() => Moved::Done,
-                Status::Online => {
-                    let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-                    gateway.map_or(Moved::No, Moved::Connected)
+            Step::Choose | Step::LetIn(_) | Step::Another { .. } if self.stage.is_let_in() => {
+                match &hub.status {
+                    Status::Online if hub.index.state.real_projects().next().is_some() => {
+                        Moved::Done
+                    }
+                    Status::Online => {
+                        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+                        gateway.map_or(Moved::No, Moved::Connected)
+                    }
+                    Status::TooOld => Moved::Done,
+                    Status::Connecting
+                    | Status::Offline(_)
+                    | Status::Refused(_)
+                    | Status::Suspended => Moved::No,
                 }
-                Status::TooOld => Moved::Done,
-                Status::Connecting
-                | Status::Offline(_)
-                | Status::Refused(_)
-                | Status::Suspended => Moved::No,
-            },
-            Step::Choose | Step::Another { .. } if was_let_in => {
+            }
+            Step::Choose | Step::LetIn(_) | Step::Another { .. } if was_let_in => {
                 self.waiting = false;
                 if let Status::Refused(why) = &hub.status {
                     self.trouble = Some(why.clone());
@@ -418,6 +440,19 @@ fn look_for_systems(cx: &mut Context<Shell>) {
 
 impl Shell {
     pub fn setup_moved(&mut self, moved: Moved, window: &mut Window, cx: &mut Context<Self>) {
+        let settles = match &moved {
+            Moved::Done if self.hub.read(cx).status == Status::Online => Some(None),
+            Moved::Connected(gateway) => Some(Some(*gateway)),
+            _ => None,
+        };
+        if let Some(settles) = settles
+            && let Some(place) = self.may_run_here_too()
+            && let Some(setup) = &mut self.setup
+        {
+            setup.waiting = false;
+            setup.step = Step::TooHere { place, settles };
+            return cx.notify();
+        }
         match moved {
             Moved::No => {}
             Moved::Done => {
@@ -429,7 +464,7 @@ impl Shell {
                 if let [app] = devices[..] {
                     self.hub.update(cx, |hub, cx| hub.added_here(app, cx));
                     let name = self.hub.read(cx).device_name(app);
-                    self.done_unseen(format!("{name} joined"), cx);
+                    self.done_unseen(format!("{name} connected"), cx);
                 }
             }
             Moved::Connected(gateway) => {
@@ -670,19 +705,23 @@ impl Shell {
                 self.hub.update(cx, |hub, cx| {
                     hub.remember(cx, |prefs| prefs.welcomed = true)
                 });
-                setup.step = Step::Choose;
+                setup.step = Step::Meet;
                 if let Some(face) = &setup.face {
                     face.update(cx, |face, cx| face.step_aside(cx));
                 }
-                self.use_the_gateway_here(cx);
+                self.meet(cx);
             }
-            Step::Choose | Step::Bring(_) => {}
+            Step::Meet | Step::LetIn(_) | Step::Choose | Step::TooHere { .. } | Step::Bring(_) => {}
             Step::Clones { .. } if typed.is_empty() => {}
             Step::Clones { worker, .. } => {
                 let worker = *worker;
                 self.save_clones(worker, typed, window, cx)
             }
-            Step::Another { .. } if ssh::is_host(&typed) && !setup::is_an_address(&typed) => {
+            Step::Another { .. }
+                if !setup::is_only_a_code(&typed)
+                    && ssh::is_host(&typed)
+                    && !setup::is_an_address(&typed) =>
+            {
                 self.reach(typed, window, cx)
             }
             Step::Another { code, by_hand, .. } => {
@@ -690,6 +729,10 @@ impl Shell {
                 let beside = setup.second.read(cx).value().trim().to_owned();
                 match client::read_invitation(&typed) {
                     _ if typed.is_empty() => {}
+                    None if setup::is_only_a_code(&typed) => {
+                        setup.trouble =
+                            Some("That's only the code. Paste the whole link.".into())
+                    }
                     _ if setup::is_a_command(&typed) => {
                         setup.trouble = Some(
                             "That's the command. Run it on the other device, then paste the link it prints"
@@ -745,6 +788,7 @@ impl Shell {
         (setup.trouble, setup.switch_to) = (None, None);
         match &mut setup.step {
             Step::Project { chosen, .. } => *chosen = None,
+            Step::Computer(new) if new.asks_for_a_code() => self.typed_new_code(window, cx),
             Step::Another { typed, .. } => {
                 let now = setup.field.read(cx).value();
                 let is_pasted = now.len() > *typed + 1 && now.contains("://");
@@ -770,7 +814,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn keep_diagnostics_answer(&mut self, cx: &mut Context<Self>) {
+    pub fn keep_diagnostics_answer(&mut self, cx: &mut Context<Self>) {
         if let Some(share) = self.setup.as_ref().and_then(|setup| setup.shares) {
             self.share_from_the_start(share, cx);
         }
@@ -786,23 +830,28 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn run_agents_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reach_another(&mut self, whose: Whose, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) else {
             return;
         };
         (setup.trouble, setup.picked) = (None, None);
-        setup.step = Step::another();
+        setup.step = Step::another(whose);
         setup.start_typing("atlas", window, cx);
         self.keep_diagnostics_answer(cx);
         cx.notify();
     }
 
-    pub fn back_to_choose(&mut self, cx: &mut Context<Self>) {
+    pub fn back_to_the_start(&mut self, cx: &mut Context<Self>) {
         if let Some(setup) = self.setup.as_mut().filter(|it| !it.stage.is_let_in()) {
+            let first = match setup.is_someones_first() {
+                true => Step::Meet,
+                false => Step::Choose,
+            };
             (setup.id, setup.waiting) = (next_id(), false);
-            (setup.trouble, setup.step, setup.picked) = (None, Step::Choose, None);
+            (setup.trouble, setup.step, setup.picked) = (None, first, None);
             setup.here = standing_here();
         }
+        self.meet(cx);
         cx.notify();
     }
 
@@ -810,7 +859,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.systems = Some(systems);
         }
-        self.use_the_gateway_here(cx);
+        self.meet(cx);
         cx.notify();
     }
 
@@ -1151,7 +1200,7 @@ impl Shell {
         let (title, mut content) = match &setup.step {
             Step::Connector => self.render_add_connector(setup, cx),
             Step::Skills => self.render_add_skills(setup, cx),
-            Step::Computer(_) => self.render_add_device(cx),
+            Step::Computer(_) => self.render_add_device(window, cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub(signing_in) => self.render_github(signing_in, cx),
             Step::Bring(_) => self.render_bring(cx),

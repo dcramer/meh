@@ -202,8 +202,9 @@ impl Shell {
         }));
     }
 
-    pub fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.toasts.all.is_empty() {
+    pub fn render_toasts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at_the_door = self.render_the_door(window, cx);
+        if self.toasts.all.is_empty() && at_the_door.is_empty() {
             return None;
         }
         let toasts = self.toasts.all.iter();
@@ -213,6 +214,7 @@ impl Shell {
             .flex_col()
             .items_end()
             .gap(px(8.))
+            .children(at_the_door)
             .children(toasts.map(|toast| self.render_toast(toast, cx)))
             .on_hover(cx.listener(|shell, is_over: &bool, _, _| {
                 shell.toasts.is_pointed_at = *is_over;

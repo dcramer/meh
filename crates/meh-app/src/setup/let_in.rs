@@ -1,7 +1,8 @@
 use crate::{
+    look::{MONO, look},
     setup::{Pick, Setup, Step, first_run::own_name},
     shell::Shell,
-    ui::{busy, sentence, text, trouble_line},
+    ui::{self, Weight, busy, heading, sentence, text, trouble_line},
 };
 use gpui_kit::*;
 use meh_desktop::{
@@ -11,19 +12,21 @@ use meh_desktop::{
 use meh_link::{api::ErrorCode, client::ClientError, keys::DeviceKey, pairing::Code};
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Duration};
-use tokio::task::JoinSet;
+use tokio::{sync::watch, task::JoinSet};
 
-pub const ANOTHER_WAY_IN: &str = "Or reach it with SSH, or paste a link from meh setup code";
 const LOOKS_AGAIN: Duration = Duration::from_secs(5);
 
 pub struct LetIn {
     gateway: ItsGateway,
-    trouble: Option<String>,
+    is_ours: bool,
+    code: Code,
+    is_heard: Option<bool>,
+    trouble: Option<ClientError>,
     _asking: Task<()>,
 }
 
 impl Setup {
-    fn is_someones_first(&self) -> bool {
+    pub fn is_someones_first(&self) -> bool {
         self.is_first_run() && self.leaving.is_none()
     }
 
@@ -42,18 +45,18 @@ impl Setup {
         standing.and_then(Standing::its_gateway)
     }
 
-    pub fn gateways_known_here(&self) -> Vec<(Pick, ItsGateway)> {
+    pub fn gateways_known_here(&self) -> Vec<ItsGateway> {
         let systems = self.systems.iter().flatten();
         let places = systems.map(|it| Pick::Wsl(it.name.clone()));
         let places = std::iter::once(Pick::Here).chain(places);
         let mut seen = BTreeSet::new();
         places
-            .filter_map(|place| Some((place.clone(), self.belongs_to(&place)?.clone())))
-            .filter(|(_, gateway)| seen.insert(gateway.id))
+            .filter_map(|place| self.belongs_to(&place).cloned())
+            .filter(|gateway| seen.insert(gateway.id))
             .collect()
     }
 
-    fn only_gateway_here(&self) -> Option<Pick> {
+    pub fn only_gateway_here(&self) -> Option<Pick> {
         let systems = self.systems.iter().flatten();
         let places = systems.map(|it| Pick::Wsl(it.name.clone()));
         let mut all = std::iter::once(Pick::Here)
@@ -71,41 +74,26 @@ pub fn place_name(place: &Pick) -> String {
 }
 
 impl Shell {
-    pub fn use_the_gateway_here(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.setup else { return };
-        let is_undecided = matches!(setup.step, Step::Choose)
-            && setup.is_someones_first()
-            && !setup.waiting
-            && setup.picked.is_none();
-        let Some(place) = setup.only_gateway_here().filter(|_| is_undecided) else {
+    pub fn ask_to_be_let_in(&mut self, gateway: ItsGateway, cx: &mut Context<Self>) {
+        let is_free = |setup: &&Setup| !setup.waiting && !setup.stage.is_let_in();
+        let Some(setup) = self.setup.as_ref().filter(is_free) else {
             return;
         };
-        setup.shares = None;
-        self.run_agents_on(place, cx);
-    }
-
-    pub fn ask_to_be_let_in(
-        &mut self,
-        gateway: ItsGateway,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_agents_elsewhere(window, cx);
-        if let Some(setup) = &self.setup {
-            setup.start_typing("you@192.168.1.24", window, cx);
-        }
+        let known = setup.gateways_known_here();
+        let is_ours = known.iter().any(|it| it.id == gateway.id);
         let asking = self.keep_asking(gateway.addresses.clone(), cx);
-        if let Some(Setup {
-            step: Step::Another { let_in, .. },
-            ..
-        }) = &mut self.setup
-        {
-            *let_in = Some(LetIn {
+        if let Some(setup) = &mut self.setup {
+            (setup.trouble, setup.picked) = (None, None);
+            setup.step = Step::LetIn(Box::new(LetIn {
                 gateway,
+                is_ours,
+                code: Code::generate(),
+                is_heard: None,
                 trouble: None,
                 _asking: asking,
-            });
+            }));
         }
+        self.keep_diagnostics_answer(cx);
         cx.notify();
     }
 
@@ -113,30 +101,45 @@ impl Shell {
         let runtime = self.hub.read(cx).runtime();
         let id = self.setup.as_ref().map(|setup| setup.id);
         cx.spawn(async move |shell, cx| {
+            let device = DeviceId::made_at(meh_client::now_ms());
+            let key = DeviceKey::generate();
             loop {
-                let Ok(Some(code)) = shell.update(cx, |shell, _| shell.code_shown(id)) else {
+                let Ok(Some(code)) = shell.update(cx, |shell, _| {
+                    let asks = shell.asks_to_be_let_in(id)?;
+                    Some(asks.code.clone())
+                }) else {
                     return;
                 };
-                let (device, key) = (
-                    DeviceId::made_at(meh_client::now_ms()),
-                    DeviceKey::generate(),
-                );
+                let (says, mut is_heard) = watch::channel(None);
                 let mut asking = JoinSet::new();
-                let asked = setup::pair_once_let_in(addresses.clone(), code, device, key.clone());
+                let asked =
+                    setup::ask_to_be_let_in(addresses.clone(), code, device, key.clone(), says);
                 asking.spawn_on(asked, &runtime);
-                let Some(Ok(answer)) = asking.join_next().await else {
-                    return;
+                let answer = loop {
+                    tokio::select! {
+                        answer = asking.join_next() => break answer,
+                        Ok(()) = is_heard.changed() => {
+                            let now = *is_heard.borrow_and_update();
+                            let _ = shell.update(cx, |shell, cx| {
+                                if let Some(asks) = shell.asks_to_be_let_in(id) {
+                                    (asks.is_heard, asks.trouble) = (now, None);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
                 };
+                let Some(Ok(answer)) = answer else { return };
                 let trouble = match answer {
                     Ok(paired) => {
                         let _ = shell.update(cx, |shell, cx| {
-                            match shell.setup.as_mut().filter(|it| Some(it.id) == id) {
-                                Some(setup) if !setup.stage.is_let_in() => {
-                                    (setup.waiting, setup.reaching) = (true, None);
-                                    shell.switch_to(paired, key, None, cx);
-                                }
-                                _ => shell.forget_there(paired, key, cx),
+                            if shell.asks_to_be_let_in(id).is_none() {
+                                return shell.forget_there(paired, key, cx);
                             }
+                            if let Some(setup) = &mut shell.setup {
+                                setup.waiting = true;
+                            }
+                            shell.switch_to(paired, key, None, cx);
                         });
                         return;
                     }
@@ -144,67 +147,92 @@ impl Shell {
                         code: ErrorCode::WrongCode | ErrorCode::CodeOver,
                         ..
                     }) => None,
-                    Err(error) => Some(error.to_string()),
+                    Err(error) => Some(error),
                 };
-                let is_new = trouble.is_none();
+                let waits = trouble.is_some();
                 let _ = shell.update(cx, |shell, cx| {
-                    shell.still_asks(id, trouble, is_new);
+                    if let Some(asks) = shell.asks_to_be_let_in(id) {
+                        if trouble.is_none() {
+                            asks.code = Code::generate();
+                        }
+                        asks.trouble = trouble;
+                    }
                     cx.notify();
                 });
-                cx.background_executor().timer(LOOKS_AGAIN).await;
+                if waits {
+                    cx.background_executor().timer(LOOKS_AGAIN).await;
+                }
             }
         })
     }
 
-    fn code_shown(&self, id: Option<u64>) -> Option<Code> {
-        let setup = self.setup.as_ref().filter(|it| Some(it.id) == id)?;
-        match &setup.step {
-            Step::Another { code, .. } if !setup.stage.is_let_in() => Some(code.clone()),
+    fn asks_to_be_let_in(&mut self, id: Option<u64>) -> Option<&mut LetIn> {
+        let setup = self.setup.as_mut().filter(|it| Some(it.id) == id)?;
+        match &mut setup.step {
+            Step::LetIn(let_in) if !setup.stage.is_let_in() => Some(let_in),
             _ => None,
         }
     }
 
-    fn still_asks(&mut self, id: Option<u64>, trouble: Option<String>, needs_a_code: bool) {
-        let setup = self.setup.as_mut().filter(|it| Some(it.id) == id);
-        if let Some(Setup {
-            step:
-                Step::Another {
-                    code,
-                    let_in: Some(let_in),
-                    ..
-                },
-            ..
-        }) = setup
-        {
-            let_in.trouble = trouble;
-            if needs_a_code {
-                *code = Code::generate();
-            }
-        }
-    }
-
-    pub fn render_let_in(
-        &self,
-        let_in: &LetIn,
-        code: &Code,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub fn render_let_in(&self, let_in: &LetIn, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let name = &let_in.gateway.name;
-        let words = "Open meh where you already use it. Go to Settings, Devices, Add device, and type this code there:";
-        let state = match &let_in.trouble {
-            Some(trouble) => trouble_line(&sentence(trouble), cx),
-            None => busy(format!("Waiting for {name} to let this app in"), cx),
+        let is_let_in = self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.stage.is_let_in());
+        if is_let_in {
+            return vec![
+                heading(format!("Connecting to {name}")).into_any_element(),
+                busy("Almost there", cx),
+            ];
+        }
+        let leave = match let_in.is_ours {
+            true => ui::button("start-fresh", "Start fresh", Weight::Quiet, cx)
+                .on_click(cx.listener(|shell, _, _, cx| shell.start_fresh(cx))),
+            false => ui::button("start-over", "Back", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, _, cx| shell.back_to_the_start(cx))),
         };
-        vec![
-            text(words, cx).into_any_element(),
-            self.command_box(code.reveal().to_owned(), cx),
-            state,
-        ]
-    }
-}
-
-impl LetIn {
-    pub fn title(&self) -> String {
-        format!("Connect to {}", self.gateway.name)
+        if let Some(trouble) = &let_in.trouble {
+            let gateway = let_in.gateway.clone();
+            let again = ui::button("again", "Try again", Weight::Main, cx).on_click(
+                cx.listener(move |shell, _, _, cx| shell.ask_to_be_let_in(gateway.clone(), cx)),
+            );
+            let is_known = matches!(trouble, ClientError::Unreachable { .. } | ClientError::Lost);
+            let why = (!is_known).then(|| trouble_line(&sentence(&trouble.to_string()), cx));
+            let buttons = div().flex().items_center().gap(px(8.));
+            let mut content = vec![heading(format!("Can't reach {name}")).into_any_element()];
+            content.extend(why);
+            content.push(buttons.child(again).child(leave).into_any_element());
+            return content;
+        }
+        let code = div()
+            .id("code")
+            .aria_label(let_in.code.reveal().to_owned())
+            .font_family(MONO)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(44.))
+            .line_height(relative(1.2))
+            .text_color(look(cx).text)
+            .child(let_in.code.reveal().to_owned());
+        let elsewhere = (let_in.is_heard == Some(false)).then(|| {
+            text("There, choose Settings, Devices, Add device, Computer.", cx).into_any_element()
+        });
+        let stuck = ui::button("stuck", "Can't get to it?", Weight::Quiet, cx)
+            .text_color(look(cx).quiet)
+            .on_click(cx.listener(|shell, _, window, cx| shell.reach_ones_own(window, cx)));
+        let foot = div()
+            .flex()
+            .items_center()
+            .child(leave)
+            .child(div().flex_1())
+            .child(stuck);
+        let mut content = vec![
+            heading("Type this on your other computer").into_any_element(),
+            code.into_any_element(),
+            busy(format!("Waiting for {name}"), cx),
+        ];
+        content.extend(elsewhere);
+        content.push(foot.into_any_element());
+        content
     }
 }

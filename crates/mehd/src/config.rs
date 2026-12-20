@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString, io, net::IpAddr, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration,
 };
+use tokio::sync::watch;
 
 const ANSWERS: Duration = Duration::from_secs(15);
 
@@ -269,7 +270,8 @@ impl Config {
             None => {
                 let code = Code::generate();
                 show(code.reveal());
-                client::pair_once_let_in(&address, &code, introduction, machine).await?
+                let (heard, _) = watch::channel(None);
+                client::pair_once_let_in(&address, &code, introduction, machine, heard).await?
             }
         };
         let _kept = key.replace(&home.0.join("device.key"))?;

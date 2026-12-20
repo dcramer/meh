@@ -278,7 +278,7 @@ pub async fn join(
     code: Option<&Code>,
 ) -> Result<()> {
     let show = |code: &str| {
-        eprintln!("In meh, go to Settings, Devices, Add device, and enter this code: {code}");
+        eprintln!("In meh, approve this device and type this code: {code}");
         eprintln!("Waiting. The code works once, for 10 minutes");
     };
     let joined = config.join(home, address, code, show).await;
