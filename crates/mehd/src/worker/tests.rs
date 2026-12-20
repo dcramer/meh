@@ -1939,7 +1939,8 @@ async fn waiting_again_for_the_same_takes_the_place_of_the_wait_before() {
         (Awaited::Review, Awaited::Review, true),
         (threads(&[one]), threads(&[one, two]), false),
         (Awaited::Checks, Awaited::Review, false),
-        (Awaited::Time, Awaited::Time, false),
+        (Awaited::Time, Awaited::Time, true),
+        (Awaited::Time, Awaited::Checks, false),
     ];
     for (first, again, is_replaced) in cases {
         let first = Wait {

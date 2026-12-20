@@ -123,8 +123,8 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%); }
 
 .entry.line { font-size: var(--control); line-height: 20px; color: var(--quiet); }
-.line:has(> .mark) { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: calc(var(--indent) - var(--mark)); }
-:is(.line, .from) .mark { display: flex; padding-top: 3px; }
+:is(.line, .fold):has(> .mark) { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: calc(var(--indent) - var(--mark)); }
+:is(.line, .fold, .from) .mark { display: flex; padding-top: 3px; }
 .line .button { height: 26px; margin: -3px 0 -3px 6px; }
 .held .held-by { color: var(--text); }
 .held .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

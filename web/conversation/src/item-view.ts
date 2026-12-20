@@ -2,9 +2,9 @@ import type { AppFrames } from "./app-frame.ts";
 import type { Asks, WholeSteps } from "./asks.ts";
 import type { Block, BlockRef, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards.ts";
-import { type IconName, el, patch, setIcon } from "./dom.ts";
+import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
-import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
+import { type Item, type ItemOf, type Picture, type Turn, isTimer, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
 import { ARE_SHOWN, Rest, isMany } from "./rest.ts";
@@ -69,6 +69,13 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
   return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
 }
 
+const noteMark = (item: ItemOf<"note" | "quiet">): IconName => (isTimer(item) ? "wait" : item.isDone ? "done" : "note");
+
+export function drawMark(item: ItemOf<"pr" | "quiet"> | undefined): SVGSVGElement {
+  if (item?.is === "pr") return prIcon(item.pr);
+  return icon(item ? noteMark(item) : "note");
+}
+
 const TRY_AGAIN_MS = 10_000;
 
 type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "yourTurn" | "contact" | "stopped" | "failed";
@@ -114,7 +121,7 @@ export class LineView implements ItemView {
         return ["model", words.modelChanged(item.choice, profile, names)];
       case "note":
       case "quiet":
-        return [item.isDone ? "done" : "note", ...drawSaid(item.text, send)];
+        return [noteMark(item), ...drawSaid(item.text, send)];
       case "yourTurn":
         return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {

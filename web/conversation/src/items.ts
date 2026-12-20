@@ -24,7 +24,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string; isDone?: boolean }
-  | { is: "quiet"; text: string; isDone?: boolean }
+  | { is: "quiet"; text: string; isDone?: boolean; isTimer?: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
   | { is: "away"; seq: number }
@@ -136,6 +136,17 @@ export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "re
 }
 
 export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";
+
+export const isTimer = (item: Item | undefined) => item?.is === "quiet" && item.isTimer === true;
+
+export function wokenBy({ items, leadCount }: Turn): ItemOf<"pr"> | ItemOf<"quiet"> | undefined {
+  return items.slice(0, leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
+}
+
+export function isUnseen(turn: Turn): boolean {
+  const news = turn.items.slice(0, turn.leadCount).filter(isNews);
+  return turn.quiet && news.every(isTimer) && stretches(turn).every(({ work }) => !work.size);
+}
 
 export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
   const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !isEmpty(item));

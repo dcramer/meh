@@ -259,7 +259,7 @@ pub const TOOLS: &[Tool] = &[
             argument(
                 "for",
                 Kind::OneOf(&["threads", "checks", "review", "time"]),
-                "Defaults to threads",
+                "Defaults to threads. A new time replaces the one before",
             ),
             argument("threads", Kind::List, "All of these, by name"),
             text(

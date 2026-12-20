@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPicture, isRunning, isUnseen, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -239,7 +239,7 @@ export class Turns {
         const isTold = this.#hasResultsOf(wait);
         this.#stopWaiting((one) => one === wait);
         if (!event.note || isTold) break;
-        const line = this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
+        const line = this.#say({ key, is: "quiet", text: event.note, isTimer: wait?.for.what === "time" }, at, this.#between(seq));
         this.#awaited = wait ? { wait, line } : null;
         break;
       }
@@ -551,7 +551,6 @@ export class Turns {
     }
     if (turn.state === "paused" && outcome === "interrupted") return this.#touch(turn);
     this.#stopClock(turn, at);
-    this.#finishedAt = at;
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
     if (outcome === "interrupted") {
@@ -559,6 +558,7 @@ export class Turns {
       turn.end = this.#stopped.item;
     }
     this.#close(turn);
+    if (!isUnseen(turn)) this.#finishedAt = at;
   }
 
   #close(turn: Turn) {

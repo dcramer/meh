@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PlanItem, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, PR, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, PR, isRunning, isTimer, wokenBy } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -92,11 +92,11 @@ export function repository(url: string): string {
 }
 
 export function nothingForYou(turn: Turn): string {
-  const news = turn.items.slice(0, turn.leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
+  const news = wokenBy(turn);
   const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.is === "quiet" ? news.text : "";
   if (!said) return "Nothing needed you.";
   const since = turn.sinceLastMs ?? 0;
-  if (since < 60_000) return `${said} Nothing needed you.`;
+  if (since < 60_000 || isTimer(news)) return `${said} Nothing needed you.`;
   const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
   return `${initial(duration(since))} later: ${lower} Nothing needed you.`;
 }

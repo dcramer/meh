@@ -364,6 +364,19 @@ test("a turn that had nothing for you is one quiet line, and nobody hears about 
   assert.equal(turn, "22 minutes later: checks on #482 passed. Nothing needed you.");
 });
 
+test("what woke a turn that had nothing for you has its icon", async () => {
+  const icons = async (scene: string) => {
+    const { tab } = await host.open(scene);
+    return tab.run<string[]>("return [...document.querySelectorAll('.fold > .mark .icon')].map((icon) => [...icon.classList].find((name) => name.startsWith('is-')))");
+  };
+  assert.deepEqual([await icons("quiet"), await icons("timers")], [["is-pull"], ["is-wait"]]);
+});
+
+test("a timer that went off for nothing leaves nothing to see", async () => {
+  const { tab } = await host.open("timers");
+  assert.deepEqual(await tab.run("const last = document.querySelector('.turn:last-child'); return [last.childElementCount, last.offsetHeight]"), [0, 0]);
+});
+
 test("a step opens to the end of what it printed, and all of it is a click away", async () => {
   const { tab } = await host.open("failure");
   await tab.run(`${unfold} ${frame}`);

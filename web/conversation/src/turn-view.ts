@@ -2,8 +2,8 @@ import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
-import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, lead, runningNow, stretches, textsOf } from "./items.ts";
+import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, isUnseen, lead, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -19,7 +19,7 @@ import * as words from "./words.ts";
 
 const A_SECOND = 1000;
 
-const hasFold = ({ quiet }: Turn, stretch: Stretch) => !stretch.settled || stretch.work.size > 0 || quiet || (answerIn(stretch) !== null && stretch.workedMs >= A_SECOND);
+const hasFold = (turn: Turn, stretch: Stretch) => !stretch.settled || stretch.work.size > 0 || (turn.quiet && !isUnseen(turn)) || (answerIn(stretch) !== null && stretch.workedMs >= A_SECOND);
 
 type Drawn = { view: ItemView; rev: number };
 
@@ -284,6 +284,7 @@ const isElsewhere = (item: Item) => item.is === "question" && item.state !== "dr
 class Fold {
   readonly el: HTMLElement;
   #context: ViewContext;
+  #mark = el("span", { class: "mark" });
   #said = el("span");
   #shown = "";
   #of: { turn: Turn; stretch: Stretch } | null = null;
@@ -305,6 +306,10 @@ class Fold {
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
+    if (turn.quiet) {
+      this.#mark.replaceChildren(drawMark(wokenBy(turn)));
+      this.el.prepend(this.#mark);
+    } else this.#mark.remove();
     const answer = answerIn(stretch);
     this.#stamp.el.hidden = !answer;
     if (answer) this.#stamp.show(answer.at, textsOf(answer.content).join("\n\n"));

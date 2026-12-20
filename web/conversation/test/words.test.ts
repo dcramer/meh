@@ -184,6 +184,9 @@ test("a turn with nothing for you says what woke it, and how long after the last
   };
   assert.equal(woken(), "Checks on #91 passed. Nothing needed you.");
   assert.equal(woken(you("a"), started, said("m"), finished), "2 minutes later: checks on #91 passed. Nothing needed you.");
+  const timer: EventKind = { kind: "waiting", id: "w", for: { what: "time" }, text: "60 minutes", until_ms: 0 };
+  const passed: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "60 minutes passed." };
+  assert.equal(nothingForYou(turnsOf(you("a"), started, timer, finished, passed, started, finished).last!), "60 minutes passed. Nothing needed you.");
 });
 
 test("what it goes on with by itself says when, as far as it's known", () => {

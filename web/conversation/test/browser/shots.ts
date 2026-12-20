@@ -59,6 +59,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "cut-short", scene: "cutShort", height: 620 },
   { name: "handed-back", scene: "handedBack", height: 760 },
   { name: "quiet", scene: "quiet", height: 560 },
+  { name: "timers", scene: "timers", height: 560 },
+  { name: "timers-open", scene: "timers", height: 560, do: unfold },
   { name: "screens", scene: "screens", height: 620 },
   { name: "finished", scene: "finished", height: 900 },
   { name: "pull-open", scene: "finished", height: 560, do: pull({ state: "open", status: "ready", title: "fix(auth): Share one refresh for each account, and stop trying again once somebody has signed out of it" }) },

@@ -267,7 +267,9 @@ impl Awaited {
                 threads.iter().all(|thread| others.contains(thread))
                     && others.iter().all(|thread| threads.contains(thread))
             }
-            (Self::Checks, Self::Checks) | (Self::Review, Self::Review) => true,
+            (Self::Checks, Self::Checks)
+            | (Self::Review, Self::Review)
+            | (Self::Time, Self::Time) => true,
             _ => false,
         }
     }

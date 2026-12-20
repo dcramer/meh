@@ -470,6 +470,28 @@ export function scenes(now: number): Record<string, Scene> {
       [15.5, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now, { pr: { ...pr, state: "open", status: "ready" } }),
 
+    timers: scene("Harness audit", [
+      [130, { kind: "user_message", id: "m1", device: DESK, content: text("Run the full check, and tell me when it's done.") }],
+      [130, { kind: "turn_started" }],
+      [129, { kind: "waiting", id: "w0", for: { what: "time" }, text: "60 minutes", until_ms: now - 69 * MINUTE }],
+      [128, { kind: "agent_message", id: "m2", content: text("It's running. I'll look again in an hour.") }],
+      [128, { kind: "turn_finished", outcome: "finished", usage }],
+      [69, { kind: "wait_over", id: "w0", end: "happened", note: "60 minutes passed." }],
+      [69, { kind: "turn_started" }],
+      [68.9, { kind: "step", id: "s1", action: "run", subject: "tail check.log", status: "done" }],
+      [68.8, { kind: "waiting", id: "w1", for: { what: "time" }, text: "60 minutes", until_ms: now - 9 * MINUTE }],
+      [68.8, { kind: "agent_message", id: "m3", content: text("Nothing for you.") }],
+      [68.7, { kind: "turn_finished", outcome: "finished", usage }],
+      [30, { kind: "user_message", id: "m4", device: DESK, content: text("Is it done?") }],
+      [30, { kind: "turn_started" }],
+      [29.8, { kind: "agent_message", id: "m5", content: text("Yes. All of it passed.") }],
+      [29.8, { kind: "turn_finished", outcome: "finished", usage }],
+      [9, { kind: "wait_over", id: "w1", end: "happened", note: "60 minutes passed." }],
+      [9, { kind: "turn_started" }],
+      [8.9, { kind: "agent_message", id: "m6", content: text("Nothing for you.") }],
+      [8.9, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
     everything: scene("Everything the page can show", [
       [2000, { kind: "user_message", id: "m1", device: DESK, content: [...text("Here's the chart from staging.\nWhat's wrong with it? See https://example.com/dash?a=1 and\n\n```\n# not a heading\nerror: *not emphasis*\n```"), { type: "image", mime: "image/svg+xml", data: { text: CHART }, name: "staging.png" }] }],
       [2000, { kind: "turn_started" }],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, lead, shownResults, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type Turn, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -666,6 +666,20 @@ test("a turn that a wait started may end without a word, and only its line is le
   assert.deepEqual(ends(replied("r"), said("m", "Nothing for you."), finished), [false, ["quiet", "reply"], 1]);
   assert.deepEqual(ends(asked, said("m", "Nothing for you."), finished), [false, ["quiet", "question", "said"], 1]);
   assert.deepEqual(ends(failed), [false, ["quiet", "failed"], 0]);
+});
+
+test("a timer that went off for nothing isn't seen, unless there's work to open", () => {
+  const timer = (id: string): EventKind => ({ kind: "waiting", id, for: { what: "time" }, text: "60 minutes", until_ms: 0 });
+  const over = (id: string): EventKind => ({ kind: "wait_over", id, end: "happened", note: "60 minutes passed." });
+  const before = [you("a"), started, timer("w"), said("m"), finished];
+  const nothing = [said("n", "Nothing for you."), finished];
+  const last = (...kinds: EventKind[]) => turnsOf(...before, ...kinds).last!;
+  assert.equal(isUnseen(last(over("w"), started, ...nothing)), true);
+  assert.equal(isUnseen(last(over("w"), started, step("1", "read", "a"), ...nothing)), false);
+  assert.equal(isUnseen(last(over("w"), started, said("n"), finished)), false);
+  assert.equal(isUnseen(last(news("Checks failed."), over("w"), started, ...nothing)), false);
+  const next = last(over("w"), started, ...nothing, over("x"), started, step("1", "read", "a"), ...nothing);
+  assert.equal(next.sinceLastMs, 6 * MINUTE, "since the last turn anyone saw");
 });
 
 test("a turn you or another thread asked for never ends without a word", () => {
