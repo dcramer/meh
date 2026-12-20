@@ -256,7 +256,7 @@ impl Shell {
             warnings.add(Tone::Failed, capital(&problem));
         }
         if self.has_failed_to_update(id, &update, cx) {
-            warnings.add(Tone::Failed, update.words);
+            warnings.add(Tone::Failed, self.what_it_waits_for(&update, cx));
         }
         if self.gateway(cx) == Some(id) && Reach::of(index, id) == Reach::OnlyItsPc {
             warnings.add(Tone::Note, "Only reachable from this PC");

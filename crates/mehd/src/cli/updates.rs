@@ -10,8 +10,10 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AskedUpdate, Handout, NewVersion, Step as Handing, WorkerInfo,
-        updates::{LookForRelease, UpdateDevices, UpdateItself},
+        AskedUpdate, NewVersion, WorkerInfo,
+        updates::{
+            Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
+        },
     },
     release::{KEYS, name as version_name},
 };
@@ -25,56 +27,66 @@ pub enum Whose {
     All,
 }
 
-pub fn say(update: &NewVersion, is_automatic: bool) -> String {
-    let version = version_name(&update.version);
-    match update.failure(is_automatic) {
-        Some(failure) => failure.trim_end_matches('.').to_owned(),
-        None if update.was_sent => format!("{version} is installing"),
-        None if is_automatic => format!("{version} is downloading"),
-        None => format!("{version} is out, waiting for your go-ahead"),
-    }
+pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Option<String> {
+    let next_try = |at| format!("Next try: {}", words::when(at, now));
+    let its = version_name(is.version()?);
+    Some(match is {
+        Updating::Ready { .. } => format!("{its} is ready, waiting for your go-ahead"),
+        Updating::Out { .. } => format!("{its} is out, waiting for your go-ahead"),
+        Updating::Downloads { .. } => format!("{its} is downloading"),
+        Updating::Installs { .. } => format!("{its} is installing"),
+        Updating::Restarting { version } if version.is_empty() => return None,
+        Updating::Restarting { .. } => format!("{its} is installing"),
+        Updating::Arriving { percent, .. } => {
+            format!("{its} is on its way to your gateway, {percent}%")
+        }
+        Updating::Sending { percent, .. } => format!("{its} is on its way, {percent}%"),
+        Updating::Waits {
+            after, again_ms, ..
+        } => match (after, again_ms) {
+            (Some(after), None) => format!("gets {its} after {}", name_of(*after)),
+            (Some(after), Some(again)) => {
+                let after = name_of(*after);
+                format!("gets {its} after {after}. {}", next_try(*again))
+            }
+            (None, Some(again)) => format!("{its} was cut off. {}", next_try(*again)),
+            (None, None) => format!("{its} is next"),
+        },
+        Updating::Failed {
+            how: Failing::NotSent,
+            again: Some(Again::At { at_ms }),
+            ..
+        } => format!("{}. {}", failure(is)?, next_try(*at_ms)),
+        Updating::Failed { .. } => failure(is)?,
+        Updating::Proving | Updating::Unknown => return None,
+    })
 }
 
-fn is_startable(update: &NewVersion) -> bool {
-    !update.is_given_up()
+fn failure(is: &Updating) -> Option<String> {
+    Some(is.failure()?.trim_end_matches('.').to_owned())
+}
+
+fn could_start(Known { info, update, .. }: &Known) -> bool {
+    let is_given_up = || {
+        let new = info.update.next.as_ref();
+        new.is_some_and(NewVersion::is_given_up)
+    };
+    let Some(update) = update else { return false };
+    match &update.is {
+        Updating::Failed { how, .. } => *how == Failing::NotSent || !is_given_up(),
+        Updating::Ready { .. }
+        | Updating::Out { .. }
+        | Updating::Downloads { .. }
+        | Updating::Installs { .. }
+        | Updating::Waits { .. } => true,
+        _ => false,
+    }
 }
 
 pub fn own(reach: &Reach) -> Result<DeviceId> {
     let none = || Problem::usage("this device has the app, but doesn't run mehd");
     let own = reach.own();
     own.ok_or_else(|| none().hint("meh update <device>, or meh update --all"))
-}
-
-fn say_handout(reach: &Reach, handout: &Handout, now: u64) -> String {
-    let version = version_name(&handout.version);
-    let after = handout.after.map(|id| reach.device_name(id));
-    let what = match (handout.step, after) {
-        (Handing::Arriving, _) => {
-            format!(
-                "{version} is on its way to your gateway, {}%",
-                handout.percent
-            )
-        }
-        (Handing::Sending, _) => format!("{version} is on its way, {}%", handout.percent),
-        (Handing::Ready, _) => format!("{version} is ready, waiting for your go-ahead"),
-        (_, Some(after)) => format!("gets {version} after {after}"),
-        _ if handout.problem.is_some() => format!("{version} couldn't be sent"),
-        _ if handout.again_ms.is_some() => format!("{version} was cut off"),
-        _ => format!("{version} is next"),
-    };
-    let why = handout
-        .problem
-        .as_deref()
-        .map(|why| why.trim_end_matches('.').to_owned());
-    let again = handout
-        .again_ms
-        .map(|at| format!("Next try: {}", words::when(at, now)));
-    let all = [Some(what), why, again].into_iter().flatten();
-    all.collect::<Vec<_>>().join(". ")
-}
-
-fn handout(reach: &Reach, id: DeviceId) -> Option<&Handout> {
-    reach.index.handouts.as_ref()?.get(&id)
 }
 
 async fn ask(reach: &Reach, devices: Vec<DeviceId>) -> Result<BTreeMap<DeviceId, AskedUpdate>> {
@@ -96,31 +108,29 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
         Whose::Own => vec![own(&reach)?],
     };
     let newest = newest(&reach).await;
-    let info = |id: &DeviceId| {
-        let mut info = reach.index.workers.get(id).cloned().unwrap_or_default();
-        if *id == reach.gateway() && info.update.next.is_none() {
-            info.update.next.clone_from(&newest);
+    let about = |id: &DeviceId| {
+        let info = reach.index.workers.get(id).cloned().unwrap_or_default();
+        let is_out = newest.clone().filter(|_| *id == reach.gateway());
+        let update = reach.index.update_of(*id).or(is_out);
+        Known {
+            id: *id,
+            info,
+            update,
         }
-        info
     };
-    let known: Vec<_> = wanted.iter().map(|id| (*id, info(id))).collect();
+    let known: Vec<_> = wanted.iter().map(about).collect();
     if check {
         return list(&reach, &known, out);
     }
-    if let [(id, info)] = known.as_slice()
+    if let [Known { id, info, .. }] = known.as_slice()
         && !info.online
     {
         return Err(devices::is_offline(&reach.device_name(*id), info));
     }
-    let starts = |info: &WorkerInfo| info.update.next.as_ref().is_some_and(is_startable);
-    let has_one = |id| {
-        let waits = [Handing::Ready, Handing::Waiting];
-        handout(&reach, id).is_some_and(|it| waits.contains(&it.step))
-    };
     let (ready, away): (Vec<_>, Vec<_>) = known
         .iter()
-        .filter(|(id, info)| starts(info) || has_one(*id))
-        .partition(|(_, info)| info.online);
+        .filter(|it| could_start(it))
+        .partition(|it| it.info.online);
     if ready.is_empty() && away.is_empty() {
         return list(&reach, &known, out);
     }
@@ -128,21 +138,17 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
     let mut failed = vec![];
     let mut answers = match ready.is_empty() {
         true => BTreeMap::new(),
-        false => ask(&reach, ready.iter().map(|(id, _)| *id).collect()).await?,
+        false => ask(&reach, ready.iter().map(|it| it.id).collect()).await?,
     };
-    for (id, info) in ready {
+    for Known { id, update, .. } in ready {
         let name = reach.device_name(*id);
         let answer = answers.remove(id).unwrap_or_default();
         if let Some(problem) = answer.problem {
             failed.push((name, Problem::from(problem)));
             continue;
         }
-        let known = info
-            .update
-            .next
-            .as_ref()
-            .map(|update| update.version.clone());
-        let known = known.unwrap_or_default();
+        let known = update.as_ref().and_then(|update| update.is.version());
+        let known = known.unwrap_or_default().to_owned();
         let version = Some(answer.version).filter(|version| !version.is_empty());
         let version = version.unwrap_or(known);
         let shown = version_name(&version);
@@ -157,14 +163,21 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
             "after": answer.after,
         }));
     }
-    for (id, info) in away {
+    for Known { id, info, update } in away {
         let name = reach.device_name(*id);
-        match handout(&reach, *id).filter(|it| it.step == Handing::Waiting) {
-            Some(its) => {
-                let version = version_name(&its.version);
+        match update.as_ref().map(|update| &update.is) {
+            Some(
+                Updating::Waits { version, .. }
+                | Updating::Failed {
+                    version,
+                    how: Failing::NotSent,
+                    ..
+                },
+            ) => {
+                let version = version_name(version);
                 out.say(format!("{name} is off, and gets {version} once it's back."));
             }
-            None => failed.push((name.clone(), devices::is_offline(&name, info))),
+            _ => failed.push((name.clone(), devices::is_offline(&name, info))),
         }
     }
     out.data(&data);
@@ -188,37 +201,41 @@ pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
     }
 }
 
-async fn newest(reach: &Reach) -> Option<NewVersion> {
+struct Known {
+    id: DeviceId,
+    info: WorkerInfo,
+    update: Option<UpdateState>,
+}
+
+async fn newest(reach: &Reach) -> Option<UpdateState> {
     let version = reach.ask(LookForRelease {}).await.ok()??;
-    Some(NewVersion {
+    let new = NewVersion {
         version,
         ..NewVersion::default()
+    };
+    Some(UpdateState {
+        is: Updating::by_itself(&new, !reach.index.state.no_updates),
+        ..UpdateState::default()
     })
 }
 
-fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()> {
-    let is_automatic = !reach.index.state.no_updates;
+fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     let mut data = vec![];
     let mut rows = vec![];
-    for (id, info) in known {
+    for Known { id, info, update } in known {
         let name = reach.device_name(*id);
-        let handout = handout(reach, *id);
-        let next = match (handout, &info.update.next) {
-            (Some(handout), _) => say_handout(reach, handout, now_ms()),
-            (None, Some(update)) => say(update, is_automatic),
-            (None, None) => "nothing newer that it knows of".to_owned(),
-        };
+        let next = update.as_ref();
+        let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
+        let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
-            "device": id, "name": name, "release": info.update.release, "update": info.update.next,
-            "online": info.online, "handout": handout,
+            "device": id, "name": name, "release": info.update.release, "online": info.online,
+            "update": update,
         }));
     }
     out.table(&rows);
     out.data(&data);
-    let is_none = known
-        .iter()
-        .all(|(id, info)| info.update.next.is_none() && handout(reach, *id).is_none());
+    let is_none = known.iter().all(|it| it.update.is_none());
     if is_none && KEYS.is_none() {
         out.say(
             "You built this one, so it doesn't look for updates. An app you built with a newer mehd can update it.",
@@ -234,31 +251,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whats_given_up_there_isnt_asked_for_again_also_while_its_off() {
+        let known = |online, was_sent, how| {
+            let mut info = WorkerInfo {
+                online,
+                ..WorkerInfo::default()
+            };
+            info.update.next = Some(NewVersion {
+                was_sent,
+                rolled_back: Some("crashed".into()),
+                ..NewVersion::default()
+            });
+            let is = Updating::Failed {
+                version: "0.4.3".into(),
+                how,
+                why: "crashed".into(),
+                again: None,
+                at_ms: None,
+            };
+            let update = Some(UpdateState {
+                is,
+                can: None,
+                when_its_back: !online,
+            });
+            let id = DeviceId::made_at(1);
+            Known { id, info, update }
+        };
+        for online in [true, false] {
+            assert!(!could_start(&known(online, true, Failing::RolledBack)));
+            assert!(could_start(&known(online, false, Failing::RolledBack)));
+            assert!(could_start(&known(online, true, Failing::NotSent)));
+        }
+    }
+
+    #[test]
     fn an_update_says_what_it_waits_for() {
         let update = |problem: Option<&str>| NewVersion {
             version: "0.4.3".into(),
             problem: problem.map(str::to_owned),
-            was_sent: false,
-            sum: String::new(),
             ..NewVersion::default()
         };
+        let said = |new: &NewVersion, is_automatic| {
+            let is = Updating::by_itself(new, is_automatic);
+            say(&is, |_| "atlas".to_owned(), 0).unwrap()
+        };
         assert_eq!(
-            say(&update(None), false),
+            said(&update(None), false),
             "0.4.3 is out, waiting for your go-ahead"
         );
-        assert_eq!(say(&update(None), true), "0.4.3 is downloading");
+        assert_eq!(said(&update(None), true), "0.4.3 is downloading");
         let sent = NewVersion {
             was_sent: true,
             ..update(None)
         };
-        assert_eq!(say(&sent, false), "0.4.3 is installing");
-        let failed = say(&update(Some("Update failed: no network")), true);
+        assert_eq!(said(&sent, false), "0.4.3 is installing");
+        let failed = said(&update(Some("Update failed: no network")), true);
         assert_eq!(failed, "0.4.3 is out. Update failed: no network");
         let crashed = NewVersion {
             rolled_back: Some("crashed".into()),
             ..update(None)
         };
-        let failure = crashed.failure(true).unwrap();
-        assert_eq!(format!("{}.", say(&crashed, true)), failure);
+        let failure = "0.4.3 crashed, so meh rolled it back. It'll try again within a day";
+        assert_eq!(said(&crashed, true), failure);
+
+        let handed = |after: Option<u64>, again_ms| {
+            let is = Updating::Waits {
+                version: "0.4.3".into(),
+                after: after.map(DeviceId::made_at),
+                again_ms,
+            };
+            say(&is, |_| "atlas".to_owned(), 0).unwrap()
+        };
+        assert_eq!(handed(Some(1), None), "gets 0.4.3 after atlas");
+        assert_eq!(handed(None, None), "0.4.3 is next");
+        assert!(handed(None, Some(9)).starts_with("0.4.3 was cut off. Next try: "));
+        let not_sent = Updating::Failed {
+            version: "0.4.3".into(),
+            how: Failing::NotSent,
+            why: "The disk is full.".into(),
+            again: Some(Again::At { at_ms: 9 }),
+            at_ms: None,
+        };
+        let not_sent = say(&not_sent, |_| String::new(), 0).unwrap();
+        let why = "0.4.3 couldn't be sent. The disk is full. Next try: ";
+        assert!(not_sent.starts_with(why), "{not_sent}");
     }
 }

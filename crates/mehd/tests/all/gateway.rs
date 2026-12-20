@@ -50,6 +50,7 @@ use mehd::{
         github::{App, Places},
         http,
         icons::Web,
+        updates,
     },
     home::Home,
     install, link,
@@ -630,7 +631,6 @@ async fn a_computer_has_only_the_agents_you_use() {
     let codex = |desk: &Desk| {
         let info = desk.info();
         let said: Vec<_> = info.agent_failures().collect();
-        assert_eq!(info.problems, said, "an older app only reads these");
         assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
         info.agents.failed_agents.unwrap().remove("Codex").unwrap()
     };
@@ -641,11 +641,7 @@ async fn a_computer_has_only_the_agents_you_use() {
     assert!(codex(&desk).is_outdated);
     desk.set_trouble(vec!["git is missing".into()]);
     let info = desk.info();
-    assert_eq!(
-        info.device_problems().collect::<Vec<_>>(),
-        ["git is missing"]
-    );
-    assert_eq!(info.problems.len(), 2);
+    assert_eq!(info.problems, ["git is missing"]);
 
     desk.use_agent(Harness::Codex, false);
     drop(desk);
@@ -1652,8 +1648,7 @@ async fn a_gateway_offers_its_version_once_that_is_proven() {
     let net = Net::new().await;
     let early = net.join("gpu-01", DeviceKind::Computer).await;
     let mut orders = early.stream::<Value>("/link/orders").await.unwrap();
-    net.gateway
-        .pass_on("Sent after anything it was offered".into());
+    updates::pass_on(&net.gateway, "Sent after anything it was offered".into());
     soon(async {
         loop {
             let order = orders.next().await.unwrap();
@@ -1665,7 +1660,7 @@ async fn a_gateway_offers_its_version_once_that_is_proven() {
     })
     .await;
 
-    net.gateway.offer_release();
+    updates::offer_release(&net.gateway);
     let late = net.join("gpu-02", DeviceKind::Computer).await;
     let later_orders = late.stream::<Value>("/link/orders").await.unwrap();
     for mut orders in [orders, later_orders] {
@@ -1687,7 +1682,7 @@ async fn workers_get_the_notice_their_gateway_has() {
     let net = Net::new().await;
     let early = net.join("gpu-01", DeviceKind::Computer).await;
     let early_orders = early.stream::<Value>("/link/orders").await.unwrap();
-    net.gateway.pass_on("meh notice 20".to_owned());
+    updates::pass_on(&net.gateway, "meh notice 20".to_owned());
     let late = net.join("gpu-02", DeviceKind::Computer).await;
     let late_orders = late.stream::<Value>("/link/orders").await.unwrap();
     for mut orders in [early_orders, late_orders] {
@@ -3317,6 +3312,10 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     let tried = async |connector| app.ask(TryConnector { connector }).await.unwrap();
     assert_eq!(tried(id).await.trouble, []);
+    until(&mut news, &mut index, |index| {
+        index.connector_tools.contains_key(&id)
+    })
+    .await;
     let described = app.ask(GetConnectorTools { connector: id }).await.unwrap();
     let names: Vec<_> = described.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find"]);

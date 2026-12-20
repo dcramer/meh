@@ -40,7 +40,7 @@ fn full_details_never_go_to_mehs_own() {
 }
 
 #[test]
-fn an_older_app_can_still_read_a_project() {
+fn an_older_worker_can_still_read_a_project() {
     let project = serde_json::to_value(Project::default()).unwrap();
     for list in ["allowed", "rules"] {
         assert_eq!(project[list], serde_json::json!([]), "{list}");

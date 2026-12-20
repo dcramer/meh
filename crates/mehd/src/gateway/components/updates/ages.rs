@@ -1,8 +1,11 @@
-use super::{
-    Core, Gateway, GatewayError, Keep,
-    save::{Step, While},
+use super::State;
+use crate::gateway::{
+    Result, Step, View,
+    base::{
+        Tx,
+        db::{keep, kept_or_dropped},
+    },
     shared::devices::raise,
-    store::{Store, StoreError},
 };
 use meh_link::{concern::Concern, release::Version};
 use meh_proto::id::DeviceId;
@@ -29,8 +32,8 @@ pub struct Ages {
 }
 
 impl Ages {
-    pub fn open(store: &Store, own: &Version, now: u64) -> Result<Self, StoreError> {
-        let mut ran = store.kept::<Version, u64>(RAN)?;
+    pub fn load(tx: &Tx, own: &Version, now: u64) -> Result<Self> {
+        let mut ran = kept_or_dropped::<Version, u64>(tx, RAN)?;
         let was_known = ran.keys().copied().collect::<BTreeSet<_>>();
         ran.retain(|version, _| version <= own);
         ran.entry(*own).or_insert(now);
@@ -40,10 +43,10 @@ impl Ages {
             ran.retain(|version, _| *version >= newest_old);
         }
         for gone in was_known.iter().filter(|it| !ran.contains_key(it)) {
-            store.keep(RAN, gone, None::<&u64>)?;
+            keep(tx, RAN, gone, None::<&u64>)?;
         }
         if !was_known.contains(own) {
-            store.keep(RAN, own, ran.get(own))?;
+            keep(tx, RAN, own, ran.get(own))?;
         }
         Ok(Self {
             ran,
@@ -59,7 +62,7 @@ impl Ages {
         newer.any(|(_, at)| since(*at, now) >= ms(MAY_BE_BEHIND))
     }
 
-    pub fn went(&mut self, device: DeviceId) {
+    pub fn forget(&mut self, device: DeviceId) {
         self.behind.remove(&device);
     }
 
@@ -69,70 +72,57 @@ impl Ages {
     }
 }
 
-impl Core {
-    fn turns_outdated(&mut self, worker: DeviceId, now: u64) -> bool {
-        let info = self.index.workers.get(&worker);
-        let too_old =
-            info.filter(|info| info.online && self.ages.is_too_old(&info.update.release, now));
-        let Some(info) = too_old else {
-            self.ages.behind.remove(&worker);
-            return false;
-        };
-        let by_itself = !self.settings.state().no_updates;
-        let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
-        let is_coming = update.is_some_and(|new| by_itself || new.was_sent);
-        let is_busy_with_it = is_coming || info.update.is_proving;
-        let had_time = self.ages.had_time(worker, now);
-        !is_busy_with_it && (had_time || !by_itself)
-    }
-
-    fn is_outdated_by_now(&mut self, worker: DeviceId) -> Result<(), GatewayError> {
-        self.save(While::ItMoves, Keep::ForSure, |step| {
-            raise(step, worker, Concern::Outdated).map(drop)
-        })
-    }
-
-    fn is_current_by_now(&mut self, worker: DeviceId, now: u64) -> Result<(), GatewayError> {
-        let Some(info) = self.index.workers.get(&worker) else {
-            return Ok(());
-        };
-        let release = info.update.release.clone();
-        self.save(While::ItMoves, Keep::ForSure, |step| {
-            is_current(step, worker, &release, now)
-        })
-    }
+fn turns_outdated(view: &mut View, worker: DeviceId, now: u64) -> bool {
+    let info = view.index().workers.get(&worker);
+    let is_too_old = |release: &str| view.mine::<State>().ages.is_too_old(release, now);
+    let too_old = info.filter(|info| info.online && is_too_old(&info.update.release));
+    let Some(info) = too_old else {
+        view.mine_mut::<State>().ages.forget(worker);
+        return false;
+    };
+    let by_itself = !view.index().state.no_updates;
+    let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
+    let is_coming = update.is_some_and(|new| by_itself || new.was_sent);
+    let is_busy_with_it = is_coming || info.update.is_proving;
+    let had_time = view.mine_mut::<State>().ages.had_time(worker, now);
+    !is_busy_with_it && (had_time || !by_itself)
 }
 
-impl Gateway {
-    pub fn look_at_ages(&self, now: u64) {
-        let mut core = self.core();
-        let workers = core.index.workers.keys().copied();
-        let others: Vec<_> = workers.filter(|id| *id != self.0.own).collect();
-        for worker in others {
-            let device = core.settings.state().devices.get(&worker);
-            let is_outdated = device.is_some_and(|device| device.is_outdated());
-            let done = match core.turns_outdated(worker, now) {
-                true => core.is_outdated_by_now(worker),
-                false if is_outdated => core.is_current_by_now(worker, now),
-                false => Ok(()),
-            };
-            if let Err(error) = done {
-                meh_telemetry::report!(error, "couldn't say that a device is outdated");
-            }
-        }
-    }
+pub fn who_is_outdated(view: &mut View, now: u64) -> Vec<(DeviceId, bool)> {
+    let own = view.own();
+    let workers = view.index().workers.keys().copied();
+    let others: Vec<_> = workers.filter(|id| *id != own).collect();
+    let turns = others.into_iter().filter_map(|worker| {
+        let is_outdated = turns_outdated(view, worker, now);
+        let was = view.index().state.devices.get(&worker)?.is_outdated();
+        let is_news = match is_outdated {
+            true => !was,
+            false => was && is_current_by(view, worker, now),
+        };
+        is_news.then_some((worker, is_outdated))
+    });
+    turns.collect()
 }
 
-pub(super) fn is_current(
-    step: &mut Step,
-    worker: DeviceId,
-    release: &str,
-    now: u64,
-) -> Result<(), GatewayError> {
+fn is_current_by(view: &View, worker: DeviceId, now: u64) -> bool {
+    let info = view.index().workers.get(&worker);
+    let ages = &view.mine::<State>().ages;
+    info.is_some_and(|info| !ages.is_too_old(&info.update.release, now))
+}
+
+pub fn is_current(step: &mut Step, worker: DeviceId, release: &str) -> Result<()> {
     let device = step.settings().devices.get(&worker);
-    let is_outdated = device.is_some_and(|device| device.is_outdated());
-    if !is_outdated || step.not_redone().ages.is_too_old(release, now) {
-        return Ok(());
+    let was_outdated = device.is_some_and(|device| device.is_outdated());
+    let now = step.now_ms();
+    match was_outdated && !step.mine::<State>().ages.is_too_old(release, now) {
+        true => is_outdated(step, worker, false),
+        false => Ok(()),
+    }
+}
+
+pub fn is_outdated(step: &mut Step, worker: DeviceId, is_outdated: bool) -> Result<()> {
+    if is_outdated {
+        return raise(step, worker, Concern::Outdated).map(drop);
     }
     step.edit(|state| {
         if let Some(device) = state.devices.get_mut(&worker) {
@@ -145,6 +135,7 @@ pub(super) fn is_current(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::{Keep, base::db::kept, store::Store};
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -164,7 +155,10 @@ mod tests {
         }
 
         fn opens(&self, own: &str, day: u64) -> Ages {
-            Ages::open(&self.store, &own.parse().unwrap(), day * DAY).unwrap()
+            let tx = self.store.begin(Keep::Soon).unwrap();
+            let ages = Ages::load(&tx, &own.parse().unwrap(), day * DAY).unwrap();
+            tx.commit().unwrap();
+            ages
         }
     }
 
@@ -190,8 +184,11 @@ mod tests {
         let bench = Bench::new();
         let open = |own, day| {
             bench.opens(own, day);
-            let kept = bench.store.kept::<Version, u64>(RAN).unwrap().into_keys();
-            kept.map(|it| it.to_string()).collect::<Vec<_>>()
+            let kept = bench.store.read(|db| kept::<Version, u64>(db, RAN));
+            kept.unwrap()
+                .into_keys()
+                .map(|it| it.to_string())
+                .collect::<Vec<_>>()
         };
         open("1.0.0", 0);
         open("1.1.0", 1);

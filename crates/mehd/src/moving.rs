@@ -483,7 +483,7 @@ pub fn forget(home: &Home, points: bool) {
     }
     if !points {
         trial::forget_gateway(home);
-        let _ = std::fs::remove_dir_all(crate::gateway::builds_folder(&home.0));
+        let _ = std::fs::remove_dir_all(crate::gateway::updates::folder(&home.0));
     }
 }
 

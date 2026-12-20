@@ -23,6 +23,7 @@ use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
+use mehd::gateway::github;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Write, process::Stdio};
 use tokio::sync::watch;
@@ -480,12 +481,12 @@ async fn opens(by: &ByHand, into: &str, from: &str) -> bool {
         body: String::new(),
         draft: false,
     };
-    let opened = by.gateway.open_pr(by.worker, new).await;
+    let opened = github::open(&by.gateway, by.worker, new).await;
     !opened.is_err_and(|error| error.to_string().contains("one of this device's"))
 }
 
 async fn reaches(by: &ByHand, name: &str) -> bool {
-    let carries = by.gateway.carries(by.worker, name);
+    let carries = github::carries(&by.gateway, by.worker, name);
     assert_eq!(
         carries,
         opens(by, name, name).await,
@@ -566,10 +567,10 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let shown = serde_json::to_string(&index).unwrap();
     assert!(!shown.contains("gho-") && !shown.contains("ghr-"));
 
-    gateway.renew_github().await;
+    github::renew_now(gateway).await;
     assert_eq!(github.how.lock().unwrap().issued, 1, "it's still good");
     gateway.end_github_soon();
-    gateway.renew_github().await;
+    github::renew_now(gateway).await;
     assert_eq!(gateway.github_token().unwrap().0, "gho-2");
     let (own, key) = (gateway.id(), gateway.key().clone());
     let folder = remote.net.dir.join("atlas");
@@ -592,19 +593,19 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let without = without.unwrap();
     tokio::spawn(without.clone().works());
     without.end_github_soon();
-    without.renew_github().await;
+    github::renew_now(&without).await;
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
     assert_eq!(without.github_token().unwrap().0, "gho-2");
     without.lose_github_token();
-    without.renew_github().await;
+    github::renew_now(&without).await;
     let account = without.index().github.clone();
     assert!(account.is_over, "it can't get another");
     drop(without);
 
     github.set(|how| how.revoked = true);
     gateway.end_github_soon();
-    gateway.renew_github().await;
+    github::renew_now(gateway).await;
     until(&mut news, &mut index, |index| index.github.is_over).await;
     assert!(gateway.github_token().is_none());
     sign_in(&github, app, &mut news, &mut index).await;
@@ -885,7 +886,9 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     until(&mut news, &mut index, away).await;
     github.change(482, checked(Some("FAILURE")));
     let gateway = &remote.net.gateway;
-    gateway.pr(&number(482), Duration::ZERO).await.unwrap();
+    github::get(gateway, &number(482), Duration::ZERO)
+        .await
+        .unwrap();
     let summary = || remote.desk.worker().summary(thread).unwrap();
     assert_eq!(summary().pr.unwrap().checks, Checks::Passing);
 

@@ -5,7 +5,7 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, keep, kept, open, parse},
+        db::{begin, copy, empty_log, open, parse},
         log,
         secrets::{self, Secrets},
     },
@@ -26,7 +26,7 @@ use meh_proto::{
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, Params, Statement};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -124,12 +124,6 @@ impl Database {
     fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
         self.0.prepare(sql)
     }
-}
-
-pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> {
-    let id = profile.to_string();
-    db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
-    Ok(())
 }
 
 pub fn look(path: &Path) -> Result<Settings> {
@@ -280,20 +274,22 @@ impl Store {
         self.pairs("SELECT profile, readings FROM quotas")
     }
 
+    #[cfg(test)]
     pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
         &self,
         kind: &str,
     ) -> Result<BTreeMap<K, V>> {
-        kept(&self.fast.0, kind)
+        super::base::db::kept(&self.fast.0, kind)
     }
 
+    #[cfg(test)]
     pub fn keep(
         &self,
         kind: &str,
         id: &impl ToString,
-        held: Option<&impl Serialize>,
+        held: Option<&impl serde::Serialize>,
     ) -> Result<()> {
-        aside(|| keep(&self.fast.0, kind, id, held))
+        aside(|| super::base::db::keep(&self.fast.0, kind, id, held))
     }
 
     fn pairs<K: FromStr + Ord, V: DeserializeOwned>(&self, sql: &str) -> Result<BTreeMap<K, V>> {
@@ -697,8 +693,6 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(logged(&store)[0].1, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
-        forget_profile(&store.durable.0, profile).unwrap();
-        assert!(store.quotas().unwrap().is_empty());
         for (kind, held) in [("book", "one"), ("film", "two")] {
             store.keep(kind, &7, Some(&held)).unwrap();
         }

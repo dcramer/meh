@@ -12,6 +12,7 @@ mod state;
 mod store;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod trying;
 
 use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
@@ -25,6 +26,7 @@ pub use serving::{ask, serve};
 pub use sign_ins::{Error as SignInError, keep_unsaved, renew_now, to_lend};
 pub use state::{cleaned, show_each};
 pub use store::{SERVICES, TOOLS, own_servers_are_connectors_for_one_project};
+pub use tools::{ask_for_new_tools, nobody_looked_in_the_future};
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
 
@@ -38,6 +40,7 @@ pub struct State {
     sign_ins: sign_ins::SignIns,
     icons: icons::Icons,
     services: serving::Services,
+    asking: tools::Asking,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +148,7 @@ pub fn forget_device(step: &mut Step, gone: DeviceId) {
             *worker != gone && !by.is_empty()
         });
         state.sign_ins.went(gone);
+        state.asking.forget(gone);
     });
 }
 

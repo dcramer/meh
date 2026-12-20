@@ -7,6 +7,7 @@ mod starting;
 mod store;
 
 pub use brought::{Reported, heard};
+pub use names::NowCalled;
 pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
 #[cfg(test)]

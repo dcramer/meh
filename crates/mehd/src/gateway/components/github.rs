@@ -28,6 +28,7 @@ use meh_proto::{id::DeviceId, known::Known};
 use std::time::Duration;
 use tokio::time::timeout;
 
+pub use crate::gateway::shared::github::{App, GitHub, Places};
 pub use asking::{peek, read};
 pub use clicks::note_click;
 pub use git::{carries, carry};

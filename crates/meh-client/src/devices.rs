@@ -1,166 +1,115 @@
 use crate::{limits::capital, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
-    api::{AppInfo, Handout, Index, NewVersion, Step, WorkerInfo},
+    api::{
+        AppInfo, Index, WorkerInfo,
+        updates::{Again, Failing, UpdateState, Updating},
+    },
     load::Load,
-    release::{Version, name as version_name},
+    release::name as version_name,
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
 mod trials;
+pub use meh_link::api::updates::{Act, Percent};
 pub use trials::Trials;
 
-pub type Percent = u8;
+const WHEN_ITS_BACK: &str = "Updates when it's back";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act {
-    Update,
-    TryAgain,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Update {
-    pub words: String,
-    pub act: Option<Act>,
-    pub is_restarting: bool,
-    pub is_proving: bool,
-    pub sending: Option<Percent>,
-    pub went_wrong: bool,
-    pub starts_itself: bool,
-}
-
-pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
-    let Some(info) = index.workers.get(&id) else {
-        return Update::default();
-    };
-    if info.update.is_restarting {
-        return Update {
-            is_restarting: true,
-            ..Update::default()
-        };
+pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> String {
+    if update.when_its_back {
+        return WHEN_ITS_BACK.to_owned();
     }
-    if info.update.is_proving && info.online {
-        return Update {
-            is_proving: true,
-            ..Update::default()
-        };
-    }
-    if let Some(handout) = index.handouts.as_ref().and_then(|all| all.get(&id)) {
-        return from_the_gateway(index, info, handout, now);
-    }
-    from_itself(index, info)
-}
-
-fn is_ready(info: &WorkerInfo, version: &str) -> String {
-    let has = version_name(version);
-    match read(&info.update.release) == read(version) {
-        true => format!("A different {has} is ready to install."),
-        false => format!("{} is ready to install.", capital(&has)),
-    }
-}
-
-fn from_the_gateway(index: &Index, info: &WorkerInfo, handout: &Handout, now: u64) -> Update {
-    let is_going = Update {
-        starts_itself: info.online,
-        ..Update::default()
-    };
-    let version = capital(&version_name(&handout.version));
-    match handout.step {
-        _ if !info.online && handout.step != Step::Ready => Update {
-            words: WHEN_ITS_BACK.to_owned(),
-            ..is_going
-        },
-        Step::Sending => Update {
-            sending: Some(handout.percent),
-            ..is_going
-        },
-        Step::Arriving => Update {
-            words: format!(
-                "{version} is on its way to your gateway, {}%",
-                handout.percent
-            ),
-            ..is_going
-        },
-        Step::Ready => Update {
-            words: is_ready(info, &handout.version),
-            act: info.online.then_some(Act::Update),
-            ..Update::default()
-        },
-        Step::Waiting | Step::Other => {
-            let after = handout.after.and_then(|id| index.state.devices.get(&id));
-            let again = handout
-                .again_ms
-                .map(|again| format!("Next try: {}", words::when(again, now)));
-            let words = match (&handout.problem, again, after) {
-                (Some(problem), again, _) => {
-                    let why = capital(problem.trim_end_matches('.'));
-                    let again = again.unwrap_or_default();
-                    format!("{version} couldn't be sent. {why}. {again}")
-                }
-                (None, Some(again), _) => format!("{version} was cut off. {again}"),
-                (None, None, Some(after)) => format!("Updates after {}", after.name),
-                (None, None, None) => format!("{version} is next"),
-            };
-            Update {
-                words: words.trim_end().to_owned(),
-                act: handout.again_ms.map(|_| Act::TryAgain),
-                went_wrong: handout.problem.is_some(),
-                starts_itself: handout.problem.is_none(),
-                ..Update::default()
+    let named = |version: &str| capital(&version_name(version));
+    let next_try = |at| format!("Next try: {}", words::when(at, now));
+    match &update.is {
+        Updating::Ready {
+            version,
+            is_same_number: true,
+        } => {
+            let has = version_name(version);
+            format!("A different {has} is ready to install.")
+        }
+        Updating::Ready { version, .. } => format!("{} is ready to install.", named(version)),
+        Updating::Out { version } => format!("{} is out.", named(version)),
+        Updating::Downloads { version } => format!("{} is downloading.", named(version)),
+        Updating::Installs { version } => format!("{} is installing.", named(version)),
+        Updating::Arriving { version, percent } => {
+            let version = named(version);
+            format!("{version} is on its way to your gateway, {percent}%")
+        }
+        Updating::Waits {
+            version,
+            after,
+            again_ms,
+        } => {
+            let version = named(version);
+            let after = after.and_then(|id| index.state.devices.get(&id));
+            match (again_ms, after) {
+                (Some(again), _) => format!("{version} was cut off. {}", next_try(*again)),
+                (None, Some(after)) => format!("Updates after {}", after.name),
+                (None, None) => format!("{version} is next"),
             }
         }
+        Updating::Failed {
+            version,
+            how: Failing::NotSent,
+            why,
+            again,
+            ..
+        } => {
+            let (version, why) = (named(version), capital(why.trim_end_matches('.')));
+            let again = match again {
+                Some(Again::At { at_ms }) => format!(" {}", next_try(*at_ms)),
+                _ => String::new(),
+            };
+            format!("{version} couldn't be sent. {why}.{again}")
+        }
+        failed @ Updating::Failed { .. } => capital(&failed.failure().unwrap_or_default()),
+        Updating::Sending { .. }
+        | Updating::Restarting { .. }
+        | Updating::Proving
+        | Updating::Unknown => String::new(),
     }
 }
 
 const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
 
 pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
-    let info = index.workers.get(&id);
-    info.is_some_and(|info| info.update.is_restarting) && gone_for < RESTARTS_WITHIN
+    let is_restarting = |update: UpdateState| matches!(update.is, Updating::Restarting { .. });
+    index.update_of(id).is_some_and(is_restarting) && gone_for < RESTARTS_WITHIN
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Asked {
-    version: String,
-    failed_at: Option<u64>,
-    handout: Option<Handout>,
+pub struct Asked(Updating);
+
+fn does_it_itself(is: &Updating) -> bool {
+    matches!(
+        is,
+        Updating::Out { .. } | Updating::Downloads { .. } | Updating::Installs { .. }
+    )
+}
+
+fn failed_by_itself(is: &Updating) -> bool {
+    matches!(is, Updating::Failed { how, .. } if *how != Failing::NotSent)
 }
 
 impl Asked {
     pub fn to_start(index: &Index, id: DeviceId) -> Option<Self> {
-        let info = index.workers.get(&id).filter(|info| info.online)?;
-        let handout = index.handouts.as_ref().and_then(|all| all.get(&id));
-        if let Some(handout) = handout {
-            return Some(Self {
-                version: handout.version.clone(),
-                failed_at: None,
-                handout: Some(handout.clone()),
-            });
-        }
-        let new = info.update.next.as_ref()?;
-        Some(Self {
-            version: new.version.clone(),
-            failed_at: new.failed_at(),
-            handout: None,
-        })
+        let is = index.update_of(id).filter(|_| is_online(index, id))?.is;
+        is.version().is_some().then_some(Self(is))
     }
 
     pub fn goes_on(&mut self, index: &Index, id: DeviceId) -> bool {
-        let is_proving = index
-            .workers
-            .get(&id)
-            .is_some_and(|info| info.update.is_proving);
-        let now = Self::to_start(index, id).filter(|_| !is_proving);
-        let Some(now) = now.filter(|now| now.version == self.version) else {
+        let Some(Self(now)) = Self::to_start(index, id) else {
             return false;
         };
-        if self.handout != now.handout {
-            return false;
-        }
-        let has_failed = now.failed_at.is_some() && now.failed_at != self.failed_at;
-        self.failed_at = now.failed_at;
-        !has_failed
+        let was_its_own = does_it_itself(&self.0) || failed_by_itself(&self.0);
+        let gets_it = was_its_own && does_it_itself(&now) && now.version() == self.0.version();
+        let goes_on = gets_it || now == self.0;
+        self.0 = now;
+        goes_on
     }
 }
 
@@ -191,7 +140,7 @@ impl Sign {
     }
 }
 
-pub fn sign(update: &Update, is_asked: bool, name: &str) -> Option<Sign> {
+pub fn sign(update: &UpdateState, waits: &str, is_asked: bool, name: &str) -> Option<Sign> {
     let still = |shows, words: &str| {
         Some(Sign {
             shows,
@@ -199,77 +148,34 @@ pub fn sign(update: &Update, is_asked: bool, name: &str) -> Option<Sign> {
             act: None,
         })
     };
-    if update.is_proving {
-        return still(Shows::Proving, "Updating. Making sure it works.");
+    match &update.is {
+        Updating::Proving => return still(Shows::Proving, "Updating. Making sure it works."),
+        Updating::Restarting { .. } => {}
+        _ if is_asked => {}
+        Updating::Sending { percent, .. } if !update.when_its_back => {
+            return still(Shows::Sending(*percent), &format!("Updating, {percent}%"));
+        }
+        _ => {
+            let goes_by_itself = update.goes_by_itself();
+            let Some(act) = update.can else {
+                return goes_by_itself.then(|| still(Shows::Waiting, waits))?;
+            };
+            let words = match act {
+                Act::TryAgain if update.has_failed() => format!("Try again on {name}"),
+                Act::TryAgain => format!("{waits} Click to try now."),
+                Act::Update => format!("Update {name}. {waits}"),
+            };
+            return Some(Sign {
+                shows: match goes_by_itself {
+                    true => Shows::Waiting,
+                    false => Shows::Ready,
+                },
+                words,
+                act: Some(act),
+            });
+        }
     }
-    if update.is_restarting || is_asked {
-        return still(Shows::Restarting, "Updating. It'll restart itself.");
-    }
-    if let Some(percent) = update.sending {
-        return still(Shows::Sending(percent), &format!("Updating, {percent}%"));
-    }
-    let Some(act) = update.act else {
-        return update
-            .starts_itself
-            .then(|| still(Shows::Waiting, &update.words))?;
-    };
-    let words = match act {
-        Act::TryAgain if update.went_wrong => format!("Try again on {name}"),
-        Act::TryAgain => format!("{} Click to try now.", update.words),
-        _ if update.went_wrong => format!("Update {name}"),
-        _ => format!("Update {name}. {}", update.words),
-    };
-    Some(Sign {
-        shows: match update.starts_itself {
-            true => Shows::Waiting,
-            false => Shows::Ready,
-        },
-        words,
-        act: Some(act),
-    })
-}
-
-fn from_itself(index: &Index, info: &WorkerInfo) -> Update {
-    let is_automatic = !index.state.no_updates;
-    let Some(new) = &info.update.next else {
-        return Update::default();
-    };
-    let went_wrong = info.online && new.went_wrong();
-    let starts_itself = info.online && !went_wrong && (is_automatic || new.was_sent);
-    let act = match went_wrong {
-        true if new.is_given_up() => None,
-        true => Some(Act::TryAgain),
-        false if starts_itself => None,
-        false => Some(Act::Update),
-    };
-    Update {
-        words: match info.online {
-            true => new_version(new, is_automatic),
-            false => WHEN_ITS_BACK.to_owned(),
-        },
-        act: act.filter(|_| info.online),
-        went_wrong,
-        starts_itself,
-        ..Update::default()
-    }
-}
-
-const WHEN_ITS_BACK: &str = "Updates when it's back";
-
-fn read(version: &str) -> Option<Version> {
-    version.parse().ok()
-}
-
-fn new_version(new: &NewVersion, is_automatic: bool) -> String {
-    if let Some(failure) = new.failure(is_automatic) {
-        return capital(&failure);
-    }
-    let version = capital(&version_name(&new.version));
-    match (new.was_sent, is_automatic) {
-        (true, _) => format!("{version} is installing."),
-        (false, true) => format!("{version} is downloading."),
-        (false, false) => format!("{version} is out."),
-    }
+    still(Shows::Restarting, "Updating. It'll restart itself.")
 }
 
 pub fn versions(info: &WorkerInfo) -> String {
@@ -384,8 +290,7 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use meh_link::api::AgentVersion;
-    use meh_link::api::{AgentsThere, UpdateThere};
+    use meh_link::api::{AgentVersion, AgentsThere, Handout, NewVersion, Step, UpdateThere};
     use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
@@ -449,8 +354,8 @@ pub(crate) mod tests {
             let handout = Handout { version, ..handout };
             bench.index.handouts = Some([(second, handout)].into());
             let says = bench.says(second);
-            let sign = sign(&says, false, "gpu-01").unwrap();
-            (says.went_wrong, sign.shows, sign.act, sign.words)
+            let sign = bench.sign(second, false, "gpu-01").unwrap();
+            (says.has_failed(), sign.shows, sign.act, sign.words)
         };
         let of = |step| Handout {
             step,
@@ -504,12 +409,12 @@ pub(crate) mod tests {
             (true, Shows::Ready, Some(Act::TryAgain))
         );
         assert_eq!(words, "Try again on gpu-01");
-        let says = bench.says(second).words;
+        let says = bench.waits(second);
         let why = "Build 142 couldn't be sent. The disk is full. Next try: ";
         assert!(says.starts_with(why), "{says}");
 
         bench.at(second).online = false;
-        assert_eq!(bench.says(second).words, "Updates when it's back");
+        assert_eq!(bench.waits(second), "Updates when it's back");
     }
 
     #[test]
@@ -517,7 +422,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         let shown = |bench: &Bench, id| {
-            let sign = sign(&bench.says(id), false, "linux-01")?;
+            let sign = bench.sign(id, false, "linux-01")?;
             Some((sign.shows, sign.act, sign.words))
         };
         assert_eq!(shown(&bench, first), None, "nothing is new");
@@ -560,7 +465,7 @@ pub(crate) mod tests {
         assert_eq!(Asked::to_start(&bench.index, first), None, "nothing is new");
         bench.offer_failed(first, 1);
         let asked = Asked::to_start(&bench.index, first).unwrap();
-        let sign = sign(&bench.says(first), true, "linux-01").unwrap();
+        let sign = bench.sign(first, true, "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Restarting, None));
 
         let after = |bench: &mut Bench, steps: &[Option<u64>]| {
@@ -717,8 +622,16 @@ pub(crate) mod tests {
             });
         }
 
-        fn says(&self, id: DeviceId) -> Update {
-            update(&self.index, id, NOW)
+        fn says(&self, id: DeviceId) -> UpdateState {
+            self.index.update_of(id).unwrap_or_default()
+        }
+
+        fn waits(&self, id: DeviceId) -> String {
+            what_it_waits_for(&self.index, &self.says(id), NOW)
+        }
+
+        fn sign(&self, id: DeviceId, is_asked: bool, name: &str) -> Option<Sign> {
+            sign(&self.says(id), &self.waits(id), is_asked, name)
         }
 
         pub fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
@@ -767,8 +680,8 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_said_when_everything_is_up_to_date() {
         let bench = Bench::new();
-        assert_eq!(bench.says(bench.first), Update::default());
-        assert_eq!(bench.says(bench.second), Update::default());
+        assert_eq!(bench.index.update_of(bench.first), None);
+        assert_eq!(bench.index.update_of(bench.second), None);
     }
 
     #[test]
@@ -780,7 +693,7 @@ pub(crate) mod tests {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
         });
-        assert_eq!(bench.says(first).words, "Build 120 is downloading.");
+        assert_eq!(bench.waits(first), "Build 120 is downloading.");
     }
 
     #[test]
@@ -789,13 +702,12 @@ pub(crate) mod tests {
         let first = bench.first;
         bench.offer_failed(first, 1);
         let says = bench.says(first);
-        let failure = bench.at(first).update.next.as_ref().unwrap().failure(true);
-        assert_eq!(Some(says.words), failure);
-        assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
+        assert_eq!(Some(bench.waits(first)), says.is.failure());
+        assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
 
         bench.offer(first, Some("Update failed: couldn't reach meh.tools"));
         assert_eq!(
-            bench.says(first).words,
+            bench.waits(first),
             "0.4.4 is out. Update failed: couldn't reach meh.tools"
         );
     }
@@ -808,7 +720,7 @@ pub(crate) mod tests {
         let sent = serde_json::json!({"version": "0.4.4", "problem": sentence});
         bench.at(first).update.next = serde_json::from_value(sent).unwrap();
         let says = bench.says(first);
-        assert_eq!(says.words, format!("0.4.4 is out. {sentence}"));
-        assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
+        assert_eq!(bench.waits(first), format!("0.4.4 is out. {sentence}"));
+        assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
     }
 }

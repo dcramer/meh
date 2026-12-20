@@ -1,25 +1,36 @@
-use crate::gateway::{Core, Gateway, GatewayError, Result, save::Step, together::reports};
+use super::{State, tools_described};
+use crate::gateway::{
+    Gateway, GatewayError, Keep, Result, Step, View, While,
+    base::work::{Did, Every, Job, Next},
+};
 use meh_link::{
-    api::{WorkerInfo, order, tools::ConnectorTools},
+    answer::read,
+    api::{
+        WorkerInfo, order,
+        tools::ConnectorTools,
+        work::{Key, Kind},
+    },
     place,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeMap, time::Duration};
 
-#[derive(Default)]
-pub(in crate::gateway) struct Asking {
-    under_way: BTreeSet<ConnectorId>,
+const LONGEST: Duration = Duration::from_secs(15 * 60);
+const ANSWERS_WITHIN: Duration = Duration::from_secs(14 * 60);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asking {
     refused: BTreeMap<ConnectorId, New>,
     ahead: BTreeMap<DeviceId, BTreeMap<ConnectorId, u64>>,
 }
 
 impl Asking {
-    pub(in crate::gateway) fn went(&mut self, worker: DeviceId) {
+    pub fn forget(&mut self, worker: DeviceId) {
         self.ahead.remove(&worker);
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct New {
     connector: ConnectorId,
     server: String,
@@ -28,13 +39,9 @@ struct New {
     sum: String,
 }
 
-pub(in crate::gateway) fn nobody_looked_in_the_future(
-    step: &mut Step,
-    worker: DeviceId,
-    info: &mut WorkerInfo,
-) {
+pub fn nobody_looked_in_the_future(step: &mut Step, worker: DeviceId, info: &mut WorkerInfo) {
     let (now, before) = (step.now_ms(), step.index().workers.get(&worker));
-    let said_before = step.not_redone().asking_for_tools.ahead.get(&worker);
+    let said_before = step.mine::<State>().asking.ahead.get(&worker);
     let mut ahead = BTreeMap::new();
     for (id, its) in &mut info.connectors.used {
         let said = its.looked_ms;
@@ -51,86 +58,90 @@ pub(in crate::gateway) fn nobody_looked_in_the_future(
         its.looked_ms = same.map_or(now, |before| before.looked_ms.min(now));
         ahead.insert(*id, said);
     }
-    step.after(move |_, core| {
-        let all = &mut core.asking_for_tools.ahead;
+    step.change(move |state: &mut State| {
+        let all = &mut state.asking.ahead;
         all.remove(&worker);
         all.extend((!ahead.is_empty()).then_some((worker, ahead)));
     });
 }
 
-impl Core {
-    fn new_tools(&self) -> Vec<New> {
-        let connectors = self.index.state.connectors.iter();
-        let there = connectors.filter(|(_, its)| its.server.is_on_the_device());
-        let new = there.filter_map(|(connector, _)| self.new_tools_of(*connector));
-        new.collect()
-    }
+fn new_tools_of(view: &View, connector: ConnectorId) -> Option<New> {
+    let (index, state) = (view.index(), view.mine::<State>());
+    let looked = place::looked_at_its_tools(index, connector);
+    let mut looked = looked.into_iter();
+    let (worker, its) = looked.find(|(_, its)| !its.described.is_empty())?;
+    let new = New {
+        connector,
+        server: index.state.connectors[&connector].server.mark(),
+        worker,
+        link: view.link_to(worker)?,
+        sum: its.described.clone(),
+    };
+    let is_known = index.connector_tools.get(&connector) == Some(&new.sum);
+    let is_refused = state.asking.refused.get(&connector) == Some(&new);
+    (!is_known && !is_refused).then_some(new)
+}
 
-    fn new_tools_of(&self, connector: ConnectorId) -> Option<New> {
-        let looked = place::looked_at_its_tools(&self.index, connector);
-        let mut looked = looked.into_iter();
-        let (worker, its) = looked.find(|(_, its)| !its.described.is_empty())?;
-        let new = New {
-            connector,
-            server: self.index.state.connectors[&connector].server.mark(),
-            worker,
-            link: self.links.get(&worker)?.id,
-            sum: its.described.clone(),
+fn key(connector: ConnectorId) -> Key {
+    Key::new(Kind::ConnectorTools, connector.to_string())
+}
+
+pub fn ask_for_new_tools(view: &mut View) {
+    let connectors = view.index().state.connectors.iter();
+    let there = connectors.filter(|(_, its)| its.server.is_on_the_device());
+    let new = there.filter(|(id, _)| new_tools_of(view, **id).is_some());
+    for connector in new.map(|(id, _)| *id).collect::<Vec<_>>() {
+        let job = Job {
+            key: key(connector),
+            every: Every::ONLY_WHEN_ASKED,
+            last_ms: None,
+            limit: LONGEST,
+            is_shown: false,
         };
-        let is_known = self.index.connector_tools.get(&connector) == Some(&new.sum);
-        let is_refused = self.asking_for_tools.refused.get(&connector) == Some(&new);
-        (!is_known && !is_refused).then_some(new)
-    }
-
-    fn takes_tools(&mut self, new: &New, answer: Result<ConnectorTools>) {
-        let connector = new.connector;
-        if self.new_tools_of(connector).as_ref() != Some(new) {
-            return;
-        }
-        let kept = answer.and_then(|its| self.keep_tools(new, &its));
-        match &kept {
-            Ok(()) => drop(self.asking_for_tools.refused.remove(&connector)),
-            Err(error) => {
-                tracing::warn!("exception.message" = %error, "couldn't get what a connector's tools do");
-                let refused = &mut self.asking_for_tools.refused;
-                refused.insert(connector, new.clone());
-            }
-        }
-    }
-
-    fn keep_tools(&mut self, new: &New, its: &ConnectorTools) -> Result<()> {
-        if its.sum != new.sum {
-            let why = "it described other tools than it was asked for";
-            return Err(GatewayError::Worker(why.into()));
-        }
-        reports::tools(self, new.connector, new.server.clone(), its)
+        view.work(|work| {
+            work.want(job, move |gateway, _| describe(gateway, connector));
+            work.again(&key(connector));
+        });
     }
 }
 
-impl Gateway {
-    pub(in crate::gateway) fn ask_for_new_tools(&self, core: &mut Core) {
-        for new in core.new_tools() {
-            if core.asking_for_tools.under_way.insert(new.connector) {
-                let gateway = self.clone();
-                tokio::spawn(async move { gateway.ask_for_tools(new).await });
-            }
-        }
-    }
-
-    async fn ask_for_tools(&self, mut new: New) {
-        loop {
-            let connector = new.connector;
-            let what = order::DescribeConnector { connector };
-            let answer = self.order(new.worker, None, what).await;
-            let mut core = self.core();
-            core.takes_tools(&new, answer);
-            match core.new_tools_of(connector) {
-                Some(next) if next != new => new = next,
-                _ => {
-                    core.asking_for_tools.under_way.remove(&connector);
-                    return;
+async fn describe(gateway: Gateway, connector: ConnectorId) -> Did {
+    let Some(new) = gateway.with(|core| new_tools_of(&core.view(), connector)) else {
+        return Ok(Next::Never);
+    };
+    let what = order::DescribeConnector { connector }.into();
+    let said = gateway.ask_device(None, new.worker, None, what, ANSWERS_WITHIN);
+    let said = said.await;
+    let its = said.and_then(|said| Ok(read::<order::DescribeConnector>(said)?));
+    gateway.with(|core| {
+        if new_tools_of(&core.view(), connector).as_ref() == Some(&new) {
+            let kept = its.and_then(|its| {
+                is_what_it_was_asked_for(&new, &its)?;
+                core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                    tools_described(step, connector, new.server.clone(), &its)
+                })
+            });
+            let mut view = core.view();
+            let refused = &mut view.mine_mut::<State>().asking.refused;
+            match kept {
+                Ok(()) => drop(refused.remove(&connector)),
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't get what a connector's tools do");
+                    refused.insert(connector, new);
                 }
             }
+        }
+        ask_for_new_tools(&mut core.view());
+    });
+    Ok(Next::Never)
+}
+
+fn is_what_it_was_asked_for(new: &New, its: &ConnectorTools) -> Result<()> {
+    match its.sum == new.sum {
+        true => Ok(()),
+        false => {
+            let why = "it described other tools than it was asked for";
+            Err(GatewayError::Worker(why.into()))
         }
     }
 }
@@ -223,14 +234,27 @@ mod tests {
         assert_eq!(gateway.tools_of(connector()).unwrap(), tools(sum));
     }
 
+    fn that_works() -> Bench {
+        let bench = Bench::new();
+        tokio::spawn(bench.gateway.clone().works());
+        bench
+    }
+
+    fn is_asked(gateway: &Gateway) -> bool {
+        gateway.with(|core| {
+            let mut view = core.view();
+            let is_new = new_tools_of(&view, connector()).is_some();
+            is_new || view.work(|work| work.joins(&key(connector()))).is_some()
+        })
+    }
+
     async fn until_nobody_is_asked(gateway: &Gateway) {
-        let asked = async || gateway.core().asking_for_tools.under_way.len();
-        meh_testing::until(asked, |asked| *asked == 0).await;
+        meh_testing::until(async || is_asked(gateway), |is_asked| !is_asked).await;
     }
 
     #[tokio::test]
     async fn new_tools_are_asked_for_once_and_known_without_the_device() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         let _laptop = has_a_connector(gateway);
@@ -269,7 +293,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_device_that_couldnt_answer_isnt_asked_again_until_something_changes() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let mut worker = Worker::joins(gateway, 2);
         has_a_connector(gateway);
@@ -288,10 +312,7 @@ mod tests {
             until_nobody_is_asked(gateway).await;
             assert!(gateway.index().connector_tools.is_empty());
             worker.has(gateway, sum, 6);
-            assert!(
-                gateway.core().asking_for_tools.under_way.is_empty()
-                    && worker.wasnt_asked(to_describe)
-            );
+            assert!(!is_asked(gateway) && worker.wasnt_asked(to_describe));
         }
 
         gateway.unlink(worker.id, worker.link);
@@ -304,7 +325,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_device_with_a_reason_says_what_the_tools_are() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let (mut one, mut other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         let mut laptop = has_a_connector(gateway);
@@ -326,15 +347,13 @@ mod tests {
         until_known(gateway, "a").await;
         until_nobody_is_asked(gateway).await;
         other.has(gateway, "stranger", u64::MAX);
-        assert!(
-            gateway.core().asking_for_tools.under_way.is_empty() && other.wasnt_asked(to_describe)
-        );
+        assert!(!is_asked(gateway) && other.wasnt_asked(to_describe));
         until_known(gateway, "a").await;
     }
 
     #[tokio::test]
     async fn nobody_looks_in_the_future() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let (one, other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         has_a_connector(gateway);
@@ -353,7 +372,13 @@ mod tests {
         let later = meh_testing::until(async || crate::now_ms(), |now| *now > again).await;
         other.has(gateway, "b", later);
         assert_eq!(looked(&other), later);
-        assert_eq!(gateway.core().new_tools_of(connector()).unwrap().sum, "b");
+        assert_eq!(
+            gateway
+                .with(|core| new_tools_of(&core.view(), connector()))
+                .unwrap()
+                .sum,
+            "b"
+        );
         assert_eq!(
             bench.opened_again().index().workers[&one.id]
                 .connectors
@@ -365,7 +390,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_moved_takes_its_tools_along() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let mut worker = Worker::joins(gateway, 2);
         let mut laptop = has_a_connector(gateway);
@@ -395,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_older_meh_isnt_asked() {
-        let bench = Bench::new();
+        let bench = that_works();
         let gateway = &bench.gateway;
         let (mut worker, mut older) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         has_a_connector(gateway);

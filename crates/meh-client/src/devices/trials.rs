@@ -1,4 +1,10 @@
-use meh_link::{api::Index, release::STAYS_UP};
+use meh_link::{
+    api::{
+        Index,
+        updates::{UpdateState, Updating},
+    },
+    release::STAYS_UP,
+};
 use meh_proto::id::DeviceId;
 use std::{
     collections::BTreeMap,
@@ -25,7 +31,8 @@ impl Trials {
             .retain(|_, at| now.duration_since(*at) < Self::SHOWN_FOR);
         let mut has_one_passed = false;
         for (id, info) in index.workers.iter().filter(|(_, info)| info.online) {
-            if info.update.is_proving {
+            let is_proving = |update: UpdateState| update.is == Updating::Proving;
+            if index.update_of(*id).is_some_and(is_proving) {
                 let trial = self.going.entry(*id).or_insert_with(|| Trial {
                     release: info.update.release.clone(),
                     since: now,

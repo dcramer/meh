@@ -21,7 +21,7 @@ use meh_client::{
     asks::{self, About, Answer, Ask},
     board::Problem,
     compose,
-    devices::{self, Act, Shows, Sign, Update},
+    devices::{self, Act, Shows, Sign},
     limits::capital,
     reach::Reach,
     sidebar::Page,
@@ -33,6 +33,7 @@ use meh_link::{
         WorkerInfo,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
+        updates::UpdateState,
         updates::{LookForRelease, UpdateDevices},
     },
     client::is_on_a_tailnet,
@@ -114,8 +115,9 @@ impl Shell {
         let (id, about) = (ask.device, ask.about);
         let update = self.update_of(id, cx);
         let is_outdated = about == About::Concern(Concern::Outdated);
-        let detail = if is_outdated && update.act.is_none() && !update.words.is_empty() {
-            update.words.clone()
+        let waits = self.what_it_waits_for(&update, cx);
+        let detail = if is_outdated && update.can.is_none() && !waits.is_empty() {
+            waits
         } else {
             asks::detail(&hub.index, &ask, meh_client::now_ms())
         };
@@ -126,7 +128,7 @@ impl Shell {
         let answers: Vec<_> = answers
             .filter_map(|answer| {
                 if answer == Answer::Update {
-                    let act = update.act?;
+                    let act = update.can?;
                     return Some(self.update_button(id, act, cx));
                 }
                 let key = format!("{answer:?}-{}", ask.tag());
@@ -202,21 +204,27 @@ impl Shell {
         link.map(|link| link.paired().gateway)
     }
 
-    fn update_of(&self, id: DeviceId, cx: &App) -> Update {
-        devices::update(&self.hub.read(cx).index, id, meh_client::now_ms())
+    fn update_of(&self, id: DeviceId, cx: &App) -> UpdateState {
+        self.hub.read(cx).index.update_of(id).unwrap_or_default()
     }
 
-    fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
+    fn what_it_waits_for(&self, update: &UpdateState, cx: &App) -> String {
+        devices::what_it_waits_for(&self.hub.read(cx).index, update, meh_client::now_ms())
+    }
+
+    fn sign(&self, id: DeviceId, update: &UpdateState, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
         if hub.updates.trials.passed_at(id, Instant::now()).is_some() {
             return Some(Sign::updated());
         }
-        devices::sign(update, hub.updates.is_asked(id), &hub.device_name(id))
+        let waits = self.what_it_waits_for(update, cx);
+        let is_asked = hub.updates.is_asked(id);
+        devices::sign(update, &waits, is_asked, &hub.device_name(id))
     }
 
-    fn has_failed_to_update(&self, id: DeviceId, update: &Update, cx: &App) -> bool {
+    fn has_failed_to_update(&self, id: DeviceId, update: &UpdateState, cx: &App) -> bool {
         let is_trying_again = |sign: Sign| sign.act.is_none();
-        update.went_wrong && !self.sign(id, update, cx).is_some_and(is_trying_again)
+        update.has_failed() && !self.sign(id, update, cx).is_some_and(is_trying_again)
     }
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
@@ -272,7 +280,7 @@ impl Shell {
             info.is_some_and(|info| !info.is_away() && info.all_problems().next().is_some());
         let load = hub.index.loads.get(&id);
         let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
-        has_problem || has_low_disk || update.went_wrong
+        has_problem || has_low_disk || update.has_failed()
     }
 
     fn suspended(&self, id: DeviceId, cx: &App) -> Option<Suspended> {
@@ -459,7 +467,7 @@ impl Shell {
         &self,
         id: DeviceId,
         info: &WorkerInfo,
-        update: &Update,
+        update: &UpdateState,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let open = self.asks(cx).into_iter().filter(|it| it.device == id);
@@ -480,7 +488,7 @@ impl Shell {
         if self.has_failed_to_update(id, update, cx) {
             let act = self.sign(id, update, cx).and_then(|sign| sign.act);
             let button = act.map(|act| self.update_button(id, act, cx));
-            let row = failed(update.words.clone(), cx);
+            let row = failed(self.what_it_waits_for(update, cx), cx);
             rows.push(match button {
                 Some(button) => row.control(button).render(cx),
                 None => row.render(cx),
@@ -606,7 +614,7 @@ impl Shell {
     fn update_row(
         &self,
         id: DeviceId,
-        update: &Update,
+        update: &UpdateState,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         if self.has_failed_to_update(id, update, cx) {
@@ -614,7 +622,10 @@ impl Shell {
         }
         let sign = self.sign(id, update, cx);
         let still = sign.as_ref().filter(|sign| sign.act.is_none());
-        let words = still.map_or_else(|| update.words.clone(), |sign| sign.words.clone());
+        let words = match still {
+            Some(sign) => sign.words.clone(),
+            None => self.what_it_waits_for(update, cx),
+        };
         if sign.is_none() && words.is_empty() {
             return None;
         }
@@ -630,7 +641,7 @@ impl Shell {
     fn update_button(&self, id: DeviceId, act: Act, cx: &Context<Self>) -> Stateful<Div> {
         let words = match act {
             Act::TryAgain => "Try again",
-            _ => "Update",
+            Act::Update => "Update",
         };
         let key = SharedString::from(format!("update-{id}"));
         ui::button(key, words, Weight::Plain, cx).on_click(self.starts_update(id, cx))

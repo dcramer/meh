@@ -1,5 +1,4 @@
-use super::components::notifications;
-use crate::tools;
+use crate::{gateway::components::notifications, tools};
 use meh_client::{notifications::unread, sidebar, subthreads};
 use meh_link::{
     api::{Index, Line, Listed, WorkerInfo, notifications::Notification},

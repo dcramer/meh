@@ -40,7 +40,7 @@ Both apps use `Board` for the list of threads and what waits to be sent, and `Co
 
 ## Where code goes in the gateway
 
-It moves into these folders in `mehd/src/gateway`, one component at a time. Each uses only itself and what's below it:
+Into one of these folders in `mehd/src/gateway`. Each uses only itself and what's below it:
 
 | | Has |
 | --- | --- |
@@ -49,7 +49,8 @@ It moves into these folders in `mehd/src/gateway`, one component at a time. Each
 | **`shared/`** | What several components need |
 | **`base/`** | The database, `Board` with the `Index` and its news, secrets, and background work |
 
-What isn't redone is beside them, and nothing in the folders uses it.
+Beside them is only what has to do with the gateway as a whole: its connections, its database, a save and moving it to
+another device. Nothing in the folders uses that.
 
 **To add a component,** put its private `State` in `Components` in `save.rs`. The compiler then asks what starting, removing
 and replacing a device mean to it. What clients see gets a field in `Index`, a kind of `News` and a line in `Index::apply`.

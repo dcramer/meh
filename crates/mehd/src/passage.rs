@@ -1,5 +1,5 @@
 use crate::{
-    gateway::{Gateway, random},
+    gateway::{Gateway, ask_connector, github, hand_on_screen, random},
     mcp::{Answer, answer_of_the_gateway, gateway_lost},
     worktree::Remote,
 };
@@ -104,7 +104,7 @@ pub enum Way {
 impl Way {
     pub async fn carries(&self, repository: &str) -> bool {
         match self {
-            Self::Here(gateway) => gateway.carries(gateway.id(), repository),
+            Self::Here(gateway) => github::carries(gateway, gateway.id(), repository),
             Self::There(client) => {
                 let asked = client.get(&format!("/link/git/{repository}")).await;
                 asked.unwrap_or_default()
@@ -130,9 +130,7 @@ impl Way {
         let is_a_call = method == "tools/call";
         let client = match self {
             Self::Here(gateway) => {
-                return gateway
-                    .ask_connector(gateway.id(), asked, method, params)
-                    .await;
+                return ask_connector(gateway, gateway.id(), asked, method, params).await;
             }
             Self::There(client) => client,
         };
@@ -152,7 +150,7 @@ impl Way {
 
     pub async fn hand_on(&self, to: &str, body: Body) {
         match self {
-            Self::Here(gateway) => gateway.hand_on_screen(gateway.id(), to, body).await,
+            Self::Here(gateway) => hand_on_screen(gateway, gateway.id(), to, body).await,
             Self::There(client) => {
                 let body = reqwest::Body::wrap_stream(body.into_data_stream());
                 let path = format!("/link/screens/{to}");
@@ -168,7 +166,7 @@ impl Way {
         let failed = |error: String| said(StatusCode::BAD_GATEWAY, error);
         match self {
             Self::Here(gateway) => {
-                let carried = gateway.carry(gateway.id(), errand).await;
+                let carried = github::carry(gateway, gateway.id(), errand).await;
                 carried.unwrap_or_else(|error| failed(error.to_string()))
             }
             Self::There(client) => {

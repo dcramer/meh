@@ -10,8 +10,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        News, WorkerInfo,
-        updates::{GiveBuildPart, OfferBuilds},
+        Index, News,
+        updates::{Failing, GiveBuildPart, OfferBuilds, Updating},
     },
     build::{Build, MOST_REPEATS, PART, pack},
     pairing::Bytes,
@@ -68,40 +68,36 @@ async fn follow(
     id: DeviceId,
     sum: &str,
 ) -> Result<Option<DeviceId>> {
-    let (mut handout, mut info) = (None, WorkerInfo::default());
+    let mut index = Index::default();
+    let mut before = None;
     loop {
-        match news.next().await.map_err(|error| error.to_string())? {
-            News::All { index } => {
-                let mut index = *index;
-                handout = index.handouts.unwrap_or_default().remove(&id);
-                info = index.workers.remove(&id).unwrap_or_default();
-            }
-            News::Handouts { mut handouts } => handout = handouts.remove(&id),
-            News::Worker { worker, info: its } if worker == id => info = *its,
-            _ => continue,
-        }
-        if let Some(new) = info.update.next.as_ref().filter(|new| new.sum == sum) {
-            return match new.failure(false) {
+        index.apply(news.next().await.map_err(|error| error.to_string())?);
+        let Some(update) = index.workers.get(&id).map(|info| &info.update) else {
+            continue;
+        };
+        if let Some(new) = update.next.as_ref().filter(|new| new.sum == sum) {
+            return match Updating::by_itself(new, false).failure() {
                 Some(failure) => Err(failure.into()),
                 None => Ok(None),
             };
         }
-        if info.update.is_restarting {
+        let runs_it = update.build.as_ref().is_some_and(|its| its.sum == sum);
+        if update.is_restarting || runs_it {
             return Ok(None);
         }
-        if info
-            .update
-            .build
-            .as_ref()
-            .is_some_and(|running| running.sum == sum)
-        {
-            return Ok(None);
+        let now = index.update_of(id).map(|update| update.is);
+        if *before.get_or_insert_with(|| now.clone()) == now {
+            continue;
         }
-        if let Some(problem) = handout.as_ref().and_then(|it| it.problem.clone()) {
-            return Err(problem.into());
-        }
-        if let Some(after) = handout.as_ref().and_then(|it| it.after) {
-            return Ok(Some(after));
+        before = Some(None);
+        match now {
+            Some(Updating::Failed {
+                how: Failing::NotSent,
+                why,
+                ..
+            }) => return Err(why.into()),
+            Some(Updating::Waits { after, .. }) if after.is_some() => return Ok(after),
+            _ => {}
         }
     }
 }

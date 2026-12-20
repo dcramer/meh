@@ -230,8 +230,9 @@ impl Office {
     }
 
     fn lent(&self) -> Option<String> {
-        let core = self.bench.gateway.core();
-        core.secret_to_lend(&its().to_string())
+        let mut core = self.bench.gateway.core();
+        let view = core.view();
+        to_lend(view.index(), view.secrets(), &its().to_string())
     }
 
     fn way_in(&self) -> api::WayIn {

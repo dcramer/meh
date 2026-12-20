@@ -5,7 +5,7 @@ use crate::{
     desk::{Desk, models::Retries},
     doctor,
     door::{Door, Owner},
-    gateway::{Gateway, http},
+    gateway::{Gateway, http, updates},
     harness::on_device,
     home::{Home, home_folder},
     install::{self, Installer},
@@ -134,7 +134,7 @@ impl Daemon {
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
             gateway.has_worker(desk.worker().clone());
-            gateway.has_updates(desk.updates().clone());
+            updates::has_updates(gateway, desk.updates().clone());
             if gateway.is_known_to_nobody() {
                 config.hold_a_port(&home)?;
             }
@@ -174,8 +174,8 @@ impl Daemon {
             let Some(notice) = notice else { return };
             told.take_at_most(notice.newest_agents.clone());
             if let Some(gateway) = &passing_on {
-                gateway.hold_agents_back(notice.newest_agents);
-                gateway.pass_on(notice.text);
+                updates::hold_agents_back(gateway, notice.newest_agents);
+                updates::pass_on(gateway, notice.text);
             }
         };
         heed(notice.borrow_and_update().clone());
@@ -213,10 +213,6 @@ impl Daemon {
                     link::stay_here(here.clone(), its_desk.clone())
                 });
                 let listening_to = gateway.clone();
-                let checking = gateway.clone();
-                keep("looking for newer agents", move || {
-                    checking.clone().watch_agents()
-                });
                 let still = Arc::new(Mutex::new(Some(gateway.holds_what_cant_go_back())));
                 let working = gateway.clone();
                 keep("working in the background", move || working.clone().works());
@@ -249,13 +245,13 @@ impl Daemon {
                 tokio::spawn(async move {
                     proven.proven().await;
                     if KEYS.is_some() {
-                        offering.offer_release();
+                        updates::offer_release(&offering);
                     }
-                    offering.is_proven();
+                    updates::is_proven(&offering);
                 });
                 let handing = gateway.clone();
                 keep("handing out new versions", move || {
-                    handing.clone().hand_out()
+                    updates::hand_out(handing.clone())
                 });
                 keep("listening on new networks", move || {
                     let (gateway, listen) = (gateway.clone(), listen.clone());

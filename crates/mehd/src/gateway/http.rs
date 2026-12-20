@@ -1,7 +1,7 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, skills},
+    components::{connectors, github, skills, threads::hand_on},
     moving,
     shared::{
         access,
@@ -10,7 +10,7 @@ use super::{
             problem, stream,
         },
     },
-    together, updates,
+    together,
 };
 use crate::{passage::Errand, ports};
 use axum::{
@@ -232,9 +232,7 @@ async fn traced(request: Request, next: Next) -> Response {
 }
 
 fn routes() -> Routes {
-    together::requests::routes()
-        .and(updates::routes())
-        .and(moving::routes())
+    together::requests::routes().and(moving::routes())
 }
 
 pub fn requests() -> Vec<Listed> {
@@ -258,7 +256,11 @@ async fn carries(
     Caller(device): Caller,
     Path((owner, repository)): Path<(String, String)>,
 ) -> Json<bool> {
-    Json(gateway.carries(device, &format!("{owner}/{repository}")))
+    Json(github::carries(
+        &gateway,
+        device,
+        &format!("{owner}/{repository}"),
+    ))
 }
 
 async fn carry(
@@ -276,7 +278,7 @@ async fn carry(
         headers: parts.headers,
         body,
     };
-    gateway.carry(device, errand).await
+    github::carry(&gateway, device, errand).await
 }
 
 async fn screen(
@@ -285,9 +287,7 @@ async fn screen(
     Path(to): Path<String>,
     request: Request,
 ) {
-    gateway
-        .hand_on_screen(worker, &to, request.into_body())
-        .await;
+    hand_on(&gateway, worker, &to, request.into_body()).await;
 }
 
 async fn pack(

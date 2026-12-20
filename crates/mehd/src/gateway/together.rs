@@ -1,7 +1,10 @@
+#[cfg(test)]
+mod alike;
 pub mod devices;
 pub mod fit;
 pub mod follow;
 pub mod for_agents;
+mod lending;
 pub mod news;
 pub mod notifications;
 mod offers;

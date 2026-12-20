@@ -173,7 +173,13 @@ impl Group {
     }
 
     fn step(&self, id: DeviceId) -> Option<Step> {
-        self.fleet().handouts().get(&id).map(|it| it.step)
+        self.handouts().get(&id).map(|it| it.step)
+    }
+
+    fn handouts(&self) -> BTreeMap<DeviceId, Handout> {
+        let (fleet, workers) = (self.fleet(), self.index.workers.keys());
+        let handed = workers.filter_map(|id| Some((*id, fleet.handout(*id)?)));
+        handed.collect()
     }
 }
 
@@ -184,13 +190,13 @@ fn the_gateway_goes_first_and_the_others_once_it_runs_it() {
     let mac = group.worker("darwin-arm64", "0.9.0");
     group.kept = vec![build("linux-x64", "1.1.0"), build("darwin-arm64", "1.1.0")];
     let gateway = group.gateway;
-    let shown = group.fleet().handouts();
+    let shown = group.handouts();
     assert_eq!(shown[&same].after, Some(gateway));
     assert_eq!(shown[&mac].after, Some(gateway));
 
     group.hands(gateway, Ended::Took);
     assert_eq!(group.next(), None, "the gateway still runs the old one");
-    assert_eq!(group.fleet().handouts()[&mac].after, Some(gateway));
+    assert_eq!(group.handouts()[&mac].after, Some(gateway));
 
     group.now_runs(gateway, "1.1.0");
     group.is_proven = false;
@@ -199,7 +205,7 @@ fn the_gateway_goes_first_and_the_others_once_it_runs_it() {
     group.hands(same, Ended::Took);
     group.hands(mac, Ended::Took);
     assert_eq!(group.next(), None);
-    assert!(group.fleet().handouts().is_empty());
+    assert!(group.handouts().is_empty());
     for id in [same, mac] {
         group.now_runs(id, "1.1.0");
     }
@@ -439,7 +445,7 @@ fn one_that_fails_rests_longer_each_time_and_doesnt_hold_up_others() {
     group.now_runs(second, "1.1.0");
     let mut rests = vec![];
     for _ in 0..10 {
-        let shown = group.fleet().handouts()[&first].clone();
+        let shown = group.handouts()[&first].clone();
         assert_eq!(shown.problem.as_deref(), Some("the disk is full"));
         let again = shown.again_ms.unwrap();
         assert_eq!(group.fleet().next(), Next::Later(Some(again)));
@@ -525,7 +531,7 @@ fn whats_arriving_shows_on_the_devices_its_for() {
     let mut group = Group::new("linux-x64", "1.0.0");
     let mac = group.worker("darwin-arm64", "1.0.0");
     group.arriving = vec![("mehd-linux-x64".into(), "1.1.0".into(), 40)];
-    let shown = group.fleet().handouts();
+    let shown = group.handouts();
     assert_eq!(shown[&group.gateway].step, Step::Arriving);
     assert_eq!(shown[&group.gateway].percent, 40);
     assert!(!shown.contains_key(&mac));
@@ -541,7 +547,7 @@ fn the_gateway_says_why_it_turned_one_down_unless_theres_more_to_say() {
         why: "it doesn't answer".into(),
     });
     let shown = |group: &Group| {
-        let shown = group.fleet().handouts().remove(&gateway);
+        let shown = group.handouts().remove(&gateway);
         shown.map(|it| (it.version, it.problem))
     };
     let why = "it doesn't answer".to_owned();

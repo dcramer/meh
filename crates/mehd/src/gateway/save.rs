@@ -9,10 +9,9 @@ use super::{
     },
     components::{
         agents, connectors, extensions, github, members, notifications, projects, skills, threads,
-        usage,
+        updates, usage,
     },
     links::Links,
-    not_redone::{self, After, NotRedone, Went},
     shared::{
         access::{Access, Caller, is_in, not_suspended},
         devices::Devices,
@@ -25,8 +24,9 @@ use super::{
 use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
-        Hidden, Index, News, Scope, What,
+        Hidden, Index, Lent, News, Scope, What,
         members::{ReplaceDevice, SignIn},
+        order,
     },
     pairing::Bytes,
     shared::{self, setting::Setting},
@@ -46,6 +46,7 @@ pub struct Components {
     pub(super) projects: projects::State,
     pub(super) skills: skills::State,
     pub(super) threads: threads::State,
+    pub(super) updates: updates::State,
     pub(super) usage: usage::Book,
 }
 
@@ -144,6 +145,16 @@ impl Part for threads::State {
     }
 }
 
+impl Part for updates::State {
+    fn of(all: &Components) -> &Self {
+        &all.updates
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.updates
+    }
+}
+
 impl Part for usage::Book {
     fn of(all: &Components) -> &Self {
         &all.usage
@@ -171,10 +182,9 @@ pub struct Step<'a> {
     secrets: StagedSecrets<'a>,
     access: &'a Access,
     links: &'a Links,
-    not_redone: NotRedone<'a>,
     replaced: Option<Replaced>,
     later: Vec<Later>,
-    after: Vec<After>,
+    ended: Vec<DeviceId>,
     news: Vec<News>,
     lines: Vec<String>,
     is_told_anyway: bool,
@@ -243,12 +253,8 @@ impl<'a> Step<'a> {
         self.links.contains_key(&worker)
     }
 
-    pub(super) fn not_redone(&self) -> NotRedone<'a> {
-        self.not_redone
-    }
-
-    pub(super) fn after(&mut self, does: impl FnOnce(&Gateway, &mut Core) + 'static) {
-        self.after.push(Box::new(does));
+    pub fn end_links(&mut self, workers: Vec<DeviceId>) {
+        self.ended.extend(workers);
     }
 
     pub fn beyond_doubt(&self, caller: &Caller) -> Result<()> {
@@ -290,7 +296,6 @@ impl<'a> Step<'a> {
         let differs = self.settings.differs() || self.secrets.differs();
         if differs {
             fit::fit(self)?;
-            not_redone::fit(self)?;
             self.secrets.keep_only(self.settings.names_secrets());
         }
         Ok(differs)
@@ -318,7 +323,7 @@ impl<'a> Step<'a> {
             settings,
             secrets,
             later: self.later,
-            after: self.after,
+            ended: self.ended,
             news: self.news,
         })
     }
@@ -329,7 +334,7 @@ struct Kept {
     settings: Option<settings::Changed>,
     secrets: secrets::Changed,
     later: Vec<Later>,
-    after: Vec<After>,
+    ended: Vec<DeviceId>,
     news: Vec<News>,
 }
 
@@ -459,6 +464,22 @@ impl View<'_> {
     pub fn send(&mut self, worker: DeviceId, what: impl Into<What>) {
         let _ = self.links.send(worker, None, what.into());
     }
+
+    pub fn link_to(&self, worker: DeviceId) -> Option<u64> {
+        self.links.get(&worker).map(|link| link.id)
+    }
+
+    pub fn lend(&mut self, worker: DeviceId, lent: Lent) {
+        let link = self.links.get(&worker);
+        if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
+            return;
+        }
+        let what = order::Lend { lent: lent.clone() };
+        let sent = self.links.send(worker, None, what.into());
+        if let Some(link) = self.links.get_mut(worker).filter(|_| sent.is_some()) {
+            link.lent = Some(lent);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,9 +541,6 @@ impl Core {
             secrets,
             access,
             links,
-            builds,
-            ages,
-            asking_for_tools,
             ..
         } = self;
         let now_ms = now_ms();
@@ -538,14 +556,9 @@ impl Core {
                 secrets: StagedSecrets::new(secrets, now_ms),
                 access,
                 links,
-                not_redone: NotRedone {
-                    builds,
-                    ages,
-                    asking_for_tools,
-                },
                 replaced: None,
                 later: vec![],
-                after: vec![],
+                ended: vec![],
                 news: vec![],
                 lines: vec![],
                 is_told_anyway: false,
@@ -563,10 +576,10 @@ impl Core {
             settings,
             secrets,
             later,
-            after,
+            ended,
             news,
         } = kept;
-        let went = differs.then(|| Went::from(self, settings.as_ref()));
+        let are_new_settings = settings.is_some();
         later.into_iter().for_each(|change| change(&mut self.parts));
         if secrets.took_any_away() {
             self.store.empty_log();
@@ -577,44 +590,32 @@ impl Core {
             self.settings.take(changed);
         }
         if let Some(gateway) = self.within.upgrade().map(Gateway) {
-            for device in follow::who_is_out(&mut self.view()) {
+            let out = follow::who_is_out(&mut self.view());
+            for device in out.into_iter().chain(ended) {
                 gateway.end_link(self, device);
             }
-            after.into_iter().for_each(|does| does(&gateway, self));
         }
         let is_a_device = news.iter().any(|news| matches!(news, News::Worker { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
-        let are_shown = went.as_ref().is_some_and(Went::are_new_settings);
-        if let Some(went) = went {
-            self.follow(went);
+        if are_new_settings {
+            self.show_settings();
+            follow::settings(&mut self.view());
         }
-        if is_a_device || are_shown {
+        if differs {
+            follow::follow(&mut self.view());
+        }
+        if is_a_device || are_new_settings {
             follow::who_they_were(&mut self.view());
         }
     }
 
-    pub(super) fn show_settings(&mut self) {
+    fn show_settings(&mut self) {
         let state = Box::new(self.index.state.clone());
         self.index.show(News::State {
             questions: members::questions(&state),
             may_answer: members::may_answer(&state),
             state,
         });
-    }
-
-    fn follow(&mut self, went: Went) {
-        let gateway = self.within.upgrade().map(Gateway);
-        if let Some(gateway) = &gateway {
-            gateway.forget_profiles_that_went(self, &went);
-        }
-        if went.are_new_settings() {
-            self.show_settings();
-            follow::settings(&mut self.view());
-        }
-        follow::follow(&mut self.view());
-        if let Some(gateway) = &gateway {
-            gateway.follow_whats_not_redone(self, went);
-        }
     }
 
     pub fn view(&mut self) -> View<'_> {

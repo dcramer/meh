@@ -150,3 +150,11 @@ pub(super) fn put_quota(tx: &Tx, profile: ProfileId, readings: &[Reading]) -> St
     tx.execute(put, [profile.to_string(), json(&readings)])?;
     Ok(())
 }
+
+pub(super) fn forget_quota(tx: &Tx, profile: ProfileId) -> Stored<()> {
+    tx.execute(
+        "DELETE FROM quotas WHERE profile = ?1",
+        [profile.to_string()],
+    )?;
+    Ok(())
+}

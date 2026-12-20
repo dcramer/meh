@@ -1,8 +1,8 @@
 use crate::{
     gateway::{
-        Core, Gateway, View,
+        Gateway, View,
         base::work::{Begun, End, Failed},
-        together::follow,
+        together::{follow, lending},
     },
     now_ms,
 };
@@ -14,12 +14,10 @@ use tracing::Instrument;
 const TOO_SLOW: &str = "that took too long, so meh gave up";
 const BROKE: &str = "something in meh broke while it did that";
 
-pub type Lends = fn(&mut Core);
-
-pub async fn works(gateway: Gateway, lends: Lends) {
+pub async fn works(gateway: Gateway) {
     let wakes = gateway.with(|core| core.view().work(|work| work.wakes()));
     loop {
-        let rests = gateway.with(|core| begin(&gateway, &mut core.view(), lends));
+        let rests = gateway.with(|core| begin(&gateway, &mut core.view()));
         tokio::select! {
             () = wakes.notified() => {}
             () = sleep(rests.unwrap_or_default()), if rests.is_some() => {}
@@ -27,13 +25,13 @@ pub async fn works(gateway: Gateway, lends: Lends) {
     }
 }
 
-fn begin(gateway: &Gateway, view: &mut View, lends: Lends) -> Option<Duration> {
+fn begin(gateway: &Gateway, view: &mut View) -> Option<Duration> {
     if !view.is_the_gateway() {
         return None;
     }
     let now = now_ms();
     for begun in view.work(|work| work.begin(gateway, now)) {
-        run(gateway.clone(), view, begun, lends);
+        run(gateway.clone(), view, begun);
     }
     view.work(|work| work.rests(now))
 }
@@ -42,7 +40,7 @@ fn broke(why: &str) -> Failed {
     Failure::from(why).into()
 }
 
-fn run(gateway: Gateway, view: &mut View, begun: Begun, lends: Lends) {
+fn run(gateway: Gateway, view: &mut View, begun: Begun) {
     let Begun { key, limit, runs } = begun;
     let running = tokio::spawn(timeout(limit, runs).in_current_span());
     let stops = running.abort_handle();
@@ -62,7 +60,7 @@ fn run(gateway: Gateway, view: &mut View, begun: Begun, lends: Lends) {
             view.work(|work| work.ended(&key, end, now_ms()));
             follow::github(&mut view);
             if key.of == Kind::SignIns {
-                lends(core);
+                lending::lend(&mut view);
             }
         });
     };

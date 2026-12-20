@@ -2,7 +2,7 @@ use crate::gateway::shared::access::is_for;
 use meh_link::shared::{State as Settings, plain_remote};
 use meh_proto::{id::DeviceId, pr::github_repository};
 
-pub(super) type NowCalled<'a> = &'a dyn Fn(&str) -> String;
+pub type NowCalled<'a> = &'a dyn Fn(&str) -> String;
 
 pub(super) fn known_as(remote: &str, now_called: NowCalled) -> Vec<String> {
     let now = github_repository(remote).map(|name| now_called(&name));

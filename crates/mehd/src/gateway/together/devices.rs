@@ -1,11 +1,11 @@
-use super::follow;
+use super::{follow, lending};
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{agents, connectors, github, members, skills, threads},
+        components::{agents, connectors, github, members, skills, threads, updates},
         shared::{api::Software, devices},
     },
-    now_ms,
+    log_error, now_ms,
     update::trial::REACHES_WITHIN,
 };
 use meh_link::{
@@ -28,10 +28,13 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         projects: _,
         skills: _,
         threads: _,
+        updates: _,
         usage: _,
     } = view.parts();
     agents::connected(view, worker);
     skills::connected(view, worker);
+    updates::connected(view, worker);
+    lending::lend(view);
 }
 
 fn also_if_unsaved(core: &mut Core, news: Vec<News>, save: impl FnOnce(&mut Step) -> Result<()>) {
@@ -88,14 +91,17 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         projects: _,
         skills: _,
         threads: _,
+        updates: _,
         usage: _,
     } = view.parts();
     connectors::show_each(&mut view);
     threads::disconnected(&view, worker);
+    updates::changed(&mut view);
 }
 
 pub fn tick(core: &mut Core, now_ms: u64) {
     give_up_on_restarts(core, now_ms);
+    look_who_is_outdated(core, now_ms);
     members::tick(&mut core.view(), now_ms);
 }
 
@@ -113,7 +119,18 @@ fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
         tracing::warn!(%worker, "a device didn't come back from its update");
         info.update.is_restarting = false;
         worker_is(core, worker, info);
-        core.view().devices().have_changed();
+        let mut view = core.view();
+        view.devices().have_changed();
+        updates::changed(&mut view);
+    }
+}
+
+fn look_who_is_outdated(core: &mut Core, now_ms: u64) {
+    for (worker, is_outdated) in updates::who_is_outdated(&mut core.view(), now_ms) {
+        let said = core.save(While::ItMoves, Keep::ForSure, |step| {
+            updates::is_outdated(step, worker, is_outdated)
+        });
+        log_error("couldn't say that a device is outdated", said);
     }
 }
 

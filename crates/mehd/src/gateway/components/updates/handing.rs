@@ -1,6 +1,9 @@
 use crate::update::CANT_REPLACE;
 use meh_link::{
-    api::{Handout, Handouts, Index, NewVersion, Step, WorkerInfo},
+    api::{
+        Handout, Index, NewVersion, Step, WorkerInfo,
+        updates::{Percent, UpdateState, Updates},
+    },
     build::{Build, KINDS},
     release::{Version, name},
 };
@@ -15,8 +18,6 @@ const REST: Duration = Duration::from_secs(10 * 60);
 const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
 
 const GATEWAY_FIRST: &str = "your gateway has to have this version first";
-
-pub type Percent = u8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeptBuild {
@@ -345,9 +346,12 @@ impl<'a> Fleet<'a> {
         Next::Later(later)
     }
 
-    pub fn handouts(&self) -> Handouts {
+    pub fn states(&self) -> Updates {
         let workers = self.index.workers.keys().copied();
-        let all = workers.filter_map(|id| Some((id, self.handout(id)?)));
+        let all = workers.filter_map(|id| {
+            let handout = self.handout(id);
+            Some((id, UpdateState::of(self.index, id, handout.as_ref())?))
+        });
         all.collect()
     }
 

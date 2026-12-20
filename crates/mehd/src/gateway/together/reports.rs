@@ -1,45 +1,147 @@
+#[cfg(test)]
+mod tests;
+
+use super::{
+    for_agents, lending,
+    threads::{happened, is_gone, says, says_hello},
+};
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, Step, View, While,
-        components::{agents, connectors, devices::measured, threads, usage::Book},
+        components::{
+            agents, connectors,
+            devices::measured,
+            projects::{self, Reported},
+            threads, updates,
+            usage::Book,
+        },
         shared::devices,
     },
-    log_error,
+    log_error, now_ms,
 };
 use meh_link::{
-    api::{Report, WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools},
+    api::{
+        KnownProject, Listed, News, Report, ThreadNews, WorkerInfo, agents::ModelsSaid, ask, order,
+    },
     shared::Profile,
 };
 use meh_proto::{
-    id::{ConnectorId, DeviceId, ProfileId},
+    id::{DeviceId, ProfileId, ProjectId},
     quota::Reading,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub fn cleaned(step: &Step, info: &mut WorkerInfo) {
-    (info.online, info.gone_ms) = (true, None);
-    connectors::cleaned(info, step.settings());
+#[derive(Default)]
+struct Brought {
+    projects: BTreeMap<ProjectId, KnownProject>,
+    profiles: BTreeMap<ProfileId, Profile>,
+    used: BTreeSet<ProfileId>,
 }
 
-pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
+pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
+    match report {
+        Report::Hello {
+            info,
+            threads,
+            projects,
+            profiles,
+        } => {
+            let used = threads.values().map(|(_, summary)| summary.profile);
+            let brought = Brought {
+                projects,
+                used: used.collect(),
+                profiles,
+            };
+            said_of_itself(core, worker, info, brought, Keep::ForSure)?;
+            says_hello(core, worker, threads)?;
+        }
+        Report::Info { info } => {
+            said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
+        }
+        Report::Load { load } => core.view().show(News::Load { worker, load }),
+        Report::Thread {
+            thread,
+            project,
+            summary,
+        } => says(core, thread, Listed::new(worker, project, *summary))?,
+        Report::ThreadGone { thread } => is_gone(core, worker, thread)?,
+        Report::Event { thread, event } => {
+            happened(core, worker, thread, ThreadNews::Event { event });
+        }
+        Report::Live { thread, live } => {
+            happened(core, worker, thread, ThreadNews::Live { live });
+        }
+        Report::Quota { profile, readings } => {
+            let saved = quota(core, profile, readings);
+            log_error("couldn't save how much of a limit was used", saved);
+        }
+        Report::Models { models } => {
+            let saved = self::models(core, worker, models, now_ms());
+            log_error("couldn't save which models a device has", saved);
+        }
+        Report::Ask { ask, what } => {
+            let gateway = gateway.clone();
+            tokio::spawn(async move {
+                let result = for_agents::answers(&gateway, worker, what).await;
+                let answered = order::Answered { ask, result };
+                gateway.with(|core| core.view().send(worker, answered));
+            });
+        }
+        Report::Terminal { terminal, chunk } => {
+            threads::has_output(&core.view(), worker, &terminal, chunk);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn said_of_itself(
+    core: &mut Core,
+    worker: DeviceId,
+    info: WorkerInfo,
+    brought: Brought,
+    keep: Keep,
+) -> Result<()> {
+    let github = core.view().github().clone();
+    core.save(While::ItMoves, keep, |step| {
+        take_in(step, worker, info, brought, &|name| github.now_called(name))
+    })?;
+    is_followed(&mut core.view(), worker);
+    Ok(())
+}
+
+fn take_in(
+    step: &mut Step,
+    worker: DeviceId,
+    mut info: WorkerInfo,
+    brought: Brought,
+    now_called: projects::NowCalled,
+) -> Result<()> {
+    let reported = Reported {
+        device: worker,
+        is_new: !step.index().workers.contains_key(&worker),
+        known: brought.projects,
+        remotes: &info.projects.remotes,
+    };
+    projects::heard(step, reported, now_called)?;
+    (info.online, info.gone_ms) = (true, None);
+    connectors::cleaned(&mut info, step.settings());
+    connectors::nobody_looked_in_the_future(step, worker, &mut info);
+    updates::heard(step, worker, &info)?;
+    agents::brings_profiles(step, worker, brought.profiles, &brought.used)?;
     agents::heard(step, worker, &info)?;
     threads::device_is(step, worker, &info)?;
     devices::worker_is(step, worker, info)
 }
 
-pub fn brings_profiles(
-    step: &mut Step,
-    worker: DeviceId,
-    known: BTreeMap<ProfileId, Profile>,
-    used: &BTreeSet<ProfileId>,
-) -> Result<()> {
-    agents::brings_profiles(step, worker, known, used)
-}
-
-pub fn is_followed(view: &mut View, worker: DeviceId) {
+fn is_followed(view: &mut View, worker: DeviceId) {
     view.devices().have_changed();
     agents::has_said_what_it_has(view, worker);
     connectors::show_each(view);
+    updates::follow(view);
+    updates::changed(view);
+    lending::lend(view);
+    connectors::ask_for_new_tools(view);
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {
@@ -59,18 +161,7 @@ pub fn models(
     })
 }
 
-pub fn tools(
-    core: &mut Core,
-    connector: ConnectorId,
-    server: String,
-    tools: &ConnectorTools,
-) -> Result<()> {
-    core.save(While::ItMoves, Keep::Soon, |step| {
-        connectors::tools_described(step, connector, server, tools)
-    })
-}
-
-pub fn quota(core: &mut Core, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
+fn quota(core: &mut Core, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
         agents::quota_read(step, profile, readings)
     })

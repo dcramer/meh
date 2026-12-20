@@ -3,6 +3,13 @@ use crate::gateway::{Result, Step};
 use meh_link::api::News;
 use meh_proto::{id::ProfileId, quota::Reading};
 
+pub fn forget(step: &Step, profiles: &[ProfileId]) -> Result<()> {
+    for profile in profiles {
+        store::forget_quota(step.tx(), *profile)?;
+    }
+    Ok(())
+}
+
 pub fn quota_read(step: &mut Step, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {
     if !step.settings().profiles.contains_key(&profile) {
         return Ok(());

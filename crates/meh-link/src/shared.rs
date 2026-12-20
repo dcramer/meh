@@ -325,11 +325,11 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub choices: Notes,
     #[serde(flatten, skip_deserializing)]
-    pub what_older_apps_need: WhatOlderAppsNeed,
+    pub what_older_workers_need: WhatOlderWorkersNeed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct WhatOlderAppsNeed {
+pub struct WhatOlderWorkersNeed {
     servers: Nothing,
     allowed: [ProfileId; 0],
     rules: [String; 0],

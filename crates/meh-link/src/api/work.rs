@@ -15,6 +15,8 @@ pub enum Kind {
     ExtensionUpdates,
     PullRequests,
     Repositories,
+    ConnectorTools,
+    NewestAgents,
     Unknown,
 }
 
@@ -32,6 +34,8 @@ impl Kind {
             Self::ExtensionUpdates => "extension_updates",
             Self::PullRequests => "pull_requests",
             Self::Repositories => "repositories",
+            Self::ConnectorTools => "connector_tools",
+            Self::NewestAgents => "newest_agents",
             Self::Unknown => "",
         }
     }

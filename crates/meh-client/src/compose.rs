@@ -847,7 +847,7 @@ mod tests {
         };
         WorkerInfo {
             online: true,
-            problems: vec!["for an older app".into(), about_the_device.into()],
+            problems: vec!["as an older mehd says it".into(), about_the_device.into()],
             agents: AgentsThere {
                 installing: Some(vec![harness.name().into()]),
                 failed_agents: Some([(harness.name().into(), failure)].into()),

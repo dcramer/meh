@@ -1,13 +1,15 @@
 use super::{
     Core, Gateway, GatewayError, Result,
-    shared::access::is_in,
+    shared::{
+        access::{Caller, is_in},
+        api::{Reached, Words},
+    },
     together::{self, devices, follow, reports},
 };
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
-    api::{Lent, Order, Report, What, mcp, order},
-    release::Version,
+    api::{Lent, Order, Report, What, WorkerCommand, mcp, order},
 };
 use meh_proto::id::DeviceId;
 use serde_json::Value;
@@ -71,6 +73,13 @@ impl Links {
         Some(wait)
     }
 
+    fn answers(&mut self, worker: DeviceId, order: u64, result: Answer) {
+        let link = self.all.get_mut(&worker);
+        if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {
+            let _ = reply.send(result);
+        }
+    }
+
     fn forget_who_gave_up(&mut self, worker: DeviceId) {
         if let Some(link) = self.all.get_mut(&worker) {
             link.pending.retain(|_, reply| !reply.is_closed());
@@ -95,17 +104,6 @@ impl Core {
     ) -> Result<oneshot::Receiver<Answer>> {
         let sent = self.links.send(worker, device, what.into());
         sent.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))
-    }
-
-    fn pass_on(&mut self, worker: DeviceId) {
-        if let Some(notice) = self.notice.clone() {
-            let _ = self.send(worker, None, order::Notice { notice });
-        }
-    }
-
-    fn offer_release(&mut self, worker: DeviceId) {
-        let release = Version::own().to_string();
-        let _ = self.send(worker, None, order::Release { release });
     }
 }
 
@@ -137,12 +135,6 @@ impl Gateway {
         core.links.all.insert(worker, link);
         follow::tell_settings(&mut core.view(), vec![worker]);
         devices::connected(&mut core.view(), worker);
-        core.pass_on(worker);
-        core.tell_newest_agents(worker);
-        if core.offers_release {
-            core.offer_release(worker);
-        }
-        core.lend();
         (id, received)
     }
 
@@ -163,7 +155,6 @@ impl Gateway {
             return;
         }
         devices::disconnected(core, worker);
-        self.0.builds_changed.notify_one();
     }
 
     pub async fn ticks(self) {
@@ -171,7 +162,6 @@ impl Gateway {
             sleep(TICK).await;
             self.drop_silent();
             self.tick(now_ms());
-            self.look_at_ages(now_ms());
         }
     }
 
@@ -204,7 +194,13 @@ impl Gateway {
             _ => return Ok(false),
         }
         let mut reports = reports.into_iter();
-        let taken = reports.try_for_each(|report| self.take(&mut core, worker, report));
+        let taken = reports.try_for_each(|report| match report {
+            Report::Answer { order, result } => {
+                core.links.answers(worker, order, result);
+                Ok(())
+            }
+            report => reports::take(self, &mut core, worker, report),
+        });
         drop(core);
         reports::keep_readings(self, read);
         taken.map(|()| true)
@@ -220,21 +216,51 @@ impl Gateway {
         others.map(|id| (*id, core.device_name(*id))).collect()
     }
 
-    pub fn pass_on(&self, notice: String) {
-        let mut core = self.core();
-        core.notice = Some(notice);
-        self.0.builds_changed.notify_one();
-        for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            core.pass_on(worker);
+    pub(super) async fn ask_device<'a>(
+        &self,
+        by: impl Into<Option<&'a Caller>>,
+        device: DeviceId,
+        words: Option<Words>,
+        what: What,
+        within: Duration,
+    ) -> Result<Value> {
+        let by = by.into();
+        if let Some((by, Words { did, goes_on })) = by.zip(words) {
+            self.audit(&mut self.core(), by.device(), &did, goes_on);
+        }
+        match self.reaches(by, device, what, within).await {
+            Reached::Answered(answer) => answer,
+            Reached::Not | Reached::Lost => {
+                let name = self.core().device_name(device);
+                Err(GatewayError::Offline(name))
+            }
         }
     }
 
-    pub fn offer_release(&self) {
-        let mut core = self.core();
-        core.offers_release = true;
-        for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            core.offer_release(worker);
-        }
+    pub(super) async fn reaches(
+        &self,
+        by: Option<&Caller>,
+        device: DeviceId,
+        what: What,
+        within: Duration,
+    ) -> Reached {
+        let sent = self.core().send(device, by.map(Caller::device), what);
+        let Ok(wait) = sent else {
+            return Reached::Not;
+        };
+        let answer = self.answer_within(device, wait, within).await;
+        answer.map_or(Reached::Lost, Reached::Answered)
+    }
+
+    pub async fn ask_worker<R: Request + Into<WorkerCommand>>(
+        &self,
+        device: DeviceId,
+        worker: DeviceId,
+        request: R,
+    ) -> Result<R::Reply> {
+        let command = request.into();
+        let answer = self.relay(worker, device, order::Worker { command });
+        Ok(read::<R>(answer.await?)?)
     }
 
     pub(super) async fn order<R: Request + Into<What>>(

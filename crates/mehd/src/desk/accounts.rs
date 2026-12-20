@@ -449,10 +449,7 @@ impl Desk {
                 (of.name().to_owned(), failure)
             });
             info.agents.failed_agents = Some(failed.collect());
-            let for_older_apps: Vec<_> = info.agent_failures().collect();
-            info.agents.problems_about_agents = for_older_apps.len();
-            info.problems = for_older_apps;
-            info.problems.extend(held.trouble.iter().cloned());
+            info.problems = held.trouble.clone();
         }
         let back = info.agents.profiles.difference(&held.info.agents.profiles);
         let back: BTreeSet<_> = back.copied().collect();

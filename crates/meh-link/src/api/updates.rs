@@ -1,8 +1,12 @@
+mod state;
+
+pub use state::{Act, Again, Failing, Percent, UpdateState, Updates, Updating};
+
 use super::{NewestAgent, endpoint::endpoint};
 use crate::{
     build::{Build, PART, Running},
     pairing::Bytes,
-    release::{Version, name as version_name},
+    release::Version,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
@@ -68,36 +72,6 @@ impl NewVersion {
             true => self.version.parse::<Version>().ok() == build.version(),
             false => self.sum == build.sum,
         }
-    }
-
-    pub fn failed_at(&self) -> Option<u64> {
-        self.went_wrong()
-            .then(|| self.failed_ms.unwrap_or_default())
-    }
-
-    pub fn why_it_failed(&self) -> Option<String> {
-        match &self.rolled_back {
-            Some(did) => {
-                let version = version_name(&self.version);
-                Some(format!("{version} {did}, so meh rolled it back."))
-            }
-            None => self.problem.clone(),
-        }
-    }
-
-    pub fn failure(&self, is_automatic: bool) -> Option<String> {
-        let why = self.why_it_failed()?;
-        let version = version_name(&self.version);
-        let tries_again = is_automatic && !self.was_sent;
-        Some(match (&self.rolled_back, self.is_given_up()) {
-            (Some(_), _) if tries_again => format!("{why} It'll try again within a day."),
-            (Some(_), _) => why,
-            (None, true) => format!("{version} didn't work. {why}"),
-            (None, false) if self.again_ms.is_some() && (tries_again || self.was_sent) => {
-                format!("{version} is out. {why}. It'll try again within a day.")
-            }
-            (None, false) => format!("{version} is out. {why}"),
-        })
     }
 }
 

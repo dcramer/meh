@@ -60,9 +60,9 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
     let threads = index.threads.iter();
     let threads = threads.filter(|(_, listed)| listed.worker == worker);
     let info = index.workers.get_key_value(&worker);
-    let handouts = index.handouts.as_ref().map(|all| {
+    let updates = index.updates.as_ref().map(|all| {
         let its = all.get_key_value(&worker).into_iter();
-        its.map(|(id, handout)| (*id, handout.clone())).collect()
+        its.map(|(id, update)| (*id, update.clone())).collect()
     });
     Index {
         state: index.state.clone(),
@@ -71,7 +71,7 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
             .map(|(id, info)| (*id, info.clone()))
             .into_iter()
             .collect(),
-        handouts,
+        updates,
         ..Index::default()
     }
 }

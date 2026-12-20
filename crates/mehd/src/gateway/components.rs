@@ -8,4 +8,5 @@ pub mod notifications;
 pub mod projects;
 pub mod skills;
 pub mod threads;
+pub mod updates;
 pub mod usage;

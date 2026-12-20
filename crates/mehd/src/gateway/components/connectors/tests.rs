@@ -1,8 +1,7 @@
 use super::{keys::set_connector_key, *};
 use crate::gateway::{
-    Gateway,
+    Gateway, Keep, While,
     bench::{Adds, Bench, Laptop, allow, allow_writes, at_once},
-    together::reports,
 };
 use meh_link::{
     api::{
@@ -59,8 +58,11 @@ fn finds(about: &str) -> ConnectorTools {
 }
 
 fn describe(bench: &Bench, url: &str, tools: &ConnectorTools) -> Result<()> {
-    let mut core = bench.gateway.core();
-    reports::tools(&mut core, connector(), at(url).mark(), tools)
+    bench.gateway.with(|core| {
+        core.save(While::ItMoves, Keep::Soon, |step| {
+            tools_described(step, connector(), at(url).mark(), tools)
+        })
+    })
 }
 
 #[test]

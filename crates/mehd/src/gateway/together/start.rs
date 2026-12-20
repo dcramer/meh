@@ -5,9 +5,10 @@ use crate::{
         components::{
             agents::{self, OpenAi},
             connectors::{self, icons::Web},
-            extensions, github, members, notifications, projects, skills, threads, usage,
+            extensions, github, members, notifications, projects, skills, threads, updates, usage,
         },
     },
+    install::Sources,
     now_ms,
 };
 use std::path::Path;
@@ -18,6 +19,7 @@ pub fn load(
     home: &Path,
     icons: Web,
     openai: OpenAi,
+    newest: Sources,
 ) -> Result<Components> {
     Ok(Components {
         agents: agents::load(tx, openai)?,
@@ -29,6 +31,7 @@ pub fn load(
         projects: projects::load(tx)?,
         skills: skills::load(tx, home)?,
         threads: threads::load(tx)?,
+        updates: updates::load(tx, home, newest)?,
         usage,
     })
 }
@@ -44,6 +47,7 @@ pub fn show(view: &mut View) {
         projects: _,
         skills: _,
         threads: _,
+        updates: _,
         usage: _,
     } = view.parts();
     agents::show(view);
@@ -52,4 +56,6 @@ pub fn show(view: &mut View) {
     github::show(view);
     notifications::show(view, now_ms());
     skills::show(view);
+    updates::follow(view);
+    updates::changed(view);
 }

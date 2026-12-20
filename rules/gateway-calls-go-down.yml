@@ -1,9 +1,8 @@
-id: gateway-uses-only-whats-redone
+id: gateway-folders-use-nothing-beside-them
 language: rust
 severity: error
 message: >-
-  What's redone doesn't use what isn't yet. That calls down into together, not the other way: "Where code goes" in
-  docs/architecture.md.
+  What's beside the folders calls down into together, not the other way: "Where code goes" in docs/architecture.md.
 files:
   - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
   - 'crates/mehd/src/gateway/{base,shared,components,together}/**'
@@ -136,8 +135,9 @@ id: gateway-changes-only-in-a-save
 language: rust
 severity: error
 message: >-
-  What's redone changes things only in a save, with the Step or View it's given, and asks a device with ask_device: "A
-  save" and "A request" in docs/architecture.md. The rest of Core and Gateway is for what isn't redone yet.
+  These folders change things only in a save, with the Step or View they're given, and ask a device with ask_device: "A
+  save" and "A request" in docs/architecture.md. The rest of Core and Gateway is for what's beside the
+  folders.
 files:
   - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
   - 'crates/mehd/src/gateway/{base,shared,components,together}/**'

@@ -1,0 +1,409 @@
+use super::State;
+use crate::{
+    gateway::{
+        Gateway, GatewayError, View,
+        base::work::{Did, Every, Job, Next},
+        shared::{access::Caller, api::asks},
+    },
+    install::Sources,
+    now_ms,
+};
+use meh_link::{
+    answer::Failure,
+    api::{
+        NewestAgent, News, for_worker, order,
+        work::{Key, Kind},
+    },
+    release::Version,
+};
+use meh_proto::{id::DeviceId, profile::Harness};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+const EVERY: Every = Every {
+    open: Some(Duration::from_secs(60 * 60)),
+    closed: Some(Duration::from_secs(6 * 60 * 60)),
+};
+const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
+const JUST_NOW: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy)]
+struct Looked {
+    is: Version,
+    at_ms: u64,
+}
+
+pub struct NewestAgents {
+    sources: Sources,
+    known: BTreeMap<Harness, Looked>,
+    trouble: BTreeMap<Harness, String>,
+    most: BTreeMap<Harness, Version>,
+}
+
+type Versions = BTreeMap<String, String>;
+
+impl From<Sources> for NewestAgents {
+    fn from(sources: Sources) -> Self {
+        Self {
+            sources,
+            known: BTreeMap::new(),
+            trouble: BTreeMap::new(),
+            most: BTreeMap::new(),
+        }
+    }
+}
+
+impl NewestAgents {
+    fn of(&self, of: Harness) -> NewestAgent {
+        let known = self.known.get(&of);
+        let version = known.map(|known| {
+            let most = self.most.get(&of).copied().unwrap_or(known.is);
+            known.is.min(most).to_string()
+        });
+        NewestAgent {
+            version: version.unwrap_or_default(),
+            as_of_ms: known.map(|known| known.at_ms).unwrap_or_default(),
+            trouble: self.trouble.get(&of).cloned(),
+        }
+    }
+
+    fn all(&self) -> BTreeMap<String, NewestAgent> {
+        let looked = |of: &Harness| self.known.contains_key(of) || self.trouble.contains_key(of);
+        let looked = Harness::ALL.into_iter().filter(looked);
+        looked
+            .map(|of| (of.name().to_owned(), self.of(of)))
+            .collect()
+    }
+}
+
+fn versions(all: &BTreeMap<String, NewestAgent>) -> Versions {
+    let known = all.iter().filter(|(_, its)| !its.version.is_empty());
+    known
+        .map(|(name, its)| (name.clone(), its.version.clone()))
+        .collect()
+}
+
+fn key(of: Harness) -> Key {
+    Key::new(Kind::NewestAgents, of.slug())
+}
+
+fn used(view: &View) -> BTreeSet<Harness> {
+    let index = view.index();
+    let profiles = index.state.profiles.values();
+    let has_a_profile: BTreeSet<_> = profiles.map(|profile| profile.harness).collect();
+    let is_installed = |of: &Harness| {
+        let mut workers = index.workers.values();
+        workers.any(|info| info.agents.versions.contains_key(of.name()))
+    };
+    let is_used = |of: &Harness| has_a_profile.contains(of) || is_installed(of);
+    Harness::ALL.into_iter().filter(is_used).collect()
+}
+
+pub fn follow(view: &mut View) {
+    let used = used(view);
+    let keys = used.iter().map(|of| key(*of)).collect();
+    view.work(|work| {
+        work.keep_only(Kind::NewestAgents, &keys);
+        for of in used {
+            let job = Job {
+                key: key(of),
+                every: EVERY,
+                last_ms: None,
+                limit: LONGEST_LOOK,
+                is_shown: false,
+            };
+            work.want(job, move |gateway, _| look(gateway, of));
+        }
+    });
+}
+
+async fn look(gateway: Gateway, of: Harness) -> Did {
+    let sources = gateway.with(|core| core.view().mine::<State>().agents.sources.clone());
+    let at_ms = now_ms();
+    let newest = match meh_link::pretend::newest_agent() {
+        Some(pretend) => Ok(pretend),
+        None => sources.newest(of).await.map_err(|error| error.to_string()),
+    };
+    gateway.with(|core| {
+        let mut view = core.view();
+        let agents = &mut view.mine_mut::<State>().agents;
+        let looked = match newest {
+            Ok(is) => {
+                agents.known.insert(of, Looked { is, at_ms });
+                agents.trouble.remove(&of);
+                Ok(Next::Usual)
+            }
+            Err(why) => {
+                agents.trouble.insert(of, why.clone());
+                Err(Failure::from(why).into())
+            }
+        };
+        show(&mut view);
+        looked
+    })
+}
+
+fn show(view: &mut View) {
+    let newest_agents = view.mine::<State>().agents.all();
+    let before = &view.index().newest_agents;
+    if *before == newest_agents {
+        return;
+    }
+    let is_news = versions(before) != versions(&newest_agents);
+    view.show(News::NewestAgents { newest_agents });
+    if is_news {
+        for worker in view.linked() {
+            tell(view, worker);
+        }
+    }
+}
+
+pub fn hold_back(view: &mut View, most: BTreeMap<Harness, Version>) {
+    view.mine_mut::<State>().agents.most = most;
+    show(view);
+}
+
+pub fn tell(view: &mut View, worker: DeviceId) {
+    let newest = versions(&view.index().newest_agents);
+    if !newest.is_empty() {
+        view.send(worker, order::NewestAgents { newest });
+    }
+}
+
+pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
+    let asked = gateway.with(|core| {
+        let (mut view, now) = (core.view(), now_ms());
+        let known = view.mine::<State>().agents.known.get(&of);
+        let oldest = now.saturating_sub(JUST_NOW.as_millis() as u64);
+        if known.is_some_and(|known| known.at_ms > oldest && known.at_ms <= now) {
+            return None;
+        }
+        let is_used = used(&view).contains(&of);
+        let once = look(gateway.clone(), of);
+        Some(view.work(|work| match is_used {
+            true => work.now(&key(of), now),
+            false => work.once(key(of), LONGEST_LOOK, async { once.await.map(drop) }, now),
+        }))
+    });
+    if let Some(asked) = asked {
+        let _ = asked.ends().await;
+    }
+    gateway.with(|core| core.view().mine::<State>().agents.of(of))
+}
+
+fn behind_with(view: &View, of: Harness) -> Vec<DeviceId> {
+    let newest = view.index().newest_agents.get(of.name());
+    let newest = newest.and_then(|its| its.version.parse::<Version>().ok());
+    let workers = view.index().workers.iter().filter(|(_, info)| info.online);
+    let behind = workers.filter(|(_, info)| {
+        let has = info.agents.versions.get(of.name());
+        let has = has.filter(|its| !its.is_given);
+        let has = has.and_then(|its| its.version.parse::<Version>().ok());
+        has.zip(newest).is_some_and(|(has, newest)| has < newest)
+    });
+    behind.map(|(id, _)| *id).collect()
+}
+
+pub async fn update(gateway: &Gateway, caller: &Caller, of: Harness) -> BTreeMap<DeviceId, String> {
+    check(gateway, of).await;
+    let behind = gateway.with(|core| behind_with(&core.view(), of));
+    let mut problems = BTreeMap::new();
+    for worker in behind {
+        let update = for_worker::UpdateAgent { harness: of };
+        let asked: Result<_, GatewayError> = asks(gateway, caller, worker, update, PATIENCE).await;
+        if let Err(problem) = asked {
+            problems.insert(worker, problem.to_string());
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        gateway::{
+            Elsewhere, bench::Adds, components::connectors::icons::Web,
+            components::updates::hold_agents_back, shared::github::Places,
+        },
+        install::tests::Npm,
+    };
+    use meh_link::{
+        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, WorkerInfo},
+        keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
+    };
+    use std::sync::Arc;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    const CODEX: Harness = Harness::Codex;
+
+    struct Bench {
+        _folder: meh_testing::Folder,
+        gateway: Gateway,
+        npm: Arc<Npm>,
+    }
+
+    impl Bench {
+        async fn new() -> Self {
+            let npm = Npm::start().await;
+            let folder = meh_testing::Folder::new();
+            let gateway = Gateway::open_with(
+                &folder,
+                DeviceId::made_at(1),
+                DeviceKey::generate(),
+                "atlas",
+                Elsewhere {
+                    openai: String::new(),
+                    github: Places::usual(),
+                    agents: npm.sources(),
+                    icons: Web::nowhere(),
+                },
+            );
+            Self {
+                _folder: folder,
+                gateway: gateway.unwrap(),
+                npm,
+            }
+        }
+
+        async fn looks(&self) -> NewestAgent {
+            let _ = look(self.gateway.clone(), CODEX).await;
+            self.gateway
+                .with(|core| core.view().mine::<State>().agents.of(CODEX))
+        }
+
+        fn used(&self) -> BTreeSet<Harness> {
+            self.gateway.with(|core| used(&core.view()))
+        }
+
+        fn is_out(&self, version: Version) {
+            *self.npm.newest.lock().unwrap() = version;
+        }
+
+        fn worker(&self, id: u64, has: &str) -> UnboundedReceiver<Order> {
+            let version = AgentVersion {
+                version: has.to_owned(),
+                ..AgentVersion::default()
+            };
+            let info = WorkerInfo {
+                online: true,
+                agents: AgentsThere {
+                    versions: [(CODEX.name().to_owned(), version)].into(),
+                    ..AgentsThere::default()
+                },
+                ..WorkerInfo::default()
+            };
+            let id = DeviceId::made_at(id);
+            let device = Introduction {
+                id,
+                key: DeviceKey::generate().public(),
+                name: format!("gpu-{id}"),
+                kind: DeviceKind::Computer,
+            };
+            self.gateway.set(Adds::Device { device }).unwrap();
+            self.gateway
+                .core()
+                .index
+                .index_mut()
+                .workers
+                .insert(id, info);
+            self.gateway.link(id).1
+        }
+    }
+
+    fn told(orders: &mut UnboundedReceiver<Order>) -> Vec<String> {
+        let mut told = vec![];
+        while let Ok(order) = orders.try_recv() {
+            if let What::NewestAgents(order::NewestAgents { newest }) = order.what {
+                told.extend(newest.into_values());
+            }
+        }
+        told
+    }
+
+    async fn is_asked(orders: &mut UnboundedReceiver<Order>) {
+        while let Some(order) = orders.recv().await {
+            if let What::Worker(order::Worker { command }) = order.what {
+                assert!(matches!(command, WorkerCommand::UpdateAgent(_)));
+                return;
+            }
+        }
+        panic!("it went before it was asked");
+    }
+
+    #[tokio::test]
+    async fn devices_hear_of_a_newer_agent_once_and_late_ones_when_they_come() {
+        let bench = Bench::new().await;
+        let mut early = bench.worker(2, "0.200.0");
+        assert!(told(&mut early).is_empty());
+        for version in [Version::new(0, 200, 0), Version::new(0, 201, 0)] {
+            bench.is_out(version);
+            for _ in 0..2 {
+                bench.looks().await;
+            }
+        }
+        assert_eq!(told(&mut early), ["0.200.0", "0.201.0"]);
+        assert_eq!(told(&mut bench.worker(3, "0.200.0")), ["0.201.0"]);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_only_a_device_has_is_looked_for_too() {
+        let bench = Bench::new().await;
+        assert!(bench.used().is_empty());
+        let _orders = bench.worker(2, "0.200.0");
+        assert_eq!(bench.used(), [CODEX].into());
+    }
+
+    #[tokio::test]
+    async fn one_that_doesnt_work_with_meh_isnt_offered() {
+        let bench = Bench::new().await;
+        let (works, newest) = (Version::new(0, 200, 0), Version::new(0, 201, 0));
+        bench.is_out(newest);
+        hold_agents_back(&bench.gateway, [(CODEX, works)].into());
+        let known = bench.looks().await;
+        assert_eq!(known.version, "0.200.0");
+        hold_agents_back(&bench.gateway, BTreeMap::new());
+        let shown = &bench.gateway.index().newest_agents[CODEX.name()];
+        assert_eq!(shown.version, "0.201.0");
+    }
+
+    #[tokio::test]
+    async fn what_was_known_stays_when_npm_is_away_and_it_says_so() {
+        let bench = Bench::new().await;
+        let before = bench.looks().await;
+        assert!(before.trouble.is_none() && before.as_of_ms > 0);
+        *bench.npm.forged.lock().unwrap() = true;
+        let after = bench.looks().await;
+        assert_eq!(
+            (&after.version, after.as_of_ms),
+            (&before.version, before.as_of_ms)
+        );
+        assert!(after.trouble.unwrap().contains("isn't signed"));
+    }
+
+    #[tokio::test]
+    async fn only_devices_that_are_behind_are_asked_to_update() {
+        let bench = Bench::new().await;
+        bench.is_out(Version::new(0, 201, 0));
+        let (mut old, _new) = (bench.worker(2, "0.200.0"), bench.worker(3, "0.201.0"));
+        let gateway = bench.gateway.clone();
+        bench.looks().await;
+        let behind = gateway.with(|core| behind_with(&core.view(), CODEX));
+        assert_eq!(behind.len(), 1);
+        let updating = tokio::spawn({
+            let gateway = gateway.clone();
+            async move {
+                let own = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
+                update(&gateway, &own, CODEX).await
+            }
+        });
+        is_asked(&mut old).await;
+        drop(old);
+        gateway.end_link(&mut gateway.core(), behind[0]);
+        assert!(updating.await.unwrap().contains_key(&behind[0]));
+    }
+}

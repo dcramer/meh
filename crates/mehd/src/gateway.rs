@@ -1,61 +1,48 @@
-mod access;
-mod agents;
-mod ages;
-#[cfg(test)]
-mod alike;
 mod base;
 #[cfg(test)]
 mod bench;
-mod builds;
-mod commands;
 mod components;
-mod connectors;
-mod for_requests;
-pub mod github;
-mod handing;
 pub mod http;
-pub mod kept;
-mod lending;
 mod links;
 mod moving;
-mod not_redone;
-mod reports;
 mod save;
 mod shared;
 mod store;
 mod together;
-mod updates;
 
-pub use builds::folder as builds_folder;
-pub use components::connectors::icons;
+pub use components::{
+    connectors::{ask as ask_connector, icons},
+    github,
+    threads::hand_on as hand_on_screen,
+    updates,
+};
 pub use store::{StoreError, empty_secrets, has_secrets};
 
-use crate::{
-    arriving::Arriving, aside::Aside, install::Sources, now_ms, update::Updates, worker::Worker,
+use crate::{aside::Aside, install::Sources, now_ms, worker::Worker};
+use base::{
+    Board, Keep, Work, log,
+    secrets::{SecretId, Secrets},
 };
-use ages::Ages;
-use base::{Board, Keep, Work, log, secrets::Secrets};
-use builds::Builds;
 use components::{agents::OpenAi, members};
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        GitHub as Account, Index, Moved, Notifications,
+        GitHub as Account, Hidden, Index, Moved, Notifications, Scope,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
     pairing::{Code, DeviceKind, PairError},
-    release::Version,
     shared::{Device, setting::CantSet},
     tls::GatewayCertificate,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::id::DeviceId;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
 use shared::{
-    access::{Access, Challenges, Identity},
+    access::{Access, Caller, Challenges, Identity, not_suspended},
     devices::{self, Devices},
+    github::{GitHub, Places, Session},
     settings::Settings,
 };
 use std::{
@@ -64,7 +51,7 @@ use std::{
     sync::{Arc, MutexGuard, OnceLock, Weak},
 };
 use store::Store;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -141,12 +128,7 @@ struct Inner {
     certificate: GatewayCertificate,
     core: Aside<Core>,
     worker: OnceLock<Worker>,
-    updates: OnceLock<Updates>,
-    arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
-    builds_changed: Notify,
-    github: github::GitHub,
-    newest_agents: agents::Newest,
-    agents_wanted: Notify,
+    github: GitHub,
 }
 
 struct Core {
@@ -156,23 +138,16 @@ struct Core {
     index: Board,
     parts: Components,
     work: Work<Gateway>,
-    github: github::GitHub,
-    ages: Ages,
+    github: GitHub,
     links: Links,
     devices: Devices,
     secrets: Secrets,
-    asking_for_tools: connectors::tools::Asking,
     access: Access,
-    is_proven: bool,
-    offers_release: bool,
-    builds: Builds,
-    notice: Option<String>,
-    most_agents: BTreeMap<Harness, Version>,
 }
 
 pub struct Elsewhere {
     pub openai: String,
-    pub github: github::Places,
+    pub github: Places,
     pub agents: Sources,
     pub icons: icons::Web,
 }
@@ -181,7 +156,7 @@ impl Elsewhere {
     fn usual() -> Self {
         Self {
             openai: OpenAi::address(),
-            github: github::Places::usual(),
+            github: Places::usual(),
             agents: Sources::default(),
             icons: icons::Web::usual(),
         }
@@ -219,11 +194,11 @@ impl Gateway {
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        let github = github::GitHub::new(github);
+        let github = GitHub::new(github);
         let openai = OpenAi::new(openai, key.public().thumbprint());
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
-            let parts = together::start::load(&tx, book, dir, icons, openai)?;
+            let parts = together::start::load(&tx, book, dir, icons, openai, agents)?;
             let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
@@ -242,7 +217,8 @@ impl Gateway {
             prs: BTreeMap::new(),
             github: Account::default(),
             skills: BTreeMap::new(),
-            handouts: Some(BTreeMap::new()),
+            handouts: None,
+            updates: Some(BTreeMap::new()),
             notifications: Notifications::default(),
             newest_agents: BTreeMap::new(),
             icons: BTreeMap::new(),
@@ -255,8 +231,6 @@ impl Gateway {
             may_answer: members::may_answer(settings.state()),
         };
         components::threads::join(&mut index);
-        let builds = Builds::open(dir, &store)?;
-        let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let identity = Identity {
             gateway: own,
             key: key.public(),
@@ -271,17 +245,10 @@ impl Gateway {
             parts,
             work: Work::default(),
             github: github.clone(),
-            ages,
             links: Links::default(),
             devices: Devices::default(),
             secrets,
-            asking_for_tools: connectors::tools::Asking::default(),
             access: Access::new(identity, Challenges::new()?),
-            is_proven: false,
-            offers_release: false,
-            builds,
-            notice: None,
-            most_agents: BTreeMap::new(),
         };
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
@@ -295,11 +262,6 @@ impl Gateway {
                 ..core
             }),
             worker: OnceLock::new(),
-            updates: OnceLock::new(),
-            arriving: tokio::sync::Mutex::default(),
-            builds_changed: Notify::new(),
-            newest_agents: agents::Makers::at(agents),
-            agents_wanted: Notify::new(),
             github,
         });
         let gateway = Self(inner);
@@ -318,11 +280,37 @@ impl Gateway {
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.core.is_poisoned() || self.0.github.is_broken() || self.0.newest_agents.is_broken()
+        self.0.core.is_poisoned() || self.0.github.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
         self.0.core.lock()
+    }
+
+    fn with<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
+        work(&mut self.core())
+    }
+
+    fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+        self.with(|core| core.access.who_has(token))
+    }
+
+    fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+        self.with(|core| core.access.admits(core.settings.state(), device, scopes))
+    }
+
+    fn why_its_out(&self, device: DeviceId) -> GatewayError {
+        let suspended = self.with(|core| not_suspended(core.settings.state(), device));
+        suspended.err().unwrap_or(GatewayError::NotPaired)
+    }
+
+    pub async fn works(self) {
+        together::work::works(self).await;
+    }
+
+    pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
+        let itself = self.lets_in(self.0.own, &[Scope::Work])?;
+        components::skills::pack_for(self.clone(), itself, sum.to_owned()).await
     }
 
     pub fn id(&self) -> DeviceId {
@@ -383,6 +371,36 @@ impl Gateway {
     pub fn is_known_to_nobody(&self) -> bool {
         let own = self.id();
         self.core().index.state.devices.keys().all(|id| *id == own)
+    }
+
+    #[doc(hidden)]
+    pub async fn renew_sign_ins(&self) {
+        components::agents::renew_now(self).await;
+        components::connectors::renew_now(self).await;
+    }
+
+    #[doc(hidden)]
+    pub fn end_github_soon(&self) {
+        let mut core = self.core();
+        let kept = core.secrets.get(&SecretId::GitHub);
+        if let Some(mut session) = kept.and_then(|kept| Session::read(kept.reveal())) {
+            session.end_soon();
+            let _ = core.save(While::ItMoves, Keep::ForSure, |step| {
+                let secrets = step.secrets();
+                secrets.renew(&SecretId::GitHub.to_string(), session.kept());
+                Ok(())
+            });
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn lose_github_token(&self) {
+        self.0.github.use_token(None);
+    }
+
+    #[doc(hidden)]
+    pub fn github_token(&self) -> Option<Hidden> {
+        self.0.github.token()
     }
 
     pub fn audited(&self, limit: u32) -> Result<Vec<Did>> {

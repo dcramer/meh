@@ -8,7 +8,7 @@ use meh_client::link::Link;
 use meh_link::{
     api::{
         ErrorCode, Index, WorkerInfo,
-        updates::{LookForRelease, UpdateDevices},
+        updates::{Failing, LookForRelease, UpdateDevices, Updating},
     },
     client::ClientError,
 };
@@ -112,6 +112,7 @@ async fn catch_up(
         return Err(ClientError::GaveUp(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
+    let failed = failed_at(&state_of(&index, own));
     let newer = newer::that_fits(&index, own, carried).cloned();
     let mut why =
         "this app has no newer one that fits it. Update it there, then try again".to_owned();
@@ -135,7 +136,7 @@ async fn catch_up(
             (started, _) => started.unwrap_or(false),
         };
     if is_updating {
-        return in_time(changed(link, own, &before)).await;
+        return in_time(changed(link, own, &before, failed)).await;
     }
     let Some(here) = here else {
         return Err(ClientError::GaveUp(why));
@@ -180,11 +181,13 @@ async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, Cl
     Ok(index)
 }
 
+fn state_of(index: &Index, own: DeviceId) -> Updating {
+    index.update_of(own).unwrap_or_default().is
+}
+
 fn why_not_now(index: &Index, own: DeviceId) -> Option<String> {
-    index
-        .workers
-        .get(&own)
-        .is_some_and(|info| info.update.is_proving)
+    let is_proving = state_of(index, own) == Updating::Proving;
+    is_proving
         .then(|| "it just updated and is still checking that it works. Give it a minute".into())
 }
 
@@ -202,8 +205,12 @@ async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientErr
     }
 }
 
-async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), ClientError> {
-    let mut failed = failed_at(before);
+async fn changed(
+    link: &Link,
+    own: DeviceId,
+    before: &WorkerInfo,
+    mut failed: Option<u64>,
+) -> Result<(), ClientError> {
     loop {
         tokio::time::sleep(BETWEEN).await;
         let Ok(index) = link.index().await else {
@@ -215,10 +222,7 @@ async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), 
         if is_another(before, now) {
             return Ok(());
         }
-        if let Some(why) = why_it_failed_again(now, &mut failed) {
-            return Err(ClientError::GaveUp(why));
-        }
-        if let Some(why) = why_it_wasnt_handed_out(&index, own) {
+        if let Some(why) = why_it_failed_now(&state_of(&index, own), &mut failed) {
             return Err(ClientError::GaveUp(why));
         }
     }
@@ -232,19 +236,30 @@ fn is_another(before: &WorkerInfo, now: &WorkerInfo) -> bool {
     is_rebuilt || before.update.release != now.update.release
 }
 
-fn failed_at(info: &WorkerInfo) -> Option<u64> {
-    info.update.next.as_ref()?.failed_at()
+fn failed_at(is: &Updating) -> Option<u64> {
+    match is {
+        Updating::Failed { at_ms, .. } => Some(at_ms.unwrap_or_default()),
+        _ => None,
+    }
 }
 
-fn why_it_failed_again(now: &WorkerInfo, known: &mut Option<u64>) -> Option<String> {
-    let failed = failed_at(now);
+fn why_it_failed_now(is: &Updating, known: &mut Option<u64>) -> Option<String> {
+    match is {
+        Updating::Failed {
+            how: Failing::NotSent,
+            why,
+            ..
+        } => return Some(why.clone()),
+        Updating::Failed { .. }
+        | Updating::Out { .. }
+        | Updating::Downloads { .. }
+        | Updating::Installs { .. }
+        | Updating::Unknown => {}
+        _ => return None,
+    }
+    let failed = failed_at(is);
     let is_new = failed != std::mem::replace(known, failed);
-    let update = now.update.next.as_ref().filter(|_| is_new)?;
-    update.why_it_failed()
-}
-
-fn why_it_wasnt_handed_out(index: &Index, own: DeviceId) -> Option<String> {
-    index.handouts.as_ref()?.get(&own)?.problem.clone()
+    is.why_it_failed().filter(|_| is_new)
 }
 
 #[cfg(test)]
@@ -253,23 +268,18 @@ mod tests {
     use meh_client::link::Network;
     use meh_link::api::UpdateThere;
     use meh_link::{
-        api::NewVersion, build::Running, client::Paired, keys::DeviceKey, pairing::Bytes,
-        tls::GatewayCertificate,
+        build::Running, client::Paired, keys::DeviceKey, pairing::Bytes, tls::GatewayCertificate,
     };
     use std::cell::Cell;
     use tokio::sync::mpsc::unbounded_channel;
 
-    fn runs(release: &str, sum: Option<&str>, problem: Option<&str>) -> WorkerInfo {
+    fn runs(release: &str, sum: Option<&str>) -> WorkerInfo {
         WorkerInfo {
             update: UpdateThere {
                 release: release.into(),
                 build: sum.map(|sum| Running {
                     sum: sum.into(),
                     ..Running::default()
-                }),
-                next: problem.map(|problem| NewVersion {
-                    problem: Some(problem.into()),
-                    ..NewVersion::default()
                 }),
                 ..UpdateThere::default()
             },
@@ -279,38 +289,55 @@ mod tests {
 
     #[test]
     fn a_new_one_is_told_by_its_version_or_its_checksum() {
-        let old = runs("0.1.0-dev.2", Some("a"), None);
+        let old = runs("0.1.0-dev.2", Some("a"));
         assert!(!is_another(&old, &old));
-        assert!(!is_another(&old, &runs("0.1.0-dev.2", None, None)));
-        assert!(is_another(&old, &runs("0.1.0-dev.2", Some("b"), None)));
-        assert!(is_another(&old, &runs("0.1.0-dev.3", None, None)));
+        assert!(!is_another(&old, &runs("0.1.0-dev.2", None)));
+        assert!(is_another(&old, &runs("0.1.0-dev.2", Some("b"))));
+        assert!(is_another(&old, &runs("0.1.0-dev.3", None)));
     }
 
     #[test]
     fn a_problem_from_an_earlier_try_doesnt_count() {
-        let failed = |at| {
-            let mut info = runs("0.1.0", None, Some("no network"));
-            info.update.next.as_mut().unwrap().failed_ms = at;
-            info
+        let version = || "0.1.1".to_owned();
+        let failed = |how, at_ms| Updating::Failed {
+            version: version(),
+            how,
+            why: "no network".into(),
+            again: None,
+            at_ms,
         };
-        let mut known = failed_at(&failed(Some(1)));
-        assert_eq!(why_it_failed_again(&failed(Some(1)), &mut known), None);
-        let why = why_it_failed_again(&failed(Some(2)), &mut known);
+        let by_itself = |at_ms| failed(Failing::NotInstalled, at_ms);
+        let sending = Updating::Sending {
+            version: version(),
+            percent: 5,
+        };
+        let mut known = failed_at(&by_itself(Some(1)));
+        let steps = [by_itself(Some(1)), sending, by_itself(Some(1))];
+        for step in &steps {
+            assert_eq!(why_it_failed_now(step, &mut known), None);
+        }
+        let why = why_it_failed_now(&by_itself(Some(2)), &mut known);
         assert_eq!(why.as_deref(), Some("no network"));
 
-        let trying = runs("0.1.0", None, None);
-        let from_an_older_mehd = failed(None);
+        let trying = Updating::Downloads { version: version() };
+        let from_an_older_mehd = by_itself(None);
         let mut known = failed_at(&from_an_older_mehd);
         let steps = [&from_an_older_mehd, &trying, &from_an_older_mehd];
-        let said = steps.map(|now| why_it_failed_again(now, &mut known));
+        let said = steps.map(|now| why_it_failed_now(now, &mut known));
         assert_eq!(said, [None, None, Some("no network".into())]);
+        let not_sent = failed(Failing::NotSent, None);
+        assert!(why_it_failed_now(&not_sent, &mut known).is_some());
     }
 
     #[test]
     fn one_that_just_updated_is_left_alone() {
         let own = DeviceId::made_at(1);
         let mut index = Index::default();
-        index.workers.insert(own, runs("0.1.0", None, None));
+        let info = WorkerInfo {
+            online: true,
+            ..runs("0.1.0", None)
+        };
+        index.workers.insert(own, info);
         assert_eq!(why_not_now(&index, own), None);
         index.workers.get_mut(&own).unwrap().update.is_proving = true;
         assert!(why_not_now(&index, own).unwrap().contains("just updated"));

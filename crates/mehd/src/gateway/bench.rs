@@ -7,7 +7,6 @@ use super::{
     components::{
         agents, connectors, extensions, github, notifications, projects, skills, threads,
     },
-    handing::Handed,
     icons::Web,
     save::While,
     shared::{
@@ -240,6 +239,7 @@ impl Bench {
             projects,
             skills,
             threads,
+            updates,
             usage: _,
         } = &core.parts;
         let database = Connection::open(self.database()).unwrap();
@@ -265,7 +265,7 @@ impl Bench {
             projects: projects.clone(),
             skills: skills.clone(),
             threads: (threads.starts.clone(), threads.listing.clone()),
-            handed: core.builds.handed(),
+            handed: updates.handed(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
     }
@@ -368,7 +368,7 @@ pub(super) struct Everything {
     projects: projects::State,
     skills: skills::State,
     threads: (threads::Starts, threads::Listing),
-    handed: BTreeMap<DeviceId, Handed>,
+    handed: String,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
 

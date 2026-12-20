@@ -33,7 +33,7 @@ they see, and [releasing.md](releasing.md) how to make one.
 ## How mehd updates
 
 The app offers the mehd it carries, and that's all it does. The gateway keeps the newest of each kind, and
-[`handing.rs`](../crates/mehd/src/gateway/handing.rs) has every rule for who gets one and when.
+[`handing.rs`](../crates/mehd/src/gateway/components/updates/handing.rs) has every rule for who gets one and when.
 [`build.rs`](../crates/meh-link/src/build.rs) says what a device can take, and all sides use it: a release takes only what's
 signed, and a build without release keys takes any.
 

@@ -1,75 +1,69 @@
-use super::{Core, components::agents};
-use crate::secrets::{account_name, is_chatgpt, key_of, profile_key};
-use meh_link::{
-    api::{Lent, order},
-    place,
-    shared::Profile,
+use crate::{
+    gateway::{
+        View,
+        components::{agents, connectors},
+    },
+    secrets::{account_name, connector_secrets, is_chatgpt, key_of, profile_key},
 };
+use meh_link::{api::Lent, place, shared::Profile};
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-impl Core {
-    pub(super) fn lend(&mut self) {
-        for worker in self.links.keys().copied().collect::<Vec<_>>() {
-            let lent = self.has_a_use_for(worker);
-            let link = self.links.get(&worker);
-            if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
-                continue;
-            }
-            let what = order::Lend { lent: lent.clone() };
-            if self.send(worker, None, what).is_ok()
-                && let Some(link) = self.links.get_mut(worker)
-            {
-                link.lent = Some(lent);
-            }
-        }
+pub fn lend(view: &mut View) {
+    for worker in view.linked() {
+        let lent = has_a_use_for(view, worker);
+        view.lend(worker, lent);
     }
+}
 
-    fn has_a_use_for(&self, worker: DeviceId) -> Lent {
-        let index = &self.index;
-        let profiles = index.state.profiles.iter();
-        let profiles: Vec<_> = profiles
-            .filter(|(id, _)| place::could_use(&index.state, worker, **id))
-            .collect();
-        let keys = profiles.iter();
-        let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
-        let held = |name: String| {
-            let kept = match is_chatgpt(&name) {
-                true => agents::token_to_lend(&self.parts.agents, &self.secrets, &name),
-                false => self.secret_to_lend(&name),
-            };
-            Some((name, kept?))
+fn has_a_use_for(view: &View, worker: DeviceId) -> Lent {
+    let index = view.index();
+    let profiles = index.state.profiles.iter();
+    let profiles: Vec<_> = profiles
+        .filter(|(id, _)| place::could_use(&index.state, worker, **id))
+        .collect();
+    let keys = profiles.iter();
+    let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
+    let held = |name: String| {
+        let kept = match is_chatgpt(&name) {
+            true => agents::token_to_lend(view.mine(), view.secrets(), &name),
+            false => connectors::to_lend(index, view.secrets(), &name),
         };
-        let connectors = self.connectors_for(worker);
-        let all = keys.chain(connectors);
-        let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
-        lent.extend(self.as_older_ones_look_for_them(&profiles));
-        Lent(lent)
-    }
+        Some((name, kept?))
+    };
+    let connectors = index.state.connectors.iter();
+    let connectors = connectors
+        .filter(|(_, connector)| connector.server.is_on_the_device())
+        .filter(|(id, _)| place::gets_connector(index, worker, **id))
+        .flat_map(|(id, connector)| connector_secrets(*id, connector));
+    let all = keys.chain(connectors);
+    let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
+    lent.extend(as_older_ones_look_for_them(view, &profiles));
+    Lent(lent)
+}
 
-    fn as_older_ones_look_for_them(
-        &self,
-        its: &[(&ProfileId, &Profile)],
-    ) -> BTreeMap<String, String> {
-        let name = |profile: &Profile| {
-            let has_a_key = matches!(profile.account, Account::ApiKey { .. });
-            account_name(profile).filter(|_| has_a_key)
-        };
-        let names: BTreeSet<_> = its.iter().filter_map(|(_, its)| name(its)).collect();
-        let the_key = |of: String| {
-            let all = self.index.state.profiles.iter();
-            let mut all = all.filter(|(_, its)| name(its).as_ref() == Some(&of));
-            let (first, _) = all.next()?;
-            let first = self.secrets.called(&profile_key(*first))?;
-            let is_the_only_one =
-                all.all(|(id, _)| self.secrets.called(&profile_key(*id)) == Some(first));
-            is_the_only_one.then(|| (of, first.reveal().to_owned()))
-        };
-        names.into_iter().filter_map(the_key).collect()
-    }
+fn as_older_ones_look_for_them(
+    view: &View,
+    its: &[(&ProfileId, &Profile)],
+) -> BTreeMap<String, String> {
+    let name = |profile: &Profile| {
+        let has_a_key = matches!(profile.account, Account::ApiKey { .. });
+        account_name(profile).filter(|_| has_a_key)
+    };
+    let names: BTreeSet<_> = its.iter().filter_map(|(_, its)| name(its)).collect();
+    let the_key = |of: String| {
+        let all = view.index().state.profiles.iter();
+        let mut all = all.filter(|(_, its)| name(its).as_ref() == Some(&of));
+        let (first, _) = all.next()?;
+        let first = view.secrets().called(&profile_key(*first))?;
+        let is_the_only_one =
+            all.all(|(id, _)| view.secrets().called(&profile_key(*id)) == Some(first));
+        is_the_only_one.then(|| (of, first.reveal().to_owned()))
+    };
+    names.into_iter().filter_map(the_key).collect()
 }
 
 #[cfg(test)]
@@ -164,7 +158,10 @@ mod tests {
         assert_eq!((key, chatgpt), (None, None));
         let person = person.expect("it's signed in there itself");
         assert_eq!(person.group.as_deref(), Some("Work"));
-        assert_eq!(gateway.core().has_a_use_for(worker), Lent::default());
+        assert_eq!(
+            gateway.with(|core| has_a_use_for(&core.view(), worker)),
+            Lent::default()
+        );
     }
 
     #[test]
@@ -184,7 +181,11 @@ mod tests {
             bench.is_given(&SecretId::Key { profile }, key).unwrap();
             profile_key(profile)
         };
-        let lent = || gateway.core().has_a_use_for(gateway.id()).0;
+        let lent = || {
+            gateway
+                .with(|core| has_a_use_for(&core.view(), gateway.id()))
+                .0
+        };
         let older = "codex-key-4f2a";
         let first = adds(1, "sk-one-4f2a");
         let shared = adds(2, "sk-one-4f2a");
@@ -221,7 +222,9 @@ mod tests {
             let its = SecretId::Key { profile: id };
             bench.is_given(&its, key).unwrap();
         }
-        let lent = gateway.core().has_a_use_for(gateway.id()).0;
+        let lent = gateway
+            .with(|core| has_a_use_for(&core.view(), gateway.id()))
+            .0;
         assert_eq!(lent.into_values().collect::<Vec<_>>(), ["sk-one-4f2a"]);
     }
 }

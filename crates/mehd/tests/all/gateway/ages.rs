@@ -72,7 +72,7 @@ impl Old {
     }
 
     fn is_outdated(&self, now: u64) -> bool {
-        self.net.gateway.look_at_ages(now);
+        self.net.gateway.tick(now);
         let device = &self.net.gateway.index().state.devices[&self.id];
         assert_eq!(device.takes_threads(), !device.is_outdated());
         assert!(device.may_have_keys(), "what's running can finish");

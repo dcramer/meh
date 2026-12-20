@@ -13,7 +13,10 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{NewVersion, WorkerInfo},
+    api::{
+        WorkerInfo,
+        updates::{Failing, Updating},
+    },
     release::{VERSION, name},
 };
 use meh_proto::id::DeviceId;
@@ -189,8 +192,10 @@ async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
 fn say_what_it_needs(info: &WorkerInfo, is_automatic: Option<bool>, out: Out) {
     if let Some(update) = &info.update.next {
         let is_automatic = is_automatic.unwrap_or(!update.went_wrong());
-        let what = updates::say(update, is_automatic);
-        out.say(format!("{what}. To install it now, run: meh update"));
+        let is = Updating::by_itself(update, is_automatic);
+        if let Some(what) = updates::say(&is, |id| id.to_string(), now_ms()) {
+            out.say(format!("{what}. To install it now, run: meh update"));
+        }
     }
     for problem in info.all_problems() {
         out.say(format!("Problem: {problem}"));
@@ -214,13 +219,17 @@ impl Wrong {
 }
 
 fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
-    let is_automatic = !reach.index.state.no_updates;
     let devices = &reach.index.state.devices;
     let is_let_in = |id| devices.get(id).is_none_or(|it| it.suspended.is_none());
     let others = reach.index.workers.iter();
     let others = others.filter(|(id, _)| **id != own && is_let_in(id));
     others
-        .flat_map(|(&id, info)| wrong_with(id, &reach.device_name(id), info, is_automatic, now))
+        .flat_map(|(&id, info)| {
+            let update = reach.index.update_of(id).map(|update| update.is);
+            let update = update.filter(needs_a_word);
+            let update = update.and_then(|is| updates::say(&is, |id| reach.device_name(id), now));
+            wrong_with(id, &reach.device_name(id), info, update, now)
+        })
         .collect()
 }
 
@@ -228,7 +237,7 @@ fn wrong_with(
     device: DeviceId,
     name: &str,
     info: &WorkerInfo,
-    is_automatic: bool,
+    update: Option<String>,
     now: u64,
 ) -> Vec<Wrong> {
     let typed = shlex::try_quote(name).map_or_else(|_| device.to_string(), Into::into);
@@ -244,10 +253,7 @@ fn wrong_with(
     }
     let problems = info.all_problems();
     let problems = problems.map(|problem| wrong(format!("{name}: {problem}"), None));
-    let update = info.update.next.as_ref();
-    let update = update.filter(|update| needs_a_word(update, is_automatic));
-    let update = update.map(|update| {
-        let what = updates::say(update, is_automatic);
+    let update = update.map(|what| {
         wrong(
             format!("{name}: {what}."),
             Some(format!("meh update {typed}")),
@@ -256,45 +262,45 @@ fn wrong_with(
     problems.chain(update).collect()
 }
 
-fn needs_a_word(update: &NewVersion, is_automatic: bool) -> bool {
-    update.went_wrong() || (!is_automatic && !update.was_sent)
+fn needs_a_word(is: &Updating) -> bool {
+    match is {
+        Updating::Ready { .. } | Updating::Out { .. } => true,
+        Updating::Failed { how, .. } => *how != Failing::NotSent,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn update(problem: Option<&str>) -> NewVersion {
-        NewVersion {
-            version: "0.4.3".into(),
-            problem: problem.map(str::to_owned),
-            was_sent: false,
-            sum: String::new(),
-            ..NewVersion::default()
-        }
-    }
-
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
-        assert!(!needs_a_word(&update(None), true));
-        assert!(needs_a_word(&update(None), false));
-        let sent = NewVersion {
-            was_sent: true,
-            ..update(None)
+        let version = || "0.4.3".to_owned();
+        let failed = |how| Updating::Failed {
+            version: version(),
+            how,
+            why: "no network".into(),
+            again: None,
+            at_ms: None,
         };
-        assert!(!needs_a_word(&sent, false));
-        assert!(needs_a_word(&update(Some("no network")), true));
+        assert!(!needs_a_word(&Updating::Downloads { version: version() }));
+        assert!(needs_a_word(&Updating::Out { version: version() }));
+        assert!(!needs_a_word(&Updating::Installs { version: version() }));
+        assert!(needs_a_word(&failed(Failing::NotInstalled)));
+        assert!(!needs_a_word(&failed(Failing::NotSent)), "it's tried again");
     }
 
     #[test]
     fn whats_wrong_elsewhere_says_what_to_type_about_it() {
-        let lines = |name: &str, info: &WorkerInfo, is_automatic| {
-            let wrong = wrong_with(DeviceId::made_at(1), name, info, is_automatic, 0);
+        let lines = |name: &str, info: &WorkerInfo, update: Option<&str>| {
+            let update = update.map(str::to_owned);
+            let wrong = wrong_with(DeviceId::made_at(1), name, info, update, 0);
             wrong.iter().map(Wrong::line).collect::<Vec<_>>()
         };
         let away = WorkerInfo::default();
         assert_eq!(
-            lines("Ubuntu on desk", &away, true),
+            lines("Ubuntu on desk", &away, None),
             ["Ubuntu on desk is offline.  meh doctor 'Ubuntu on desk'"]
         );
         let mut there = WorkerInfo {
@@ -303,14 +309,14 @@ mod tests {
             ..WorkerInfo::default()
         };
         assert_eq!(
-            lines("gpu-01", &there, true),
+            lines("gpu-01", &there, None),
             ["gpu-01: git isn't installed"]
         );
         there.problems.clear();
-        assert!(lines("gpu-01", &there, true).is_empty());
-        there.update.next = Some(update(None));
+        assert!(lines("gpu-01", &there, None).is_empty());
+        let is_out = "0.4.3 is out, waiting for your go-ahead";
         assert_eq!(
-            lines("gpu-01", &there, false),
+            lines("gpu-01", &there, Some(is_out)),
             ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]
         );
     }

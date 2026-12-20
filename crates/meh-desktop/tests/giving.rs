@@ -11,7 +11,7 @@ use meh_link::{
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
-use mehd::gateway::{Gateway, http};
+use mehd::gateway::{Gateway, http, updates};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -141,8 +141,8 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
         .unwrap();
     drop(link);
 
-    gateway.is_proven();
-    let handing = tokio::spawn(gateway.clone().hand_out());
+    updates::is_proven(&gateway);
+    let handing = tokio::spawn(updates::hand_out(gateway.clone()));
     let took = meh_testing::soon(takes_one(gateway, its_link, orders)).await;
     assert_eq!(took, std::fs::read(&carried[0].path).unwrap());
     handing.abort();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -77,23 +77,30 @@ test('shared never uses a component, and the base uses neither', () => {
   );
 });
 
-test('what is redone never uses what is not', () => {
+test('nothing in the folders uses what is beside them', () => {
   each(
     [
-      [COMPONENT, 'use crate::gateway::lending::lend;'],
-      [COMPONENT, 'use crate::gateway::{Result, lending::{lend}};'],
-      [COMPONENT, 'use crate::{gateway::{lending}};'],
-      [COMPONENT, 'fn a() { crate::gateway::lending::lend() }'],
+      [COMPONENT, 'use crate::gateway::links::Link;'],
+      [COMPONENT, 'use crate::gateway::{Result, links::{Link}};'],
+      [COMPONENT, 'use crate::{gateway::{links}};'],
+      [COMPONENT, 'fn a() { crate::gateway::links::Link() }'],
       [COMPONENT, 'fn a(store: &crate::gateway::Store) {}'],
       [COMPONENT, 'use crate::gateway::*;'],
       [COMPONENT, 'use crate::gateway as all;'],
       [COMPONENT, 'use crate::gateway::{self as all};'],
       ['base/db.rs', 'use crate::gateway::store::Store;'],
-      ['shared/access.rs', 'use crate::gateway::{base::Board, changes::accept};'],
-      ['together/reports.rs', 'use crate::gateway::{Core, lending::lend};'],
+      ['shared/access.rs', 'use crate::gateway::{base::Board, moving::routes};'],
+      ['together/reports.rs', 'use crate::gateway::{Core, links::Link};'],
     ],
-    ['gateway-uses-only-whats-redone'],
+    ['gateway-folders-use-nothing-beside-them'],
   );
+});
+
+test('only what has to do with the whole gateway is beside the folders', () => {
+  const files = readdirSync(join(root, GATEWAY)).filter((name) => name.endsWith('.rs'));
+  const folders = ['base.rs', 'components.rs', 'shared.rs', 'together.rs'];
+  const beside = files.filter((name) => !folders.includes(name)).sort();
+  assert.deepEqual(beside, ['bench.rs', 'http.rs', 'links.rs', 'moving.rs', 'save.rs', 'store.rs']);
 });
 
 test('a path cannot lead out of a folder unseen', () => {
@@ -102,15 +109,15 @@ test('a path cannot lead out of a folder unseen', () => {
       [DEEPER, 'use super::super::skills;'],
       [DEEPER, 'use super::{Said, super::skills};'],
       [DEEPER, 'fn a() { self::super::super::skills::add() }'],
-      ['base/board.rs', 'use super::super::lending;'],
-      ['together/start.rs', 'use super::super::lending;'],
+      ['base/board.rs', 'use super::super::links;'],
+      ['together/start.rs', 'use super::super::links;'],
     ],
     ['gateway-paths-say-where-they-lead'],
   );
   each(
     [
       ['components/agents/store/deep.rs', 'use super::super::super::skills;'],
-      ['base/db/deep.rs', 'use super::super::super::lending;'],
+      ['base/db/deep.rs', 'use super::super::super::links;'],
     ],
     ['gateway-paths-say-where-they-lead-from-deeper'],
   );
@@ -147,7 +154,7 @@ test('a component starts nothing by itself', () => {
   );
 });
 
-test('what is redone changes things only in a save', () => {
+test('the folders change things only in a save', () => {
   each(
     [
       [COMPONENT, 'fn a(board: &mut Board) { board.index_mut().models.clear() }'],
@@ -196,7 +203,7 @@ test('a macro hides nothing', () => {
   each(
     [
       [COMPONENT, 'fn a() { tracing::info!("{}", crate::gateway::usage::total()) }'],
-      ['together/start.rs', 'fn a() { vec![(crate::gateway::lending::lend(),)] }'],
+      ['together/start.rs', 'fn a() { vec![(crate::gateway::links::Link(),)] }'],
       ['together/start.rs', 'fn a(core: &mut Core) { matches!(core.index.index_mut(), _) }'],
     ],
     ['gateway-isnt-hidden-in-a-macro'],
@@ -220,7 +227,7 @@ test('what goes down, and tests, are left alone', () => {
       ['together/reports.rs', 'fn a(core: &mut Core) { core.save(While::ItMoves, Keep::Soon, |step| Ok(())); core.view().show(news) }'],
       [COMPONENT, 'fn a(gateway: Gateway) { gateway.with(|core| core.view().index().threads.len()) }'],
       ['shared/api/relay.rs', 'async fn a(gateway: Gateway) { gateway.ask_device(&caller, device, words, what, limit).await }'],
-      ['lending.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
+      ['links.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
     ],
     [],
   );

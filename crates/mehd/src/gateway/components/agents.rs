@@ -127,6 +127,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     leftover::forget(step, devices, profiles)?;
+    quotas::forget(step, profiles)?;
     forget_found(step, devices);
     chatgpt::forget(step, devices);
     handoff::forget(step, devices);

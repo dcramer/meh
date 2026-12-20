@@ -53,8 +53,12 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     })
     .await;
     assert!(remote.desk.without_current_models().is_empty());
-    let kept = Store::open(&remote.net.dir.join("gpu-01/threads.db")).unwrap();
-    let kept: BTreeMap<ProfileId, ModelsSaid> = kept.setting("models").unwrap();
+    let kept = async || {
+        let kept = Store::open(&remote.net.dir.join("gpu-01/threads.db")).unwrap();
+        kept.setting::<BTreeMap<ProfileId, ModelsSaid>>("models")
+            .unwrap()
+    };
+    let kept = meh_testing::until(kept, |kept| kept.contains_key(&key)).await;
     assert_eq!(kept[&key].agent, "0.200.0");
     assert_eq!(
         kept.len(),

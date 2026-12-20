@@ -113,6 +113,8 @@ pub struct Index {
     #[serde(default)]
     pub skills: BTreeMap<String, KnownSkills>,
     #[serde(default)]
+    pub updates: Option<updates::Updates>,
+    #[serde(default, skip_serializing)]
     pub handouts: Option<Handouts>,
     #[serde(default)]
     pub notifications: Notifications,
@@ -177,11 +179,9 @@ pub enum Whose {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WantSkills {
-    #[serde(flatten)]
     pub of: Whose,
-    #[serde(default)]
     pub wait: bool,
 }
 
@@ -352,6 +352,8 @@ impl Index {
                 self.workers.retain(|id, _| devices.contains_key(id));
                 self.loads.retain(|id, _| devices.contains_key(id));
                 self.apps.retain(|id, _| devices.contains_key(id));
+                let profiles = &self.state.profiles;
+                self.quotas.retain(|id, _| profiles.contains_key(id));
             }
             News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
             News::ThreadGone { thread } => drop(self.threads.remove(&thread)),
@@ -397,6 +399,7 @@ impl Index {
                 None => drop(self.work.remove(&key)),
             },
             News::Waiting { waiting } => self.waiting = waiting,
+            News::Updates { updates } => self.updates = Some(updates),
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -488,6 +491,9 @@ pub enum News {
     },
     Waiting {
         waiting: Vec<members::Waiting>,
+    },
+    Updates {
+        updates: updates::Updates,
     },
     Handouts {
         handouts: Handouts,
@@ -865,7 +871,10 @@ mod wire;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        updates::{Act, UpdateState, Updating},
+        *,
+    };
     use crate::build::Build;
 
     #[test]
@@ -922,6 +931,10 @@ mod tests {
         assert_eq!(failure(true).words("Codex"), outdated);
     }
 
+    fn says(new: &NewVersion, is_automatic: bool) -> Option<String> {
+        Updating::by_itself(new, is_automatic).failure()
+    }
+
     #[test]
     fn a_version_that_was_rolled_back_says_why() {
         let mut new = NewVersion {
@@ -931,10 +944,10 @@ mod tests {
         };
         let why = "0.4.4 stopped 3 times, so meh rolled it back.";
         let again = format!("{why} It'll try again within a day.");
-        assert_eq!(new.failure(true), Some(again));
-        assert_eq!(new.failure(false).as_deref(), Some(why));
+        assert_eq!(says(&new, true), Some(again));
+        assert_eq!(says(&new, false).as_deref(), Some(why));
         new.was_sent = true;
-        assert_eq!(new.failure(true).as_deref(), Some(why));
+        assert_eq!(says(&new, true).as_deref(), Some(why));
     }
 
     #[test]
@@ -991,21 +1004,71 @@ mod tests {
             assert!(had_no_room.went_wrong());
             assert!(!had_no_room.went_back(), "it can still work");
             assert!(had_no_room.brings(&build("0.4.4", "a")), "it tries itself");
-            let says = "0.4.4 is out. no network. It'll try again within a day.";
-            assert_eq!(had_no_room.failure(true).as_deref(), Some(says));
+            let why = "0.4.4 is out. no network. It'll try again within a day.";
+            assert_eq!(says(&had_no_room, true).as_deref(), Some(why));
         }
     }
 
     #[test]
-    fn a_step_from_a_newer_gateway_is_still_a_handout() {
-        let sent = r#"{"version": "0.4.4", "step": "resting", "later": 1}"#;
-        let read: Handout = serde_json::from_str(sent).unwrap();
-        assert_eq!((read.step, read.version.as_str()), (Step::Other, "0.4.4"));
-        let older: Index = serde_json::from_value(serde_json::json!({
-            "state": State::default(), "newest": null, "threads": {}, "workers": {}, "quotas": {},
-        }))
-        .unwrap();
-        assert_eq!(older.handouts, None);
+    fn a_step_from_a_newer_gateway_is_still_a_state() {
+        let sent = r#"{"is": {"step": "resting", "later": 1}, "can": "update", "later": 1}"#;
+        let read: UpdateState = serde_json::from_str(sent).unwrap();
+        assert_eq!((read.is, read.can), (Updating::Unknown, Some(Act::Update)));
+    }
+
+    #[test]
+    fn an_older_gateways_index_says_the_same_about_an_update() {
+        let [current, sent, own] = [1, 2, 3].map(DeviceId::made_at);
+        let info = |new: Option<&str>| WorkerInfo {
+            online: true,
+            update: UpdateThere {
+                release: "0.4.3".into(),
+                next: new.map(|version| NewVersion {
+                    version: version.into(),
+                    ..NewVersion::default()
+                }),
+                ..UpdateThere::default()
+            },
+            ..WorkerInfo::default()
+        };
+        let index = |more: serde_json::Value| {
+            let workers: BTreeMap<_, _> = [
+                (current, info(None)),
+                (sent, info(None)),
+                (own, info(Some("0.4.4"))),
+            ]
+            .into();
+            let mut index = serde_json::json!({
+                "state": State::default(), "newest": null, "threads": {}, "quotas": {},
+                "workers": workers,
+            });
+            index
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<Index>(index).unwrap()
+        };
+        let version = || "0.4.4".to_owned();
+        let older = index(serde_json::json!({
+            "handouts": {sent.to_string(): {"version": "0.4.4", "step": "ready"}},
+        }));
+        let ready = Updating::Ready {
+            version: version(),
+            is_same_number: false,
+        };
+        let its = older.update_of(sent).unwrap();
+        assert_eq!((its.is, its.can), (ready, Some(Act::Update)));
+        let downloads = Updating::Downloads { version: version() };
+        assert_eq!(older.update_of(own).unwrap().is, downloads);
+        assert_eq!(older.update_of(current), None);
+
+        let its = UpdateState {
+            is: Updating::Proving,
+            ..UpdateState::default()
+        };
+        let says = index(serde_json::json!({"updates": {sent.to_string(): its}}));
+        assert_eq!(says.update_of(sent), Some(its));
+        assert_eq!(says.update_of(own), None, "the gateway didn't say so");
     }
 
     #[test]
