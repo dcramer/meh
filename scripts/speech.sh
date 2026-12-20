@@ -21,6 +21,10 @@ case "$triple" in
     export TRANSCRIBE_CMAKE_ARGS='-DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON'
     strip=strip program=meh-speech
     ;;
+  *-apple-darwin)
+    export MACOSX_DEPLOYMENT_TARGET=12.0
+    strip=strip program=meh-speech
+    ;;
   *) strip=strip program=meh-speech ;;
 esac
 
