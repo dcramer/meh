@@ -33,8 +33,8 @@ test("a message shows before the log has it, and only once when it does", async 
 
 test("a new thread shows its first message before it has a log", async () => {
   const { tab, scene } = await host.open("finished");
-  const late = message("a", "Hello there", { starts: true, at_ms: Date.now() - 5000 });
-  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([late])} })`);
+  const first = message("a", "Hello there", { starts: true });
+  await tab.run(`meh.hear({ tell: "load", thread: "01JTHREAD0000000000000NEW1", summary: ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, events: [], place: null, sending: ${JSON.stringify([first])} })`);
   assert.match(await seen(tab, "main"), /Hello there\s+Setting up its worktree\.$/);
 });
 

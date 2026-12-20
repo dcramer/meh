@@ -41,13 +41,17 @@ export class SendingView {
       view.placed();
     }
     this.#said.textContent = isStarting ? "Setting up its worktree." : "Sending.";
-    this.#tellWhenSlow(messages);
+    this.#tellWhenSlow(messages, isStarting);
   }
 
-  #tellWhenSlow(messages: readonly Sending[]) {
+  #tellWhenSlow(messages: readonly Sending[], isStarting: boolean) {
     clearTimeout(this.#slow);
     this.#line.hidden = true;
     if (!messages.length) return;
+    if (isStarting) {
+      this.#line.hidden = false;
+      return;
+    }
     const left = SLOW_MS - (Date.now() - Math.min(...messages.map((message) => message.at_ms)));
     if (left <= 0) this.#line.hidden = false;
     else this.#slow = setTimeout(() => (this.#line.hidden = false), left);
