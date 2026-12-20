@@ -212,11 +212,11 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
 
     assert!(is_removed_in(49).await);
     assert!(!folder.exists());
-    let cleaned = meh_testing::until(report, |it| !it.cleaned.is_empty()).await;
+    let is_all_told = |it: &LoadReport| !it.cleaned.is_empty() && it.threads.is_empty();
+    let cleaned = meh_testing::until(report, is_all_told).await;
     let its = &cleaned.cleaned[0];
     let said = (its.thread, its.why, its.bytes, its.came_back);
     assert_eq!(said, (thread, Why::Unused, GIB, false));
-    assert_eq!(cleaned.threads, [], "nothing is left");
     remote.send(thread, "Go on").await.unwrap();
     meh_testing::until(async || edited.exists(), |it| *it).await;
     let is_back = async || !worker.local(thread).unwrap().removed;
