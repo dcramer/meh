@@ -93,7 +93,7 @@ impl Traced {
                 gen_ai.usage.input_tokens = Empty,
                 gen_ai.usage.output_tokens = Empty,
                 gen_ai.usage.cache_read.input_tokens = Empty,
-                gen_ai.usage.cache_write.input_tokens = Empty,
+                gen_ai.usage.cache_creation.input_tokens = Empty,
                 gen_ai.input.messages = Empty,
                 gen_ai.output.messages = Empty,
             )
@@ -207,7 +207,7 @@ impl Turn {
                     gen_ai.usage.input_tokens = Empty,
                     gen_ai.usage.output_tokens = Empty,
                     gen_ai.usage.cache_read.input_tokens = Empty,
-                    gen_ai.usage.cache_write.input_tokens = Empty,
+                    gen_ai.usage.cache_creation.input_tokens = Empty,
                     gen_ai.input.messages = Empty,
                     gen_ai.output.messages = Empty,
                 )
@@ -313,7 +313,10 @@ impl Turn {
             ("gen_ai.usage.input_tokens", input),
             ("gen_ai.usage.output_tokens", usage.output),
             ("gen_ai.usage.cache_read.input_tokens", usage.cache_read),
-            ("gen_ai.usage.cache_write.input_tokens", usage.cache_write),
+            (
+                "gen_ai.usage.cache_creation.input_tokens",
+                usage.cache_write,
+            ),
         ] {
             if tokens > 0 {
                 span.record(field, tokens);

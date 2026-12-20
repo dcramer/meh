@@ -20,7 +20,7 @@ const FACTS: [&str; 53] = [
     "gen_ai.tool.name",
     "gen_ai.tool.type",
     "gen_ai.usage.cache_read.input_tokens",
-    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.cache_creation.input_tokens",
     "gen_ai.usage.input_tokens",
     "gen_ai.usage.output_tokens",
     "http.request.method",
