@@ -1,3 +1,4 @@
+use crate::search_path;
 use std::process::Command;
 
 const SAYS_ANOTHER_REPOSITORY: [&str; 8] = [
@@ -12,7 +13,7 @@ const SAYS_ANOTHER_REPOSITORY: [&str; 8] = [
 ];
 
 pub fn command() -> Command {
-    let mut git = Command::new("git");
+    let mut git = search_path::command("git");
     for name in SAYS_ANOTHER_REPOSITORY {
         git.env_remove(name);
     }

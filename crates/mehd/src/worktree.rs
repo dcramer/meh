@@ -3,7 +3,7 @@ mod first_commit;
 mod off_branch;
 mod submodules;
 
-use crate::{git, passage::Passage, scratch::Scratch, search_path};
+use crate::{git, passage::Passage, scratch::Scratch};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, pr::github_repository};
 use std::{
@@ -117,7 +117,6 @@ fn run<S: AsRef<OsStr>>(
     let verb = verb(&args);
     let span = meh_telemetry::process("git", &verb);
     let out = git
-        .envs(search_path::latest())
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -328,7 +327,6 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
     }
     let _span = meh_telemetry::process("git", "diff").entered();
     let output = git::command()
-        .envs(search_path::latest())
         .arg("-C")
         .arg(&tree.path)
         .args([
@@ -377,11 +375,10 @@ fn loses_files(tree: &Worktree) -> Result<bool> {
 }
 
 fn has_hidden_work(tree: &Worktree) -> Result<bool> {
-    Ok(
-        submodules::holds_changes(&submodules::folder_of(&tree.path)?)?
-            || off_branch::has_commits(tree)?
-            || submodules::have_work(tree)?,
-    )
+    let own = submodules::folder_of(&tree.path)?;
+    Ok(submodules::holds_changes(&own)?
+        || off_branch::has_commits(tree)?
+        || submodules::have_work(tree, &own)?)
 }
 
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {

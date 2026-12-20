@@ -158,3 +158,25 @@ async fn without_an_answer_its_mehds_own() {
     let problem = about(&path).problem.unwrap();
     assert!(problem.contains("couldn't ask your shell"), "{problem}");
 }
+
+#[test]
+fn a_program_is_the_first_one_that_can_run() {
+    let folder = Folder::new();
+    let put = |place: &str, mode| {
+        let place = folder.0.join(place);
+        std::fs::create_dir_all(&place).unwrap();
+        let program = place.join("git");
+        std::fs::write(&program, "").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(mode)).unwrap();
+        (place.display().to_string(), program)
+    };
+    let (cant_run, _) = put("cant-run", 0o644);
+    let (first, program) = put("first", 0o755);
+    let (second, _) = put("second", 0o755);
+    std::fs::create_dir_all(folder.0.join("is-a-folder/git")).unwrap();
+    let is_a_folder = folder.0.join("is-a-folder").display().to_string();
+    let path = ["", "bin", "/none", &cant_run, &is_a_folder, &first, &second].join(":");
+    assert_eq!(found_in(&path, "git"), Some(program));
+    assert_eq!(found_in(&path, "hg"), None);
+    assert_eq!(found_in("", "git"), None);
+}

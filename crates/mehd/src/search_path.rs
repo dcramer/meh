@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use shell::LIMIT;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -101,6 +102,26 @@ pub fn may_have_changed(thread: ThreadId) {
 
 pub fn latest() -> Option<Variable> {
     OF_THIS_DEVICE.get()?.latest()
+}
+
+pub fn command(name: &str) -> std::process::Command {
+    let Some((variable, path)) = latest() else {
+        return std::process::Command::new(name);
+    };
+    let program = found_in(&path, name).unwrap_or_else(|| name.into());
+    let mut command = std::process::Command::new(program);
+    command.env(variable, path);
+    command
+}
+
+fn found_in(path: &str, name: &str) -> Option<PathBuf> {
+    let mut all = std::env::split_paths(path).map(|folder| folder.join(name));
+    all.find(|program| program.is_absolute() && can_run(program))
+}
+
+fn can_run(program: &Path) -> bool {
+    let about = program.metadata();
+    about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
 }
 
 pub fn answer() -> Option<Answer> {

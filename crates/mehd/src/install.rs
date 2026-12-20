@@ -730,9 +730,8 @@ async fn unpack_node(node: &Path) -> Result<()> {
 }
 
 async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result<()> {
-    let mut tar = Command::new("tar");
-    tar.envs(search_path::latest())
-        .arg("-xzf")
+    let mut tar = Command::from(search_path::command("tar"));
+    tar.arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(folder)

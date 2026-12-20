@@ -25,14 +25,13 @@ pub fn are_in(tree: &Worktree) -> Result<bool> {
     Ok(!is_empty(&modules)? || any(&links_and_hidden(&tree.path)?, is_filled)?)
 }
 
-pub fn have_work(tree: &Worktree) -> Result<bool> {
-    let own = folder_of(&tree.path)?;
+pub fn have_work(tree: &Worktree, own: &Path) -> Result<bool> {
     let modules = own.join("modules");
     let (all, index) = (repositories(&modules)?, links_and_hidden(&tree.path)?);
     if all.is_empty() && !index.iter().any(|entry| entry.is_link) {
         return Ok(false);
     }
-    let came = linked_at(&own, std::slice::from_ref(&tree.base))?;
+    let came = linked_at(own, std::slice::from_ref(&tree.base))?;
     let has_history = |module: &PathBuf| has_own_history(module, &came);
     Ok(any(&all, has_history)? || has_files(&tree.path, &index, &modules, &came)?)
 }

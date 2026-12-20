@@ -1,5 +1,5 @@
 use crate::{pc::is_wsl, search_path};
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{collections::BTreeSet, path::Path};
 
 pub fn automatic() -> BTreeSet<String> {
     let system = match std::env::consts::OS {
@@ -23,10 +23,7 @@ pub fn automatic() -> BTreeSet<String> {
 
 fn has_gpu() -> bool {
     let lists_one = |program: &str| {
-        let output = Command::new(program)
-            .arg("-L")
-            .envs(search_path::latest())
-            .output();
+        let output = search_path::command(program).arg("-L").output();
         output.is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"GPU "))
     };
     Path::new("/dev/kfd").exists()

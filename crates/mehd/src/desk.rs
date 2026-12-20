@@ -89,13 +89,17 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::{
+    sync::{Notify, Semaphore, broadcast, mpsc, oneshot, watch},
+    task::JoinSet,
+};
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
+const FOLDERS_AT_ONCE: usize = 8;
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -1247,16 +1251,24 @@ impl Desk {
         &self,
         threads: impl IntoIterator<Item = ThreadId>,
     ) -> Vec<UnsavedFolder> {
-        let mut unsaved = vec![];
-        for thread in threads {
-            match self.0.worker.unsaved_folder(thread).await {
-                Ok(folder) => unsaved.extend(folder),
-                Err(error) => {
+        let room = Arc::new(Semaphore::new(FOLDERS_AT_ONCE));
+        let mut looking = JoinSet::new();
+        for (at, thread) in threads.into_iter().enumerate() {
+            let (desk, room) = (self.clone(), room.clone());
+            let look = async move {
+                let _room = room.acquire().await;
+                let folder = desk.0.worker.unsaved_folder(thread).await;
+                let folder = folder.unwrap_or_else(|error| {
                     tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if a thread's work is saved");
-                }
-            }
+                    None
+                });
+                (at, folder)
+            };
+            looking.spawn(look.in_current_span());
         }
-        unsaved
+        let mut found = looking.join_all().await;
+        found.sort_unstable_by_key(|(at, _)| *at);
+        found.into_iter().filter_map(|(_, folder)| folder).collect()
     }
 
     fn with_family(&self, thread: ThreadId) -> Vec<ThreadId> {

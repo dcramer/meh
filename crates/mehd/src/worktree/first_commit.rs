@@ -1,5 +1,5 @@
 use super::{Result, git};
-use crate::{git as program, scratch::Scratch, search_path};
+use crate::{git as program, scratch::Scratch};
 use meh_link::{
     api::{LooseFile, LooseFiles},
     build::hex,
@@ -75,7 +75,7 @@ pub async fn loose_files(
     let scratch = scratch.map_err(|error| unreadable(&error))?;
     let scratch = scratch.map_err(|error| unreadable(&error))?;
     let mut git = program::command();
-    git.envs(search_path::latest()).arg("-C").arg(folder);
+    git.arg("-C").arg(folder);
     if let Some(at) = &scratch {
         git.arg("--git-dir").arg(at.join(".git"));
         git.arg("--work-tree").arg(folder);
