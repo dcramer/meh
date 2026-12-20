@@ -43,6 +43,19 @@ function watch(longestSoon: number, isStuck: number) {
   later("requestAnimationFrame", "cancelAnimationFrame");
   later("requestIdleCallback", "cancelIdleCallback");
 
+  const fetches = window.fetch.bind(window);
+  let asking = 0;
+  window.fetch = async (...given) => {
+    const id = `fetch${++asking}`;
+    waiting.set(id, { what: "fetch", ms: 0 });
+    try {
+      return await fetches(...given);
+    } finally {
+      steps++;
+      waiting.delete(id);
+    }
+  };
+
   window.ResizeObserver = class extends ResizeObserver {
     constructor(run: ResizeObserverCallback) {
       super((...given) => (steps++, run(...given)));
@@ -59,6 +72,7 @@ function watch(longestSoon: number, isStuck: number) {
     steps++;
     if (target) loaded.add(target);
   }, true);
+  document.addEventListener("error", () => steps++, true);
   window.addEventListener("message", (event) => {
     const { asksIfAtRest, isAtRest, steps: its } = (event.data ?? {}) as Given;
     if (asksIfAtRest) void window.atRest().then(() => event.source!.postMessage({ isAtRest: asksIfAtRest, steps }, { targetOrigin: "*" }));
@@ -92,7 +106,12 @@ function watch(longestSoon: number, isStuck: number) {
     return all + steps;
   };
   const isMoving = (animation: Animation) => animation.playState === "running" && animation.effect?.getComputedTiming().endTime !== Infinity;
-  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || document.getAnimations().some(isMoving) || frames().some((frame) => !loaded.has(frame));
+  const isInView = (image: HTMLImageElement) => {
+    const { width, height, top, bottom } = image.getBoundingClientRect();
+    return width > 0 && height > 0 && bottom > 0 && top < innerHeight;
+  };
+  const isLoading = (image: HTMLImageElement) => !image.complete && (image.loading !== "lazy" || isInView(image));
+  const isBusy = () => window.waitingFor().some(({ ms }) => ms <= longestSoon) || document.getAnimations().some(isMoving) || [...document.images].some(isLoading) || frames().some((frame) => !loaded.has(frame));
 
   window.waitingFor = () => [...waiting.values()];
   window.atRest = () => new Promise((resolve, reject) => {

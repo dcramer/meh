@@ -16,3 +16,12 @@ test("the page comes to rest though a frame goes elsewhere when it's asked", asy
   await tab.run(atRest);
   assert.equal(await tab.inFrame("return location.search"), "?left");
 });
+
+test("the page comes to rest only once what it asked for is there", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run(atRest);
+  await tab.send("Network.enable");
+  await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
+  assert.equal(await tab.run(`let status = 0; fetch("/blob/one/cleared-one").then((answer) => status = answer.status); ${atRest} return status`), 410);
+  assert.equal(await tab.run(`const image = new Image(); image.src = "/blob/one/cleared-two"; document.body.append(image); let isOver = false; image.onerror = () => isOver = true; ${atRest} return isOver`), true);
+});
