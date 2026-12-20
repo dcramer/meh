@@ -9,7 +9,8 @@ pub use facts::{Decided, Fact, Known, decides};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use letting_go::may_let_go;
 pub use next::{
-    Account, Arrival, Item, MOST_WAKES, Next, State, Thread, Told, What, arrives, held_by, next,
+    Account, Arrival, Coming, Item, MOST_WAKES, Next, State, Thread, Told, What, arrives, coming,
+    next,
 };
 pub use pull_request::{ItsPullRequest, PrNews, gave_up};
 pub use waits::{

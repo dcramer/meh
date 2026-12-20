@@ -53,12 +53,8 @@ impl Actor {
     }
 
     pub(super) fn known_as(&self, items: &[Item]) -> Vec<meh_thread::Item> {
-        let items = items.iter().map(|item| meh_thread::Item {
-            id: item.id.clone(),
-            what: item.what(&self.summary.waits),
-            starts: item.starts,
-        });
-        items.collect()
+        let waits = &self.summary.waits;
+        items.iter().map(|item| item.known(waits)).collect()
     }
 
     pub(super) fn known(&self, waiting: &Waiting, local: &Local, between: bool) -> Thread {

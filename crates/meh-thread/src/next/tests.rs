@@ -1,11 +1,11 @@
 use super::{
     Account::{self, SignedOut as NobodySignedIn, Unknown},
-    Item, MOST_WAKES,
+    Coming, Item, MOST_WAKES,
     Next::{self, AskItsSession, AskToSignIn, EndTurn, LineUp, Rest, Wait},
     State::{self, Archived, InLine, Paused, Prepared, Preparing, Resting, SignedOut, Stopping},
     Thread,
     Told::{Asked, Heard, InDoubt, Unread},
-    What, next,
+    What, coming, next,
 };
 use WaitsForYou::{CutOff, Failed, NoRoom, OutOfTurns, YouStoppedIt};
 use meh_proto::thread::WaitsForYou;
@@ -261,5 +261,49 @@ fn nothing_happens_before_whats_known_is_written() {
         let thread = Thread { state, is_behind: true, ..with([yours()]) };
         let in_doubt = Thread { told: InDoubt { can_be_asked: true }, ..thread.clone() };
         check([("your message", thread, Wait), ("a doubt", in_doubt, Wait)]);
+    }
+}
+
+#[test]
+fn a_thread_is_about_to_start_only_if_whats_waiting_starts_it() {
+    let subthreads = |is_awaited| {
+        let is_shown = true;
+        let what = What::Subthread {
+            is_shown,
+            is_awaited,
+        };
+        item("subthread", what, true)
+    };
+    let go_on = || item("go on", What::GoOn, true);
+    for (items, waits_for_you, is_free, expected) in [
+        (vec![], None, false, Coming::Nothing),
+        (vec![], Some(Failed), true, Coming::Nothing),
+        (vec![yours()], None, false, Coming::Starts),
+        (vec![yours()], Some(Failed), false, Coming::Held(Failed)),
+        (vec![yours()], Some(Failed), true, Coming::Held(Failed)),
+        (vec![go_on()], Some(Failed), false, Coming::Held(Failed)),
+        (vec![go_on(), yours()], Some(Failed), true, Coming::Starts),
+        (vec![subthreads(true)], None, false, Coming::Nothing),
+        (vec![subthreads(false)], None, false, Coming::Starts),
+        (
+            vec![item("past", What::Past, true)],
+            None,
+            false,
+            Coming::Nothing,
+        ),
+    ] {
+        assert_eq!(
+            coming(&items, waits_for_you, is_free),
+            expected,
+            "{items:?} {waits_for_you:?} {is_free}"
+        );
+        let thread = Thread {
+            waiting: items,
+            waits_for_you,
+            next_turn_is_free: is_free,
+            ..with([])
+        };
+        let does_start = matches!(next(&thread), Next::Start { .. });
+        assert_eq!(does_start, expected == Coming::Starts, "{thread:?}");
     }
 }

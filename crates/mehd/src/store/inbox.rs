@@ -12,7 +12,7 @@ use meh_proto::{
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
 };
-use meh_thread::{PrNews, Seen, What, held_by};
+use meh_thread::{Coming, PrNews, Seen, What, coming};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -196,16 +196,24 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
         return Ok(());
     }
     let mut query = db.prepare_cached(
-        "SELECT count(*) > 0, coalesce(max(id GLOB 'go-on:*'), 0) FROM inbox
+        "SELECT id, place, body, starts, doubtful, event FROM inbox
          WHERE thread = ?1 AND state IN ('waiting', 'handed') AND starts",
     )?;
-    let coming = query.query_row([thread.to_string()], |row| Ok((row.get(0)?, row.get(1)?)));
-    let (would_start, goes_on): (bool, bool) = coming?;
-    if would_start {
-        let hold = read_local(db, thread)?.hold;
-        summary.waits_for_you = held_by(hold.why(), goes_on, hold.next_turn_is_free);
+    let mut items = vec![];
+    for row in query.query_map([thread.to_string()], raw)? {
+        let item = Item::read(row?).map(|item| item.known(&summary.waits));
+        items.extend(item.ok());
     }
-    summary.store_due(would_start && summary.waits_for_you.is_none());
+    if items.is_empty() {
+        summary.store_due(false);
+        return Ok(());
+    }
+    let hold = read_local(db, thread)?.hold;
+    let coming = coming(&items, hold.why(), hold.next_turn_is_free);
+    summary.store_due(coming == Coming::Starts);
+    if let Coming::Held(why) = coming {
+        summary.waits_for_you = Some(why);
+    }
     Ok(())
 }
 
@@ -488,16 +496,9 @@ impl Store {
     fn read_items(&self, thread: ThreadId, rows: Vec<Raw>) -> Result<Vec<Item>> {
         let mut items = vec![];
         for row in rows {
-            let (id, place, body, starts, is_doubtful, event) = row;
-            match serde_json::from_str(&body) {
-                Ok(body) => items.push(Item {
-                    id,
-                    place: place as u64,
-                    body,
-                    starts,
-                    is_doubtful,
-                    event: event.map(|event| event as u64),
-                }),
+            let id = row.0.clone();
+            match Item::read(row) {
+                Ok(item) => items.push(item),
                 Err(error) => self.leave_unread(thread, &id, &error)?,
             }
         }
@@ -671,6 +672,25 @@ impl Store {
 }
 
 impl Item {
+    fn read((id, place, body, starts, is_doubtful, event): Raw) -> serde_json::Result<Self> {
+        Ok(Self {
+            id,
+            place: place as u64,
+            body: serde_json::from_str(&body)?,
+            starts,
+            is_doubtful,
+            event: event.map(|event| event as u64),
+        })
+    }
+
+    pub fn known(&self, waits: &[Wait]) -> meh_thread::Item {
+        meh_thread::Item {
+            id: self.id.clone(),
+            what: self.what(waits),
+            starts: self.starts,
+        }
+    }
+
     pub fn what(&self, waits: &[Wait]) -> What {
         match &self.body {
             Body::Message { from_a_person, .. } => What::Message {

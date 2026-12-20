@@ -85,6 +85,13 @@ pub enum Next {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coming {
+    Nothing,
+    Held(WaitsForYou),
+    Starts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
     Starts,
     Queues,
@@ -161,12 +168,19 @@ pub fn arrives(mut thread: Thread, what: What) -> Arrival {
     }
 }
 
-pub fn held_by(
+pub fn coming(
+    waiting: &[Item],
     waits_for_you: Option<WaitsForYou>,
-    has_go_on: bool,
     next_turn_is_free: bool,
-) -> Option<WaitsForYou> {
-    waits_for_you.filter(|_| !(has_go_on && next_turn_is_free))
+) -> Coming {
+    let starts = waiting.iter().filter(|item| item.starts && item.may_go());
+    let whats: Vec<_> = starts.map(|item| item.what).collect();
+    let goes_on = next_turn_is_free && whats.contains(&What::GoOn);
+    match waits_for_you {
+        _ if whats.is_empty() => Coming::Nothing,
+        Some(why) if !goes_on => Coming::Held(why),
+        Some(_) | None => Coming::Starts,
+    }
 }
 
 fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {
@@ -193,14 +207,13 @@ fn start(thread: &Thread) -> Next {
         thread.state,
         State::Prepared | State::Starting { in_a_turn: true }
     );
-    let mut items = what_may_go(thread);
-    let has_go_on = items.iter().any(|item| item.what == What::GoOn);
-    if thread.waits_for_you.is_some() {
-        items.retain(|item| matches!(item.what, What::GoOn | What::Lost));
-    }
-    let is_held = held_by(thread.waits_for_you, has_go_on, thread.next_turn_is_free).is_some();
-    if is_held || !items.iter().any(|item| item.starts) {
+    let (waits_for_you, is_free) = (thread.waits_for_you, thread.next_turn_is_free);
+    if coming(&thread.waiting, waits_for_you, is_free) != Coming::Starts {
         return if has_begun { Next::EndTurn } else { Next::Rest };
+    }
+    let mut items = what_may_go(thread);
+    if waits_for_you.is_some() {
+        items.retain(|item| matches!(item.what, What::GoOn | What::Lost));
     }
     let is_asked = thread.next_turn_is_free || items.iter().any(|item| item.is_from_a_person());
     let has_a_message = items
