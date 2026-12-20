@@ -279,8 +279,7 @@ impl Shell {
     }
 
     fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let all = self.extensions(cx);
-        if all.iter().all(|it| it.is.screens.is_none()) || !self.has_started(cx) {
+        if !self.has_started(cx) {
             self.side.following = None;
             return self.see_screens(&[], window, cx);
         }
@@ -303,19 +302,20 @@ impl Shell {
         }));
     }
 
+    fn icon_of_screens(&self, by: &str, cx: &App) -> String {
+        let all = self.extensions(cx);
+        let its = all.iter().find(|it| it.id == by);
+        let icon = its.and_then(|it| Some(it.is.screens.as_ref()?.icon.clone()));
+        icon.unwrap_or_else(|| "app-window".to_owned())
+    }
+
     fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
-        let on = self.extensions(cx);
-        let icon_of = |by: &str| {
-            let its = on.iter().find(|it| it.id == by)?;
-            Some(its.is.screens.as_ref()?.icon.clone())
-        };
-        let all = all.iter().filter_map(|it| {
-            let usual = icon_of(&it.by)?;
+        let all = all.iter().map(|it| {
             let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
-            Some(OnScreen {
-                icon: icon.unwrap_or(usual),
+            OnScreen {
+                icon: icon.unwrap_or_else(|| self.icon_of_screens(&it.by, cx)),
                 ..it.clone()
-            })
+            }
         });
         self.side.on_screen = all.collect();
         if let Some(thread) = self.side.thread {

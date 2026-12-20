@@ -35,6 +35,9 @@ pub fn icon_of(plugin: &Plugin) -> &str {
 }
 
 fn about(thing: &Thing) -> String {
+    if let Some(used) = &thing.used {
+        return used.about.clone();
+    }
     let Kind::Page = thing.kind else {
         return thing.kind.word().to_owned();
     };
@@ -156,10 +159,13 @@ impl Shell {
         let screens = screens.map(|(at, it)| self.render_on_screen(at, it, cx));
         let is_up = |thing: &&Thing| up.iter().any(|up| up.opens.as_ref() == Some(&thing.tab));
         let mut rows: Vec<_> = screens.collect();
-        let things = self.side.things.newest_first().filter(|it| !is_up(it));
-        for (at, thing) in things.enumerate() {
+        let things = self.side.things.not_on(&self.side.on_screen);
+        for (at, thing) in things.filter(|it| !is_up(it)).enumerate() {
             let (more, when) = (about(thing), words::ago(thing.at_ms, now));
-            let tab = thing.tab.clone();
+            let mut tab = thing.tab.clone();
+            if let Some(used) = &thing.used {
+                tab.icon = self.icon_of_screens(&used.by, cx);
+            }
             rows.push(self.render_opens(("thing", at), tab, more, when, cx));
         }
         (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
@@ -173,7 +179,7 @@ impl Shell {
     }
 
     fn render_on_screen(&self, at: usize, it: &OnScreen, cx: &mut Context<Self>) -> AnyElement {
-        let when = "Open".to_owned();
+        let when = "Live".to_owned();
         self.render_opens(
             ("on-screen", at),
             Tab::screen(it),

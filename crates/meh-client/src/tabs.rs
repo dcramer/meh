@@ -125,8 +125,22 @@ pub struct Thing {
     pub kind: Kind,
     pub seq: u64,
     pub at_ms: u64,
+    pub used: Option<Used>,
     titled: bool,
     earlier: Vec<Key>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Used {
+    pub by: String,
+    pub id: String,
+    pub about: String,
+}
+
+impl Used {
+    fn is_on(&self, its: &OnScreen) -> bool {
+        (&self.by, &self.id) == (&its.by, &its.id)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -146,10 +160,29 @@ impl Things {
         let from = events.partition_point(|event| event.seq <= self.read);
         for event in &events[from..] {
             self.read = event.seq;
-            if let EventKind::Shown { content, .. } = &event.kind {
-                for (index, block) in content.iter().enumerate() {
-                    self.add(event, index, block);
+            match &event.kind {
+                EventKind::Shown { content, .. } => {
+                    for (index, block) in content.iter().enumerate() {
+                        self.add(event, index, block);
+                    }
                 }
+                EventKind::ScreenUsed {
+                    by,
+                    id,
+                    title,
+                    about,
+                    content,
+                } => {
+                    if let Some(block) = content.first() {
+                        let used = Used {
+                            by: by.clone(),
+                            id: id.clone(),
+                            about: about.clone(),
+                        };
+                        self.add_used(event, block, title, used);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -184,9 +217,36 @@ impl Things {
             kind,
             seq: event.seq,
             at_ms: event.at_ms,
+            used: None,
             titled,
             earlier,
         });
+    }
+
+    fn add_used(&mut self, event: &Event, block: &Block, title: &str, used: Used) {
+        let mut tab = Tab::block(event.seq, 0, block);
+        title.clone_into(&mut tab.name);
+        self.newest_last.retain(|thing| {
+            let is_same =
+                |its: &Used| its.by == used.by && (its.id == used.id || thing.tab.name == title);
+            !thing.used.as_ref().is_some_and(is_same)
+        });
+        self.newest_last.push(Thing {
+            tab,
+            kind: Kind::of(block),
+            seq: event.seq,
+            at_ms: event.at_ms,
+            used: Some(used),
+            titled: false,
+            earlier: vec![],
+        });
+    }
+
+    pub fn not_on(&self, screens: &[OnScreen]) -> impl Iterator<Item = &Thing> {
+        self.newest_first().filter(move |thing| {
+            let used = thing.used.as_ref();
+            !used.is_some_and(|used| screens.iter().any(|its| used.is_on(its)))
+        })
     }
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Thing> {
@@ -506,6 +566,63 @@ mod tests {
         assert_eq!(tabs.news().unwrap().name, "Tray icon");
         tabs.open(tabs.open[2].clone());
         assert_eq!(tabs.news().unwrap().name, "Docs");
+    }
+
+    fn used(seq: u64, id: &str, title: &str) -> Event {
+        Event {
+            seq,
+            at_ms: seq * 1000,
+            kind: EventKind::ScreenUsed {
+                by: "browser".into(),
+                id: id.into(),
+                title: title.into(),
+                about: "localhost:3000".into(),
+                content: vec![Block::Image {
+                    mime: "image/jpeg".into(),
+                    data: Data::Base64(String::new()),
+                    name: Some(title.into()),
+                    size: None,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn what_an_agent_used_stays_listed_once_its_closed_and_opens_its_last_picture() {
+        let all = things(&[
+            used(1, "a", "To-dos"),
+            drawing(2, "Logo"),
+            used(3, "b", "Docs"),
+            used(4, "a", "2 to-dos"),
+        ]);
+        let on = |id: &str| OnScreen {
+            by: "browser".into(),
+            id: id.into(),
+            ..OnScreen::default()
+        };
+        let listed = |screens: &[OnScreen]| -> Vec<String> {
+            let all = all.not_on(screens);
+            all.map(|it| it.tab.name.clone()).collect()
+        };
+        assert_eq!(listed(&[]), ["2 to-dos", "Docs", "Logo"]);
+        assert_eq!(listed(&[on("a")]), ["Docs", "Logo"]);
+        assert_eq!(listed(&[on("a"), on("b")]), ["Logo"]);
+        let closed = all.not_on(&[]).next().unwrap();
+        assert_eq!(closed.tab.key, Key::Block { seq: 4, index: 0 });
+        assert_eq!(closed.used.as_ref().unwrap().about, "localhost:3000");
+    }
+
+    #[test]
+    fn a_page_an_agent_opens_over_and_over_is_listed_once() {
+        let mut events = vec![used(1, "a", "To-dos"), used(2, "b", "To-dos")];
+        events.push(shown(3, "To-dos", "image/png"));
+        let all = things(&events);
+        let listed: Vec<_> = all.newest_first().map(|it| (it.seq, &it.used)).collect();
+        assert_eq!(listed.len(), 2);
+        assert!(listed[0].1.is_none() && listed[1].0 == 2);
+        let mut tabs = Tabs::default();
+        tabs.arrive(&all, true);
+        assert!(tabs.open.is_empty(), "its card says so");
     }
 
     #[test]
