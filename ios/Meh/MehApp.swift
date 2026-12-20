@@ -28,9 +28,10 @@ struct MehApp: App {
                     if phase.isInFront {
                         leaving?.cancel()
                         gateway.sayZone()
-                        gateway.tell(["ask": "in_front"])
+                        Task { await gateway.lock.isBack() }
                         gateway.speech.front()
                     } else {
+                        if phase == .background { gateway.lock.leaves() }
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
@@ -80,6 +81,7 @@ struct Root: View {
     let shot: Shot?
     @Environment(Gateway.self) private var gateway
     @Environment(\.colorScheme) private var system
+    @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var chosen = Theme.system
     @State private var host: PageHost?
     @State private var acts: Acts?
@@ -97,13 +99,17 @@ struct Root: View {
             case .unpaired, .removed:
                 PairScreen()
             default:
-                if let host, let acts, placed {
+                if gateway.lock.isOffered, shot == nil || shot?.screen == .lock {
+                    LockOffer()
+                } else if let host, let acts, placed, gateway.lock.hasOpened {
                     Shell(host: host, acts: acts, listHidden: !(shot?.screen.sidebarOut ?? true), trail: $trail)
                 } else {
                     look.ink.ignoresSafeArea()
                 }
             }
         }
+        .environment(\.scenePhase, gateway.lock.isUp ? .inactive : phase)
+        .background { LockCover(lock: gateway.lock, look: look) }
         .environment(\.look, look)
         .tint(look.text)
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
@@ -135,6 +141,10 @@ struct Root: View {
                 Platform.fit(scene, to: shot.map { $0.size ?? Platform.phoneSize })
             }
             placeFirst()
+            if shot?.screen == .locked {
+                gateway.tell(["ask": "choose_lock", "on": true])
+                gateway.tell(["ask": "lock"])
+            }
             await shot?.take(when: { isReady }, saying: { state })
         }
     }
@@ -181,6 +191,10 @@ struct Root: View {
             return true
         case .live:
             return ShotMarks.showsLive
+        case .lock:
+            return gateway.standing == .online && gateway.lock.isOffered
+        case .locked:
+            return gateway.lock.isUp && !gateway.lock.isChecking
         case .usage:
             return gateway.usage.map { !$0.asking } ?? false
         case .profile:

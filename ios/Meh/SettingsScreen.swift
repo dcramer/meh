@@ -82,6 +82,7 @@ struct SettingsScreen: View {
                         HubRow(icon: "mic", title: "Speech to text", value: speechSummary) {
                             open(.speech)
                         }
+                        if gateway.lock.canChange { LockRow() }
                     }
                     VStack(spacing: 2) {
                         HubRow(icon: "meh-face", title: "About meh", value: version) {

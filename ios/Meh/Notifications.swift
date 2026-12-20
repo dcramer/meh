@@ -9,7 +9,8 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     var wanted: Place?
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
-    @ObservationIgnored private var kinds: [String: UNNotificationCategory] = [:]
+    @ObservationIgnored private var kinds: [String: [String]] = [:]
+    @ObservationIgnored private var locks = false
 
     private static let own = "own words"
 
@@ -20,10 +21,13 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             _ = gateway.waiting
             _ = gateway.standing
             _ = gateway.unread
+            _ = gateway.lock.isOffered
+            _ = gateway.lock.isOn
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.badge()
                 self?.takeAwayRead()
+                self?.followLock()
                 self?.watch(gateway)
             }
         }
@@ -31,11 +35,34 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
 
     private func badge() {
         guard let gateway else { return }
-        if gateway.standing == .online, !asked, Shot.asked == nil, Drive.folder == nil {
+        if gateway.standing == .online, !gateway.lock.isOffered, !asked, Shot.asked == nil, Drive.folder == nil {
             asked = true
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         }
         UNUserNotificationCenter.current().setBadgeCount(gateway.needsYou.count)
+    }
+
+    private func followLock() {
+        guard let gateway, gateway.lock.isOn != locks else { return }
+        locks = gateway.lock.isOn
+        offerAnswers()
+    }
+
+    private func offerAnswers() {
+        let options: UNNotificationActionOptions = locks ? [.authenticationRequired, .foreground] : .authenticationRequired
+        let all = kinds.map { kind, choices in
+            var actions: [UNNotificationAction] = choices.prefix(3).enumerated().map { at, choice in
+                UNNotificationAction(identifier: "choice \(at)", title: choice, options: options)
+            }
+            actions.append(
+                UNTextInputNotificationAction(
+                    identifier: Self.own, title: "Answer in your own words", options: options,
+                    textInputButtonTitle: "Answer", textInputPlaceholder: "Your answer"))
+            return UNNotificationCategory(
+                identifier: kind, actions: actions, intentIdentifiers: [],
+                hiddenPreviewsBodyPlaceholder: "A thread needs you", options: [.hiddenPreviewsShowTitle])
+        }
+        UNUserNotificationCenter.current().setNotificationCategories(Set(all))
     }
 
     private func takeAwayRead() {
@@ -63,17 +90,8 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         content.sound = .default
         if alert.why == "needs_you" {
             let kind = "question-\(thread)"
-            var actions: [UNNotificationAction] = alert.choices.prefix(3).enumerated().map { at, choice in
-                UNNotificationAction(identifier: "choice \(at)", title: choice, options: [])
-            }
-            actions.append(
-                UNTextInputNotificationAction(
-                    identifier: Self.own, title: "Answer in your own words", options: [],
-                    textInputButtonTitle: "Answer", textInputPlaceholder: "Your answer"))
-            kinds[kind] = UNNotificationCategory(
-                identifier: kind, actions: actions, intentIdentifiers: [],
-                hiddenPreviewsBodyPlaceholder: "A thread needs you", options: [.hiddenPreviewsShowTitle])
-            center.setNotificationCategories(Set(kinds.values))
+            kinds[kind] = alert.choices
+            offerAnswers()
             content.categoryIdentifier = kind
             content.userInfo["choices"] = alert.choices
             content.userInfo["question"] = alert.question
@@ -97,9 +115,11 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             answer = choices[at]
         }
         if let answer, !answer.isEmpty {
+            if locks { wanted = .thread(thread) }
+            guard let gateway, await gateway.lock.opens() else { return }
             var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
             ask["question"] = question
-            gateway?.tell(ask)
+            gateway.tell(ask)
         } else {
             wanted = threads.count == 1 ? .thread(thread) : .notifications
         }

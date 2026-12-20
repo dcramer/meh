@@ -319,6 +319,7 @@ final class Gateway {
     var usage: Usage?
     private(set) var skillsHeard = 0
     let speech: Speech
+    let lock = Lock()
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
@@ -342,6 +343,7 @@ final class Gateway {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, see, context)
+        lock.start(gateway: self)
         sayZone()
         if let scenario = UserDefaults.standard.string(forKey: "MehMock"), !scenario.isEmpty {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
@@ -482,6 +484,7 @@ final class Gateway {
         else { return }
         switch kind {
         case "standing": hearStanding(said)
+        case "lock": lock.hear(said)
         case "view": hearView(data)
         case "usage": usage = Self.read(Usage.self, from: data)
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]

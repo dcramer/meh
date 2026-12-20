@@ -36,7 +36,7 @@ usage() {
   --browser                      with the browser extension on. It needs Chrome, and @playwright/mcp in npm's cache
   --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, sidebar, jump, thread, live, new, usage, settings, profile, devices or
+                                 pair, lock, locked, sidebar, jump, thread, live, new, usage, settings, profile, devices or
                                  notifications, the look dark or light. All but pair need ./dev ios look start first
   --thread words                 the thread whose title has these words, for thread and live
   --typed words                  what's typed in Jump to anything, or in a new thread
@@ -238,6 +238,10 @@ drop_left_simulators() {
   done
 }
 
+invitation() {
+  curl --noproxy "*" -fsS "$(cat "$look_at/invitations")"
+}
+
 own_simulator() {
   drop_left_simulators >&2
   [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
@@ -343,8 +347,8 @@ case "$command" in
     open -g -a Simulator --args -CurrentDeviceUDID "$udid" 2> /dev/null ||
       echo "this Xcode has no Simulator app to show it in, so see it with: xcrun simctl io $udid screenshot <file>"
     look_at=$(node scripts/ios-look.mjs where)
-    if [ -s "$look_at/invitation" ]; then
-      set -- -MehPair "$(cat "$look_at/invitation")"
+    if [ -s "$look_at/invitations" ]; then
+      set -- -MehPair "$(invitation)"
     fi
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
     echo "running in the simulator called $simulator. ./dev ios sim stop shuts it down"
@@ -365,7 +369,7 @@ case "$command" in
     qa=$repo/target/ios-qa
     rm -rf "$qa"
     status=0
-    node scripts/ios-qa.mjs "$udid" "$bundle" "$(cat "$look_at/invitation")" "$qa" "$word" || status=$?
+    node scripts/ios-qa.mjs "$udid" "$bundle" "$(invitation)" "$qa" "$word" || status=$?
     node scripts/ios-look.mjs stop > /dev/null
     [ "$status" = 0 ] || fail "QA found trouble. The screens are in $qa/shots"
     echo "QA passed. The screens are in $qa/shots"
@@ -470,7 +474,7 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     rm -rf "$out"
     mkdir -p "$out/shots" "$out/homes"
     status=0
-    TEST_RUNNER_MEH_INVITATION=$(cat "$look_at/invitation") TEST_RUNNER_MEH_HOMES=$out/homes \
+    TEST_RUNNER_MEH_INVITATIONS=$(cat "$look_at/invitations") TEST_RUNNER_MEH_HOMES=$out/homes \
       TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild test -destination "id=$udid" \
       -resultBundlePath "$out/result.xcresult" "$@" > "$out/test.log" 2>&1 || status=$?
     node scripts/ios-look.mjs stop > /dev/null
@@ -524,7 +528,9 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
         --name) name=$value ;;
       esac
     done
-    set -- -MehShot "$screen" -MehLook "$look" "$@"
+    owner=you
+    if [ "$screen" = locked ]; then owner=someone_else mock=${mock:-typical}; fi
+    set -- -MehShot "$screen" -MehLook "$look" -MehOwner "$owner" "$@"
     look_at=$(node scripts/ios-look.mjs where)
     if [ -n "$mock" ]; then
       phone=$look_at/mock
@@ -534,9 +540,9 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
       phone=$look_at/unpaired
       rm -rf "$phone"
     else
-      [ -s "$look_at/invitation" ] || fail 'start a gateway to look at first: ./dev ios look start'
+      [ -s "$look_at/invitations" ] || fail 'start a gateway to look at first: ./dev ios look start'
       phone=$look_at/phone
-      set -- "$@" -MehPair "$(cat "$look_at/invitation")"
+      set -- "$@" -MehPair "$(invitation)"
     fi
     build
     mkdir -p "$shots"

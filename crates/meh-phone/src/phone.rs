@@ -1,5 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
+    lock::{self, Choice, Lock},
     models::Models,
     naming::name_to_pair_with,
     panel, profiles,
@@ -145,6 +146,11 @@ enum Ask {
         on: bool,
     },
     Leaving,
+    Lock,
+    Unlock,
+    ChooseLock {
+        on: bool,
+    },
     Theme {
         theme: Theme,
         dark: bool,
@@ -330,6 +336,38 @@ enum Ask {
     },
 }
 
+impl Ask {
+    fn works_while_locked(&self) -> bool {
+        matches!(
+            self,
+            Self::Lock
+                | Self::Unlock
+                | Self::InFront
+                | Self::InBack
+                | Self::FallsAsleep
+                | Self::Leaving
+                | Self::Covered { .. }
+                | Self::Theme { .. }
+                | Self::Zone { .. }
+                | Self::Draft { .. }
+                | Self::Unwatch { .. }
+        )
+    }
+
+    fn waits_while_locked(&self) -> bool {
+        matches!(
+            self,
+            Self::PageSaid { .. }
+                | Self::Open { .. }
+                | Self::Close
+                | Self::Join { .. }
+                | Self::Compose { .. }
+                | Self::Usage { .. }
+                | Self::History { .. }
+        )
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Does {
@@ -397,6 +435,9 @@ impl Phone {
         let actor = Actor {
             drafts,
             fence: fence.clone(),
+            lock: Lock::load(lock::file(&home)),
+            told_lock: None,
+            asked_while_locked: Vec::new(),
             home,
             mock: None,
             ear: ear.clone(),
@@ -520,6 +561,9 @@ fn around(look: Look) -> Around {
 struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
+    lock: Lock,
+    told_lock: Option<Value>,
+    asked_while_locked: Vec<Asked>,
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
@@ -742,6 +786,40 @@ impl Actor {
         }));
     }
 
+    fn is_locked(&self) -> bool {
+        self.lock.is_locked(now_ms())
+    }
+
+    fn is_looked_at(&self) -> bool {
+        self.in_front && !self.is_locked()
+    }
+
+    fn tell_lock(&mut self) {
+        let choice = self.lock.choice();
+        let is_paired = self.board.link.is_some() && self.mock.is_none();
+        let said = json!({
+            "heard": "lock",
+            "is_on": choice == Choice::On,
+            "is_locked": self.is_locked(),
+            "is_offered": choice == Choice::Unasked && is_paired,
+        });
+        if self.told_lock.as_ref() != Some(&said) {
+            self.tell(said.clone());
+            self.told_lock = Some(said);
+        }
+    }
+
+    fn unlock(&mut self) {
+        self.lock.unlock();
+        for asked in std::mem::take(&mut self.asked_while_locked) {
+            self.ask(asked);
+        }
+        self.dirty = true;
+        if self.in_front {
+            self.say_its_used();
+        }
+    }
+
     fn set_standing(&mut self, standing: Standing) {
         if self.standing != standing {
             let online = standing == Standing::Online;
@@ -857,6 +935,7 @@ impl Actor {
     ) {
         self.tell_drafts();
         self.resume();
+        self.tell_lock();
         self.tell_standing();
         let mut tick = tokio::time::interval(Duration::from_millis(80));
         let mut used = tokio::time::interval(SAY_ITS_USED);
@@ -873,7 +952,7 @@ impl Actor {
                 (thread, open) = self.screens.news() => self.has_open(thread, &open),
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
-                _ = used.tick(), if self.in_front => self.say_its_used(),
+                _ = used.tick(), if self.is_looked_at() => self.say_its_used(),
             }
             self.settle();
         }
@@ -894,7 +973,7 @@ impl Actor {
         let sees = self
             .page
             .thread()
-            .filter(|_| self.in_front)
+            .filter(|_| self.is_looked_at())
             .filter(has_some);
         if sees != self.screens.of() {
             self.screens.follow(sees.zip(self.board.link.as_ref()));
@@ -921,6 +1000,7 @@ impl Actor {
     fn settle(&mut self) {
         self.dirty |= self.board.has_changed();
         self.follow_screens();
+        self.tell_lock();
         let Some(thread) = self.page.thread() else {
             self.waiting = None;
             return;
@@ -973,7 +1053,7 @@ impl Actor {
     }
 
     fn read_open(&mut self) {
-        let is_seen = self.in_front && !self.covered && self.standing == Standing::Online;
+        let is_seen = self.is_looked_at() && !self.covered && self.standing == Standing::Online;
         let Some(thread) = self.page.thread().filter(|_| is_seen) else {
             return;
         };
@@ -1091,6 +1171,7 @@ impl Actor {
         self.offers = Offers::default();
         self.history = None;
         self.loads_history = false;
+        self.lock = Lock::memory();
         self.board.swap_stores(Outbox::memory(), Answers::memory());
         let link = mock.link(self.runtime.clone());
         self.news = Some(link.follow());
@@ -1124,6 +1205,7 @@ impl Actor {
         self.drafts = drafts;
         let going = Answers::open(answers::file(&self.home), now_ms());
         self.board.swap_stores(outbox, going);
+        self.lock = Lock::load(lock::file(&self.home));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -1310,6 +1392,7 @@ impl Actor {
                 self.offers = Offers::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 let _ = std::fs::remove_file(sidebar_file(&self.home));
+                self.lock.forget();
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
@@ -1348,6 +1431,32 @@ impl Actor {
     }
 
     fn ask(&mut self, Asked { id, ask }: Asked) {
+        if self.is_locked() && !ask.works_while_locked() {
+            if ask.waits_while_locked() {
+                self.asked_while_locked.push(Asked { id, ask });
+            } else if id.is_some() {
+                self.reply(id, Err("meh is locked".into()));
+            }
+            return;
+        }
+        match ask {
+            Ask::Lock => {
+                self.lock.lock();
+                return self.reply(id, Ok(Value::Null));
+            }
+            Ask::Unlock => {
+                self.unlock();
+                self.tell_lock();
+                return self.reply(id, Ok(Value::Null));
+            }
+            Ask::ChooseLock { on } => {
+                let chosen = self.lock.choose(on);
+                self.tell_lock();
+                let chosen = chosen.map_err(|error| format!("Couldn't keep that: {error}"));
+                return self.reply(id, chosen.map(|()| Value::Null));
+            }
+            _ => {}
+        }
         if let Ask::Mock { scenario, instant } = ask {
             return self.enter_mock(id, scenario, instant);
         }
@@ -1376,6 +1485,7 @@ impl Actor {
         }
         if let Ask::InBack = ask {
             self.in_front = false;
+            self.lock.leaves(now_ms());
             self.screens.looks_away();
             return self.reply(id, Ok(Value::Null));
         }
@@ -1404,8 +1514,12 @@ impl Actor {
                 self.news.get_or_insert_with(|| link.follow());
             }
             (self.in_front, self.dirty) = (true, true);
+            self.lock.is_back(now_ms());
+            self.tell_lock();
             self.ask_usage();
-            self.say_its_used();
+            if !self.is_locked() {
+                self.say_its_used();
+            }
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::Leaving) {
@@ -1428,6 +1542,9 @@ impl Actor {
             | Ask::Zone { .. }
             | Ask::Covered { .. }
             | Ask::Leaving
+            | Ask::Lock
+            | Ask::Unlock
+            | Ask::ChooseLock { .. }
             | Ask::Theme { .. }
             | Ask::PageSaid { .. }
             | Ask::Draft { .. } => {}
@@ -2280,6 +2397,9 @@ mod tests {
         let actor = Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
+            lock: Lock::load(lock::file(&home)),
+            told_lock: None,
+            asked_while_locked: Vec::new(),
             home: home.clone(),
             mock: None,
             ear: ear.clone(),
@@ -2309,7 +2429,7 @@ mod tests {
             covered: false,
             look: Look::of(Theme::System, true),
         };
-        Bench {
+        let mut bench = Bench {
             actor,
             happened,
             _came: came,
@@ -2317,7 +2437,10 @@ mod tests {
             token: String::new(),
             home,
             _runtime: runtime,
-        }
+        };
+        bench.actor.tell_lock();
+        bench.heard();
+        bench
     }
 
     impl Bench {
@@ -2444,6 +2567,88 @@ mod tests {
                 .expect("words")
                 .into()
         }
+    }
+
+    fn locked() -> (Bench, ThreadId, QuestionId) {
+        let mut bench = bench();
+        let question = QuestionId::made_at(5);
+        let thread = bench.thread(Some(question));
+        bench.show(thread);
+        bench.ask(json!({"ask": "choose_lock", "on": true}));
+        bench.ask(json!({"ask": "lock"}));
+        bench.heard();
+        (bench, thread, question)
+    }
+
+    #[test]
+    fn a_locked_phone_sends_answers_and_shows_nothing_until_its_you() {
+        let (mut bench, thread, question) = locked();
+        let answer = json!({
+            "ask": "answer", "thread": thread, "question": question, "text": "Yes",
+        });
+        for ask in [
+            answer.clone(),
+            json!({"ask": "say", "thread": thread, "text": "Delete it"}),
+            json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}),
+            json!({"ask": "choose_lock", "on": false}),
+            json!({"ask": "forget"}),
+        ] {
+            bench.ask(ask.clone());
+            let heard = bench.heard();
+            let reply = heard.iter().find(|said| said["heard"] == "reply");
+            assert_eq!(reply.expect("a reply")["error"], "meh is locked", "{ask}");
+        }
+        assert_eq!(bench.actor.board.waiting(), 0);
+        assert!(!bench.actor.board.answers().is_going(question));
+
+        bench.ask(json!({"ask": "unlock"}));
+        bench.ask(answer);
+        assert!(bench.actor.board.answers().is_going(question));
+    }
+
+    #[test]
+    fn a_page_that_loads_while_its_locked_is_ready_once_its_you() {
+        let (mut bench, ..) = locked();
+        bench.ask(json!({"ask": "page_said", "said": {"call": "ready"}}));
+        assert!(!bench.heard().iter().any(|said| said["heard"] == "page"));
+        bench.ask(json!({"ask": "unlock"}));
+        bench.last_told("start");
+    }
+
+    #[test]
+    fn a_thread_opened_while_its_locked_shows_once_its_you() {
+        let (mut bench, shown, _) = locked();
+        let wanted = bench.thread(None);
+        bench.ask(json!({"ask": "open", "thread": wanted}));
+        assert_eq!(bench.actor.page.thread(), Some(shown));
+        bench.ask(json!({"ask": "unlock"}));
+        assert_eq!(bench.actor.page.thread(), Some(wanted));
+    }
+
+    #[test]
+    fn a_locked_phone_in_front_reads_nothing_for_you() {
+        let (mut bench, ..) = locked();
+        bench.ask(json!({"ask": "in_front"}));
+        assert!(!bench.actor.is_looked_at());
+        bench.ask(json!({"ask": "unlock"}));
+        assert!(bench.actor.is_looked_at());
+    }
+
+    #[test]
+    fn a_lock_is_offered_once_its_paired_and_only_until_you_choose() {
+        let last = |bench: &Bench| {
+            let heard = bench.heard();
+            heard.into_iter().rfind(|said| said["heard"] == "lock")
+        };
+        let mut bench = bench();
+        let told = bench.actor.told_lock.as_ref();
+        assert_eq!(told.expect("it's told")["is_offered"], true);
+        bench.ask(json!({"ask": "choose_lock", "on": false}));
+        let chosen =
+            json!({"heard": "lock", "is_on": false, "is_locked": false, "is_offered": false});
+        assert_eq!(last(&bench), Some(chosen));
+        bench.ask(json!({"ask": "covered", "on": false}));
+        assert_eq!(last(&bench), None, "it's only told when it changes");
     }
 
     #[test]

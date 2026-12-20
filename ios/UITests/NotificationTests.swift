@@ -49,6 +49,17 @@ final class NotificationTests: XCTestCase {
         phone.shoot("answered-on-a-notification")
     }
 
+    func testAChoiceOnOneOfALockedPhoneOpensItAndAnswersOnceItsYou() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "holding a banner in an iPad's simulator doesn't open it")
+        let words = "Fix add once it's me"
+        let phone = startOneThatAsks(words, on: Phone(paired: true, home: UUID().uuidString, owner: "you", sees: "Use Face ID"))
+        goHome(from: phone)
+        hold(waitForNotification(words), for: "Fix it in place", of: phone).tap()
+        XCTAssertTrue(phone.app.wait(for: .runningForeground, timeout: 20), "the app came to the front")
+        phone.see(phone.page(saying: "adds now"), "the answer was taken")
+        phone.shoot("answered-on-a-locked-phone")
+    }
+
     func testARowOffersWhatItCanDoWhenSwipedOrHeld() {
         for look in ["light", "dark"] {
             let phone = Phone(paired: true, look: look)
@@ -74,12 +85,16 @@ final class NotificationTests: XCTestCase {
     }
 
     private func choose(_ words: String, on notification: XCUIElement, of phone: Phone) {
+        hold(notification, for: words, of: phone).tap()
+        XCTAssertNotEqual(phone.app.state, .runningForeground, "answering doesn't open the app")
+    }
+
+    private func hold(_ notification: XCUIElement, for words: String, of phone: Phone) -> XCUIElement {
         notification.press(forDuration: 1.5)
         let choice = home.buttons[words].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 10), "never saw \(words) on the notification")
         phone.shoot("choices-on-a-notification", of: home)
-        choice.tap()
-        XCTAssertNotEqual(phone.app.state, .runningForeground, "answering doesn't open the app")
+        return choice
     }
 
     private func notification(_ words: String) -> XCUIElement {
@@ -92,8 +107,9 @@ final class NotificationTests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
-    private func startOneThatAsks(_ words: String) -> Phone {
-        let phone = Phone(paired: true)
+    private func startOneThatAsks(_ words: String, on given: Phone? = nil) -> Phone {
+        let phone = given ?? Phone(paired: true)
+        if given != nil { phone.tap("Use Face ID") }
         letItNotify()
         phone.tap("New thread")
         let message = phone.see(phone.named("Message"), "the composer")

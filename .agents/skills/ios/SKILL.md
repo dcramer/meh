@@ -35,7 +35,7 @@ Every platform difference lives in `ios/Platform`, so the Mac Catalyst build tel
 ./dev ios look stop
 ```
 
-- Screens: `pair`, `sidebar`, `jump`, `thread`, `live`, `new`, `usage`, `settings`, `profile`, `devices`, `notifications`. All but `pair` need `./dev ios look start` first. `live` needs `--browser` there, and `--thread Explain --say browser` once.
+- Screens: `pair`, `lock`, `locked`, `sidebar`, `jump`, `thread`, `live`, `new`, `usage`, `settings`, `profile`, `devices`, `notifications`. All but `pair` need `./dev ios look start` first. `live` needs `--browser` there, and `--thread Explain --say browser` once.
 - Options: `--thread <words>`, `--typed <words>`, `--say <words>`, `--size <WxH>`, `--name <file>`.
 - Pictures land in `target/ios-shots/<name>.png`. **Read the pictures.** A passing build or test doesn't catch clipped labels, contrast bugs, or broken spacing.
 - `./dev ios look` uses the same pretend prompts as desktop (`quick`, `long`, `fail`, `wide`, `escape`, `connector`, etc.) — see [pretend.md](../look/pretend.md).

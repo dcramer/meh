@@ -3,6 +3,8 @@ import UIKit
 
 enum Screen: String, CaseIterable, Sendable {
     case pair
+    case lock
+    case locked
     case sidebar
     case jump
     case thread
@@ -88,7 +90,8 @@ struct Shot: Sendable {
     @MainActor
     private static func window() -> UIWindow? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.flatMap(\.windows).first { $0.bounds.width > 0 }
+        let shown = scenes.flatMap(\.windows).filter { $0.bounds.width > 0 && !$0.isHidden }
+        return shown.first { $0 is CoverWindow } ?? shown.first
     }
 
     @MainActor

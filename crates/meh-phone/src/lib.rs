@@ -1,4 +1,5 @@
 mod drafts;
+mod lock;
 mod models;
 mod naming;
 mod panel;

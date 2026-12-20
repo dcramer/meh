@@ -16,6 +16,7 @@ settings:
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     INFOPLIST_KEY_NSCameraUsageDescription: meh scans the code that Add device shows on your computer, to pair.
+    INFOPLIST_KEY_NSFaceIDUsageDescription: meh checks that it's you before it opens.
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: meh looks for your gateway on your network.
     INFOPLIST_KEY_NSMicrophoneUsageDescription: meh turns what you say into text, on this device.
     INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: meh turns what you say into text, on this device.

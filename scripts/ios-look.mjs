@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import { createServer as createWebServer } from 'node:http';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,7 +18,8 @@ const pid = join(base, 'mehd.pid');
 const secondPid = join(base, 'second.pid');
 const githubPid = join(base, 'github.pid');
 const itsGitHub = join(base, 'github');
-const invitation = join(base, 'invitation');
+const invitationsPid = join(base, 'invitations.pid');
+const itsInvitations = join(base, 'invitations');
 const itsNpm = join(base, 'npm.json');
 const EXTENSIONS = { '--browser': 'browser', '--simulator': 'ios-simulator' };
 
@@ -113,6 +115,26 @@ async function serveGitHub() {
   fs.renameSync(`${itsGitHub}.part`, itsGitHub);
 }
 
+function newLink() {
+  const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const { addresses, link } = JSON.parse(said);
+  return addresses?.length ? link : '';
+}
+
+async function startInvitations() {
+  stay(process.execPath, [import.meta.filename, 'invitations'], { cwd: base }, invitationsPid, 'invitations');
+  for (let tries = 0; tries < 100 && !fs.existsSync(itsInvitations); tries++) await sleep(50);
+  if (!fs.existsSync(itsInvitations)) fail(`nothing gives invitations. What it said is in ${join(base, 'invitations.log')}`);
+}
+
+function serveInvitations() {
+  const server = createWebServer((_, answer) => answer.end(newLink()));
+  server.listen(0, '127.0.0.1', () => {
+    put(`${itsInvitations}.part`, `http://127.0.0.1:${server.address().port}/`);
+    fs.renameSync(`${itsInvitations}.part`, itsInvitations);
+  });
+}
+
 const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
 
 function deletePhones() {
@@ -126,7 +148,7 @@ function deletePhones() {
 }
 
 async function stop() {
-  const all = [secondPid, pid, githubPid];
+  const all = [secondPid, pid, githubPid, invitationsPid];
   all.forEach(end);
   for (let tries = 0; tries < 100 && all.some(running); tries++) await sleep(50);
   deletePhones();
@@ -171,9 +193,7 @@ async function start(mehd, director, ...options) {
     await sleep(250);
     if (!running(pid)) fail(`mehd stopped. What it said is in ${join(base, 'mehd.log')}`);
     try {
-      const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      const { addresses, link: given } = JSON.parse(said);
-      if (addresses?.length) link = given;
+      link = newLink();
     } catch {}
   }
   if (!link) fail(`mehd never gave a code. What it said is in ${join(base, 'mehd.log')}`);
@@ -183,7 +203,7 @@ async function start(mehd, director, ...options) {
   }
   const phone = execFileSync(resolve(director), [link, join(second, '.meh'), ...extensions], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   startSecond(mehd);
-  put(invitation, phone);
+  await startInvitations();
   if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
   console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. ./dev ios look stop ends it`);
 }
@@ -195,6 +215,7 @@ if (process.argv[1] === import.meta.filename) {
   else if (command === 'second-off') end(secondPid);
   else if (command === 'second-on') startSecond(...rest);
   else if (command === 'github') await serveGitHub();
+  else if (command === 'invitations') serveInvitations();
   else if (command === 'where') console.log(base);
   else fail('start <mehd> <director> [--browser] [--simulator], stop, second-off, second-on <mehd> or where');
 }

@@ -8,14 +8,16 @@ final class Phone {
     private let patience: TimeInterval = 30
     private static var taken = 0
 
-    init(paired: Bool, look: String? = nil, mock: String? = nil) {
+    init(paired: Bool, look: String? = nil, mock: String? = nil, home: String? = nil, owner: String? = nil, sees first: String = "Jump to anything") {
         let said = ProcessInfo.processInfo.environment
-        invitation = said["MEH_INVITATION"] ?? ""
+        let invitations = said["MEH_INVITATIONS"].flatMap(URL.init(string:))
+        invitation = invitations.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
-        if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATION, MEH_HOMES and MEH_SHOTS") }
+        if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATIONS, MEH_HOMES and MEH_SHOTS") }
         let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
-        let home = paired && mock == nil ? homes.appendingPathComponent("paired") : homes.appendingPathComponent(UUID().uuidString)
+        let home = homes.appendingPathComponent(home ?? (paired && mock == nil ? "paired" : UUID().uuidString))
         app.launchArguments = ["-MehHome", home.path]
+        if let owner { app.launchArguments += ["-MehOwner", owner] }
         if let look { app.launchArguments += ["-theme", "meh_\(look)"] }
         if let mock {
             app.launchArguments += ["-MehMock", mock, "-MehMockInstant", "YES"]
@@ -23,7 +25,7 @@ final class Phone {
             app.launchArguments += ["-MehPair", invitation]
         }
         app.launch()
-        if paired { see(named("Jump to anything"), "the sidebar") }
+        if paired { see(named(first), first) }
     }
 
     var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }

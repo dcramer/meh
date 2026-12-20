@@ -369,6 +369,22 @@ struct Segments<Value: Hashable>: View {
     }
 }
 
+struct Switch: View {
+    let isOn: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Circle()
+            .fill(isOn ? look.ink : look.quiet)
+            .frame(width: 20, height: 20)
+            .padding(3)
+            .frame(width: 44, alignment: isOn ? .trailing : .leading)
+            .background(isOn ? look.text : look.raise3, in: Capsule())
+            .animation(Motion.usual, value: isOn)
+            .accessibilityHidden(true)
+    }
+}
+
 struct Pick: View {
     let name: String
     let about: String
