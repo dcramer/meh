@@ -80,7 +80,7 @@ export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.s
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
-const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions" || item.is === "subthreads";
+export const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions" || item.is === "subthreads";
 
 function isTalk(item: Item): boolean {
   switch (item.is) {

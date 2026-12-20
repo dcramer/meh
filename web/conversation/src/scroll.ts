@@ -211,6 +211,7 @@ export class Scroll {
   #youMoved(by: number) {
     if (this.#anchor?.node.isConnected) {
       this.#takeBack(this.#anchor.node.getBoundingClientRect().top - (this.#anchor.top - by));
+      if (!by) return;
     }
     this.#anchor = this.#reader.first();
   }

@@ -102,11 +102,15 @@ export class Conversation {
   }
 
   first(): Anchor | null {
-    const { top } = this.#box();
+    const { top, bottom } = this.#box();
     const is = (node: Element) => node.getBoundingClientRect().bottom > top;
-    const view = this.#shown[halve(this.#shown.length, (i) => is(this.#shown[i]!.view.el))]?.view;
+    const firstOf = (nodes: HTMLElement[]) => nodes[halve(nodes.length, (i) => is(nodes[i]!))];
+    const seen = this.#shown.slice(halve(this.#shown.length, (i) => is(this.#shown[i]!.view.el))).map(({ view }) => view);
+    const [view] = seen;
     if (!view) return null;
-    const node = view.nodes[halve(view.nodes.length, (i) => is(view.nodes[i]!))] ?? view.el;
+    const steady = seen.map(({ steady }) => firstOf(steady)).find((node) => node);
+    const isSeen = steady && steady.getBoundingClientRect().top < bottom;
+    const node = isSeen ? steady : (firstOf(view.nodes) ?? view.el);
     return { node, top: node.getBoundingClientRect().top };
   }
 

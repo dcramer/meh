@@ -3,7 +3,7 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isRunning, lead, runningNow, stretches, textsOf } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, lead, runningNow, stretches, textsOf } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -27,6 +27,7 @@ export class TurnView {
   readonly el: HTMLElement;
   turn: Turn;
   nodes: HTMLElement[] = [];
+  steady: HTMLElement[] = [];
   #context: ViewContext;
   #items = new Map<string, Drawn>();
   #folds = new Map<string, Fold>();
@@ -157,6 +158,8 @@ export class TurnView {
       nodes.push(this.#now.el);
     }
     this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode);
+    const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
+    this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
 
     const keep = new Set(nodes);
     for (const [key, { view }] of this.#items) {

@@ -6,7 +6,7 @@ import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
-test("two hundred steps move nothing you're reading in the opened work, and swap nothing that's running", async (t) => {
+test("two hundred steps move nothing you're reading under a gallery that grows, and swap nothing that's running", async (t) => {
   const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, Date.now())) });
   const told = script(200);
   const before = many(3, 0).events.length;
@@ -59,16 +59,17 @@ test("two hundred steps move nothing you're reading in the opened work, and swap
         turn.querySelector(".fold .act").click();
         known.clear();
         ${atRest}
-        box.scrollTop = box.scrollHeight - box.clientHeight - 1460;
+        const gallery = turn.querySelector(".entry:has(.gallery)");
+        box.scrollTop += gallery.getBoundingClientRect().top - start + 20;
         ${atRest}
-        reading = [...document.querySelectorAll(".turn .entry[data-key]")].map((node) => ({ node, ...node.getBoundingClientRect().toJSON() })).filter((at) => at.bottom > 0 && at.top < 450);
+        reading = [...document.querySelectorAll(".turn .entry[data-key]")].map((node) => ({ node, ...node.getBoundingClientRect().toJSON() })).filter((at) => at.node !== gallery && at.bottom > start && at.top < 450);
       }
     }
     return { wrong, reading: reading.length, moved, steps, open: document.querySelector(".turn:last-child .fold .act")?.getAttribute("aria-expanded") };`);
   t.diagnostic(`${told.length} events, ${found.steps} steps, moved ${found.moved} px at most of ${found.reading} things you see`);
   assert.deepEqual(found.wrong, []);
   assert.equal(found.steps, 200);
-  assert.ok(found.reading > 3);
+  assert.ok(found.reading >= 3);
   assert.equal(found.open, "true");
   assert.deepEqual(tab.errors, []);
 });
