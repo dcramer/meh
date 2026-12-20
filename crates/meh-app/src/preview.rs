@@ -157,30 +157,6 @@ impl Preview {
     }
 }
 
-pub fn read_url(typed: &str) -> Option<String> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return None;
-    }
-    let (port, path) = typed.split_once('/').unwrap_or((typed, ""));
-    if port.parse::<u16>().is_ok() {
-        return Some(format!("http://localhost:{port}/{path}"));
-    }
-    if typed.starts_with("http://") || typed.starts_with("https://") {
-        return Some(typed.to_owned());
-    }
-    if typed.contains("://") || typed.starts_with("javascript:") || typed.starts_with("data:") {
-        return None;
-    }
-    let local = ["localhost", "127.0.0.1", "[::1]"]
-        .iter()
-        .any(|host| typed.starts_with(host));
-    Some(format!(
-        "{}://{typed}",
-        if local { "http" } else { "https" }
-    ))
-}
-
 fn inside(url: &str) -> String {
     let local = [
         "http://localhost",
@@ -293,22 +269,6 @@ mod tests {
 
     #[test]
     fn local_pages_come_through_the_gateway_and_others_do_not() {
-        assert_eq!(read_url("5173").as_deref(), Some("http://localhost:5173/"));
-        for typed in ["localhost:5173/a", "5173/a"] {
-            assert_eq!(read_url(typed).as_deref(), Some("http://localhost:5173/a"));
-        }
-        assert_eq!(
-            read_url("example.com").as_deref(),
-            Some("https://example.com")
-        );
-        for bad in [
-            "",
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "meh://page/",
-        ] {
-            assert_eq!(read_url(bad), None, "{bad}");
-        }
         if !cfg!(windows) {
             assert_eq!(
                 inside("http://localhost:5173/a?b"),

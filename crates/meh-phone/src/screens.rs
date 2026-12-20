@@ -1,6 +1,7 @@
 use meh_client::{
     inputs::Inputs,
     link::{Following, Link},
+    tabs::read_url,
 };
 use meh_link::api::{Frame, Input, OnScreen, Picture, screen::FollowScreen};
 use meh_proto::id::ThreadId;
@@ -13,6 +14,13 @@ use tokio::{runtime::Handle, task::AbortHandle};
 pub type Eye = Arc<dyn Fn(u64, &Frame) + Send + Sync>;
 
 pub type Which = (ThreadId, String, String);
+
+fn as_meant(input: Input) -> Option<Input> {
+    match input {
+        Input::Go { to } => read_url(&to).map(|to| Input::Go { to }),
+        input => Some(input),
+    }
+}
 
 struct Watched(AbortHandle);
 
@@ -78,7 +86,8 @@ impl Screens {
 
     pub fn uses(&mut self, which: &Which, inputs: Vec<Input>) -> Option<Vec<Input>> {
         let waiting = self.inputs.entry(which.clone()).or_default();
-        inputs.into_iter().for_each(|input| waiting.add(input));
+        let inputs = inputs.into_iter().filter_map(as_meant);
+        inputs.for_each(|input| waiting.add(input));
         waiting.next_to_send()
     }
 
@@ -86,5 +95,20 @@ impl Screens {
         let waiting = self.inputs.get_mut(which)?;
         waiting.arrived(is_there);
         waiting.next_to_send()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_address_is_read_as_the_desktop_reads_it() {
+        let mut screens = Screens::default();
+        let which = (ThreadId::made_at(1), "browser".into(), "a".into());
+        let go = |to: &str| Input::Go { to: to.into() };
+        assert_eq!(screens.uses(&which, vec![go("javascript:alert(1)")]), None);
+        let sent = screens.uses(&which, vec![go("5173")]);
+        assert_eq!(sent, Some(vec![go("http://localhost:5173/")]));
     }
 }

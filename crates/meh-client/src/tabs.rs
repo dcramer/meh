@@ -329,6 +329,30 @@ pub fn address(url: &str) -> &str {
     bare.unwrap_or(url).trim_end_matches('/')
 }
 
+pub fn read_url(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    let (port, path) = typed.split_once('/').unwrap_or((typed, ""));
+    if port.parse::<u16>().is_ok() {
+        return Some(format!("http://localhost:{port}/{path}"));
+    }
+    if typed.starts_with("http://") || typed.starts_with("https://") {
+        return Some(typed.to_owned());
+    }
+    if typed.contains("://") || typed.starts_with("javascript:") || typed.starts_with("data:") {
+        return None;
+    }
+    let local = ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|host| typed.starts_with(host));
+    Some(format!(
+        "{}://{typed}",
+        if local { "http" } else { "https" }
+    ))
+}
+
 pub fn local_port(url: &str) -> Option<u16> {
     let rest = url.strip_prefix("http://")?;
     let host = rest.split(['/', '?', '#']).next()?;
@@ -345,6 +369,26 @@ pub fn local_port(url: &str) -> Option<u16> {
 mod tests {
     use super::*;
     use meh_proto::content::Data;
+
+    #[test]
+    fn a_port_or_a_bare_name_is_an_address_and_what_runs_in_a_page_is_not() {
+        assert_eq!(read_url("5173").as_deref(), Some("http://localhost:5173/"));
+        for typed in ["localhost:5173/a", "5173/a"] {
+            assert_eq!(read_url(typed).as_deref(), Some("http://localhost:5173/a"));
+        }
+        assert_eq!(
+            read_url("example.com").as_deref(),
+            Some("https://example.com")
+        );
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "meh://page/",
+        ] {
+            assert_eq!(read_url(bad), None, "{bad}");
+        }
+    }
 
     fn event(seq: u64, block: Block) -> Event {
         let by = "show".to_owned();

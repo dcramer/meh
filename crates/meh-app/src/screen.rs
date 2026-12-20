@@ -1,10 +1,10 @@
-use crate::{look::look, names::Named as _, preview::read_url, ui};
+use crate::{look::look, names::Named as _, ui};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
-use meh_client::{inputs::Inputs, link::Link};
+use meh_client::{inputs::Inputs, link::Link, tabs::read_url};
 use meh_link::api::{
     self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
 };

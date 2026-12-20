@@ -26,7 +26,7 @@ use crate::{
     names::{self, Named as _},
     over::then,
     page::Page,
-    preview::{Preview, read_url},
+    preview::Preview,
     screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
@@ -50,7 +50,7 @@ use meh_client::{
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens, ScreenRef},
-    tabs::{Key, Tab, Tabs, Things, local_port},
+    tabs::{Key, Tab, Tabs, Things, local_port, read_url},
     words,
 };
 use meh_extensions::{Call, Extension, Say, ours};
