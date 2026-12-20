@@ -36,6 +36,7 @@ const WIDEST_SWITCH = 100;
 const SWITCH_FROM_RIGHT = 32;
 const END_OF_FIELD = 12;
 const FINGER = 44;
+const TAPS_WITHIN = 12;
 const REFUSED = 3;
 const IDB = {
   version: "1.8.0",
@@ -394,12 +395,23 @@ const inside = ({ x, y }) => ({
 
 let gesture;
 let resting;
+let pulled;
+const pulls = ({ x, y, dx, dy }) => {
+  if (pulled?.x !== x || pulled.y !== y) pulled = { x, y, dx: 0, dy: 0 };
+  pulled.dx += dx;
+  pulled.dy += dy;
+  if (Math.hypot(pulled.dx, pulled.dy) < TAPS_WITHIN) return undefined;
+  const all = pulled;
+  pulled = undefined;
+  return all;
+};
 const uses = {
   mouse: async ({ is, x, y, button: which, held }) => {
     const at = { x, y };
     if (is === "down") {
       if (which !== "left") return;
       await lift();
+      pulled = undefined;
       phone.touched = at;
       if (held.alt) gesture = { from: at, ends: pinch };
       else if (y > phone.height - EDGE) gesture = { from: at, ends: goesHome };
@@ -415,15 +427,18 @@ const uses = {
       await lift();
     }
   },
-  wheel: async ({ x, y, dx, dy }) => {
-    clearTimeout(resting);
+  wheel: async (turned) => {
     if (phone.isLocked) return;
+    let by = turned;
     if (!finger?.isWheel) {
+      by = pulls(turned);
+      if (!by) return;
       await lift();
-      put(inside({ x, y }));
+      put(inside(by));
       finger.isWheel = true;
     }
-    const to = { x: finger.at.x - dx, y: finger.at.y - dy };
+    clearTimeout(resting);
+    const to = { x: finger.at.x - by.dx, y: finger.at.y - by.dy };
     const at = inside(to);
     move(at);
     if (at.x !== to.x || at.y !== to.y) return lift();
@@ -1058,6 +1073,7 @@ const gone = (its) => {
   phone = undefined;
   finger = undefined;
   gesture = undefined;
+  pulled = undefined;
   tell();
 };
 

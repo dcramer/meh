@@ -755,6 +755,15 @@ const tests = () => {
   test("the wheel, Alt and the bottom edge are what a hand does", async () => {
     const wheel = await sees(() => tell({ do: "wheel", x: 200, y: 400, dx: 0, dy: 50, held: {} }));
     await wheel("down 200,400", "down 200,350", "up 200,350");
+    const turn = (dy) => tell({ do: "wheel", x: 200, y: 400, dx: 0, dy, held: {} });
+    const pulled = await sees(() => turn(5));
+    turn(4);
+    turn(6);
+    await pulled("down 200,400", "down 200,385", "up 200,385");
+    const small = await sees(() => turn(5));
+    mouse("down", 100, 200);
+    mouse("up", 100, 200);
+    await small("down 100,200", "up 100,200");
     const pinched = await sees(() => mouse("down", 201, 537, { alt: true }));
     mouse("moved", 201, 600);
     mouse("up", 201, 637);
