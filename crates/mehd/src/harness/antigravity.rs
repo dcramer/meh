@@ -16,7 +16,7 @@ use crate::{
     },
     process::{Process, pipes},
     processes::Environment,
-    rpc::{self, Incoming, Peer, RpcError},
+    rpc::{self, Peer, RpcError},
     runner::{SignInSpec, StartSession},
     search_path,
 };
@@ -28,7 +28,6 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-use tokio::sync::mpsc;
 use translator::SIGN_IN_NEEDED;
 
 const HARNESS: Harness = Harness::Antigravity;
@@ -108,24 +107,20 @@ struct Spare {
 }
 
 impl Spare {
-    fn start(
-        shop: &OneShotShop,
-        sign_in: &SignInSpec,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), String> {
+    fn start(shop: &OneShotShop, sign_in: &SignInSpec) -> Result<Self, String> {
         let here = std::env::temp_dir();
         let program = shop.programs.ready(HARNESS)?;
         let path = search_path::latest().map(|(_, value)| value);
         let mut process = session::spawn(&program.path, sign_in, &here, None, path.as_deref())
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
-        let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
-        let spare = Self {
+        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+        Ok(Self {
             process: Some(Process::new(process)),
             peer,
             settings: settings_folder(HARNESS, sign_in),
             session: Made::new(),
-        };
-        Ok((spare, incoming))
+        })
     }
 
     fn leaves_nothing(&mut self) -> impl Future<Output = ()> + Send + use<> {
@@ -162,7 +157,7 @@ impl ProbesTrait for Probes {
         sign_in: &'a SignInSpec,
     ) -> Reply<'a, Inspected> {
         Box::pin(async move {
-            let (mut spare, _incoming) = Spare::start(shop, sign_in)?;
+            let mut spare = Spare::start(shop, sign_in)?;
             let read = async {
                 session::initialize(&spare.peer, sign_in).await?;
                 session::inspect(&spare.peer, sign_in, &spare.session).await
@@ -184,20 +179,11 @@ impl ProbesTrait for Probes {
 
     fn answer_once<'a>(
         &'a self,
-        shop: &'a OneShotShop,
-        sign_in: &'a SignInSpec,
-        asked: &'a str,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+        _: &'a str,
     ) -> Reply<'a, String> {
-        Box::pin(async move {
-            let (mut spare, incoming) = Spare::start(shop, sign_in)?;
-            let asking = async {
-                session::initialize(&spare.peer, sign_in).await?;
-                session::ask_once(&spare.peer, incoming, asked, &spare.session).await
-            };
-            let said = asking.await.map_err(|error| error.to_string());
-            spare.leaves_nothing().await;
-            said
-        })
+        Box::pin(async { Err("Antigravity names its own threads".to_owned()) })
     }
 
     fn what_it_heard<'a>(

@@ -1,6 +1,7 @@
+use crate::adapter::{Output, title};
 use crate::harness::shown;
 use crate::rpc::RpcError;
-use crate::{adapter::Output, runner::Capabilities};
+use crate::runner::Capabilities;
 use meh_proto::{
     content::Block,
     event::{
@@ -18,7 +19,7 @@ use std::{
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: true,
-    names_threads: false,
+    names_threads: true,
 };
 
 pub const SIGN_IN_NEEDED: i64 = -32000;
@@ -46,7 +47,7 @@ impl Translator {
         }
     }
 
-    pub fn update(&mut self, update: &Value, in_a_turn: bool, now_ms: u64) -> Vec<Output> {
+    pub fn update(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => self.chunk(update, now_ms),
             Some("agent_thought_chunk") => {
@@ -64,7 +65,13 @@ impl Translator {
                 let items = items.filter_map(plan_item).collect();
                 vec![Output::Event(EventKind::Plan { items })]
             }
-            Some("usage_update") if !in_a_turn => self.finish_message(),
+            Some("session_info_update") => update["title"]
+                .as_str()
+                .and_then(title::read)
+                .map(Output::Title)
+                .into_iter()
+                .collect(),
+            Some("usage_update") => self.finish_message(),
             _ => vec![],
         }
     }
@@ -248,7 +255,14 @@ impl Translator {
             }
             ("read", _) => (StepKind::Read, named(&place)),
             ("search" | "fetch", _) => (StepKind::Search, title.to_owned()),
-            _ => (StepKind::Other, title.to_owned()),
+            _ => {
+                let other = title
+                    .strip_prefix("Run ")
+                    .filter(|rest| !name.is_empty() && *rest == name)
+                    .or((!title.is_empty()).then_some(title))
+                    .unwrap_or(name);
+                (StepKind::Other, other.to_owned())
+            }
         };
         Some(Step {
             id: id.to_owned(),
@@ -326,7 +340,9 @@ fn result(call: &Map<String, Value>) -> Vec<Block> {
     if !shown.is_empty() {
         return shown;
     }
-    let raw = call.get("rawOutput").and_then(Value::as_str);
+    let raw = call
+        .get("rawOutput")
+        .and_then(|raw| raw.as_str().or_else(|| raw["output"].as_str()));
     let raw = raw.filter(|text| !text.is_empty());
     raw.map(Block::text).into_iter().collect()
 }
@@ -427,17 +443,28 @@ mod tests {
             };
             events(outputs).into_iter().map(text).collect()
         };
-        assert!(texts(agent.update(&chunk("I'll ", None), true, NOW)).is_empty());
-        assert!(texts(agent.update(&chunk("look.", None), true, NOW)).is_empty());
+        assert!(texts(agent.update(&chunk("I'll ", None), NOW)).is_empty());
+        assert!(texts(agent.update(&chunk("look.", None), NOW)).is_empty());
         let thought = json!({"sessionUpdate": "agent_thought_chunk", "content": {}});
-        assert_eq!(texts(agent.update(&thought, true, NOW)), ["I'll look."]);
-        agent.update(&chunk("One.", Some("a")), true, NOW);
-        let next = agent.update(&chunk("Two.", Some("b")), true, NOW);
+        assert_eq!(texts(agent.update(&thought, NOW)), ["I'll look."]);
+        agent.update(&chunk("One.", Some("a")), NOW);
+        let next = agent.update(&chunk("Two.", Some("b")), NOW);
         assert_eq!(texts(next), ["One."]);
         let usage = json!({"sessionUpdate": "usage_update", "used": 1, "size": 2});
-        assert!(agent.update(&usage, true, NOW).is_empty());
-        let after_its_turn = agent.update(&usage, false, NOW);
-        assert_eq!(texts(after_its_turn), ["Two."]);
+        assert_eq!(texts(agent.update(&usage, NOW)), ["Two."]);
+        assert!(agent.update(&usage, NOW).is_empty());
+    }
+
+    #[test]
+    fn session_info_names_the_thread() {
+        let mut agent = translator();
+        let info = json!({"sessionUpdate": "session_info_update", "title": "Fix the race."});
+        assert_eq!(
+            agent.update(&info, NOW),
+            [Output::Title("Fix the race".to_owned())]
+        );
+        let blank = json!({"sessionUpdate": "session_info_update", "title": "   "});
+        assert!(agent.update(&blank, NOW).is_empty());
     }
 
     #[test]
@@ -445,20 +472,32 @@ mod tests {
         let mut agent = translator();
         let begun = json!({"sessionUpdate": "tool_call", "toolCallId": "1", "title": "Run tests",
             "kind": "execute", "status": "pending", "rawInput": {"CommandLine": "cargo test"}});
-        let begun = step(agent.update(&begun, true, NOW));
+        let begun = step(agent.update(&begun, NOW));
         assert_eq!(begun.kind, StepKind::Run);
         assert_eq!(begun.subject, "cargo test");
         assert_eq!(begun.status, StepStatus::Running);
         let working = json!({"sessionUpdate": "tool_call_update", "toolCallId": "1",
             "status": "in_progress", "title": null});
-        assert!(agent.update(&working, true, NOW).is_empty());
+        assert!(agent.update(&working, NOW).is_empty());
         let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "1",
             "status": "completed",
             "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}]});
-        let done = step(agent.update(&done, true, NOW));
+        let done = step(agent.update(&done, NOW));
         assert_eq!(done.subject, "cargo test");
         assert_eq!(done.status, StepStatus::Done);
         assert_eq!(done.result, [Block::text("ok")]);
+    }
+
+    #[test]
+    fn other_tools_drop_run_prefix_and_read_object_raw_output() {
+        let mut agent = translator();
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "1",
+            "name": "send_message", "title": "Run send_message", "kind": "other",
+            "status": "completed", "rawOutput": {"output": "sent", "exit_code": 0}});
+        let done = step(agent.update(&call, NOW));
+        assert_eq!(done.kind, StepKind::Other);
+        assert_eq!(done.subject, "send_message");
+        assert_eq!(done.result, [Block::text("sent")]);
     }
 
     #[test]
@@ -470,7 +509,7 @@ mod tests {
             hunk("one\ntwo\nthree\n".into(), "one\n2\n2.5\nthree\n"),
             hunk(Value::Null, "last\n"),
         ]});
-        let edit = step(agent.update(&edit, true, NOW));
+        let edit = step(agent.update(&edit, NOW));
         assert_eq!(edit.subject, "src/a.rs");
         let [file] = &edit.files[..] else {
             panic!("{:?}", edit.files)
@@ -484,7 +523,7 @@ mod tests {
         let mut call = |input: Value, name: &str| {
             let call = json!({"sessionUpdate": "tool_call", "toolCallId": name, "title": name,
                 "name": name, "kind": "other", "status": "pending", "rawInput": input});
-            agent.update(&call, true, NOW)
+            agent.update(&call, NOW)
         };
         let of = |server: &str| json!({"ServerName": server, "ToolName": "find"});
         assert!(call(of("meh"), "call_mcp_tool").is_empty());
@@ -566,7 +605,7 @@ mod tests {
         let mut agent = translator();
         let call = json!({"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x",
             "kind": "execute", "status": "in_progress", "rawInput": {"CommandLine": "sleep 9"}});
-        agent.update(&call, true, NOW);
+        agent.update(&call, NOW);
         let ended = events(agent.finish(Ok(json!({"stopReason": "cancelled"})), true, NOW));
         assert!(matches!(&ended[0], EventKind::Step(step) if step.status == StepStatus::Failed));
         assert_eq!(ended.len(), 2);

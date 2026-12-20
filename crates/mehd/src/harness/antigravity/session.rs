@@ -45,8 +45,6 @@ pub enum SessionError {
     Unexpected(&'static str),
     #[error("Antigravity doesn't have that session anymore")]
     Gone,
-    #[error("Antigravity didn't answer")]
-    Silent,
     #[error("nothing is running")]
     NotRunning,
 }
@@ -286,43 +284,6 @@ fn session_id(opened: &Value) -> Result<String> {
     id.ok_or(SessionError::Unexpected("session/new"))
 }
 
-pub async fn ask_once(
-    peer: &Peer,
-    mut incoming: mpsc::UnboundedReceiver<Incoming>,
-    prompt: &str,
-    session: &Made,
-) -> Result<String> {
-    let folder = std::env::temp_dir();
-    let asked = json!({"cwd": folder, "mcpServers": []});
-    let opened = peer.request("session/new", asked).await?;
-    let session = made(&opened, session)?;
-    let prompt = json!({"sessionId": session, "prompt": input(&[Block::text(prompt)])});
-    let asked = peer.request_in_order("session/prompt", prompt)?;
-    let mut said = String::new();
-    while let Some(message) = incoming.recv().await {
-        match message {
-            Incoming::Notification { params, .. } => {
-                let update = &params["update"];
-                if update["sessionUpdate"] == "agent_message_chunk" {
-                    said.push_str(update["content"]["text"].as_str().unwrap_or_default());
-                }
-            }
-            Incoming::Request { id, method, .. } => refuse(peer, id, &method),
-            Incoming::Reply { id, result } if id == asked => {
-                result?;
-                let said = said.trim().to_owned();
-                return if said.is_empty() {
-                    Err(SessionError::Silent)
-                } else {
-                    Ok(said)
-                };
-            }
-            Incoming::Reply { .. } => {}
-        }
-    }
-    Err(SessionError::Silent)
-}
-
 fn refuse(peer: &Peer, id: Value, method: &str) {
     let _ = if method == "session/request_permission" {
         peer.respond(id, json!({"outcome": {"outcome": "cancelled"}}))
@@ -531,13 +492,12 @@ impl Pump {
                 Incoming::Notification { method, params } => {
                     if method == "session/update" && params["sessionId"] == self.session.as_str() {
                         let update = &params["update"];
-                        let (in_a_turn, heard) = {
+                        let heard = works(update).then(|| {
                             let mut state = self.state.lock().unwrap();
-                            let heard = works(update).then(|| state.hears_the_next());
-                            (!state.asked.is_empty(), heard.flatten())
-                        };
-                        self.tell(heard.into_iter().collect());
-                        let outputs = self.translator.update(update, in_a_turn, now_ms());
+                            state.hears_the_next()
+                        });
+                        self.tell(heard.flatten().into_iter().collect());
+                        let outputs = self.translator.update(update, now_ms());
                         self.tell(outputs);
                     }
                 }
@@ -1066,6 +1026,41 @@ mod tests {
         while let Some(said) = meh_testing::soon(outputs.recv()).await {
             assert!(!matches!(said, Output::Heard { .. }), "{said:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_mid_turn_answer_lands_on_usage_update_before_the_turn_ends() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start work."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        let title = json!({"sessionUpdate": "session_info_update", "title": "Subagent work"});
+        let notify = |update| {
+            json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": SESSION, "update": update}})
+        };
+        agy.say(notify(title)).await;
+        assert_eq!(
+            meh_testing::soon(outputs.recv()).await,
+            Some(Output::Title("Subagent work".to_owned()))
+        );
+        agy.writes("Still ongoing.").await;
+        agy.say(notify(
+            json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}),
+        ))
+        .await;
+        assert_eq!(text(&next(&mut outputs).await), "Still ongoing.");
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
     }
 
     #[tokio::test]
