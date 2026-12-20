@@ -68,6 +68,16 @@ final class Phone {
         return element
     }
 
+    private func still(_ element: XCUIElement) -> XCUIElement {
+        let by = Date(timeIntervalSinceNow: patience)
+        var before = CGRect.null
+        while element.frame != before, Date() < by {
+            before = element.frame
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return element
+    }
+
     func openThread(_ title: String) {
         see(row(title), title).tap()
         see(named("Message"), "the thread \(title)")
@@ -90,7 +100,7 @@ final class Phone {
     func openPage(_ words: String = "browser") -> XCUIElement {
         start(words)
         let card = NSPredicate(format: "label BEGINSWITH 'Sign in, Live'")
-        shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page").tap()
+        still(shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page")).tap()
         see(named("Add a picture to your message"), "that its picture is there")
         return named("Screen")
     }
