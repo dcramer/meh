@@ -362,12 +362,12 @@ impl Catalog for Echoes {
         Box::pin(async { Ok((account, vec![model])) })
     }
     fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
+        let own = looks.folder.join(".agents/skills");
         let packs = looks.packs.iter().map(|pack| pack.join("skills"));
-        let folders = packs.flat_map(|its| std::fs::read_dir(its).unwrap().flatten());
-        let given = folders.map(|its| its.path());
-        let all = [looks.folder.clone(), looks.folder.clone()];
-        let named = all.into_iter().chain(given).map(|path| Skill {
-            name: path.file_name().unwrap().to_str().unwrap().to_owned(),
+        let folders = [own.clone(), own].into_iter().chain(packs);
+        let found = folders.filter_map(|its| std::fs::read_dir(its).ok());
+        let named = found.flatten().flatten().map(|its| Skill {
+            name: its.file_name().into_string().unwrap(),
             about: "Looks for what could go wrong. ".repeat(100),
         });
         let named = named.collect();

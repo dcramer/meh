@@ -192,6 +192,13 @@ impl Shell {
         self.side_opened(window, cx);
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
+        self.offer_skills(window, cx);
+        cx.notify();
+    }
+
+    pub fn pick_place(&mut self, on: Where, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.start.pick_place(on);
+        self.offer_skills(window, cx);
         cx.notify();
     }
 
@@ -210,6 +217,7 @@ impl Shell {
         if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
             self.change_project(chats, window, cx);
         }
+        self.offer_skills(window, cx);
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,13 +253,15 @@ impl Shell {
         }
     }
 
-    pub fn complete_start(&mut self, cx: &App) {
+    pub fn complete_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let At::New(Some(project)) = self.at else {
             return;
         };
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
-        self.composer.start.complete(&hub.index, project, last);
+        if self.composer.start.complete(&hub.index, project, last) {
+            self.offer_skills(window, cx);
+        }
     }
 
     pub fn worker(&self, cx: &App) -> Option<DeviceId> {

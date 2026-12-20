@@ -317,19 +317,24 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
         profile: remote.profile,
         on: Where::Anywhere,
     };
-    let checkout = remote.net.repository();
-    let checkout = checkout.file_name().unwrap().to_str().unwrap();
+    let repository = remote.net.repository();
+    let own = repository.join(".agents/skills");
+    std::fs::create_dir_all(own.join("look")).unwrap();
+    std::fs::write(own.join("look/SKILL.md"), "Look.").unwrap();
+    git(&repository, "add .");
+    git(&repository, "commit -q -m Look");
+    std::fs::create_dir_all(own.join("draft")).unwrap();
+    std::fs::write(own.join("draft/SKILL.md"), "Not committed.").unwrap();
     for by in [&remote.app, &phone] {
         let there = ask(by, &new, true).await.unwrap();
         assert!(there.is_all && !there.is_looking);
-        assert_eq!(names(there), [checkout, "ship"]);
+        assert_eq!(names(there), ["look", "ship"]);
         let there = ask(by, &anywhere, true).await.unwrap();
         assert!(!there.is_all, "it may start on another device");
-        assert_eq!(names(there), [checkout, "ship"]);
+        assert_eq!(names(there), ["look", "ship"]);
         let its = Whose::Thread { thread };
         let in_its_worktree = names(ask(by, &its, true).await.unwrap());
-        assert_ne!(in_its_worktree[0], checkout);
-        assert_eq!(in_its_worktree[1..], ["ship"]);
+        assert_eq!(in_its_worktree, ["ship"], "it started before");
     }
     let by_worker = ask(&remote.client, &new, false).await.unwrap_err();
     assert!(by_worker.to_string().contains("only a client can"));

@@ -72,6 +72,9 @@ pub trait OnDevice: Sync {
 
     fn home_variable(&self) -> Option<&'static str>;
     fn settings_folder(&self) -> PathBuf;
+    fn folder_in_a_project(&self) -> Option<&'static str> {
+        None
+    }
     fn clean_settings(&self) -> io::Result<()> {
         Ok(())
     }

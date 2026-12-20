@@ -180,7 +180,11 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' +
       '    def test_adds(self):\n        self.assertEqual(add(1, 2), 3)\n',
   );
-  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(), stdio: 'ignore' });
+  const hasSkill = (project, name, about) => put(join(home, 'code', project, '.agents/skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${about}\n---\n`);
+  hasSkill('calc', 'changelog', 'Writes what changed since the last release, for the people who use it.');
+  hasSkill('calc', 'pr-writer', 'How this project describes its pull requests.');
+  const gitIn = (project, ...args) => execFileSync('git', args, { cwd: join(home, 'code', project), env: environment(), stdio: 'ignore' });
+  const git = (...args) => gitIn('calc', ...args);
   git('init');
   git('add', '.');
   git('commit', '-m', 'Add a calculator');
@@ -192,7 +196,12 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
     const clonesHere = `[url "${join(base, 'there.git')}"]\n\tinsteadOf = https://github.com/${github.repository}.git\n`;
     for (const name of ssh) put(join(base, 'ssh', name, '.gitconfig'), clonesHere);
   }
-  for (const name of projects) fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
+  for (const name of projects) {
+    fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
+    hasSkill(name, `${name}-style`, `How code in ${name} is written.`);
+    gitIn(name, 'add', '.agents');
+    gitIn(name, 'commit', '-m', 'Say how code is written');
+  }
   if (isFound.includes('several')) {
     for (const name of ['calc', ...projects]) put(join(home, 'code', name, '.mcp.json'), JSON.stringify({ mcpServers: connectors.several(name) }));
   }

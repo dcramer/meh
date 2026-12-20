@@ -95,9 +95,8 @@ impl Shell {
                 Some(why) => base.refused(why),
                 None => Line {
                     detail: place.about,
-                    then: Some(then(move |shell, _, cx| {
-                        shell.composer.start.pick_place(on.clone());
-                        cx.notify();
+                    then: Some(then(move |shell, window, cx| {
+                        shell.pick_place(on.clone(), window, cx);
                     })),
                     ..base
                 },

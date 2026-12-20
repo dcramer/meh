@@ -1,5 +1,6 @@
 mod chat;
 mod first_commit;
+mod for_agents;
 mod moved;
 mod off_branch;
 mod submodules;
@@ -18,6 +19,7 @@ use std::{
 
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
+pub use for_agents::for_agents;
 pub use moved::{can_move, has_any_of, is_free, move_to, was_moved};
 
 #[derive(Debug, thiserror::Error)]
@@ -876,24 +878,28 @@ fn without_a_name(remote: String) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
+pub fn fetch(repo: &Path, passage: Option<&Passage>) -> Result<()> {
+    let args = [
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        "http.lowSpeedTime=10",
+        "fetch",
+        "--quiet",
+        "origin",
+    ];
+    git_with(repo, args, passage).map(drop)
+}
+
+fn main(repo: &Path) -> Option<String> {
+    let is_older = |older: &str, newer: &str| is_ancestor(repo, older, newer);
+    Some(heads(repo)?.main(is_older).to_owned())
+}
+
 pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
-    let slow = "http.lowSpeedTime=10";
-    let fetched = git_with(
-        repo,
-        [
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            slow,
-            "fetch",
-            "--quiet",
-            "origin",
-        ],
-        passage,
-    );
-    if let Some(heads) = heads(repo) {
-        let is_older = |older: &str, newer: &str| is_ancestor(repo, older, newer);
-        return Ok(heads.main(is_older).to_owned());
+    let fetched = fetch(repo, passage);
+    if let Some(main) = main(repo) {
+        return Ok(main);
     }
     if fetched.is_ok() || remote(repo).is_none() {
         one_at_a_time(repo, || make_the_first_commit(repo, false))?;

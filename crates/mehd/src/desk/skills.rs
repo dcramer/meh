@@ -5,6 +5,8 @@ use crate::{
     log_error, now_ms,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
     passage::Way,
+    words::say,
+    worktree::{self, Toward},
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
@@ -22,6 +24,7 @@ use std::{
 };
 
 const FETCH: Duration = Duration::from_secs(30);
+const NEWEST_WITHIN: Duration = Duration::from_secs(5);
 const LIST: Duration = Duration::from_secs(30);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
@@ -123,22 +126,33 @@ impl Skills {
         self.known.is_poisoned()
     }
 
-    async fn ready(&self, wanted: &Wanted, way: Option<&Way>) -> Result<PathBuf, String> {
-        let say = |error: io::Error| error.to_string();
-        let folder = self.folder.join(wanted.folder().map_err(say)?);
+    async fn laid_out(
+        &self,
+        name: &str,
+        lay_out: impl AsyncFnOnce(&Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
+        let folder = self.folder.join(name);
         let _one = self.laying.lock().await;
         if !folder.exists() {
-            let way = way.ok_or("this device isn't connected to the gateway")?;
-            let fetched = tokio::time::timeout(FETCH, way.skills(&wanted.sum)).await;
-            let fetched = fetched.map_err(|_| "the gateway took too long to send them")??;
-            let pack = Pack::read(&fetched, &wanted.sum).map_err(say)?;
             let coming = folder.with_extension("coming");
             let _ = std::fs::remove_dir_all(&coming);
-            wanted.lay_out(&pack, &coming).map_err(say)?;
+            lay_out(&coming).await?;
             std::fs::rename(&coming, &folder).map_err(say)?;
         }
         say_used(&folder).map_err(say)?;
         Ok(folder)
+    }
+
+    async fn ready(&self, wanted: &Wanted, way: Option<&Way>) -> Result<PathBuf, String> {
+        let name = wanted.folder().map_err(say)?;
+        let lay_out = async |folder: &Path| {
+            let way = way.ok_or("this device isn't connected to the gateway")?;
+            let fetched = tokio::time::timeout(FETCH, way.skills(&wanted.sum)).await;
+            let fetched = fetched.map_err(|_| "the gateway took too long to send them")??;
+            let pack = Pack::read(&fetched, &wanted.sum).map_err(say)?;
+            wanted.lay_out(&pack, folder).map_err(say)
+        };
+        self.laid_out(&name, lay_out).await
     }
 
     pub async fn forget_unused(&self) -> io::Result<()> {
@@ -209,20 +223,46 @@ impl Desk {
         ready
     }
 
+    async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
+        let _its_repo_stays = self.0.repos_stay.read().await;
+        let repo = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
+        let Some(repo) = repo else {
+            return Ok(self.0.home.0.clone());
+        };
+        let fetch = async {
+            let passage = self.passage(&repo, Toward::Fetching).await;
+            let at = repo.clone();
+            meh_telemetry::blocking(move || worktree::fetch(&at, passage.as_ref())).await
+        };
+        let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
+        let at = repo.clone();
+        let its = meh_telemetry::blocking(move || worktree::for_agents(&at)).await;
+        let its = its.map_err(say)?.map_err(say)?;
+        let name = format!("project-{}", &sum_of(its.listed())[..16]);
+        let lay_out = async |folder: &Path| {
+            let folder = folder.to_owned();
+            let put = meh_telemetry::blocking(move || its.put_in(&repo, &folder)).await;
+            put.map_err(say)?.map_err(say)
+        };
+        self.0.skills.laid_out(&name, lay_out).await
+    }
+
     async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let worktree = of
+        let local = of
             .thread
             .and_then(|thread| self.0.worker.local(thread).ok());
-        let worktree = worktree.map(|local| local.worktree.path);
-        let checkout = || {
-            let held = self.0.held.lock().unwrap();
-            held.checkouts.get(&of.project).cloned()
+        let worktree = local.map(|local| local.worktree.path);
+        let folder = async {
+            match worktree.filter(|path| path.is_dir()) {
+                Some(worktree) => Ok(worktree),
+                None => self.as_a_new_thread_has_it(of.project).await,
+            }
         };
-        let folder = worktree.filter(|path| path.is_dir()).or_else(checkout);
+        let (folder, packs) = tokio::join!(folder, self.packs(of.project));
         let looks = Looks {
             profile: of.profile,
-            folder: folder.unwrap_or_else(|| self.0.home.0.clone()),
-            packs: self.packs(of.project).await,
+            folder: folder?,
+            packs,
         };
         self.0.catalog.skills(&looks).await
     }

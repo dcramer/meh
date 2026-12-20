@@ -133,7 +133,7 @@ async function turn(run, words, handover) {
     const it = known(words);
     if (it) return await works_on(it, { tool, step, say, end, message, wait });
     const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
-    if (skills(packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
+    if (skills(folders.get(run), packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
     if (/answered your question/.test(words)) {
       await say('On it.');
       await todo('completed', 'in_progress', 'pending');
@@ -502,10 +502,10 @@ const methods = {
     left.get(run)?.stopped?.();
     return {};
   },
-  skills: ({ run }) => ({ skills: skills(packs.get(run)) }),
+  skills: ({ run }) => ({ skills: skills(folders.get(run), packs.get(run)) }),
   async skills_in(params) {
     await sleep(1000);
-    return { skills: skills(params.skills) };
+    return { skills: skills(params.folder, params.skills) };
   },
   inspect: () => ({
     account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},

@@ -52,7 +52,7 @@ async function turn(threadId, id, input, handover) {
   }
   read(handover);
   const what = kind(words);
-  const opened = skills(packs).filter(({ name }) => words.match(/\$[\w:-]+/g)?.includes(`$${name}`));
+  const opened = skills(folder, packs).filter(({ name }) => words.match(/\$[\w:-]+/g)?.includes(`$${name}`));
   if (opened.length) await say(`Using ${opened.map(({ name }) => `\`${name}\``).join(' and ')}.`);
   await say("I'll run the tests first.");
   if (what === 'quick') return end();
@@ -86,8 +86,8 @@ const methods = {
     packs = extraRoots.map(dirname);
     return {};
   },
-  'skills/list': () => ({
-    data: [{ skills: skills(packs).map(({ name, about }) => ({ name, description: about, scope: 'user', enabled: true })) }],
+  'skills/list': ({ cwds: [folder] }) => ({
+    data: [{ skills: skills(folder, packs).map(({ name, about }) => ({ name, description: about, scope: 'user', enabled: true })) }],
   }),
   'thread/start': open,
   'thread/resume': open,

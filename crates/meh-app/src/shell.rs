@@ -637,7 +637,7 @@ impl Shell {
         self.settle(window, cx);
         self.show_leaving(window, cx);
         self.close_underway_if_done(window, cx);
-        self.complete_start(cx);
+        self.complete_start(window, cx);
         self.follow_models(cx);
         self.tell_pages_whats_around(cx);
         self.see_if_it_started(window, cx);

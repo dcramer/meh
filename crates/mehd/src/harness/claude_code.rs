@@ -83,6 +83,10 @@ impl super::OnDevice for OnDevice {
         folder_from(HOME, ".claude")
     }
 
+    fn folder_in_a_project(&self) -> Option<&'static str> {
+        Some(".claude")
+    }
+
     fn own_settings(&self, user: &Path, own: Option<&Path>) -> Option<OwnSettings> {
         Some(OwnSettings {
             file: settings_file(user, own.map(Path::to_owned).or_else(|| given_in(HOME))),

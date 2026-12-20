@@ -19,20 +19,17 @@ export function fix(folder) {
   fs.writeFileSync(file, text.replace('a - b', 'a + b'));
 }
 
-const own = [
-  { name: 'changelog', about: 'Writes what changed since the last release, for the people who use it.' },
-  { name: 'pr-writer', about: 'How this project describes its pull requests.' },
-];
-
-export function skills(packs = []) {
-  const named = packs.flatMap((pack) => {
-    const { name: from } = JSON.parse(fs.readFileSync(join(pack, 'plugin.json'), 'utf8'));
-    return fs.readdirSync(join(pack, 'skills')).map((name) => {
-      const text = fs.readFileSync(join(pack, 'skills', name, 'SKILL.md'), 'utf8');
-      return { name: `${from}:${name}`, about: /^description: (.+)$/m.exec(text)[1] };
-    });
+export function skills(folder, packs = []) {
+  const isIn = (all, from = '') => fs.readdirSync(all).map((name) => {
+    const text = fs.readFileSync(join(all, name, 'SKILL.md'), 'utf8');
+    return { name: `${from}${name}`, about: /^description: (.+)$/m.exec(text)[1] };
   });
-  return [...own, ...named];
+  const own = join(folder, '.agents/skills');
+  const given = packs.flatMap((pack) => {
+    const { name } = JSON.parse(fs.readFileSync(join(pack, 'plugin.json'), 'utf8'));
+    return isIn(join(pack, 'skills'), `${name}:`);
+  });
+  return [...(fs.existsSync(own) ? isIn(own) : []), ...given];
 }
 
 const refresh = Array.from({ length: 300 }, (_, at) => `const LINE_${at + 1}: usize = ${at + 1};`).join('\n');
