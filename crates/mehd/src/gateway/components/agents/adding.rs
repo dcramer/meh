@@ -2,8 +2,9 @@
 mod tests;
 
 use super::{
-    is_set_up_again,
+    is_set_up_again, models_found,
     profiles::{New, is_another, no_keys_for, takes},
+    remember_models, remembered_models,
 };
 use crate::{
     gateway::{
@@ -31,7 +32,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Account, Harness},
+    profile::{Account, Harness, Model},
 };
 use std::time::Duration;
 
@@ -104,7 +105,8 @@ pub(super) async fn get_accounts(
 ) -> Result<Vec<SignedInAccount>> {
     let found = found(&gateway, &caller, asked.device).await?;
     Ok(gateway.with(|core| {
-        let view = core.view();
+        let mut view = core.view();
+        remember_models(&mut view, asked.device, &found);
         let profiles = &view.index().state.profiles;
         let with_its_profiles = |found: FoundAccount| {
             let is_its =
@@ -120,9 +122,24 @@ pub(super) async fn get_accounts(
     }))
 }
 
-fn adds(gateway: &Gateway, caller: &Caller, new: New) -> Result<ProfileId> {
+fn adds(
+    gateway: &Gateway,
+    caller: &Caller,
+    new: New,
+    models: Option<(DeviceId, Vec<Model>)>,
+) -> Result<ProfileId> {
     let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
-    gateway.with(|core| core.act(&caller, Keep::ForSure, |step| takes(step, new)))
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            let harness = new.harness;
+            let models = models.or_else(|| remembered_models(step, harness, &new.account));
+            let id = takes(step, new)?;
+            if let Some((device, models)) = models {
+                models_found(step, device, id, harness, models)?;
+            }
+            Ok(id)
+        })
+    })
 }
 
 fn may_be_tried(
@@ -142,18 +159,19 @@ fn may_be_tried(
 
 pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> Result<ProfileId> {
     let AddProfile { id, group, from } = asked;
-    let new = match from {
+    let (new, models) = match from {
         ProfileSource::Found { harness, account } => {
             if account.is_shared() {
                 return Err(Failure::from(ISNT_TRIED).into());
             }
-            New {
+            let new = New {
                 id,
                 group,
                 harness,
                 account,
                 secret: None,
-            }
+            };
+            (new, None)
         }
         ProfileSource::Key {
             device,
@@ -167,14 +185,15 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
                 harness,
                 key: Hidden(key.clone()),
             };
-            asks(&gateway, &caller, device, tries, ANSWERS_WITHIN).await?;
-            New {
+            let tried = asks(&gateway, &caller, device, tries, ANSWERS_WITHIN).await?;
+            let new = New {
                 id,
                 group,
                 harness,
                 account: Account::key(&key),
                 secret: Some(Secret::new(key)),
-            }
+            };
+            (new, Some((device, tried.models)))
         }
         ProfileSource::Cloud {
             device,
@@ -188,16 +207,17 @@ pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> 
             if !matches!(tried.account, Account::AgentPlatform { .. }) {
                 return Err(Failure::from("that isn't a Google Cloud project").into());
             }
-            New {
+            let new = New {
                 id,
                 group,
                 harness,
                 account: tried.account,
                 secret: None,
-            }
+            };
+            (new, Some((device, tried.models)))
         }
     };
-    adds(&gateway, &caller, new)
+    adds(&gateway, &caller, new, models)
 }
 
 pub(super) async fn start(
@@ -221,21 +241,24 @@ pub(super) async fn finish(
         group,
     } = asked;
     let found = found(&gateway, &caller, device).await?;
-    let its = found.into_iter().filter(|its| its.harness == harness);
-    let its = its.map(|its| its.account).collect::<Vec<_>>();
-    let account = gateway.with(|core| {
+    let its: Vec<_> = found
+        .into_iter()
+        .filter(|its| its.harness == harness)
+        .collect();
+    let (account, models) = gateway.with(|core| {
         let view = core.view();
         let state = &view.index().state;
         let known = state.profiles.get(&id);
         let found = match known {
-            Some(known) => its.into_iter().find(|account| known.account.is(account)),
+            Some(known) => its.into_iter().find(|its| known.account.is(&its.account)),
             None => {
-                let is_new = |account: &Account| state.profile_of(harness, account).is_none();
+                let is_new = |its: &FoundAccount| state.profile_of(harness, &its.account).is_none();
                 its.into_iter().find(is_new)
             }
         };
         let why = || known.map_or_else(|| Failure::from(NOBODY_NEW).into(), is_another);
-        found.ok_or_else(why)
+        let found = found.ok_or_else(why)?;
+        Ok::<_, crate::gateway::GatewayError>((found.account, found.models))
     })?;
     let new = New {
         id,
@@ -244,5 +267,5 @@ pub(super) async fn finish(
         account,
         secret: None,
     };
-    adds(&gateway, &caller, new)
+    adds(&gateway, &caller, new, Some((device, models)))
 }

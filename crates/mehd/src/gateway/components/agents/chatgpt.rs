@@ -377,7 +377,9 @@ async fn is_new(
                 account,
                 secret: Some(kept),
             };
-            profiles::takes(step, new).map(Some)
+            let id = profiles::takes(step, new)?;
+            super::models_found(step, back.device, id, harness, found.models.clone())?;
+            Ok(Some(id))
         })
     })?;
     Ok(SignedIn { profile, found })

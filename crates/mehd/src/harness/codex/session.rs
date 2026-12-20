@@ -7,7 +7,7 @@ use crate::{
         self, Asks, ItsSkills, Known, NotStarted, Output, Reply, skills::as_it_reads_them,
         terms::unlisted_setting,
     },
-    harness::LiveAgent,
+    harness::{LiveAgent, models as harness_models},
     now_ms,
     process::Process,
     processes::Environment,
@@ -561,7 +561,7 @@ impl Session {
 
         let mut params = json!({
             "cwd": options.folder,
-            "model": options.choice.model,
+            "model": harness_models::chosen(&options.choice.model),
             "approvalPolicy": "never",
             "sandbox": "danger-full-access",
             "config": instead_of(&theirs, options.config),
@@ -642,7 +642,7 @@ impl Session {
         let params = json!({
             "threadId": self.thread,
             "input": self.input(content).await,
-            "model": choice.model,
+            "model": harness_models::chosen(&choice.model),
             "effort": choice.effort,
             "clientUserMessageId": handover,
         });
@@ -1396,6 +1396,47 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn the_default_model_lets_codex_pick() {
+        let (ours, theirs) = duplex(1 << 16);
+        let (reader, writer) = split(theirs);
+        let mut fake = Fake {
+            lines: BufReader::new(reader).lines(),
+            writer,
+        };
+        let choice = ModelChoice {
+            model: meh_link::api::agents::EVERY_DEVICE_TAKES.into(),
+            effort: None,
+        };
+        let options = Options {
+            skills: vec![],
+            on_plan: false,
+            folder: "/work".into(),
+            resume: None,
+            choice: choice.clone(),
+            config: json!({}),
+            api_key: None,
+        };
+        let (reader, writer) = split(ours);
+        let serve = async {
+            fake.serve("initialize", json!({})).await;
+            assert_eq!(fake.next().await["method"], "initialized");
+            fake.serve("config/read", json!({"config": {}})).await;
+            fake.serve("thread/start", json!({"thread": {"id": "main"}}))
+                .await
+        };
+        let (started, params) = tokio::join!(Session::start(reader, writer, options), serve);
+        let (session, _outputs) = started.unwrap();
+        assert_eq!(params["model"], Value::Null);
+        let hello = [Block::text("hello")];
+        let (sent, turn) = tokio::join!(
+            session.send("h-1", &hello, &choice),
+            fake.serve("turn/start", json!({"turn": {"id": "t1"}}))
+        );
+        sent.unwrap();
+        assert_eq!(turn["model"], Value::Null);
     }
 
     #[test]

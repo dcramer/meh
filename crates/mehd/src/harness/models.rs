@@ -1,4 +1,9 @@
+use meh_link::api::agents::EVERY_DEVICE_TAKES;
 use meh_proto::profile::Model;
+
+pub fn chosen(model: &str) -> Option<&str> {
+    (!model.is_empty() && model != EVERY_DEVICE_TAKES).then_some(model)
+}
 
 pub fn mark_older_by_name(models: &mut [Model]) {
     let named: Vec<_> = models.iter().map(|model| read(&model.name)).collect();

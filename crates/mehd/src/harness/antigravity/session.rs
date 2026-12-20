@@ -7,7 +7,7 @@ use crate::{
         self, ItsSkills, NotStarted, Output, Reply,
         skills::{in_packs, spelled_in},
     },
-    harness::LiveAgent,
+    harness::{LiveAgent, models},
     now_ms,
     process::Process,
     processes::Environment,
@@ -187,7 +187,7 @@ async fn choose(
     choice: &ModelChoice,
 ) -> Result<()> {
     let wanted = [
-        (MODEL, Some(choice.model.as_str())),
+        (MODEL, models::chosen(&choice.model)),
         (EFFORT, choice.effort.as_deref()),
     ];
     for (id, wanted) in wanted {
@@ -258,7 +258,13 @@ async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>
         let with_it = if is_default {
             options.clone()
         } else {
-            set(peer, session, MODEL, &id).await?
+            match set(peer, session, MODEL, &id).await {
+                Ok(with_it) => with_it,
+                Err(SessionError::Rpc(RpcError::Refused(code, ..))) if code != SIGN_IN_NEEDED => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
         };
         let efforts = option(&with_it, EFFORT).map(values).unwrap_or_default();
         let efforts = efforts.iter().filter_map(|effort| effort["value"].as_str());
@@ -1259,6 +1265,63 @@ mod tests {
         );
         assert_eq!(flash.default_effort.as_deref(), Some("low"));
         assert_eq!((pro.is_default, pro.efforts.len()), (false, 0));
+    }
+
+    #[tokio::test]
+    async fn the_default_model_leaves_antigravity_on_its_own_choice() {
+        let (mut agy, reader, writer) = wires();
+        let default = choice(meh_link::api::agents::EVERY_DEVICE_TAKES, Some("high"));
+        let start = Session::start(reader, writer, options(None, default.clone()));
+        let agys = async {
+            agy.opens().await;
+            let set = agy.hears("session/set_config_option").await;
+            assert_eq!(set["params"]["configId"], "thought_level");
+            assert_eq!(set["params"]["value"], "high");
+            agy.answer(&set, json!({"configOptions": config("flash", "high")}))
+                .await;
+            agy
+        };
+        let (session, mut agy) = tokio::join!(start, agys);
+        let (session, _outputs) = session.unwrap();
+        session
+            .send(HANDOVER, &says("Fix it."), &default)
+            .await
+            .unwrap();
+        let prompt = agy.hears("session/prompt").await;
+        assert_eq!(prompt["params"]["sessionId"], SESSION);
+    }
+
+    #[tokio::test]
+    async fn a_model_antigravity_refuses_doesnt_hide_the_rest() {
+        let (mut agy, reader, writer) = wires();
+        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
+        let agys = async {
+            let new = agy.hears("session/new").await;
+            let mut options = config("flash", "low");
+            options[0]["options"][0]["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"value": "locked", "name": "LOCKED"}));
+            agy.answer(
+                &new,
+                json!({"sessionId": SESSION, "configOptions": options}),
+            )
+            .await;
+            let pro = agy.hears("session/set_config_option").await;
+            assert_eq!(pro["params"]["value"], "pro");
+            agy.answer(&pro, json!({"configOptions": config("pro", "")}))
+                .await;
+            let locked = agy.hears("session/set_config_option").await;
+            assert_eq!(locked["params"]["value"], "locked");
+            agy.refuse(&locked, INTERNAL, "not on this plan").await;
+            let close = agy.hears("session/close").await;
+            agy.answer(&close, json!({})).await;
+        };
+        let (sign_in, session) = (SignInSpec::default(), Made::new());
+        let (found, ()) = tokio::join!(inspect(&peer, &sign_in, &session), agys);
+        let (_, models) = found.unwrap();
+        let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["flash", "pro"]);
     }
 
     #[tokio::test]

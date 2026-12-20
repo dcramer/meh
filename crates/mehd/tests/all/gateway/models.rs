@@ -48,9 +48,6 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
         account: Account::key("sk-good-4f2a"),
     };
     change(&remote.app, [profile]).await;
-    let lacking = async || remote.desk.without_current_models();
-    meh_testing::until(lacking, |lacking| *lacking == [key].into()).await;
-    remote.desk.look_for_models_of(&[key].into()).await;
     until(&mut news, &mut index, |index| {
         said_by(index, key) == [worker]
     })
@@ -64,6 +61,27 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
         1,
         "its own sign-ins are kept with their account"
     );
+
+    let newer = install::Agents {
+        installed: [Harness::Codex].into(),
+        versions: [(
+            Harness::Codex,
+            AgentVersion {
+                version: "0.201.0".into(),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    *remote.net.echoes.agents.lock().unwrap() = Some(newer);
+    let lacking = async || remote.desk.without_current_models();
+    meh_testing::until(lacking, |lacking| *lacking == [plan, key].into()).await;
+    remote.desk.look_for_models_of(&[plan, key].into()).await;
+    assert!(remote.desk.without_current_models().is_empty());
+    let kept = Store::open(&remote.net.dir.join("gpu-01/threads.db")).unwrap();
+    let kept: BTreeMap<ProfileId, ModelsSaid> = kept.setting("models").unwrap();
+    assert_eq!(kept[&key].agent, "0.201.0");
 
     leaves(&remote, &mut news, &mut index).await;
     let known = has(&index, worker, key, "big-1");

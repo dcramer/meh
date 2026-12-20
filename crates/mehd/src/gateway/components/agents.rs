@@ -21,7 +21,7 @@ pub use requests::routes;
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{
     api::{
-        News, WorkerInfo,
+        FoundAccount, News, WorkerInfo,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
     place,
@@ -29,7 +29,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Harness, Model},
+    profile::{Account, Harness, Model},
 };
 use std::{
     cmp::Reverse,
@@ -44,6 +44,7 @@ pub use tried::{key_works, takes_what_works};
 
 const MOST_MODELS: usize = 100;
 const MOST_EFFORTS: usize = 20;
+const MOST_FOUND: usize = 16;
 const LONGEST_ID: usize = 200;
 const LONGEST_NAME: usize = 80;
 const LONGEST_DESCRIPTION: usize = 300;
@@ -52,8 +53,17 @@ const LONGEST_DESCRIPTION: usize = 300;
 pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
+    found: Vec<FoundModels>,
     tried: Vec<Tried>,
     chatgpt: ChatGpt,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct FoundModels {
+    device: DeviceId,
+    harness: Harness,
+    account: Account,
+    models: Vec<Model>,
 }
 
 type SaidBy = BTreeMap<DeviceId, Said>;
@@ -74,6 +84,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
     Ok(State {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
+        found: vec![],
         tried: vec![],
         chatgpt: ChatGpt::at(openai),
     })
@@ -112,6 +123,7 @@ pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     leftover::replace_device(step, old, new)?;
     tried::forget(step, &[old]);
+    forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
     models_forgotten(step, &[old], &[])
 }
@@ -119,8 +131,88 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     leftover::forget(step, devices, profiles)?;
     tried::forget(step, devices);
+    forget_found(step, devices);
     chatgpt::forget(step, devices);
     models_forgotten(step, devices, profiles)
+}
+
+fn forget_found(step: &mut Step, devices: &[DeviceId]) {
+    let found = &step.mine::<State>().found;
+    if found.iter().any(|its| devices.contains(&its.device)) {
+        let devices = devices.to_vec();
+        step.change(move |state: &mut State| {
+            state.found.retain(|its| !devices.contains(&its.device));
+        });
+    }
+}
+
+pub(super) fn remember_models(view: &mut View, device: DeviceId, found: &[FoundAccount]) {
+    let remembered = &mut view.mine_mut::<State>().found;
+    for its in found.iter().filter(|its| !its.models.is_empty()) {
+        remembered.retain(|old| {
+            !(old.device == device && old.harness == its.harness && old.account.is(&its.account))
+        });
+        remembered.push(FoundModels {
+            device,
+            harness: its.harness,
+            account: its.account.clone(),
+            models: its.models.clone(),
+        });
+    }
+    let over = remembered.len().saturating_sub(MOST_FOUND);
+    remembered.drain(..over);
+}
+
+pub(super) fn remembered_models(
+    step: &Step,
+    harness: Harness,
+    account: &Account,
+) -> Option<(DeviceId, Vec<Model>)> {
+    let mut found = step.mine::<State>().found.iter().rev();
+    let its = found.find(|its| its.harness == harness && its.account.is(account))?;
+    Some((its.device, its.models.clone()))
+}
+
+pub(super) fn models_found(
+    step: &mut Step,
+    device: DeviceId,
+    profile: ProfileId,
+    harness: Harness,
+    models: Vec<Model>,
+) -> Result<()> {
+    if !place::could_use(step.settings(), device, profile) {
+        return Ok(());
+    }
+    let agent = step
+        .index()
+        .workers
+        .get(&device)
+        .and_then(|info| info.agents.versions.get(harness.name()))
+        .map(|its| its.version.clone())
+        .unwrap_or_default();
+    let Some(is) = cleaned(ModelsSaid { agent, models }) else {
+        return Ok(());
+    };
+    let already = step
+        .mine::<State>()
+        .said
+        .get(&profile)
+        .and_then(|by| by.get(&device));
+    if already.is_some_and(|before| before.is == is) {
+        return Ok(());
+    }
+    let said = Some(Said {
+        is,
+        as_of_ms: step.now_ms(),
+    });
+    make(
+        step,
+        vec![Change {
+            device,
+            profile,
+            said,
+        }],
+    )
 }
 
 pub fn models_said(

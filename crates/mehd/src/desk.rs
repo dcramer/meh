@@ -74,7 +74,7 @@ use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
     extension::{Notes, fits, has_room},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::Harness,
+    profile::{Account, Harness},
     thread::{Doing, Summary},
 };
 use meh_thread::TooLate;
@@ -174,6 +174,7 @@ struct Held {
     places: Vec<Place>,
     asked: Option<BTreeSet<Harness>>,
     lent_models: models::Models,
+    tried_models: Vec<(Harness, Account, meh_link::api::agents::ModelsSaid)>,
     models: Option<models::Models>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
@@ -266,6 +267,7 @@ impl Desk {
             places,
             asked: None,
             lent_models: worker.setting(models::LENT)?,
+            tried_models: vec![],
             models: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],

@@ -340,3 +340,81 @@ async fn a_removed_profile_never_comes_back_by_its_id() {
     assert_eq!(office.key_of(id), None);
     assert!(office.profiles().is_empty());
 }
+
+#[tokio::test]
+async fn adding_a_profile_lists_its_models_right_away() {
+    let mut office = Office::new();
+    let model = |id: &str| Model {
+        id: id.into(),
+        name: id.to_uppercase(),
+        description: String::new(),
+        efforts: vec!["low".into(), "high".into()],
+        default_effort: Some("high".into()),
+        is_default: true,
+        is_older: false,
+    };
+    let with_model = |harness, account, id: &str| FoundAccount {
+        harness,
+        account,
+        models: vec![model(id)],
+    };
+    let listed = |office: &Office, profile| {
+        let index = office.bench.gateway.index();
+        let all = index.models.get(&profile)?;
+        Some(all.all[0].model.id.clone())
+    };
+
+    let [signed_in, by_key, by_cloud, existing] = [1, 2, 3, 4].map(ProfileId::made_at);
+
+    let finishes = office.finishes(signed_in, None);
+    let dana = with_model(CLAUDE, person("dana@acme.dev"), "opus");
+    office.says(finds, &[&dana]).await;
+    meh_testing::soon(finishes).await.unwrap().unwrap();
+    assert_eq!(listed(&office, signed_in).as_deref(), Some("opus"));
+
+    let adding = office.adds(by_key, None, office.a_key(KEY));
+    let key = with_model(CLAUDE, Account::key(KEY), "sonnet");
+    office.says(tries_a_key, &key).await;
+    meh_testing::soon(adding).await.unwrap().unwrap();
+    assert_eq!(listed(&office, by_key).as_deref(), Some("sonnet"));
+
+    let cloud_from = ProfileSource::Cloud {
+        device: office.atlas.id,
+        project: "acme".into(),
+        location: "global".into(),
+    };
+    let adding = office.adds(by_cloud, None, cloud_from);
+    let cloud = with_model(
+        Harness::Antigravity,
+        Account::AgentPlatform {
+            project: "acme".into(),
+            location: "global".into(),
+        },
+        "neon",
+    );
+    office.says(tries_a_project, &cloud).await;
+    meh_testing::soon(adding).await.unwrap().unwrap();
+    assert_eq!(listed(&office, by_cloud).as_deref(), Some("neon"));
+
+    let asked = GetAccounts {
+        device: office.atlas.id,
+    };
+    let gets = tokio::spawn(get_accounts(
+        office.bench.gateway.clone(),
+        office.caller(),
+        asked,
+    ));
+    let account = Account::Subscription {
+        email: None,
+        plan: Some("pro".into()),
+    };
+    let neon = with_model(Harness::Antigravity, account.clone(), "gemini-4-neon");
+    office.says(finds, &[&neon]).await;
+    meh_testing::soon(gets).await.unwrap().unwrap();
+    let from = ProfileSource::Found {
+        harness: Harness::Antigravity,
+        account,
+    };
+    office.adds(existing, None, from).await.unwrap().unwrap();
+    assert_eq!(listed(&office, existing).as_deref(), Some("gemini-4-neon"));
+}

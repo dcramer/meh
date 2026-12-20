@@ -7,7 +7,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ProfileId,
-    profile::{Harness, Model},
+    profile::{Account, Harness, Model},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +15,7 @@ use std::{
 };
 
 pub(super) const LENT: &str = "models";
+const MOST_TRIED: usize = 16;
 
 pub type Models = BTreeMap<ProfileId, ModelsSaid>;
 
@@ -25,13 +26,55 @@ impl Desk {
         version.map_or_else(String::new, |its| its.version.clone())
     }
 
+    pub(super) fn remember_lent_models(
+        &self,
+        held: &mut Held,
+        harness: Harness,
+        account: &Account,
+        models: &[Model],
+    ) {
+        if models.is_empty() {
+            return;
+        }
+        let said = ModelsSaid {
+            agent: self.version_of(harness),
+            models: models.to_vec(),
+        };
+        held.tried_models
+            .retain(|(of, who, _)| !(*of == harness && who.is(account)));
+        held.tried_models.push((harness, account.clone(), said));
+        let over = held.tried_models.len().saturating_sub(MOST_TRIED);
+        held.tried_models.drain(..over);
+    }
+
     pub(super) fn say_models(&self, held: &mut Held) {
         if !held.has_heard_the_state {
             return;
         }
         let known = |id: &ProfileId| held.state.profiles.contains_key(id);
+        let mut changed = false;
         if !held.lent_models.keys().all(known) {
             held.lent_models.retain(|id, _| known(id));
+            changed = true;
+        }
+        let adopt: Vec<_> =
+            self.its_profiles(held)
+                .filter(|(id, profile)| {
+                    profile.account.is_shared() && !held.lent_models.contains_key(id)
+                })
+                .filter_map(|(id, profile)| {
+                    let its =
+                        held.tried_models.iter().rev().find(|(of, who, _)| {
+                            *of == profile.harness && who.is(&profile.account)
+                        })?;
+                    Some((id, its.2.clone()))
+                })
+                .collect();
+        for (id, said) in adopt {
+            held.lent_models.insert(id, said);
+            changed = true;
+        }
+        if changed {
             self.save_lent_models(held);
         }
         let listed = |(id, profile)| Some((id, models_of(held, id, profile)?));
