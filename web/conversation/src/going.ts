@@ -47,7 +47,7 @@ export class GoingBox {
     for (const one of this.#going) {
       const isWaiting = one.state === "needs_you";
       const time = one.is_away ? "offline" : isWaiting ? "" : running(Date.now() - one.began_ms);
-      this.#subthreads.get(one.thread)!.show({ title: one.title, mark: markOf(one), said: (isWaiting && one.asks) || "", facts: beside(one, time), pr: one.pr, isAway: one.is_away });
+      this.#subthreads.get(one.thread)!.show({ title: one.title, mark: markOf(one), said: (isWaiting && one.asks) || "", device: one.device ?? "", facts: beside(one, time), pr: one.pr, isAway: one.is_away });
     }
     for (const row of this.#tasks.values()) row.tick(now);
   }

@@ -103,7 +103,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "held-away", scene: "held", height: 560 },
   { name: "limited", scene: "limited", height: 560 },
   { name: "background", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ ...tests, last_output_ms: Date.now() })} })` },
-  { name: "background-open", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} }); document.querySelector(".task .act").click()` },
+  { name: "background-open", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} }); document.querySelector(".task .title").click()` },
   { name: "background-long", scene: "backgroundLong", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} })` },
   { name: "background-beside", scene: "backgroundBeside", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ ...tests, last_output_ms: Date.now() })} })` },
   { name: "paused", scene: "paused", height: 560 },

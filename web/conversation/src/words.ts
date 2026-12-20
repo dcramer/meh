@@ -403,7 +403,7 @@ export const running = (ms: number) => (ms >= 60_000 ? brief(ms) : "");
 export const took = (ms: number | null) => (ms === null ? "" : running(ms) || spent(ms));
 
 export function beside(now: SubthreadNow | null, time: string): string {
-  return [now?.device, now?.pr && `#${now.pr.number}`, time].filter(Boolean).join(", ");
+  return [now?.pr && `#${now.pr.number}`, time].filter(Boolean).join(", ");
 }
 
 const SILENT_MS = 5 * 60_000;

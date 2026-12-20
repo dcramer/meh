@@ -1,12 +1,11 @@
 import { clock } from "../clock.ts";
-import { el, icon } from "../dom.ts";
+import { el, icon, iconButton } from "../dom.ts";
 import type { ViewContext } from "../item-view.ts";
 import { codeBlock } from "../markdown-view.ts";
 import { open as opens } from "../motion.ts";
 import type { Live } from "../proto.ts";
-import { spent } from "../time.ts";
 import type { Task } from "../turns.ts";
-import { initial, lastOutput, latestLine, silence, withoutColours } from "../words.ts";
+import { initial, lastOutput, latestLine, running, silence, withoutColours } from "../words.ts";
 
 export type Heard = Extract<Live, { live: "background" }>;
 
@@ -19,52 +18,47 @@ export class TaskRow {
   #task: Task;
   #heard: Heard | null = null;
   #time = el("span", { class: "took" });
-  #button: HTMLButtonElement;
-  #latest = el("p", { hidden: true });
+  #title: HTMLButtonElement;
+  #latest = el("span", { class: "latest-line" });
+  #when = el("p");
   #output = el("div", { class: "output", hidden: true });
 
   constructor(task: Task, context: ViewContext) {
     this.#task = task;
     this.#context = context;
     const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
-    const said = el("span", { class: "said", title: task.subject }, task.subject);
-    this.#button = el("button", { class: "act", onclick: () => this.#toggle() }, said, icon("opens"));
-    this.#button.disabled = true;
-    const stop = el("button", { class: "button", title: `Stop ${task.subject}`, onclick: () => {
+    this.#title = el("button", { class: "title", title: task.subject, onclick: () => this.#toggle() }, task.subject);
+    this.#title.setAttribute("aria-expanded", "false");
+    const stop = iconButton("stop", `Stop ${task.subject}`, () => {
       context.send({ call: "stopTask", task: task.id });
       stop.disabled = true;
       setTimeout(() => (stop.disabled = false), STOPS_WITHIN_MS);
-    } }, "Stop");
-    this.el = el("li", { class: "task" }, mark, this.#button, this.#time, stop, this.#latest, this.#output);
+    });
+    this.el = el("li", { class: "task" }, mark, this.#title, this.#latest, stop, this.#time, icon("opens"), this.#output);
   }
 
   hear(heard: Heard) {
     const { command, output } = this.#heard ?? {};
     this.#heard = heard;
-    if (this.#button.disabled) {
-      this.#button.disabled = false;
-      this.#button.setAttribute("aria-expanded", "false");
-    }
     if (!this.#output.hidden && (command !== heard.command || output !== heard.output)) this.#draw();
     this.tick(clock());
   }
 
   tick(now: number) {
-    this.#time.textContent = spent(now - this.#task.since);
-    if (!this.#heard) return;
-    const { output, last_output_ms: last } = this.#heard;
-    const silent = silence(last ?? this.#task.since, now);
-    const line = this.#output.hidden && !silent ? latestLine(output) : "";
-    const said = line || (this.#output.hidden && silent ? initial(silent) : lastOutput(last, now));
-    this.#latest.hidden = false;
+    this.#time.textContent = running(now - this.#task.since);
+    const isOpen = !this.#output.hidden;
+    const last = this.#heard?.last_output_ms ?? null;
+    const silent = last === null ? "" : silence(last, now);
+    const line = isOpen || silent ? "" : latestLine(this.#heard?.output ?? "");
     this.#latest.classList.toggle("printed", line !== "");
-    if (this.#latest.textContent !== said) this.#latest.textContent = said;
+    say(this.#latest, isOpen ? "" : initial(silent) || line);
+    say(this.#when, lastOutput(last, now));
   }
 
   #toggle() {
-    this.#context.keep(this.#button, () => {
+    this.#context.keep(this.#title, () => {
       this.#output.hidden = !this.#output.hidden;
-      this.#button.setAttribute("aria-expanded", String(!this.#output.hidden));
+      this.#title.setAttribute("aria-expanded", String(!this.#output.hidden));
       this.tick(clock());
       if (this.#output.hidden) return;
       this.#draw();
@@ -73,9 +67,14 @@ export class TaskRow {
   }
 
   #draw() {
-    const { command, output } = this.#heard!;
+    if (!this.#heard) return this.#output.replaceChildren(this.#when);
+    const { command, output } = this.#heard;
     const lines = withoutColours(output).trimEnd().split("\n").slice(-LINES);
     const box = codeBlock([`$ ${command.trim()}`, ...lines].join("\n").trimEnd(), "", this.#context.send);
-    this.#output.replaceChildren(box);
+    this.#output.replaceChildren(this.#when, box);
   }
+}
+
+function say(where: HTMLElement, words: string) {
+  if (where.textContent !== words) where.textContent = words;
 }
