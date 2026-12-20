@@ -32,7 +32,7 @@ async fn an_archived_worktree_with_a_submodule_goes_once_its_commits_are_pushed(
         &folder.join("sub"),
         "push --quiet origin HEAD:refs/heads/three",
     );
-    assert!(!unsaved().await.unwrap().uncommitted);
+    assert_eq!(unsaved().await, None, "the rest stays on its branch");
     assert_eq!(clean().await.unwrap(), Cleanup::Removed);
     assert!(!folder.exists());
 }

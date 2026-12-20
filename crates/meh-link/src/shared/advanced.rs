@@ -6,6 +6,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 const WORKTREES: RangeInclusive<u64> = GB..=100_000 * GB;
 const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
+const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
 const TURNS_ALONE: RangeInclusive<u32> = 1..=100;
@@ -24,6 +25,7 @@ pub enum WorktreeLimit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Advanced {
+    pub finished_days: Option<u32>,
     pub worktrees: WorktreeLimit,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
@@ -42,6 +44,7 @@ impl Default for Advanced {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Limit {
+    FinishedDays(Option<u32>),
     Worktrees(WorktreeLimit),
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
@@ -53,6 +56,7 @@ pub enum Limit {
 
 impl Advanced {
     pub const USUAL: Self = Self {
+        finished_days: Some(1),
         worktrees: WorktreeLimit::Automatic,
         archived_days: Some(30),
         archived_bytes: None,
@@ -61,6 +65,10 @@ impl Advanced {
         subthreads: 6,
         parcel_bytes: 256 * MB,
     };
+
+    pub fn finished_stays_ms(&self) -> Option<u64> {
+        self.finished_days.map(|days| u64::from(days) * DAY_MS)
+    }
 
     pub fn archived_stays_ms(&self) -> Option<u64> {
         self.archived_days.map(|days| u64::from(days) * DAY_MS)
@@ -81,6 +89,12 @@ impl Advanced {
         let size = |bytes: &u64| words(*bytes);
         let number = |number: &u32| *number;
         match limit {
+            Limit::FinishedDays(days) => {
+                if let Some(days) = &days {
+                    within(&FINISHED_DAYS, days, number)?;
+                }
+                self.finished_days = days;
+            }
             Limit::Worktrees(most) => {
                 if let WorktreeLimit::Bytes(bytes) = &most {
                     within(&WORKTREES, bytes, size)?;
@@ -123,6 +137,13 @@ impl Advanced {
 impl Limit {
     pub fn describe(self) -> String {
         match self {
+            Self::FinishedDays(Some(1)) => "kept finished threads' worktrees for 1 day".to_owned(),
+            Self::FinishedDays(Some(days)) => {
+                format!("kept finished threads' worktrees for {days} days")
+            }
+            Self::FinishedDays(None) => {
+                "kept finished threads' worktrees until they're archived".to_owned()
+            }
             Self::Worktrees(WorktreeLimit::Automatic) => {
                 "let worktrees be cleaned up when a disk is low".to_owned()
             }
@@ -172,6 +193,7 @@ mod tests {
     fn a_limit_changes_only_its_own_and_only_to_what_works() {
         let mut advanced = Advanced::default();
         let nothing = [
+            Limit::FinishedDays(Some(0)),
             Limit::Worktrees(WorktreeLimit::Bytes(0)),
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),

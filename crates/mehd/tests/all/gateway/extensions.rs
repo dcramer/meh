@@ -10,6 +10,7 @@ use meh_link::{
     place,
 };
 use meh_proto::extension::{CODE, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
+use mehd::worker::Cleanup;
 
 const TOY: &str = "own:toy";
 
@@ -659,14 +660,19 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     )
     .await;
     let mut data = vec![];
-    for title in ["Archived", "Removed", "Never asks"] {
+    for title in ["Archived", "Removed", "Never asks", "Finished"] {
         let thread = remote.start(title).await;
         remote.serves(thread, true).await;
         let show = json!({"jpeg": "one", "title": "a"});
         let its = remote.calls(thread, "show", show).await.unwrap();
         data.push((thread, PathBuf::from(its)));
     }
-    let [(archived, first), (_, second), (_, third)] = data.try_into().unwrap();
+    let [
+        (archived, first),
+        (_, second),
+        (_, third),
+        (finished, fourth),
+    ] = data.try_into().unwrap();
     let all = first.ancestors().nth(3).unwrap().to_owned();
     let cleaned = || std::fs::read_to_string(all.join("cleaned")).unwrap_or_default();
     std::fs::write(first.join("clean-up"), "").unwrap();
@@ -680,12 +686,22 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     assert_eq!(cleaned(), format!("{}\n", first.display()));
     assert!(!first.exists() && second.exists() && all.join("cache/toy").is_dir());
 
+    let asks = fourth.join("clean-up");
+    std::fs::write(&asks, "").unwrap();
+    let worker = remote.desk.worker();
+    let makes_room = async || worker.make_room(finished, None).await.unwrap();
+    meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
+    remote.desk.tidy_extensions().await.unwrap();
+    remote.desk.tidy_extensions().await.unwrap();
+    let two = format!("{}\n{}\n", first.display(), fourth.display());
+    assert_eq!(cleaned(), two, "once, when its worktree went");
+    assert!(fourth.exists() && !asks.exists());
+
     change(&remote.app, [is_removed()]).await;
     remote.has_heard_all().await;
     remote.desk.tidy_extensions().await.unwrap();
-    let both = format!("{}\n{}\n", first.display(), second.display());
-    assert_eq!(cleaned(), both);
-    assert!(!second.exists() && !third.exists());
+    assert_eq!(cleaned(), format!("{two}{}\n", second.display()));
+    assert!(!second.exists() && !third.exists() && !fourth.exists());
     assert!(!all.join("cache/toy").exists());
 }
 

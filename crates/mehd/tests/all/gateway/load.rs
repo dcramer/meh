@@ -163,3 +163,36 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
     let archived = threads.iter().map(|it| worker.summary(*it).unwrap());
     assert!(archived.into_iter().all(|it| it.archived.is_none()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, desk) = (remote.desk.worker(), &remote.desk);
+    let thread = remote.start("Fix the race").await;
+    let finished = |index: &Index| {
+        let listed = index.threads.get(&thread);
+        listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
+    };
+    until(&mut news, &mut index, finished).await;
+    settled(worker).await;
+    desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
+    let folder = worker.local(thread).unwrap().worktree.path;
+    let edited = folder.join("notes.txt");
+    std::fs::write(&edited, "by hand").unwrap();
+    let is_removed_in = async |hours: u64| {
+        let later = now_ms() + hours * 60 * 60 * 1000;
+        let mut stayed = Stayed::default();
+        desk.make_room(&mut stayed, later).await.unwrap();
+        worker.local(thread).unwrap().removed
+    };
+    let in_a_day = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 60 * 60);
+    let file = std::fs::File::options().write(true).open(&edited);
+    file.unwrap().set_modified(in_a_day).unwrap();
+    assert!(!is_removed_in(23).await);
+    assert!(!is_removed_in(25).await, "someone changed a file since");
+    assert!(is_removed_in(49).await);
+    assert!(!folder.exists());
+    remote.send(thread, "Go on").await.unwrap();
+    meh_testing::until(async || edited.exists(), |it| *it).await;
+}

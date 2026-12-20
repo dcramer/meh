@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
+    time::UNIX_EPOCH,
 };
 
 pub use chat::{commit_all, start_chat, start_chat_over};
@@ -445,6 +446,24 @@ fn status(folder: &Path) -> Result<Vec<String>> {
     let entries = said.split_terminator('\0');
     let entries = entries.filter(|entry| !entry.starts_with("# "));
     Ok(entries.map(str::to_owned).collect())
+}
+
+pub fn last_worked_in_ms(tree: &Worktree) -> Result<u64> {
+    let committed = git(&tree.path, ["log", "-1", "--format=%ct", "HEAD", "--"])?;
+    let committed_ms = committed.parse::<u64>().unwrap_or(0) * 1000;
+    let entries = status(&tree.path)?;
+    let changed_ms = entries.iter().filter_map(|entry| {
+        let fields = match entry.split_once(' ')?.0 {
+            "?" => 2,
+            "u" => 11,
+            _ => 9,
+        };
+        let path = entry.splitn(fields, ' ').nth(fields - 1)?;
+        let changed = tree.path.join(path).symlink_metadata().ok()?.modified();
+        let since = changed.ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(since.as_millis() as u64)
+    });
+    Ok(changed_ms.fold(committed_ms, u64::max))
 }
 
 fn is_dirty(folder: &Path) -> Result<bool> {

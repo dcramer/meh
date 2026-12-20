@@ -34,14 +34,14 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
 <Route
   wanes
   stops={[
-    { name: "Archived", text: "5 minutes later", say: "All pushed or merged", isLong: true },
+    { name: "Archived", text: "5 minutes later", say: "All committed on a branch", isLong: true },
     { name: "Clean-up", text: "Your script" },
     { name: "Still safe?", text: "It looks again" },
     { name: "Gone", text: "Its branch too, if merged as it is" },
   ]}
   turns={[
     {
-      from: 0, to: 1, name: "Not pushed yet", text: "It stays for a week",
+      from: 0, to: 1, name: "Not committed", text: "It stays for a week",
       then: { name: "In a snapshot", text: "For 30 days, or as long as you chose" },
       or: { is: "you", name: "A snapshot would miss some", text: "It stays until you choose Delete worktree" },
     },
@@ -56,8 +56,8 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
   thread.
 - **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come
   back empty. You can choose another time, or a size limit, under **Settings > Advanced**.
-- **It can go sooner, also from a finished thread you haven't archived,** when the device's disk is low or worktrees pass the limit
-  you set under **Advanced**. Your next message brings it back from a snapshot, without what git ignores.
+- **A finished thread's worktree goes too,** a day after anyone last worked in it, or sooner when the device's disk is low. Your next
+  message brings it back from a snapshot, without what git ignores. Choose another time or a size limit under **Advanced**.
 
 When you archive a thread with unsaved work, the app asks first. **Delete its worktree too** is ticked. That loses
 changes that aren't committed, and what only the worktree or its submodules have. Untick it if you aren't sure.

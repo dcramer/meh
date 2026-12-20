@@ -15,7 +15,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
+    event::{EventKind, SETUP_STEP, Step, StepKind, StepStatus},
     thread::{Doing, OnItsDevice, Status},
 };
 use std::{future::Future, path::Path, pin::Pin, time::Duration};
@@ -173,11 +173,11 @@ impl Actor {
         if self.is_dropped() {
             return Ok(None);
         }
-        let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
+        let (tree, is_chat) = (self.local.worktree.clone(), self.local.is_chat);
         let on_unsaved = how.on_unsaved;
         let can_go = meh_telemetry::blocking(move || {
             Ok::<_, worktree::GitError>(
-                nothing_lost(&worktree::unsaved(&tree)?, merged)
+                nothing_lost(&worktree::unsaved(&tree)?, is_chat)
                     || (on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)?),
             )
         });
@@ -265,11 +265,6 @@ impl Actor {
         self.local.is_dropped(&self.summary)
     }
 
-    fn is_merged(&self) -> bool {
-        let pr = self.summary.pr.as_ref();
-        pr.is_some_and(|pr| pr.state == PrState::Merged)
-    }
-
     pub(super) fn is_over(&self) -> bool {
         let status = Status::of(&self.summary, OnItsDevice::default());
         self.summary.now().doing == Doing::Over
@@ -293,11 +288,11 @@ impl Actor {
         } = how;
         let (shared, thread) = (self.shared.clone(), self.thread);
         let tree = self.local.worktree.clone();
-        let (merged, dropped) = (self.is_merged(), self.is_dropped());
+        let (is_chat, dropped) = (self.local.is_chat, self.is_dropped());
         let remove = move |repo: &Path| {
             if dropped {
                 worktree::remove_with_unsaved(repo, &tree)?;
-            } else if nothing_lost(&worktree::unsaved(&tree)?, merged) {
+            } else if nothing_lost(&worktree::unsaved(&tree)?, is_chat) {
                 worktree::remove(repo, &tree)?;
             } else if on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)? {
                 worktree::remove_and_save(repo, &tree)?;
@@ -519,8 +514,9 @@ impl Actor {
     }
 }
 
-pub(in crate::worker) fn nothing_lost(unsaved: &Unsaved, merged: bool) -> bool {
-    !unsaved.uncommitted && (unsaved.unpushed == 0 || merged)
+pub(in crate::worker) fn nothing_lost(unsaved: &Unsaved, is_chat: bool) -> bool {
+    let stays_on_its_branch = !is_chat;
+    !unsaved.uncommitted && (unsaved.unpushed == 0 || stays_on_its_branch)
 }
 
 pub(super) async fn finished<T>(beside: Option<&mut Beside<T>>) -> T {

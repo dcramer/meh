@@ -1,8 +1,9 @@
 use super::folder_can_go;
 use crate::{
     desk::Desk,
-    load,
+    load, log_error,
     worker::{Cleanup, WorkerError},
+    worktree,
 };
 use meh_link::shared::advanced::WorktreeLimit;
 use meh_proto::{
@@ -32,6 +33,7 @@ struct Folder {
     thread: ThreadId,
     project: ProjectId,
     is_archived: bool,
+    is_restored: bool,
     last_active_ms: u64,
     bytes: u64,
 }
@@ -52,15 +54,58 @@ fn sort_by_use(folders: &mut [Folder]) {
     folders.sort_by_key(|it| (!it.is_archived, it.last_active_ms, it.thread));
 }
 
+impl Folder {
+    fn is_over(&self, stays_ms: Option<u64>, now_ms: u64) -> bool {
+        let unused_ms = now_ms.saturating_sub(self.last_active_ms);
+        let goes_by_age = !self.is_archived && !self.is_restored;
+        goes_by_age && stays_ms.is_some_and(|stays_ms| unused_ms >= stays_ms)
+    }
+}
+
 impl Desk {
     pub async fn make_room(&self, stayed: &mut Stayed, now_ms: u64) -> Result<(), WorkerError> {
-        let limit = self.worker().advanced().worktrees;
-        if limit == WorktreeLimit::Unlimited || !self.is_short(limit, u64::MAX).await? {
-            return Ok(());
+        let advanced = self.worker().advanced();
+        let (limit, stays_ms) = (advanced.worktrees, advanced.finished_stays_ms());
+        let (mut all_bytes, mut folders) = self.folders_to_go(stayed, now_ms)?;
+        let mut is_short = self.is_short(limit, all_bytes).await?;
+        sort_by_use(&mut folders);
+        for folder in folders {
+            let (thread, is_over) = (folder.thread, folder.is_over(stays_ms, now_ms));
+            if !is_short {
+                if !is_over {
+                    continue;
+                }
+                if self.is_worked_in(thread, stays_ms, now_ms).await? {
+                    stayed.0.insert(thread, Instant::now());
+                    continue;
+                }
+            }
+            let cleaned = self
+                .worker()
+                .make_room(thread, self.cleanup_of(folder.project));
+            match cleaned.await {
+                Ok(Cleanup::Removed) => {
+                    all_bytes = all_bytes.saturating_sub(folder.bytes);
+                    is_short = self.is_short(limit, all_bytes).await?;
+                    self.has_cleaned_up(thread);
+                    tracing::info!("gen_ai.conversation.id" = %thread, bytes = folder.bytes, is_over, "cleaned up a worktree");
+                }
+                Ok(_) => drop(stayed.0.insert(thread, Instant::now())),
+                Err(error) => {
+                    stayed.0.insert(thread, Instant::now());
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a worktree");
+                }
+            }
         }
-        let Some(sizes) = self.folder_sizes() else {
-            return Ok(());
-        };
+        Ok(())
+    }
+
+    fn folders_to_go(
+        &self,
+        stayed: &Stayed,
+        now_ms: u64,
+    ) -> Result<(u64, Vec<Folder>), WorkerError> {
+        let sizes = self.folder_sizes().unwrap_or_default();
         let (mut all_bytes, mut folders) = (0, vec![]);
         for (thread, project, summary) in self.worker().look_up(|reads| reads.with_a_worktree())? {
             let bytes = sizes.get(&thread).copied().unwrap_or(0);
@@ -71,34 +116,26 @@ impl Desk {
                     thread,
                     project,
                     is_archived: summary.archived.is_some(),
+                    is_restored: summary.restored,
                     last_active_ms: summary.last_active_ms,
                     bytes,
                 });
             }
         }
-        sort_by_use(&mut folders);
-        for folder in folders {
-            if !self.is_short(limit, all_bytes).await? {
-                break;
-            }
-            let thread = folder.thread;
-            let cleaned = self
-                .worker()
-                .make_room(thread, self.cleanup_of(folder.project));
-            match cleaned.await {
-                Ok(Cleanup::Removed) => {
-                    all_bytes -= folder.bytes;
-                    self.has_cleaned_up(thread);
-                    tracing::info!("gen_ai.conversation.id" = %thread, bytes = folder.bytes, "cleaned up a worktree to make room");
-                }
-                Ok(_) => drop(stayed.0.insert(thread, Instant::now())),
-                Err(error) => {
-                    stayed.0.insert(thread, Instant::now());
-                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a worktree to make room");
-                }
-            }
-        }
-        Ok(())
+        Ok((all_bytes, folders))
+    }
+
+    async fn is_worked_in(
+        &self,
+        thread: ThreadId,
+        stays_ms: Option<u64>,
+        now_ms: u64,
+    ) -> Result<bool, WorkerError> {
+        let tree = self.worker().local(thread)?.worktree;
+        let last_ms = meh_telemetry::blocking(move || worktree::last_worked_in_ms(&tree)).await?;
+        let last_ms = log_error("couldn't tell when a worktree was used", last_ms);
+        let unused_ms = last_ms.map(|last_ms| now_ms.saturating_sub(last_ms));
+        Ok(unused_ms.is_none_or(|unused_ms| stays_ms.is_none_or(|stays_ms| unused_ms < stays_ms)))
     }
 
     async fn is_short(&self, limit: WorktreeLimit, all_bytes: u64) -> Result<bool, WorkerError> {
@@ -156,6 +193,7 @@ mod tests {
             thread: ThreadId::made_at(1),
             project: ProjectId::made_at(1),
             is_archived,
+            is_restored: false,
             last_active_ms,
             bytes: 1,
         };
@@ -167,5 +205,23 @@ mod tests {
         ];
         sort_by_use(&mut all);
         assert_eq!(all.map(|it| it.last_active_ms), [20, 30, 5, 10]);
+    }
+
+    #[test]
+    fn only_a_finished_one_goes_by_age() {
+        let folder = |is_archived, is_restored| Folder {
+            thread: ThreadId::made_at(1),
+            project: ProjectId::made_at(1),
+            is_archived,
+            is_restored,
+            last_active_ms: HOUR,
+            bytes: 1,
+        };
+        let (finished, day) = (folder(false, false), Some(24 * HOUR));
+        assert!(!finished.is_over(day, 25 * HOUR - 1));
+        assert!(finished.is_over(day, 25 * HOUR));
+        assert!(!finished.is_over(None, 1000 * HOUR), "until it's archived");
+        assert!(!folder(true, false).is_over(day, 1000 * HOUR));
+        assert!(!folder(false, true).is_over(day, 1000 * HOUR));
     }
 }

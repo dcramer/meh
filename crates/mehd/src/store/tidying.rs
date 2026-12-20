@@ -10,6 +10,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub const STEP: &str = include_str!("tidying.sql");
 
 const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
+const OPEN_WITHOUT_A_FOLDER: &str =
+    "SELECT id FROM threads WHERE archived_at_ms IS NULL AND removed IS 1";
 const OPEN_AND_KEPT: &str = "SELECT id, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
@@ -55,6 +57,13 @@ impl Reads<'_> {
 
     pub fn open(&self) -> Result<BTreeSet<ThreadId>> {
         Ok(self.each(OPEN, [], id)?.into_iter().collect())
+    }
+
+    pub fn open_without_a_folder(&self) -> Result<BTreeSet<ThreadId>> {
+        Ok(self
+            .each(OPEN_WITHOUT_A_FOLDER, [], id)?
+            .into_iter()
+            .collect())
     }
 
     pub fn open_and_kept(&self) -> Result<Vec<(ThreadId, Summary, u64)>> {

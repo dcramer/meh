@@ -8,6 +8,7 @@ use meh_link::{
     size::{GB, MB},
 };
 
+const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
 const TURNS_ALONE: [u32; 4] = [3, 8, 16, 32];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
@@ -78,9 +79,12 @@ fn said(limit: Limit) -> String {
         Limit::Worktrees(most) => size_of(most).words(),
         Limit::ArchivedBytes(most) => most.map_or(Size::NoLimit, Size::Bytes).words(),
         Limit::AppCacheBytes(bytes) | Limit::ParcelBytes(bytes) => Size::Bytes(bytes).words(),
+        Limit::FinishedDays(None) => "Until archived".to_owned(),
         Limit::ArchivedDays(None) => "Forever".to_owned(),
         Limit::ArchivedDays(Some(365)) => "1 year".to_owned(),
-        Limit::ArchivedDays(Some(days)) => words::count(u64::from(days), "day"),
+        Limit::FinishedDays(Some(days)) | Limit::ArchivedDays(Some(days)) => {
+            words::count(u64::from(days), "day")
+        }
         Limit::TurnsAlone(most) | Limit::Subthreads(most) => most.to_string(),
     }
 }
@@ -156,16 +160,24 @@ fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
     all
 }
 
-pub fn storage(now: &Advanced) -> [Row; 4] {
+pub fn storage(now: &Advanced) -> [Row; 5] {
+    let about_finished = match now.finished_days {
+        Some(_) => {
+            "After this long without use, a finished thread's worktree goes. Your next message brings it back, without files git ignores."
+        }
+        None => {
+            "A finished thread keeps its worktree until you archive it, or the limit below is reached."
+        }
+    };
     let about_worktrees = match now.worktrees {
         WorktreeLimit::Automatic => {
-            "When a disk is low, or past a size you type, worktrees of archived threads go, then of finished ones, least recently used first. Your next message brings one back, without files git ignores."
+            "When a disk is low, or past a size you type, they go sooner: archived threads' first, then finished ones', least recently used first."
         }
         WorktreeLimit::Bytes(_) => {
-            "The most on each device. Past it, worktrees of archived threads go, then of finished ones, least recently used first. Your next message brings one back, without files git ignores."
+            "The most on each device. Past it, they go sooner: archived threads' first, then finished ones', least recently used first."
         }
         WorktreeLimit::Unlimited => {
-            "Finished threads keep their worktrees until you archive them, even when the disk is full. Or type a size, or Automatic."
+            "None go sooner, even when the disk is full. Or type a size, or Automatic."
         }
     };
     let about_archived = match now.archived_bytes {
@@ -178,7 +190,18 @@ pub fn storage(now: &Advanced) -> [Row; 4] {
     };
     let days = among(&ARCHIVED_DAYS, now.archived_days).into_iter();
     let days = days.map(Some).chain([None]);
+    let finished = among(&FINISHED_DAYS, now.finished_days).into_iter();
+    let finished = finished.map(Some).chain([None]);
     [
+        Row::among(
+            [
+                "finished-worktrees",
+                "Keep finished worktrees",
+                about_finished,
+            ],
+            Limit::FinishedDays(now.finished_days),
+            finished.map(Limit::FinishedDays),
+        ),
         Row::typed(
             ["worktree-limit", "Worktree limit", about_worktrees],
             Limit::Worktrees(now.worktrees),
@@ -286,6 +309,7 @@ mod tests {
             .map(|it| it.now)
             .collect();
         let wanted = [
+            "1 day",
             "Automatic",
             "30 days",
             "No limit",
@@ -296,7 +320,7 @@ mod tests {
         ];
         assert_eq!(now, wanted);
         let days = ["7 days", "30 days", "90 days", "1 year", "Forever"];
-        assert_eq!(choices(&storage(&Advanced::USUAL)[1]), days);
+        assert_eq!(choices(&storage(&Advanced::USUAL)[2]), days);
         let own = Advanced {
             subthreads: 9,
             ..Advanced::USUAL

@@ -4413,7 +4413,11 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
         Cleanup::Kept
     );
     assert!(tree.path.join("work.txt").exists());
-    std::fs::remove_file(tree.path.join("work.txt")).unwrap();
+    let commit = "git add -A && git -c user.name=a -c user.email=a@b commit -qm work";
+    let mut git = Process::new("sh");
+    git.args(["-c", commit]).current_dir(&tree.path);
+    assert!(git.output().unwrap().status.success());
+    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
     assert_eq!(
         worker
             .clean(thread, None, None, OnUnsaved::Keep)
@@ -4425,7 +4429,10 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
 
     bench.tell(thread, "two").await;
     bench.started().await;
-    assert!(tree.path.exists(), "a message brings it back");
+    assert!(
+        tree.path.join("work.txt").exists(),
+        "a message brings it back"
+    );
     assert_eq!(worker.summary(thread).unwrap().archived, None);
 }
 

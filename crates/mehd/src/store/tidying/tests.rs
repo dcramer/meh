@@ -58,6 +58,7 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let no_folder = bench.thread(6, None, &removed(false));
     let reads = bench.store.reads();
     assert_eq!(reads.open().unwrap(), [open, no_folder].into());
+    assert_eq!(reads.open_without_a_folder().unwrap(), [no_folder].into());
     let folders = reads.archived_with_a_folder().unwrap();
     let folders: Vec<_> = folders.into_iter().map(|(at, id, _)| (at, id)).collect();
     assert_eq!(folders, [(10, sooner), (20, later)]);
@@ -85,6 +86,7 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
     let store = Store::in_memory().unwrap();
     for (query, index) in [
         (OPEN, "threads_open"),
+        (OPEN_WITHOUT_A_FOLDER, "threads_open"),
         (OPEN_AND_KEPT, "threads_open"),
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),

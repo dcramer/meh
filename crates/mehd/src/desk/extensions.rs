@@ -201,13 +201,25 @@ impl Desk {
             _ => None,
         });
         let code: BTreeSet<_> = code.chain(newest).collect();
-        let threads = self.worker().look_up(|reads| reads.open())?.into_iter();
-        let threads: BTreeSet<_> = threads.map(|thread| thread.to_string()).collect();
+        let texts = |threads: BTreeSet<ThreadId>| -> BTreeSet<_> {
+            threads.iter().map(ToString::to_string).collect()
+        };
+        let threads = texts(self.worker().look_up(|reads| reads.open())?);
+        let have_no_worktree = self
+            .worker()
+            .look_up(|reads| reads.open_without_a_folder())?;
+        let have_no_worktree = texts(have_no_worktree);
         let all = self.home().extensions();
-        let stays = |thread: &str, name: &str| threads.contains(thread) && kept.contains(name);
-        for (thread, name) in to_clean_up(&all.join(DATA), stays)? {
+        let is_in_use = |thread: &str, name: &str| {
+            threads.contains(thread) && !have_no_worktree.contains(thread) && kept.contains(name)
+        };
+        for (thread, name) in to_clean_up(&all.join(DATA), is_in_use)? {
             let cleaned = self.clean_up(&thread, &name).await;
             log_error("couldn't let an extension clean up", cleaned);
+            let asked = all.join(DATA).join(&thread).join(&name).join(CLEAN_UP);
+            if asked.exists() {
+                fs::remove_file(asked)?;
+            }
         }
         let tidying = meh_telemetry::blocking(move || {
             keep_only(&all.join(CODE), |name, mark| {

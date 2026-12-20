@@ -225,7 +225,21 @@ look_start() {
   node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look" "$@"
 }
 
+drop_left_simulators() {
+  checkouts=$(git worktree list --porcelain | sed -n 's/^worktree .*\///p' | tr -c 'A-Za-z0-9-\n' '-')
+  xcrun simctl list devices --json | node -e '
+    const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const kept = new Set(process.argv[1].split("\n"));
+    for (const { name, state, udid } of Object.values(devices).flat()) {
+      const checkout = /^meh ([A-Za-z0-9-]+)(?: ipad| duo)?$/.exec(name)?.[1];
+      if (checkout && state === "Shutdown" && !kept.has(checkout)) console.log(udid);
+    }' "$checkouts" | while read -r left; do
+    if xcrun simctl delete "$left"; then echo "deleted a simulator whose checkout is gone"; fi
+  done
+}
+
 own_simulator() {
+  drop_left_simulators >&2
   [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
   udid=$(simulator_id)
   [ -n "$udid" ] || udid=$(new_simulator)

@@ -240,8 +240,9 @@ If a server notices later that this changed, it sends the same line to `MEH_SCRE
 ### Cleaning up
 
 meh deletes `PLUGIN_DATA`, and ends every program the server started. For anything else it leaves on the device, put an empty
-file called `clean-up` in `PLUGIN_DATA`. Before that folder goes, meh starts the server once more with `MEH_CLEAN_UP` set. It
-has a minute, and then has to exit.
+file called `clean-up` in `PLUGIN_DATA`. Before that folder goes, or once a finished thread's
+[worktree](/docs/worktrees/#deleting-it-without-losing-work) went, meh starts the server once more with `MEH_CLEAN_UP` set. It
+has a minute, and then has to exit. meh deletes `clean-up` afterwards, so ask again if the thread goes on.
 
 **A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
 see that and the exact command before they agree.

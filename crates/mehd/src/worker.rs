@@ -1370,13 +1370,13 @@ impl Worker {
         let tree = local.worktree;
         let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
         if local.is_chat {
-            return Ok((!nothing_lost(&unsaved, false)).then_some(UnsavedFolder {
+            return Ok((!nothing_lost(&unsaved, true)).then_some(UnsavedFolder {
                 thread,
                 uncommitted: true,
                 unpushed: 0,
             }));
         }
-        Ok((!nothing_lost(&unsaved, merged)).then_some(UnsavedFolder {
+        Ok((!nothing_lost(&unsaved, false)).then_some(UnsavedFolder {
             thread,
             uncommitted: unsaved.uncommitted,
             unpushed: if merged { 0 } else { unsaved.unpushed },
