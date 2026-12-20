@@ -144,7 +144,8 @@ const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
 const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
-const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, el("div", { class: "fade" }));
+const fade = el("div", { class: "fade" });
+const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
 box.tabIndex = -1;
 const root = document.documentElement;
 const answer = (call: Call) => {
@@ -154,11 +155,12 @@ const answer = (call: Call) => {
   }
   send(call);
 };
-const dock = new Dock(answer, ({ block, ref }) => openWhole(block, ref), (full, seen) => {
-  scroll.resize(() => {
-    root.style.setProperty("--dock", `${full}px`);
-    root.style.setProperty("--dock-seen", `${seen}px`);
-  });
+let dockHeight = 0;
+const dock = new Dock([tray.el, latest], answer, ({ block, ref }) => openWhole(block, ref), (full, seen) => {
+  for (const node of [fade, latest, tray.el, wholePage.el]) node.style.setProperty("--dock-seen", `${seen}px`);
+  if (full === dockHeight) return;
+  dockHeight = full;
+  scroll.resize(() => root.style.setProperty("--dock", `${full}px`));
 }, tellClosable);
 document.body.append(box, latest, tray.el, wholePage.el, dock.el, menu.el, aloud.el);
 

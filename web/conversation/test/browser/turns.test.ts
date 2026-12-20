@@ -1163,7 +1163,7 @@ test("Latest counts messages and questions, and stays above what covers the page
   assert.equal(await latest(), "Latest, 1 new");
   const [button_, tray] = await tab.run<{ top: number; bottom: number }[]>("return ['.latest', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(tray!.bottom <= height - 120 && button_!.bottom <= tray!.top, JSON.stringify([button_, tray]));
-  await tab.run(`document.querySelector('.latest').click(); ${frame}`);
+  await tab.run(`document.querySelector('.latest').click(); ${atRest}`);
   assert.equal(await latest(), "");
   const [dock, over, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.tray', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(end!.bottom <= over!.top && over!.bottom <= dock!.top && dock!.bottom <= height - 120, JSON.stringify([end, over, dock]));
@@ -1201,6 +1201,28 @@ test("a question folds to one line while you read back, without moving what you 
   await tab.run(`document.querySelector(".latest").click(); ${atRest}`);
   assert.equal(await tab.run(folded), false);
   assert.deepEqual(await tab.run(room), before);
+});
+
+test("a question sinks into the composer as it folds, and rises as it opens", async () => {
+  const { tab } = await host.open("asksInLong");
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  const top = "document.querySelector('.dock-sheet').getBoundingClientRect().top";
+  const passes = (change: string) => tab.run<{ from: number; on: number[]; to: number }>(`
+    const from = ${top};
+    ${change};
+    for (let n = 0; n < 2; n++) await new Promise(requestAnimationFrame);
+    const moves = document.getAnimations().filter(({ transitionProperty }) => transitionProperty === "translate");
+    const on = [0, 60].map((ms) => { for (const move of moves) { move.pause(); move.currentTime = ms; } return ${top}; });
+    for (const move of moves) move.finish();
+    ${atRest}
+    return { from, on, to: ${top} };`);
+  const down = await passes("document.querySelector('.scroll').scrollTop -= 60");
+  assert.equal(await tab.run(folded), true);
+  assert.ok(Math.abs(down.on[0]! - down.from) < 1 && down.from < down.on[1]! && down.on[1]! < down.to, JSON.stringify(down));
+  assert.equal(await tab.run("return document.querySelector('.option').checkVisibility({ visibilityProperty: true })"), false);
+  const up = await passes("document.querySelector('.dock-line').click()");
+  assert.ok(Math.abs(up.on[0]! - down.to) < 1 && up.to < up.on[1]! && up.on[1]! < up.from, JSON.stringify(up));
+  assert.equal(up.to, down.from);
 });
 
 test("you're still at the end when the work folds and a question comes", async () => {

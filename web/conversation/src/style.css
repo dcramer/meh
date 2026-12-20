@@ -431,15 +431,17 @@ figcaption code { font-size: 12px; }
 .ask-app p { flex: 1 1 240px; max-height: 8.5lh; overflow-y: auto; }
 .address { font-weight: 600; }
 
-.dock { position: fixed; bottom: calc(var(--inset) + var(--gap)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); }
-[data-joined] .dock { border-radius: 12px 12px 0 0; }
-.question { display: flex; flex-direction: column; gap: 8px; --most: min(70vh, 100vh - var(--inset) - 72px); max-height: var(--most); padding: 16px calc(var(--bleed) - 8px) 4px; }
-.folded .question { position: absolute; bottom: 0; left: 0; right: 0; visibility: hidden; }
+.dock { position: fixed; bottom: calc(var(--inset) + var(--gap)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); clip-path: inset(-100vh 0 0 round 12px); }
+[data-joined] .dock { border-radius: 12px 12px 0 0; clip-path: inset(-100vh 0 0); }
+.dock-sheet { position: relative; border-radius: inherit; }
+.question { display: flex; flex-direction: column; gap: 8px; --most: min(70vh, 100vh - var(--inset) - 72px); max-height: var(--most); padding: 16px calc(var(--bleed) - 8px) 4px; border-radius: inherit; background: var(--raise); }
+.folded .question { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; transition: visibility var(--usual); }
 .asking { display: flex; flex-direction: column; min-height: 0; }
 .context { min-height: 0; overflow-y: auto; }
 .context::after { content: ""; position: sticky; bottom: 0; display: block; height: 16px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--raise)); }
-.dock-line { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; width: 100%; padding: 10px var(--bleed); border-radius: inherit; color: var(--text); text-align: left; }
+.dock-line { position: relative; z-index: 1; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; width: 100%; padding: 10px var(--bleed); border-radius: inherit; background: var(--raise); color: var(--text); text-align: left; }
 .dock-line:hover { background: var(--raise-2); }
+.dock-line:focus-visible { outline-offset: -2px; border-radius: inherit; }
 .dock-line .needs-you { place-self: center; }
 .dock-line .asked { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock-line .many { font-size: 12px; color: var(--quiet); }

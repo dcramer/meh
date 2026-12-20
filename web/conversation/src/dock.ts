@@ -1,14 +1,16 @@
 import { el, icon } from "./dom.ts";
 import type { ItemOf, Placed } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
-import { arrive } from "./motion.ts";
+import { arrive, slide } from "./motion.ts";
 import type { Id } from "./proto.ts";
 import { QuestionCard } from "./question.ts";
 import { count } from "./time.ts";
 import { asks } from "./words.ts";
 
 export class Dock {
-  readonly el = el("section", { class: "dock", hidden: true });
+  #sheet = el("div", { class: "dock-sheet" });
+  readonly el = el("section", { class: "dock", hidden: true }, this.#sheet);
+  #above: HTMLElement[];
   #send: Send;
   #open: (page: Placed) => void;
   #resized: (full: number, seen: number) => void;
@@ -25,7 +27,8 @@ export class Dock {
   #going: { question: Id; text: string } | null = null;
   #sizes = new ResizeObserver(() => this.#measure());
 
-  constructor(send: Send, open: (page: Placed) => void, resized: (full: number, seen: number) => void, changed: () => void) {
+  constructor(above: HTMLElement[], send: Send, open: (page: Placed) => void, resized: (full: number, seen: number) => void, changed: () => void) {
+    this.#above = above;
     this.#send = send;
     this.#open = open;
     this.#resized = resized;
@@ -54,14 +57,13 @@ export class Dock {
     if (asked && this.#card) {
       this.#said.replaceChildren(...drawSaid(asks(asked.question), () => {}));
       this.#choices.textContent = asked.choices.length ? count(asked.choices.length, "choice") : "";
-      this.el.replaceChildren(this.#line, this.#card.el, this.#fold);
+      this.#sheet.replaceChildren(this.#line, this.#card.el, this.#fold);
       this.#sizes.observe(this.#card.el);
       this.choose(this.#number);
       this.sending(this.#going);
       if (news) arrive(this.#card.el);
-    } else this.el.replaceChildren();
-    this.#show();
-    this.#measure();
+    } else this.#sheet.replaceChildren();
+    this.#place();
   }
 
   follow(following: boolean) {
@@ -105,10 +107,16 @@ export class Dock {
   }
 
   #show() {
+    if (this.#isFolded === this.el.classList.contains("folded")) this.#place();
+    else slide([this.#sheet, ...this.#above], () => this.#place());
+  }
+
+  #place() {
     this.el.hidden = !this.#card;
     this.el.classList.toggle("folded", this.#isFolded);
     this.#line.hidden = !this.#isFolded;
     this.#fold.hidden = this.#isFolded || !this.#canFold;
+    this.#measure();
     this.#changed();
   }
 
