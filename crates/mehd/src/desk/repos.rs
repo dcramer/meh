@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     home::Home,
-    log_error,
+    log_error, repository,
     worker::{Worker, WorkerError},
     worktree,
 };
@@ -47,7 +47,7 @@ pub fn checkouts(worker: &Worker) -> Result<Checkouts, WorkerError> {
 
 fn follow(worker: &Worker, from: &Path, to: &Path) -> Result<(), WorkerError> {
     worker.repo_moves(from, to, || {
-        worktree::was_moved(from, to);
+        repository::was_moved(from, to);
         Ok(())
     })
 }
@@ -147,7 +147,7 @@ impl Desk {
                 self.shown(to)
             )
         };
-        match worktree::can_move(&from, to) {
+        match repository::can_move(&from, to) {
             Ok(()) => Ok(from),
             Err(why) => Err(stays(why.to_string())),
         }
@@ -165,7 +165,7 @@ impl Desk {
             worker
                 .set_setting(MOVING, &Some((&from, &to)))
                 .map_err(say)?;
-            let moved = worker.repo_moves(&from, &to, || worktree::move_to(&from, &to));
+            let moved = worker.repo_moves(&from, &to, || repository::move_to(&from, &to));
             if moved.is_ok() {
                 let mut held = desk.0.held.lock().unwrap();
                 point(&mut held.checkouts, &from, &to);
@@ -198,7 +198,7 @@ impl Desk {
         if to == now {
             return Ok(shown);
         }
-        let is_free = worktree::is_free(&to).map_err(say)?;
+        let is_free = repository::is_free(&to).map_err(say)?;
         if move_repo || is_free {
             self.make_ready(to.parent().ok_or("choose a folder")?)
                 .await?;
@@ -227,7 +227,7 @@ impl Desk {
         let user = self.0.user.clone();
         let look = move || {
             let top = repository_at(&to.display().to_string(), &user).map_err(say)?;
-            let remote = worktree::remote(&top);
+            let remote = repository::remote(&top);
             Ok::<_, String>((top, remote))
         };
         let (top, remote) = meh_telemetry::blocking(look).await.map_err(say)??;

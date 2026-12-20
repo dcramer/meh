@@ -1,4 +1,8 @@
-use super::{Result, Worktree, commit_of, git, make_the_first_commit, one_at_a_time};
+use super::{Worktree, snapshot::commit_of};
+use crate::{
+    git::{Result, git},
+    repository::{make_the_first_commit, one_at_a_time},
+};
 use std::{ffi::OsStr, path::Path};
 
 pub fn start_chat(repo: &Path) -> Result<()> {

@@ -202,6 +202,10 @@ pub struct Local {
     #[serde(default)]
     pub cleanup_failed: Option<(u64, String)>,
     #[serde(default)]
+    pub cleaned_in_vain: Option<(u64, String)>,
+    #[serde(default)]
+    pub is_wanted_back: bool,
+    #[serde(default)]
     pub dropped_when_archived_at: Option<u64>,
     #[serde(default)]
     pub titled: bool,

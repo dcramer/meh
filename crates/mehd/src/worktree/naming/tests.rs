@@ -1,7 +1,7 @@
 use super::*;
-use crate::worktree::{
-    drop_branch_merged_at, push, remove, restore,
-    tests::{Repo, commit},
+use crate::{
+    repository::fixture::{Repo, commit},
+    worktree::{OnUnsaved, drop_branch_merged_at, push, restore},
 };
 
 const SAID: &str = "I wonder if we should rename it";
@@ -46,7 +46,7 @@ fn a_branch_gets_the_threads_title_and_its_folder_and_files_stay() {
     assert_eq!(named(&repo, &mut b, "Fix race"), None, "it has that name");
 
     commit(&a.path, "work.txt");
-    remove(&repo.repo(), &a).unwrap();
+    assert!(repo.puts_away(&a, OnUnsaved::Keep));
     restore(&repo.repo(), &a).unwrap();
     assert_eq!(head(&a), "meh/fix-race");
     assert!(folder.join("work.txt").exists());
@@ -71,12 +71,12 @@ fn a_branch_that_others_may_know_keeps_its_name() {
 fn a_worktree_that_came_back_keeps_the_name_its_snapshots_have() {
     let repo = Repo::new();
     let mut tree = repo.thread(SAID);
-    remove(&repo.repo(), &tree).unwrap();
+    assert!(repo.puts_away(&tree, OnUnsaved::Keep));
     restore(&repo.repo(), &tree).unwrap();
     assert_eq!(named(&repo, &mut tree, "Better"), None);
 
     let mut half_back = repo.thread("Half back");
-    let left = format!("refs/meh-uncommitted/{}", &half_back.branch["meh/".len()..]);
+    let left = uncommitted(&half_back.branch);
     git(&repo.repo(), ["update-ref", &left, "HEAD"]).unwrap();
     assert_eq!(named(&repo, &mut half_back, "Better"), None);
 }
@@ -111,13 +111,13 @@ fn a_thread_that_was_put_away_keeps_its_name_when_its_branch_is_gone() {
     let old = repo.thread("Fix race");
     commit(&old.path, "old.txt");
     let merged = git(&old.path, ["rev-parse", "HEAD"]).unwrap();
-    remove(&repo.repo(), &old).unwrap();
+    assert!(repo.puts_away(&old, OnUnsaved::Keep));
     drop_branch_merged_at(&repo.repo(), &old, &merged).unwrap();
 
     let mut new = repo.thread(SAID);
     named(&repo, &mut new, "Fix race");
     assert_eq!(new.branch, "meh/fix-race-2");
-    remove(&repo.repo(), &new).unwrap();
+    assert!(repo.puts_away(&new, OnUnsaved::Keep));
     restore(&repo.repo(), &old).unwrap();
     assert!(old.path.join("old.txt").exists());
 }

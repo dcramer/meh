@@ -41,6 +41,7 @@ mod private;
 mod process;
 mod processes;
 mod proxy;
+mod repository;
 mod rpc;
 pub mod runner;
 mod scratch;

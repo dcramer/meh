@@ -1,5 +1,5 @@
 use super::guarded::Guard;
-use crate::{passage::Passage, worktree};
+use crate::{passage::Passage, repository, worktree};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
     shared::{self, same_remote},
@@ -89,7 +89,7 @@ pub fn spot(guard: &Guard, folder: &Path, name: &str, remote: &str) -> Option<Sp
         }
         let config = guard.config_of(&path, &chosen);
         let config = config.or_else(|| guard.config_of_a_link(&path, &chosen));
-        let its = config.and_then(|config| worktree::remote_in(&config));
+        let its = config.and_then(|config| repository::remote_in(&config));
         let is_it = its.is_some_and(|its| same_remote(&its, remote));
         is_it.then_some(Spot::Here(path))
     })
@@ -106,7 +106,7 @@ pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<(), S
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let unfinished = to.with_file_name(format!(".{name}{UNFINISHED}"));
     let _ = std::fs::remove_dir_all(&unfinished);
-    let cloned = worktree::clone(remote, &unfinished, passage)
+    let cloned = repository::clone(remote, &unfinished, passage)
         .map_err(|error| format!("{error}. Does this device have access to it?"));
     let moved =
         cloned.and_then(|()| std::fs::rename(&unfinished, to).map_err(|error| error.to_string()));

@@ -1,7 +1,8 @@
 use crate::{
     desk::{Desk, janitor::has_family_to_stay_for},
+    repository::{self, Toward},
     words::say,
-    worktree::{self, Toward},
+    worktree,
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
@@ -132,7 +133,7 @@ impl Desk {
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
         let local = self.worker().local(thread).map_err(say)?;
-        meh_telemetry::blocking(move || worktree::pack(&local.repo, &local.worktree))
+        meh_telemetry::blocking(move || repository::pack(&local.repo, &local.worktree.branch))
             .await
             .map_err(say)?
             .map_err(say)
@@ -149,12 +150,12 @@ impl Desk {
         let computer = worktree::slug(&self.computer(listed));
         let name = format!(
             "{}/{computer}/{}",
-            worktree::DEVICES,
+            repository::DEVICES,
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
         let passage = self.passage(&repo, Toward::Fetching).await;
-        let receive = move || worktree::receive(&repo, &commits, Some(&to), passage.as_ref());
+        let receive = move || repository::receive(&repo, &commits, Some(&to), passage.as_ref());
         meh_telemetry::blocking(receive)
             .await
             .map_err(say)?

@@ -1,30 +1,44 @@
-use super::super::{
-    can_be_saved, commit_all, git, remove, remove_and_save, restore,
-    tests::{Repo, commit},
-    unsaved,
+use crate::{
+    git::git,
+    repository::fixture::{Repo, commit},
+    worktree::{OnUnsaved, Worktree, commit_all, look, restore},
 };
-use super::*;
 use std::fs;
 
 fn run(tree: &Worktree, line: &str) -> bool {
-    let quiet = ["-c", "core.editor=true", "-c", "sequence.editor=true"];
-    git(&tree.path, quiet.into_iter().chain(line.split(' '))).is_ok()
+    git(&tree.path, line.split(' ')).is_ok()
 }
 
 fn stays(repo: &Repo, tree: &Worktree) {
     let title = &tree.branch;
-    assert!(unsaved(tree).unwrap().uncommitted, "{title}");
-    assert!(!can_be_saved(tree).unwrap(), "{title}");
-    assert!(remove(&repo.repo(), tree).is_err(), "{title}");
-    assert!(remove_and_save(&repo.repo(), tree).is_err(), "{title}");
+    assert!(
+        look(&repo.repo(), tree).unwrap().unsaved.uncommitted,
+        "{title}"
+    );
+    assert!(
+        !look(&repo.repo(), tree)
+            .unwrap()
+            .may_go(OnUnsaved::Save, false),
+        "{title}"
+    );
+    assert!(!repo.puts_away(tree, OnUnsaved::Keep), "{title}");
+    assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
     assert!(tree.path.exists(), "{title}");
 }
 
 fn goes(repo: &Repo, tree: &Worktree) {
     let title = &tree.branch;
-    assert!(!unsaved(tree).unwrap().uncommitted, "{title}");
-    assert!(can_be_saved(tree).unwrap(), "{title}");
-    remove(&repo.repo(), tree).unwrap();
+    assert!(
+        !look(&repo.repo(), tree).unwrap().unsaved.uncommitted,
+        "{title}"
+    );
+    assert!(
+        look(&repo.repo(), tree)
+            .unwrap()
+            .may_go(OnUnsaved::Save, false),
+        "{title}"
+    );
+    assert!(repo.puts_away(tree, OnUnsaved::Keep));
 }
 
 #[test]
@@ -39,7 +53,11 @@ fn what_an_unfinished_rebase_or_patch_put_aside_keeps_the_worktree() {
     assert!(run(&tree, "rebase --continue"));
     let changed = fs::read_to_string(tree.path.join("one")).unwrap();
     assert_eq!(changed, "changed");
-    assert!(can_be_saved(&tree).unwrap());
+    assert!(
+        look(&repo.repo(), &tree)
+            .unwrap()
+            .may_go(OnUnsaved::Save, false)
+    );
 
     let tree = repo.thread("Patch");
     let patch = repo.dir.join("a.patch");
@@ -133,7 +151,10 @@ fn a_rebase_on_no_branch_keeps_the_worktree_until_it_is_pushed() {
         assert!(run(&tree, "rebase --continue"));
         assert!(run(&tree, "update-ref refs/heads/resolved HEAD"));
         assert!(run(&tree, &format!("switch --quiet {}", tree.branch)));
-        assert!(!unsaved(&tree).unwrap().uncommitted, "{how}");
+        assert!(
+            !look(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
+            "{how}"
+        );
         assert!(run(&tree, "branch --quiet -D resolved"));
         stays(&repo, &tree);
     }
@@ -172,7 +193,10 @@ fn whats_only_looked_at_or_had_a_branch_doesnt_keep_the_worktree() {
     assert!(run(&tree, "rebase --quiet --force-rebase HEAD~2"));
     assert!(run(&tree, &format!("switch --quiet {}", tree.branch)));
     assert!(run(&tree, "branch --quiet -D renamed"));
-    assert!(!unsaved(&tree).unwrap().uncommitted, "a deleted branch");
+    assert!(
+        !look(&repo.repo(), &tree).unwrap().unsaved.uncommitted,
+        "a deleted branch"
+    );
     assert!(run(&tree, &format!("switch --quiet --detach {theirs}")));
     assert!(run(&tree, &format!("switch --quiet {}", tree.branch)));
     goes(&repo, &tree);

@@ -3,7 +3,7 @@ use super::{
     found_servers::Places,
     guarded::{Chosen, Guard, Way},
 };
-use crate::worktree;
+use crate::repository;
 use meh_link::api::{CloneFolder, FoundRepository};
 use std::{
     collections::BTreeMap,
@@ -65,7 +65,7 @@ impl KnownFolders {
         });
         let guarded: Vec<_> = guarded.collect();
         let open = open.iter().take(MOST).map(|(at, config)| Known {
-            repository: repository(at, &self.user, worktree::remote_in(config), touched(at)),
+            repository: repository(at, &self.user, repository::remote_in(config), touched(at)),
             is_guarded: false,
         });
         let mut all: Vec<_> = open.chain(guarded).collect();

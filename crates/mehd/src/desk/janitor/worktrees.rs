@@ -21,6 +21,7 @@ use std::{collections::BTreeSet, time::Instant};
 pub struct Attempt {
     thread: ThreadId,
     is_archived: bool,
+    has_unsaved: bool,
 }
 
 struct Folder {
@@ -74,6 +75,7 @@ impl Desk {
             let attempt = Attempt {
                 thread,
                 is_archived,
+                has_unsaved: folder.its.has_unsaved,
             };
             let is_used = !is_put_away && self.is_used(thread);
             if is_used || tried.is_too_soon(&attempt, Instant::now()) {
@@ -100,6 +102,10 @@ impl Desk {
                     self.has_cleaned_up(thread, why)?;
                     tracing::info!("gen_ai.conversation.id" = %thread, bytes, ?why, "cleaned up a worktree");
                 }
+                Ok(Cleanup::RemovedInPart(_)) => {
+                    tried.went_well(&attempt);
+                    self.has_removed_the_folder_of(thread);
+                }
                 Ok(Cleanup::Kept) => tried.in_vain(attempt, Instant::now()),
                 Err(error) => {
                     tried.in_vain(attempt, Instant::now());
@@ -108,6 +114,20 @@ impl Desk {
             }
         }
         Ok(())
+    }
+
+    pub(super) async fn delete_whats_left(&self) -> Result<(), WorkerError> {
+        let (projects, chats) = (self.home().worktrees(), self.home().chats());
+        let delete = move || {
+            let projects = std::fs::read_dir(projects)?.flatten();
+            for root in projects.map(|it| it.path()).chain([chats]) {
+                if root.is_dir() {
+                    worktree::delete_whats_left(&root)?;
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        };
+        Ok(meh_telemetry::blocking(delete).await??)
     }
 
     async fn folders_there(

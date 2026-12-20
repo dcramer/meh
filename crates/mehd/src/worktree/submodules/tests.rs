@@ -1,18 +1,17 @@
-use super::super::{
-    Unsaved, can_be_saved, git, remove, remove_and_save, remove_with_unsaved, restore,
-    tests::{Repo, commit, give_identity},
-    unsaved,
-};
 use super::*;
+use crate::{
+    repository::fixture::{Repo, commit, give_identity},
+    worktree::{OnUnsaved, look, look::Look, restore},
+};
 use std::fs;
 
-pub(in crate::worktree) struct Project {
-    pub(in crate::worktree) repo: Repo,
+pub struct Project {
+    pub repo: Repo,
 }
 
-pub(in crate::worktree) struct Thread<'a> {
+pub struct Thread<'a> {
     project: &'a Project,
-    pub(in crate::worktree) tree: Worktree,
+    pub tree: Worktree,
 }
 
 fn run(dir: &Path, line: &str) {
@@ -21,7 +20,7 @@ fn run(dir: &Path, line: &str) {
 }
 
 impl Project {
-    pub(in crate::worktree) fn new() -> Self {
+    pub fn new() -> Self {
         let project = Self { repo: Repo::new() };
         project.publish("inner", |_| {});
         project.publish("sub", |sub| {
@@ -60,7 +59,7 @@ impl Project {
         }
     }
 
-    pub(in crate::worktree) fn with_submodules(&self, title: &str) -> Thread<'_> {
+    pub fn with_submodules(&self, title: &str) -> Thread<'_> {
         let thread = self.thread(title);
         run(
             &thread.tree.path,
@@ -82,20 +81,20 @@ impl Thread<'_> {
         fs::write(self.at(path), "work").unwrap();
     }
 
-    fn unsaved(&self) -> Result<Unsaved> {
-        unsaved(&self.tree)
+    fn look(&self) -> Look {
+        look(&self.project.repo.repo(), &self.tree).unwrap()
     }
 
-    fn can_be_saved(&self) -> Result<bool> {
-        can_be_saved(&self.tree)
+    fn can_be_saved(&self) -> bool {
+        self.look().may_go(OnUnsaved::Save, false)
     }
 
     fn says_it_has_work(&self) -> bool {
-        self.unsaved().unwrap().uncommitted
+        self.look().unsaved.uncommitted
     }
 
-    fn remove(&self) -> Result<()> {
-        remove(&self.project.repo.repo(), &self.tree)
+    fn goes_if(&self, on_unsaved: OnUnsaved) -> bool {
+        self.project.repo.puts_away(&self.tree, on_unsaved)
     }
 
     fn is_gone(&self) -> bool {
@@ -108,19 +107,19 @@ fn goes(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Goes");
     change(&thread);
     assert!(!thread.says_it_has_work());
-    thread.remove().unwrap();
+    assert!(thread.goes_if(OnUnsaved::Keep));
     assert!(thread.is_gone());
 }
 
 fn stays(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Stays");
     change(&thread);
-    let left = thread.unsaved().unwrap();
+    let left = thread.look().unsaved;
     assert!(left.uncommitted, "the thread says so");
-    assert!(!thread.can_be_saved().unwrap(), "not after a week");
-    assert!(thread.remove().is_err(), "nor when asked to anyway");
+    assert!(!thread.can_be_saved(), "not after a week");
+    assert!(!thread.goes_if(OnUnsaved::Keep), "nor when asked to anyway");
     assert!(thread.tree.path.exists());
-    remove_with_unsaved(&project.repo.repo(), &thread.tree).unwrap();
+    assert!(thread.goes_if(OnUnsaved::Lose));
     assert!(thread.is_gone(), "until you say so");
 }
 
@@ -157,7 +156,7 @@ fn a_submodule_pinned_to_a_tag_on_no_branch_isnt_work() {
     run(&repo, "commit --quiet --all -m pin");
     let thread = project.with_submodules("Pinned");
     assert!(!thread.says_it_has_work());
-    thread.remove().unwrap();
+    assert!(thread.goes_if(OnUnsaved::Keep));
     assert!(thread.is_gone());
 }
 
@@ -168,10 +167,10 @@ fn a_submodule_that_was_never_filled_isnt_in_the_way_and_a_file_put_there_is_kep
     assert!(!thread.says_it_has_work());
     thread.write("libs/sub/work");
     assert!(thread.says_it_has_work());
-    assert!(!thread.can_be_saved().unwrap());
-    assert!(thread.remove().is_err());
+    assert!(!thread.can_be_saved());
+    assert!(!thread.goes_if(OnUnsaved::Keep));
     fs::remove_file(thread.at("libs/sub/work")).unwrap();
-    thread.remove().unwrap();
+    assert!(thread.goes_if(OnUnsaved::Keep));
 }
 
 #[test]
@@ -259,7 +258,7 @@ fn a_submodules_files_are_kept_without_its_repository() {
     let thread = project.with_submodules("Damaged");
     fs::remove_file(thread.at("libs/sub/.git")).unwrap();
     assert!(thread.says_it_has_work());
-    assert!(thread.remove().is_err());
+    assert!(!thread.goes_if(OnUnsaved::Keep));
 }
 
 #[test]
@@ -426,7 +425,7 @@ fn a_merged_pull_request_says_nothing_about_a_submodules_commits() {
     let thread = project.with_submodules("Merged");
     commit(&thread.at("libs/sub"), "work");
     run(&thread.tree.path, "commit --quiet --all -m bump");
-    let left = thread.unsaved().unwrap();
+    let left = thread.look().unsaved;
     assert_eq!((left.uncommitted, left.unpushed), (true, 1));
 }
 
@@ -436,8 +435,8 @@ fn unsaved_work_beside_clean_submodules_goes_in_the_snapshot() {
     let repo = project.repo.repo();
     let thread = project.with_submodules("Snapshot");
     thread.write("new");
-    assert!(thread.can_be_saved().unwrap());
-    remove_and_save(&repo, &thread.tree).unwrap();
+    assert!(thread.can_be_saved());
+    assert!(thread.goes_if(OnUnsaved::Save));
     assert!(thread.is_gone());
     restore(&repo, &thread.tree).unwrap();
     assert_eq!(fs::read_to_string(thread.at("new")).unwrap(), "work");
@@ -457,10 +456,10 @@ fn a_submodule_moved_to_another_commit_cant_go_in_the_snapshot() {
     run(&thread.at("libs/sub"), "fetch --quiet");
     run(&thread.at("libs/sub"), "checkout --quiet origin/main");
     assert!(thread.says_it_has_work());
-    assert!(!thread.can_be_saved().unwrap());
+    assert!(!thread.can_be_saved());
     run(&thread.tree.path, "commit --quiet --all -m bump");
     assert!(!thread.says_it_has_work());
-    thread.remove().unwrap();
+    assert!(thread.goes_if(OnUnsaved::Keep));
 }
 
 #[test]
@@ -477,7 +476,7 @@ fn a_worktree_stays_if_git_cant_read_a_submodule() {
         let thread = project.with_submodules(&format!("Broken {n}"));
         break_it(&thread.at("libs/sub/.git"));
         assert!(thread.says_it_has_work(), "nobody can tell");
-        assert!(thread.remove().is_err());
+        assert!(!thread.goes_if(OnUnsaved::Keep));
         assert!(thread.tree.path.exists());
     }
 }

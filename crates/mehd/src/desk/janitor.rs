@@ -23,6 +23,7 @@ pub use tried::Tried;
 
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
+const DELETES_AGAIN_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Chore {
@@ -31,6 +32,7 @@ enum Chore {
     FindStale,
     MeasureFolders,
     CleanWorktrees,
+    DeleteWhatsLeft,
     ForgetSnapshots,
     NoteWhatCameBack,
     CleanChats,
@@ -46,8 +48,9 @@ impl Chore {
         Self::FindStale,
         Self::MeasureFolders,
     ];
-    const SLOW: [Self; 7] = [
+    const SLOW: [Self; 8] = [
         Self::CleanWorktrees,
+        Self::DeleteWhatsLeft,
         Self::ForgetSnapshots,
         Self::NoteWhatCameBack,
         Self::CleanChats,
@@ -59,6 +62,7 @@ impl Chore {
     fn every(self) -> Duration {
         match self {
             Self::MeasureFolders => MEASURES_EVERY,
+            Self::DeleteWhatsLeft => DELETES_AGAIN_EVERY,
             _ => EVERY,
         }
     }
@@ -74,6 +78,7 @@ impl Chore {
             Self::FindStale => "couldn't look for old threads",
             Self::MeasureFolders => "couldn't measure the folders",
             Self::CleanWorktrees => "couldn't clean up worktrees",
+            Self::DeleteWhatsLeft => "couldn't delete what's left of worktrees",
             Self::ForgetSnapshots => "couldn't delete old snapshots",
             Self::NoteWhatCameBack => "couldn't note what came back",
             Self::CleanChats => "couldn't clean up after chats",
@@ -129,6 +134,7 @@ impl Janitor {
             Chore::FindStale => desk.find_stale(),
             Chore::MeasureFolders => desk.measure_folders().await,
             Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
+            Chore::DeleteWhatsLeft => desk.delete_whats_left().await,
             Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,

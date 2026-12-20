@@ -1,6 +1,6 @@
-use super::{GitError, Result, Worktree, git, one_at_a_time};
+use super::one_at_a_time;
+use crate::git::{GitError, Result, git};
 use std::{
-    collections::HashSet,
     ffi::OsStr,
     fs, io,
     os::unix::fs::MetadataExt as _,
@@ -69,26 +69,6 @@ fn or_say<T: Default>(linked: Result<T>) -> T {
         meh_telemetry::report!(error, "couldn't link a worktree to a repository that moved");
         T::default()
     })
-}
-
-pub fn has_any_of(repo: &Path, trees: &[Worktree]) -> Result<bool> {
-    let known = git(
-        repo,
-        [
-            "for-each-ref",
-            "--format=%(refname:lstrip=2)",
-            "refs/heads/meh",
-            "refs/meh",
-        ],
-    )?;
-    let known: HashSet<_> = known
-        .lines()
-        .map(|it| it.trim_start_matches("meh/"))
-        .collect();
-    let mut branches = trees
-        .iter()
-        .map(|tree| tree.branch.trim_start_matches("meh/"));
-    Ok(branches.any(|branch| known.contains(branch)))
 }
 
 fn until_git_is_done(git: &Path) -> Result<()> {

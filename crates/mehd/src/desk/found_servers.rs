@@ -1,7 +1,10 @@
 use super::guarded::{Chosen, Guard};
-use crate::harness::{
-    on_device,
-    servers::{self, Known, OwnSettings, Server},
+use crate::{
+    harness::{
+        on_device,
+        servers::{self, Known, OwnSettings, Server},
+    },
+    repository,
 };
 use meh_link::{
     api::{FoundServer, Lent},
@@ -69,8 +72,16 @@ impl Places {
             }
         }
         for (project, folder) in &self.checkouts {
-            let settings = serde_json::from_str(&text_of(&folder.join(IN_REPOSITORY)));
-            let its = servers::all_in_json(&settings.unwrap_or_default());
+            let mut its: Vec<Server> = vec![];
+            for read in [repository::if_uncommitted, repository::at_the_start] {
+                let settings = read(folder, IN_REPOSITORY).unwrap_or_default();
+                let settings = serde_json::from_str(&settings).unwrap_or_default();
+                for server in servers::all_in_json(&settings) {
+                    if its.iter().all(|known| known.name != server.name) {
+                        its.push(server);
+                    }
+                }
+            }
             add(&mut all, its, IN_REPOSITORY, Some(*project));
         }
         let mut seen = BTreeSet::new();
@@ -125,11 +136,17 @@ fn id(name: &str, server: &McpServer, project: Option<ProjectId>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        git::git,
+        repository::fixture::{Repo, commit},
+    };
 
     fn folder() -> meh_testing::Folder {
         let folder = meh_testing::Folder::new();
         std::fs::create_dir_all(folder.join(".codex")).unwrap();
-        std::fs::create_dir_all(folder.join("api")).unwrap();
+        let api = folder.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        repository::init(&api).unwrap();
         folder
     }
 
@@ -206,5 +223,48 @@ mod tests {
         std::fs::write(home.join(".codex/config.toml"), "= no").unwrap();
         let places = Places::of_the_agents(&home, vec![], &BTreeMap::new());
         assert_eq!(places.look(), []);
+    }
+
+    #[test]
+    fn a_projects_servers_are_the_newest_ones_and_what_isnt_committed_yet() {
+        let repo = Repo::new();
+        let behind = repo.dir.join("behind");
+        let put = |folder: &Path, servers: &[(&str, &str)]| {
+            let servers = servers.iter();
+            let servers = servers.map(|(name, runs)| (*name, serde_json::json!({"command": runs})));
+            let all = serde_json::json!({"mcpServers": BTreeMap::from_iter(servers)});
+            std::fs::write(folder.join(IN_REPOSITORY), all.to_string()).unwrap();
+        };
+        let publish = |servers: &[(&str, &str)]| {
+            put(&repo.repo(), servers);
+            commit(&repo.repo(), "more");
+            git(&repo.repo(), ["push", "--quiet", "origin", "main"]).unwrap();
+        };
+        publish(&[("old", "old"), ("kept", "kept")]);
+        let remote = repo.dir.join("remote.git");
+        repository::clone(remote.to_str().unwrap(), &behind, None).unwrap();
+        std::fs::write(repo.repo().join("more"), "again").unwrap();
+        publish(&[("kept", "kept"), ("new", "new")]);
+        repository::fetch(&behind, None).unwrap();
+
+        let checkouts = BTreeMap::from([(ProjectId::made_at(1), behind.clone())]);
+        let found = || {
+            let found = Places::of_the_agents(&repo.dir, vec![], &checkouts).look();
+            let runs = |found: Found| match found.is.server {
+                McpServer::Command { command, .. } => (found.is.name, command),
+                McpServer::Http { url, .. } => (found.is.name, url),
+            };
+            found.into_iter().map(runs).collect::<BTreeMap<_, _>>()
+        };
+        let all = |all: &[(&str, &str)]| {
+            let all = all.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned()));
+            all.collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(found(), all(&[("kept", "kept"), ("new", "new")]));
+        put(&behind, &[("kept", "mine"), ("tried", "tried")]);
+        assert_eq!(
+            found(),
+            all(&[("kept", "mine"), ("new", "new"), ("tried", "tried")])
+        );
     }
 }

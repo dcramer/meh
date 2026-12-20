@@ -1,9 +1,8 @@
 use super::Desk;
 use crate::{
-    log_error,
+    log_error, repository,
     store::ends_a_turn,
     worker::{Update, WorkerError},
-    worktree,
 };
 use meh_link::api::Pushed;
 use meh_proto::{
@@ -106,7 +105,7 @@ impl Desk {
             return Ok(None);
         }
         let turn = worker.last_turn_ended_at(thread)?;
-        let commit = worktree::pushed(&local.repo, &local.worktree.branch);
+        let commit = repository::pushed(&local.repo, &local.worktree.branch);
         Ok(commit.map(|commit| Pushed { commit, turn }))
     }
 }

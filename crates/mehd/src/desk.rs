@@ -40,6 +40,7 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
+    repository::{self, Toward},
     runner::{Cloud, Runtime, ServerInventory},
     screens::Followed,
     search_path, service,
@@ -48,7 +49,7 @@ use crate::{
     update::Updates,
     words::say,
     worker::{NewThread, Said, Update, Worker, WorkerError},
-    worktree::{self, Toward},
+    worktree,
 };
 use accounts::Place;
 use extensions::Here;
@@ -196,7 +197,7 @@ impl Held {
             let path = self.checkouts.get(&project)?;
             Some(KnownProject {
                 name: path.file_name()?.to_string_lossy().into_owned(),
-                remote: worktree::remote(path),
+                remote: repository::remote(path),
                 is_for_chats: false,
             })
         })
@@ -797,11 +798,17 @@ impl Desk {
         };
         let at = repo.clone();
         let from = match (parent, from) {
-            (Some(Ok(parent)), _) => parent.worktree.branch,
+            (Some(Ok(parent)), _) => {
+                let starts = move || worktree::comes_back_at(&at, &parent.worktree);
+                meh_telemetry::blocking(starts)
+                    .await
+                    .map_err(say)?
+                    .map_err(say)?
+            }
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
                 let passage = self.passage(&at, Toward::Fetching).await;
-                let receive = move || worktree::receive(&at, &commits, None, passage.as_ref());
+                let receive = move || repository::receive(&at, &commits, None, passage.as_ref());
                 meh_telemetry::blocking(receive)
                     .await
                     .map_err(say)?
@@ -811,7 +818,7 @@ impl Desk {
             (Some(Err(error)), None) => return Err(say(error).into()),
             (None, _) => {
                 let passage = self.passage(&at, Toward::Fetching).await;
-                meh_telemetry::blocking(move || worktree::start_point(&at, passage.as_ref()))
+                meh_telemetry::blocking(move || repository::start_point(&at, passage.as_ref()))
                     .await
                     .map_err(say)?
                     .map_err(say)?
@@ -1379,7 +1386,7 @@ impl Desk {
         let user = self.0.user.clone();
         let looking = meh_telemetry::blocking(move || {
             let top = repository_at(&path, &user)?;
-            let remote = worktree::remote(&top);
+            let remote = repository::remote(&top);
             Ok::<_, Failure>((top, remote))
         });
         let (top, remote) = looking.await.map_err(say)??;
@@ -1630,7 +1637,7 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
         Some(rest) => user.join(rest),
         None => PathBuf::from(path),
     };
-    worktree::top(&path).map_err(|_| {
+    repository::top(&path).map_err(|_| {
         let why = format!("{} isn't a git repository", path.display());
         Failure::new(FailureKind::NotARepository, why)
     })

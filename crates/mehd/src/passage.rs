@@ -1,7 +1,7 @@
 use crate::{
     gateway::{Gateway, ask_connector, github, hand_on_screen, random},
     mcp::{Answer, answer_of_the_gateway, gateway_lost},
-    worktree::Remote,
+    repository::Remote,
 };
 use axum::{
     Router,

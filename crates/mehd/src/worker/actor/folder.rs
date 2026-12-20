@@ -1,9 +1,10 @@
 use super::{
-    super::{Cleaned, Cleanup, OnUnsaved, Result, Update},
+    super::{Cleaned, Cleanup, Result, Update},
     Actor,
 };
 use crate::{
-    now_ms,
+    git::GitError,
+    now_ms, repository,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
     store::{
@@ -11,7 +12,7 @@ use crate::{
         inbox::{Body, Id, ItemChange, NewItem},
     },
     worker::WorkerError,
-    worktree::{self, Unsaved, Worktree},
+    worktree::{self, Leaving, OnUnsaved, Worktree},
 };
 use meh_proto::{
     content::Block,
@@ -20,6 +21,7 @@ use meh_proto::{
 };
 use std::{future::Future, path::Path, pin::Pin, time::Duration};
 use tokio::sync::oneshot;
+use tracing::Instrument as _;
 
 pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -44,7 +46,7 @@ pub(super) struct Cleaning {
 
 impl Actor {
     pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
-        let is_saved = self.local.removed && !self.local.forgotten;
+        let is_saved = self.local.removed && !self.local.forgotten && !self.local.is_wanted_back;
         if is_saved && self.unpacking.is_none() && self.may_let_go(now_ms)? {
             let (shared, thread) = (self.shared.clone(), self.thread);
             let tree = self.local.worktree.clone();
@@ -119,8 +121,9 @@ impl Actor {
         }
         self.halt().await;
         self.happened(self.what_it_leaves(None));
-        let Some(script) = cleanup else {
-            return drop(done.send(self.remove_folder(how).await));
+        let can_run = self.local.worktree.path.is_dir();
+        let Some(script) = cleanup.filter(|_| can_run) else {
+            return self.remove_folder(how, Some(done)).await;
         };
         let (folder, thread, port) = (
             self.local.worktree.path.clone(),
@@ -163,8 +166,8 @@ impl Actor {
         if self.local.removed && !is_coming_back {
             return Ok(Some(Cleanup::Removed));
         }
-        let failed = self.local.cleanup_failed.as_ref();
-        let just_failed = failed.is_some_and(|(at_ms, script)| {
+        let ran = [&self.local.cleanup_failed, &self.local.cleaned_in_vain];
+        let just_failed = ran.into_iter().flatten().any(|(at_ms, script)| {
             cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
         });
         if just_failed || self.is_used(how) || is_coming_back || self.cleaning.is_some() {
@@ -173,15 +176,11 @@ impl Actor {
         if self.is_dropped() {
             return Ok(None);
         }
+        let (shared, thread) = (self.shared.clone(), self.thread);
         let (tree, is_chat) = (self.local.worktree.clone(), self.local.is_chat);
-        let on_unsaved = how.on_unsaved;
-        let can_go = meh_telemetry::blocking(move || {
-            Ok::<_, worktree::GitError>(
-                nothing_lost(&worktree::unsaved(&tree)?, is_chat)
-                    || (on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)?),
-            )
-        });
-        Ok((!can_go.await??).then_some(Cleanup::Kept))
+        let look = move || shared.in_repo(thread, |repo| worktree::look(repo, &tree));
+        let look = meh_telemetry::blocking(look).await???;
+        Ok((!look.may_go(how.on_unsaved, is_chat)).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(
@@ -200,15 +199,16 @@ impl Actor {
             .stop_processes(&[self.thread], None)
             .await;
         let Err(error) = result else {
+            let is_used = self.is_used(&cleaning.how);
             let mut local = self.next_local();
             local.cleanup_failed = None;
+            let ran = cleaning.script.filter(|_| !is_used);
+            local.cleaned_in_vain = ran.map(|script| (now_ms(), script));
             self.keep(local);
-            let removed = match self.is_used(&cleaning.how) {
-                true => Ok(Cleanup::Kept),
-                false => self.remove_folder(cleaning.how).await,
-            };
-            if let Some(done) = cleaning.done {
-                let _ = done.send(removed);
+            if !is_used {
+                self.remove_folder(cleaning.how, cleaning.done).await;
+            } else if let Some(done) = cleaning.done {
+                let _ = done.send(Ok(Cleanup::Kept));
             }
             return;
         };
@@ -257,6 +257,7 @@ impl Actor {
         if let Some(at_ms) = self.summary.archived_at_ms {
             let mut local = self.next_local();
             local.dropped_when_archived_at = Some(at_ms);
+            (local.cleanup_failed, local.cleaned_in_vain) = (None, None);
             self.keep(local);
         }
     }
@@ -280,42 +281,55 @@ impl Actor {
         self.summary.as_stored().running || !(is_archived || how.also_if_open && self.is_over())
     }
 
-    async fn remove_folder(&mut self, how: Cleaned) -> Result<Cleanup> {
-        let Cleaned {
-            merged_at,
-            on_unsaved,
-            ..
-        } = how;
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let tree = self.local.worktree.clone();
-        let (is_chat, dropped) = (self.local.is_chat, self.is_dropped());
-        let remove = move |repo: &Path| {
-            if dropped {
-                worktree::remove_with_unsaved(repo, &tree)?;
-            } else if nothing_lost(&worktree::unsaved(&tree)?, is_chat) {
-                worktree::remove(repo, &tree)?;
-            } else if on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)? {
-                worktree::remove_and_save(repo, &tree)?;
-            } else {
-                return Ok::<_, worktree::GitError>(Cleanup::Kept);
+    async fn remove_folder(
+        &mut self,
+        how: Cleaned,
+        done: Option<oneshot::Sender<Result<Cleanup>>>,
+    ) {
+        let put_away = self.put_away(how).await;
+        if matches!(put_away, Ok(Some(_))) {
+            let mut local = self.next_local();
+            local.removed = true;
+            local.cleaned_in_vain = None;
+            self.keep(local);
+        }
+        let deletes = async move {
+            let cleanup = match put_away {
+                Ok(Some(leaving)) => {
+                    match meh_telemetry::blocking(move || leaving.delete()).await {
+                        Ok(Ok(())) => Ok(Cleanup::Removed),
+                        Ok(Err(error)) => Ok(Cleanup::RemovedInPart(error.to_string())),
+                        Err(error) => Err(error.into()),
+                    }
+                }
+                Ok(None) => Ok(Cleanup::Kept),
+                Err(error) => Err(error),
+            };
+            if let Some(done) = done {
+                let _ = done.send(cleanup);
             }
-            if let Some(commit) = merged_at
+        };
+        tokio::spawn(deletes.in_current_span());
+    }
+
+    async fn put_away(&mut self, how: Cleaned) -> Result<Option<Leaving>> {
+        let (shared, thread) = (self.shared.clone(), self.thread);
+        let (tree, is_chat) = (self.local.worktree.clone(), self.local.is_chat);
+        let on_unsaved = match self.is_dropped() {
+            true => OnUnsaved::Lose,
+            false => how.on_unsaved,
+        };
+        let put_away = move |repo: &Path| {
+            let leaving = worktree::put_away(repo, &tree, on_unsaved, is_chat)?;
+            if leaving.is_some()
+                && let Some(commit) = how.merged_at
                 && let Err(error) = worktree::drop_branch_merged_at(repo, &tree, &commit)
             {
                 tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
             }
-            Ok(Cleanup::Removed)
+            Ok::<_, GitError>(leaving)
         };
-        meh_telemetry::blocking(move || shared.in_repo(thread, remove))
-            .await??
-            .inspect(|cleanup| {
-                if *cleanup == Cleanup::Removed {
-                    let mut local = self.next_local();
-                    local.removed = true;
-                    self.keep(local);
-                }
-            })
-            .map_err(Into::into)
+        Ok(meh_telemetry::blocking(move || shared.in_repo(thread, put_away)).await???)
     }
 
     pub(super) async fn name_branch(&mut self) {
@@ -349,6 +363,9 @@ impl Actor {
     }
 
     pub(super) fn unpack(&mut self) {
+        let mut local = self.next_local();
+        local.is_wanted_back = true;
+        self.keep(local);
         let (shared, tree) = (self.shared.clone(), self.local.worktree.clone());
         let (thread, is_chat) = (self.thread, self.local.is_chat);
         self.unpacking = Some(Box::pin(async move {
@@ -399,6 +416,7 @@ impl Actor {
             items.push(ItemChange::Put { item, shown_by });
         }
         (local.removed, local.forgotten) = (false, false);
+        local.is_wanted_back = false;
         local.setup = local.setup.take().or_else(|| local.made_with.clone());
         self.happened(Change {
             items,
@@ -468,7 +486,7 @@ impl Actor {
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
             let copy =
-                move || shared.in_repo(thread, |repo| worktree::copy(repo, &tree.path, &files));
+                move || shared.in_repo(thread, |repo| repository::copy(repo, &tree.path, &files));
             if let Err(error) = meh_telemetry::blocking(copy)
                 .await
                 .map_err(|e| e.to_string())
@@ -543,11 +561,6 @@ impl Actor {
             ..Change::default()
         });
     }
-}
-
-pub(in crate::worker) fn nothing_lost(unsaved: &Unsaved, is_chat: bool) -> bool {
-    let stays_on_its_branch = !is_chat;
-    !unsaved.uncommitted && (unsaved.unpushed == 0 || stays_on_its_branch)
 }
 
 pub(super) async fn finished<T>(beside: Option<&mut Beside<T>>) -> T {

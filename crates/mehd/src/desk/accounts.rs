@@ -1,14 +1,13 @@
 use super::{Desk, Held};
 use crate::{
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
-    log_error, now_ms,
+    log_error, now_ms, repository,
     runner::{Cloud, SignInSpec, TerminalSpec},
     search_path,
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
     },
     words::say,
-    worktree,
 };
 use meh_link::{
     api::{
@@ -409,7 +408,7 @@ impl Desk {
             .iter()
             .filter(|id| held.state.projects[id].remote.is_none());
         let remotes = unknown
-            .filter_map(|id| Some((*id, worktree::remote(&held.checkouts[id])?)))
+            .filter_map(|id| Some((*id, repository::remote(&held.checkouts[id])?)))
             .collect();
         projects.extend(held.state.chats());
         let mut info = WorkerInfo {

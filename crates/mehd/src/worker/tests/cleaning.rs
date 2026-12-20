@@ -134,3 +134,52 @@ async fn how_many_turns_go_without_you_can_change_and_holds_after_a_restart() {
     bench.restart();
     assert_eq!(bench.worker.advanced(), fewer);
 }
+
+#[tokio::test]
+async fn work_that_couldnt_come_back_stays_saved_until_it_does() {
+    let mut bench = Bench::new();
+    let (thread, folder) = archived(&mut bench).await;
+    std::fs::write(folder.join("notes"), "not committed").unwrap();
+    let worker = bench.worker.clone();
+    let clean = worker.clean(thread, None, None, OnUnsaved::Save).await;
+    assert_eq!(clean.unwrap(), Cleanup::Removed);
+
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("in-the-way"), "").unwrap();
+    assert!(worker.restore(thread).await.is_err());
+    worker.forget_folder(thread, u64::MAX).await.unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    worker.restore(thread).await.unwrap();
+    let notes = std::fs::read_to_string(folder.join("notes")).unwrap();
+    assert_eq!(notes, "not committed");
+}
+
+#[tokio::test]
+async fn a_cleanup_script_whose_worktree_stays_isnt_run_again_until_you_say_so() {
+    let mut bench = Bench::new();
+    let (thread, folder) = archived(&mut bench).await;
+    let ran = bench.dir.join("ran");
+    let script = format!("echo x >> {}; git init --quiet nested", ran.display());
+    let worker = bench.worker.clone();
+    let clean = || worker.clean(thread, Some(script.clone()), None, OnUnsaved::Save);
+    let times = || std::fs::read_to_string(&ran).unwrap().lines().count();
+    for _ in 0..2 {
+        assert_eq!(clean().await.unwrap(), Cleanup::Kept);
+        assert_eq!(times(), 1);
+    }
+    worker.drop_folder(thread).await.unwrap();
+    assert_eq!(clean().await.unwrap(), Cleanup::Removed);
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_deleted_by_hand_is_done_with_without_its_cleanup_script() {
+    let mut bench = Bench::new();
+    let (thread, folder) = archived(&mut bench).await;
+    std::fs::remove_dir_all(&folder).unwrap();
+    let worker = bench.worker.clone();
+    let clean = worker.clean(thread, Some("true".into()), None, OnUnsaved::Keep);
+    assert_eq!(clean.await.unwrap(), Cleanup::Removed);
+    worker.restore(thread).await.unwrap();
+    assert!(folder.join(".git").exists());
+}

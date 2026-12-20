@@ -1,5 +1,7 @@
-use super::{Result, git};
-use crate::{git as program, scratch::Scratch};
+use crate::{
+    git::{self as program, Result, git},
+    scratch::Scratch,
+};
 use meh_link::{
     api::{LooseFile, LooseFiles},
     build::hex,
@@ -183,7 +185,7 @@ fn may_be_secret(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worktree::start_point;
+    use crate::repository::start_point;
     use std::fs;
 
     struct Folder(meh_testing::Folder);

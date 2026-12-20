@@ -1,13 +1,13 @@
-use super::{DEVICES, Result, Worktree, git};
+use crate::{git::Result, repository::DEVICES};
 
-pub fn has_commits(tree: &Worktree) -> Result<bool> {
-    let log = ["log", "--walk-reflogs", "--no-show-signature"].into_iter();
-    let log = git(&tree.path, log.chain(["--format=%H %gs", "HEAD", "--"]))?;
+pub fn has_commits(base: &str, ask: impl Fn(&[&str]) -> Result<String>) -> Result<bool> {
+    let log = ["log", "--walk-reflogs", "--no-show-signature"];
+    let log = ask(&[log.as_slice(), &["--format=%H %gs", "HEAD", "--"]].concat())?;
     let but = format!("--exclude={DEVICES}/*");
-    let elsewhere = ["--not", &tree.base, "--branches", &but, "--remotes", "--"];
-    let ask = ["rev-list", "--max-count=1", "--ignore-missing", "HEAD"].into_iter();
-    let ask = ask.chain(left_by_a_checkout(&log)).chain(elsewhere);
-    Ok(!git(&tree.path, ask)?.is_empty())
+    let elsewhere = ["--not", base, "--branches", &but, "--remotes", "--"];
+    let here = ["rev-list", "--max-count=1", "--ignore-missing", "HEAD"].into_iter();
+    let here = here.chain(left_by_a_checkout(&log)).chain(elsewhere);
+    Ok(!ask(&here.collect::<Vec<_>>())?.is_empty())
 }
 
 fn left_by_a_checkout(log: &str) -> Vec<&str> {

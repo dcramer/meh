@@ -1,5 +1,9 @@
-use super::{Result, copy, git_bytes, run};
-use crate::{git as program, harness::on_device, scratch::Scratch};
+use super::copy;
+use crate::{
+    git::{self as program, Result, git_bytes, run},
+    harness::on_device,
+    scratch::Scratch,
+};
 use meh_proto::profile::Harness;
 use std::{
     ffi::OsString,
@@ -141,10 +145,14 @@ impl ForAgents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worktree::{
-        clone, comes_back_at, discard, fetch, git, has_no_commits, remove,
-        tests::{Repo, commit, give_identity},
-        would_start_at,
+    use crate::{
+        git::git,
+        repository::{
+            clone, fetch,
+            fixture::{Repo, commit, give_identity},
+            has_no_commits, would_start_at,
+        },
+        worktree::{OnUnsaved, comes_back_at, discard},
     };
     use std::fs::read_to_string;
 
@@ -287,7 +295,7 @@ mod tests {
         let tree = repo.thread("Ship");
         create_dir_all(tree.path.join(".agents/skills/own")).unwrap();
         commit(&tree.path, ".agents/skills/own/SKILL.md");
-        remove(&repo.repo(), &tree).unwrap();
+        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
         let has_its_own = || {
             let at = comes_back_at(&repo.repo(), &tree).unwrap();
             let its = for_agents(repo.repo(), &at, &[]).unwrap();

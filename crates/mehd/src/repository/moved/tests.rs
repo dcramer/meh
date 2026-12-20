@@ -1,5 +1,8 @@
 use super::*;
-use crate::worktree::{remove_and_save, restore, submodules::tests::Project, tests::Repo, unsaved};
+use crate::{
+    repository::fixture::Repo,
+    worktree::{OnUnsaved, Project, has_any_of, look, put_away, restore},
+};
 
 fn says(dir: &Path, line: &str) -> String {
     git(dir, line.split(' ')).unwrap()
@@ -13,7 +16,7 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     let (live, archived) = (repo.thread("Live"), repo.thread("Archived"));
     fs::write(live.path.join("work"), "work").unwrap();
     fs::write(archived.path.join("work"), "work").unwrap();
-    remove_and_save(&from, &archived).unwrap();
+    assert!(repo.puts_away(&archived, OnUnsaved::Save));
     says(&from, "worktree add --quiet --detach .inside");
 
     can_move(&from, &to).unwrap();
@@ -59,10 +62,11 @@ fn submodules_move_along_more_than_once() {
                 assert_eq!(top, folder.canonicalize().unwrap());
             }
         }
-        assert!(!unsaved(&thread.tree).unwrap().uncommitted);
+        assert!(!look(&to, &thread.tree).unwrap().unsaved.uncommitted);
         from = to;
     }
-    crate::worktree::remove(&from, &thread.tree).unwrap();
+    let leaving = put_away(&from, &thread.tree, OnUnsaved::Keep, false).unwrap();
+    leaving.unwrap().delete().unwrap();
     assert!(!thread.tree.path.exists());
 }
 

@@ -1,13 +1,15 @@
 use super::Desk;
 use crate::{
     adapter::Looks,
+    git::GitError,
     home::Home,
     log_error, now_ms,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
     passage::Way,
+    repository::{self, ForAgents, Toward, for_agents},
     store::Local,
     words::say,
-    worktree::{self, ForAgents, GitError, Toward, for_agents},
+    worktree,
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
@@ -230,13 +232,13 @@ impl Desk {
         let fetch = async {
             let passage = self.passage(&repo, Toward::Fetching).await;
             let at = repo.clone();
-            meh_telemetry::blocking(move || worktree::fetch(&at, passage.as_ref())).await
+            meh_telemetry::blocking(move || repository::fetch(&at, passage.as_ref())).await
         };
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
         let state = self.state();
         let copied = state.projects.get(&project);
         let copied = copied.map_or(vec![], |project| project.setup.copy.clone());
-        self.lay_out_for_agents(move || match worktree::would_start_at(&repo) {
+        self.lay_out_for_agents(move || match repository::would_start_at(&repo) {
             Some(start) => for_agents(repo, &start, &copied),
             None => Ok(ForAgents::default()),
         })

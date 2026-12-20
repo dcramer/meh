@@ -30,7 +30,7 @@ with `http://meh@localhost:8979/1` and **Full details**.
 - **Log an error with `meh_telemetry::report!(error, "couldn't save")`.** Only its kind is sent, such as `Git(Git(…))`,
   never its text.
 - **A title is always the same words.** A name, a path or an ID goes in a field.
-- **An exit code can be an answer,** such as git's 1 for "no". `is_an_answer` in `worktree.rs` knows which.
+- **An exit code can be an answer,** such as git's 1 for "no". `is_an_answer` in `git.rs` knows which.
 - **What OpenTelemetry has no word for** starts with `meh.`.
 
 ## What there is

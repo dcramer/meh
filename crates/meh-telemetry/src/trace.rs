@@ -1,8 +1,12 @@
 use crate::shape::{LEFT, UNSEEN};
 use sentry::{Hub, metrics, protocol::SpanStatus};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    thread::{Scope, ScopedJoinHandle},
+    time::Duration,
+};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tracing::{Span, field::Empty};
+use tracing::{Span, dispatcher, field::Empty};
 
 pub fn here() -> Option<String> {
     let span = sentry::configure_scope(|scope| scope.get_span())?;
@@ -63,6 +67,14 @@ pub fn process(program: &str, verb: &str) -> Span {
 pub fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
     let span = Span::current();
     spawn_blocking(move || span.in_scope(work))
+}
+
+pub fn beside<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    work: impl FnOnce() -> T + Send + 'scope,
+) -> ScopedJoinHandle<'scope, T> {
+    let (span, listens) = (Span::current(), dispatcher::get_default(Clone::clone));
+    scope.spawn(move || dispatcher::with_default(&listens, || span.in_scope(work)))
 }
 
 pub fn answered(span: &Span, code: Option<i32>) {

@@ -1,4 +1,8 @@
-use super::{Result, Worktree, checked_out, git, has_commits, one_at_a_time, own_branch};
+use super::{Worktree, checked_out, has_commits, kept, own_branch, uncommitted};
+use crate::{
+    git::{Result, git},
+    repository::one_at_a_time,
+};
 use std::path::Path;
 
 const LONGEST: usize = 40;
@@ -39,13 +43,12 @@ fn is_numbered(name: &str, slug: &str) -> bool {
 }
 
 pub(super) fn is_taken(repo: &Path, name: &str) -> Result<bool> {
-    let branch = format!("refs/heads/meh/{name}");
+    let branch = own_branch(&format!("meh/{name}"));
     Ok(is_there(repo, &[&branch])? || was_put_away(repo, name)?)
 }
 
 fn was_put_away(repo: &Path, name: &str) -> Result<bool> {
-    let [kept, uncommitted] = ["meh", "meh-uncommitted"].map(|of| format!("refs/{of}/{name}"));
-    is_there(repo, &[&kept, &uncommitted])
+    is_there(repo, &[&kept(name), &uncommitted(name)])
 }
 
 fn is_there(repo: &Path, refs: &[&str]) -> Result<bool> {
@@ -54,7 +57,7 @@ fn is_there(repo: &Path, refs: &[&str]) -> Result<bool> {
 }
 
 fn is_pushed(repo: &Path, branch: &str) -> Result<bool> {
-    let own = format!("refs/heads/{branch}");
+    let own = own_branch(branch);
     let follows = git(repo, ["for-each-ref", "--format=%(upstream)", &own])?;
     let there = format!("refs/remotes/*/{branch}");
     Ok(!follows.is_empty() || is_there(repo, &[&there])?)
@@ -76,7 +79,7 @@ fn rename(repo: &Path, tree: &Worktree, slug: &str) -> Result<Option<String>> {
     };
     let has_that_name = is_numbered(name, slug);
     if now != tree.branch {
-        let was_renamed = has_that_name && !is_there(repo, &[&own_branch(tree)])?;
+        let was_renamed = has_that_name && !is_there(repo, &[&own_branch(&tree.branch)])?;
         return Ok(was_renamed.then_some(now));
     }
     let is_known = has_commits(tree)? || is_pushed(repo, &now)? || was_put_away(repo, name)?;

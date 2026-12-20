@@ -2,10 +2,11 @@ use crate::{
     desk::Desk,
     log_error,
     passage::{Passage, Way},
+    repository::{self, Toward},
     search_path,
     words::say,
     worker::WorkerError,
-    worktree::{self, Toward, Worktree},
+    worktree::{self, Worktree},
 };
 use meh_link::{answer::Failure, api::ask};
 use meh_proto::{
@@ -53,7 +54,7 @@ impl Desk {
     pub(super) async fn passage(&self, folder: &Path, toward: Toward) -> Option<Passage> {
         let way = self.way()?;
         let folder = folder.to_owned();
-        let find = move || worktree::on_github(&folder, &toward);
+        let find = move || repository::on_github(&folder, &toward);
         let remote = meh_telemetry::blocking(find).await.ok().flatten()?;
         if !way.carries(&remote.repository).await {
             return None;
@@ -87,7 +88,7 @@ impl Desk {
             return Ok(pr.ok_or("this thread has no pull request")?.is);
         }
         let on_github = |remote: &str| {
-            let url = worktree::remote_called(&tree.path, remote)?;
+            let url = repository::remote_called(&tree.path, remote)?;
             github_repository(&url)
         };
         let from = on_github("origin").ok_or("this project's origin isn't on GitHub")?;

@@ -4,13 +4,15 @@ mod output;
 pub mod plans;
 mod slots;
 
+pub use crate::worktree::OnUnsaved;
 pub use actor::cut_off::was_at_work;
 
 use crate::{
     adapter::{Catalog, ItsSkills},
     aside::Aside,
     files::Files,
-    log_error, now_ms,
+    git::GitError,
+    log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedToolCall, Store, StoreError,
@@ -18,9 +20,9 @@ use crate::{
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
-    worktree::{self, GitError, Worktree},
+    worktree::{self, Worktree},
 };
-use actor::{Actor, folder::nothing_lost};
+use actor::Actor;
 use meh_link::{
     api::{
         Finished, TurnPage, UnsavedFolder, calls::Call, threads::SearchThreads, usage::TurnUsed,
@@ -114,7 +116,7 @@ impl From<StoreError> for WorkerError {
 
 async fn outdated(repo: PathBuf, pr: &PrDetail) -> Result<Option<String>> {
     let (branch, head) = (pr.branch.clone(), pr.head.clone());
-    let find = move || worktree::has_pushed_since(&repo, &branch, &head).then_some(head);
+    let find = move || repository::has_pushed_since(&repo, &branch, &head).then_some(head);
     Ok(meh_telemetry::blocking(find).await?)
 }
 
@@ -208,16 +210,11 @@ impl Said {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cleanup {
     Removed,
+    RemovedInPart(String),
     Kept,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnUnsaved {
-    Keep,
-    Save,
 }
 
 struct Cleaned {
@@ -1382,7 +1379,14 @@ impl Worker {
         let (done, result) = oneshot::channel();
         let clean = Command::Clean { cleanup, how, done };
         self.ask(thread, clean).await?;
-        result.await.map_err(|_| WorkerError::Gone)?
+        let cleanup = result.await.map_err(|_| WorkerError::Gone)??;
+        if let Cleanup::RemovedInPart(why) = &cleanup {
+            let text = format!(
+                "Some files of this thread's worktree couldn't be deleted. meh tries again every hour.\n{why}"
+            );
+            self.record(thread, EventKind::note(text)).await?;
+        }
+        Ok(cleanup)
     }
 
     pub async fn drop_folder(&self, thread: ThreadId) -> Result<()> {
@@ -1396,19 +1400,18 @@ impl Worker {
         }
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);
         let tree = local.worktree;
-        let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
-        if local.is_chat {
-            return Ok((!nothing_lost(&unsaved, true)).then_some(UnsavedFolder {
+        let look = meh_telemetry::blocking(move || worktree::look(&local.repo, &tree)).await??;
+        let unpushed = match local.is_chat || merged {
+            true => 0,
+            false => look.unsaved.unpushed,
+        };
+        Ok(
+            (!look.loses_nothing(local.is_chat)).then_some(UnsavedFolder {
                 thread,
-                uncommitted: true,
-                unpushed: 0,
-            }));
-        }
-        Ok((!nothing_lost(&unsaved, false)).then_some(UnsavedFolder {
-            thread,
-            uncommitted: unsaved.uncommitted,
-            unpushed: if merged { 0 } else { unsaved.unpushed },
-        }))
+                uncommitted: local.is_chat || look.unsaved.uncommitted,
+                unpushed,
+            }),
+        )
     }
 
     pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {

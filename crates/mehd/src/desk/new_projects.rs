@@ -1,5 +1,8 @@
 use super::{Desk, clones, say};
-use crate::worktree::{self, LooseFilesError};
+use crate::{
+    repository::{self, LooseFilesError},
+    worktree,
+};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{Unstarted, order::MakeProject},
@@ -47,7 +50,7 @@ impl Places {
                 if !above.is_dir() {
                     return Err(format!("{} isn't a folder", self.shown(above)));
                 }
-                self.refuse_inside_another(path, worktree::top(above).ok().as_deref())?;
+                self.refuse_inside_another(path, repository::top(above).ok().as_deref())?;
                 Ok(Ground::Nothing)
             }
             Err(error) if error.kind() == ErrorKind::NotADirectory => {
@@ -59,8 +62,8 @@ impl Places {
 
     fn ground_in(&self, folder: &Path) -> Result<Ground, String> {
         let is_its_own = folder.join(".git").symlink_metadata().is_ok();
-        match worktree::top(folder) {
-            Ok(_) if is_its_own && worktree::has_no_commits(folder) => Ok(Ground::Repository),
+        match repository::top(folder) {
+            Ok(_) if is_its_own && repository::has_no_commits(folder) => Ok(Ground::Repository),
             Ok(_) if is_its_own => Err(format!("{} is a repository already", self.shown(folder))),
             Ok(top) => {
                 self.refuse_inside_another(folder, Some(&top))?;
@@ -115,9 +118,9 @@ fn make_a_folder_called(name: &str, within: &Path) -> Result<PathBuf, String> {
 fn start(folder: &Path, ground: Ground, with_files: bool) -> Result<(), String> {
     let begin = || {
         if ground != Ground::Repository {
-            worktree::init(folder)?;
+            repository::init(folder)?;
         }
-        worktree::make_the_first_commit(folder, with_files)
+        repository::make_the_first_commit(folder, with_files)
     };
     let begun = begin();
     if begun.is_err() && ground != Ground::Repository {
@@ -156,7 +159,7 @@ impl Desk {
         let files = match ground {
             Ground::Nothing => None,
             Ground::Folder | Ground::Repository => {
-                let files = worktree::loose_files(&path, ground == Ground::Repository).await;
+                let files = repository::loose_files(&path, ground == Ground::Repository).await;
                 files.map_err(|error| match error {
                     LooseFilesError::HasRepositories(_) => {
                         format!("{shown} can't be one project: {error}")
@@ -186,11 +189,11 @@ impl Desk {
             return Ok(());
         }
         let at = top.to_owned();
-        let is_new = move || worktree::has_no_commits(&at) && worktree::remote(&at).is_none();
+        let is_new = move || repository::has_no_commits(&at) && repository::remote(&at).is_none();
         if !meh_telemetry::blocking(is_new).await.map_err(say)? {
             return Ok(());
         }
-        let files = worktree::loose_files(top, true).await;
+        let files = repository::loose_files(top, true).await;
         if files.is_ok_and(|files| files.is_none()) {
             return Ok(());
         }
@@ -220,7 +223,7 @@ impl Desk {
                 meh_telemetry::blocking(move || {
                     let path = make_a_folder_called(&folder, &within)?;
                     start(&path, Ground::Nothing, false)?;
-                    worktree::top(&path).map_err(say)
+                    repository::top(&path).map_err(say)
                 })
                 .await
             }
@@ -237,7 +240,7 @@ impl Desk {
                         std::fs::create_dir_all(&path).map_err(say)?;
                     }
                     start(&path, ground, with_files)?;
-                    worktree::top(&path).map_err(say)
+                    repository::top(&path).map_err(say)
                 })
                 .await
             }

@@ -1,4 +1,5 @@
-use super::{GitError, Result, Worktree, git, git_bytes, is_dirty};
+use super::{Worktree, look::is_dirty};
+use crate::git::{GitError, Result, git, git_bytes};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -14,15 +15,6 @@ struct Entry {
     is_link: bool,
     content: String,
     path: PathBuf,
-}
-
-pub fn are_in(tree: &Worktree) -> Result<bool> {
-    let is_filled = |entry: &Entry| {
-        let own = tree.path.join(&entry.path).join(".git");
-        Ok(entry.is_link && exists(&own)?)
-    };
-    let modules = folder_of(&tree.path)?.join("modules");
-    Ok(!is_empty(&modules)? || any(&links_and_hidden(&tree.path)?, is_filled)?)
 }
 
 pub fn have_work(tree: &Worktree, own: &Path) -> Result<bool> {
@@ -158,7 +150,7 @@ fn links_and_hidden(folder: &Path) -> Result<Vec<Entry>> {
     Ok(entries.collect())
 }
 
-fn ask_in<'a>(repository: &Path, args: impl IntoIterator<Item = &'a str>) -> Result<String> {
+pub fn ask_in<'a>(repository: &Path, args: impl IntoIterator<Item = &'a str>) -> Result<String> {
     let mut which = OsString::from("--git-dir=");
     which.push(repository);
     let which = [which, OsString::from("--work-tree=/")];
