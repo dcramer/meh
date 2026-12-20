@@ -73,7 +73,7 @@ struct Its {
 
 impl Its {
     fn turn(&self, choice: &ModelChoice, began_ms: Option<u64>, event: &Event) -> Option<TurnUsed> {
-        let EventKind::TurnFinished { end, usage } = &event.kind else {
+        let EventKind::TurnFinished { end, usage, .. } = &event.kind else {
             return None;
         };
         Some(TurnUsed {
@@ -192,14 +192,13 @@ mod tests {
     }
 
     fn finished(output: u64) -> EventKind {
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
                 output,
                 ..Usage::default()
-            }
-            .into(),
-        }
+            },
+        )
     }
 
     fn said() -> Vec<(u64, EventKind)> {

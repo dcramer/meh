@@ -129,7 +129,7 @@ impl Traced {
     }
 
     pub fn saw(&mut self, kind: &EventKind) {
-        if let EventKind::TurnFinished { end, usage } = kind {
+        if let EventKind::TurnFinished { end, usage, .. } = kind {
             if let Some(turn) = self.turn.take() {
                 turn.finish(end, &usage.all);
             }
@@ -451,16 +451,15 @@ mod tests {
                 here.as_deref(),
             ));
             traced.saw(&step(StepStatus::Done));
-            traced.saw(&EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage {
+            traced.saw(&EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage {
                     input: 100,
                     cache_read: 900,
                     output: 20,
                     ..Usage::default()
-                }
-                .into(),
-            });
+                },
+            ));
         })
     }
 
@@ -523,10 +522,10 @@ mod tests {
             traced.told(&block("Hurry"));
             traced.saw(&step(StepStatus::Done));
             traced.saw(&says("Done"));
-            traced.saw(&EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default().into(),
-            });
+            traced.saw(&EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage::default(),
+            ));
         });
         let said = |span: &Recorded, key: &str| {
             let messages = span.data.get(key)?.as_str()?;
@@ -558,10 +557,10 @@ mod tests {
                 step.helper = Some("call-0".into());
                 traced.saw(&EventKind::Step(step));
             }
-            traced.saw(&EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default().into(),
-            });
+            traced.saw(&EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage::default(),
+            ));
         });
         let chats = spans.iter().filter(|span| span.op == "gen_ai.chat");
         assert_eq!(chats.count(), 1);
@@ -593,10 +592,7 @@ mod tests {
             tries_again: false,
             cut_off: Some(by),
         };
-        let stopped = EventKind::TurnFinished {
-            end: TurnEnd::Interrupted,
-            usage: Usage::default().into(),
-        };
+        let stopped = EventKind::turn_finished(TurnEnd::Interrupted, Usage::default());
         for (kind, outcome) in [
             (cut_off(CutOff::Meh), "restarted"),
             (cut_off(CutOff::Agent), "agent_stopped"),

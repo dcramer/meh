@@ -127,7 +127,6 @@ impl From<tokio::task::JoinError> for WorkerError {
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_TURNS: &str = "most_turns";
-const NOTHING_FOR_YOU: &str = "Nothing for you.";
 
 #[derive(Clone, Debug)]
 pub enum Update {
@@ -378,21 +377,6 @@ impl Shared {
         if let Some(thread) = threads.lock().unwrap().get(&thread) {
             let _ = thread.send((Command::Ready, oneshot::channel().0));
         }
-    }
-
-    fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
-        let said = self.store.with(|store| {
-            let was_woken = store.local(thread)?.wakes > 0;
-            was_woken.then(|| store.last_answer(thread)).transpose()
-        })?;
-        let Some(said) = said else {
-            return Ok(false);
-        };
-        let letters = |text: &str| {
-            text.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        };
-        Ok(said.is_none_or(|said| letters(&said) == letters(NOTHING_FOR_YOU)))
     }
 
     fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
@@ -813,10 +797,6 @@ impl Worker {
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
         Ok(self.shared.store.with(|store| store.last_message(thread))?)
-    }
-
-    pub fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
-        self.shared.had_nothing_for_you(thread)
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {

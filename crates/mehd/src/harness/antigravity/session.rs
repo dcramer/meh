@@ -979,7 +979,7 @@ mod tests {
         agy.answer(&second, usage(5)).await;
         assert_eq!(text(&next(&mut outputs).await), "Fixing. Still me.");
         match next(&mut outputs).await {
-            EventKind::TurnFinished { end, usage } => {
+            EventKind::TurnFinished { end, usage, .. } => {
                 assert_eq!((end, usage.all.input), (TurnEnd::Finished, 15));
             }
             other => panic!("{other:?}"),

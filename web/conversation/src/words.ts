@@ -94,7 +94,7 @@ export function repository(url: string): string {
 
 export function nothingForYou(turn: Turn): string {
   const news = wokenBy(turn);
-  const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.is === "quiet" ? news.text : "";
+  const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.text ?? "";
   if (!said) return "Nothing needed you.";
   const since = turn.sinceLastMs ?? 0;
   if (since < 60_000 || isTimer(news)) return `${said} Nothing needed you.`;

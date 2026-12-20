@@ -467,7 +467,7 @@ export function scenes(now: number): Record<string, Scene> {
       [15.8, { kind: "turn_started" }],
       [15.7, { kind: "step", id: "s2", action: "run", subject: "gh pr checks 482", status: "done" }],
       [15.6, { kind: "agent_message", id: "m3", content: text("Nothing for you.") }],
-      [15.5, { kind: "turn_finished", outcome: "finished", usage }],
+      [15.5, { kind: "turn_finished", outcome: "finished", usage, nothing_for_you: true }],
     ] as Line[], now, { pr: { ...pr, state: "open", status: "ready" } }),
 
     timers: scene("Harness audit", [
@@ -481,7 +481,7 @@ export function scenes(now: number): Record<string, Scene> {
       [68.9, { kind: "step", id: "s1", action: "run", subject: "tail check.log", status: "done" }],
       [68.8, { kind: "waiting", id: "w1", for: { what: "time" }, text: "60 minutes", until_ms: now - 9 * MINUTE }],
       [68.8, { kind: "agent_message", id: "m3", content: text("Nothing for you.") }],
-      [68.7, { kind: "turn_finished", outcome: "finished", usage }],
+      [68.7, { kind: "turn_finished", outcome: "finished", usage, nothing_for_you: true }],
       [30, { kind: "user_message", id: "m4", device: DESK, content: text("Is it done?") }],
       [30, { kind: "turn_started" }],
       [29.8, { kind: "agent_message", id: "m5", content: text("Yes. All of it passed.") }],
@@ -489,7 +489,7 @@ export function scenes(now: number): Record<string, Scene> {
       [9, { kind: "wait_over", id: "w1", end: "happened", note: "60 minutes passed." }],
       [9, { kind: "turn_started" }],
       [8.9, { kind: "agent_message", id: "m6", content: text("Nothing for you.") }],
-      [8.9, { kind: "turn_finished", outcome: "finished", usage }],
+      [8.9, { kind: "turn_finished", outcome: "finished", usage, nothing_for_you: true }],
     ] as Line[], now),
 
     everything: scene("Everything the page can show", [

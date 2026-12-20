@@ -20,10 +20,9 @@ use meh_proto::{
     gist,
     thread::WaitsForYou,
 };
+use meh_thread::NOBODY_ASKED;
 use tracing::Instrument;
 
-pub(in crate::worker) const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
-     end with only \"Nothing for you.\"";
 pub(in crate::worker) const MOST_NOTED: usize = 200_000;
 const MESSAGE_MAY_BE_KNOWN: &str =
     "You may already have had this message. Look before you do it again.";

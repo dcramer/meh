@@ -6,7 +6,7 @@ import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
 import { events, outlined, told } from "./from-rust.ts";
-import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
+import { MINUTE, delivered, failed, finished, hadNothing, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
 const yourTurn: EventKind = { kind: "note", text: "It waits for you.", waits_for_you: true };
@@ -276,9 +276,9 @@ test("a result that ends a wait is what the next turn starts with, and says it a
   const woken = turnsOf(...before, end("s"), end("t"), waitOver, started, begin("u"), said("n"), finished).last!;
   assert.deepEqual(is(lead(woken)), ["subthreads"]);
   assert.deepEqual(rows(woken.items), [["s Done.", "t Done."]]);
-  const nothing = turnsOf(...before, end("s"), end("t"), waitOver, started, said("n", "Nothing for you."), finished).last!;
+  const nothing = turnsOf(...before, end("s"), end("t"), waitOver, started, said("n", "Nothing for you."), hadNothing).last!;
   assert.deepEqual([nothing.quiet, is(shown(nothing))], [true, ["subthreads"]]);
-  assert.deepEqual(is(turnsOf(...before, end("s"), waitOver).last!.items), ["subthreads", "quiet"]);
+  assert.deepEqual(is(turnsOf(...before, end("s"), waitOver).last!.items), ["subthreads", "waited"]);
 });
 
 test("what a wait was for is said once, whichever is heard first", () => {
@@ -288,7 +288,7 @@ test("what a wait was for is said once, whichever is heard first", () => {
     assert.deepEqual([is(last!.items), rows(last!.items)], [["subthreads", "yourTurn"], [["s Done."]]]);
   }
   const asks = turnsOf(...before, waitOver, end("u"), yourTurn).last!;
-  assert.deepEqual(is(asks.items), ["quiet", "subthreads", "yourTurn"]);
+  assert.deepEqual(is(asks.items), ["waited", "subthreads", "yourTurn"]);
 });
 
 test("a thread that waits for you says so once, below all that came since", () => {
@@ -653,26 +653,28 @@ test("what it goes on with by itself is what it said last, until it's archived",
   assert.deepEqual(left({ kind: "archived", why: "by_hand" } as EventKind), []);
 });
 
-test("a turn that a wait started may end without a word, and only its line is left", () => {
+test("a turn with nothing for you is only its line, and says no word", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {
     const turns = turnsOf(over, started, step("1", "read", "a"), ...kinds);
     return [turns.last!.quiet, is(shown(turns.last!)), turns.news];
   };
-  assert.deepEqual(ends(finished), [true, [], 0]);
-  assert.deepEqual(ends(said("m", "Nothing for you."), finished), [true, [], 0]);
-  assert.deepEqual(ends(said("m", "**Nothing for you**"), finished), [true, [], 0]);
-  assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["quiet", "said"], 1]);
-  assert.deepEqual(ends(replied("r"), said("m", "Nothing for you."), finished), [false, ["quiet", "reply"], 1]);
-  assert.deepEqual(ends(asked, said("m", "Nothing for you."), finished), [false, ["quiet", "question", "said"], 1]);
-  assert.deepEqual(ends(failed), [false, ["quiet", "failed"], 0]);
+  assert.deepEqual(ends(hadNothing), [true, [], 0]);
+  assert.deepEqual(ends(said("m", "Nothing for you."), hadNothing), [true, [], 0]);
+  assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["waited", "said"], 1]);
+  assert.deepEqual(ends(failed), [false, ["waited", "failed"], 0]);
+});
+
+test("making room, or a note while it works, is part of the work", () => {
+  const turn = turnsOf(you("a"), started, { kind: "compacted" }, note("Setup finished."), said("m"), finished).last!;
+  assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "note", "said"], ["note"]]);
 });
 
 test("a timer that went off for nothing isn't seen, unless there's work to open", () => {
   const timer = (id: string): EventKind => ({ kind: "waiting", id, for: { what: "time" }, text: "60 minutes", until_ms: 0 });
   const over = (id: string): EventKind => ({ kind: "wait_over", id, end: "happened", note: "60 minutes passed." });
   const before = [you("a"), started, timer("w"), said("m"), finished];
-  const nothing = [said("n", "Nothing for you."), finished];
+  const nothing = [said("n", "Nothing for you."), hadNothing];
   const last = (...kinds: EventKind[]) => turnsOf(...before, ...kinds).last!;
   assert.equal(isUnseen(last(over("w"), started, ...nothing)), true);
   assert.equal(isUnseen(last(over("w"), started, step("1", "read", "a"), ...nothing)), false);
@@ -680,12 +682,6 @@ test("a timer that went off for nothing isn't seen, unless there's work to open"
   assert.equal(isUnseen(last(news("Checks failed."), over("w"), started, ...nothing)), false);
   const next = last(over("w"), started, ...nothing, over("x"), started, step("1", "read", "a"), ...nothing);
   assert.equal(next.sinceLastMs, 6 * MINUTE, "since the last turn anyone saw");
-});
-
-test("a turn you or another thread asked for never ends without a word", () => {
-  assert.equal(turnsOf(you("a"), started, said("m", "Nothing for you."), finished).last!.quiet, false);
-  assert.equal(turnsOf(you("a", "Look", { device: null }), started, said("m", "Nothing for you."), finished).last!.quiet, false);
-  assert.equal(turnsOf(you("a"), started, asked, finished, answer, started, finished).last!.quiet, false);
 });
 
 test("news that nobody started on isn't left ahead of the next turn", () => {

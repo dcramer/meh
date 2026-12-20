@@ -369,7 +369,7 @@ test("what woke a turn that had nothing for you has its icon", async () => {
     const { tab } = await host.open(scene);
     return tab.run<string[]>("return [...document.querySelectorAll('.fold > .mark .icon')].map((icon) => [...icon.classList].find((name) => name.startsWith('is-')))");
   };
-  assert.deepEqual([await icons("quiet"), await icons("timers")], [["is-pull"], ["is-wait"]]);
+  assert.deepEqual([await icons("quiet"), await icons("timers")], [["is-git-pull-request"], ["is-wait"]]);
 });
 
 test("a timer that went off for nothing leaves nothing to see", async () => {

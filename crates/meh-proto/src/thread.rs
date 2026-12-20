@@ -286,7 +286,11 @@ impl Summary {
                 self.sign_in = Some(text.clone());
                 self.waiting_since_ms = Some(event.at_ms);
             }
-            EventKind::TurnFinished { end, usage } => {
+            EventKind::TurnFinished {
+                end,
+                usage,
+                nothing_for_you,
+            } => {
                 self.running = false;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
                 self.due &= *end == TurnEnd::Finished;
@@ -296,12 +300,12 @@ impl Summary {
                 self.step = None;
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
-                } else if self.question.is_none() {
+                } else if self.question.is_none() && !nothing_for_you {
                     let said = self.said.take();
                     self.lately.answer = said.filter(|_| *end == TurnEnd::Finished);
                 }
                 let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
-                if says_something && self.parent.is_none() {
+                if says_something && !nothing_for_you && self.parent.is_none() {
                     self.is_unread_from(event.seq, None);
                 }
                 self.usage.add(&usage.all);
@@ -522,14 +526,13 @@ mod tests {
     }
 
     fn finished(end: TurnEnd) -> EventKind {
-        EventKind::TurnFinished {
+        EventKind::turn_finished(
             end,
-            usage: Usage {
+            Usage {
                 input: 5,
                 ..Usage::default()
-            }
-            .into(),
-        }
+            },
+        )
     }
 
     fn pr(state: PrState, checks: Checks, changes_requested: bool) -> EventKind {

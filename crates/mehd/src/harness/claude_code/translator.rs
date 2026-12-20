@@ -712,7 +712,7 @@ impl Translator {
                 error: error_text(result),
             },
         };
-        out.push(Output::Event(EventKind::TurnFinished { end, usage }));
+        out.push(Output::Event(EventKind::turn_finished(end, usage)));
         out
     }
 
@@ -917,7 +917,7 @@ mod tests {
                     Block::Text { text } => format!("say {text}"),
                     other => format!("{other:?}"),
                 },
-                EventKind::TurnFinished { end, usage } => {
+                EventKind::TurnFinished { end, usage, .. } => {
                     format!(
                         "{end:?} {} {}",
                         usage.all.output,
@@ -1620,10 +1620,7 @@ mod tests {
             error: "Overloaded".into(),
         };
         let usage = Usage::default();
-        let end = |end| EventKind::TurnFinished {
-            end,
-            usage: usage.into(),
-        };
+        let end = |end| EventKind::turn_finished(end, usage);
         assert_eq!(events(claude.message(&failed(), NOW)), [end(error)]);
 
         claude.begin();

@@ -638,10 +638,7 @@ impl Mock {
             StopThread::NAME => {
                 self.append_event(
                     thread,
-                    EventKind::TurnFinished {
-                        end: TurnEnd::Interrupted,
-                        usage: Usage::default().into(),
-                    },
+                    EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
                 );
                 reply(&())
             }

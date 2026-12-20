@@ -5,7 +5,8 @@ import type { Part } from "../src/words.ts";
 export const MINUTE = 60_000;
 export const usage: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 export const started: EventKind = { kind: "turn_started" };
-export const finished: EventKind = { kind: "turn_finished", outcome: "finished", usage };
+export const finished: Extract<EventKind, { kind: "turn_finished" }> = { kind: "turn_finished", outcome: "finished", usage };
+export const hadNothing: EventKind = { ...finished, nothing_for_you: true };
 export const interrupted: EventKind = { kind: "turn_finished", outcome: "interrupted", usage };
 export const failed: EventKind = { kind: "turn_finished", outcome: "failed", error: "No.", usage };
 

@@ -888,10 +888,10 @@ mod tests {
         };
         for output in [
             durable(DurableOutput::Event(EventKind::TurnStarted)),
-            durable(DurableOutput::Event(EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default().into(),
-            })),
+            durable(DurableOutput::Event(EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage::default(),
+            ))),
             durable(DurableOutput::HasNoPlans(true)),
             durable(DurableOutput::Session("s2".to_owned())),
             durable(DurableOutput::Title("Title".to_owned())),
@@ -1713,18 +1713,18 @@ mod tests {
             ),
             (
                 r#"{"kind":"turn_finished","outcome":"failed","error":"boom","usage":{"input":10,"output":5,"cache_read":0,"cache_write":0}}"#,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Failed {
+                EventKind::turn_finished(
+                    TurnEnd::Failed {
                         error: "boom".to_owned(),
                     },
-                    usage: Tally::from(Usage {
+                    Tally::from(Usage {
                         input: 10,
                         output: 5,
                         cache_read: 0,
                         cache_write: 0,
                         cost_micros: None,
                     }),
-                },
+                ),
             ),
         ];
         for (i, (event_json, kind)) in event_cases.into_iter().enumerate() {

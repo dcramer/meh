@@ -659,11 +659,7 @@ impl Desk {
                 event,
                 summary,
             } => {
-                let is_for_you = |why| {
-                    why != Why::Finished
-                        || !self.worker().had_nothing_for_you(thread).unwrap_or(false)
-                };
-                let alert = alert(&event.kind, &summary).filter(|(why, _)| is_for_you(*why));
+                let alert = alert(&event.kind, &summary);
                 let mut reports = vec![Report::Thread {
                     thread,
                     project,
@@ -1639,6 +1635,7 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
         } => Some((Why::Failed, format!("{title} stopped: {error}"))),
         EventKind::TurnFinished {
             end: TurnEnd::Finished,
+            nothing_for_you: false,
             ..
         } if summary.now().needs.is_none() => {
             let text = match (summary.now().doing, summary.background.first()) {
@@ -2004,8 +2001,8 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_starts_again_isnt_called_done() {
-        let kinds = |queued: bool| {
+    fn a_thread_that_starts_again_or_had_nothing_for_you_isnt_called_done() {
+        let kinds = |queued: bool, nothing_for_you: bool| {
             let created = EventKind::Created {
                 title: "Fix race".into(),
                 profile: ProfileId::made_at(1),
@@ -2025,17 +2022,20 @@ mod tests {
             let finished = EventKind::TurnFinished {
                 end: TurnEnd::Finished,
                 usage: Usage::default().into(),
+                nothing_for_you,
             };
             let message = queued.then_some(message);
             let turn = [EventKind::TurnStarted].into_iter().chain(message);
             [created].into_iter().chain(turn).chain([finished])
         };
-        let says = |queued| {
-            let events = (1..).zip(kinds(queued)).map(|(seq, kind)| Event {
-                seq,
-                at_ms: seq,
-                kind,
-            });
+        let says = |queued, nothing_for_you| {
+            let events = (1..)
+                .zip(kinds(queued, nothing_for_you))
+                .map(|(seq, kind)| Event {
+                    seq,
+                    at_ms: seq,
+                    kind,
+                });
             let events: Vec<_> = events.collect();
             let mut summary = Summary::start(&events[0]).unwrap();
             for event in &events[1..] {
@@ -2043,8 +2043,9 @@ mod tests {
             }
             alert(&events[events.len() - 1].kind, &summary).map(|(_, text)| text)
         };
-        assert_eq!(says(false).as_deref(), Some("Fix race is done"));
-        assert_eq!(says(true), None, "your next message starts it again");
+        assert_eq!(says(false, false).as_deref(), Some("Fix race is done"));
+        assert_eq!(says(true, false), None, "your next message starts it again");
+        assert_eq!(says(false, true), None, "there was nothing for you");
     }
 
     #[tokio::test]

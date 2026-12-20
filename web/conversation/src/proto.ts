@@ -106,7 +106,7 @@ export type EventKind =
   | { "kind": "paused", window: string, until_ms: number, auto_resume: boolean, tries_again: boolean, cut_off?: CutOff }
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }
-  | { "kind": "turn_finished", usage: Usage } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
+  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
   | { "kind": "pr_changed", pr: PullRequest, note: string }
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean, because?: string }

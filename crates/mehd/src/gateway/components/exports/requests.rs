@@ -144,10 +144,7 @@ fn a_test(now_ms: u64) -> Vec<super::span::Span> {
             id,
             content: vec![Block::text("Yes. meh can send your threads here.")],
         },
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: usage.into(),
-        },
+        EventKind::turn_finished(TurnEnd::Finished, usage),
     ];
     for (seq, kind) in (1..).zip(kinds) {
         let at_ms = if seq < 3 { began_ms } else { now_ms };

@@ -252,7 +252,7 @@ impl Translator {
 
         if turn["status"] == "failed" && is_signed_out(&turn["error"]["codexErrorInfo"]) {
             let end = TurnEnd::Interrupted;
-            let over = EventKind::TurnFinished { end, usage };
+            let over = EventKind::turn_finished(end, usage);
             return vec![Output::SignedOut, Output::Event(over)];
         }
         let error = &turn["error"];
@@ -272,7 +272,7 @@ impl Translator {
                 }
             }
         };
-        let over = EventKind::TurnFinished { end, usage };
+        let over = EventKind::turn_finished(end, usage);
         paused
             .into_iter()
             .chain([over])

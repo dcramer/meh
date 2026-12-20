@@ -36,7 +36,6 @@ export function moved(queue: readonly Queued[], { message, before }: Move): Queu
 export const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
 
 const CLOCKS_DIFFER_MS = 5000;
-const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;
 
 const ARCHIVED: Record<string, string> = {
   merged: ", because its pull request was merged",
@@ -75,7 +74,7 @@ export class Turns {
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
   #yourTurn: Of<"yourTurn"> | null = null;
-  #awaited: { wait: Wait; line: Of<"quiet"> } | null = null;
+  #awaited: { wait: Wait; line: Of<"waited"> } | null = null;
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
@@ -219,7 +218,7 @@ export class Turns {
         break;
       }
       case "compacted":
-        this.#push(this.#working(), { key, is: "quiet", text: "Compacted the conversation to make room." }, at);
+        this.#push(this.#working(), { key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
         this.#endStepGroups();
         break;
       case "waiting":
@@ -239,7 +238,7 @@ export class Turns {
         const isTold = this.#hasResultsOf(wait);
         this.#stopWaiting((one) => one === wait);
         if (!event.note || isTold) break;
-        const line = this.#say({ key, is: "quiet", text: event.note, isTimer: wait?.for.what === "time" }, at, this.#between(seq));
+        const line = this.#say({ key, is: "waited", text: event.note, isTimer: wait?.for.what === "time" }, at, this.#between(seq));
         this.#awaited = wait ? { wait, line } : null;
         break;
       }
@@ -532,7 +531,7 @@ export class Turns {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
       turn.begun = true;
       turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
-      for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") Object.assign(item, { is: "quiet" });
+      for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") item.isWork = true;
     }
     turn.state = "running";
     turn.workingSince = at;
@@ -557,11 +556,11 @@ export class Turns {
       this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
       turn.end = this.#stopped.item;
     }
-    this.#close(turn);
+    this.#close(turn, event.nothing_for_you);
     if (!isUnseen(turn)) this.#finishedAt = at;
   }
 
-  #close(turn: Turn) {
+  #close(turn: Turn, nothingForYou = false) {
     this.#cutOffSteps(turn);
     turn.state = "done";
     const unfinished = turn.items.findIndex((item) => item.is === "said" && item.live);
@@ -570,7 +569,7 @@ export class Turns {
       if (turn.answer === gone) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
     }
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
-    turn.quiet = wasForNobody(turn);
+    turn.quiet = nothingForYou;
     if (turn.answer?.is === "said" && !turn.quiet) {
       this.news++;
       this.#touch(turn, turn.answer);
@@ -823,12 +822,6 @@ function withoutIntroduction(content: Block[], sender: Sender | undefined): Bloc
 }
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
-
-function wasForNobody({ items, leadCount, answer, end }: Turn): boolean {
-  const isWoken = items.slice(0, leadCount).some(isNews);
-  if (!isWoken || end || answer?.is === "reply" || items.some((item) => item.is === "message" || item.is === "question")) return false;
-  return !answer || NOTHING_FOR_YOU.test(answer.content.map(({ block }) => (block.type === "text" ? block.text : "")).join(" "));
-}
 
 function count(turn: Turn, step: Step | undefined, sign: 1 | -1) {
   for (const file of step?.files ?? []) change(turn, file, sign);

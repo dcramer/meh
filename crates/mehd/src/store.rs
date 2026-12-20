@@ -104,7 +104,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 21] = [
+const STEPS: [Step; 22] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -157,6 +157,7 @@ const STEPS: [Step; 21] = [
     ),
     Step::Rewrite(smaller::make),
     Step::Sql(tidying::STEP),
+    Step::Code(turns::mark_those_with_nothing_for_you),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -543,19 +544,6 @@ impl Store {
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
         last_message(&self.db, thread)
-    }
-
-    pub fn last_answer(&self, thread: ThreadId) -> Result<Option<String>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
-             AND seq > coalesce((
-                 SELECT max(seq) FROM events
-                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
-             ), 0)
-             ORDER BY body ->> '$.kind' = 'replied' DESC, seq DESC LIMIT 1",
-        )?;
-        said(&mut query, thread)
     }
 
     pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
@@ -1233,7 +1221,8 @@ pub mod tests {
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
-                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220"
+                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
+                "50619220"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1307,10 +1296,7 @@ pub mod tests {
             store.reads().all().unwrap()[&thread].1.mark(),
             Mark::Running
         );
-        let end = EventKind::TurnFinished {
-            end: TurnEnd::Interrupted,
-            usage: Usage::default().into(),
-        };
+        let end = EventKind::turn_finished(TurnEnd::Interrupted, Usage::default());
         let (event, summary) = store.append(thread, 3, end).unwrap();
         assert_eq!((event.seq, summary.mark()), (3, Mark::Idle));
     }
@@ -1437,18 +1423,20 @@ pub mod tests {
     }
 
     #[test]
-    fn a_turn_that_said_nothing_has_no_answer() {
+    fn this_turn_is_what_came_since_the_last_one_ended() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let said = EventKind::AgentMessage {
             id: MessageId::made_at(1),
             content: vec![Block::text("Hi")],
         };
-        store.append(thread, 2, EventKind::TurnStarted).unwrap();
-        store.append(thread, 3, said).unwrap();
-        assert_eq!(store.last_answer(thread).unwrap().unwrap(), "Hi");
-        store.append(thread, 4, EventKind::TurnStarted).unwrap();
-        assert_eq!(store.last_answer(thread).unwrap(), None);
+        let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
+        for kind in [EventKind::TurnStarted, said, end] {
+            store.append(thread, 2, kind).unwrap();
+        }
+        assert_eq!(store.this_turn(thread).unwrap(), []);
+        let (began, _) = store.append(thread, 3, EventKind::TurnStarted).unwrap();
+        assert_eq!(store.this_turn(thread).unwrap(), [began]);
         assert_eq!(store.last_message(thread).unwrap().unwrap(), "Hi");
     }
 

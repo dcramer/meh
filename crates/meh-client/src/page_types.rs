@@ -347,10 +347,7 @@ fn told() -> Vec<Vec<Event>> {
         name: None,
         size: None,
     };
-    let over = || EventKind::TurnFinished {
-        end: TurnEnd::Finished,
-        usage: Usage::default().into(),
-    };
+    let over = || EventKind::turn_finished(TurnEnd::Finished, Usage::default());
     let question = id(1);
     let turns = [
         vec![

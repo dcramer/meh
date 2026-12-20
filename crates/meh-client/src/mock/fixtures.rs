@@ -627,17 +627,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     pr_log.push(
         now.saturating_sub(2 * HOUR + 34 * MINUTE),
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
                 input: 14_200,
                 output: 3_180,
                 cache_read: 98_400,
                 cache_write: 4_200,
                 cost_micros: Some(185_000),
-            }
-            .into(),
-        },
+            },
+        ),
     );
     pr_log.push(
         now.saturating_sub(2 * HOUR + 33 * MINUTE),
@@ -709,19 +708,18 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     fail_log.push(
         now.saturating_sub(51 * MINUTE),
-        EventKind::TurnFinished {
-            end: TurnEnd::Failed {
+        EventKind::turn_finished(
+            TurnEnd::Failed {
                 error: "Staging deployment failed with 403 Forbidden".into(),
             },
-            usage: Usage {
+            Usage {
                 input: 4_800,
                 output: 620,
                 cache_read: 12_000,
                 cache_write: 0,
                 cost_micros: Some(42_000),
-            }
-            .into(),
-        },
+            },
+        ),
     );
     index.threads.insert(fail_thread, fail_log.listed());
     let fail_notif = Notification {
@@ -798,17 +796,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     parent_log.push(
         now.saturating_sub(4 * HOUR + 19 * MINUTE),
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
                 input: 8_900,
                 output: 1_900,
                 cache_read: 41_000,
                 cache_write: 1_200,
                 cost_micros: Some(95_000),
-            }
-            .into(),
-        },
+            },
+        ),
     );
     index.threads.insert(parent_thread, parent_log.listed());
     threads.insert(parent_thread, parent_log);
@@ -849,17 +846,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     child_log.push(
         now.saturating_sub(4 * HOUR + 25 * MINUTE),
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
                 input: 3_200,
                 output: 840,
                 cache_read: 14_000,
                 cache_write: 0,
                 cost_micros: Some(31_000),
-            }
-            .into(),
-        },
+            },
+        ),
     );
     index.threads.insert(child_thread, child_log.listed());
     threads.insert(child_thread, child_log);
@@ -897,17 +893,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
     offline_log.push(
         now.saturating_sub(2 * DAY - 6 * MINUTE),
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
                 input: 2_100,
                 output: 450,
                 cache_read: 8_000,
                 cache_write: 0,
                 cost_micros: Some(18_000),
-            }
-            .into(),
-        },
+            },
+        ),
     );
     index.threads.insert(offline_thread, offline_log.listed());
     threads.insert(offline_thread, offline_log);
@@ -980,17 +975,16 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             );
             long_log.push(
                 at + 7000,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    usage: Usage {
+                EventKind::turn_finished(
+                    TurnEnd::Finished,
+                    Usage {
                         input: 5_000,
                         output: 1_200,
                         cache_read: 20_000,
                         cache_write: 500,
                         cost_micros: Some(50_000),
-                    }
-                    .into(),
-                },
+                    },
+                ),
             );
         }
         index.threads.insert(long_thread, long_log.listed());

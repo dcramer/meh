@@ -305,19 +305,16 @@ impl Actor {
 }
 
 pub(super) fn failed(error: &str) -> EventKind {
-    EventKind::TurnFinished {
-        end: TurnEnd::Failed {
+    EventKind::turn_finished(
+        TurnEnd::Failed {
             error: whole_sentence(error),
         },
-        usage: Usage::default().into(),
-    }
+        Usage::default(),
+    )
 }
 
 pub(super) fn stopped() -> EventKind {
-    EventKind::TurnFinished {
-        end: TurnEnd::Interrupted,
-        usage: Usage::default().into(),
-    }
+    EventKind::turn_finished(TurnEnd::Interrupted, Usage::default())
 }
 
 pub(super) fn didnt_get(name: &str, why: &str) -> EventKind {

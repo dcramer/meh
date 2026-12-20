@@ -80,10 +80,7 @@ impl Bench {
     fn turn(&mut self, end: TurnEnd) -> &mut Self {
         let usage = Usage::default();
         self.hears(EventKind::TurnStarted)
-            .hears(EventKind::TurnFinished {
-                end,
-                usage: usage.into(),
-            })
+            .hears(EventKind::turn_finished(end, usage))
     }
 
     fn row(&self) -> &Row {
@@ -230,10 +227,7 @@ fn a_thread_that_works_again_keeps_what_you_havent_read_and_rings_once_for_it() 
     assert_eq!(bench.what(), &Happened::Finished);
     let usage = Usage::default();
     let end = TurnEnd::Finished;
-    bench.hears(EventKind::TurnFinished {
-        end,
-        usage: usage.into(),
-    });
+    bench.hears(EventKind::turn_finished(end, usage));
     assert!(bench.row().rang);
     let error = "gone".into();
     bench.turn(TurnEnd::Failed { error });
@@ -326,10 +320,7 @@ fn a_reason_to_look_comes_with_those_words_and_isnt_a_failure() {
 #[test]
 fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
     const WHY: &str = "maria asked for changes on #65.";
-    let ends = |end| EventKind::TurnFinished {
-        end,
-        usage: Usage::default().into(),
-    };
+    let ends = |end| EventKind::turn_finished(end, Usage::default());
     let paused = |cut_off| EventKind::Paused {
         window: String::new(),
         until_ms: MINUTE,

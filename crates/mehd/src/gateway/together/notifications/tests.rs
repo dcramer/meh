@@ -64,11 +64,8 @@ impl Home {
 
     fn fails(&self) -> Result<()> {
         let end = TurnEnd::Failed { error: "no".into() };
-        let usage = Usage::default().into();
-        self.hears([
-            EventKind::TurnStarted,
-            EventKind::TurnFinished { end, usage },
-        ])
+        let usage = Usage::default();
+        self.hears([EventKind::TurnStarted, EventKind::turn_finished(end, usage)])
     }
 
     fn asks(&self) {

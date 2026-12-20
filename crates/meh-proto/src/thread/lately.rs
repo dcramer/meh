@@ -257,10 +257,7 @@ mod tests {
     }
 
     fn over() -> EventKind {
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default().into(),
-        }
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default())
     }
 
     fn says(text: &str) -> EventKind {

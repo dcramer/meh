@@ -36,7 +36,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Arrival, Fact, State, What, arrives, look_again_at};
+use meh_thread::{Arrival, Fact, State, What, arrives, had_nothing_for_you, look_again_at};
 use process::{Next, Process};
 use std::{
     collections::VecDeque,
@@ -1053,27 +1053,20 @@ impl Actor {
                 change.and(self.is_sure(&mut local));
                 change.events.push(kind);
             }
-            EventKind::TurnFinished { end, usage } => {
+            EventKind::TurnFinished { end, usage, .. } => {
                 change.and(self.is_sure(&mut local));
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
-                let had_nothing = went_well
-                    && self.summary.unread.is_none()
-                    && self
-                        .shared
-                        .had_nothing_for_you(self.thread)
-                        .unwrap_or(false);
+                let nothing_for_you = went_well && self.had_nothing_for_you();
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
-                change.events.push(kind);
-                if had_nothing {
-                    change.events.push(EventKind::Unread {
-                        unread: false,
-                        because: None,
-                    });
-                }
+                change.events.push(EventKind::TurnFinished {
+                    end: end.clone(),
+                    usage: usage.clone(),
+                    nothing_for_you,
+                });
                 if self.summary.sign_in.is_some() {
                     change.and(self.what_it_leaves(None));
                     self.process.leave();
@@ -1093,6 +1086,12 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
+    }
+
+    fn had_nothing_for_you(&self) -> bool {
+        let turn = self.shared.store.with(|store| store.this_turn(self.thread));
+        crate::log_error("couldn't read a turn", turn)
+            .is_some_and(|turn| had_nothing_for_you(&turn))
     }
 
     fn finished_plan(&self) -> Option<EventKind> {

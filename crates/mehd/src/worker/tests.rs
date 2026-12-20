@@ -5,7 +5,7 @@ use super::{
         asking::SHOULD_HAVE_READ_IT_WITHIN,
         cut_off::MOST_CUT_OFFS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
-        handing::{MOST_NOTED, NOBODY_ASKED},
+        handing::MOST_NOTED,
         process::STARTS_WITHIN,
         starting_over::{MOST_DONE, MOST_SAID},
     },
@@ -33,6 +33,7 @@ use meh_proto::{
     thread::{Doing, Mark},
 };
 use meh_testing::passes;
+use meh_thread::{NOBODY_ASKED, NOTHING_FOR_YOU};
 use meh_thread::{Other, PrNews};
 use std::{
     collections::BTreeMap, path::Path, process::Command as Process, sync::PoisonError,
@@ -682,10 +683,7 @@ impl Runtime for Fake {
 }
 
 fn finished(end: TurnEnd) -> EventKind {
-    EventKind::TurnFinished {
-        end,
-        usage: Usage::default().into(),
-    }
+    EventKind::turn_finished(end, Usage::default())
 }
 
 fn one_turn() -> Limits {
@@ -1223,10 +1221,10 @@ async fn a_big_picture_reaches_the_agent() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.fake.say(EventKind::TurnFinished {
-        end: TurnEnd::Finished,
-        usage: Usage::default().into(),
-    });
+    bench.fake.say(EventKind::turn_finished(
+        TurnEnd::Finished,
+        Usage::default(),
+    ));
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
@@ -2314,10 +2312,7 @@ async fn an_agent_is_told_what_was_counted_in_its_session_so_far() {
             ..Usage::default()
         };
         let end = TurnEnd::Finished;
-        bench.fake.say(EventKind::TurnFinished {
-            end,
-            usage: usage.into(),
-        });
+        bench.fake.say(EventKind::turn_finished(end, usage));
         bench.until(is_over).await;
         bench.is_settled().await;
         bench.restart();
@@ -2878,10 +2873,7 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
             ..Usage::default()
         };
         let end = TurnEnd::Finished;
-        bench.fake.say(EventKind::TurnFinished {
-            end,
-            usage: usage.into(),
-        });
+        bench.fake.say(EventKind::turn_finished(end, usage));
         bench.until(is_over).await;
     };
     uses(&mut bench, "two", 100).await;
@@ -4298,33 +4290,51 @@ async fn a_turn_nobody_asked_for_may_end_without_a_reply() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     let say = |text: &str| EventKind::AgentMessage {
         id: MessageId::made_at(1),
         content: vec![Block::text(text)],
     };
-    let nothing = |bench: &Bench| bench.worker.had_nothing_for_you(thread).unwrap();
+    let had_nothing = async |bench: &mut Bench| {
+        let mut had = None;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| {
+                if let EventKind::TurnFinished {
+                    nothing_for_you, ..
+                } = kind
+                {
+                    had = Some(*nothing_for_you);
+                }
+                had.is_some()
+            })
+            .await;
+        had.unwrap()
+    };
     bench.fake.say(say(NOTHING_FOR_YOU));
-    bench.fake.say(finished(TurnEnd::Finished));
-    bench.until(is_over).await;
-    assert!(!nothing(&bench), "you asked for this one");
-    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert!(!had_nothing(&mut bench).await, "you asked for this one");
+    let unread = |bench: &Bench| bench.worker.summary(thread).unwrap().unread;
+    let first = unread(&bench).unwrap();
+    bench.worker.read(thread, first).await.unwrap();
 
     for (said, is_nothing) in [
         (None, true),
         (Some("**Nothing for you**"), true),
         (Some("It's merged."), false),
     ] {
-        bench.worker.wake(thread, "news".into()).await.unwrap();
+        let awaited = Wait {
+            what: threads(&[ThreadId::made_at(1)]),
+            ..wait("a")
+        };
+        bench.worker.wait(thread, awaited.clone()).await.unwrap();
+        bench.worker.know(thread, over(&[awaited])).await.unwrap();
         bench.started().await;
         let heard = bench.fake.heard().pop().unwrap();
-        assert_eq!(heard, format!("send news\n\n{NOBODY_ASKED}"));
+        assert!(heard.ends_with(&format!("\n\n{NOBODY_ASKED}")), "{heard}");
         if let Some(said) = said {
             bench.fake.say(say(said));
         }
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench.until(is_over).await;
-        assert_eq!(nothing(&bench), is_nothing, "{said:?}");
+        assert_eq!(had_nothing(&mut bench).await, is_nothing, "{said:?}");
+        assert_eq!(unread(&bench).is_none(), is_nothing, "{said:?}");
     }
 }
 
@@ -4354,6 +4364,10 @@ async fn a_result_is_unread_until_you_read_that_far() {
         }
         bench.worker.wake(thread, "news".into()).await.unwrap();
         bench.started().await;
+        bench.fake.say(EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text(NOTHING_FOR_YOU)],
+        });
         bench.fake.say(finished(TurnEnd::Finished));
         bench.until(is_over).await;
         bench.worker.pin(thread, was_unread).await.unwrap();

@@ -122,10 +122,7 @@ impl Office {
                 id,
                 content: content("Done"),
             },
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default().into(),
-            },
+            EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
         ];
         let at = |(seq, kind)| Event {
             seq,

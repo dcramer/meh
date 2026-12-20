@@ -99,10 +99,7 @@ fn step(id: &str, status: StepStatus, helper: Option<&str>) -> EventKind {
 }
 
 fn finished() -> EventKind {
-    EventKind::TurnFinished {
-        end: TurnEnd::Finished,
-        usage: Usage::default().into(),
-    }
+    EventKind::turn_finished(TurnEnd::Finished, Usage::default())
 }
 
 fn says_of<'a>(span: &'a Span, name: &str) -> Option<&'a Said> {
@@ -286,12 +283,12 @@ fn a_restart_cuts_off_what_was_going_on_and_the_turn_goes_on_after_it() {
             (5000, EventKind::TurnStarted),
             (
                 9000,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Failed {
+                EventKind::turn_finished(
+                    TurnEnd::Failed {
                         error: "It broke".into(),
                     },
-                    usage: Usage::default().into(),
-                },
+                    Usage::default(),
+                ),
             ),
         ],
     );

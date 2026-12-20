@@ -42,7 +42,7 @@ pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     loop {
         let update = meh_testing::soon(updates.recv()).await;
         if let Update::Event { event, .. } = update.unwrap()
-            && let EventKind::TurnFinished { end, usage } = event.kind
+            && let EventKind::TurnFinished { end, usage, .. } = event.kind
         {
             return (end, usage.all);
         }

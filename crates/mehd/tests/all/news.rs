@@ -173,10 +173,7 @@ impl Office {
     }
 
     async fn finishes(&self, thread: ThreadId) {
-        let end = EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default().into(),
-        };
+        let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
         self.says(thread, end).await;
     }
 }

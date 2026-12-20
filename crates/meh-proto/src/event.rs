@@ -260,17 +260,28 @@ impl Wait {
     }
 }
 
+impl EventKind {
+    pub fn turn_finished(end: TurnEnd, usage: impl Into<Tally>) -> Self {
+        Self::TurnFinished {
+            end,
+            usage: usage.into(),
+            nothing_for_you: false,
+        }
+    }
+}
+
 impl Awaited {
     pub fn is_same_as(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Threads { threads }, Self::Threads { threads: others }) => {
+        match self {
+            Self::Threads { threads } => {
+                let Self::Threads { threads: others } = other else {
+                    return false;
+                };
                 threads.iter().all(|thread| others.contains(thread))
                     && others.iter().all(|thread| threads.contains(thread))
             }
-            (Self::Checks, Self::Checks)
-            | (Self::Review, Self::Review)
-            | (Self::Time, Self::Time) => true,
-            _ => false,
+            Self::Checks | Self::Review | Self::Time => self == other,
+            Self::Unknown => false,
         }
     }
 }
@@ -613,6 +624,8 @@ pub enum EventKind {
         end: TurnEnd,
         #[cfg_attr(feature = "typescript", ts(as = "Usage"))]
         usage: Tally,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nothing_for_you: bool,
     },
     PrChanged {
         pr: PullRequest,

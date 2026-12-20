@@ -1642,10 +1642,10 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                                 thread: t_old,
                                 output: SessionOutput::Durable(NumberedOutput {
                                     seq: 3,
-                                    output: DurableOutput::Event(EventKind::TurnFinished {
-                                        end: TurnEnd::Finished,
-                                        usage: Default::default(),
-                                    }),
+                                    output: DurableOutput::Event(EventKind::turn_finished(
+                                        TurnEnd::Finished,
+                                        meh_proto::event::Usage::default(),
+                                    )),
                                 }),
                             });
                         });

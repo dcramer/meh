@@ -179,14 +179,13 @@ impl Session for Echo {
                 cut_off: None,
             }
         } else {
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage {
+            EventKind::turn_finished(
+                TurnEnd::Finished,
+                Usage {
                     output: EACH_TURN_USES,
                     ..Usage::default()
-                }
-                .into(),
-            }
+                },
+            )
         };
         self.send_durable(DurableOutput::Event(EventKind::TurnStarted));
         self.send_durable(heard);

@@ -165,10 +165,7 @@ impl Translator {
                 }
             }
         };
-        outputs.push(Output::Event(EventKind::TurnFinished {
-            end,
-            usage: usage.into(),
-        }));
+        outputs.push(Output::Event(EventKind::turn_finished(end, usage)));
         outputs
     }
 
@@ -550,7 +547,7 @@ mod tests {
             agent.count(&json!({"usage": usage}));
             let last = events(agent.finish(Ok(json!({"stopReason": "end_turn"})), false, NOW));
             match last.last() {
-                Some(EventKind::TurnFinished { end, usage }) => {
+                Some(EventKind::TurnFinished { end, usage, .. }) => {
                     assert_eq!(*end, TurnEnd::Finished);
                     (usage.all.input, usage.all.output, usage.all.cache_read)
                 }

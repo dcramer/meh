@@ -71,10 +71,7 @@ struct Member {
 }
 
 fn turn_ends(end: TurnEnd) -> EventKind {
-    EventKind::TurnFinished {
-        end,
-        usage: Usage::default().into(),
-    }
+    EventKind::turn_finished(end, Usage::default())
 }
 
 impl Crowd {

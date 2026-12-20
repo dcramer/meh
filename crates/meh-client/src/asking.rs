@@ -307,12 +307,12 @@ mod tests {
 
     #[test]
     fn it_says_why_no_answer_came() {
-        let failed = EventKind::TurnFinished {
-            end: TurnEnd::Failed {
+        let failed = EventKind::turn_finished(
+            TurnEnd::Failed {
                 error: "secret".to_owned(),
             },
-            usage: Usage::default().into(),
-        };
+            Usage::default(),
+        );
         let own = MessageId::made_at(2);
         let (spans, _) = after(own, vec![said(own, false), failed]);
         assert_eq!(outcome(&spans), Some("agent_failed"));

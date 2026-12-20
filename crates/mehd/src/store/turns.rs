@@ -1,10 +1,11 @@
-use super::{Failure, Reads, Result, StoreError, read_summary};
+use super::{Failure, Reads, Result, Store, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
-    event::{Event, EventKind},
+    event::{Event, EventKind, TurnEnd},
     id::ThreadId,
     outline::{Skipped, Turn, outline},
 };
+use meh_thread::had_nothing_for_you;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +134,35 @@ pub fn number_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> 
     Ok(())
 }
 
+pub fn mark_those_with_nothing_for_you(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let turns = {
+        let mut query = tx.prepare("SELECT thread, first, last FROM turns")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<rusqlite::Result<Vec<(String, i64, i64)>>>()?
+    };
+    for (thread, first, last) in turns {
+        let Ok(id) = thread.parse() else {
+            continue;
+        };
+        let Ok(turn) = said_from(tx, id, first, last) else {
+            tracing::warn!("left a turn that can't be read as it was");
+            continue;
+        };
+        let went_well = turn.last().is_some_and(|event| {
+            let end = TurnEnd::Finished;
+            matches!(&event.kind, EventKind::TurnFinished { end: its, .. } if *its == end)
+        });
+        if went_well && had_nothing_for_you(&turn) {
+            tx.execute(
+                "UPDATE events SET body = json_set(body, '$.nothing_for_you', json('true'))
+                 WHERE thread = ?1 AND seq = ?2",
+                params![thread, last],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn last_finished(db: &Connection, thread: ThreadId) -> Result<i64> {
     let mut query =
         db.prepare_cached("SELECT last FROM turns WHERE thread = ?1 ORDER BY first DESC LIMIT 1")?;
@@ -150,12 +180,34 @@ fn between(db: &Connection, thread: ThreadId, first: i64, last: i64) -> Result<V
     rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
 }
 
+fn said_from(db: &Connection, thread: ThreadId, first: i64, last: i64) -> Result<Vec<Event>> {
+    let mut query = db.prepare_cached(
+        "SELECT body FROM events WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3
+         AND body ->> '$.kind' <> 'step' ORDER BY seq",
+    )?;
+    let rows = query.query_map(params![thread.to_string(), first, last], |row| {
+        row.get::<_, String>(0)
+    })?;
+    rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
+}
+
 fn in_brief(events: Vec<Event>) -> Option<Turn> {
     Some(Turn {
         first: events.first()?.seq,
         last: events.last()?.seq,
         events: events.into_iter().map(Event::brief).collect(),
     })
+}
+
+impl Store {
+    pub fn this_turn(&self, thread: ThreadId) -> Result<Vec<Event>> {
+        said_from(
+            &self.db,
+            thread,
+            last_finished(&self.db, thread)? + 1,
+            LONGEST,
+        )
+    }
 }
 
 impl Reads<'_> {
@@ -237,8 +289,8 @@ mod tests {
     use crate::migrate::migrate;
     use meh_proto::{
         content::Block,
-        event::{Step, StepKind, StepStatus, TurnEnd, Usage},
-        id::MessageId,
+        event::{Step, StepKind, StepStatus, Usage, WaitEnd},
+        id::{MessageId, WaitId},
     };
 
     fn turn(said: &str) -> [EventKind; 4] {
@@ -257,10 +309,7 @@ mod tests {
             id: MessageId::made_at(1),
             content: vec![Block::text(said)],
         };
-        let end = EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default().into(),
-        };
+        let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
         [EventKind::TurnStarted, EventKind::Step(step), says, end]
     }
 
@@ -315,10 +364,7 @@ mod tests {
         };
         for (at_ms, output) in [(10, 5), (20, 7)] {
             let [started, step, says, _] = turn("one");
-            let end = EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: used(output).into(),
-            };
+            let end = EventKind::turn_finished(TurnEnd::Finished, used(output));
             for kind in [started, step, says, end] {
                 store.append(thread, at_ms, kind).unwrap();
             }
@@ -354,6 +400,46 @@ mod tests {
         assert_eq!((last.first, last.last), (6, 6));
         store.append(thread, 1, turn("two")[3].clone()).unwrap();
         assert_eq!(store.reads().turn(thread, 99).unwrap(), None);
+    }
+
+    #[test]
+    fn turns_from_before_with_nothing_for_you_are_marked() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..21]).unwrap();
+        let mut store = Store::of(db, None);
+        let (thread, _) = with_thread(&mut store);
+        let asked = EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Look")],
+            device: None,
+            queued: false,
+            from: None,
+        };
+        let over = EventKind::WaitOver {
+            id: WaitId::made_at(1),
+            end: WaitEnd::Happened,
+            note: "60 minutes passed.".into(),
+        };
+        for (first, said) in [
+            (&asked, "Nothing for you."),
+            (&over, "Nothing for you."),
+            (&over, "It's merged."),
+        ] {
+            for kind in [first.clone()].into_iter().chain(turn(said)) {
+                store.append(thread, 1, kind).unwrap();
+            }
+        }
+        migrate(&mut store.db, None, &STEPS).unwrap();
+        let page = store.reads().turn_page(thread, None, 5).unwrap();
+        let ends = page.turns.iter().filter_map(|turn| turn.events.last());
+        let had_nothing = ends.map(|event| match event.kind {
+            EventKind::TurnFinished {
+                nothing_for_you, ..
+            } => nothing_for_you,
+            _ => panic!("{event:?}"),
+        });
+        assert_eq!(had_nothing.collect::<Vec<_>>(), [false, true, false]);
+        has_all_events(&page);
     }
 
     #[test]

@@ -24,8 +24,8 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
-  | { is: "note"; text: string; isDone?: boolean }
-  | { is: "quiet"; text: string; isDone?: boolean; isTimer?: boolean }
+  | { is: "note"; text: string; isDone?: boolean; isWork?: boolean }
+  | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
   | { is: "away"; seq: number }
@@ -88,9 +88,10 @@ function isTalk(item: Item): boolean {
     case "message":
     case "reply":
     case "question":
-    case "note":
     case "yourTurn":
       return true;
+    case "note":
+      return !item.isWork;
     case "contact":
       return item.did === "started";
     case "pause":
@@ -118,12 +119,12 @@ export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "re
   return settled ? (items.filter(isAnswer).at(-1) ?? null) : null;
 }
 
-export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";
+export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" || item.is === "subthreads";
 
-export const isTimer = (item: Item | undefined) => item?.is === "quiet" && item.isTimer === true;
+export const isTimer = (item: Item | undefined) => item?.is === "waited" && item.isTimer;
 
-export function wokenBy({ items, leadCount }: Turn): ItemOf<"pr"> | ItemOf<"quiet"> | undefined {
-  return items.slice(0, leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
+export function wokenBy({ items, leadCount }: Turn): ItemOf<"pr"> | ItemOf<"waited"> | undefined {
+  return items.slice(0, leadCount).findLast((item) => item.is === "pr" || item.is === "waited");
 }
 
 export function isUnseen(turn: Turn): boolean {

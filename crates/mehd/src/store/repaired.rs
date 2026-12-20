@@ -105,10 +105,7 @@ mod tests {
         let mut store = Store::of(db, None);
         let (thread, _) = with_thread(&mut store);
         for usage in turns {
-            let end = EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: (*usage).into(),
-            };
+            let end = EventKind::turn_finished(TurnEnd::Finished, *usage);
             for kind in [EventKind::TurnStarted, end] {
                 store.append(thread, at_ms, kind).unwrap();
             }

@@ -82,10 +82,7 @@ impl Session for Echo {
             self.send_durable(heard);
             return Box::pin(async { Ok(()) });
         }
-        let finished = EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default().into(),
-        };
+        let finished = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
         let asked = EventKind::Asked {
             id: QuestionId::made_at(now_ms()),
             question: "In place?".into(),

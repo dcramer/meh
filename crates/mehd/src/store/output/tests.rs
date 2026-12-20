@@ -106,10 +106,7 @@ fn every_kind_of_output() -> Vec<EventKind> {
             }],
             by: "show".into(),
         },
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default().into(),
-        },
+        EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
         EventKind::TurnStarted,
         printed(&"still going\n".repeat(300)),
         printed(&STANDARD.encode(noise(60_000))),

@@ -327,14 +327,8 @@ pub fn every_kind() -> Vec<EventKind> {
             text: text(),
             told: true,
         },
-        EventKind::TurnFinished {
-            end: failed,
-            usage: usage.into(),
-        },
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: usage.into(),
-        },
+        EventKind::turn_finished(failed, usage),
+        EventKind::turn_finished(TurnEnd::Finished, usage),
         EventKind::PrChanged { pr, note: text() },
         EventKind::Pinned { pinned: true },
         EventKind::Unread {

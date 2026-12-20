@@ -329,13 +329,9 @@ fn archive(listed: &Listed, why: Archived) -> Vec<EventKind> {
     if listed.summary.archived.is_some() {
         return vec![];
     }
-    let stops = listed
-        .status
-        .is_in_a_turn()
-        .then(|| EventKind::TurnFinished {
-            end: TurnEnd::Interrupted,
-            usage: meh_proto::event::Usage::default().into(),
-        });
+    let stops = listed.status.is_in_a_turn().then(|| {
+        EventKind::turn_finished(TurnEnd::Interrupted, meh_proto::event::Usage::default())
+    });
     stops
         .into_iter()
         .chain([EventKind::Archived { why }])

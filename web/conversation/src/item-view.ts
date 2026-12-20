@@ -69,16 +69,13 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
   return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
 }
 
-const noteMark = (item: ItemOf<"note" | "quiet">): IconName => (isTimer(item) ? "wait" : item.isDone ? "done" : "note");
-
-export function drawMark(item: ItemOf<"pr" | "quiet"> | undefined): SVGSVGElement {
-  if (item?.is === "pr") return prIcon(item.pr);
-  return icon(item ? noteMark(item) : "note");
+export function drawMark(item: ItemOf<"pr" | "waited"> | undefined): SVGSVGElement {
+  return item?.is === "pr" ? prIcon(item.pr) : icon(isTimer(item) ? "wait" : "note");
 }
 
 const TRY_AGAIN_MS = 10_000;
 
-type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "yourTurn" | "contact" | "stopped" | "failed";
+type Line = "question" | "pause" | "pr" | "model" | "note" | "waited" | "yourTurn" | "contact" | "stopped" | "failed";
 
 export class LineView implements ItemView {
   readonly el: HTMLElement;
@@ -115,13 +112,14 @@ export class LineView implements ItemView {
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);
-        return [prIcon(item.pr), ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
+        return [drawMark(item), ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
       }
       case "model":
         return ["model", words.modelChanged(item.choice, profile, names)];
       case "note":
-      case "quiet":
-        return [noteMark(item), ...drawSaid(item.text, send)];
+        return [item.isDone ? "done" : "note", ...drawSaid(item.text, send)];
+      case "waited":
+        return [drawMark(item), ...drawSaid(item.text, send)];
       case "yourTurn":
         return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {

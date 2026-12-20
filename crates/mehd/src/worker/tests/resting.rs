@@ -145,10 +145,7 @@ async fn an_agent_that_rested_goes_on_from_all_that_was_counted() {
         output: 100,
         ..Usage::default()
     };
-    bench.fake.say(EventKind::TurnFinished {
-        end,
-        usage: usage.into(),
-    });
+    bench.fake.say(EventKind::turn_finished(end, usage));
     bench.closes(1).await;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -160,13 +157,14 @@ async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() 
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let ends = |output| EventKind::TurnFinished {
-        end: TurnEnd::Finished,
-        usage: Usage {
-            output,
-            ..Usage::default()
-        }
-        .into(),
+    let ends = |output| {
+        EventKind::turn_finished(
+            TurnEnd::Finished,
+            Usage {
+                output,
+                ..Usage::default()
+            },
+        )
     };
     bench.fake.say(ends(100));
     bench.closes(1).await;

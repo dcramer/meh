@@ -53,12 +53,12 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
             );
             mock.append_event(
                 thread,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Failed {
+                EventKind::turn_finished(
+                    TurnEnd::Failed {
                         error: "Tests failed in mock run".into(),
                     },
-                    usage: sample_usage(1),
-                },
+                    sample_usage(1),
+                ),
             );
             mock.push_alert(thread, Why::Failed, "Tests failed in mock run");
             return;
@@ -94,10 +94,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
             );
             mock.append_event(
                 thread,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    usage: sample_usage(1),
-                },
+                EventKind::turn_finished(TurnEnd::Finished, sample_usage(1)),
             );
             mock.push_alert(thread, Why::Finished, "Finished quick check");
             return;
@@ -170,10 +167,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
             );
             mock.append_event(
                 thread,
-                EventKind::TurnFinished {
-                    end: TurnEnd::Finished,
-                    usage: sample_usage(2),
-                },
+                EventKind::turn_finished(TurnEnd::Finished, sample_usage(2)),
             );
             mock.push_alert(thread, Why::Finished, format!("Opened PR #{number}"));
             return;
@@ -235,10 +229,7 @@ pub fn respond_to_answer(mock: Mock, thread: ThreadId, answer: String) {
         );
         mock.append_event(
             thread,
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: sample_usage(2),
-            },
+            EventKind::turn_finished(TurnEnd::Finished, sample_usage(2)),
         );
         mock.push_alert(thread, Why::Finished, "Finished after your answer");
     });
