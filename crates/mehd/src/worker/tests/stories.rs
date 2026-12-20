@@ -14,28 +14,6 @@ const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, mov
                      compact, compact, gasp, swallow";
 const ENDING: [&str; 6] = ["recover", "answer", "end", "send", "finish", "finish"];
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_story_)'";
-const ONCE_WENT_WRONG: [&str; 20] = [
-    "send, hear, hear, crash, die, hear, finish, lose with locked 14 0",
-    "send, ask natively, quit, refuse, answer, ask",
-    "send, stop, quit with locked 2 5",
-    "archive, send, finish, doubt, send, edit, send, crash, send, stop with locked 17 2",
-    "send, stop, archive, hear",
-    "send, stop, hear with full 5 3",
-    "check, wait, send, step, app, ask, answer, finish, lose with locked 4 3",
-    "app, send, refuse with locked 4 1",
-    "app, hear, lose, finish, ask with locked 11 5",
-    "hear, crash, check, crash with full 8 2",
-    "send, linger, stop, limit",
-    "send, hear, limit, stop with locked 7 1",
-    "send, edit, send, edit, app, limit, stop with locked 11 5",
-    "send, send, linger, stop, check, ask natively, quit with full 9 5",
-    "hear, app, wait, edit, lose, edit with full 10 1",
-    "deaf, send, stop",
-    "deaf, send, send, recover, stop",
-    "send, eager, send, stop",
-    "send, archive",
-    "send, eager, send, archive",
-];
 const MOST_TURNS_IT_TAKES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -819,12 +797,39 @@ async fn plays_as_written(story: &str) -> Checked {
     plays(&steps, 1, fault).await
 }
 
-#[tokio::test(start_paused = true)]
-async fn stories_that_once_went_wrong_go_well() {
-    for story in ONCE_WENT_WRONG {
-        let played = plays_as_written(story).await;
-        played.unwrap_or_else(|why| panic!("{story}: {why}"));
-    }
+macro_rules! once_went_wrong {
+    ($($name:ident => $story:literal,)*) => {
+        $(
+            #[tokio::test(start_paused = true)]
+            async fn $name() {
+                let played = plays_as_written($story).await;
+                played.unwrap_or_else(|why| panic!("{}: {why}", $story));
+            }
+        )*
+    };
+}
+
+once_went_wrong! {
+    once_went_wrong_01 => "send, hear, hear, crash, die, hear, finish, lose with locked 14 0",
+    once_went_wrong_02 => "send, ask natively, quit, refuse, answer, ask",
+    once_went_wrong_03 => "send, stop, quit with locked 2 5",
+    once_went_wrong_04 => "archive, send, finish, doubt, send, edit, send, crash, send, stop with locked 17 2",
+    once_went_wrong_05 => "send, stop, archive, hear",
+    once_went_wrong_06 => "send, stop, hear with full 5 3",
+    once_went_wrong_07 => "check, wait, send, step, app, ask, answer, finish, lose with locked 4 3",
+    once_went_wrong_08 => "app, send, refuse with locked 4 1",
+    once_went_wrong_09 => "app, hear, lose, finish, ask with locked 11 5",
+    once_went_wrong_10 => "hear, crash, check, crash with full 8 2",
+    once_went_wrong_11 => "send, linger, stop, limit",
+    once_went_wrong_12 => "send, hear, limit, stop with locked 7 1",
+    once_went_wrong_13 => "send, edit, send, edit, app, limit, stop with locked 11 5",
+    once_went_wrong_14 => "send, send, linger, stop, check, ask natively, quit with full 9 5",
+    once_went_wrong_15 => "hear, app, wait, edit, lose, edit with full 10 1",
+    once_went_wrong_16 => "deaf, send, stop",
+    once_went_wrong_17 => "deaf, send, send, recover, stop",
+    once_went_wrong_18 => "send, eager, send, stop",
+    once_went_wrong_19 => "send, archive",
+    once_went_wrong_20 => "send, eager, send, archive",
 }
 
 #[tokio::test(start_paused = true)]
