@@ -45,28 +45,7 @@ listened to. `FrameTests` runs [`escape.mjs`](../scripts/look/escape.mjs), which
 
 ## Building and checking it
 
-**Use `./dev ios`, never `xcodebuild`.** It carries the cache, the signer, the cleanup and the slots that agents on one Mac
-share. On a Mac, it lists every command.
-
-- **Work on the Mac build.** It takes seconds, and a simulator takes minutes and gigabytes. Use that only for the keyboard,
-  the edge swipe, safe areas, notifications and iPhone-sized pictures.
-- **Every platform difference sits in `ios/Platform`,** so the Mac build tells the truth about the phone.
-- **`./dev ios look start` first,** for a throwaway gateway that shots pair with. Then `./dev ios shot thread dark`.
-- **`./dev ios qa` walks through everything a person does,** with a picture of each step in `target/ios-qa/shots`. Look at
-  them: a step can pass while the screen is wrong.
-- **`./dev ios uitest`** is for real swipes, turning, folding and Apple's accessibility audit. On macOS 27 it needs Xcode 27.
-- **Quit an app you opened for a person** when they're done. It holds a slot.
-- **Nothing may wait for a click.** Sign with the Apple Development certificate, never ad hoc, or macOS asks again.
-
-Traps in tests:
-
-- **The driver finds controls by `.named(…)`.** What's hidden must be hidden from accessibility too.
-- **On the Mac build, XCUITest's taps report success and reach nothing.**
-- **`typeText` types an arrow as a letter.** Use `typeKey`, and `typeKey("\n")` for Enter.
-- **On the Duo no plain key arrives,** its screenshots lie on their side, and `simctl io screenshot` needs `--display`.
-- **Apple's speech engine and Metal aren't in the simulator.** `-MehHears <recording.wav>` stands in for a microphone in a
-  debug build.
-- **Wait for an element,** never for `simctl launch` to return.
+Use the [`ios` skill](../.agents/skills/ios/SKILL.md) and `./dev ios` (never `xcodebuild`).
 
 ## Once per Mac, by a person
 

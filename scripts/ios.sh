@@ -26,15 +26,16 @@ usage() {
 ./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
 ./dev ios testflight             build the iPhone app for the App Store, signed by Xcode's account, and upload
                                  it to TestFlight. Its build number is the count of commits
-./dev ios uitest [Test]          run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
-                                 accessibility audit, against a fresh throwaway gateway
+./dev ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
+                                 accessibility audit, against a fresh throwaway gateway. Pass one or more classes
+                                 or methods, such as LayoutTests or ThreadTests/testAThreadIsRenamedPinnedAndArchived
   --on iphone|ipad|duo           for sim, sim stop, qa and uitest: which simulator. An iPhone 17 Pro, an iPad mini
                                  or an iPhone Duo. Each is the checkout's own
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, sidebar, jump, thread, new, usage, settings, devices or notifications, the look
-                                 dark or light. All but pair need ./dev ios look start first
+                                 pair, sidebar, jump, thread, new, usage, settings, profile, devices or
+                                 notifications, the look dark or light. All but pair need ./dev ios look start first
   --thread words                 the thread whose title has these words, for thread
   --typed words                  what's typed in Jump to anything, or in a new thread
   --say words                    send these in the thread first, as if typed, then take the shot
@@ -430,8 +431,15 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
       pick_simulator "$2"
       shift 2
     fi
-    [ $# -le 1 ] || fail 'uitest takes --on and at most one test, such as LayoutTests'
-    only=${1:+-only-testing:MehUITests/$1}
+    count=$#
+    while [ "$count" -gt 0 ]; do
+      case "$1" in
+        -*) fail "don't know $1. ./dev ios says what there is" ;;
+      esac
+      set -- "$@" "-only-testing:MehUITests/$1"
+      shift
+      count=$((count - 1))
+    done
     phone_ready
     own_simulator
     node scripts/ios-look.mjs stop > /dev/null
@@ -443,7 +451,7 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     status=0
     TEST_RUNNER_MEH_INVITATION=$(cat "$look_at/invitation") TEST_RUNNER_MEH_HOMES=$out/homes \
       TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild test -destination "id=$udid" \
-      -resultBundlePath "$out/result.xcresult" ${only:+"$only"} > "$out/test.log" 2>&1 || status=$?
+      -resultBundlePath "$out/result.xcresult" "$@" > "$out/test.log" 2>&1 || status=$?
     node scripts/ios-look.mjs stop > /dev/null
     grep -E "Test (Case|case) .*(passed|failed|skipped)|error:|XCTAssert" "$out/test.log" || true
     [ "$status" = 0 ] || fail "the UI tests failed. All of it is in $out/test.log, and $out/result.xcresult opens in Xcode"
