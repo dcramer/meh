@@ -627,8 +627,10 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.deepEqual(server.leaks, []);
   assert.equal(await tab.run("return window.wasPwned ?? false"), false);
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
-  const tallest = await tab.run<number[]>("return [...document.querySelectorAll('.stage')].map((stage) => tallest.get(stage))");
-  assert.deepEqual(tallest, [640, 320], "an app's, and a page's that was shown");
+  const [app, shown] = await tab.run<{ ever: number; now: number }[]>("return [...document.querySelectorAll('.stage')].map((stage) => ({ ever: tallest.get(stage), now: parseInt(stage.style.height) }))");
+  assert.equal(app!.ever, 640, "an app's");
+  assert.equal(shown!.now, 320, "a page's that was shown");
+  assert.ok(shown!.ever < 400, `it's whole until it's much taller than that: ${shown!.ever}`);
   assert.equal(await tab.run(`return Math.max(...${pageItself})`), 2000, "the page itself, behind what's cut");
 });
 
