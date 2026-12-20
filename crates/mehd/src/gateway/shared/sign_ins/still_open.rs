@@ -1,15 +1,26 @@
-use super::State;
+use super::{Kinds, State, is_there};
 use crate::gateway::{
     Result, Step,
-    base::kept::{self, KeptKind},
+    base::{
+        Tx,
+        kept::{self, KeptKind},
+    },
 };
-use meh_proto::id::ConnectorId;
+use meh_link::shared::Whose;
 use std::collections::BTreeMap;
 
+const STILL_OPEN: Kinds = Kinds {
+    connectors: KeptKind::StillOpen,
+    accounts: KeptKind::StillOpenAccount,
+};
 const MOST_OF_ONE: usize = 16;
 
 type Until = Option<u64>;
-pub(super) type StillOpen = BTreeMap<ConnectorId, BTreeMap<u64, Until>>;
+pub(super) type StillOpen = BTreeMap<Whose, BTreeMap<u64, Until>>;
+
+pub(super) fn load(tx: &Tx) -> Result<StillOpen> {
+    STILL_OPEN.load(tx)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Exchanges {
@@ -19,21 +30,20 @@ pub(super) struct Exchanges {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Exchange {
-    connector: ConnectorId,
+    whose: Whose,
     left: Option<u64>,
 }
 
 impl Exchanges {
-    pub(super) fn begins(&mut self, connector: ConnectorId) -> u64 {
+    pub(super) fn begins(&mut self, whose: Whose) -> u64 {
         self.last += 1;
         let left = None;
-        self.under_way
-            .insert(self.last, Exchange { connector, left });
+        self.under_way.insert(self.last, Exchange { whose, left });
         self.last
     }
 }
 
-pub(super) fn connectors(all: &StillOpen, now: u64) -> impl Iterator<Item = ConnectorId> {
+pub(super) fn whose(all: &StillOpen, now: u64) -> impl Iterator<Item = Whose> {
     let is_open = move |until: &Until| until.is_none_or(|until| until > now);
     let open = all.iter().filter(move |(_, all)| all.values().any(is_open));
     open.map(|(id, _)| *id)
@@ -41,24 +51,25 @@ pub(super) fn connectors(all: &StillOpen, now: u64) -> impl Iterator<Item = Conn
 
 pub(super) fn changes<T>(
     step: &mut Step,
-    connector: ConnectorId,
+    whose: Whose,
     change: impl FnOnce(&mut BTreeMap<u64, Until>) -> T,
 ) -> Result<T> {
-    let all = &step.mine::<State>().sign_ins.still_open;
-    let mut its = all.get(&connector).cloned().unwrap_or_default();
+    let all = &step.mine::<State>().still_open;
+    let mut its = all.get(&whose).cloned().unwrap_or_default();
     let changed = change(&mut its);
     while its.len() > MOST_OF_ONE {
         its.pop_first();
     }
     let held = Some(&its).filter(|its| !its.is_empty());
-    kept::keep(step.tx(), KeptKind::StillOpen, &connector, held)?;
+    kept::keep(step.tx(), STILL_OPEN.of(whose), &whose, held)?;
     step.change(move |state: &mut State| {
-        let all = &mut state.sign_ins.still_open;
+        let all = &mut state.still_open;
         match its.is_empty() {
-            true => drop(all.remove(&connector)),
-            false => drop(all.insert(connector, its)),
+            true => drop(all.remove(&whose)),
+            false => drop(all.insert(whose, its)),
         }
     });
+    step.is_followed_anyway();
     Ok(changed)
 }
 
@@ -68,28 +79,28 @@ fn leaves(all: &mut BTreeMap<u64, Until>, until: Until) -> u64 {
     number
 }
 
-pub(super) fn is_left(step: &mut Step, connector: ConnectorId, until: Until) -> Result<()> {
-    if step.settings().connectors.contains_key(&connector) {
-        changes(step, connector, |all| leaves(all, until))?;
+pub(super) fn is_left(step: &mut Step, whose: Whose, until: Until) -> Result<()> {
+    if is_there(step.settings(), whose) {
+        changes(step, whose, |all| leaves(all, until))?;
     }
     Ok(())
 }
 
-pub(super) fn is_left_under_way(step: &mut Step, connector: ConnectorId) -> Result<()> {
-    let under_way = &step.mine::<State>().sign_ins.exchanges.under_way;
+pub(super) fn is_left_under_way(step: &mut Step, whose: Whose) -> Result<()> {
+    let under_way = &step.mine::<State>().exchanges.under_way;
     let its = under_way.iter();
-    let its = its.filter(|(_, its)| its.connector == connector && its.left.is_none());
+    let its = its.filter(|(_, its)| its.whose == whose && its.left.is_none());
     let its: Vec<_> = its.map(|(id, _)| *id).collect();
     if its.is_empty() {
         return Ok(());
     }
-    let left = changes(step, connector, |all| {
+    let left = changes(step, whose, |all| {
         let left = its.into_iter().map(|id| (id, leaves(all, None)));
         left.collect::<Vec<_>>()
     })?;
     step.change(move |state: &mut State| {
         for (id, number) in left {
-            if let Some(its) = state.sign_ins.exchanges.under_way.get_mut(&id) {
+            if let Some(its) = state.exchanges.under_way.get_mut(&id) {
                 its.left = Some(number);
             }
         }
@@ -98,15 +109,15 @@ pub(super) fn is_left_under_way(step: &mut Step, connector: ConnectorId) -> Resu
 }
 
 pub(super) fn has_exchanged(step: &mut Step, exchange: u64, is_known: bool) -> Result<()> {
-    let mine = &step.mine::<State>().sign_ins;
+    let mine = &step.mine::<State>();
     let its = mine.exchanges.under_way.get(&exchange);
-    if let Some((connector, left)) = its.and_then(|its| Some((its.connector, its.left?)))
+    if let Some((whose, left)) = its.and_then(|its| Some((its.whose, its.left?)))
         && is_known
     {
-        changes(step, connector, |all| all.remove(&left))?;
+        changes(step, whose, |all| all.remove(&left))?;
     }
     step.change(move |state: &mut State| {
-        state.sign_ins.exchanges.under_way.remove(&exchange);
+        state.exchanges.under_way.remove(&exchange);
     });
     Ok(())
 }

@@ -1,6 +1,9 @@
 use super::{Result, Store};
-use meh_link::api::calls::{Call, MOST};
-use meh_proto::id::{ConnectorId, ThreadId};
+use meh_link::{
+    api::calls::{Call, MOST},
+    shared::Whose,
+};
+use meh_proto::id::ThreadId;
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,8 +17,8 @@ pub struct Called {
     pub last_ms: Option<u64>,
 }
 
-pub fn put(db: &Connection, connector: ConnectorId, call: &Call) -> rusqlite::Result<()> {
-    let connector = connector.to_string();
+pub fn put(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
+    let connector = whose.to_string();
     let (at_ms, took_ms) = (call.at_ms.cast_signed(), call.took_ms.cast_signed());
     let ended_ms = at_ms.saturating_add(took_ms);
     let today = ended_ms / DAY_MS;
@@ -50,7 +53,7 @@ pub fn put(db: &Connection, connector: ConnectorId, call: &Call) -> rusqlite::Re
     Ok(())
 }
 
-pub fn of(db: &Connection, connector: ConnectorId, most: usize) -> rusqlite::Result<Vec<Call>> {
+pub fn of(db: &Connection, whose: Whose, most: usize) -> rusqlite::Result<Vec<Call>> {
     let mut query = db.prepare_cached(
         "SELECT thread, tool, at_ms, took_ms, error FROM connector_calls
          WHERE connector = ?1 ORDER BY id DESC LIMIT ?2",
@@ -68,12 +71,12 @@ pub fn of(db: &Connection, connector: ConnectorId, most: usize) -> rusqlite::Res
             error,
         }))
     };
-    let rows = query.query_map(params![connector.to_string(), most.min(MOST) as i64], one)?;
+    let rows = query.query_map(params![whose.to_string(), most.min(MOST) as i64], one)?;
     rows.filter_map(rusqlite::Result::transpose).collect()
 }
 
-pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<ConnectorId, Called>> {
-    let mut all: BTreeMap<ConnectorId, Called> = BTreeMap::new();
+pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Whose, Called>> {
+    let mut all: BTreeMap<Whose, Called> = BTreeMap::new();
     let pair = |row: &Row| {
         Ok((
             String::from_utf8_lossy(row.get_ref(0)?.as_bytes()?).into_owned(),
@@ -86,8 +89,8 @@ pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Connec
     let since = now_ms.cast_signed() / DAY_MS - DAYS_COUNTED;
     for row in days.query_map([since], pair)? {
         let (connector, calls) = row?;
-        if let Ok(connector) = connector.parse() {
-            all.entry(connector).or_default().this_week = calls;
+        if let Ok(whose) = connector.parse() {
+            all.entry(whose).or_default().this_week = calls;
         }
     }
     let mut last = db.prepare_cached(
@@ -96,14 +99,14 @@ pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Connec
     )?;
     for row in last.query_map([], pair)? {
         let (connector, ended_ms) = row?;
-        if let Ok(connector) = connector.parse() {
-            all.entry(connector).or_default().last_ms = Some(ended_ms);
+        if let Ok(whose) = connector.parse() {
+            all.entry(whose).or_default().last_ms = Some(ended_ms);
         }
     }
     Ok(all)
 }
 
-pub fn keep_only(db: &Connection, there: &BTreeSet<ConnectorId>) -> rusqlite::Result<()> {
+pub fn keep_only(db: &Connection, there: &BTreeSet<Whose>) -> rusqlite::Result<()> {
     let there: Vec<_> = there.iter().map(ToString::to_string).collect();
     let there = serde_json::json!(there).to_string();
     for table in ["connector_calls", "connector_days"] {
@@ -115,23 +118,23 @@ pub fn keep_only(db: &Connection, there: &BTreeSet<ConnectorId>) -> rusqlite::Re
 }
 
 impl Store {
-    pub fn put_call(&mut self, connector: ConnectorId, call: &Call) -> Result<()> {
+    pub fn put_call(&mut self, whose: Whose, call: &Call) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        put(&tx, connector, call)?;
+        put(&tx, whose, call)?;
         Ok(tx.commit()?)
     }
 
-    pub fn calls_of(&self, connector: ConnectorId, most: usize) -> Result<Vec<Call>> {
-        Ok(of(&self.db, connector, most)?)
+    pub fn calls_of(&self, whose: Whose, most: usize) -> Result<Vec<Call>> {
+        Ok(of(&self.db, whose, most)?)
     }
 
-    pub fn how_connectors_are_called(&self, now_ms: u64) -> Result<BTreeMap<ConnectorId, Called>> {
+    pub fn how_connectors_are_called(&self, now_ms: u64) -> Result<BTreeMap<Whose, Called>> {
         Ok(counted(&self.db, now_ms)?)
     }
 
-    pub fn keep_calls_only_of(&mut self, there: &BTreeSet<ConnectorId>) -> Result<()> {
+    pub fn keep_calls_only_of(&mut self, there: &BTreeSet<Whose>) -> Result<()> {
         Ok(keep_only(&self.db, there)?)
     }
 }

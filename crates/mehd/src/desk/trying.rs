@@ -10,7 +10,7 @@ use crate::{
 use meh_link::pairing::DeviceKind;
 use meh_proto::{
     event::EventKind,
-    extension::{CODE, InFolder, MANIFEST, Package, TYPES, Tried, is_name, own_id},
+    extension::{CODE, InFolder, MANIFEST, Package, Server, TYPES, Tried, is_name, own_id},
     folder::{Look, Watched},
     id::{DeviceId, ThreadId},
 };
@@ -43,7 +43,8 @@ needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes
 There's no network, and no programs, timers, Node or npm.
 - `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{\"mcpServers\": \
 {\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \
-like that, and give npx packages an exact version. It runs as them, so nothing of it starts before they agree \
+like that, and give npx packages an exact version. One at an address is `{\"type\": \"http\", \"url\": \"https://…\"}`, \
+needs `\"api\": 2` in `plugin.json`, and works once it's kept. A program runs as them, so nothing of it starts before they agree \
 beside this thread, and again each time you change it.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Reading a file that isn't there throws: \
 catch that, and say what's missing with ui.nothing.
@@ -369,13 +370,16 @@ impl Desk {
         folder: &str,
     ) -> problem::Result<&'static str> {
         let package = self.is_in_folder(thread, folder).await?.package()?;
-        Ok(match package.program()? {
+        Ok(match package.server()? {
             None => "",
-            Some(_) if self.tried(thread).is_some() => {
+            Some(Server::Service(_)) => {
+                "\n\nIts tools are at an address, so you only have them once it's kept."
+            }
+            Some(Server::Program(_)) if self.tried(thread).is_some() => {
                 "\n\nThey agreed to its tools. If you don't have them yet, you do from their next \
                  message on."
             }
-            Some(_) => {
+            Some(Server::Program(_)) => {
                 "\n\nIts tools aren't on: they have to agree beside this thread first. You have them \
                  from their next message after that."
             }

@@ -29,7 +29,7 @@ pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Link {
     pub(super) id: u64,
-    pub(super) asks_for_tools: bool,
+    pub(super) as_one_that: mcp::Links,
     orders: mpsc::UnboundedSender<Order>,
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
@@ -109,14 +109,13 @@ impl Core {
 
 impl Gateway {
     pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
-        let asks_for_tools = true;
-        self.links_as(worker, mcp::Links { asks_for_tools })
+        self.links_as(worker, mcp::Links::OURS)
     }
 
     pub fn links_as(
         &self,
         worker: DeviceId,
-        mcp::Links { asks_for_tools }: mcp::Links,
+        as_one_that: mcp::Links,
     ) -> (u64, mpsc::UnboundedReceiver<Order>) {
         let mut core = self.core();
         let id = core.links.next();
@@ -126,7 +125,7 @@ impl Gateway {
         }
         let link = Link {
             id,
-            asks_for_tools,
+            as_one_that,
             orders,
             pending: HashMap::new(),
             heard: Instant::now(),

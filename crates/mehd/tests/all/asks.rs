@@ -138,7 +138,10 @@ async fn connects(
     };
     app.ask(asked).await?;
     if server.is_on_the_device() {
-        app.ask(TryConnector { connector }).await?;
+        app.ask(TryConnector {
+            connector: connector.into(),
+        })
+        .await?;
     }
     let of = Named::Connector(connector);
     sets(app, Change::Name { of, name }).await?;

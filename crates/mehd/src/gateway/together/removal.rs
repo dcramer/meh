@@ -5,7 +5,10 @@ use crate::gateway::{
         agents, connectors, devices::measured, github, notifications, projects, skills, threads,
         updates, usage,
     },
-    shared::devices::{self, others_on_its_computer},
+    shared::{
+        devices::{self, others_on_its_computer},
+        sign_ins,
+    },
 };
 use meh_proto::id::{DeviceId, ProfileId};
 
@@ -19,6 +22,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         members: _,
         notifications: _,
         projects: _,
+        sign_ins: _,
         skills: _,
         threads: _,
         updates: _,
@@ -31,6 +35,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     usage::forget(step, profiles)?;
     for device in devices {
         connectors::forget_device(step, *device);
+        sign_ins::forget_device(step, *device);
         notifications::forget_device(step, *device);
         its_threads::forget_device(step, *device)?;
         measured::forget(step, *device)?;
@@ -51,6 +56,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         members: _,
         notifications: _,
         projects: _,
+        sign_ins: _,
         skills: _,
         threads: _,
         updates: _,
@@ -66,6 +72,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     updates::forget_device(step, old)?;
     cut_off_beside(step, old);
     devices::replace(step, old, new)?;
+    sign_ins::forget_device(step, old);
     connectors::replace_device(step, old, new)
 }
 

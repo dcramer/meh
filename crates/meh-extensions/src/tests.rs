@@ -896,7 +896,7 @@ async fn one_that_only_opens_screens_needs_no_code_but_a_server() {
     let why = |package: &Package| Extension::own(package).err().unwrap();
     let mut only_screens = with(json!({"api": 1, "screens": named}));
     assert!(why(&only_screens).contains("mcp.json"));
-    assert!(why(&with(json!({"api": 1}))).contains("a panel, a page or screens"));
+    assert!(why(&with(json!({"api": 1}))).contains("a panel, a page, screens or a server"));
 
     let servers = r#"{"mcpServers": {"toy": {"command": "toy"}}}"#;
     only_screens
@@ -916,8 +916,8 @@ fn the_specs_server_is_the_one_our_browser_brings() {
     let its = its.filter_map(|rest| rest.split("```").next());
     let its: Vec<_> = its.filter(|it| it.contains("mcpServers")).collect();
     let [shown] = its[..] else { panic!("{its:?}") };
-    let browser = Program::read(include_str!("../extensions/browser/mcp.json"));
-    assert_eq!(Program::read(shown), browser);
+    let browser = extension::Server::read(include_str!("../extensions/browser/mcp.json"));
+    assert_eq!(extension::Server::read(shown), browser);
 }
 
 #[test]
@@ -946,7 +946,8 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
             "own:files",
             "own:graph",
             "own:ios-simulator",
-            "own:leftovers"
+            "own:leftovers",
+            "own:sentry"
         ]
     );
 }

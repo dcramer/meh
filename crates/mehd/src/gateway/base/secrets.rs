@@ -3,9 +3,10 @@ use super::{
     db::{Stored, Tx, text},
 };
 use crate::secrets::{
-    EXPORT_KEY, GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in,
-    is_chatgpt, is_sign_in, profile_key,
+    EXPORT_KEY, GITHUB, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
+    sign_in, whose_sign_in,
 };
+use meh_link::shared::Whose;
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
 use rusqlite::{Connection, params};
 use std::{
@@ -67,7 +68,7 @@ pub enum SecretId {
         name: String,
     },
     SignIn {
-        connector: ConnectorId,
+        whose: Whose,
     },
 }
 
@@ -79,7 +80,7 @@ impl fmt::Display for SecretId {
             Self::Key { profile } => profile_key(*profile),
             Self::ChatGpt { account } => chatgpt_name(account),
             Self::Connector { connector, name } => connector_secret(*connector, name),
-            Self::SignIn { connector } => connector_sign_in(*connector),
+            Self::SignIn { whose } => sign_in(*whose),
         })
     }
 }
@@ -247,7 +248,7 @@ impl<'a> StagedSecrets<'a> {
     }
 
     fn is_no_longer(&mut self, name: &str, instead: Option<&Secret>) -> Option<EndingId> {
-        let has_to_end = is_sign_in(name) || (is_chatgpt(name) && instead.is_none());
+        let has_to_end = whose_sign_in(name).is_some() || (is_chatgpt(name) && instead.is_none());
         let before = self.called(name).filter(|_| has_to_end);
         let before = before.filter(|before| Some(*before) != instead)?.clone();
         Some(self.ends(name.to_owned(), before))

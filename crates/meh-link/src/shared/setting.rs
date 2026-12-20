@@ -4,6 +4,7 @@ mod tests;
 use super::State;
 use crate::seen;
 use meh_proto::{
+    extension::ExtensionId,
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
 };
@@ -130,12 +131,19 @@ impl State {
         Some(format!("{}-{}", gone.ms, gone.count))
     }
 
+    pub fn is_signed_in(&self, id: ExtensionId) -> bool {
+        let its = self.accounts.get(&id);
+        let is_there = self.extensions.contains_key(id.as_str());
+        is_there && its.is_some_and(|its| its.installation == self.installation(id.as_str()))
+    }
+
     pub fn has_on(&self, id: &str) -> bool {
         self.extensions.contains_key(id) && !self.extensions_off.contains(id)
     }
 
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
         let mut was_there = self.extensions.remove(id).is_some();
+        self.accounts.retain(|its, _| its.as_str() != id);
         for project in self.projects.values_mut() {
             was_there |= project.choices.remove(id).is_some();
         }

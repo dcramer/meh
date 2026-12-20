@@ -1,3 +1,5 @@
+mod accounts;
+
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Laptop, allow, connector};
 use axum::{
@@ -156,7 +158,9 @@ struct Office {
 
 fn its() -> SecretId {
     let connector = connector();
-    SecretId::SignIn { connector }
+    SecretId::SignIn {
+        whose: connector.into(),
+    }
 }
 
 impl Office {
@@ -192,7 +196,7 @@ impl Office {
 
     async fn starts(&self) -> String {
         let asked = StartSignIn {
-            connector: connector(),
+            connector: connector().into(),
             redirect: REDIRECT.into(),
         };
         let started = start(self.bench.gateway.clone(), self.caller(), asked).await;
@@ -203,10 +207,15 @@ impl Office {
 
     fn finishes(&self, back: &str) -> tokio::task::JoinHandle<Result<()>> {
         let asked = FinishSignIn {
-            connector: connector(),
+            connector: connector().into(),
             back: Hidden(back.to_owned()),
         };
-        tokio::spawn(finish(self.bench.gateway.clone(), self.caller(), asked))
+        tokio::spawn(finish(
+            self.bench.gateway.clone(),
+            self.caller(),
+            asked,
+            |_, _, _| (),
+        ))
     }
 
     async fn signs_in(&self) {
@@ -219,7 +228,7 @@ impl Office {
 
     async fn signs_out(&self) -> bool {
         let asked = SignOut {
-            connector: connector(),
+            connector: connector().into(),
         };
         let out = sign_out(self.bench.gateway.clone(), self.caller(), asked);
         meh_testing::soon(out).await.unwrap().may_still_be_live
@@ -426,14 +435,7 @@ async fn one_that_was_ended_isnt_said_to_be_live_after_a_failed_save() {
     office.signs_in().await;
     assert!(!office.signs_out().await);
     assert!(!office.may_still_be_live());
-    let unsaved = &office
-        .bench
-        .gateway
-        .core()
-        .parts
-        .connectors
-        .sign_ins
-        .unsaved;
+    let unsaved = &office.bench.gateway.core().parts.sign_ins.unsaved;
     assert!(unsaved.is_empty());
 }
 
@@ -445,7 +447,7 @@ async fn several_that_couldnt_be_saved_are_all_ended() {
     let was = office.bench.gateway.core().secrets.get(&its()).cloned();
     office.bench.gateway.with(|core| {
         let mut view = core.view();
-        let mine = &mut view.mine_mut::<State>().sign_ins;
+        let mine = view.mine_mut::<State>();
         let sessions = [(was, 1), (None, 2)];
         let all = sessions.map(|(was, number)| Unsaved {
             was,
@@ -454,9 +456,9 @@ async fn several_that_couldnt_be_saved_are_all_ended() {
                 in_an_hour(),
                 true,
             ))),
-            exchange: mine.exchanges.begins(connector),
+            exchange: mine.exchanges.begins(connector.into()),
         });
-        mine.unsaved.insert(connector, all.into());
+        mine.unsaved.insert(connector.into(), all.into());
     });
     let database = office.bench.refuse("INSERT ON ending");
     let left = keep_unsaved(&office.bench.gateway);
@@ -479,16 +481,16 @@ async fn stopping_saves_what_it_has_though_another_takes_too_long() {
     let _works = office.works();
     meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
     let gateway = &office.bench.gateway;
-    let another = ConnectorId::made_at(2);
+    let another = meh_proto::id::ConnectorId::made_at(2);
     gateway.with(|core| {
         let mut view = core.view();
-        let mine = &mut view.mine_mut::<State>().sign_ins;
+        let mine = view.mine_mut::<State>();
         let unsaved = Unsaved {
             was: None,
             is: Some(Secret::new(office.service.session(5, in_an_hour(), true))),
-            exchange: mine.exchanges.begins(another),
+            exchange: mine.exchanges.begins(another.into()),
         };
-        mine.unsaved.insert(another, vec![unsaved]);
+        mine.unsaved.insert(another.into(), vec![unsaved]);
     });
     let _begins_nothing = gateway.stops_within(Duration::from_millis(50)).await;
     assert_eq!(office.bench.opened_again().core().secrets.to_end().len(), 1);
@@ -715,7 +717,7 @@ async fn a_sign_in_goes_with_the_device_that_began_it() {
     let other = Laptop::joins(&office.bench.gateway);
     let begun = || {
         let core = office.bench.gateway.core();
-        core.parts.connectors.sign_ins.begun.len()
+        core.parts.sign_ins.begun.len()
     };
     assert_eq!(begun(), 1);
     let gone = |id| RemoveDevice { device: id };

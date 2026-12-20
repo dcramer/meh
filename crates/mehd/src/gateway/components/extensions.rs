@@ -1,6 +1,29 @@
+macro_rules! packages {
+    ($($folder:literal [$($file:literal),*]),* $(,)?) => {
+        [$({
+            let mut package = Package::new(from!($folder, "plugin.json"), "");
+            $(package.files.insert($file.to_owned(), from!($folder, $file).into());)*
+            package.code = package.files.remove(CODE).unwrap_or_default();
+            package
+        }),*]
+    };
+}
+
+macro_rules! from {
+    ($folder:literal, $file:literal) => {
+        include_str!(concat!(
+            "../../../../../meh-extensions/extensions/",
+            $folder,
+            "/",
+            $file
+        ))
+    };
+}
+
 mod keeping;
 mod offers;
 mod requests;
+mod shipped;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -8,6 +31,7 @@ mod updating;
 
 pub use keeping::fit;
 pub use requests::routes;
+pub use shipped::sentrys_app;
 pub use store::packages_of_their_own;
 pub use updating::follow;
 
@@ -21,13 +45,22 @@ use std::collections::BTreeMap;
 pub struct State {
     packages: BTreeMap<String, Package>,
     offered: Vec<Offer>,
+    shipped: Vec<Offer>,
 }
 
-pub fn load(tx: &Tx) -> Result<State> {
+pub fn load(tx: &Tx, sentrys_app: &str) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         offered: offers::all(),
+        shipped: shipped::all(sentrys_app),
     })
+}
+
+pub fn without_newer(state: &mut shared::State, knows: u32) {
+    let kept = state.extensions.iter();
+    let newer = kept.filter(|(_, kept)| !kept.is_known_to(knows));
+    let newer: Vec<_> = newer.map(|(id, _)| id.clone()).collect();
+    state.extensions_off.extend(newer);
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

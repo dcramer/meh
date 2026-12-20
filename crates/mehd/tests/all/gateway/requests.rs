@@ -40,7 +40,7 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
         change(&net.itself(), [is_yours]).await;
         for it in http::requests() {
             let segments = it.path.split('/').map(|part| match part.starts_with('{') {
-                true => "odd",
+                true => "Odd",
                 false => part,
             });
             let path = segments.collect::<Vec<_>>().join("/");

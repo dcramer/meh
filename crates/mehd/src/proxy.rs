@@ -6,7 +6,7 @@ use crate::{
     desk::Desk,
     desk::extensions::FOR,
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Run, Words},
+    mcp::{self, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Run, Token, Words},
     processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
@@ -96,7 +96,7 @@ impl At {
 pub struct Setup {
     pub serving: Serving,
     pub secrets: BTreeMap<String, String>,
-    pub token: Option<String>,
+    pub token: Option<Token>,
     pub folder: PathBuf,
     pub port: Option<u16>,
 }
@@ -131,6 +131,7 @@ impl Setup {
                     token: self.token.clone(),
                     settings: self.serving.settings(),
                     room: None,
+                    through: None,
                 };
                 Place::Web(address)
             }
@@ -189,6 +190,7 @@ impl Setup {
         let source = match &self.serving.source {
             Source::Connector(id) => format!("c:{id}"),
             Source::Extension { id, mark } => format!("e:{id}:{mark}"),
+            Source::Service { .. } => self.serving.leads(),
         };
         let bytes = serde_json::to_vec(&(
             &self.serving.name,
@@ -237,7 +239,7 @@ impl SlotKey {
 
     fn wire_id(&self) -> Option<String> {
         match self {
-            Self::ForAll(..) => None,
+            Self::ForAll(..) | Self::ForOne(_, Source::Service { .. }, _) => None,
             Self::ForOne(thread, Source::Connector(connector), name) => {
                 Some(format!("c:{thread}:{connector}:{name}"))
             }
@@ -727,7 +729,7 @@ impl Proxy {
         let connector = serving.and_then(|its| Some((its.connector_id()?, its)));
         let mut calling = connector.map(|(id, serving)| {
             let keeps = move |call: &Call| {
-                desk.connectors().called(id, call);
+                desk.connectors().called(id.into(), call);
                 desk.tell_connectors();
             };
             Calling::begins(thread, &params, desk.hidden_for(&serving), keeps)

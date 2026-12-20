@@ -2,7 +2,7 @@ use super::removal;
 use crate::gateway::{
     Result, Step,
     components::{connectors, extensions, members, projects, skills},
-    shared::settings::went,
+    shared::{settings::went, sign_ins},
 };
 
 pub fn fit(step: &mut Step) -> Result<()> {
@@ -16,6 +16,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     members::fit(step)?;
     projects::fit(step)?;
     connectors::forget(step)?;
+    sign_ins::forget(step)?;
     extensions::fit(step)?;
     skills::fit(step)
 }

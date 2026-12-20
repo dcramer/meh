@@ -40,7 +40,7 @@ const environment = (home) => ({
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
-  MEH_PRETEND_ICONS: '127.0.0.1:9',
+  MEH_PRETEND_INTERNET: '127.0.0.1:9',
   ...(fs.existsSync(itsNpm) && JSON.parse(fs.readFileSync(itsNpm, 'utf8'))),
 });
 

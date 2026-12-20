@@ -69,6 +69,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Icons { .. }
         | News::ConnectorTools { .. }
         | News::Connector { .. }
+        | News::Service { .. }
         | News::Pr { .. }
         | News::Skills { .. }
         | News::Work { .. }

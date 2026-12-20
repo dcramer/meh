@@ -501,8 +501,8 @@ mod tests {
             took_ms: 1,
             error: None,
         };
-        connector_calls::put(db, connector, &call).unwrap();
-        let kept = || connector_calls::of(db, connector, 9).unwrap();
+        connector_calls::put(db, connector.into(), &call).unwrap();
+        let kept = || connector_calls::of(db, connector.into(), 9).unwrap();
         assert_eq!(kept(), [call]);
         db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])
             .unwrap();

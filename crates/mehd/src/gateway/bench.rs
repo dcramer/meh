@@ -7,26 +7,29 @@ use super::{
     components::{
         agents, connectors, extensions, github, notifications, projects, skills, threads,
     },
-    icons::Web,
     save::While,
     shared::{
         github::{App, Places},
         settings::Settings,
+        sign_ins,
     },
     store::Store,
 };
-use crate::now_ms;
+use crate::{internet::Internet, now_ms};
+use axum::{Router, extract::Request, response::Response};
 use meh_link::{
     api::{
         Index, Listed, Notifications, Order, Report, States, There, Threads, What, WorkerInfo,
-        agents::Models, tools::ConnectorTools,
+        agents::Models, mcp::Links, tools::ConnectorTools,
     },
     keys::DeviceKey,
+    listen::encrypt,
     pairing::{DeviceKind, Introduction},
     shared::{
         Connector, McpServer, Profile, State,
         setting::{CantSet, Setting},
     },
+    tls::{GatewayCertificate, internet},
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -40,10 +43,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     pin::pin,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     task::{Context, Poll, Waker},
 };
-use tokio::sync::{broadcast::Receiver, mpsc::UnboundedReceiver};
+use tokio::{
+    net::TcpListener,
+    sync::{broadcast::Receiver, mpsc::UnboundedReceiver},
+};
 
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
@@ -142,12 +148,12 @@ impl Gateway {
 
 impl Bench {
     pub(super) fn new() -> Self {
-        Self::with_icons(Web::nowhere())
+        Self::on(Internet::nowhere())
     }
 
-    pub(super) fn with_icons(icons: Web) -> Self {
+    pub(super) fn on(internet: Internet) -> Self {
         Self::in_a(Elsewhere {
-            icons,
+            internet,
             ..Elsewhere::usual()
         })
     }
@@ -159,7 +165,7 @@ impl Bench {
                 api: at.to_owned(),
                 app: App::read("meh-app its-secret"),
             },
-            icons: Web::nowhere(),
+            internet: Internet::nowhere(),
             ..Elsewhere::usual()
         })
     }
@@ -167,7 +173,7 @@ impl Bench {
     pub(super) fn with_openai(at: &str) -> Self {
         Self::in_a(Elsewhere {
             openai: at.to_owned(),
-            icons: Web::nowhere(),
+            internet: Internet::nowhere(),
             ..Elsewhere::usual()
         })
     }
@@ -190,7 +196,7 @@ impl Bench {
         let world = Elsewhere {
             github: self.github.clone(),
             openai: self.openai.clone(),
-            icons: Web::nowhere(),
+            internet: Internet::nowhere(),
             ..Elsewhere::usual()
         };
         opened(self.gateway.folder(), own, key, world)
@@ -239,6 +245,7 @@ impl Bench {
             members,
             notifications,
             projects,
+            sign_ins,
             skills,
             threads,
             updates,
@@ -267,6 +274,7 @@ impl Bench {
             members: members.holds(),
             notifications: notifications.whoever_used_it(),
             projects: projects.clone(),
+            sign_ins: sign_ins.clone(),
             skills: skills.clone(),
             threads: (threads.starts.clone(), threads.listing.clone()),
             handed: updates.handed(),
@@ -370,6 +378,7 @@ pub(super) struct Everything {
     members: (bool, BTreeMap<DeviceId, String>),
     notifications: notifications::State,
     projects: projects::State,
+    sign_ins: sign_ins::State,
     skills: skills::State,
     threads: (threads::Starts, threads::Listing),
     handed: String,
@@ -470,7 +479,11 @@ impl Worker {
     }
 
     pub(super) fn comes_back(&mut self, gateway: &Gateway) {
-        (self.link, self.orders) = gateway.link(self.id);
+        self.comes_back_as(gateway, Links::OURS);
+    }
+
+    pub(super) fn comes_back_as(&mut self, gateway: &Gateway, as_one_that: Links) {
+        (self.link, self.orders) = gateway.links_as(self.id, as_one_that);
     }
 
     pub(super) fn reports(&self, gateway: &Gateway, report: Report) {
@@ -498,6 +511,27 @@ impl Worker {
         let result = Ok(serde_json::to_value(its).unwrap());
         self.reports(gateway, Report::Answer { order, result });
     }
+}
+
+pub(super) async fn on_the_internet<F, Answers>(answers: F) -> Internet
+where
+    F: Fn(String, Request) -> Answers + Clone + Send + Sync + 'static,
+    Answers: Future<Output = Response> + Send,
+{
+    let certificate = GatewayCertificate::generate().unwrap();
+    let config = Arc::new(certificate.server_config().unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = encrypt(listener, config.into(), None).unwrap();
+    let at = listener.address;
+    let router = Router::new().fallback(async move |request: Request| {
+        let host = request.uri().host().map(str::to_owned);
+        let named = request.headers().get("host");
+        let named = named.map(|it| it.to_str().unwrap().to_owned());
+        let to = host.or(named).unwrap() + request.uri().path();
+        answers(to, request).await
+    });
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Internet::pretend(at, internet().tls_danger_accept_invalid_certs(true))
 }
 
 pub(super) fn at_once<T>(asked: impl Future<Output = T>) -> T {

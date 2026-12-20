@@ -1,7 +1,10 @@
 use super::*;
-use crate::gateway::{
-    bench::{Adds, Bench, allow},
-    store::Store,
+use crate::{
+    gateway::{
+        bench::{Adds, Bench, allow},
+        store::Store,
+    },
+    internet::Internet,
 };
 use meh_link::{
     api::{
@@ -31,9 +34,9 @@ fn held(is: Option<Drawn>, hours_old: u64) -> Held {
     Held { is, as_of_ms }
 }
 
-fn gone() -> Web {
+fn gone() -> Internet {
     let gone = SocketAddr::from(([127, 0, 0, 1], 1));
-    Web::pretend(gone, meh_link::tls::internet())
+    Internet::pretend(gone, meh_link::tls::internet())
 }
 
 fn rows(bench: &Bench) -> Vec<String> {
@@ -132,7 +135,7 @@ fn an_icon_is_good_for_a_month_and_none_for_a_day() {
 
 #[tokio::test]
 async fn a_site_that_cannot_be_reached_is_tried_again_soon_and_keeps_its_icon() {
-    let bench = Bench::with_icons(gone());
+    let bench = Bench::on(gone());
     let gateway = &bench.gateway;
     is_found(gateway, "linear.app", held(Some(drawn()), 31 * 24));
     let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();

@@ -135,6 +135,7 @@ impl Site {
     async fn connect(&self, known: Option<Era>) -> Result<Client, Refusal> {
         let place = Place::Web(Address {
             room: None,
+            through: None,
             url: self.url.clone(),
             secrets: [("X-Key".to_owned(), "hush".to_owned())].into(),
             token: None,
@@ -722,4 +723,59 @@ async fn an_address_is_hung_up_on_and_an_older_one_is_told_too() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_sign_in_that_cant_be_sent_is_an_error_and_not_left_out() {
+    let site = Site::that_speaks(Speaking::Old).await;
+    let place = Place::Web(Address {
+        room: None,
+        through: None,
+        url: site.url.clone(),
+        secrets: [("X-Key".to_owned(), "hush".to_owned())].into(),
+        token: Some(Token {
+            word: BEARER.to_owned(),
+            value: "two\nlines".to_owned(),
+        }),
+        settings: "Settings",
+    });
+    let refused = Client::connect(&place, Hidden::default(), None).await;
+    let why = refused.err().unwrap();
+    assert_eq!(
+        why.message,
+        "its sign-in can't be sent. Sign in again in Settings"
+    );
+    assert_eq!(why.cause, Cause::NotLetIn);
+    assert_eq!(site.methods(), [""; 0]);
+}
+
+#[test]
+fn only_what_lets_you_in_is_taken_out_of_what_a_service_answers() {
+    let secrets = [
+        ("Authorization", "Bearer ntn-secret-1"),
+        ("X-Api-Key", "sk-live-12345"),
+        ("X-Workspace", "acme-website"),
+        ("X-Token", "dev"),
+    ];
+    let secrets = secrets.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let place = Place::Web(Address {
+        room: None,
+        through: None,
+        url: "https://mcp.acme.dev".to_owned(),
+        secrets: secrets.into(),
+        token: None,
+        settings: "Settings",
+    });
+    let mut answer = json!({
+        "text": "acme-website in dev, asked with ntn-secret-1",
+        "keys": ["sk-live-12345", 12345, null],
+        "sk-live-12345": true,
+    });
+    place.credentials().leave(&mut answer);
+    let without = json!({
+        "text": "acme-website in dev, asked with •••",
+        "keys": ["•••", 12345, null],
+        "•••": true,
+    });
+    assert_eq!(answer, without);
 }

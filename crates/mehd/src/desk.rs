@@ -1446,7 +1446,7 @@ impl Desk {
     pub fn serves_extension(&self, thread: ThreadId, id: &str) -> bool {
         self.servers(thread)
             .iter()
-            .any(|serving| matches!(&serving.source, Source::Extension { id: ext, .. } if ext.as_ref() == id))
+            .any(|serving| serving.source.extension() == Some(id))
     }
 
     fn all_on_this_device(&self) -> Vec<Serving> {
@@ -1548,7 +1548,7 @@ impl Desk {
             .filter(|serving| !self.lacks_something(serving))
             .map(|its| match its.source {
                 Source::Extension { .. } => its.name,
-                Source::Connector(_) => CONNECTORS.to_owned(),
+                Source::Connector(_) | Source::Service { .. } => CONNECTORS.to_owned(),
             });
         let mut seen = BTreeSet::new();
         all.filter(|name| seen.insert(name.clone())).collect()
@@ -1759,7 +1759,7 @@ impl Session {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
             What::CallsOfConnector(calls) => answer_now(calls, |its| {
-                worker.calls_of(its.connector, its.most).map_err(say)
+                worker.calls_of(its.connector.into(), its.most).map_err(say)
             }),
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))

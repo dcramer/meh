@@ -13,7 +13,7 @@ use meh_client::{
     },
     now_ms,
 };
-use meh_proto::id::ConnectorId;
+use meh_link::shared::Whose;
 use std::rc::Rc;
 
 impl Shell {
@@ -31,15 +31,14 @@ impl Shell {
 
     pub(in crate::settings) fn render_calls_of(
         &mut self,
-        id: ConnectorId,
+        id: Whose,
         tabs: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let index = &self.hub.read(cx).index;
-        let Some(connector) = index.state.connectors.get(&id) else {
+        let Some(it) = connectors::row_of(index, id) else {
             return Empty.into_any_element();
         };
-        let it = connectors::row(index, id, connector);
         let used = self.how_much_its_used(&it);
         let its = self.fields.connectors.calls.of(id);
         let missing = its.and_then(|its| calls::whose_are_missing(index, its));
@@ -76,7 +75,7 @@ impl Shell {
         let about: Vec<_> = about.into_iter().flatten().collect();
         let head = Head::new("Calls")
             .below(self.at, &cx.weak_entity(), cx)
-            .within(&it.name, At::Connector(id), &cx.weak_entity(), cx)
+            .within(&it.name, At::of(id), &cx.weak_entity(), cx)
             .about(ui::quiet(about.join(". "), cx))
             .render();
         let kinds = has_kinds.then(|| {

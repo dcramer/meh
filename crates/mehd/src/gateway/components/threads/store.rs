@@ -87,7 +87,7 @@ mod tests {
             took_ms: 1,
             error: None,
         };
-        connector_calls::put(&tx, connector, &call).unwrap();
+        connector_calls::put(&tx, connector.into(), &call).unwrap();
         let export = "INSERT INTO exporting VALUES (?1, 1, 1, '{}')";
         tx.execute(export, [thread.to_string()]).unwrap();
         let left = || {

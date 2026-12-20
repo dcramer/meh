@@ -4,9 +4,10 @@ mod tests;
 use super::{
     State,
     known::{self, ALL, Popular, Site},
-    servers::{already_serves, as_listed, is_same, leads_to, site_of, the_real_one},
+    servers::{already_serves, as_listed, is_inside, is_same, leads_to, site_of, the_real_one},
 };
 use crate::{
+    connectors::services,
     gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
     mcp::shortened,
     now_ms,
@@ -320,6 +321,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
 fn is_served(settings: &Settings, found: &Found, is_for: &For) -> bool {
     let mut yours = settings.connectors.values();
     yours.any(|its| its.is_for == *is_for && already_serves(&its.server, &found.server))
+        || services(settings).any(|its| is_inside(&its.server, &found.server))
 }
 
 fn in_order(index: &Index, offer: &Offer) -> (bool, String, Option<ProjectId>, String) {

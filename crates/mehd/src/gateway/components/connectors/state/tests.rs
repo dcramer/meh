@@ -3,10 +3,13 @@ use super::{
     *,
 };
 use crate::gateway::bench::{Adds, Bench, Laptop, Worker, connector};
-use meh_link::api::{
-    ConnectorsThere, Report, Scope,
-    connectors::{GetConnector, RemoveConnector, TryConnector},
-    settings::Grouped,
+use meh_link::{
+    api::{
+        ConnectorsThere, Report, Scope,
+        connectors::{GetConnector, RemoveConnector, TryConnector},
+        settings::Grouped,
+    },
+    shared::Connector,
 };
 use meh_proto::id::ProjectId;
 
@@ -45,10 +48,29 @@ fn shown(index: &Index, server: McpServer) -> ConnectorState {
     let mut state = State::default();
     let mut workers = index.workers.values();
     let turns_away = workers.any(|info| info.connectors.used[&connector()].was_refused);
-    if let Some(service) = serving::of(&index.state, connector()).filter(|_| turns_away) {
+    if let Some(service) = serving::of(&index.state, connector().into()).filter(|_| turns_away) {
         state.services = serving::tests::one_that_turns_you_away(&service);
     }
-    Known::of(&index, &state).shown(connector(), &its)
+    let bench = Bench::new();
+    let mut core = bench.gateway.core();
+    *core.index.index_mut() = index;
+    core.parts.connectors = state;
+    let view = core.view();
+    let index = view.index();
+    let sign_ins = index.sign_ins.iter();
+    let known = Known {
+        sign_ins: sign_ins
+            .map(|(id, its)| ((*id).into(), its.clone()))
+            .collect(),
+        signed_out: index.signed_out.iter().map(|id| (*id).into()).collect(),
+        live: index
+            .may_still_be_let_in
+            .iter()
+            .map(|id| (*id).into())
+            .collect(),
+        ..Known::of(&view)
+    };
+    known.shown(connector().into(), &its.server)
 }
 
 fn with_a_session(its: ConnectorSignIn) -> Index {
@@ -258,7 +280,13 @@ impl Office {
         let gateway = self.bench.gateway.clone();
         let caller = gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap();
         let connector = connector();
-        try_connector(gateway, caller, TryConnector { connector })
+        try_connector(
+            gateway,
+            caller,
+            TryConnector {
+                connector: connector.into(),
+            },
+        )
     }
 
     fn says(&self, worker: &Worker, its: ConnectorUse) {
@@ -283,7 +311,9 @@ impl Office {
         let gateway = &self.bench.gateway;
         let caller = gateway.lets_in(gateway.id(), &[meh_link::api::Scope::Admin]);
         let connector = connector();
-        let asked = GetConnector { connector };
+        let asked = GetConnector {
+            connector: connector.into(),
+        };
         super::super::requests::get_connector(gateway.clone(), caller.unwrap(), asked)
             .await
             .unwrap()
@@ -415,7 +445,7 @@ async fn one_that_changes_while_its_tried_is_tried_again() {
         gateway.lets_in(laptop, &[meh_link::api::Scope::Admin])
     };
     let caller = caller().unwrap();
-    let tries = || gateway.with(|core| again(&mut core.view(), &caller, connector()));
+    let tries = || gateway.with(|core| again(&mut core.view(), &caller, connector().into()));
     tries();
     let mut orders = vec![];
     for worker in &mut office.workers {

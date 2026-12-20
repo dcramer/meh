@@ -11,6 +11,7 @@ const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/compone
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';
+const SENTRYS_SIGN_IN = 'sentry.io';
 const IS_DOWN = 'mcp.neon.tech';
 const TAKES_A_TOKEN = 'api.githubcopilot.com';
 const NEVER_ENDS_A_SIGN_IN = 'mcp.supabase.com';
@@ -67,7 +68,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host))];
+export const hosts = () => [...new Set([SENTRY, SENTRYS_SIGN_IN, ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -90,6 +91,7 @@ function sendBack(host, asked) {
 
 const isLetIn = (host, key = '') => {
   if (LETS_EVERYBODY_IN.includes(host)) return true;
+  if (host === SENTRY && sentry.letsIn(key)) return true;
   return host === TAKES_A_TOKEN ? /^Bearer (github_pat|ghp)_/.test(key) : key === 'Bearer pretend';
 };
 
@@ -115,6 +117,11 @@ async function answer(request, response) {
   }
   if (pathname === '/register') return say({ client_id: 'meh' }, 201);
   if (pathname === '/revoke') return response.writeHead(200).end();
+  if (host === SENTRYS_SIGN_IN) {
+    if (pathname === '/oauth/authorize/' && sentry.authorizes(searchParams)) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
+    const granted = pathname === '/oauth/token/' && sentry.grants(new URLSearchParams(body));
+    return granted ? say(granted) : say({ error: 'invalid_request' }, 400);
+  }
   if (pathname === '/token') {
     if (host === SIGNS_OUT_SOON && body.includes('grant_type=refresh_token')) return say({ error: 'invalid_grant' }, 400);
     const expires_in = host === SIGNS_OUT_SOON ? 5 : 3600;

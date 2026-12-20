@@ -16,6 +16,7 @@ use meh_link::{
             AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, KeepExtension,
             OfferedExtension, Yours,
         },
+        mcp::Links,
         settings::Change,
         work::{Key, Kind},
     },
@@ -53,6 +54,20 @@ fn running(mut package: Package, command: &str) -> Package {
     package
 }
 
+fn reaching(url: &str, scope: &str) -> Package {
+    let account = json!({
+        "authorize": "https://toy.dev/authorize", "token": "https://toy.dev/token",
+        "client": "c1", "scopes": [scope], "hosts": {"mcp.toy.dev": "Bearer"},
+    });
+    let ours = json!({"api": 2, "name": "Toy", "account": account});
+    let all = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    let mut package = Package::new(all.to_string(), "");
+    let servers = json!({"mcpServers": {"toy": {"type": "http", "url": url}}});
+    let servers = servers.to_string().into();
+    package.files.insert("mcp.json".to_owned(), servers);
+    package
+}
+
 fn checking(mut package: Package) -> Package {
     let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
     manifest["extensions"]["tools.meh"]["checks"] = json!(true);
@@ -78,7 +93,10 @@ impl Office {
         let offered = vec![Offer::of(package).unwrap()];
         let mut core = self.bench.gateway.core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.change(|state: &mut State| state.offered = offered);
+            step.change(|state: &mut State| {
+                state.offered = offered;
+                state.shipped.clear();
+            });
             Ok(())
         })
         .unwrap();
@@ -223,6 +241,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         },
         api: 1,
         scopes: json!({"say": true}),
+        account: Value::Null,
         runs: None,
         needs: None,
         mark: package.mark(),
@@ -386,6 +405,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
         let state = State {
             packages: [(mark, had)].into(),
             offered: vec![],
+            shipped: vec![],
         };
         let settings = shared::State {
             extensions: kept,
@@ -418,6 +438,13 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
         Yours::Current
     );
     assert_eq!(is(old.clone(), &better), Yours::Own);
+    let (at, reads) = ("https://mcp.toy.dev/mcp", "org:read");
+    let had = || from(before, reaching(at, reads));
+    assert_eq!(is(had(), &toy(&json!({}), "2")), older(false));
+    assert_eq!(is(from(before, better.clone()), &had()), older(true));
+    let further = reaching("https://mcp.toy.dev/all", reads);
+    assert_eq!(is(had(), &further), older(true));
+    assert_eq!(is(had(), &reaching(at, "org:write")), older(true));
     assert_eq!(is(old.clone(), &old), Yours::Current);
 }
 
@@ -522,6 +549,39 @@ async fn the_news_has_no_files_and_an_order_for_a_worker_has_them() {
 }
 
 #[tokio::test]
+async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_there() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let gateway = &its.bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    its.has(reaching("https://mcp.toy.dev/mcp", "org:read"));
+    let kept = gateway.index().state.extensions[TOY].clone();
+    let hears = |is_on: bool| {
+        let kept = kept.clone();
+        move |what: &What| {
+            let What::State(order) = what else {
+                return false;
+            };
+            let its = order.state.extensions.get(TOY);
+            let is_there = its.is_some_and(|its| its.installation == kept.installation);
+            is_there && order.state.has_on(TOY) == is_on
+        }
+    };
+    let as_one_that = Links {
+        knows_extensions: 1,
+        ..Links::OURS
+    };
+    worker.comes_back_as(gateway, as_one_that);
+    worker.is_asked(hears(false)).await;
+    worker.comes_back(gateway);
+    worker.is_asked(hears(true)).await;
+    assert!(gateway.index().state.has_on(TOY), "it's on for the others");
+    let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
+    assert_eq!(from_before, as_one_that);
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=2";
+    assert_eq!(Links::OURS.path(), path);
+}
+
+#[tokio::test]
 async fn an_older_app_that_reads_late_gets_the_files_there_are_now() {
     let its = Office::offering(toy(&json!({}), "1"));
     let (first, second) = (toy(&json!({}), "1"), toy(&json!({}), "2"));
@@ -576,4 +636,132 @@ fn what_meh_offers_can_be_read_and_kept() {
             offer.package.program().unwrap().map(|it| it.words())
         );
     }
+}
+
+struct Shipping {
+    bench: Bench,
+}
+
+impl Shipping {
+    async fn started() -> Self {
+        let bench = Bench::new();
+        drop(tokio::spawn(bench.gateway.clone().works()));
+        let its = Self { bench };
+        meh_testing::until(async || its.kept(), Option::is_some).await;
+        its
+    }
+
+    fn ships_for(&self, app: &str) -> String {
+        let shipped = shipped::all(app);
+        let mark = shipped[0].mark.clone();
+        self.changes(|step| {
+            step.change(|state: &mut State| state.shipped = shipped);
+            Ok(())
+        });
+        mark
+    }
+
+    fn changes(&self, change: impl FnOnce(&mut crate::gateway::Step) -> Result<()>) {
+        let mut core = self.bench.gateway.core();
+        core.save(While::ItsTheGateway, Keep::ForSure, change)
+            .unwrap();
+        follow(&mut core.view());
+    }
+
+    fn kept(&self) -> Option<Kept> {
+        let state = self.bench.gateway.index().state;
+        state.extensions.get(SENTRY).cloned()
+    }
+
+    async fn is_kept_as(&self, is_it: impl Fn(&Kept) -> bool) -> Kept {
+        let kept = async || self.kept();
+        let is_it = |kept: &Option<Kept>| kept.as_ref().is_some_and(&is_it);
+        meh_testing::until(kept, is_it).await.unwrap()
+    }
+}
+
+const SENTRY: &str = "sentry";
+
+#[tokio::test]
+async fn what_ships_with_meh_is_on_from_the_start_and_can_be_turned_off_but_not_removed() {
+    let its = Shipping::started().await;
+    let gateway = &its.bench.gateway;
+    let state = gateway.index().state;
+    assert!(state.has_on(SENTRY));
+    let api = ProjectId::made_at(1);
+    gateway.set(project(api, "api")).unwrap();
+    let state = gateway.index().state;
+    let served = crate::connectors::serving(&state, api, vec![], None);
+    assert!(served.is_empty(), "nobody signed in");
+
+    let laptop = Laptop::joins(gateway);
+    let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
+    let offers = get_offers(gateway.clone(), caller, GetOfferedExtensions {}).await;
+    let mut offers = offers.unwrap().offers.into_iter();
+    assert!(offers.all(|offer| offer.extension != SENTRY));
+
+    let extension = SENTRY.to_owned();
+    let refused = gateway.set(Change::RemoveExtension { extension });
+    assert!(refused.unwrap_err().to_string().contains("comes with meh"));
+    let turned = |on| {
+        let extension = SENTRY.to_owned();
+        gateway.set(Change::TurnExtension { extension, on })
+    };
+    turned(false).unwrap();
+    let mark = its.ships_for("c2");
+    its.is_kept_as(|kept| kept.mark == mark).await;
+    assert!(!gateway.index().state.has_on(SENTRY));
+}
+
+#[tokio::test]
+async fn what_ships_is_kept_current_also_with_updates_off_but_a_newer_one_stays() {
+    let its = Shipping::started().await;
+    let gateway = &its.bench.gateway;
+    gateway.set(Change::AutomaticUpdates { on: false }).unwrap();
+    let installation = || {
+        let state = gateway.index().state;
+        state.installation(SENTRY).map(|its| its.to_string())
+    };
+    let first = installation();
+    for app in ["", "c1", "c2"] {
+        let mark = its.ships_for(app);
+        its.is_kept_as(|kept| kept.mark == mark).await;
+        assert_eq!(installation(), first);
+    }
+
+    let newer = Some("999.0.0".to_owned());
+    its.changes(|step| {
+        step.edit(|state| {
+            state.extensions.get_mut(SENTRY).unwrap().release = newer;
+            Ok(())
+        })
+    });
+    its.ships_for("c3");
+    let mut core = gateway.core();
+    assert!(updating::is_all_there(&core.view()));
+}
+
+#[tokio::test]
+async fn a_server_that_an_older_meh_left_out_comes_back() {
+    let its = Shipping::started().await;
+    let had = its.kept().unwrap().service;
+    assert!(had.is_some());
+    its.changes(|step| {
+        step.edit(|state| {
+            state.extensions.get_mut(SENTRY).unwrap().service = None;
+            Ok(())
+        })
+    });
+    its.is_kept_as(|kept| kept.service == had).await;
+}
+
+#[tokio::test]
+async fn nothing_waits_to_be_put_in_while_one_cant_be_read() {
+    let its = Shipping::started().await;
+    let database = rusqlite::Connection::open(its.bench.database()).unwrap();
+    let sql = "UPDATE settings SET json = json_set(json, '$.off', 'of later') WHERE id = ?1";
+    assert_eq!(database.execute(sql, [SENTRY]).unwrap(), 1);
+    let older = its.bench.opened_again();
+    assert!(older.index().state.extensions.is_empty());
+    assert!(updating::is_all_there(&older.core().view()));
 }

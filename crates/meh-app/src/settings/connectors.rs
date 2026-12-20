@@ -42,7 +42,7 @@ use meh_link::{
         settings::{Change, Named},
     },
     client::ClientError,
-    shared::{Connector as Known, For, McpServer},
+    shared::{Connector as Known, For, McpServer, Whose},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,9 +63,9 @@ pub struct State {
     offers: offers::Seen,
     adding: BTreeMap<ConnectorId, Adding>,
     unsure: Option<(AddFrom, For, ConnectorId)>,
-    trying: BTreeMap<ConnectorId, Task<()>>,
-    signing_in: BTreeMap<ConnectorId, SigningIn>,
-    signing_out: BTreeSet<ConnectorId>,
+    trying: BTreeMap<Whose, Task<()>>,
+    signing_in: BTreeMap<Whose, SigningIn>,
+    signing_out: BTreeSet<Whose>,
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
     still: Still,
@@ -114,24 +114,26 @@ impl State {
         it.is_being_tried || self.trying.contains_key(&it.id) || self.is_adding(it.id)
     }
 
-    fn how_far_it_is(&self, id: ConnectorId) -> Option<&'static str> {
-        if self.adding.get(&id).is_some_and(|it| it.signs_in) {
+    fn how_far_it_is(&self, id: Whose) -> Option<&'static str> {
+        let adding = id.connector().and_then(|id| self.adding.get(&id));
+        if adding.is_some_and(|it| it.signs_in) {
             return Some(OPENING);
         }
         let it = self.signing_in.get(&id)?;
         Some(if it.is_in_browser { WAITING } else { OPENING })
     }
 
-    fn is_signing_in(&self, id: ConnectorId) -> bool {
+    fn is_signing_in(&self, id: Whose) -> bool {
         self.signing_in.contains_key(&id)
     }
 
-    fn is_busy_with(&self, id: ConnectorId) -> bool {
+    fn is_busy_with(&self, id: Whose) -> bool {
         self.is_signing_in(id) || self.trying.contains_key(&id) || self.is_adding(id)
     }
 
-    fn is_adding(&self, id: ConnectorId) -> bool {
-        self.adding.contains_key(&id)
+    fn is_adding(&self, id: Whose) -> bool {
+        id.connector()
+            .is_some_and(|id| self.adding.contains_key(&id))
     }
 
     fn id_for(&mut self, from: &AddFrom, is_for: &For) -> ConnectorId {
@@ -150,8 +152,9 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let its = &self.fields.connectors;
         let mut just_added = its.just_added.clone();
-        just_added
-            .retain(|it| index.state.connectors.contains_key(&it.id) || its.is_busy_with(it.id));
+        just_added.retain(|it| {
+            index.state.connectors.contains_key(&it.id) || its.is_busy_with(it.id.into())
+        });
         let offers = its.offers.known(&its.adds_to);
         connectors::shown(index, offers, &its.adds_to, &just_added)
     }
@@ -258,7 +261,7 @@ impl Shell {
         content
     }
 
-    fn check_again(&mut self, id: ConnectorId, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn check_again(&mut self, id: Whose, cx: &mut Context<Self>) {
         self.fields.connectors.page.may_ask_again();
         self.fields.connectors.tools.may_ask_again();
         self.fields.connectors.calls.may_ask_again();
@@ -347,7 +350,7 @@ impl Shell {
                     is_for,
                 });
                 self.goes_on(id, &next, window, cx);
-                self.stand_at(Mine::Connector(id), window, cx);
+                self.stand_at(Mine::Connector(id.into()), window, cx);
             }
             Err(error) => {
                 if matches!(error, ClientError::Lost) {
@@ -421,7 +424,7 @@ impl Shell {
         let is_inside_github = offer.is_githubs() && self.at == At::Settings(Page::Connectors);
         let there = match is_inside_github {
             true => Mine::GitHub,
-            false => Mine::Connector(id),
+            false => Mine::Connector(id.into()),
         };
         self.stand_at(there, window, cx);
     }
@@ -434,11 +437,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if *next == Next::SignIn {
-            self.sign_in(id, window, cx);
+            self.sign_in(id.into(), window, cx);
         }
     }
 
-    fn try_connector(&mut self, id: ConnectorId, cx: &mut Context<Self>) {
+    fn try_connector(&mut self, id: Whose, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let work = cx.spawn(async move |shell, cx| {
             let _ = link.ask(TryConnector { connector: id }).await;
@@ -451,29 +454,23 @@ impl Shell {
         cx.notify();
     }
 
-    fn sign_in_to_connector(
-        &mut self,
-        id: ConnectorId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let connectors = &self.hub.read(cx).index.state.connectors;
-        let is_busy = self.fields.connectors.is_busy_with(id);
-        if is_busy || !connectors.contains_key(&id) {
+    fn sign_in_to_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = connectors::row_of(&self.hub.read(cx).index, id).is_some();
+        if !is_there || self.fields.connectors.is_busy_with(id) {
             return;
         }
         self.sign_in(id, window, cx);
     }
 
-    fn sign_in(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+    fn sign_in(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let it = self.hub.read(cx).index.state.connectors.get(&id);
+        let it = connectors::row_of(&self.hub.read(cx).index, id);
         let mut added = self.fields.connectors.just_added.iter();
         let offer = added
-            .find(|it| it.id == id)
+            .find(|it| Whose::from(it.id) == id)
             .and_then(|it| it.offer.as_ref());
         let name = match (it, offer) {
-            (Some(it), _) => it.name.clone(),
+            (Some(it), _) => it.name,
             (None, Some(offer)) => offer.name.clone(),
             (None, None) => "that connector".to_owned(),
         };
@@ -518,13 +515,13 @@ impl Shell {
             return;
         };
         let mut lines = vec![Line::new("Check again", move |shell, _, cx| {
-            shell.check_again(id, cx)
+            shell.check_again(id.into(), cx)
         })];
         let it = connectors::row(index, id, &connector);
         for act in it.in_the_menu {
             lines.extend(match act {
                 Act::SignIn => Some(Line::new("Sign in", move |shell, window, cx| {
-                    shell.sign_in_to_connector(id, window, cx)
+                    shell.sign_in_to_connector(id.into(), window, cx)
                 })),
                 Act::SetKey(secret) => Some(Line::new(
                     format!("Set {}…", servers::quoted(&secret)),
@@ -552,32 +549,43 @@ impl Shell {
                 cx,
             );
         }));
-        let (name, used_by) = (
-            connector.name,
-            connectors::used_by(index, &connector.is_for),
-        );
-        let what = format!(
-            "Agents lose its tools in {}, and your gateway forgets its key or sign-in.",
-            used_by.replace("Every project", "every project")
-        );
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
-                shell.confirm_removal(
-                    format!("Remove {name}?"),
-                    what.clone(),
-                    vec![],
-                    "Remove connector",
-                    then(move |shell, window, cx| {
-                        shell.change(RemoveConnector { connector: id }, cx);
-                        shell.leave_removed(Page::Connectors, window, cx);
-                    }),
-                    window,
-                    cx,
-                );
+                shell.confirm_removing_connector(id, window, cx);
             })
         });
         self.show_menu(at, lines, window, cx);
+    }
+
+    pub(in crate::settings) fn confirm_removing_connector(
+        &mut self,
+        id: ConnectorId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = &self.hub.read(cx).index;
+        let Some(Known { name, is_for, .. }) = index.state.connectors.get(&id) else {
+            return;
+        };
+        let used_by = connectors::used_by(index, is_for).replace("Every project", "every project");
+        let what = format!(
+            "Agents lose its tools in {used_by}, and your gateway forgets its key or sign-in."
+        );
+        self.confirm_removal(
+            format!("Remove {name}?"),
+            what,
+            vec![],
+            "Remove connector",
+            then(move |shell, window, cx| {
+                shell.change(RemoveConnector { connector: id }, cx);
+                if shell.at.whose() == Some(id.into()) {
+                    shell.leave_removed(Page::Connectors, window, cx);
+                }
+            }),
+            window,
+            cx,
+        );
     }
 
     fn add_connector_key(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
@@ -647,7 +655,7 @@ fn inside_github(github: &GitHub) -> String {
     all.collect::<Vec<_>>().join(" ")
 }
 
-async fn open_the_browser(link: &Link, id: ConnectorId) -> Result<(Door, String), String> {
+async fn open_the_browser(link: &Link, id: Whose) -> Result<(Door, String), String> {
     let door = link.run(async { Ok(Door::open().await) }).await;
     let door = door.map_err(said)?.map_err(lost)?;
     let begun = link.ask(StartSignIn {
@@ -657,7 +665,7 @@ async fn open_the_browser(link: &Link, id: ConnectorId) -> Result<(Door, String)
     Ok((door, begun.await.map_err(said)?.url))
 }
 
-async fn come_back(link: &Link, id: ConnectorId, door: Door) -> Result<(), String> {
+async fn come_back(link: &Link, id: Whose, door: Door) -> Result<(), String> {
     let back = link.run(async { Ok(door.wait().await) }).await;
     let back = back.map_err(said)?.map_err(lost)?;
     let finish = FinishSignIn {
@@ -736,17 +744,20 @@ mod tests {
     #[test]
     fn it_waits_for_the_browser_only_once_that_is_open() {
         let (mut state, id) = (State::default(), ConnectorId::made_at(1));
-        assert_eq!(state.how_far_it_is(id), None);
-        state.signing_in.insert(id, started());
-        assert_eq!(state.how_far_it_is(id), Some(OPENING));
-        state.signing_in.get_mut(&id).unwrap().is_in_browser = true;
-        assert_eq!(state.how_far_it_is(id), Some(WAITING));
+        assert_eq!(state.how_far_it_is(id.into()), None);
+        state.signing_in.insert(id.into(), started());
+        assert_eq!(state.how_far_it_is(id.into()), Some(OPENING));
+        state.signing_in.get_mut(&id.into()).unwrap().is_in_browser = true;
+        assert_eq!(state.how_far_it_is(id.into()), Some(WAITING));
 
         let other = ConnectorId::made_at(2);
         for signs_in in [true, false] {
             let _work = Task::ready(());
             state.adding.insert(other, Adding { _work, signs_in });
-            assert_eq!(state.how_far_it_is(other), signs_in.then_some(OPENING));
+            assert_eq!(
+                state.how_far_it_is(other.into()),
+                signs_in.then_some(OPENING)
+            );
         }
     }
 }

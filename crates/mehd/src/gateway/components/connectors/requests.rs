@@ -4,16 +4,15 @@ use super::{
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
     serving,
-    sign_ins::{finish, sign_out, start},
     state::Known,
     tools_of,
-    trying::try_connector,
+    trying::{again, try_connector},
     was_removed,
 };
 use crate::{
     gateway::{
         Gateway, Result, View,
-        shared::{access::Caller, api::Routes, settings::set},
+        shared::{access::Caller, api::Routes, settings::set, sign_ins},
     },
     mcp::shortened,
     now_ms,
@@ -25,11 +24,12 @@ use meh_link::{
         calls::{
             Call, ConnectorCalls, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST, OnADevice,
         },
-        connectors::{ChangeConnector, ConnectorPage, GetConnector, RemoveConnector},
+        connectors::{ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, RemoveConnector},
         order::CallsOfConnector,
         tools::{ConnectorTools, GetConnectorTools},
     },
     seen,
+    shared::Whose,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::{cmp::Reverse, time::Duration};
@@ -48,14 +48,18 @@ pub fn routes() -> Routes {
         .on(get_offers)
         .on(set_connector_key)
         .on(remove_connector_key)
-        .on(start)
+        .on(sign_ins::start)
         .on(finish)
-        .on(sign_out)
+        .on(sign_ins::sign_out)
         .on(try_connector)
         .on(look_for_icons)
         .file(get_icon)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
+}
+
+async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Result<()> {
+    sign_ins::finish(gateway, caller, asked, again).await
 }
 
 pub async fn get_connector(
@@ -68,7 +72,7 @@ pub async fn get_connector(
         let mut view = core.view();
         is_there(&view, id)?;
         serving::counts_again(&mut view)?;
-        Ok(Known::of(view.index(), view.mine()).page(id))
+        Ok(Known::of(&view).page(id))
     })
 }
 
@@ -77,18 +81,26 @@ pub async fn get_connector_tools(
     _: Caller,
     GetConnectorTools { connector }: GetConnectorTools,
 ) -> Result<ConnectorTools> {
-    gateway.with(|core| tools_of(&core.view(), connector))
+    gateway.with(|core| {
+        let view = core.view();
+        match connector {
+            Whose::Connector(id) => tools_of(&view, id),
+            Whose::Extension(_) => serving::described(&view, connector),
+        }
+    })
 }
 
-fn is_there(view: &View, connector: ConnectorId) -> Result<()> {
-    match view.index().state.connectors.contains_key(&connector) {
-        true => Ok(()),
-        false => Err(was_removed()),
-    }
+fn is_there(view: &View, whose: Whose) -> Result<()> {
+    let settings = &view.index().state;
+    let is_there = match whose {
+        Whose::Connector(id) => settings.connectors.contains_key(&id),
+        Whose::Extension(_) => serving::of(settings, whose).is_some(),
+    };
+    is_there.then_some(()).ok_or_else(was_removed)
 }
 
 fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
-    is_there(view, connector)?;
+    is_there(view, connector.into())?;
     let workers = view.index().workers.iter();
     let called = workers.filter(|(_, info)| {
         let its = info.connectors.used.get(&connector);
@@ -97,11 +109,7 @@ fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
     Ok(called.map(|(worker, _)| *worker).collect())
 }
 
-fn of_a_service(
-    view: &View,
-    connector: ConnectorId,
-    most: usize,
-) -> Option<Result<ConnectorCalls>> {
+fn of_a_service(view: &View, connector: Whose, most: usize) -> Option<Result<ConnectorCalls>> {
     serving::of(&view.index().state, connector)?;
     let kept = view.read(|db| Ok(connector_calls::of(db, connector, most)?));
     let now = now_ms();
@@ -138,6 +146,7 @@ pub async fn get_connector_calls(
     if let Some(calls) = gateway.with(|core| of_a_service(&core.view(), connector, most)) {
         return calls;
     }
+    let connector = connector.connector().ok_or_else(was_removed)?;
     let workers = gateway.with(|core| who_called(&core.view(), connector))?;
     let mut asking = JoinSet::new();
     for worker in workers {
@@ -266,7 +275,7 @@ mod tests {
         let (its, others) = (runs_a_thread(&one, gateway), runs_a_thread(&other, gateway));
 
         let ask = || {
-            let (connector, most) = (connector(), 3);
+            let (connector, most) = (connector().into(), 3);
             let asked = GetConnectorCalls { connector, most };
             let itself = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
             tokio::spawn(get_connector_calls(gateway.clone(), itself, asked))

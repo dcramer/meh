@@ -24,7 +24,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `links` * | Links to files: with a line, with a full path, and some that shouldn't open. |
 | `show` * | A table, a drawing and a page, for the side panel's tabs. |
 | `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. |
-| `connector 40` * | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. `connector 40 of linear` calls Linear's. |
+| `connector 40` * | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. `connector 40 of linear` calls Linear's, and `of sentry` the extension's. |
 | `wide` * | A page wider than a phone, with a button that makes it taller. |
 | `escape` * | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. |
 | `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, and `browser brief` closes its own after 15 seconds. Needs `--browser`, and `@playwright/mcp` in npm's cache. In `./dev look`, add the extension first. |
@@ -52,8 +52,9 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   its lists fail.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
 - `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
-- With `--connectors`, each sign-in is another case: Sentry never says who you are, Cloudflare lets you do a lot,
-  Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out.
+- With `--connectors`, each sign-in is another case: a Sentry connector never says who you are, Cloudflare lets you do a lot,
+  Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out. Sentry is under Extensions.
+  `LOOK_SENTRY_APP= ./dev look start --connectors` is a build that can't sign in to it.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
   `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
   `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones.

@@ -27,7 +27,7 @@ use meh_link::{
     },
     load::usual_turns,
     search::Hit,
-    shared::{Setup, advanced::Advanced},
+    shared::{Setup, Whose, advanced::Advanced},
 };
 use meh_proto::{
     content::Block,
@@ -38,8 +38,8 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{
-        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
-        ThreadId, WaitId,
+        BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
+        WaitId,
     },
     outline::Turn,
     pr::PrDetail,
@@ -828,22 +828,22 @@ impl Worker {
             .with(|store| store.set_setting(key, value))?)
     }
 
-    pub fn put_call(&self, connector: ConnectorId, call: &Call) -> Result<()> {
-        let put = |store: &mut Store| store.put_call(connector, call);
+    pub fn put_call(&self, whose: Whose, call: &Call) -> Result<()> {
+        let put = |store: &mut Store| store.put_call(whose, call);
         Ok(self.shared.store.with(put)?)
     }
 
-    pub fn calls_of(&self, connector: ConnectorId, most: usize) -> Result<Vec<Call>> {
-        let calls = |store: &mut Store| store.calls_of(connector, most);
+    pub fn calls_of(&self, whose: Whose, most: usize) -> Result<Vec<Call>> {
+        let calls = |store: &mut Store| store.calls_of(whose, most);
         Ok(self.shared.store.with(calls)?)
     }
 
-    pub fn how_connectors_are_called(&self) -> Result<BTreeMap<ConnectorId, Called>> {
+    pub fn how_connectors_are_called(&self) -> Result<BTreeMap<Whose, Called>> {
         let how = |store: &mut Store| store.how_connectors_are_called(now_ms());
         Ok(self.shared.store.with(how)?)
     }
 
-    pub fn keep_calls_only_of(&self, there: &BTreeSet<ConnectorId>) -> Result<()> {
+    pub fn keep_calls_only_of(&self, there: &BTreeSet<Whose>) -> Result<()> {
         let keep = |store: &mut Store| store.keep_calls_only_of(there);
         Ok(self.shared.store.with(keep)?)
     }

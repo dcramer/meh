@@ -1,0 +1,259 @@
+use super::{Net, Remote, nowhere, remote_in};
+use axum::{
+    Json, Router,
+    body::to_bytes,
+    extract::Request,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use meh_link::{
+    api::{
+        Hidden,
+        connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
+    },
+    listen::encrypt,
+    shared::Whose,
+    tls,
+};
+use meh_proto::{extension::ExtensionId, id::ThreadId};
+use mehd::{gateway::Elsewhere, internet::Internet};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+use tokio::net::TcpListener;
+
+const APP: &str = "pretend-app";
+const BACK: &str = "http://127.0.0.1:5000/auth/callback";
+const SENTRY: &str = "sentry";
+const SCOPES: [&str; 9] = [
+    "alerts:write",
+    "dashboard:read",
+    "dashboard:write",
+    "event:write",
+    "org:read",
+    "project:write",
+    "saved_query:read",
+    "saved_query:write",
+    "team:write",
+];
+
+#[derive(Default)]
+struct Seen {
+    challenge: String,
+    granted: usize,
+    called: Vec<String>,
+}
+
+#[derive(Clone)]
+struct Sentry {
+    at: SocketAddr,
+    seen: Arc<Mutex<Seen>>,
+}
+
+type Fields = BTreeMap<String, String>;
+
+fn refused(why: &str) -> Response {
+    let status = match why {
+        "invalid_client" => StatusCode::UNAUTHORIZED,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    (status, Json(json!({"error": why}))).into_response()
+}
+
+impl Sentry {
+    async fn start() -> Self {
+        let certificate = tls::GatewayCertificate::generate().unwrap();
+        let config = Arc::new(certificate.server_config().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = encrypt(listener, config.into(), None).unwrap();
+        let sentry = Self {
+            at: listener.address,
+            seen: Arc::default(),
+        };
+        let its = sentry.clone();
+        let router = Router::new().fallback(move |request: Request| its.clone().answers(request));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        sentry
+    }
+
+    fn internet(&self) -> Internet {
+        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
+        Internet::pretend(self.at, trusting)
+    }
+
+    fn approves(&self, page: &str) -> String {
+        let page = url::Url::parse(page).unwrap();
+        let asked: Fields = page.query_pairs().into_owned().collect();
+        let at = "https://sentry.io/oauth/authorize/";
+        assert_eq!(page.as_str().split('?').next(), Some(at));
+        assert_eq!(asked["client_id"], APP);
+        assert_eq!(asked["response_type"], "code");
+        assert_eq!(asked["code_challenge_method"], "S256");
+        assert_eq!(asked["code_challenge"].len(), 43);
+        assert_eq!(asked["redirect_uri"], BACK);
+        let mut scopes: Vec<_> = asked["scope"].split(' ').collect();
+        scopes.sort_unstable();
+        assert_eq!(scopes, SCOPES);
+        self.seen.lock().unwrap().challenge = asked["code_challenge"].clone();
+        format!("{BACK}?code=c0de&state={}", asked["state"])
+    }
+
+    async fn answers(self, request: Request) -> Response {
+        let (about, body) = request.into_parts();
+        let host = about.uri.host().map(str::to_owned);
+        let named = about.headers.get("host");
+        let host = host.or(named.map(|it| it.to_str().unwrap().to_owned()));
+        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        match (&*host.unwrap(), about.uri.path()) {
+            ("sentry.io", "/oauth/token/") => {
+                self.grants(&url::form_urlencoded::parse(&body).into_owned().collect())
+            }
+            ("mcp.sentry.dev", "/mcp") => self.serves(&about.headers, &body),
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+
+    fn grants(&self, asked: &Fields) -> Response {
+        let mut seen = self.seen.lock().unwrap();
+        let said = |name: &str| asked.get(name).map(String::as_str);
+        if said("client_id") != Some(APP) || said("client_secret").is_some() {
+            return refused("invalid_client");
+        }
+        let was = format!("refresh-{}", seen.granted);
+        match said("grant_type") {
+            Some("authorization_code") => {
+                let verifier = said("code_verifier").unwrap_or_default();
+                let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
+                if challenge != seen.challenge || said("redirect_uri") != Some(BACK) {
+                    return refused("invalid_grant");
+                }
+            }
+            Some("refresh_token") if said("scope").is_some() => return refused("invalid_request"),
+            Some("refresh_token") if said("refresh_token") == Some(&was) => {}
+            Some("refresh_token") => return refused("invalid_grant"),
+            _ => return refused("unsupported_grant_type"),
+        }
+        seen.granted += 1;
+        let number = seen.granted;
+        let granted = json!({
+            "access_token": format!("sentry-access-{number}"),
+            "refresh_token": format!("refresh-{number}"),
+            "expires_in": if number == 1 { 0 } else { 60 * 60 },
+            "token_type": "Bearer",
+            "scope": SCOPES.join(" "),
+            "user": {"id": "1", "name": "Dana", "email": "dana@acme.dev"},
+        });
+        Json(granted).into_response()
+    }
+
+    fn serves(&self, headers: &HeaderMap, body: &[u8]) -> Response {
+        let mut seen = self.seen.lock().unwrap();
+        let sent = headers.get("authorization").map(|it| it.to_str().unwrap());
+        let wanted = format!("Sentry-Bearer sentry-access-{}", seen.granted);
+        if sent != Some(&wanted) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let asked: Value = serde_json::from_slice(body).unwrap();
+        let result = match asked["method"].as_str().unwrap() {
+            "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                "serverInfo": {"name": "sentry", "version": "1"}}),
+            "tools/list" => json!({"tools": [{"name": "whoami",
+                "inputSchema": {"type": "object"}}]}),
+            "tools/call" => {
+                let tool = asked["params"]["name"].as_str().unwrap();
+                seen.called.push(tool.to_owned());
+                json!({"content": [{"type": "text", "text": "dana"}]})
+            }
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+    }
+}
+
+fn whose() -> Whose {
+    SENTRY.parse::<ExtensionId>().unwrap().into()
+}
+
+impl Remote {
+    async fn signs_in_to(&self, sentry: &Sentry) {
+        let (connector, redirect) = (whose(), BACK.to_owned());
+        let asked = StartSignIn {
+            connector,
+            redirect,
+        };
+        let page = self.app.ask(asked).await.unwrap().url;
+        let back = Hidden(sentry.approves(&page));
+        self.app
+            .ask(FinishSignIn { connector, back })
+            .await
+            .unwrap();
+    }
+
+    async fn asks_sentry(
+        &self,
+        thread: ThreadId,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
+        let proxy = self.desk.proxy();
+        let answer = proxy
+            .agent(&self.desk, thread, "connectors", method, params)
+            .await;
+        answer.map_err(|why| why.message)
+    }
+
+    async fn tools(&self, thread: ThreadId) -> Vec<String> {
+        let listed = self.asks_sentry(thread, "tools/list", json!({})).await;
+        let listed = listed.unwrap_or_default();
+        let tools = listed["tools"].as_array().into_iter().flatten();
+        let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
+        names.collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_sign_out() {
+    let sentry = Sentry::start().await;
+    let elsewhere = Elsewhere {
+        internet: sentry.internet(),
+        sentrys_app: APP.to_owned(),
+        ..nowhere()
+    };
+    let remote = remote_in(Net::among(elsewhere).await).await;
+    remote.net.works();
+    remote.ready().await;
+    let thread = remote.start("One").await;
+    let is_served = async || remote.desk.servers(thread).len();
+    let state = async || remote.net.gateway.index().services.get(SENTRY).cloned();
+    meh_testing::until(state, Option::is_some).await;
+    assert_eq!(is_served().await, 0, "nobody signed in");
+
+    remote.signs_in_to(&sentry).await;
+    meh_testing::until(is_served, |count| *count == 1).await;
+    let tools = async || remote.tools(thread).await;
+    let tools = meh_testing::until(tools, |tools| !tools.is_empty()).await;
+    assert_eq!(tools, ["sentry_whoami"]);
+    let call = json!({"name": tools[0], "arguments": {}});
+    let asked = remote.asks_sentry(thread, "tools/call", call.clone()).await;
+    assert_eq!(asked.unwrap()["content"][0]["text"], "dana");
+    assert_eq!(sentry.seen.lock().unwrap().called, ["whoami"]);
+    let its = state().await.unwrap();
+    let WayIn::SignedIn { who, .. } = its.way_in else {
+        panic!("{its:?}")
+    };
+    assert_eq!(who.as_deref(), Some("dana@acme.dev"));
+    let granted = sentry.seen.lock().unwrap().granted;
+    assert_eq!(granted, 2, "the first had run out");
+
+    let connector = whose();
+    remote.app.ask(SignOut { connector }).await.unwrap();
+    meh_testing::until(is_served, |count| *count == 0).await;
+    let asked = remote.asks_sentry(thread, "tools/call", call).await;
+    assert!(asked.is_err(), "{asked:?}");
+    assert_eq!(sentry.seen.lock().unwrap().called.len(), 1);
+}

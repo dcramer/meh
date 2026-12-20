@@ -1,5 +1,5 @@
 use gpui_kit::*;
-use meh_proto::id::ConnectorId;
+use meh_link::shared::Whose;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const FAR_ENOUGH: f32 = 4.;
@@ -8,7 +8,7 @@ const FAR_ENOUGH: f32 = 4.;
 pub struct Still {
     drawn: Option<u64>,
     since: Option<Point<Pixels>>,
-    signs_in: Option<ConnectorId>,
+    signs_in: Option<Whose>,
 }
 
 impl Still {
@@ -25,11 +25,11 @@ impl Still {
         self.since.is_some()
     }
 
-    pub fn signs_in(&mut self, id: ConnectorId) {
+    pub fn signs_in(&mut self, id: Whose) {
         self.signs_in = Some(id);
     }
 
-    pub fn cancels(&self, clicks: usize) -> Option<ConnectorId> {
+    pub fn cancels(&self, clicks: usize) -> Option<Whose> {
         self.signs_in.filter(|_| clicks == 1)
     }
 
@@ -51,6 +51,7 @@ impl Still {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::ConnectorId;
     use std::prelude::v1::test;
 
     const HERE: Point<Pixels> = point(px(100.), px(100.));
@@ -75,7 +76,7 @@ mod tests {
 
     #[test]
     fn cancel_works_where_sign_in_was_but_not_for_the_rest_of_a_double_click() {
-        let id = ConnectorId::made_at(1);
+        let id = ConnectorId::made_at(1).into();
         let mut still = after_an_add();
         assert_eq!(still.cancels(1), None, "nobody pressed Sign in");
         still.signs_in(id);

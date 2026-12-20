@@ -210,7 +210,13 @@ impl Setting for Change {
                 }
                 choices.insert(by.clone(), choice.clone());
             }
-            Self::RemoveExtension { extension } => state.remove_extension(extension, now_ms),
+            Self::RemoveExtension { extension } => {
+                if !extension::is_own(extension) {
+                    let why = "that one comes with meh. Turn it off instead";
+                    return Err(CantSet::because(why));
+                }
+                state.remove_extension(extension, now_ms);
+            }
             Self::TurnExtension {
                 extension,
                 on: true,

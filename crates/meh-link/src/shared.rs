@@ -1,6 +1,7 @@
 pub mod advanced;
 pub mod setting;
 mod used_by;
+mod whose;
 
 use crate::{
     concern::{Concern, Suspended},
@@ -10,7 +11,7 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
-    extension::{Kept, Notes},
+    extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -23,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use url::{Host, Url};
 pub use used_by::For;
 pub(crate) use used_by::as_older_ones_read_it;
+pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
@@ -385,6 +387,13 @@ pub struct Skills {
     pub group: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SignedIn {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -407,6 +416,8 @@ pub struct State {
     pub extensions: BTreeMap<String, Kept>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accounts: BTreeMap<ExtensionId, SignedIn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, Skills>,
     #[serde(default)]

@@ -78,7 +78,10 @@ fn crumb(
 #[cfg(test)]
 mod tests {
     use super::{At, Page};
-    use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+    use meh_proto::{
+        extension::ExtensionId,
+        id::{ConnectorId, DeviceId, ProjectId},
+    };
 
     fn names(at: At) -> Vec<&'static str> {
         at.above().into_iter().map(|(name, _)| name).collect()
@@ -88,8 +91,12 @@ mod tests {
     fn a_page_inside_another_leads_back_to_it() {
         let device = At::Device(DeviceId::made_at(1));
         assert_eq!(device.above(), [("Devices", At::Settings(Page::Devices))]);
-        let tools = At::ConnectorTools(ConnectorId::made_at(1));
+        let tools = At::ConnectorTools(ConnectorId::made_at(1).into());
         assert_eq!(names(tools), ["Connectors"]);
+        let sentry: ExtensionId = "sentry".parse().unwrap();
+        for at in [At::of(sentry.into()), At::ConnectorTools(sentry.into())] {
+            assert_eq!(names(at), ["Extensions"]);
+        }
         assert_eq!(names(At::FoundConnectors), ["Connectors"]);
         let adding = At::AddConnector(ProjectId::made_at(1));
         assert_eq!(names(adding), ["Projects"]);

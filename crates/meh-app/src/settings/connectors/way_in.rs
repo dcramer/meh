@@ -8,13 +8,16 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Act, Row as Connector};
-use meh_link::{api::connectors::SignOut, client::ClientError};
-use meh_proto::id::ConnectorId;
+use meh_link::{api::connectors::SignOut, client::ClientError, shared::Whose};
 
-const SCOPES_IN_SIGHT: usize = 8;
+const SCOPES_IN_SIGHT: usize = 12;
 
 impl Shell {
-    pub(super) fn way_in_rows(&self, it: &Connector, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    pub(in crate::settings) fn way_in_rows(
+        &self,
+        it: &Connector,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
         let its = &self.fields.connectors;
         let (id, way) = (it.id, &it.way_in);
         if let Some(words) = its.how_far_it_is(id) {
@@ -80,12 +83,16 @@ impl Shell {
                     shell.sign_out_of_connector(id, window, cx)
                 }))
                 .named(format!("Sign out of {name}")),
-            Act::AddKey => button("Add a key…", cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.add_connector_key(id, window, cx)),
-            ),
+            Act::AddKey => {
+                button("Add a key…", cx).on_click(cx.listener(move |shell, _, window, cx| {
+                    if let Some(id) = id.connector() {
+                        shell.add_connector_key(id, window, cx);
+                    }
+                }))
+            }
             Act::PasteToken => {
                 button("Paste a token…", cx).on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.paste_github_token(Some(id), window, cx)
+                    shell.paste_github_token(id.connector(), window, cx)
                 }))
             }
             Act::SetKey(secret) | Act::ChangeKey(secret) => {
@@ -95,20 +102,17 @@ impl Shell {
                 };
                 let secret = secret.clone();
                 button(words, cx).on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.set_connector_secret(id, secret.clone(), window, cx)
+                    if let Some(id) = id.connector() {
+                        shell.set_connector_secret(id, secret.clone(), window, cx);
+                    }
                 }))
             }
         }
     }
 
-    fn sign_out_of_connector(
-        &mut self,
-        id: ConnectorId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let connectors = &self.hub.read(cx).index.state.connectors;
-        let (Some(link), Some(it)) = (self.link(cx), connectors.get(&id)) else {
+    fn sign_out_of_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+        let it = connectors::row_of(&self.hub.read(cx).index, id);
+        let (Some(link), Some(it)) = (self.link(cx), it) else {
             return;
         };
         let failed = format!("Couldn't sign out of {}", it.name);
@@ -149,10 +153,12 @@ mod tests {
 
     #[test]
     fn a_long_list_of_what_it_may_do_starts_short() {
-        let all: Vec<_> = (1..=10).map(|at| format!("s{at}")).collect();
-        let eight = all[..8].join(" ");
-        assert_eq!(in_sight(&all, false), format!("{eight} and 2 more"));
+        let all: Vec<_> = (1..=SCOPES_IN_SIGHT + 2)
+            .map(|at| format!("s{at}"))
+            .collect();
+        let first = all[..SCOPES_IN_SIGHT].join(" ");
+        assert_eq!(in_sight(&all, false), format!("{first} and 2 more"));
         assert_eq!(in_sight(&all, true), all.join(" "));
-        assert_eq!(in_sight(&all[..8], false), eight);
+        assert_eq!(in_sight(&all[..SCOPES_IN_SIGHT], false), first);
     }
 }

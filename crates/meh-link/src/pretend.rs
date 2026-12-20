@@ -36,10 +36,10 @@ pub fn newest_agent() -> Option<Version> {
     Some(version.expect("MEH_PRETEND_NEWEST_AGENT is a version"))
 }
 
-pub fn icons() -> Option<SocketAddr> {
-    let at = std::env::var("MEH_PRETEND_ICONS").ok()?;
+pub fn internet() -> Option<SocketAddr> {
+    let at = std::env::var("MEH_PRETEND_INTERNET").ok()?;
     let at = cfg!(debug_assertions).then(|| at.parse())?;
-    Some(at.expect("MEH_PRETEND_ICONS is an address"))
+    Some(at.expect("MEH_PRETEND_INTERNET is an address"))
 }
 
 pub fn nearby() -> Option<Vec<String>> {

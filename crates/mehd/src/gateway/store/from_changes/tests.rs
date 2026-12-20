@@ -84,6 +84,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         extensions_off,
         extensions,
         extensions_gone,
+        accounts,
         skills,
         install,
     } = &state;
@@ -96,6 +97,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();
     assert_eq!(gone, ["own:gone", "own:notes"]);
+    assert!(accounts.is_empty());
 
     let after = include_str!("after.txt");
     assert_eq!(told_apart(&rows), told_apart(after));

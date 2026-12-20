@@ -16,7 +16,8 @@ use super::{
         access::{Access, Caller, is_in, not_suspended},
         devices::Devices,
         github::GitHub,
-        settings::{self, Id, StagedSettings},
+        settings::{self, Id, Settings, StagedSettings},
+        sign_ins,
     },
     store::Store,
     together::{fit, follow},
@@ -24,14 +25,14 @@ use super::{
 use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
-        Hidden, Index, Lent, News, Scope, What,
+        Hidden, Index, Lent, News, Scope, What, mcp,
         members::{ReplaceDevice, SignIn},
         order,
     },
     pairing::Bytes,
-    shared::{self, setting::Setting},
+    shared::{self, Whose, setting::Setting},
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+use meh_proto::id::{DeviceId, ProjectId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::broadcast::Receiver;
@@ -45,6 +46,7 @@ pub struct Components {
     pub(super) members: members::State,
     pub(super) notifications: notifications::State,
     pub(super) projects: projects::State,
+    pub(super) sign_ins: sign_ins::State,
     pub(super) skills: skills::State,
     pub(super) threads: threads::State,
     pub(super) updates: updates::State,
@@ -136,6 +138,16 @@ impl Part for projects::State {
     }
 }
 
+impl Part for sign_ins::State {
+    fn of(all: &Components) -> &Self {
+        &all.sign_ins
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.sign_ins
+    }
+}
+
 impl Part for skills::State {
     fn of(all: &Components) -> &Self {
         &all.skills
@@ -199,6 +211,7 @@ pub struct Step<'a> {
     news: Vec<News>,
     lines: Vec<String>,
     is_told_anyway: bool,
+    is_followed_anyway: bool,
 }
 
 impl<'a> Step<'a> {
@@ -226,8 +239,8 @@ impl<'a> Step<'a> {
         self.settings.unread_projects()
     }
 
-    pub fn unread_connectors(&self) -> BTreeSet<ConnectorId> {
-        self.settings.unread_connectors()
+    pub fn unread(&self) -> BTreeSet<Whose> {
+        self.settings.unread_connectors_and_extensions()
     }
 
     pub fn unread_skills(&self) -> BTreeSet<String> {
@@ -305,6 +318,10 @@ impl<'a> Step<'a> {
         self.news.push(news);
     }
 
+    pub fn is_followed_anyway(&mut self) {
+        self.is_followed_anyway = true;
+    }
+
     pub fn log(&mut self, what: String) {
         self.lines.push(what);
     }
@@ -342,7 +359,7 @@ impl<'a> Step<'a> {
         }
         self.tx.commit().map_err(StoreError::from)?;
         Ok(Kept {
-            differs,
+            is_followed: differs || self.is_followed_anyway,
             settings,
             secrets,
             later: self.later,
@@ -353,7 +370,7 @@ impl<'a> Step<'a> {
 }
 
 struct Kept {
-    differs: bool,
+    is_followed: bool,
     settings: Option<settings::Changed>,
     secrets: secrets::Changed,
     later: Vec<Later>,
@@ -371,6 +388,7 @@ pub struct View<'a> {
     access: &'a mut Access,
     devices: &'a mut Devices,
     secrets: &'a Secrets,
+    settings: &'a Settings,
 }
 
 impl View<'_> {
@@ -400,6 +418,10 @@ impl View<'_> {
 
     pub fn secrets(&self) -> &Secrets {
         self.secrets
+    }
+
+    pub fn has_unread_extensions(&self) -> bool {
+        self.settings.has_unread_extensions()
     }
 
     pub fn own(&self) -> DeviceId {
@@ -471,9 +493,9 @@ impl View<'_> {
         self.board.show_states_at(now_ms);
     }
 
-    pub fn asks_for_tools(&self, worker: DeviceId) -> bool {
+    pub fn links_as(&self, worker: DeviceId) -> mcp::Links {
         let link = self.links.get(&worker);
-        link.is_some_and(|link| link.asks_for_tools)
+        link.map(|link| link.as_one_that).unwrap_or_default()
     }
 
     pub fn tell(&self, client: DeviceId, news: News) {
@@ -589,6 +611,7 @@ impl Core {
                 news: vec![],
                 lines: vec![],
                 is_told_anyway: false,
+                is_followed_anyway: false,
             };
             let answer = work(&mut step)?;
             Result::Ok((answer, step.keep(by, before)?))
@@ -599,7 +622,7 @@ impl Core {
 
     fn take(&mut self, kept: Kept) {
         let Kept {
-            differs,
+            is_followed,
             settings,
             secrets,
             later,
@@ -629,7 +652,7 @@ impl Core {
             self.show_settings();
             follow::settings(&mut self.view());
         }
-        if differs {
+        if is_followed {
             follow::follow(&mut self.view());
         } else if has_skills {
             updates::changed(&mut self.view());
@@ -659,6 +682,7 @@ impl Core {
             access: &mut self.access,
             devices: &mut self.devices,
             secrets: &self.secrets,
+            settings: &self.settings,
         }
     }
 }

@@ -198,8 +198,8 @@ pub async fn glances(
         });
         plugins.push(Plugin {
             id: it.id.clone(),
-            name: it.is.shown_as().name.clone(),
-            icon: it.is.shown_as().icon.clone(),
+            name: it.is.tab().name.clone(),
+            icon: it.is.tab().icon.clone(),
             badge: glance.as_ref().and_then(|glance| glance.badge),
             glance: glance.map(|it| Glance {
                 says: it.says,
@@ -339,9 +339,8 @@ impl Listed {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
         let says = |what: &str| {
-            let mut all = ["panel", "page", "screens"]
-                .iter()
-                .map(|it| &its[*it][what]);
+            let parts = ["panel", "page", "screens"].iter().map(|it| &its[*it]);
+            let mut all = [its].into_iter().chain(parts).map(|it| &it[what]);
             all.find_map(|it| it.as_str().filter(|it| !it.trim().is_empty()))
         };
         let is_newer = its["api"].as_u64() > Some(API.into());
@@ -404,7 +403,7 @@ impl Loaded {
             if loaded.get(id).is_some_and(|(mark, _)| *mark == kept.mark) {
                 continue;
             }
-            let it = Extension::own(package);
+            let it = Extension::kept(id, package);
             let it = it.inspect_err(|why| {
                 tracing::warn!(meh.panel = name_of(id), "couldn't load it: {why}");
             });

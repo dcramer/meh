@@ -1,5 +1,6 @@
 use super::endpoint::endpoint;
-use meh_proto::id::{ConnectorId, DeviceId, ThreadId};
+use crate::shared::Whose;
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 pub const MOST: usize = 200;
@@ -32,7 +33,7 @@ pub struct ConnectorCalls {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetConnectorCalls {
-    pub connector: ConnectorId,
+    pub connector: Whose,
     pub most: usize,
 }
 

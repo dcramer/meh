@@ -699,7 +699,7 @@ impl Shell {
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
         let all = self.extensions(cx);
         let its = all.iter().find(|it| it.id == id);
-        let its = its.map(|it| it.is.shown_as());
+        let its = its.map(|it| it.is.tab());
         let (name, icon) = match its {
             Some(its) => (its.name.clone(), its.icon.clone()),
             None if id == TERMINAL => ("Terminal".to_owned(), "terminal".to_owned()),

@@ -19,15 +19,17 @@ use meh_client::{
     find::is_many,
     words,
 };
-use meh_link::api::{connectors::ConnectorPage, tools::GetConnectorTools};
-use meh_proto::id::ConnectorId;
+use meh_link::{
+    api::{connectors::ConnectorPage, tools::GetConnectorTools},
+    shared::Whose,
+};
 use std::rc::Rc;
 
 const LINE: f32 = 1.45;
 
 #[derive(Default)]
 pub(super) struct Seen {
-    known: Option<(ConnectorId, Rc<Tools>)>,
+    known: Option<(Whose, Rc<Tools>)>,
     asking: Option<Asking>,
     opened: Option<usize>,
     only: Only,
@@ -49,13 +51,13 @@ impl Seen {
         }
     }
 
-    fn of(&self, id: ConnectorId, page: &ConnectorPage) -> Rc<Tools> {
+    fn of(&self, id: Whose, page: &ConnectorPage) -> Rc<Tools> {
         let known = self.known.as_ref();
         let known = known.filter(|(its, tools)| *its == id && tools.are_of(page));
         known.map_or_else(|| Rc::new(Tools::named(page)), |(_, its)| its.clone())
     }
 
-    fn knows(&self, id: ConnectorId, sum: &str) -> bool {
+    fn knows(&self, id: Whose, sum: &str) -> bool {
         let known = self.known.as_ref();
         known.is_some_and(|(its, tools)| *its == id && tools.is_called(sum))
     }
@@ -84,9 +86,11 @@ impl Seen {
 
 impl Shell {
     pub fn learn_tools(&mut self, cx: &mut Context<Self>) {
-        let (At::Connector(id) | At::ConnectorTools(id)) = self.at else {
-            return;
+        let id = match self.at {
+            At::ConnectorCalls(_) => return,
+            at => at.whose(),
         };
+        let Some(id) = id else { return };
         let hub = self.hub.read(cx);
         let link = hub.link.clone().filter(|_| hub.status == Status::Online);
         let Some(link) = link else {
@@ -94,15 +98,21 @@ impl Shell {
             return;
         };
         let index = &hub.index;
-        let sum = index.connector_tools.get(&id).cloned();
+        let sum = match id {
+            Whose::Connector(id) => index.connector_tools.get(&id).cloned(),
+            Whose::Extension(_) => {
+                let page = self.fields.connectors.page.of(id);
+                page.map(|page| page.described.clone())
+                    .filter(|sum| !sum.is_empty())
+            }
+        };
         let seen = &self.fields.connectors.tools;
         let Some(sum) = sum.filter(|sum| !seen.knows(id, sum)) else {
             return;
         };
-        let Some(connector) = index.state.connectors.get(&id) else {
+        let Some(connector) = connectors::row_of(index, id) else {
             return;
         };
-        let connector = connectors::row(index, id, connector);
         if seen.asked_for(&connector, &sum) {
             return;
         }
@@ -129,7 +139,7 @@ impl Shell {
         });
     }
 
-    pub(super) fn what_it_brings(
+    pub(in crate::settings) fn what_it_brings(
         &self,
         it: &Connector,
         cx: &mut Context<Self>,

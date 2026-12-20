@@ -8,9 +8,9 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::connectors::{Row as Connector, Shown};
+use meh_client::connectors::{self, Row as Connector, Shown};
 use meh_link::api::connectors::RemoveConnector;
-use meh_proto::id::ConnectorId;
+use meh_link::shared::Whose;
 use std::{cell::Cell, rc::Rc};
 
 const ROOM_AROUND: Pixels = px(12.);
@@ -19,7 +19,7 @@ const SIDES: f32 = 16.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mine {
     GitHub,
-    Connector(ConnectorId),
+    Connector(Whose),
 }
 
 pub struct Pointed {
@@ -144,8 +144,8 @@ impl Shell {
         let row = row.focus(self.focus_of(mine)).opens(
             key("connector"),
             cx.listener(move |shell, _, window, cx| {
-                if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
-                    shell.go(At::Connector(id), window, cx);
+                if connectors::row_of(&shell.hub.read(cx).index, id).is_some() {
+                    shell.go(At::of(id), window, cx);
                 }
             }),
         );
@@ -186,7 +186,7 @@ impl Shell {
             opens: true,
         };
         let open = cx.listener(move |shell, _, window, cx| {
-            shell.go(At::Connector(id), window, cx);
+            shell.go(At::of(id), window, cx);
         });
         let row = self.connector_row(entry, window, cx);
         let key = SharedString::from(format!("connector-{id}"));
@@ -232,9 +232,9 @@ impl Shell {
         })
     }
 
-    pub(super) fn is_new(&self, id: ConnectorId) -> bool {
+    pub(super) fn is_new(&self, id: Whose) -> bool {
         let mut new = self.fields.connectors.just_added.iter();
-        new.any(|new| new.id == id)
+        new.any(|new| Whose::from(new.id) == id)
     }
 
     fn can_sign_in(&self, it: &Connector) -> bool {
@@ -266,7 +266,7 @@ impl Shell {
         Some(canvas(look, |_, (), _, _| {}).absolute().inset_0())
     }
 
-    fn sign_in_act(&self, id: ConnectorId, cx: &mut Context<Self>) -> Act {
+    fn sign_in_act(&self, id: Whose, cx: &mut Context<Self>) -> Act {
         let [whole, icon] = [false, true].map(|is_an_icon| {
             let button = self.sign_in_button(id, "Sign in", is_an_icon, cx);
             button.into_any_element()
@@ -282,7 +282,7 @@ impl Shell {
 
     pub(super) fn sign_in_button(
         &self,
-        id: ConnectorId,
+        id: Whose,
         words: &'static str,
         is_an_icon: bool,
         cx: &mut Context<Self>,
@@ -313,26 +313,23 @@ impl Shell {
         }))
     }
 
-    fn stop_signing_in(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+    fn stop_signing_in(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
         self.fields.connectors.signing_in.remove(&id);
         self.stand_at(Mine::Connector(id), window, cx);
     }
 
-    fn take_connector_away(
-        &self,
-        id: ConnectorId,
-        name: &str,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    fn take_connector_away(&self, id: Whose, name: &str, cx: &Context<Self>) -> Stateful<Div> {
         let key = SharedString::from(format!("take-away-{id}"));
         ui::icon_button(key, "x", format!("Remove {name}"), &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
                 cx.stop_propagation();
                 let beside = shell.beside(id, cx);
                 let its = &mut shell.fields.connectors;
-                its.just_added.retain(|new| new.id != id);
-                if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
-                    shell.change(RemoveConnector { connector: id }, cx);
+                its.just_added.retain(|new| Whose::from(new.id) != id);
+                let connector = id.connector();
+                let connectors = &shell.hub.read(cx).index.state.connectors;
+                if let Some(connector) = connector.filter(|id| connectors.contains_key(id)) {
+                    shell.change(RemoveConnector { connector }, cx);
                 }
                 match beside {
                     Some(beside) => shell.stand_at(beside, window, cx),
@@ -342,7 +339,7 @@ impl Shell {
         ))
     }
 
-    fn beside(&self, id: ConnectorId, cx: &App) -> Option<Mine> {
+    fn beside(&self, id: Whose, cx: &App) -> Option<Mine> {
         let shown = self.shown_connectors(cx);
         let github = &shown.github;
         let no_tools = [].as_slice();
@@ -361,7 +358,7 @@ impl Shell {
     }
 }
 
-fn stop(id: ConnectorId) -> SharedString {
+fn stop(id: Whose) -> SharedString {
     format!("stop-{id}").into()
 }
 
@@ -380,7 +377,7 @@ pub(super) fn described(
         .into()
 }
 
-fn next_to(all: &[Mine], gone: ConnectorId) -> Option<Mine> {
+fn next_to(all: &[Mine], gone: Whose) -> Option<Mine> {
     let at = all.iter().position(|it| *it == Mine::Connector(gone))?;
     all.get(at + 1).or(all[..at].last()).copied()
 }
@@ -400,11 +397,12 @@ fn out_of_view(row: Bounds<Pixels>, view: Bounds<Pixels>) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::ConnectorId;
     use std::prelude::v1::test;
 
     #[test]
     fn after_one_goes_the_keyboard_is_on_a_row_and_never_on_an_add_button() {
-        let [before, gone, after] = [1, 2, 3].map(ConnectorId::made_at);
+        let [before, gone, after] = [1, 2, 3].map(|at| ConnectorId::made_at(at).into());
         let next = |all: &[Mine]| next_to(all, gone);
         let [first, second, third] = [before, gone, after].map(Mine::Connector);
         assert_eq!(next(&[first, second, third]), Some(third));

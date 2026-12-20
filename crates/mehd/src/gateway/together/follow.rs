@@ -2,7 +2,7 @@ use super::lending;
 use crate::gateway::{
     Components, View,
     components::{agents, connectors, exports, extensions, github, skills, threads, updates},
-    shared::{access::is_in, devices::was_before},
+    shared::{access::is_in, devices::was_before, sign_ins},
 };
 use meh_link::api::{News, WorkerInfo, order};
 use meh_proto::id::DeviceId;
@@ -18,7 +18,9 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
     let state = extensions::with_files(view, view.index().state.clone());
     for worker in workers {
         let mut state = Box::new(state.clone());
-        if !view.asks_for_tools(worker) {
+        let its = view.links_as(worker);
+        extensions::without_newer(&mut state, its.knows_extensions);
+        if !its.asks_for_tools {
             connectors::without_services(&mut state);
         }
         view.send(worker, order::State { state });
@@ -58,13 +60,14 @@ pub fn follow(view: &mut View) {
         members: _,
         notifications: _,
         projects: _,
+        sign_ins: _,
         skills: _,
         threads: _,
         updates: _,
         usage: _,
     } = view.parts();
     agents::follow(view);
-    connectors::follow(view);
+    sign_ins(view);
     exports::follow(view);
     extensions::follow(view);
     github(view);
@@ -72,6 +75,11 @@ pub fn follow(view: &mut View) {
     updates::follow(view);
     updates::changed(view);
     lending::lend(view);
+}
+
+pub fn sign_ins(view: &mut View) {
+    sign_ins::follow(view);
+    connectors::follow(view);
 }
 
 pub fn github(view: &mut View) {

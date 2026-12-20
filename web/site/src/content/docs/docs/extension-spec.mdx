@@ -24,7 +24,7 @@ long-files/
 
 It's a plugin in the open [Agent Plugins](https://agent-plugins.org/specification) format, with meh's part in `tools.meh`.
 The code is one TypeScript file that can only import `"meh"`. There's nothing to build. It can also bring
-[a program with tools for agents](#tools-for-agents). To keep one, all its files together can be 64 KB at most.
+[a server with tools for agents](#tools-for-agents). To keep one, all its files together can be 64 KB at most.
 
 ## plugin.json
 
@@ -47,7 +47,9 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | --- | --- |
 | `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
 | `description` | One line |
-| `api` | `1`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `1`, or `2` with a `name`, an `icon`, an `account` or a server at an address. A meh that's older than the number says so, and doesn't load it |
+| `name`, `icon` | What it's called in Settings. Its `panel`, `page` and `screens` get the same unless they say another |
+| `account` | A service that you [sign in to](#an-account) |
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
 | `page` | A `name` and `icon`, for [a page about a project](#a-page) |
@@ -175,7 +177,7 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"say": true` | Send messages and start threads | |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program
-or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `scopes`, and gets a row by itself: Run a program on your devices. A meh that doesn't know a
+or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `scopes`, and gets a row by itself: Run a program on your devices. [An account](#an-account) isn't either, and its row says where you sign in. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
 
 ## Tools for agents
@@ -199,7 +201,7 @@ on, and lose them when it's turned off or removed. It never shows up under [Conn
 | | |
 | --- | --- |
 | **How many** | One server. Its name is what agents see before each tool |
-| `type` | `"stdio"`, for a command. An address goes under Connectors, where people add it themselves |
+| `type` | `"stdio"`, for a command. `"http"`, for [an address](#a-server-at-an-address) |
 | `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version |
 | **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along, and they count for the 64 KB |
 | **Where it runs** | On the thread's device, in the thread's worktree, once for each thread. It starts when an agent first uses one of its tools |
@@ -219,6 +221,42 @@ It gets these as environment variables:
 | `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
 `node`, `npm` and `npx` are always there. meh brings its own.
+
+### A server at an address
+
+```json
+"acme": { "type": "http", "url": "https://mcp.acme.dev/mcp" }
+```
+
+The gateway calls it, as it does a [connector](/docs/mcp/), so it needs nothing on a device. The address is `https`, with a
+public name, no port and no `?`. A key can't be in it. If it needs one, give the extension an account.
+
+Agents have its tools once you keep the extension, and not while you try it.
+
+### An account
+
+```json
+"account": {
+  "authorize": "https://acme.dev/oauth/authorize",
+  "token": "https://acme.dev/oauth/token",
+  "client": "4f1c…",
+  "scopes": ["issues:read"],
+  "hosts": { "mcp.acme.dev": "Bearer" }
+}
+```
+
+You sign in once, in your browser, on the extension's page in **Settings > Extensions**. The gateway keeps the sign-in and
+renews it. No device, agent or code of the extension gets it.
+
+| | |
+| --- | --- |
+| `authorize`, `token` | Where you sign in, with OAuth and PKCE. Both on the same host, without a `?` |
+| `client` | The ID of the app you made at the service. It has no secret, and allows `http://127.0.0.1/auth/callback` with any port |
+| `scopes` | What it asks the service for. Leave it out if the service needs none |
+| `hosts` | Who gets the sign-in, and the word before it: `Bearer`, unless the service says another. Whole names, 16 at most. A server on any other host is called without it |
+
+You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you
+sign in again.
 
 ### What a device lacks
 

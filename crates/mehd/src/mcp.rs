@@ -19,7 +19,9 @@ mod values;
 
 pub use era::Era;
 pub use hidden::Hidden;
-pub use http::{Address, Room, answer_of_the_gateway, gateway_lost, same_place_only};
+pub use http::{
+    Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost, same_place_only,
+};
 pub use last_words::{Words, shortened};
 pub use stdio::{Program, Run, Start};
 
@@ -193,6 +195,15 @@ pub enum Place {
     Web(Address),
 }
 
+impl Place {
+    fn credentials(&self) -> Hidden {
+        match self {
+            Self::Program(_) => Hidden::default(),
+            Self::Web(address) => address.credentials(),
+        }
+    }
+}
+
 enum Link {
     Program(stdio::Program),
     Web(http::Web),
@@ -227,6 +238,7 @@ pub struct Listed {
 
 pub struct Client {
     hidden: Hidden,
+    credentials: Hidden,
     link: Link,
     speaks: Speaks,
     is_out_of_date: AtomicBool,
@@ -251,11 +263,14 @@ impl Client {
         known: Option<Era>,
     ) -> Result<Self, Refusal> {
         let greeted = era::greet(place, known).await;
-        let (link, Greeted { speaks, hello }) =
+        let (link, Greeted { speaks, mut hello }) =
             greeted.map_err(|why| why.for_whoever_asked(&hidden))?;
         speaks.listen_for_new_tools(&link, &hello);
+        let credentials = place.credentials();
+        credentials.leave(&mut hello);
         Ok(Self {
             hidden,
+            credentials,
             link,
             speaks,
             is_out_of_date: AtomicBool::new(false),
@@ -293,7 +308,11 @@ impl Client {
             .then(|| self.tool(&params["name"]))
             .flatten();
         let sent = self.speaks.send(&self.link, method, params, tool.as_ref());
-        sent.await.map_err(|mut why| {
+        let answer = sent.await.map(|mut answer| {
+            self.credentials.leave(&mut answer);
+            answer
+        });
+        answer.map_err(|mut why| {
             if self.speaks.is_out_of_date(&why) {
                 self.is_out_of_date.store(true, Ordering::Relaxed);
                 why.refusal.wants_a_new_greeting = true;
@@ -403,9 +422,10 @@ impl Client {
         has_forgotten_us || self.is_out_of_date.load(Ordering::Relaxed)
     }
 
-    pub fn use_token(&self, token: Option<String>) {
+    pub fn use_token(&self, token: Option<Token>) {
         if let Some(token) = &token {
-            self.hidden.also(token);
+            self.hidden.also(&token.value);
+            self.credentials.also(&token.value);
         }
         if let Link::Web(web) = &self.link {
             web.use_token(token);

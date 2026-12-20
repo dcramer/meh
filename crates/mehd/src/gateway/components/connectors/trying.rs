@@ -1,5 +1,5 @@
 use super::{
-    serving, sign_ins,
+    State, serving,
     state::{couldnt_try, is_tried, isnt_tried, was_tried},
     was_removed,
 };
@@ -7,7 +7,7 @@ use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
         base::work::{Asking, Did, Every, Failed, Job, Next},
-        shared::access::Caller,
+        shared::{access::Caller, sign_ins},
     },
     now_ms,
     secrets::connector_secrets,
@@ -20,6 +20,7 @@ use meh_link::{
         work::{Key, Kind},
     },
     place,
+    shared::Whose,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::time::Duration;
@@ -29,17 +30,17 @@ use tracing::Instrument;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(15 * 60);
 const LONGEST: Duration = Duration::from_secs(16 * 60);
 
-fn key(connector: ConnectorId, by: DeviceId) -> Key {
-    Key::new(Kind::TriedConnectors, format!("{connector}/{by}"))
+fn key(whose: Whose, by: DeviceId) -> Key {
+    Key::new(Kind::TriedConnectors, format!("{whose}/{by}"))
 }
 
-fn whose(which: &str) -> Option<(ConnectorId, DeviceId)> {
-    let (connector, by) = which.split_once('/')?;
-    Some((connector.parse().ok()?, by.parse().ok()?))
+fn whose(which: &str) -> Option<(Whose, DeviceId)> {
+    let (whose, by) = which.split_once('/')?;
+    Some((whose.parse().ok()?, by.parse().ok()?))
 }
 
-fn wanted(view: &mut View, by: DeviceId, connector: ConnectorId) -> Key {
-    let key = key(connector, by);
+fn wanted(view: &mut View, by: DeviceId, whose: Whose) -> Key {
+    let key = key(whose, by);
     let job = Job {
         key: key.clone(),
         every: Every::ONLY_WHEN_ASKED,
@@ -51,36 +52,59 @@ fn wanted(view: &mut View, by: DeviceId, connector: ConnectorId) -> Key {
     key
 }
 
-pub(super) fn again(view: &mut View, caller: &Caller, connector: ConnectorId) {
+pub(super) fn again(view: &mut View, caller: &Caller, whose: Whose) {
     let by = caller.device();
-    if serving::of(&view.index().state, connector).is_some() {
-        return looks_soon(view, by, connector);
+    let settings = &view.index().state;
+    if serving::of(settings, whose).is_some() {
+        if serving::is_on(settings, whose) && !is_under_way(view, whose) {
+            looks_soon(view, by, whose);
+        }
+        return;
     }
-    let key = wanted(view, by, connector);
+    let Some(connector) = whose.connector() else {
+        return;
+    };
+    let key = wanted(view, by, whose);
     view.work(|work| work.again(&key));
     let _ = begins(view, connector, by);
 }
 
-fn looks_soon(view: &mut View, by: DeviceId, connector: ConnectorId) {
-    let key = wanted(view, by, connector);
+fn looks_soon(view: &mut View, by: DeviceId, whose: Whose) {
+    let key = wanted(view, by, whose);
     view.work(|work| work.again(&key));
     let own = view.own();
-    is_tried(view, connector, by, &[own]);
+    is_tried(view, whose, by, &[own]);
 }
 
-pub(super) fn looks_later(view: &mut View, connector: ConnectorId) {
+pub(super) fn looks_later(view: &mut View, whose: Whose) {
     let own = view.own();
-    looks_soon(view, own, connector);
+    looks_soon(view, own, whose);
 }
 
 pub(super) fn whats_unknown(view: &mut View) {
-    for connector in serving::unknown(view) {
-        looks_later(view, connector);
+    for whose in serving::unknown(view) {
+        looks_later(view, whose);
     }
 }
 
-pub(super) fn now(view: &mut View, caller: &Caller, connector: ConnectorId) -> Asking {
-    let key = wanted(view, caller.device(), connector);
+pub(super) fn whats_new(view: &mut View) {
+    let is_new = |whose: &Whose| {
+        let couldnt = &view.mine::<State>().couldnt_try;
+        whose.extension().is_some() && !couldnt.contains_key(whose) && !is_under_way(view, *whose)
+    };
+    let new: Vec<_> = serving::unknown(view).into_iter().filter(is_new).collect();
+    for whose in new {
+        looks_later(view, whose);
+    }
+}
+
+fn is_under_way(view: &View, whose: Whose) -> bool {
+    let mut trying = view.mine::<State>().trying.keys();
+    trying.any(|(its, _)| *its == whose)
+}
+
+pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
+    let key = wanted(view, caller.device(), whose);
     view.work(|work| work.now(&key, now_ms()))
 }
 
@@ -121,16 +145,16 @@ fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {
 fn begins(view: &mut View, connector: ConnectorId, by: DeviceId) -> Result<(Vec<DeviceId>, Lent)> {
     let lent = lent(view, connector)?;
     let workers = who_can(view, connector, !lent.0.is_empty());
-    is_tried(view, connector, by, &workers);
+    is_tried(view, connector.into(), by, &workers);
     Ok((workers, lent))
 }
 
 async fn tries(gateway: Gateway, which: String) -> Did {
-    let Some((connector, by)) = whose(&which) else {
+    let Some((whose, by)) = whose(&which) else {
         return Ok(Next::Never);
     };
-    let looked = look(&gateway, connector, by).await;
-    gateway.with(|core| isnt_tried(&mut core.view(), connector, by));
+    let looked = look(&gateway, whose, by).await;
+    gateway.with(|core| isnt_tried(&mut core.view(), whose, by));
     match looked {
         Ok(()) => Ok(Next::Never),
         Err(error) => Err(Failed {
@@ -140,28 +164,32 @@ async fn tries(gateway: Gateway, which: String) -> Did {
     }
 }
 
-async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result<()> {
+async fn look(gateway: &Gateway, whose: Whose, by: DeviceId) -> Result<()> {
     let caller = gateway.lets_in(by, &[Scope::Admin])?;
     let leads_to = |view: &View| {
-        let its = view.index().state.connectors.get(&connector);
-        its.map(|its| its.server.clone())
+        let settings = &view.index().state;
+        match whose {
+            Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.server.clone()),
+            Whose::Extension(_) => serving::of(settings, whose).map(|its| its.server),
+        }
     };
     let looked_at = gateway.with(|core| leads_to(&core.view()));
     let is_a_service = gateway.with(|core| {
         let mut view = core.view();
-        let its = serving::of(&view.index().state, connector);
+        let its = serving::of(&view.index().state, whose);
         let own = view.own();
-        its.map(|_| is_tried(&mut view, connector, by, &[own]))
+        its.map(|_| is_tried(&mut view, whose, by, &[own]))
     });
-    let looked = match is_a_service {
-        Some(()) => serving::look_again(gateway, connector).await,
-        None => look_on_devices(gateway, &caller, connector).await,
+    let looked = match (is_a_service, whose) {
+        (Some(()), _) => serving::look_again(gateway, whose).await,
+        (None, Whose::Connector(id)) => look_on_devices(gateway, &caller, id).await,
+        (None, Whose::Extension(_)) => Err(was_removed()),
     };
     if let Err(why) = &looked {
         gateway.with(|core| {
             let mut view = core.view();
             if leads_to(&view) == looked_at {
-                couldnt_try(&mut view, connector, &why.to_string());
+                couldnt_try(&mut view, whose, &why.to_string());
             }
         });
     }
@@ -178,7 +206,7 @@ async fn look_on_devices(gateway: &Gateway, caller: &Caller, connector: Connecto
         let looks = async move {
             let looked = gateway.ask_device(&caller, worker, None, what.into(), ANSWERS_WITHIN);
             let looked = looked.await;
-            gateway.with(|core| was_tried(&mut core.view(), connector, by, worker));
+            gateway.with(|core| was_tried(&mut core.view(), connector.into(), by, worker));
             looked.map(drop)
         };
         looking.spawn(looks.in_current_span());
@@ -194,18 +222,20 @@ pub async fn try_connector(
     caller: Caller,
     asked: TryConnector,
 ) -> Result<ConnectorState> {
-    let TryConnector { connector } = asked;
+    let TryConnector { connector: whose } = asked;
+    let shown = |view: &View| {
+        let index = view.index();
+        let state = match whose {
+            Whose::Connector(id) => index.connectors.get(&id),
+            Whose::Extension(id) => index.services.get(id.as_str()),
+        };
+        state.cloned().ok_or_else(was_removed)
+    };
     let tried = gateway.with(|core| {
         let mut view = core.view();
-        let connectors = &view.index().state.connectors;
-        match connectors.contains_key(&connector) {
-            true => Ok(now(&mut view, &caller, connector)),
-            false => Err(was_removed()),
-        }
+        shown(&view)?;
+        Result::Ok(now(&mut view, &caller, whose))
     })?;
     let _ = tried.ends().await;
-    gateway.with(|core| {
-        let shown = core.view().index().connectors.get(&connector).cloned();
-        shown.ok_or_else(was_removed)
-    })
+    gateway.with(|core| shown(&core.view()))
 }

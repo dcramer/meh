@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Scopes},
+    extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Scopes, Service},
     folder::Look,
     id::{ProjectId, ThreadId},
     thread::State,
@@ -193,6 +193,7 @@ pub struct Extension {
     pub is: Ours,
     pub mark: String,
     pub program: Option<Program>,
+    pub service: Option<Service>,
     pub brings: Brings,
     pub is_tried: bool,
     code: String,
@@ -212,10 +213,19 @@ impl Extension {
             is: it.extensions.meh,
             mark: package.mark(),
             program: package.program()?,
+            service: package.service()?,
             brings: package.brings(),
             is_tried: false,
             code: strip::without_types(&package.code)?,
             wall: Mutex::default(),
+        })
+    }
+
+    pub fn kept(id: &str, package: &Package) -> Result<Self, String> {
+        let id = id.to_owned();
+        Ok(Self {
+            id,
+            ..Self::own(package)?
         })
     }
 
@@ -237,8 +247,11 @@ impl Extension {
         {
             return Err(format!("plugin.json: {what} needs a name"));
         }
-        if all.iter().all(|(_, its)| its.is_none()) {
-            return Err("plugin.json: it needs a panel, a page or screens".to_owned());
+        if it.brings.is_nothing() && it.is.account.is_none() {
+            return Err("plugin.json: it needs a panel, a page, screens or a server".to_owned());
+        }
+        if it.is.shown_as().name.trim().is_empty() {
+            return Err("plugin.json: it needs a name in tools.meh".to_owned());
         }
         if it.is.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());

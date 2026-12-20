@@ -137,7 +137,7 @@ impl Shell {
                 self.look_for_offers(cx);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
-            At::Connector(_) => {
+            At::Connector(_) | At::ExtensionSettings(_) => {
                 self.learn_page(cx);
                 self.learn_tools(cx);
                 self.learn_calls(cx);
@@ -268,6 +268,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
+            At::ExtensionSettings(id) => self.render_extension_page(id, cx),
             At::GitHub => self.render_github_page(window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),

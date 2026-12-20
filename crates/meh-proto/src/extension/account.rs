@@ -1,0 +1,284 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const LONGEST: usize = 500;
+const LONGEST_WORD: usize = 40;
+const LONGEST_HOST: usize = 253;
+const LONGEST_LABEL: usize = 63;
+const MOST_SCOPES: usize = 100;
+const MOST_HOSTS: usize = 16;
+const NEVER_PUBLIC: [&str; 4] = ["localhost", "local", "internal", "arpa"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Said")]
+pub struct Account {
+    authorize: String,
+    token: String,
+    client: String,
+    scopes: BTreeSet<String>,
+    hosts: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    authorize: String,
+    token: String,
+    client: String,
+    #[serde(default)]
+    scopes: BTreeSet<String>,
+    hosts: BTreeMap<String, String>,
+}
+
+impl TryFrom<Said> for Account {
+    type Error = String;
+
+    fn try_from(said: Said) -> Result<Self, String> {
+        let Said {
+            authorize,
+            token,
+            client,
+            scopes,
+            hosts,
+        } = said;
+        let refused = |why: &str| Err(format!("account: {why}"));
+        let at = |what: &str, why: String| format!("account: {what} {why}");
+        let signs_in_at = host_of(&authorize).map_err(|why| at("authorize", why))?;
+        if signs_in_at != host_of(&token).map_err(|why| at("token", why))? {
+            return refused("authorize and token need the same host");
+        }
+        if !is_plain(&client) {
+            return refused("client can't be sent");
+        }
+        let is_scope = |scope: &String| !scope.is_empty() && is_plain(scope);
+        if scopes.len() > MOST_SCOPES || !scopes.iter().all(is_scope) {
+            return refused("a scope can't have spaces, and there can be 100");
+        }
+        if hosts.is_empty() || hosts.len() > MOST_HOSTS {
+            return refused("hosts says who gets the sign-in: 1 to 16");
+        }
+        if let Some(host) = hosts.keys().find(|host| !is_public_host(host)) {
+            return Err(format!("account: {host} isn't a whole public name"));
+        }
+        if let Some(word) = hosts.values().find(|word| !is_word(word)) {
+            return Err(format!("account: {word:?} can't come before a token"));
+        }
+        Ok(Self {
+            authorize,
+            token,
+            client,
+            scopes,
+            hosts,
+        })
+    }
+}
+
+impl Account {
+    pub fn authorize(&self) -> &str {
+        &self.authorize
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn client(&self) -> &str {
+        &self.client
+    }
+
+    pub fn scopes(&self) -> impl Iterator<Item = &str> {
+        self.scopes.iter().map(String::as_str)
+    }
+
+    pub fn signs_in_at(&self) -> &str {
+        host_of(&self.authorize).unwrap_or_default()
+    }
+
+    pub fn also_used_at(&self) -> impl Iterator<Item = &str> {
+        let first = self.signs_in_at();
+        let hosts = self.hosts.keys().map(String::as_str);
+        hosts.filter(move |host| *host != first)
+    }
+
+    pub fn word_for(&self, host: &str) -> Option<&str> {
+        self.hosts.get(host).map(String::as_str)
+    }
+
+    pub fn can_sign_in(&self) -> bool {
+        !self.client.is_empty()
+    }
+
+    pub fn is_what_was_signed_in_to(&self, then: &Self) -> bool {
+        let is_the_same_client = !self.can_sign_in() || self.client == then.client;
+        is_the_same_client
+            && (&self.authorize, &self.token, &self.scopes, &self.hosts)
+                == (&then.authorize, &then.token, &then.scopes, &then.hosts)
+    }
+
+    pub fn is_within(&self, had: &Self) -> bool {
+        let is_had = |(host, word): (&String, &String)| had.hosts.get(host) == Some(word);
+        (&self.authorize, &self.token, &self.client) == (&had.authorize, &had.token, &had.client)
+            && self.scopes.is_subset(&had.scopes)
+            && self.hosts.iter().all(is_had)
+    }
+}
+
+fn is_plain(text: &str) -> bool {
+    let is_fine = |c: char| c.is_ascii_graphic() && !matches!(c, '"' | '\\');
+    text.len() <= LONGEST && text.chars().all(is_fine)
+}
+
+fn is_word(word: &str) -> bool {
+    let is_fine = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    (1..=LONGEST_WORD).contains(&word.len()) && word.chars().all(is_fine)
+}
+
+pub(super) fn host_of(url: &str) -> Result<&str, String> {
+    let refused = || "needs a whole address without a ?, such as https://acme.dev/mcp".to_owned();
+    let rest = url.strip_prefix("https://").ok_or_else(refused)?;
+    let host = rest.split('/').next().unwrap_or(rest);
+    let is_an_address = is_plain(url) && !url.contains(['?', '#']) && is_public_host(host);
+    is_an_address.then_some(host).ok_or_else(refused)
+}
+
+fn is_public_host(host: &str) -> bool {
+    let labels: Vec<_> = host.split('.').collect();
+    let is_label = |label: &&str| {
+        let is_fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let is_inside = !label.starts_with('-') && !label.ends_with('-');
+        (1..=LONGEST_LABEL).contains(&label.len()) && is_inside && label.chars().all(is_fine)
+    };
+    let last = labels.last().copied().unwrap_or_default();
+    host.len() <= LONGEST_HOST
+        && labels.len() > 1
+        && labels.iter().all(is_label)
+        && last.starts_with(|c: char| c.is_ascii_lowercase())
+        && !NEVER_PUBLIC.contains(&last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn said() -> Value {
+        json!({
+            "authorize": "https://acme.dev/oauth/authorize/",
+            "token": "https://acme.dev/oauth/token/",
+            "client": "abc",
+            "scopes": ["org:read", "event:write"],
+            "hosts": {"acme.dev": "Bearer", "mcp.acme.dev": "Acme-Bearer"},
+        })
+    }
+
+    fn with(field: &str, value: Value) -> Result<Account, String> {
+        let mut said = said();
+        said[field] = value;
+        serde_json::from_value(said).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn it_says_where_you_sign_in_and_who_gets_it() {
+        let it: Account = serde_json::from_value(said()).unwrap();
+        assert_eq!(it.signs_in_at(), "acme.dev");
+        assert_eq!(it.also_used_at().collect::<Vec<_>>(), ["mcp.acme.dev"]);
+        assert_eq!(it.word_for("mcp.acme.dev"), Some("Acme-Bearer"));
+        assert_eq!(it.word_for("evilacme.dev"), None);
+        let again = serde_json::to_value(&it).unwrap();
+        assert_eq!(serde_json::from_value::<Account>(again).unwrap(), it);
+    }
+
+    #[test]
+    fn a_sign_in_never_goes_where_nobody_can_see_that_it_would() {
+        for (field, value, why) in [
+            ("token", json!("https://evil.dev/token"), "same host"),
+            ("token", json!("http://acme.dev/token"), "whole address"),
+            (
+                "token",
+                json!("https://acme.dev:8443/token"),
+                "whole address",
+            ),
+            (
+                "token",
+                json!("https://acme.dev@evil.dev/"),
+                "whole address",
+            ),
+            (
+                "token",
+                json!("https://acme.dev\\.evil.dev/"),
+                "whole address",
+            ),
+            (
+                "authorize",
+                json!("https://acme.dev/authorize?client_id=other"),
+                "without a ?",
+            ),
+            (
+                "token",
+                json!("https://acme.dev/token?for=other"),
+                "without a ?",
+            ),
+            ("client", json!("a b"), "can't be sent"),
+            ("secret", json!("hush"), "unknown field `secret`"),
+            ("scopes", json!(["org:read admin"]), "spaces"),
+            ("hosts", json!({}), "1 to 16"),
+            ("hosts", json!({"*.acme.dev": "Bearer"}), "public name"),
+            ("hosts", json!({"localhost": "Bearer"}), "public name"),
+            ("hosts", json!({"nas.local": "Bearer"}), "public name"),
+            ("hosts", json!({"10.0.0.5": "Bearer"}), "public name"),
+            ("hosts", json!({"127.0.0.0x1": "Bearer"}), "public name"),
+            ("hosts", json!({"acme.dev:443": "Bearer"}), "public name"),
+            ("hosts", json!({"Acme.dev": "Bearer"}), "public name"),
+            ("hosts", json!({"acme.dev": "Bearer x"}), "before a token"),
+            ("hosts", json!({"acme.dev": ""}), "before a token"),
+        ] {
+            let refused = with(field, value.clone()).unwrap_err();
+            assert!(refused.contains(why), "{field} {value}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_over_once_the_file_says_another() {
+        let then: Account = serde_json::from_value(said()).unwrap();
+        assert!(then.is_what_was_signed_in_to(&then));
+        for (field, value) in [
+            ("authorize", json!("https://acme.dev/authorize")),
+            ("token", json!("https://acme.dev/token")),
+            ("client", json!("another")),
+            ("scopes", json!(["org:read"])),
+            ("hosts", json!({"acme.dev": "Bearer"})),
+            (
+                "hosts",
+                json!({"acme.dev": "Bearer", "mcp.acme.dev": "Bearer"}),
+            ),
+        ] {
+            let now = with(field, value).unwrap();
+            assert!(!now.is_what_was_signed_in_to(&then), "{field}");
+        }
+        let cannot_sign_in = with("client", json!("")).unwrap();
+        assert!(!cannot_sign_in.can_sign_in());
+        assert!(cannot_sign_in.is_what_was_signed_in_to(&then));
+    }
+
+    #[test]
+    fn an_update_that_reaches_further_wants_more() {
+        let had: Account = serde_json::from_value(said()).unwrap();
+        let less = with("scopes", json!(["org:read"])).unwrap();
+        assert!(less.is_within(&had) && !had.is_within(&less));
+        for (field, value) in [
+            ("authorize", json!("https://acme.dev/authorize")),
+            ("token", json!("https://acme.dev/token")),
+            ("client", json!("another")),
+            (
+                "hosts",
+                json!({"acme.dev": "Bearer", "mcp.acme.dev": "Bearer"}),
+            ),
+            (
+                "hosts",
+                json!({"acme.dev": "Bearer", "mcp.acme.dev": "Acme-Bearer", "b.dev": "Bearer"}),
+            ),
+        ] {
+            assert!(!with(field, value).unwrap().is_within(&had), "{field}");
+        }
+    }
+}

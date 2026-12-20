@@ -182,7 +182,9 @@ async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_s
         let name = "KEY".to_owned();
         let all = [
             SecretId::Connector { connector, name },
-            SecretId::SignIn { connector },
+            SecretId::SignIn {
+                whose: connector.into(),
+            },
         ];
         all.map(|id| its.bench.holds(&id))
     };
@@ -191,7 +193,9 @@ async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_s
         let bench = &its.bench;
         let key = SecretId::Connector { connector, name };
         bench.is_given(&key, "hush").unwrap();
-        let token = SecretId::SignIn { connector };
+        let token = SecretId::SignIn {
+            whose: connector.into(),
+        };
         bench.is_given(&token, "a token").unwrap();
     }
     let project = its.project;
@@ -207,7 +211,7 @@ async fn a_removed_project_takes_its_connectors_with_their_keys_and_ends_their_s
         let all = core.secrets.to_end().values().map(|it| it.name.clone());
         all.collect::<Vec<_>>()
     };
-    let its_sign_in = [SecretId::SignIn { connector: own }.to_string()];
+    let its_sign_in = [SecretId::SignIn { whose: own.into() }.to_string()];
     assert_eq!(to_end(&its.bench.gateway), its_sign_in);
     assert_eq!(to_end(&its.bench.opened_again()), its_sign_in);
     let again = its.changes([Change::ConnectorFor {

@@ -4,8 +4,8 @@
 change starts there, and tests run its example. This is what was decided, and what bites. The plan, the research and what
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
-It has two parts, or just one: a **view** runs in the desktop app behind a wall, and a **program** runs as you on the
-device of the thread that uses it. The gateway runs neither.
+A **view** runs in the desktop app behind a wall, and a **program** runs as you on the device of the thread that uses it. The
+gateway runs neither, but it keeps an extension's **account** and calls its **server at an address**.
 
 ## Decided
 
@@ -17,8 +17,8 @@ device of the thread that uses it. The gateway runs neither.
   No timers, and nothing when every app is closed.
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
-- **It has no network, no files and no sign-in.** Reading GitHub through the gateway was built, and taken out again: one
-  demo wasn't worth a permission that everybody has to understand.
+- **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
+  and to nothing else.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **Adding one is the only decision.** It's then on every device where it works, with nothing to set for each. What only works
   on a Mac says `needs`, and a tag such as `ios-simulator:ready` leads agents there.
@@ -27,7 +27,7 @@ device of the thread that uses it. The gateway runs neither.
 
 ## What gets around the wall
 
-- **A server it brings is a program that runs as you.** So its exact command is shown, `npx` and the like need an exact
+- **A program it brings runs as you.** So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version waits for a yes.
 - **What strangers write** reaches an agent only after a click. `ui.markdown` and `visible()` show what would be sent, but

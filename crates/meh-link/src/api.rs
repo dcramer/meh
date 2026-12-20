@@ -134,6 +134,8 @@ pub struct Index {
     #[serde(default)]
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
     #[serde(default)]
+    pub services: BTreeMap<String, connectors::ConnectorState>,
+    #[serde(default)]
     pub states: Option<States>,
     #[serde(default)]
     pub work: work::Work,
@@ -405,6 +407,10 @@ impl Index {
                 Some(state) => drop(self.connectors.insert(connector, *state)),
                 None => drop(self.connectors.remove(&connector)),
             },
+            News::Service { extension, state } => match state {
+                Some(state) => drop(self.services.insert(extension, *state)),
+                None => drop(self.services.remove(&extension)),
+            },
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -507,6 +513,10 @@ pub enum News {
     },
     Connector {
         connector: ConnectorId,
+        state: Option<Box<connectors::ConnectorState>>,
+    },
+    Service {
+        extension: String,
         state: Option<Box<connectors::ConnectorState>>,
     },
     Pr {

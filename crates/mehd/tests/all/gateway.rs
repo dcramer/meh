@@ -48,12 +48,12 @@ use mehd::{
     gateway::{
         Elsewhere, Gateway,
         github::{App, Places},
-        http,
-        icons::Web,
-        updates,
+        http, updates,
     },
     home::Home,
-    install, link,
+    install,
+    internet::Internet,
+    link,
     problem::{Exit, Problem},
     runner::{
         Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome,
@@ -106,6 +106,7 @@ mod repos;
 mod requests;
 mod restarting;
 mod search;
+mod sentry;
 mod serving;
 mod settling;
 mod signing_out;
@@ -655,7 +656,8 @@ fn nowhere() -> Elsewhere {
         openai: NOWHERE.to_owned(),
         github: github_at(NOWHERE),
         agents: Default::default(),
-        icons: Web::nowhere(),
+        internet: Internet::nowhere(),
+        sentrys_app: String::new(),
     }
 }
 
@@ -681,34 +683,34 @@ impl Net {
     }
 
     async fn with_openai(openai: String) -> Self {
-        Self::with(openai, NOWHERE, Web::nowhere()).await
+        Self::among(Elsewhere {
+            openai,
+            ..nowhere()
+        })
+        .await
     }
 
     async fn with_github(github: &str) -> Self {
-        Self::with(NOWHERE.to_owned(), github, Web::nowhere()).await
+        Self::among(Elsewhere {
+            github: github_at(github),
+            ..nowhere()
+        })
+        .await
     }
 
-    async fn with_icons(icons: Web) -> Self {
-        Self::with(NOWHERE.to_owned(), NOWHERE, icons).await
+    async fn on(internet: Internet) -> Self {
+        Self::among(Elsewhere {
+            internet,
+            ..nowhere()
+        })
+        .await
     }
 
-    async fn with(openai: String, github: &str, icons: Web) -> Self {
+    async fn among(elsewhere: Elsewhere) -> Self {
         let dir = meh_testing::Folder::new();
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
-        let gateway = Gateway::open_with(
-            &dir.join("atlas"),
-            own,
-            key,
-            "atlas",
-            Elsewhere {
-                openai,
-                github: github_at(github),
-                icons,
-                ..nowhere()
-            },
-        )
-        .unwrap();
+        let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", elsewhere).unwrap();
         let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
             .await
             .unwrap();
@@ -3251,7 +3253,7 @@ pub async fn sign_in_to(app: &Client, id: ConnectorId) {
 
 async fn start_signing_in_to(app: &Client, id: ConnectorId) -> Result<String, ClientError> {
     let begun = app.ask(connectors::StartSignIn {
-        connector: id,
+        connector: id.into(),
         redirect: "http://127.0.0.1:5000/auth/callback".into(),
     });
     let url = url::Url::parse(&begun.await?.url).unwrap();
@@ -3267,7 +3269,7 @@ async fn finish_signing_in_to(
     id: ConnectorId,
     back: &str,
 ) -> Result<(), ClientError> {
-    let (connector, back) = (id, Hidden(back.to_owned()));
+    let (connector, back) = (id.into(), Hidden(back.to_owned()));
     app.ask(connectors::FinishSignIn { connector, back }).await
 }
 
@@ -3316,13 +3318,24 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     })
     .await;
 
-    let tried = async |connector| app.ask(TryConnector { connector }).await.unwrap();
+    let tried = async |connector: ConnectorId| {
+        app.ask(TryConnector {
+            connector: connector.into(),
+        })
+        .await
+        .unwrap()
+    };
     assert_eq!(tried(id).await.trouble, []);
     until(&mut news, &mut index, |index| {
         index.connector_tools.contains_key(&id)
     })
     .await;
-    let described = app.ask(GetConnectorTools { connector: id }).await.unwrap();
+    let described = app
+        .ask(GetConnectorTools {
+            connector: id.into(),
+        })
+        .await
+        .unwrap();
     let names: Vec<_> = described.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find"]);
 
@@ -3365,6 +3378,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         desk.mcp_server(threads[0], &At::called("Tracker"))
             .unwrap()
             .token
+            .map(|token| token.value)
     };
     meh_testing::until(token, |token| token.as_deref() == Some("access-2")).await;
     ask(threads[0], "tools/call").await;

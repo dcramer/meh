@@ -29,7 +29,6 @@ const page = (href) => ({ body: `<!doctype html><title>Pretend</title><link rel=
 const LINEARS = icon(drawn(64, 'disc', [94, 106, 210, 255]));
 
 const PAGES = {
-  'sentry.io/favicon.ico': icon(drawn(64, 'diamond', [106, 74, 180, 255])),
   'linear.app/favicon.ico': LINEARS,
   'copylinear.example/favicon.ico': LINEARS,
   'leadstolinear.example/favicon.ico': { status: 302, headers: { location: 'https://linear.app/favicon.ico' } },

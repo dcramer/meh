@@ -50,7 +50,9 @@ impl Bench {
 
     async fn is_tried(&self) -> ConnectorState {
         let connector = self.id;
-        let tried = self.remote.app.ask(TryConnector { connector });
+        let tried = self.remote.app.ask(TryConnector {
+            connector: connector.into(),
+        });
         tried.await.unwrap()
     }
 
@@ -109,7 +111,9 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let is_told = |index: &Index| index.connector_tools.get(&bench.id) == Some(&described);
     until(&mut bench.news, &mut bench.index, is_told).await;
     let connector = bench.id;
-    let its = bench.remote.app.ask(GetConnectorTools { connector });
+    let its = bench.remote.app.ask(GetConnectorTools {
+        connector: connector.into(),
+    });
     let its = its.await.unwrap();
     let names: Vec<_> = its.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find", "ask", "slow", "grow"]);
@@ -192,7 +196,14 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
     sign_in_to(&bench.remote.app, bench.id).await;
     let desk = bench.remote.desk.clone();
     let thread = bench.remote.start("One").await;
-    let token = async || desk.mcp_server(thread, &At::called("Notes")).ok()?.token;
+    let token = async || {
+        Some(
+            desk.mcp_server(thread, &At::called("Notes"))
+                .ok()?
+                .token?
+                .value,
+        )
+    };
     meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
     let call = || {
         let desk = desk.clone();
@@ -253,7 +264,9 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     let is_told = |index: &Index| index.connector_tools.contains_key(&bench.id);
     until(&mut bench.news, &mut bench.index, is_told).await;
     let connector = bench.id;
-    let its = bench.remote.app.ask(GetConnectorTools { connector });
+    let its = bench.remote.app.ask(GetConnectorTools {
+        connector: connector.into(),
+    });
     let its = its.await.unwrap();
     assert_eq!(its.tools.last().unwrap().about, "Draws as •••");
 }

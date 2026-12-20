@@ -3,7 +3,11 @@ use meh_link::{
     api::WorkerInfo,
     shared::{Connector, For, Project},
 };
-use meh_proto::{id::ConnectorId, profile::Harness};
+use meh_proto::{
+    extension::{Kept, Package},
+    id::ConnectorId,
+    profile::Harness,
+};
 use std::collections::BTreeSet;
 
 const AUTHORIZATION: &str = "Authorization";
@@ -307,7 +311,7 @@ fn a_repository_cannot_pass_its_own_server_off_as_a_known_one() {
         assert!(real.is_some_and(|real| real.contains("own")), "{name}");
         assert!(before.iter().cloned().eq(ALL.iter().map(of_known)));
     }
-    for url in ["https://mcp.sentry.dev/mcp", GITHUB] {
+    for url in [LINEAR, GITHUB] {
         let theirs = with_a_key(typed(url));
         let all = see(&index, &[in_repository(calc, "theirs", theirs)]);
         let (last, before) = all.split_last().unwrap();
@@ -713,4 +717,24 @@ fn what_a_device_says_is_cut_and_cleaned() {
     assert_eq!(cleaned(long(MOST_BYTES)), None);
     let id = "x".repeat(LONGEST_ID + 1);
     assert_eq!(cleaned(FoundServer { id, ..long(1) }), None);
+}
+
+#[test]
+fn what_an_extension_brings_isnt_offered_again_unless_its_off() {
+    let (mut index, _) = with_a_work_project();
+    let mut package = Package::new(r#"{"name": "acme"}"#, "");
+    let servers =
+        r#"{"mcpServers": {"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}}}"#;
+    package.files.insert("mcp.json".to_owned(), servers.into());
+    let id = "own:acme".to_owned();
+    index
+        .state
+        .extensions
+        .insert(id.clone(), Kept::without_files(&package));
+    let there = ["https://mcp.acme.dev/mcp", "https://mcp.acme.dev/other"];
+    let there = there.map(|url| own(url, typed(url)));
+    let seen = |index: &Index| found(&see(index, &there)).len();
+    assert_eq!(seen(&index), 1);
+    index.state.extensions_off.insert(id);
+    assert_eq!(seen(&index), 2);
 }

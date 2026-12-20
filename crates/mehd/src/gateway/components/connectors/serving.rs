@@ -2,19 +2,19 @@
 pub mod tests;
 
 use super::{
-    State, connector_of, sign_ins,
+    State,
     state::{could_try, show_each},
-    store, tools_described, trying, was_removed,
+    store, tools_described, trying, was_removed, whose_is,
 };
 use crate::{
     connectors::{
-        Learned, Secrets, Serving, Source, Spoke, calling::Calling, described::Described, serving,
-        tried::Tried,
+        Learned, Secrets, Serving, Source, Spoke, calling::Calling, described::Described, services,
+        serving, tried::Tried,
     },
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
         base::{Tx, db::json},
-        shared::api::once,
+        shared::{api::once, sign_ins},
     },
     mcp::{self, Address, Answer, Client, Hidden, Listed, Place, Refusal, Room},
     now_ms, rpc,
@@ -22,11 +22,11 @@ use crate::{
 };
 use axum::response::Response;
 use meh_link::{
-    api::{ConnectorUse, calls::Call, mcp::AskConnector},
+    api::{ConnectorUse, calls::Call, mcp::AskConnector, tools::ConnectorTools},
     place,
-    shared::{McpServer, State as Settings},
+    shared::{McpServer, State as Settings, Whose},
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId, ThreadId};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -45,12 +45,15 @@ const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
+const IS_OFF: &str = "it's turned off";
+const NO_WAY_THERE: &str = "meh can't reach the internet from here";
+pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
 const NOT_THERE: &str = "it was removed or changed since this agent started";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Services {
     known: BTreeMap<String, Known>,
-    called: BTreeMap<ConnectorId, Called>,
+    called: BTreeMap<Whose, Called>,
     live: Live,
 }
 
@@ -79,6 +82,7 @@ impl PartialEq for Live {
 type Connected = (BTreeMap<String, String>, Arc<Client>);
 
 struct Service {
+    over: watch::Sender<bool>,
     calls: Semaphore,
     room: Room,
     client: tokio::sync::Mutex<Option<Connected>>,
@@ -88,6 +92,7 @@ struct Service {
 impl Default for Service {
     fn default() -> Self {
         Self {
+            over: watch::Sender::new(false),
             calls: Semaphore::new(CALLS_AT_ONCE),
             room: Room::of(BYTES_AT_ONCE),
             client: tokio::sync::Mutex::default(),
@@ -106,13 +111,17 @@ impl Services {
         })
     }
 
+    pub(super) fn learned(&self, serving: &Serving) -> Option<Arc<Learned>> {
+        self.known.get(&serving.key())?.learned.clone()
+    }
+
     fn live(&self, key: &str) -> Arc<Service> {
         let mut all = self.live.0.lock().unwrap();
         all.entry(key.to_owned()).or_default().clone()
     }
 
-    pub(super) fn use_of(&self, id: ConnectorId, serving: &Serving) -> ConnectorUse {
-        let called = self.called.get(&id).copied().unwrap_or_default();
+    pub(super) fn use_of(&self, whose: Whose, serving: &Serving) -> ConnectorUse {
+        let called = self.called.get(&whose).copied().unwrap_or_default();
         let mut used = ConnectorUse {
             calls_this_week: called.this_week,
             called_ms: called.last_ms,
@@ -128,48 +137,93 @@ impl Services {
     }
 }
 
-pub(super) fn of(settings: &Settings, id: ConnectorId) -> Option<Serving> {
-    let serving = Serving::connector(id, settings.connectors.get(&id)?);
+pub(super) fn of(settings: &Settings, whose: Whose) -> Option<Serving> {
+    let serving = match whose {
+        Whose::Connector(id) => Serving::connector(id, settings.connectors.get(&id)?),
+        Whose::Extension(id) => Serving::service(settings, id)?,
+    };
     serving.is_a_service().then_some(serving)
 }
 
-pub(super) fn unknown(view: &View) -> Vec<ConnectorId> {
+pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
+    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
+    let extensions = settings.extensions.iter();
+    let extensions = extensions.filter(|(_, kept)| kept.service.is_some());
+    let extensions = extensions.filter_map(|(id, _)| id.parse().map(Whose::Extension).ok());
+    connectors.chain(extensions)
+}
+
+pub(super) fn is_on(settings: &Settings, whose: Whose) -> bool {
+    let id = whose.extension();
+    id.is_none_or(|id| settings.has_on(id.as_str()))
+}
+
+pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
+    let its = of(&view.index().state, whose).ok_or_else(was_removed)?;
+    let learned = view.mine::<State>().services.learned(&its);
+    let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
+    let (secrets, token) = secrets_of(view, &its).unwrap_or_default();
+    let hidden = Hidden::new(secrets.values(), token.as_ref());
+    let is = Described::new(&learned.tools, &hidden).is;
+    Ok(match whose {
+        Whose::Connector(_) => is,
+        Whose::Extension(_) => ConnectorTools {
+            sum: learned.version(),
+            ..is
+        },
+    })
+}
+
+pub(super) fn ends_whats_over(view: &View) {
+    let settings = &view.index().state;
+    let goes_on = everyone(settings).filter(|whose| {
+        let its = of(settings, *whose);
+        let is_let_in =
+            its.is_some_and(|its| !its.signs_in() || sign_ins::of(view, *whose).is_some());
+        is_let_in && is_on(settings, *whose)
+    });
+    let goes_on = goes_on.filter_map(|whose| Some(of(settings, whose)?.key()));
+    let goes_on: BTreeSet<_> = goes_on.collect();
+    let live = &view.mine::<State>().services.live;
+    live.0.lock().unwrap().retain(|key, service| {
+        let stays = goes_on.contains(key);
+        if !stays {
+            service.over.send_replace(true);
+        }
+        stays
+    });
+}
+
+pub(super) fn unknown(view: &View) -> Vec<Whose> {
     let (index, services) = (view.index(), &view.mine::<State>().services);
     let held = |name: &str| sign_ins::to_lend(index, view.secrets(), name);
-    let is_unknown = |id: &ConnectorId| {
-        let its = of(&index.state, *id);
+    let is_unknown = |whose: &Whose| {
+        let its = of(&index.state, *whose);
         its.is_some_and(|its| !services.known.contains_key(&its.key()) && its.secrets(held).is_ok())
     };
-    let all = index.state.connectors.keys().copied();
+    let all = everyone(&index.state).filter(|whose| is_on(&index.state, *whose));
     all.filter(is_unknown).collect()
 }
 
 pub(super) fn forget(step: &mut Step) -> Result<()> {
     let settings = step.settings();
-    let connectors = settings.connectors.keys();
-    let connectors: Vec<_> = connectors.filter_map(|id| of(settings, *id)).collect();
-    let keys: BTreeSet<_> = connectors.iter().map(Serving::key).collect();
-    let unread = step.unread_connectors();
+    let all: Vec<_> = everyone(settings)
+        .filter_map(|whose| of(settings, whose))
+        .collect();
+    let keys: BTreeSet<_> = all.iter().map(Serving::key).collect();
+    let unread = step.unread();
+    let ids = all.iter().filter_map(Serving::whose);
+    let ids: BTreeSet<_> = ids.chain(unread.iter().copied()).collect();
     let is_there = move |key: &str| {
-        let of_unread = connector_of(key).is_some_and(|id| unread.contains(&id));
+        let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
         of_unread || keys.contains(key)
     };
-    let ids: BTreeSet<_> = connectors
-        .iter()
-        .filter_map(Serving::connector_id)
-        .chain(step.unread_connectors())
-        .collect();
     store::keep_services(step.tx(), &is_there)?;
     connector_calls::keep_only(step.tx(), &ids).map_err(crate::gateway::StoreError::from)?;
     step.change(move |state: &mut State| {
-        let Services {
-            known,
-            called,
-            live,
-        } = &mut state.services;
+        let Services { known, called, .. } = &mut state.services;
         known.retain(|key, _| is_there(key));
         called.retain(|id, _| ids.contains(id));
-        live.0.lock().unwrap().retain(|key, _| is_there(key));
     });
     Ok(())
 }
@@ -194,12 +248,8 @@ fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) 
             return;
         }
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let is_there = |its: &Serving| its.key() == key;
-            let is_there = match serving.source {
-                Source::Connector(id) => of(step.settings(), id).is_some_and(|it| is_there(&it)),
-                Source::Extension { .. } => false,
-            };
-            if !is_there {
+            let its = serving.whose().and_then(|id| of(step.settings(), id));
+            if its.is_none_or(|its| its.key() != key) {
                 return Ok(());
             }
             let has_learned = before.and_then(|it| it.learned) != now.learned;
@@ -229,13 +279,14 @@ struct Reached<'a> {
     secrets: Secrets,
     known: Known,
     service: Arc<Service>,
+    through: Option<reqwest::Client>,
 }
 
 impl<'a> Reached<'a> {
     async fn with(gateway: &Gateway, finds: Finds<'a>) -> std::result::Result<Self, Refusal> {
         let serving = gateway.with(|core| finds(&core.view()))?;
-        if let Source::Connector(id) = serving.source {
-            sign_ins::renew_if_over(gateway, id).await;
+        if let Some(whose) = serving.whose() {
+            sign_ins::renew_if_over(gateway, whose).await;
         }
         gateway.with(|core| {
             let view = core.view();
@@ -243,7 +294,12 @@ impl<'a> Reached<'a> {
             let secrets = secrets_of(&view, &serving)?;
             let services = &view.mine::<State>().services;
             let key = serving.key();
+            let through = match serving.source {
+                Source::Service { .. } => Some(sign_ins::guarded(&view).ok_or(NO_WAY_THERE)?),
+                _ => None,
+            };
             Ok(Self {
+                through,
                 gateway: gateway.clone(),
                 finds,
                 secrets,
@@ -285,6 +341,7 @@ impl<'a> Reached<'a> {
             token: token.clone(),
             settings: self.serving.settings(),
             room: Some(self.service.room.clone()),
+            through: self.through.clone(),
         });
         let era = self.known.spoke.as_ref().and_then(Spoke::still);
         let client = Client::connect(&place, self.hidden(), era).await;
@@ -313,7 +370,7 @@ impl<'a> Reached<'a> {
                 _ => its.tried.worked(now_ms()),
             });
         }
-        if let (Some(true), Some(id)) = (works, self.serving.connector_id()) {
+        if let (Some(true), Some(id)) = (works, self.serving.whose()) {
             self.gateway.with(|core| could_try(&mut core.view(), id));
         }
         answer
@@ -332,10 +389,10 @@ impl<'a> Reached<'a> {
     }
 
     async fn call(&self, thread: ThreadId, params: Value) -> Answer {
-        let connector = self.serving.connector_id();
+        let whose = self.serving.whose();
         let keeps = |call: &Call| {
-            if let Some(connector) = connector {
-                called(&self.gateway, connector, call);
+            if let Some(whose) = whose {
+                called(&self.gateway, whose, call);
             }
         };
         let calling = Calling::begins(thread, &params, self.hidden(), keeps);
@@ -400,9 +457,9 @@ impl<'a> Reached<'a> {
         match timeout(LOOKING_AGAIN, self.look(is_old)).await {
             Ok(looked) => Ok(looked.unwrap_or(known)),
             Err(_) => {
-                if let Source::Connector(id) = self.serving.source {
+                if let Some(whose) = self.serving.whose() {
                     self.gateway
-                        .with(|core| trying::looks_later(&mut core.view(), id));
+                        .with(|core| trying::looks_later(&mut core.view(), whose));
                 }
                 Ok(known)
             }
@@ -416,11 +473,11 @@ fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, St
 
 type LookedUp = std::result::Result<Arc<Learned>, Refusal>;
 
-fn called(gateway: &Gateway, connector: ConnectorId, call: &Call) {
+fn called(gateway: &Gateway, whose: Whose, call: &Call) {
     gateway.with(|core| {
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let is_there = of(step.settings(), connector).is_some();
-            let kept = is_there.then(|| connector_calls::put(step.tx(), connector, call));
+            let is_there = of(step.settings(), whose).is_some();
+            let kept = is_there.then(|| connector_calls::put(step.tx(), whose, call));
             Ok(kept.transpose().map_err(crate::gateway::StoreError::from)?)
         });
         let mut view = core.view();
@@ -431,13 +488,17 @@ fn called(gateway: &Gateway, connector: ConnectorId, call: &Call) {
     });
 }
 
-pub(super) async fn look_again(gateway: &Gateway, connector: ConnectorId) -> Result<()> {
+pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     let finds = |view: &View| {
-        let its = of(&view.index().state, connector);
-        its.ok_or_else(|| was_removed().to_string())
+        let settings = &view.index().state;
+        let its = of(settings, whose).ok_or_else(|| was_removed().to_string())?;
+        match is_on(settings, whose) {
+            true => Ok(its),
+            false => Err(IS_OFF.to_owned()),
+        }
     };
-    let looked = async { Reached::with(gateway, &finds).await?.look(|_| true).await };
-    let looked = looked.await;
+    let looks = async { Reached::with(gateway, &finds).await?.look(|_| true).await };
+    let looked = unless_its_over(gateway, &finds, looks).await;
     looked
         .map(drop)
         .map_err(|why| GatewayError::Worker(why.message.into()))
@@ -454,7 +515,8 @@ fn finds(
     let listed = listed.filter(|listed| listed.worker == worker);
     let project = listed.ok_or("this device doesn't run that thread")?.project;
     place::runs(index, worker, project)?;
-    let mut all = serving_in(&index.state, project).into_iter();
+    let all = serving_in(&index.state, project).into_iter();
+    let mut all = all.chain(services(&index.state));
     let found = all.find(|serving| serving.leads() == asked.connector);
     found.ok_or_else(|| NOT_THERE.to_owned())
 }
@@ -479,21 +541,61 @@ pub async fn ask(
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
     let finds = |view: &View| finds(view, worker, &asked);
-    let is_a_call = method == "tools/call";
-    let service = gateway.with(|core| {
+    unless_its_over(
+        gateway,
+        &finds,
+        answers(gateway, &finds, asked.thread, method, params),
+    )
+    .await
+}
+
+fn live(gateway: &Gateway, finds: Finds) -> std::result::Result<Arc<Service>, String> {
+    gateway.with(|core| {
         let view = core.view();
         let key = finds(&view)?.key();
-        Ok::<_, String>(view.mine::<State>().services.live(&key))
-    })?;
+        Ok(view.mine::<State>().services.live(&key))
+    })
+}
+
+async fn unless_its_over<T>(
+    gateway: &Gateway,
+    finds: Finds<'_>,
+    does: impl Future<Output = std::result::Result<T, Refusal>>,
+) -> std::result::Result<T, Refusal> {
+    let mut over = live(gateway, finds)?.over.subscribe();
+    let is_over = async {
+        let _ = over.wait_for(|is_over| *is_over).await;
+        let why = gateway.with(|core| {
+            let view = core.view();
+            finds(&view).and_then(|its| secrets_of(&view, &its).map(drop))
+        });
+        Err(why.err().unwrap_or_else(|| NOT_THERE.to_owned()).into())
+    };
+    tokio::select! {
+        biased;
+        over = is_over => over,
+        did = does => did,
+    }
+}
+
+async fn answers(
+    gateway: &Gateway,
+    finds: Finds<'_>,
+    thread: ThreadId,
+    method: &str,
+    params: Value,
+) -> Answer {
+    let is_a_call = method == "tools/call";
+    let service = live(gateway, finds)?;
     let _one_of_its_share = match is_a_call || mcp::is_passed_on(method) {
         true => Some(service.calls.acquire().await),
         false => None,
     };
-    let reached = Reached::with(gateway, &finds).await?;
+    let reached = Reached::with(gateway, finds).await?;
     match method {
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),
-        "tools/call" => reached.call(asked.thread, params).await,
+        "tools/call" => reached.call(thread, params).await,
         method if mcp::is_passed_on(method) => reached.request(method, params).await,
         _ => Err(Refusal {
             code: rpc::NO_METHOD,

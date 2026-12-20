@@ -233,6 +233,16 @@ pub fn already_serves(yours: &McpServer, found: &McpServer) -> bool {
     }
 }
 
+pub fn is_inside(service: &McpServer, other: &McpServer) -> bool {
+    let (McpServer::Http { url: all, .. }, McpServer::Http { url: one, .. }) = (service, other)
+    else {
+        return false;
+    };
+    let is_there = origin(all).is_some_and(|here| origin(one) == Some(here));
+    let rest = after_its_host(one).strip_prefix(after_its_host(all));
+    is_there && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
 fn origin(url: &str) -> Option<(String, String)> {
     let (scheme, _) = url.split_once(':')?;
     let host = Some(host_in_sight(url)).filter(|host| !host.is_empty())?;

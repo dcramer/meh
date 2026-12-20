@@ -147,7 +147,7 @@ async fn one_it_doesnt_have_yet_is_added_with_its_settings_or_not_at_all() {
 async fn a_key_in_a_header_is_used_instead_of_a_sign_in() {
     let office = Office::with(http(&[], true));
     let its = SecretId::SignIn {
-        connector: connector(),
+        whose: connector().into(),
     };
     office.bench.is_given(&its, "a session").unwrap();
     office.sets("Authorization", HUSH).await.unwrap();

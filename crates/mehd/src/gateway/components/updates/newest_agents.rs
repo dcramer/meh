@@ -226,10 +226,10 @@ mod tests {
     use super::*;
     use crate::{
         gateway::{
-            Elsewhere, bench::Adds, components::connectors::icons::Web,
-            components::updates::hold_agents_back, shared::github::Places,
+            Elsewhere, bench::Adds, components::updates::hold_agents_back, shared::github::Places,
         },
         install::tests::Npm,
+        internet::Internet,
     };
     use meh_link::{
         api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, WorkerInfo},
@@ -260,7 +260,8 @@ mod tests {
                     openai: String::new(),
                     github: Places::usual(),
                     agents: npm.sources(),
-                    icons: Web::nowhere(),
+                    internet: Internet::nowhere(),
+                    sentrys_app: String::new(),
                 },
             );
             Self {

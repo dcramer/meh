@@ -1,7 +1,7 @@
 use super::At;
 use crate::{
     desk::Desk,
-    mcp::{Answer, Client, Listed, Refusal},
+    mcp::{Answer, Client, Listed, Refusal, Token},
     runner::Runtime,
 };
 use meh_link::api::mcp::AskConnector;
@@ -90,7 +90,7 @@ impl Reach {
         }
     }
 
-    pub fn use_token(&self, token: Option<String>) {
+    pub fn use_token(&self, token: Option<Token>) {
         if let Self::Ours(client) = self {
             client.use_token(token);
         }

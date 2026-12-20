@@ -88,7 +88,7 @@ mod tests {
         let working = tokio::spawn(gateway.clone().works());
         for which in ["breaks", "slow"] {
             let job = Job {
-                key: Key::new(Kind::Skills, which),
+                key: Key::new(Kind::Unknown, which),
                 every: Every::ONLY_WHEN_ASKED,
                 last_ms: None,
                 limit: Duration::from_secs(60),
@@ -102,7 +102,7 @@ mod tests {
             });
         }
         for (which, why) in [("breaks", BROKE), ("slow", TOO_SLOW)] {
-            let key = Key::new(Kind::Skills, which);
+            let key = Key::new(Kind::Unknown, which);
             let trouble = async || gateway.index().work[&key].trouble.clone();
             let trouble = meh_testing::until(trouble, Option::is_some).await;
             assert_eq!(trouble.as_deref(), Some(why));

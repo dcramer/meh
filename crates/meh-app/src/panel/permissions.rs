@@ -3,9 +3,10 @@ mod gains;
 use crate::{look::look, ui};
 use gains::Gain;
 use gpui_kit::*;
+use meh_client::words;
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{API, Needs, Program, Reads, Scopes};
+use meh_proto::extension::{API, Account, Needs, Program, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -14,6 +15,7 @@ pub struct Wants {
     brings: Vec<Gain>,
     scopes: Scopes,
     runs: Option<String>,
+    account: Option<Account>,
 }
 
 impl From<&Extension> for Wants {
@@ -22,6 +24,7 @@ impl From<&Extension> for Wants {
             brings: Gain::all(it.brings.clone(), it.is.needs),
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
+            account: it.is.account.clone(),
         }
     }
 }
@@ -35,6 +38,10 @@ impl Wants {
         let needs = offer.needs.as_deref().and_then(Needs::named);
         let brings = Gain::all(offer.brings.clone(), needs);
         let runs = offer.runs.clone();
+        let account = match &offer.account {
+            Value::Null => None,
+            account => Some(Account::deserialize(account).ok()?),
+        };
         let knows_needs = |needs: &String| Needs::named(needs).is_some();
         let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
         let scopes = scopes.filter(|_| is_known);
@@ -42,12 +49,14 @@ impl Wants {
             brings,
             scopes,
             runs,
+            account,
         })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
+    SignIn(Account),
     Program(String),
     ReadAll,
     ReadSome(Vec<String>),
@@ -57,7 +66,7 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(scopes: &Scopes, runs: Option<String>) -> Vec<Self> {
+    fn all(scopes: &Scopes, runs: Option<String>, account: Option<Account>) -> Vec<Self> {
         let Scopes {
             read,
             changes,
@@ -70,6 +79,7 @@ impl Permission {
             Reads::All(false) | Reads::Under(_) => None,
         };
         let mut all = Vec::new();
+        all.extend(account.map(Self::SignIn));
         all.extend(runs.map(Self::Program));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
@@ -82,6 +92,14 @@ impl Permission {
 impl From<&Permission> for Says {
     fn from(it: &Permission) -> Self {
         match it {
+            Permission::SignIn(account) => {
+                let also: Vec<_> = account.also_used_at().map(str::to_owned).collect();
+                let says = Self::new("log-in", format!("Sign in to {}", account.signs_in_at()));
+                match also.is_empty() {
+                    true => says,
+                    false => says.which(format!("It's also used at {}", words::all(&also))),
+                }
+            }
             Permission::Program(_) => Self::new("square-terminal", "Run a program on your devices"),
             Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
             Permission::ReadSome(places) => {
@@ -98,15 +116,15 @@ impl From<&Permission> for Says {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Says {
     icon: &'static str,
-    words: &'static str,
+    words: SharedString,
     which: Option<String>,
 }
 
 impl Says {
-    fn new(icon: &'static str, words: &'static str) -> Self {
+    fn new(icon: &'static str, words: impl Into<SharedString>) -> Self {
         Self {
             icon,
-            words,
+            words: words.into(),
             which: None,
         }
     }
@@ -179,7 +197,7 @@ impl Permissions {
     }
 
     fn beside(it: &Wants, had: Option<&Wants>) -> Self {
-        let may = |it: &Wants| Permission::all(&it.scopes, it.runs.clone());
+        let may = |it: &Wants| Permission::all(&it.scopes, it.runs.clone(), it.account.clone());
         Self {
             of: None,
             brings: marked(&it.brings, had.map(|had| &*had.brings)),
@@ -216,13 +234,14 @@ mod tests {
     use super::*;
     use crate::logos::Assets;
     use meh_proto::extension::{Brings, Tools};
-    use std::{fmt, prelude::v1::test};
+    use serde_json::json;
+    use std::{collections::BTreeMap, fmt, prelude::v1::test};
 
     impl fmt::Display for Says {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match &self.which {
                 Some(which) => write!(f, "{}: {which}", self.words),
-                None => f.write_str(self.words),
+                None => f.write_str(&self.words),
             }
         }
     }
@@ -231,8 +250,39 @@ mod tests {
         Some(command.to_owned())
     }
 
+    fn acme(hosts: &[&str]) -> Account {
+        let hosts: BTreeMap<_, _> = hosts.iter().map(|host| (*host, "Bearer")).collect();
+        let its = json!({
+            "authorize": "https://acme.dev/authorize",
+            "token": "https://acme.dev/token",
+            "client": "c1",
+            "hosts": hosts,
+        });
+        serde_json::from_value(its).unwrap()
+    }
+
+    #[test]
+    fn an_account_says_where_you_sign_in_and_every_host_that_gets_it() {
+        let says = |hosts| Says::from(&Permission::SignIn(acme(hosts))).to_string();
+        assert_eq!(says(&["acme.dev"]), "Sign in to acme.dev");
+        assert_eq!(
+            says(&["acme.dev", "mcp.acme.dev", "eu.acme.dev"]),
+            "Sign in to acme.dev: It's also used at eu.acme.dev and mcp.acme.dev"
+        );
+        let wants = |hosts| Wants {
+            brings: vec![],
+            scopes: Scopes::default(),
+            runs: None,
+            account: Some(acme(hosts)),
+        };
+        let had = wants(&["acme.dev"]);
+        let is_new = |now| Permissions::since(now, had.clone()).may[0].1;
+        assert!(!is_new(had.clone()));
+        assert!(is_new(wants(&["acme.dev", "eu.acme.dev"])));
+    }
+
     fn said(scopes: &Scopes, runs: Option<String>) -> Vec<String> {
-        let all = Permission::all(scopes, runs).into_iter();
+        let all = Permission::all(scopes, runs, None).into_iter();
         all.map(|it| Says::from(&it).to_string()).collect()
     }
 
@@ -257,7 +307,7 @@ mod tests {
         );
         let server = "toy".to_owned();
         let brings = Brings {
-            tools: Some(Tools { server }),
+            tools: Some(Tools { server, host: None }),
             screens: true,
             panel: true,
             page: true,
@@ -266,6 +316,7 @@ mod tests {
             brings: Gain::all(brings, None),
             scopes,
             runs: runs("node server.mjs"),
+            account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
         });
         for (it, is_new) in all.brings.iter().chain(&all.may) {
             let path = format!("icons/{}.svg", it.icon);
@@ -291,12 +342,13 @@ mod tests {
                 ..Scopes::default()
             },
             runs: runs(command),
+            account: None,
         };
         let had = it(false, "node server.mjs", false);
         let new = |now: Wants| {
             let Permissions { brings, may, .. } = Permissions::since(now, had.clone());
             let all = brings.into_iter().chain(may).filter(|(_, is_new)| *is_new);
-            all.map(|(it, _)| it.words).collect::<Vec<_>>()
+            all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
         };
         assert!(new(had.clone()).is_empty());
         assert_eq!(

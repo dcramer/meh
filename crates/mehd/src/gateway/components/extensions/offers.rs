@@ -7,28 +7,6 @@ use meh_link::{
 use meh_proto::extension::{CODE, Package, ours_in, own_id};
 use serde_json::Value;
 
-macro_rules! offered {
-    ($($folder:literal [$($file:literal),*]),* $(,)?) => {
-        [$({
-            let mut package = Package::new(from!($folder, "plugin.json"), "");
-            $(package.files.insert($file.to_owned(), from!($folder, $file).into());)*
-            package.code = package.files.remove(CODE).unwrap_or_default();
-            package
-        }),*]
-    };
-}
-
-macro_rules! from {
-    ($folder:literal, $file:literal) => {
-        include_str!(concat!(
-            "../../../../../meh-extensions/extensions/",
-            $folder,
-            "/",
-            $file
-        ))
-    };
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Offer {
     pub(super) id: String,
@@ -38,25 +16,32 @@ pub(super) struct Offer {
 
 impl Offer {
     pub(super) fn of(package: Package) -> Result<Self, String> {
-        Ok(Self {
-            id: own_id(&package.name()?),
+        Ok(Self::named(own_id(&package.name()?), package))
+    }
+
+    pub(super) fn shipped(package: Package) -> Result<Self, String> {
+        Ok(Self::named(package.name()?, package))
+    }
+
+    fn named(id: String, package: Package) -> Self {
+        Self {
+            id,
             mark: package.mark(),
             package,
-        })
+        }
     }
 
     pub(super) fn shown(&self, yours: Yours) -> OfferedExtension {
         let manifest: Value = serde_json::from_str(&self.package.manifest).unwrap_or_default();
         let text = |it: &Value| it.as_str().map(str::to_owned);
         let its = &manifest["extensions"]["tools.meh"];
-        let panel = [&its["panel"], &its["page"], &its["screens"]];
-        let panel = panel.into_iter().find(|it| !it.is_null());
-        let panel = panel.unwrap_or(&Value::Null);
+        let ours = ours_in(&self.package.manifest).ok();
+        let shown_as = ours.map(|ours| ours.shown_as().clone()).unwrap_or_default();
         let program = self.package.program().ok().flatten();
         OfferedExtension {
             extension: self.id.clone(),
-            name: text(&panel["name"]).unwrap_or_default(),
-            icon: text(&panel["icon"]).unwrap_or_default(),
+            name: shown_as.name,
+            icon: shown_as.icon,
             about: text(&manifest["description"]).unwrap_or_default(),
             site: text(&manifest["homepage"]),
             brings: self.package.brings(),
@@ -65,6 +50,7 @@ impl Offer {
                 .and_then(|api| api.try_into().ok())
                 .unwrap_or_default(),
             scopes: its["scopes"].clone(),
+            account: its["account"].clone(),
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
             mark: self.mark.clone(),
@@ -74,7 +60,7 @@ impl Offer {
 }
 
 pub(super) fn all() -> Vec<Offer> {
-    let all = offered![
+    let all = packages![
         "browser" ["mcp.json", "server.mjs"],
         "ios-simulator" ["mcp.json", "server.mjs"],
     ];
@@ -105,7 +91,7 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
 }
 
 fn is_within(offered: &Package, had: &Package) -> bool {
-    let runs_nothing_else = match (offered.program(), had.program()) {
+    let has_no_other_server = match (offered.server(), had.server()) {
         (Ok(None), _) => true,
         (Ok(new), Ok(had)) => new == had,
         _ => false,
@@ -113,5 +99,10 @@ fn is_within(offered: &Package, had: &Package) -> bool {
     let (Ok(new), Ok(had)) = (ours_in(&offered.manifest), ours_in(&had.manifest)) else {
         return false;
     };
-    runs_nothing_else && new.scopes.is_within(&had.scopes)
+    let signs_in_nowhere_else = match (new.account, had.account) {
+        (None, _) => true,
+        (Some(new), Some(had)) => new.is_within(&had),
+        (Some(_), None) => false,
+    };
+    has_no_other_server && signs_in_nowhere_else && new.scopes.is_within(&had.scopes)
 }

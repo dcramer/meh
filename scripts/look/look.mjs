@@ -154,7 +154,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   if (lacks) put(join(home, '.claude/lacks'), lacks);
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
-  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & ;;\nhttps://*/pretend/authorize*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
+  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & ;;\nhttps://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
@@ -251,7 +251,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_PRETEND_NEWEST_AGENT, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
     const env = { ...environment(display), MEH_PRETEND: beside ?? (wsl ? 'desk' : 'atlas'), ...(beside && { MEH_PRETEND_NEARBY: nearby() }), MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && npmOfThisComputer()), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
-    if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_ICONS: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
+    if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_INTERNET: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();

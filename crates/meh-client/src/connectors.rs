@@ -15,17 +15,21 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::{Connector, For},
+    shared::{Connector, For, McpServer, Whose},
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+use meh_proto::{
+    extension::{Account, ExtensionId, Kept, ours_in},
+    id::{ConnectorId, DeviceId, ProjectId},
+};
 pub use page::{FailedOn, failed_on, scopes, used};
 pub use source::{Source, by_source};
+use std::collections::BTreeMap;
 pub use way_in::{Act, WayIn};
-use way_in::{in_the_menu, way_in};
+use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    pub id: ConnectorId,
+    pub id: Whose,
     pub name: String,
     pub address: String,
     pub leads_to: LeadsTo,
@@ -93,10 +97,58 @@ pub fn used_by(index: &Index, is_for: &For) -> String {
     name.unwrap_or_else(|| "Every project".to_owned())
 }
 
+pub fn state(index: &Index, whose: Whose) -> Option<&ConnectorState> {
+    match whose {
+        Whose::Connector(id) => index.connectors.get(&id),
+        Whose::Extension(id) => index.services.get(id.as_str()),
+    }
+}
+
+pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
+    match whose {
+        Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
+        Whose::Extension(id) => {
+            let kept = index.state.extensions.get(id.as_str())?;
+            let service = kept.service.as_ref()?;
+            let server = McpServer::Http {
+                url: service.url.clone(),
+                secrets: BTreeMap::new(),
+                sign_in: kept.account().is_some(),
+            };
+            let named = ours_in(&kept.manifest).ok();
+            let name = named.map(|ours| ours.shown_as().name.clone());
+            let its = Connector {
+                name: name
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| id.to_string()),
+                server,
+                is_for: For::Every,
+            };
+            Some(drawn(index, whose, &its, kept.account().as_ref()))
+        }
+    }
+}
+
+pub fn for_agents(index: &Index, id: ExtensionId, its: &Row) -> &'static str {
+    let kept = index.state.extensions.get(id.as_str());
+    let needs_its_account = kept.is_some_and(Kept::needs_its_account);
+    if !index.state.has_on(id.as_str()) {
+        "Off"
+    } else if needs_its_account && its.wants_sign_in.is_some() {
+        ""
+    } else {
+        "In every project"
+    }
+}
+
 pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
-    let state = index.connectors.get(&id).cloned();
-    let state = state.unwrap_or_else(|| unheard_of(connector));
-    let way_in = way_in(index, connector, &state, now_ms());
+    drawn(index, id.into(), connector, None)
+}
+
+fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Account>) -> Row {
+    let state = state(index, id).cloned();
+    let state = state.unwrap_or_else(|| unheard_of(index, id, connector));
+    let way_in = way_in(index, connector, account, &state, now_ms());
     let was_never_signed_in =
         matches!(state.way_in, api::WayIn::NotSignedIn) && !state.has_answered;
     let is_on_the_device = connector.server.is_on_the_device();
@@ -109,7 +161,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         host: servers::host_alone(&connector.server),
         only_for: connector.is_for.name(&index.state),
         in_the_menu: in_the_menu(&state, &way_in),
-        wants_sign_in: wants_sign_in(&state),
+        wants_sign_in: wants_sign_in(&state, account),
         was_never_signed_in,
         takes_a_token: way_in::takes_a_token(&state),
         token_made_at: way_in::token_made_at(&state),
@@ -126,15 +178,31 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     }
 }
 
-fn unheard_of(connector: &Connector) -> ConnectorState {
+fn unheard_of(index: &Index, id: Whose, connector: &Connector) -> ConnectorState {
+    let is_signed_in = match id {
+        Whose::Connector(id) => index.sign_ins.contains_key(&id),
+        Whose::Extension(id) => index.state.is_signed_in(id),
+    };
+    let signs_in = matches!(connector.server, McpServer::Http { sign_in: true, .. });
     ConnectorState {
+        way_in: match (signs_in, is_signed_in) {
+            (false, _) => api::WayIn::Nothing,
+            (true, false) => api::WayIn::NotSignedIn,
+            (true, true) => api::WayIn::SignedIn {
+                who: None,
+                since_ms: None,
+            },
+        },
         leads_to: LeadsTo::just_as_it_is(&connector.server),
         ..ConnectorState::default()
     }
 }
 
-fn wants_sign_in(state: &ConnectorState) -> Option<&'static str> {
+fn wants_sign_in(state: &ConnectorState, account: Option<&Account>) -> Option<&'static str> {
     match state.way_in {
+        api::WayIn::NotSignedIn | api::WayIn::SignedOut if cant_sign_in(account) => {
+            Some(CANT_SIGN_IN)
+        }
         api::WayIn::NotSignedIn => Some("Not signed in"),
         api::WayIn::SignedOut => Some("Signed out"),
         api::WayIn::Expired { .. } => Some(EXPIRED),
@@ -252,7 +320,7 @@ impl JustAdded {
         let offer = self.offer.as_ref()?;
         let agreed = offer.ask_first.as_ref();
         Some(Row {
-            id: self.id,
+            id: self.id.into(),
             name: offer.name.clone(),
             address: agreed.map_or_else(String::new, |its| its.runs.clone()),
             leads_to: offer.leads_to.clone(),
@@ -368,7 +436,7 @@ pub fn shown(
 }
 
 fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
-    let is_new = |id: ConnectorId| just_added.iter().any(|it| it.id == id);
+    let is_new = |id: Whose| just_added.iter().any(|it| Whose::from(it.id) == id);
     let before = rows(index).into_iter().filter(|row| !is_new(row.id));
     let new = just_added.iter().filter_map(|it| {
         let there = index.state.connectors.get(&it.id);
@@ -390,7 +458,7 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
         (false, _) => "Tools for agents",
     };
     let state = match (github.is_over, github.cannot_sign_in) {
-        (true, true) => Some("This build of meh can't sign in"),
+        (true, true) => Some(CANT_SIGN_IN),
         (true, false) => Some(EXPIRED),
         (false, _) => needs_you.then_some("Not signed in"),
     };
@@ -414,6 +482,8 @@ mod tests {
         pairing::{DeviceKind, Introduction},
         shared::{McpServer, Project},
     };
+    use meh_proto::extension::Package;
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     pub(super) fn remote(sign_in: bool) -> McpServer {
@@ -743,7 +813,7 @@ mod tests {
         let there = shown(&index, &[], &For::Every, &[]);
         assert!(there.yours.is_empty() && there.github.is_yours);
         assert_eq!(there.github.about, "Tools for agents");
-        assert_eq!(there.github.tools[0].id, id);
+        assert_eq!(there.github.tools[0].id, id.into());
         index.github.who = Some("dana".into());
         let about = shown(&index, &[], &For::Every, &[]).github.about;
         assert_eq!(about, "Pull requests and tools");
@@ -759,7 +829,7 @@ mod tests {
             &For::Every,
             &[],
         );
-        assert_eq!(there.yours[0].id, id);
+        assert_eq!(there.yours[0].id, id.into());
         assert!(there.github.tools.is_empty() && there.github.offers.is_empty());
         assert!(there.offers.is_empty());
         assert_eq!(names(&there.found), [GITHUB]);
@@ -888,15 +958,15 @@ mod tests {
         let all = rows_of(&index, project);
         let all: Vec<_> = all.iter().map(|(row, by)| (row.id, by.as_str())).collect();
         let expected = [
-            (works, "Work"),
-            (everyones, "Every project"),
-            (own, "Only here"),
+            (works.into(), "Work"),
+            (everyones.into(), "Every project"),
+            (own.into(), "Only here"),
         ];
         assert_eq!(all, expected);
-        let tag = |id| {
+        let tag = |id: ConnectorId| {
             rows(&index)
                 .into_iter()
-                .find(|it| it.id == id)
+                .find(|it| it.id == id.into())
                 .unwrap()
                 .only_for
         };
@@ -934,7 +1004,110 @@ mod tests {
         };
         index.connectors.insert(waiting, never);
         let shown = rows(&index);
-        assert_eq!(shown[0].id, waiting);
+        assert_eq!(shown[0].id, waiting.into());
         assert!(shown[0].was_never_signed_in && !shown[1].was_never_signed_in);
+    }
+
+    fn acme(client: &str, server: &str) -> (Index, Whose) {
+        let ours = json!({"api": 2, "name": "Acme", "icon": "box", "account": {
+            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+            "client": client, "hosts": {"mcp.acme.dev": "Bearer"},
+        }});
+        let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+        let mut package = Package::new(manifest.to_string(), "");
+        let servers = json!({"mcpServers": {"tools": {"type": "http", "url": server}}});
+        let servers = servers.to_string().into();
+        package.files.insert("mcp.json".to_owned(), servers);
+        let (mut index, id) = (Index::default(), "own:acme");
+        let kept = Kept::without_files(&package);
+        index.state.extensions.insert(id.to_owned(), kept);
+        (index, Whose::Extension(id.parse().unwrap()))
+    }
+
+    const ACME: &str = "https://mcp.acme.dev/mcp";
+
+    fn seen(index: &mut Index, whose: Whose, state: ConnectorState) -> Row {
+        index.services.insert(whose.to_string(), state);
+        row_of(index, whose).unwrap()
+    }
+
+    #[test]
+    fn an_extension_with_an_account_has_a_row() {
+        let (mut index, whose) = acme("c1", ACME);
+        let can = ConnectorState {
+            can: vec![api::Act::SignIn],
+            ..is(api::WayIn::NotSignedIn)
+        };
+        let can = seen(&mut index, whose, can);
+        assert_eq!(
+            (&*can.name, can.host.as_deref()),
+            ("Acme", Some("mcp.acme.dev"))
+        );
+        assert_eq!(
+            (&*can.way_in.words, &*can.way_in.acts),
+            ("Not signed in", &[Act::SignIn][..])
+        );
+        let live = ConnectorState {
+            may_still_be_live: true,
+            ..is(api::WayIn::SignedOut)
+        };
+        let out = seen(&mut index, whose, live);
+        let about = "Its access at acme.dev may still be live";
+        assert_eq!(
+            (&*out.way_in.words, &*out.way_in.about),
+            ("Signed out", about)
+        );
+        assert_eq!(out.wants_sign_in, Some("Signed out"));
+        assert!(!out.waits_for_you());
+        assert!(rows(&index).is_empty(), "it isn't a connector");
+    }
+
+    #[test]
+    fn a_build_that_cant_sign_in_says_so_everywhere() {
+        let (mut index, whose) = acme("", ACME);
+        for way_in in [api::WayIn::NotSignedIn, api::WayIn::SignedOut] {
+            let cant = seen(&mut index, whose, is(way_in));
+            assert_eq!(
+                (&*cant.way_in.words, &*cant.way_in.acts),
+                (CANT_SIGN_IN, &[][..])
+            );
+            assert_eq!(cant.wants_sign_in, Some(CANT_SIGN_IN));
+            assert!(!cant.waits_for_you());
+        }
+        let over = ConnectorState {
+            can: vec![api::Act::SignOut],
+            ..is(api::WayIn::Expired { who: None })
+        };
+        let over = seen(&mut index, whose, over);
+        assert_eq!(
+            (&*over.way_in.about, &*over.way_in.acts),
+            (CANT_SIGN_IN, &[Act::SignOut][..])
+        );
+        assert_eq!(over.wants_sign_in, Some(EXPIRED));
+        index.services.clear();
+        let unheard_of = row_of(&index, whose).unwrap();
+        assert_eq!(unheard_of.wants_sign_in, Some(CANT_SIGN_IN));
+    }
+
+    #[test]
+    fn it_says_who_gets_an_extensions_tools_and_that_nobody_does_before_a_sign_in() {
+        let (mut index, whose) = acme("c1", ACME);
+        let id = whose.extension().unwrap();
+        let says = |index: &Index| for_agents(index, id, &row_of(index, whose).unwrap());
+        let unheard_of = row_of(&index, whose).unwrap();
+        assert_eq!(unheard_of.wants_sign_in, Some("Not signed in"));
+        assert_eq!(says(&index), "");
+        index
+            .state
+            .accounts
+            .insert(id, meh_link::shared::SignedIn::default());
+        assert_eq!(row_of(&index, whose).unwrap().way_in.words, "Signed in");
+        assert_eq!(says(&index), "In every project");
+        seen(&mut index, whose, is(api::WayIn::Expired { who: None }));
+        assert_eq!(says(&index), "");
+        index.state.extensions_off.insert(whose.to_string());
+        assert_eq!(says(&index), "Off");
+        let (elsewhere, _) = acme("c1", "https://mcp.other.dev/mcp");
+        assert_eq!(says(&elsewhere), "In every project", "it needs no sign-in");
     }
 }

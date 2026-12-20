@@ -5,10 +5,17 @@ use axum::{
     extract::Request,
     http::{HeaderMap, Response, header::LOCATION},
 };
-use meh_link::{listen::encrypt, tls::GatewayCertificate};
+use meh_link::{
+    listen::encrypt,
+    tls::{self, GatewayCertificate},
+};
+use reqwest::ClientBuilder;
 use std::{
     collections::BTreeMap,
     convert::Infallible,
+    io,
+    net::SocketAddr,
+    pin::Pin,
     sync::{
         Mutex as Lock,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -95,7 +102,7 @@ fn trusting() -> ClientBuilder {
 async fn site() -> (Site, Web) {
     let site = Site::default();
     let at = site.serve().await;
-    (site, Web::pretend(at, trusting()))
+    (site, Web::on(Internet::pretend(at, trusting())))
 }
 
 fn png(side: u32, colour: [u8; 4]) -> Vec<u8> {
@@ -180,9 +187,9 @@ async fn none_is_an_answer_but_a_refusal_and_silence_are_not() {
         assert_eq!(web.icon_of("acme.dev").await, Err(REFUSED), "{status}");
     }
     let gone = SocketAddr::from(([127, 0, 0, 1], 1));
-    let web = Web::pretend(gone, trusting());
+    let web = Web::on(Internet::pretend(gone, trusting()));
     assert_eq!(web.icon_of("acme.dev").await, Err(UNREACHABLE));
-    assert_eq!(Web::nowhere().icon_of("acme.dev").await, Err(UNREACHABLE));
+    assert_eq!(Web::default().icon_of("acme.dev").await, Err(UNREACHABLE));
 }
 
 #[tokio::test]
@@ -203,7 +210,7 @@ async fn nothing_says_who_asks() {
     for (at, headers) in asked {
         let mut names: Vec<_> = headers.keys().map(|name| name.as_str()).collect();
         names.retain(|name| *name != "host");
-        assert_eq!(names, ["accept", "user-agent"], "{at}");
+        assert_eq!(names, ["user-agent", "accept"], "{at}");
         assert_eq!(headers["user-agent"], AGENT);
         assert!(!AGENT.contains("meh"));
     }
@@ -284,38 +291,6 @@ async fn no_other_site_gets_a_known_services_icon_by_leading_there() {
     assert_eq!(colour_of(&web.icon_of("sentry.io").await), Some(BLUE));
 }
 
-#[test]
-fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
-    const ALONE: &str = "MEH_TEST_HAS_NO_ROOTS";
-    let own = "gateway::components::connectors::icons::web::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
-    if std::env::var_os(ALONE).is_none() {
-        let folder = meh_testing::Folder::new();
-        let none = folder.write("none.pem", "");
-        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
-        again.args(["--exact", own]).env(ALONE, "yes");
-        for name in PROXIES.iter().chain(&["MEH_PRETEND_ICONS", "SSL_CERT_DIR"]) {
-            again.env_remove(name);
-        }
-        let ended = again.env("SSL_CERT_FILE", &none).output().unwrap();
-        let said = String::from_utf8_lossy(&ended.stdout);
-        assert!(
-            ended.status.success() && said.contains("1 passed"),
-            "{said}"
-        );
-        return;
-    }
-    if cfg!(target_os = "linux") {
-        let left_to_the_system = tls::internet().build();
-        assert!(left_to_the_system.is_err(), "it has no certificates");
-    }
-    let web = Web::usual();
-    let internet = web
-        .internet
-        .expect("ours starts without any, and trusts nobody");
-    assert!((internet.names.is_nearby)([127, 0, 0, 1].into()));
-    assert_eq!(internet.names.pretend, None);
-}
-
 #[tokio::test]
 async fn redirects_end() {
     let (site, web) = site().await;
@@ -361,109 +336,10 @@ async fn a_page_is_read_up_to_the_end_of_its_head() {
 async fn a_site_that_says_nothing_is_given_up_on_in_time() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
-    let web = Web::pretend(at, trusting());
+    let web = Web::on(Internet::pretend(at, trusting()));
     let since = tokio::time::Instant::now();
     assert_eq!(web.icon_of("mcp.acme.dev").await, Err(UNREACHABLE));
     assert!(since.elapsed() <= TAKES_AT_MOST + Duration::from_secs(1));
-}
-
-fn names(look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static) -> LookUp {
-    Arc::new(move |name| {
-        let found = look_up(&name).into_iter().map(|at| at.parse().unwrap());
-        let found = found.collect();
-        Box::pin(async move { Ok(found) })
-    })
-}
-
-fn far_away(look_up: LookUp) -> Names {
-    Names {
-        look_up,
-        is_nearby: |_| false,
-        pretend: None,
-    }
-}
-
-async fn led_to(names: &Names, name: &str) -> Vec<String> {
-    let found = names.resolve(name.parse().unwrap()).await;
-    let found = found.map(|all| all.map(|at| at.to_string()).collect());
-    found.unwrap_or_default()
-}
-
-#[tokio::test]
-async fn only_public_addresses_of_a_name_are_left() {
-    let mixed = names(|name| match name {
-        "both.example" => vec![
-            "10.0.0.5",
-            "8.8.8.8",
-            "::ffff:8.8.4.4",
-            "2606:4700::1",
-            "fd00::1",
-        ],
-        "home.example" => vec!["192.168.1.1", "100.100.1.1", "::1", "fe80::1"],
-        _ => vec![],
-    });
-    let mut names = far_away(mixed);
-    let both = led_to(&names, "both.example").await;
-    assert_eq!(both, ["8.8.8.8:443", "[2606:4700::1]:443"]);
-    assert!(led_to(&names, "home.example").await.is_empty());
-    assert!(led_to(&names, "gone.example").await.is_empty());
-    names.is_nearby = |address| address.is_ipv6();
-    let both = led_to(&names, "both.example").await;
-    assert_eq!(both, ["8.8.8.8:443"], "the other is on its own network");
-}
-
-#[tokio::test]
-async fn an_address_that_is_translated_to_one_at_home_is_left() {
-    let of = |translated: &'static str| {
-        far_away(names(move |name| match name {
-            "ipv4only.arpa" => vec!["192.0.0.170", translated],
-            _ => vec![
-                "8.8.8.8",
-                "2a02:8070::10.0.0.5",
-                "2a02:8070::8.8.4.4",
-                "2606:4700::1",
-            ],
-        }))
-    };
-    let found = led_to(&of("2a02:8070::192.0.0.170"), "acme.dev").await;
-    let public = [
-        "8.8.8.8:443",
-        "[2a02:8070::808:404]:443",
-        "[2606:4700::1]:443",
-    ];
-    assert_eq!(found, public);
-    let found = led_to(&of("192.0.0.171"), "acme.dev").await;
-    assert_eq!(found.len(), 4, "nothing is translated here");
-    let silent: LookUp = Arc::new(|name| {
-        Box::pin(async move {
-            match name.as_str() {
-                "ipv4only.arpa" => Err(io::Error::other("no answer")),
-                _ => Ok(["8.8.8.8", "2606:4700::1"]
-                    .map(|at| at.parse().unwrap())
-                    .into()),
-            }
-        })
-    });
-    let found = led_to(&far_away(silent), "acme.dev").await;
-    assert_eq!(found, ["8.8.8.8:443"], "nobody can say what the other is");
-}
-
-#[test]
-fn only_the_usual_port_of_a_public_address_will_do() {
-    let names = far_away(names(|_| vec![]));
-    let lets = |at: &str| names.lets(at.parse().unwrap());
-    assert!(lets("8.8.8.8:443") && lets("[2606:4700::1]:443"));
-    assert!(!lets("8.8.8.8:8443") && !lets("8.8.8.8:80") && !lets("10.0.0.5:443"));
-    let may = |at: &str| may_ask(&Url::parse(at).unwrap());
-    assert!(may("https://acme.dev/a.png") && may("https://acme.dev:443/a.png"));
-    for at in [
-        "https://acme.dev:8443/a.png",
-        "https://acme.dev:80/a.png",
-        "http://acme.dev/a.png",
-        "http://acme.dev:443/a.png",
-    ] {
-        assert!(!may(at), "{at}");
-    }
 }
 
 #[tokio::test]
@@ -472,7 +348,7 @@ async fn a_client_that_has_a_proxy_goes_around_it() {
     let at = site.serve().await;
     site.put("acme.dev/favicon.ico", png(64, RED));
     let proxy = reqwest::Proxy::all("http://127.0.0.1:1").unwrap();
-    let web = Web::pretend(at, trusting().proxy(proxy));
+    let web = Web::on(Internet::pretend(at, trusting().proxy(proxy)));
     assert_eq!(colour_of(&web.icon_of("acme.dev").await), Some(RED));
 }
 
@@ -507,18 +383,16 @@ async fn a_name_that_changes_its_mind_never_leads_home() {
     let at = site.serve().await;
     let looked_up = Arc::new(AtomicUsize::default());
     let count = looked_up.clone();
-    let look_up = names(move |name| match name {
+    let look_up = move |name: &str| match name {
         "acme.dev" => vec!["127.0.0.1"],
         _ if count.fetch_add(1, Relaxed) == 0 => vec!["127.0.0.1"],
         _ => vec!["127.0.0.2", "10.0.0.5"],
-    });
-    let web = Web::with(
-        trusting(),
-        Names {
-            pretend: Some(at),
-            ..far_away(look_up)
-        },
-    );
+    };
+    let web = Web::on(Internet::led_by(
+        trusting().pool_max_idle_per_host(0),
+        look_up,
+        Some(at),
+    ));
     site.put(
         "acme.dev/",
         "<link rel=icon href=https://turns.example/red.png>",
@@ -536,20 +410,13 @@ async fn an_answer_from_an_address_nobody_checked_is_left() {
     let site = Site::default();
     let at = site.serve().await;
     site.put("acme.dev/favicon.ico", png(64, RED));
-    let names = far_away(names(|_| vec!["8.8.8.8"]));
-    let web = Web::with(trusting().resolve("acme.dev", at), names);
+    let there = trusting().resolve("acme.dev", at);
+    let web = Web::on(Internet::led_by(there, |_| vec!["8.8.8.8"], None));
     assert_eq!(web.icon_of("acme.dev").await, Err(UNREACHABLE));
     assert_eq!(site.asked(), ["acme.dev/favicon.ico", "acme.dev/"]);
 }
 
 #[tokio::test]
-async fn a_proxy_would_look_names_up_for_us_so_nothing_is_asked() {
-    let behind =
-        |set: &str, to: &str| is_behind_a_proxy(|name| (name == set).then(|| OsString::from(to)));
-    for name in ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] {
-        assert!(behind(name, "http://127.0.0.1:9"), "{name}");
-        assert!(!behind(name, ""), "{name}");
-    }
-    assert!(!behind("http_proxy", "http://127.0.0.1:9"));
-    assert!(Web::nowhere().asks_nobody());
+async fn nothing_is_asked_when_meh_doesnt_look_names_up_itself() {
+    assert!(Web::default().asks_nobody());
 }

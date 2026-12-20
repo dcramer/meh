@@ -68,7 +68,12 @@ fn each_has_the_name_its_kept_under() {
             SecretId::Connector { connector, name },
             connector_secret(connector, "TOKEN"),
         ),
-        (SecretId::SignIn { connector }, connector_sign_in(connector)),
+        (
+            SecretId::SignIn {
+                whose: connector.into(),
+            },
+            sign_in(connector.into()),
+        ),
     ];
     for (id, name) in all {
         assert_eq!(id.to_string(), name);
@@ -171,7 +176,9 @@ fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
     let kept = Kept::new();
     let mut held = Secrets::default();
     let connector = ConnectorId::made_at(2);
-    let id = SecretId::SignIn { connector };
+    let id = SecretId::SignIn {
+        whose: connector.into(),
+    };
     let to_end = |held: &Secrets| {
         let all = held.to_end().values();
         let all = all.map(|its| (its.name.clone(), its.value.reveal().to_owned()));

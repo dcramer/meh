@@ -1,8 +1,5 @@
 use crate::{
-    gateway::{
-        View,
-        components::{agents, connectors},
-    },
+    gateway::{View, components::agents, shared::sign_ins},
     secrets::{account_name, connector_secrets, is_chatgpt, key_of, profile_key},
 };
 use meh_link::{api::Lent, place, shared::Profile};
@@ -30,7 +27,7 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lent {
     let held = |name: String| {
         let kept = match is_chatgpt(&name) {
             true => agents::token_to_lend(view.mine(), view.secrets(), &name),
-            false => connectors::to_lend(index, view.secrets(), &name),
+            false => sign_ins::to_lend(index, view.secrets(), &name),
         };
         Some((name, kept?))
     };

@@ -69,9 +69,9 @@ impl Sites {
         self.icons.lock().unwrap().insert(host.to_owned(), icon);
     }
 
-    fn web(&self) -> Web {
+    fn internet(&self) -> Internet {
         let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
-        Web::pretend(self.at, trusting)
+        Internet::pretend(self.at, trusting)
     }
 
     fn asked(&self) -> BTreeSet<String> {
@@ -114,7 +114,7 @@ fn ours() -> BTreeSet<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     let sites = Sites::serve().await;
-    let net = Net::with_icons(sites.web()).await;
+    let net = Net::on(sites.internet()).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -141,7 +141,7 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     assert_eq!(code, ErrorCode::Gone);
     let (own, key) = (net.gateway.id(), net.gateway.key().clone());
     let there = Elsewhere {
-        icons: sites.web(),
+        internet: sites.internet(),
         ..nowhere()
     };
     let again = Gateway::open_with(&net.dir.join("atlas"), own, key, "atlas", there);
@@ -154,7 +154,7 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_what_was_added_is_asked_for() {
     let sites = Sites::serve().await;
-    let remote = remote_in(Net::with_icons(sites.web()).await).await;
+    let remote = remote_in(Net::on(sites.internet()).await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
@@ -182,7 +182,7 @@ async fn only_what_was_added_is_asked_for() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_connector_takes_its_icon_with_it() {
     let sites = Sites::serve().await;
-    let net = Net::with_icons(sites.web()).await;
+    let net = Net::on(sites.internet()).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -229,7 +229,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
     let sites = Sites::serve().await;
-    let net = Net::with_icons(sites.web()).await;
+    let net = Net::on(sites.internet()).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -254,7 +254,7 @@ async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
     let sites = Sites::serve().await;
-    let net = Net::with_icons(sites.web()).await;
+    let net = Net::on(sites.internet()).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
@@ -278,7 +278,7 @@ async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_known_services_icon_goes_even_when_it_was_found_first() {
     let sites = Sites::serve().await;
-    let net = Net::with_icons(sites.web()).await;
+    let net = Net::on(sites.internet()).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;

@@ -282,7 +282,13 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
             .is_some_and(|it| it.called_ms.is_some())
     };
     until(&mut bench.news, &mut bench.index, is_counted).await;
-    let page = bench.remote.app.ask(GetConnector { connector: id }).await;
+    let page = bench
+        .remote
+        .app
+        .ask(GetConnector {
+            connector: id.into(),
+        })
+        .await;
     let page = page.unwrap();
     assert_eq!((page.calls_this_week, page.devices.len()), (1, 0));
     assert_eq!(page.tools, ["find", "chart", "slow"]);
@@ -495,13 +501,21 @@ async fn stopping_a_call_ends_it_at_the_service() {
 async fn a_service_is_tried_by_the_gateway_and_a_command_on_each_device() {
     let mut bench = Bench::new().await;
     let connector = bench.tracker;
-    let its = bench.remote.app.ask(TryConnector { connector }).await;
+    let its = bench
+        .remote
+        .app
+        .ask(TryConnector {
+            connector: connector.into(),
+        })
+        .await;
     let its = its.unwrap();
     assert!(its.has_answered && its.trouble.is_empty() && !its.is_being_tried);
     let described = |index: &Index| index.connector_tools.contains_key(&connector);
     until(&mut bench.news, &mut bench.index, described).await;
     let notes = bench.notes;
-    let its = TryConnector { connector: notes };
+    let its = TryConnector {
+        connector: notes.into(),
+    };
     let its = bench.remote.app.ask(its).await.unwrap();
     assert!(its.has_answered && its.trouble.is_empty(), "{its:?}");
     let worker = bench.remote.worker;

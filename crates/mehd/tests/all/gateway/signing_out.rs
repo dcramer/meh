@@ -102,7 +102,10 @@ impl Bench {
 }
 
 async fn sign_out(app: &Client, connector: ConnectorId) -> Result<SignedOut, ClientError> {
-    app.ask(SignOut { connector }).await
+    app.ask(SignOut {
+        connector: connector.into(),
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread")]

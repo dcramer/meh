@@ -14,15 +14,15 @@ use crate::{
     },
     secrets::{
         EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending,
-        key_of, may_be_a_profiles,
+        key_of, may_be_a_profiles, sign_in,
     },
 };
-use meh_link::shared::{Device, Diagnostics, ExportTo, Project, State, advanced::Advanced};
+use meh_link::shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced};
 use meh_proto::{
-    extension::Kept,
+    extension::{ExtensionId, Kept},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
-    profile::Account,
+    profile,
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, params};
@@ -52,6 +52,7 @@ const PROFILE: &str = "profile";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const EXTENSION: &str = "extension";
+const ACCOUNT: &str = "account";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const EXPORT: &str = "export";
@@ -173,13 +174,13 @@ impl MayName {
         let Some(account) = row.get_mut("account") else {
             return Self::Nothing;
         };
-        match Account::deserialize(account.take()) {
-            Ok(Account::ApiKey { ends, .. }) => Self::WhatEndsWith(key_ending(&ends)),
-            Ok(Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
+        match profile::Account::deserialize(account.take()) {
+            Ok(profile::Account::ApiKey { ends, .. }) => Self::WhatEndsWith(key_ending(&ends)),
+            Ok(profile::Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
             Ok(
-                Account::Subscription { .. }
-                | Account::AgentPlatform { .. }
-                | Account::OnDevice { .. },
+                profile::Account::Subscription { .. }
+                | profile::Account::AgentPlatform { .. }
+                | profile::Account::OnDevice { .. },
             ) => Self::Nothing,
             Err(_) => Self::AnyKey,
         }
@@ -252,6 +253,7 @@ impl Settings {
                 state.extensions_gone.extend(gone);
                 Some(())
             }
+            ACCOUNT => put(&mut state.accounts, id, json),
             DIAGNOSTICS => {
                 state.diagnostics = parse(json).ok()?;
                 Some(())
@@ -288,6 +290,11 @@ impl Settings {
             self.state.devices.insert(id, device());
         }
         self.state.devices.contains_key(&id)
+    }
+
+    pub fn has_unread_extensions(&self) -> bool {
+        let mut unread = self.unread.keys();
+        unread.any(|(kind, _)| kind == EXTENSION)
     }
 
     fn is_named_unread(&self, secret: &str) -> bool {
@@ -337,16 +344,18 @@ impl<'a> StagedSettings<'a> {
     }
 
     pub fn has_unread_extensions(&self) -> bool {
-        let mut unread = self.before.unread.keys();
-        unread.any(|(kind, _)| kind == EXTENSION)
+        self.before.has_unread_extensions()
     }
 
     pub fn unread_projects(&self) -> BTreeSet<ProjectId> {
         self.unread(PROJECT)
     }
 
-    pub fn unread_connectors(&self) -> BTreeSet<ConnectorId> {
-        self.unread(CONNECTOR)
+    pub fn unread_connectors_and_extensions(&self) -> BTreeSet<Whose> {
+        let connectors = self.unread::<ConnectorId>(CONNECTOR).into_iter();
+        let extensions = self.unread::<ExtensionId>(EXTENSION).into_iter();
+        let connectors = connectors.map(Whose::Connector);
+        connectors.chain(extensions.map(Whose::Extension)).collect()
     }
 
     pub fn unread_skills(&self) -> BTreeSet<String> {
@@ -478,6 +487,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(CONNECTOR, &state.connectors, json))
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(EXTENSION, &extensions(state), json))
+        .chain(of(ACCOUNT, &state.accounts, json))
         .chain(updates)
         .chain(diagnostics)
         .chain(export)
@@ -521,6 +531,8 @@ pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let export = state.export.as_ref().map(|export| &export.to);
     let export = export.filter(|to| to.header().is_some() || **to == ExportTo::Unknown);
     let export = export.map(|_| EXPORT_KEY.to_owned());
-    let used = keys.chain(connectors).chain(github).chain(export);
+    let accounts = state.accounts.keys().map(|id| sign_in((*id).into()));
+    let used = keys.chain(connectors).chain(accounts);
+    let used = used.chain(github).chain(export);
     used.collect()
 }

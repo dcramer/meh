@@ -1,6 +1,12 @@
 use crate::words;
-use meh_link::api::{Index, extensions::ExtensionOn, family};
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_link::{
+    api::{Index, extensions::ExtensionOn, family},
+    shared::State,
+};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{DeviceId, ProjectId, ThreadId},
+};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -61,6 +67,11 @@ pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
     let mut below = family(&index.threads, thread);
     below.retain(|id| is_archived(id) == is_archived(&thread));
     below
+}
+
+pub fn has_settings(state: &State, id: ExtensionId) -> bool {
+    let kept = state.extensions.get(id.as_str());
+    kept.is_some_and(|kept| kept.service.is_some())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

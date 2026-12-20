@@ -18,8 +18,10 @@ use meh_client::{
     },
     now_ms,
 };
-use meh_link::api::calls::{ConnectorCalls, GetConnectorCalls, MOST};
-use meh_proto::id::ConnectorId;
+use meh_link::{
+    api::calls::{ConnectorCalls, GetConnectorCalls, MOST},
+    shared::Whose,
+};
 use std::{rc::Rc, time::Duration};
 
 const AT_MOST_EVERY: Duration = Duration::from_secs(1);
@@ -34,14 +36,14 @@ pub(super) struct Seen {
 }
 
 struct Known {
-    of: ConnectorId,
+    of: Whose,
     most: usize,
     since: Called,
     its: ConnectorCalls,
 }
 
 struct Asking {
-    of: ConnectorId,
+    of: Whose,
     most: usize,
     failed_at: Option<Called>,
     _task: Task<()>,
@@ -59,17 +61,17 @@ impl Seen {
         self.asking.take_if(|asked| asked.failed_at.is_some());
     }
 
-    fn of(&self, id: ConnectorId) -> Option<&ConnectorCalls> {
+    fn of(&self, id: Whose) -> Option<&ConnectorCalls> {
         let known = self.known.as_ref().filter(|known| known.of == id);
         known.map(|known| &known.its)
     }
 
-    fn is_current(&self, id: ConnectorId, most: usize, now: &Called) -> bool {
+    fn is_current(&self, id: Whose, most: usize, now: &Called) -> bool {
         let known = self.known.as_ref();
         known.is_some_and(|it| it.of == id && it.most >= most && it.since == *now)
     }
 
-    fn has_asked(&self, id: ConnectorId, most: usize, now: &Called) -> bool {
+    fn has_asked(&self, id: Whose, most: usize, now: &Called) -> bool {
         self.asking.as_ref().is_some_and(|asked| {
             let covers_it = asked.of == id && asked.most >= most;
             covers_it && asked.failed_at.as_ref().is_none_or(|at| at == now)
@@ -85,9 +87,12 @@ impl Seen {
 impl Shell {
     pub fn learn_calls(&mut self, cx: &mut Context<Self>) {
         let (id, most) = match self.at {
-            At::Connector(id) => (id, FEW + 1),
             At::ConnectorCalls(id) => (id, MOST),
-            _ => return,
+            At::ConnectorTools(_) => return,
+            at => match at.whose() {
+                Some(id) => (id, FEW + 1),
+                None => return,
+            },
         };
         let hub = self.hub.read(cx);
         let seen = &self.fields.connectors.calls;
@@ -152,7 +157,7 @@ impl Shell {
         Some(connectors::used(&page))
     }
 
-    pub(super) fn recent_calls(
+    pub(in crate::settings) fn recent_calls(
         &self,
         it: &Connector,
         cx: &mut Context<Self>,

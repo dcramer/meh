@@ -1,12 +1,37 @@
-use meh_proto::id::ThreadId;
+use meh_proto::{extension::API, id::ThreadId};
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/mcp";
+const ORDERS: &str = "/link/orders";
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+const FIRST_API: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Links {
     pub asks_for_tools: bool,
+    pub knows_extensions: u32,
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        Self {
+            asks_for_tools: false,
+            knows_extensions: FIRST_API,
+        }
+    }
+}
+
+impl Links {
+    pub const OURS: Self = Self {
+        asks_for_tools: true,
+        knows_extensions: API,
+    };
+
+    pub fn path(self) -> String {
+        let asked = serde_urlencoded::to_string(self).expect("both are only text");
+        format!("{ORDERS}?{asked}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

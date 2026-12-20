@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{State, connector_of, servers::as_sent, trying, was_removed};
+use super::{State, servers::as_sent, trying, was_removed, whose_is};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
@@ -90,11 +90,11 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         all.map(|secret| connector_secret(*id, &secret))
     });
     let named: BTreeSet<_> = named.collect();
-    let unread = step.unread_connectors();
+    let unread = step.unread();
     let keys = &step.mine::<State>().keys;
     let gone = keys.keys().filter(|name| {
         let is_held = step.has_secret(name);
-        let of_unread = connector_of(name).is_some_and(|id| unread.contains(&id));
+        let of_unread = whose_is(name).is_some_and(|whose| unread.contains(&whose));
         !of_unread && (!named.contains(*name) || !is_held)
     });
     for name in gone.cloned().collect::<Vec<_>>() {
@@ -168,7 +168,7 @@ pub(super) async fn set_connector_key(
         core.act(&caller, Keep::ForSure, |step| {
             set(step, connector, &name, &value)
         })?;
-        trying::again(&mut core.view(), &caller, connector);
+        trying::again(&mut core.view(), &caller, connector.into());
         Ok(())
     })
 }

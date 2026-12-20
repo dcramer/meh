@@ -1,6 +1,5 @@
 use super::{
-    super::{State, follow},
-    EVERY, Error, got_nothing, held,
+    EVERY, Error, State, are_shown, everyone, got_nothing, held, is_its,
     service::{Services, Session},
     unsaved::{Unsaved, save},
 };
@@ -14,11 +13,11 @@ use crate::{
     },
     now_ms,
 };
+use meh_link::shared::Whose;
 use meh_link::{
     answer::Failure,
     api::work::{Key, Kind},
 };
-use meh_proto::id::ConnectorId;
 use std::time::Duration;
 
 const LONGEST: Duration = Duration::from_secs(2 * 60);
@@ -37,8 +36,8 @@ struct Renewing {
     exchange: u64,
 }
 
-fn key(connector: ConnectorId) -> Key {
-    Key::new(Kind::SignIns, connector.to_string())
+fn key(whose: Whose) -> Key {
+    Key::new(Kind::SignIns, whose.to_string())
 }
 
 fn next(session: Option<&Session>, now: u64) -> Next {
@@ -46,9 +45,9 @@ fn next(session: Option<&Session>, now: u64) -> Next {
     next.map_or(Next::Never, Next::At)
 }
 
-fn job(connector: ConnectorId) -> Job {
+fn job(whose: Whose) -> Job {
     Job {
-        key: key(connector),
+        key: key(whose),
         every: EVERY,
         last_ms: None,
         limit: LONGEST,
@@ -56,79 +55,73 @@ fn job(connector: ConnectorId) -> Job {
     }
 }
 
-pub(super) fn saves_soon(view: &mut View, connector: ConnectorId) {
+pub(super) fn saves_soon(view: &mut View, whose: Whose) {
     let now = now_ms();
     let soon = now + TRIES_AGAIN_AFTER.as_millis() as u64;
     view.work(|work| {
-        work.want(job(connector), looks_after);
-        work.at(&key(connector), soon, now);
+        work.want(job(whose), looks_after);
+        work.at(&key(whose), soon, now);
     });
 }
 
-pub(in super::super) fn want(view: &mut View) {
+pub(super) fn want(view: &mut View) {
     let now = now_ms();
-    let connectors = view.index().state.connectors.keys();
-    let with_a_future = connectors.filter(|id| {
-        let its = held(view.secrets(), **id);
+    let with_a_future = everyone(&view.index().state).filter(|whose| {
+        let its = held(view.secrets(), *whose);
         its.is_some_and(|(_, session)| session.next_ms(now).is_some())
     });
-    let jobs: Vec<_> = with_a_future.map(|id| job(*id)).collect();
+    let jobs: Vec<_> = with_a_future.map(job).collect();
     view.work(|work| jobs.into_iter().for_each(|job| work.want(job, looks_after)));
 }
 
-pub(super) fn next_is_of(view: &mut View, connector: ConnectorId, session: &Session) {
+pub(super) fn next_is_of(view: &mut View, whose: Whose, session: &Session) {
     let now = now_ms();
     if let Some(at) = session.next_ms(now) {
-        view.work(|work| work.at(&key(connector), at, now));
+        view.work(|work| work.at(&key(whose), at, now));
     }
 }
 
 async fn looks_after(gateway: Gateway, which: String) -> Did {
-    let Ok(connector) = which.parse() else {
+    let Ok(whose) = which.parse() else {
         return Ok(Next::Never);
     };
-    let does = gateway.with(|core| {
-        let mut view = core.view();
-        follow(&mut view);
-        does(&mut view, connector)
-    });
+    are_shown(&gateway);
+    let does = gateway.with(|core| does(&mut core.view(), whose));
     match does {
         Does::Rests(next) => return Ok(next),
-        Does::Saves => save(&gateway, connector, None)?,
-        Does::Renews(its) => renews(&gateway, connector, *its).await?,
+        Does::Saves => save(&gateway, whose, None)?,
+        Does::Renews(its) => renews(&gateway, whose, *its).await?,
     }
     let now = now_ms();
     Ok(gateway.with(|core| {
-        let held = held(core.view().secrets(), connector);
+        let held = held(core.view().secrets(), whose);
         next(held.as_ref().map(|(_, session)| session), now)
     }))
 }
 
-fn does(view: &mut View, connector: ConnectorId) -> Does {
+fn does(view: &mut View, whose: Whose) -> Does {
     let now = now_ms();
-    if (view.mine::<State>().sign_ins.unsaved).contains_key(&connector) {
+    if (view.mine::<State>().unsaved).contains_key(&whose) {
         return Does::Saves;
     }
-    let Some((was, session)) = held(view.secrets(), connector) else {
+    let held = held(view.secrets(), whose);
+    let held = held.filter(|(_, session)| is_its(&view.index().state, whose, session));
+    let Some((was, session)) = held else {
         return Does::Rests(Next::Never);
     };
     if !session.needs_renewing() {
         return Does::Rests(next(Some(&session), now));
     }
-    let mine = &mut view.mine_mut::<State>().sign_ins;
+    let mine = view.mine_mut::<State>();
     Does::Renews(Box::new(Renewing {
         was,
         session,
         services: mine.services.clone(),
-        exchange: mine.exchanges.begins(connector),
+        exchange: mine.exchanges.begins(whose),
     }))
 }
 
-async fn renews(
-    gateway: &Gateway,
-    connector: ConnectorId,
-    its: Renewing,
-) -> std::result::Result<(), Failed> {
+async fn renews(gateway: &Gateway, whose: Whose, its: Renewing) -> std::result::Result<(), Failed> {
     let Renewing {
         was,
         mut session,
@@ -139,7 +132,7 @@ async fn renews(
         Ok(()) => {}
         Err(Error::Over) => session.end(),
         Err(error) => {
-            tracing::warn!("exception.message" = %error, "couldn't renew a connector's sign-in");
+            tracing::warn!("exception.message" = %error, "couldn't renew a sign-in");
             got_nothing(gateway, exchange, &error);
             let soon = now_ms() + TRIES_AGAIN_AFTER.as_millis() as u64;
             return Err(Failed {
@@ -153,19 +146,19 @@ async fn renews(
         is: Some(Secret::new(session.kept())),
         exchange,
     };
-    Ok(save(gateway, connector, Some(renewed))?)
+    Ok(save(gateway, whose, Some(renewed))?)
 }
 
-pub async fn renew_if_over(gateway: &Gateway, connector: ConnectorId) {
+pub async fn renew_if_over(gateway: &Gateway, whose: Whose) {
     let asking = gateway.with(|core| {
         let mut view = core.view();
-        let (_, session) = held(view.secrets(), connector)?;
+        let (_, session) = held(view.secrets(), whose)?;
         if !session.is_over() || !session.needs_renewing() {
             return None;
         }
-        let key = key(connector);
+        let key = key(whose);
         Some(view.work(|work| {
-            work.want(job(connector), looks_after);
+            work.want(job(whose), looks_after);
             work.now(&key, now_ms())
         }))
     });
@@ -177,9 +170,11 @@ pub async fn renew_if_over(gateway: &Gateway, connector: ConnectorId) {
 pub async fn renew_now(gateway: &Gateway) {
     let asking: Vec<_> = gateway.with(|core| {
         let mut view = core.view();
-        let connectors: Vec<_> = view.index().sign_ins.keys().copied().collect();
+        let all: Vec<_> = everyone(&view.index().state)
+            .filter(|whose| held(view.secrets(), *whose).is_some())
+            .collect();
         want(&mut view);
-        let all = connectors.into_iter();
+        let all = all.into_iter();
         view.work(|work| all.map(|id| work.now(&key(id), now_ms())).collect())
     });
     for asked in asking {

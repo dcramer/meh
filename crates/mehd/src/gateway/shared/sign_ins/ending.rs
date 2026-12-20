@@ -1,6 +1,5 @@
 use super::{
-    super::State,
-    EVERY,
+    EVERY, State,
     service::{Ended, Session},
     still_open,
 };
@@ -13,13 +12,13 @@ use crate::{
         },
     },
     now_ms,
-    secrets::connector_sign_in,
+    secrets::whose_sign_in,
 };
+use meh_link::shared::Whose;
 use meh_link::{
     answer::Failure,
     api::work::{Key, Kind},
 };
-use meh_proto::id::ConnectorId;
 use std::time::Duration;
 
 const GIVES_UP_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
@@ -29,21 +28,16 @@ pub(super) fn key(id: EndingId) -> Key {
     Key::new(Kind::EndingSignIns, id.to_string())
 }
 
-fn whose(name: &str) -> Option<ConnectorId> {
-    let id = name.rsplit('/').next()?.parse().ok()?;
-    (connector_sign_in(id) == name).then_some(id)
-}
-
-pub(super) fn still_live(secrets: &Secrets, now: u64) -> impl Iterator<Item = ConnectorId> {
+pub(super) fn still_live(secrets: &Secrets, now: u64) -> impl Iterator<Item = Whose> {
     secrets.to_end().values().filter_map(move |its| {
         Session::read(its.value.reveal())?.still_open(now)?;
-        whose(&its.name)
+        whose_sign_in(&its.name)
     })
 }
 
-pub(in super::super) fn want(view: &mut View) {
+pub(super) fn want(view: &mut View) {
     let all = view.secrets().to_end().iter();
-    let its = all.filter(|(_, its)| whose(&its.name).is_some());
+    let its = all.filter(|(_, its)| whose_sign_in(&its.name).is_some());
     let jobs = its.map(|(id, _)| Job {
         key: key(*id),
         every: EVERY,
@@ -60,7 +54,7 @@ async fn ends(gateway: Gateway, which: String) -> Did {
         let view = core.view();
         let id: EndingId = which.parse().ok()?;
         let its = view.secrets().to_end().get(&id)?.clone();
-        let services = view.mine::<State>().sign_ins.services.clone();
+        let services = view.mine::<State>().services.clone();
         Some((id, its, services))
     });
     let Some((id, its, services)) = found else {
@@ -79,7 +73,7 @@ async fn ends(gateway: Gateway, which: String) -> Did {
             Ok(Ended::There) => None,
             Ok(Ended::OnlyHere) => Some(open),
             Err(error) => {
-                tracing::warn!("exception.message" = %error, "couldn't end a connector's sign-in");
+                tracing::warn!("exception.message" = %error, "couldn't end a sign-in");
                 return Err(Failed::from(Failure::from(error.to_string())));
             }
         },
@@ -87,10 +81,8 @@ async fn ends(gateway: Gateway, which: String) -> Did {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.secrets().has_ended(id);
-            match (left, whose(&its.name)) {
-                (Some(open), Some(connector)) => {
-                    still_open::is_left(step, connector, open.until_ms)
-                }
+            match (left, whose_sign_in(&its.name)) {
+                (Some(open), Some(whose)) => still_open::is_left(step, whose, open.until_ms),
                 _ => Ok(()),
             }
         })

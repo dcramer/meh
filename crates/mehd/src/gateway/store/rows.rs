@@ -4,9 +4,9 @@ use super::super::{
     Elsewhere, Gateway,
     base::kept::{IfUnread, KeptKind},
     bench::{at_once, opened, project},
-    icons::Web,
     together::threads::delete_thread,
 };
+use crate::internet::Internet;
 use What::*;
 use fixture::{Those, fill, put_builds};
 use meh_link::{
@@ -261,7 +261,7 @@ impl Copy {
 
     fn starts(&self) -> Gateway {
         let world = Elsewhere {
-            icons: Web::nowhere(),
+            internet: Internet::nowhere(),
             ..Elsewhere::usual()
         };
         opened(&self.folder, DeviceId::made_at(1), self.key.clone(), world)

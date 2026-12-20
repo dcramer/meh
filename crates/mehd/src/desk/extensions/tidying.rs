@@ -10,10 +10,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_link::shared::State;
-use meh_proto::{
-    extension::{SERVERS, name_of},
-    id::ThreadId,
-};
+use meh_proto::{extension::SERVERS, id::ThreadId};
 use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
@@ -80,12 +77,12 @@ impl Desk {
         let newest = state.extensions.iter();
         let newest = newest.filter_map(|(id, kept)| {
             let mark = kept.package()?.mark();
-            Some((name_of(id).to_owned(), mark))
+            Some((here::code_of(id), mark))
         });
         let code = self.extensions(state).into_iter().chain(tried);
         let code = code.filter_map(|serving| match serving.source {
             connectors::Source::Extension { id, mark } => {
-                Some((name_of(&id).to_owned(), mark.to_string()))
+                Some((here::code_of(&id), mark.to_string()))
             }
             _ => None,
         });

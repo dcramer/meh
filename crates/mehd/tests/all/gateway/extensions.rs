@@ -869,6 +869,30 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_tried_one_has_no_server_at_an_address_until_its_kept() {
+    let trial = Trial::new().await;
+    let (remote, thread) = (&trial.remote, trial.thread);
+    let mut package = package("");
+    let at = json!({"mcpServers": {"toy": {"type": "http", "url": "https://mcp.toy.dev/mcp"}}});
+    let servers = at.to_string().into();
+    package.files = [(SERVERS.to_owned(), servers)].into();
+    let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
+    manifest["extensions"]["tools.meh"]["api"] = json!(2);
+    package.manifest = manifest.to_string().into();
+    trial.writes(&package);
+    let said = trial.says_it_works().await;
+    assert!(said.contains("only have them once it's kept"), "{said}");
+    let mark = trial.in_the_app().await.package().unwrap().mark();
+    let why = trial.agrees_as(&remote.app, mark).await.unwrap_err();
+    assert!(why.contains("no program to run"), "{why}");
+    assert!(remote.desk.servers(thread).is_empty());
+
+    change(&remote.app, [Asks::Extension(package)]).await;
+    let served = async || remote.desk.servers(thread).len();
+    meh_testing::until(served, |count| *count == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_panel_keeps_a_tried_server_and_a_new_server_asks_again() {
     let trial = Trial::new().await;
     trial.agrees().await;

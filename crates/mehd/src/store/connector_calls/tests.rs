@@ -4,11 +4,16 @@ use crate::{
     store::{STEPS, tests::with_thread},
 };
 use meh_link::api::calls::LONGEST_ERROR;
+use meh_proto::id::ConnectorId;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 const WHOLE: usize = 15;
 const TODAY_MS: u64 = 20_000 * DAY_MS as u64;
+
+fn one_of(at: u64) -> Whose {
+    ConnectorId::made_at(at).into()
+}
 
 fn call(thread: ThreadId, at_ms: u64) -> Call {
     Call {
@@ -24,7 +29,7 @@ fn call(thread: ThreadId, at_ms: u64) -> Call {
 fn only_the_last_calls_of_each_connector_are_kept() {
     let mut store = Store::in_memory().unwrap();
     let (thread, _) = with_thread(&mut store);
-    let (one, other) = (ConnectorId::made_at(1), ConnectorId::made_at(2));
+    let (one, other) = (one_of(1), one_of(2));
     store.put_call(other, &call(thread, TODAY_MS)).unwrap();
     let last = TODAY_MS + MOST as u64 + 9;
     for at_ms in TODAY_MS..=last {
@@ -54,7 +59,7 @@ fn only_the_last_calls_of_each_connector_are_kept() {
 fn calls_go_with_their_thread_and_their_connector() {
     let mut store = Store::in_memory().unwrap();
     let (thread, _) = with_thread(&mut store);
-    let (one, other) = (ConnectorId::made_at(1), ConnectorId::made_at(2));
+    let (one, other) = (one_of(1), one_of(2));
     for connector in [one, other] {
         store.put_call(connector, &call(thread, TODAY_MS)).unwrap();
     }
@@ -79,7 +84,7 @@ fn calls_go_with_their_thread_and_their_connector() {
 fn a_connectors_calls_take_little_room() {
     let mut store = Store::in_memory().unwrap();
     let (thread, _) = with_thread(&mut store);
-    let connector = ConnectorId::made_at(1);
+    let connector = one_of(1);
     let size = |store: &Store| {
         let pages: i64 = store
             .db
@@ -103,7 +108,7 @@ fn a_connectors_calls_take_little_room() {
 fn what_was_counted_before_is_still_known() {
     let mut db = Connection::open_in_memory().unwrap();
     migrate(&mut db, None, &STEPS[..WHOLE]).unwrap();
-    let connector = ConnectorId::made_at(1);
+    let connector = one_of(1);
     let day = (TODAY_MS / DAY_MS as u64).to_string();
     let put = |db: &Connection, key: &str, value: &str| {
         let put = "INSERT INTO settings (key, value) VALUES (?1, ?2)";

@@ -9,7 +9,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     release::Version,
-    shared::{Connector, Device, For, McpServer, Profile, Project, Skills},
+    shared::{Connector, Device, For, McpServer, Profile, Project, Skills, State},
 };
 use meh_proto::{
     extension,
@@ -157,7 +157,8 @@ fn settings(db: &Connection, its: &Those) {
         ("profile", its.profile.to_string(), json!(profile)),
         ("connector", its.connector.to_string(), json!(connector)),
         ("skills", its.named("acme/skills"), json!(skills)),
-        ("extension", its.named("own:on"), extension),
+        ("extension", is_on(its), extension),
+        ("account", is_on(its), json!({})),
         ("extension", its.named("own:gone"), gone),
     ] {
         add(
@@ -178,32 +179,54 @@ fn settings(db: &Connection, its: &Those) {
     let of_connector = format!("connector/{}/KEY", its.connector);
     let of_connector = json!({"name": of_connector, "value": "hush", "given": its.device});
     add(db, "secrets", of_connector);
+    let of_account = format!("account/{}", is_on(its));
+    add(db, "secrets", json!({"name": of_account, "value": "hush"}));
     let sign_in = format!("sign-in/{}", its.connector);
     let ending = json!({"name": sign_in, "value": "hush", "since_ms": now_ms()});
     add(db, "ending", ending);
 }
 
 fn package(its: &Those) -> extension::Package {
-    extension::Package::new("{}", its.named("code").as_str())
+    let account = json!({
+        "authorize": "https://docs.invalid/authorize", "token": "https://docs.invalid/token",
+        "client": "c1", "hosts": {"docs.invalid": "Bearer"},
+    });
+    let ours = json!({"api": 2, "name": "Docs", "account": account});
+    let manifest = json!({"extensions": {"tools.meh": ours}});
+    let code = its.named("code");
+    let mut package = extension::Package::new(manifest.to_string(), code.as_str());
+    let servers = json!({"mcpServers": {"docs": {"type": "http", "url": "https://docs.invalid"}}});
+    let servers = servers.to_string().into();
+    package.files.insert(extension::SERVERS.to_owned(), servers);
+    package
+}
+
+fn is_on(its: &Those) -> String {
+    its.named("own:on")
 }
 
 fn connectors(db: &Connection, its: &Those) {
     let connector = connector(its);
-    let key = Serving::connector(its.connector, &connector).key();
-    add(
-        db,
-        "services",
-        json!({"key": key, "tried": {}, "spoke": "null"}),
-    );
-    let learned = json!({"hello": {}, "tools": [], "looked_ms": 1});
-    add(db, "learned", json!({"service": key, "learned": learned}));
+    let mut state = State::default();
+    let kept = extension::Kept::without_files(&package(its));
+    state.extensions.insert(is_on(its), kept);
+    let of_extension = Serving::service(&state, is_on(its).parse().unwrap()).unwrap();
+    for serving in [Serving::connector(its.connector, &connector), of_extension] {
+        let key = serving.key();
+        let service = json!({"key": key, "tried": {}, "spoke": "null"});
+        add(db, "services", service);
+        let learned = json!({"hello": {}, "tools": [], "looked_ms": 1});
+        add(db, "learned", json!({"service": key, "learned": learned}));
+    }
     let tools = json!({
         "connector": its.connector, "server": connector.server.mark(), "sum": "s",
         "tools": {"sum": "s", "tools": []},
     });
     add(db, "connector_tools", tools);
-    let day = json!({"connector": its.connector, "day": now_ms() / DAY_MS, "calls": 3});
-    add(db, "connector_days", day);
+    for whose in [its.connector.to_string(), is_on(its)] {
+        let day = json!({"connector": whose, "day": now_ms() / DAY_MS, "calls": 3});
+        add(db, "connector_days", day);
+    }
 }
 
 fn threads(db: &Connection, its: &Those) {
@@ -344,6 +367,7 @@ fn kept(db: &Connection, its: &Those) {
         (KeptKind::Receipt, device.to_string(), receipt),
         (KeptKind::Replaced, before.to_string(), json!(device)),
         (KeptKind::SignedOut, connector.to_string(), json!(1)),
+        (KeptKind::SignedOutAccount, is_on(its), json!(1)),
         (KeptKind::SkillsInUse, its.named("acme/skills"), json!({})),
         (KeptKind::SkillsNewest, its.named("acme/skills"), json!({})),
         (
@@ -351,6 +375,7 @@ fn kept(db: &Connection, its: &Those) {
             connector.to_string(),
             json!({"1": null}),
         ),
+        (KeptKind::StillOpenAccount, is_on(its), json!({"1": null})),
     ] {
         keeps(db, kind, id, held);
     }

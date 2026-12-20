@@ -52,9 +52,11 @@ kinds! {
     ReceiptKey "receipt-key" Goes,
     Replaced "replaced" Stays,
     SignedOut "signed_out_connector" Goes,
+    SignedOutAccount "signed_out_account" Goes,
     SkillsInUse "skills in use" Stays,
     SkillsNewest "skills" Goes,
     StillOpen "still_open_connector" Goes,
+    StillOpenAccount "still_open_account" Goes,
 }
 
 fn rows(db: &Connection, kind: KeptKind) -> Stored<Vec<(String, String)>> {

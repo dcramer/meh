@@ -1,3 +1,4 @@
+use super::state;
 use crate::{limits::capital, path, servers, words};
 use meh_link::{
     api::{
@@ -5,8 +6,9 @@ use meh_link::{
         calls::{ConnectorCalls, OnADevice},
     },
     seen,
+    shared::Whose,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, ThreadId};
 
 pub const FEW: usize = 5;
 
@@ -34,16 +36,17 @@ pub struct Called {
 }
 
 impl Called {
-    pub fn so_far(index: &Index, id: ConnectorId) -> Self {
+    pub fn so_far(index: &Index, whose: Whose) -> Self {
+        let id = whose.connector();
         let all = index.workers.iter().filter_map(|(worker, info)| {
-            let its = info.connectors.used.get(&id)?;
+            let its = info.connectors.used.get(&id?)?;
             its.called_ms.is_some().then_some((
                 *worker,
                 its.called_ms,
                 index.device(*worker).is_online(),
             ))
         });
-        let kept = index.connectors.get(&id);
+        let kept = state(index, whose);
         Self {
             by_the_gateway: kept.and_then(|its| its.called_ms),
             on: all.collect(),
@@ -55,12 +58,13 @@ impl Called {
     }
 }
 
-pub fn are_known(index: &Index, id: ConnectorId) -> bool {
+pub fn are_known(index: &Index, whose: Whose) -> bool {
+    let id = whose.connector();
     let mut uses = index.workers.values();
     let mut uses = uses
         .by_ref()
-        .filter_map(|info| info.connectors.used.get(&id));
-    !Called::so_far(index, id).is_nothing() || uses.all(|its| its.calls_this_week == 0)
+        .filter_map(|info| info.connectors.used.get(&id?));
+    !Called::so_far(index, whose).is_nothing() || uses.all(|its| its.calls_this_week == 0)
 }
 
 pub fn calls(index: &Index, its: &ConnectorCalls, now: u64) -> Vec<Call> {

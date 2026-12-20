@@ -12,7 +12,10 @@ pub fn without_services(settings: &mut Settings) {
             served.into_iter().partition(Serving::is_a_service);
         let connectors = there.iter().filter_map(Serving::connector_id);
         project.connectors = connectors.collect();
-        hidden.extend(services.into_iter().map(|its| its.name));
+        let taken = services
+            .into_iter()
+            .filter(|its| its.connector_id().is_some());
+        hidden.extend(taken.map(|its| its.name));
     }
     settings
         .connectors

@@ -1,0 +1,574 @@
+mod ending;
+mod kinds;
+mod place;
+mod renewing;
+mod service;
+mod still_open;
+#[cfg(test)]
+mod tests;
+mod unsaved;
+
+use super::{access::Caller, signing_in::NOT_OPEN};
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Keep, Result, Step, View, While,
+        base::{
+            Tx,
+            kept::{self, KeptKind},
+            secrets::{EndingId, Given, Secret, SecretId, Secrets},
+            work::Every,
+        },
+    },
+    internet::Internet,
+    now_ms,
+    packs::sum_of,
+    secrets::{signs_in, whose_sign_in},
+};
+use kinds::Kinds;
+use meh_link::{
+    api::{
+        ConnectorSignIn, Index, Scope,
+        connectors::{FinishSignIn, SignInStarted, SignOut, SignedOut, StartSignIn},
+        work::{Key, Kind},
+    },
+    servers::AUTHORIZATION,
+    shared::{self, McpServer, Whose},
+};
+use meh_proto::{extension::ours_in, id::DeviceId};
+use place::Place;
+use service::{Attempt, Ended, Services, Session};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use tokio::time::timeout;
+use unsaved::Unsaved;
+
+pub use renewing::{renew_if_over, renew_now};
+pub use service::Error;
+pub use unsaved::keep_unsaved;
+
+const SIGNED_OUT: Kinds = Kinds {
+    connectors: KeptKind::SignedOut,
+    accounts: KeptKind::SignedOutAccount,
+};
+const STAYS_OPEN: Duration = Duration::from_secs(10 * 60);
+const LONGEST: Duration = Duration::from_secs(2 * 60);
+const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
+const EVERY: Every = Every {
+    open: HOURLY,
+    closed: HOURLY,
+};
+
+type By = (Whose, DeviceId);
+type Then = fn(&mut View, &Caller, Whose);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    services: Services,
+    signed_out: BTreeMap<Whose, u64>,
+    still_open: still_open::StillOpen,
+    begun: BTreeMap<By, Begun>,
+    finished: BTreeMap<By, Finished>,
+    sign_outs: BTreeMap<Whose, u64>,
+    exchanges: still_open::Exchanges,
+    unsaved: unsaved::All,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Begun {
+    attempt: Attempt,
+    installation: Option<String>,
+    sign_outs: u64,
+    until_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Finished {
+    back: String,
+    until_ms: u64,
+}
+
+struct Began {
+    installation: Option<String>,
+    sign_outs: u64,
+}
+
+struct Finishing {
+    whose: Whose,
+    begun: Begun,
+    back: String,
+    exchange: u64,
+    then: Then,
+}
+
+impl State {
+    pub fn load(tx: &Tx, internet: Internet) -> Result<Self> {
+        Ok(Self {
+            services: Services::on(internet),
+            signed_out: SIGNED_OUT.load(tx)?,
+            still_open: still_open::load(tx)?,
+            ..Self::default()
+        })
+    }
+
+    fn sign_outs(&self, whose: Whose) -> u64 {
+        self.sign_outs.get(&whose).copied().unwrap_or_default()
+    }
+
+    fn went(&mut self, device: DeviceId) {
+        self.begun.retain(|(_, by), _| *by != device);
+        self.finished.retain(|(_, by), _| *by != device);
+    }
+
+    pub fn signed_out(&self) -> impl Iterator<Item = Whose> {
+        self.signed_out.keys().copied()
+    }
+
+    pub fn is_signed_out(&self, whose: Whose) -> bool {
+        self.signed_out.contains_key(&whose)
+    }
+}
+
+fn refused(why: &str) -> GatewayError {
+    Error::Refused(why.to_owned()).into()
+}
+
+fn signed_out_meanwhile() -> GatewayError {
+    refused("you signed out meanwhile. Start again")
+}
+
+fn are_shown(gateway: &Gateway) {
+    let shown = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            step.is_followed_anyway();
+            Ok(())
+        })
+    });
+    if let Err(error) = shown {
+        tracing::warn!("exception.message" = %error, "couldn't show a sign-in");
+    }
+}
+
+fn mark_of(back: &str) -> String {
+    sum_of(back.as_bytes())
+}
+
+fn held(secrets: &Secrets, whose: Whose) -> Option<(Secret, Session)> {
+    let kept = secrets.get(&SecretId::SignIn { whose })?;
+    Some((kept.clone(), Session::read(kept.reveal())?))
+}
+
+pub fn follow(view: &mut View) {
+    renewing::want(view);
+    ending::want(view);
+}
+
+fn is_there(settings: &shared::State, whose: Whose) -> bool {
+    match whose {
+        Whose::Connector(id) => settings.connectors.contains_key(&id),
+        Whose::Extension(id) => settings.extensions.contains_key(id.as_str()),
+    }
+}
+
+fn has_a_sign_in(settings: &shared::State, whose: Whose) -> bool {
+    match whose {
+        Whose::Connector(id) => settings.connectors.get(&id).is_some_and(signs_in),
+        Whose::Extension(id) => {
+            let kept = settings.extensions.get(id.as_str());
+            kept.is_some_and(|kept| kept.account().is_some())
+        }
+    }
+}
+
+fn was_removed(whose: Whose) -> GatewayError {
+    let what = match whose {
+        Whose::Connector(_) => "connector",
+        Whose::Extension(_) => "extension",
+    };
+    GatewayError::Worker(format!("that {what} was removed").into())
+}
+
+fn name(settings: &shared::State, whose: Whose) -> Result<String> {
+    let name = match whose {
+        Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.name.clone()),
+        Whose::Extension(id) => {
+            let kept = settings.extensions.get(id.as_str());
+            kept.map(|kept| match ours_in(&kept.manifest) {
+                Ok(ours) if !ours.shown_as().name.is_empty() => ours.shown_as().name.clone(),
+                _ => id.to_string(),
+            })
+        }
+    };
+    name.ok_or_else(|| was_removed(whose))
+}
+
+fn everyone(settings: &shared::State) -> impl Iterator<Item = Whose> {
+    let connectors = settings.connectors.keys().map(|id| Whose::from(*id));
+    connectors.chain(settings.accounts.keys().map(|id| Whose::from(*id)))
+}
+
+fn installation(settings: &shared::State, whose: Whose) -> Option<String> {
+    settings.installation(whose.extension()?.as_str())
+}
+
+fn is_its(settings: &shared::State, whose: Whose, session: &Session) -> bool {
+    let is_the_same = whose.extension().is_none_or(|id| settings.is_signed_in(id));
+    is_the_same && Place::of(settings, whose).is_ok_and(|place| place.is_of(session))
+}
+
+pub fn of(view: &View, whose: Whose) -> Option<ConnectorSignIn> {
+    let (_, session) = held(view.secrets(), whose)?;
+    Some(ConnectorSignIn {
+        is_over: session.is_over(),
+        since_ms: session.since_ms,
+        scopes: session.scopes(),
+        who: session.who,
+        can_sign_out: true,
+    })
+}
+
+pub fn all(view: &View) -> BTreeMap<Whose, ConnectorSignIn> {
+    let all = everyone(&view.index().state);
+    all.filter_map(|whose| Some((whose, of(view, whose)?)))
+        .collect()
+}
+
+pub fn guarded(view: &View) -> Option<reqwest::Client> {
+    view.mine::<State>().services.guarded().cloned()
+}
+
+pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Option<String> {
+    let (_, session) = held(secrets, whose)?;
+    let is_its = is_its(settings, whose, &session);
+    session.access().filter(|_| is_its).map(str::to_owned)
+}
+
+pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
+    match whose_sign_in(name) {
+        Some(whose) => token(&index.state, secrets, whose),
+        None => Some(secrets.called(name)?.reveal().to_owned()),
+    }
+}
+
+pub fn may_still_be_live(view: &View) -> BTreeSet<Whose> {
+    let now = now_ms();
+    let ending = ending::still_live(view.secrets(), now);
+    let mine = view.mine::<State>();
+    let all = still_open::whose(&mine.still_open, now).chain(ending);
+    let all = all.chain(unsaved::still_live(view, now));
+    all.filter(|whose| is_there(&view.index().state, *whose))
+        .collect()
+}
+
+pub fn forget(step: &mut Step) -> Result<()> {
+    let mine = step.mine::<State>();
+    let settings = step.settings();
+    let unread = step.unread();
+    let is_over = |whose: &Whose| !has_a_sign_in(settings, *whose) && !unread.contains(whose);
+    let signed_out: Vec<_> = mine.signed_out().filter(is_over).collect();
+    let is_gone = |whose: &&Whose| !is_there(settings, **whose) && !unread.contains(*whose);
+    let still_open: Vec<_> = mine.still_open.keys().filter(is_gone).copied().collect();
+    for whose in signed_out {
+        is_signed_out(step, whose, None)?;
+    }
+    for whose in still_open {
+        still_open::changes(step, whose, BTreeMap::clear)?;
+    }
+    forget_those_for_another_place(step)
+}
+
+pub fn forget_device(step: &mut Step, gone: DeviceId) {
+    step.change(move |state: &mut State| state.went(gone));
+}
+
+fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
+    let settings = step.settings();
+    let unread = step.unread();
+    let known = everyone(settings).filter(|whose| !unread.contains(whose));
+    let places = known.map(|whose| {
+        let is_the_same = whose.extension().is_none_or(|id| settings.is_signed_in(id));
+        (whose, is_the_same, Place::of(settings, whose))
+    });
+    let places: Vec<_> = places.collect();
+    for (whose, is_the_same, place) in places {
+        let id = SecretId::SignIn { whose };
+        let kept = step.secrets().get(&id);
+        let is_over = match kept.map(|kept| Session::read(kept.reveal())) {
+            Some(_) if !is_the_same => true,
+            Some(Some(session)) => place.is_ok_and(|place| !place.is_of(&session)),
+            Some(None) => false,
+            None => true,
+        };
+        if is_over {
+            step.secrets().remove(&id);
+            has_no_account(step, whose)?;
+        }
+    }
+    Ok(())
+}
+
+fn has_no_account(step: &mut Step, whose: Whose) -> Result<()> {
+    let id = whose.extension();
+    match id.filter(|id| step.settings().accounts.contains_key(id)) {
+        Some(id) => step.edit(|state| {
+            state.accounts.remove(&id);
+            Ok(())
+        }),
+        None => Ok(()),
+    }
+}
+
+fn is_signed_out(step: &mut Step, whose: Whose, since_ms: Option<u64>) -> Result<()> {
+    kept::keep(step.tx(), SIGNED_OUT.of(whose), &whose, since_ms.as_ref())?;
+    step.change(move |state: &mut State| {
+        let all = &mut state.signed_out;
+        match since_ms {
+            Some(since_ms) => drop(all.insert(whose, since_ms)),
+            None => drop(all.remove(&whose)),
+        }
+    });
+    Ok(())
+}
+
+pub async fn start(gateway: Gateway, caller: Caller, asked: StartSignIn) -> Result<SignInStarted> {
+    let whose = asked.connector;
+    let (place, installation, services, sign_outs) = gateway.with(|core| {
+        let view = core.view();
+        let (mine, settings) = (view.mine::<State>(), &view.index().state);
+        let place = Place::of(settings, whose)?;
+        let (installation, sign_outs) = (installation(settings, whose), mine.sign_outs(whose));
+        Result::Ok((place, installation, mine.services.clone(), sign_outs))
+    })?;
+    let (url, attempt) = services.begin(place, asked.redirect).await?;
+    gateway.with(|core| {
+        let mut view = core.view();
+        let now = now_ms();
+        let mine = view.mine_mut::<State>();
+        if mine.sign_outs(whose) != sign_outs {
+            return Err(signed_out_meanwhile());
+        }
+        let begun = Begun {
+            attempt,
+            installation,
+            sign_outs,
+            until_ms: now + STAYS_OPEN.as_millis() as u64,
+        };
+        mine.begun.retain(|_, its| its.until_ms > now);
+        mine.begun.insert((whose, caller.device()), begun);
+        Ok(SignInStarted { url })
+    })
+}
+
+pub async fn finish(
+    gateway: Gateway,
+    caller: Caller,
+    asked: FinishSignIn,
+    then: Then,
+) -> Result<()> {
+    let FinishSignIn {
+        connector: whose,
+        back: meh_link::api::Hidden(back),
+    } = asked;
+    let by = (whose, caller.device());
+    let mark = mark_of(&back);
+    let key = Key::new(
+        Kind::FinishedSignIns,
+        format!("{whose}/{}/{mark}", caller.device()),
+    );
+    let finishing = gateway.with(|core| {
+        let mut view = core.view();
+        if let Some(under_way) = view.work(|work| work.joins(&key)) {
+            return Result::Ok(Some(under_way));
+        }
+        let now = now_ms();
+        let mine = view.mine_mut::<State>();
+        mine.finished.retain(|_, its| its.until_ms > now);
+        let finished = mine.finished.get(&by);
+        if finished.is_some_and(|its| its.back == mark) {
+            return Ok(None);
+        }
+        let begun = mine.begun.remove(&by).filter(|its| its.until_ms > now);
+        let finishing = Finishing {
+            whose,
+            begun: begun.ok_or_else(|| refused(NOT_OPEN))?,
+            back,
+            exchange: mine.exchanges.begins(whose),
+            then,
+        };
+        let finishes = finishes(gateway.clone(), caller, finishing);
+        Ok(Some(
+            view.work(|work| work.once(key, LONGEST, finishes, now)),
+        ))
+    })?;
+    let Some(finishing) = finishing else {
+        return Ok(());
+    };
+    let too_slow = |_| refused("that took too long. Start again");
+    Ok(timeout(LONGEST * 2, finishing.ends())
+        .await
+        .map_err(too_slow)??)
+}
+
+async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()> {
+    let Finishing {
+        whose,
+        begun,
+        back,
+        exchange,
+        then,
+    } = it;
+    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    let Begun {
+        attempt,
+        installation,
+        sign_outs,
+        ..
+    } = begun;
+    let began = Began {
+        installation,
+        sign_outs,
+    };
+    let session = match services.finish(attempt, &back).await {
+        Ok(session) => session,
+        Err(why) => {
+            got_nothing(&gateway, exchange, &why);
+            return Err(why.into());
+        }
+    };
+    let caller = gateway.lets_in(caller.device(), &[Scope::Admin]);
+    let kept = caller.and_then(|caller| {
+        gateway.with(|core| {
+            core.act(&caller, Keep::ForSure, |step| {
+                is_signed_in(step, whose, &began, &session)?;
+                still_open::has_exchanged(step, exchange, true)
+            })?;
+            let mut view = core.view();
+            renewing::next_is_of(&mut view, whose, &session);
+            let finished = Finished {
+                back: mark_of(&back),
+                until_ms: now_ms() + STAYS_OPEN.as_millis() as u64,
+            };
+            let mine = view.mine_mut::<State>();
+            mine.finished.insert((whose, caller.device()), finished);
+            then(&mut view, &caller, whose);
+            Ok(())
+        })
+    });
+    match &kept {
+        Ok(()) => drop(unsaved::save(&gateway, whose, None)),
+        Err(_) => got_too_late(&gateway, &services, whose, session, exchange).await,
+    }
+    kept
+}
+
+fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session) -> Result<()> {
+    let place = Place::of(step.settings(), whose)?;
+    let installation = installation(step.settings(), whose);
+    if installation != began.installation {
+        return Err(was_removed(whose));
+    }
+    if step.mine::<State>().sign_outs(whose) != began.sign_outs {
+        return Err(signed_out_meanwhile());
+    }
+    if !place.is_of(session) {
+        return Err(refused("its address was changed meanwhile. Start again"));
+    }
+    let what = format!("signed in to {}", name(step.settings(), whose)?);
+    step.edit(|state| {
+        let signed_in = shared::SignedIn { installation };
+        state
+            .accounts
+            .extend(whose.extension().map(|id| (id, signed_in)));
+        let its = whose.connector();
+        let its = its.and_then(|id| state.connectors.get_mut(&id));
+        if let Some(McpServer::Http {
+            secrets, sign_in, ..
+        }) = its.map(|its| &mut its.server)
+        {
+            *sign_in = true;
+            secrets.retain(|header, _| !header.eq_ignore_ascii_case(AUTHORIZATION));
+        }
+        Ok(())
+    })?;
+    let id = SecretId::SignIn { whose };
+    step.secrets()
+        .set(&id, session.kept(), Some(Given::ByYou))?;
+    is_signed_out(step, whose, None)?;
+    step.log(what);
+    Ok(())
+}
+
+fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {
+    let is_known = !matches!(why, Error::Unreachable(_));
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            still_open::has_exchanged(step, exchange, is_known)
+        })
+    });
+    if let Err(error) = saved {
+        meh_telemetry::report!(error, "couldn't save that a sign-in came to nothing");
+    }
+}
+
+async fn got_too_late(
+    gateway: &Gateway,
+    services: &Services,
+    whose: Whose,
+    session: Session,
+    exchange: u64,
+) {
+    let to_end = Unsaved {
+        was: None,
+        is: Some(Secret::new(session.kept())),
+        exchange,
+    };
+    let Err(error) = unsaved::save(gateway, whose, Some(to_end)) else {
+        return;
+    };
+    meh_telemetry::report!(error, "couldn't save a sign-in to end");
+    match services.revoke(&session).await {
+        Ok(Ended::There) => unsaved::has_ended(gateway, whose, exchange),
+        Ok(Ended::OnlyHere) => {}
+        Err(error) => {
+            tracing::warn!("exception.message" = %error, "couldn't end a sign-in");
+        }
+    }
+}
+
+pub async fn sign_out(gateway: Gateway, caller: Caller, asked: SignOut) -> Result<SignedOut> {
+    let SignOut { connector: whose } = asked;
+    let ending = gateway.with(|core| {
+        let ending = core.act(&caller, Keep::ForSure, |step| signs_out(step, whose))?;
+        let mut view = core.view();
+        let ends = ending.map(|id| view.work(|work| work.now(&ending::key(id), now_ms())));
+        Result::Ok(ends)
+    })?;
+    if let Some(ending) = ending {
+        let _ = timeout(LONGEST, ending.ends()).await;
+    }
+    let live = gateway.with(|core| may_still_be_live(&core.view()));
+    Ok(SignedOut {
+        may_still_be_live: live.contains(&whose),
+    })
+}
+
+fn signs_out(step: &mut Step, whose: Whose) -> Result<Option<EndingId>> {
+    let what = format!("signed out of {}", name(step.settings(), whose)?);
+    let was_out = step.mine::<State>().is_signed_out(whose);
+    let is_new = has_a_sign_in(step.settings(), whose) && !was_out;
+    let ending = step.secrets().remove(&SecretId::SignIn { whose });
+    has_no_account(step, whose)?;
+    if is_new {
+        let now = step.now_ms();
+        is_signed_out(step, whose, Some(now))?;
+    }
+    still_open::is_left_under_way(step, whose)?;
+    step.log(what);
+    step.change(move |mine: &mut State| {
+        mine.begun.retain(|(its, _), _| *its != whose);
+        mine.finished.retain(|(its, _), _| *its != whose);
+        *mine.sign_outs.entry(whose).or_default() += 1;
+    });
+    Ok(ending)
+}

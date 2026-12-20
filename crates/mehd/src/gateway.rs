@@ -18,7 +18,7 @@ pub use components::{
 };
 pub use store::{StoreError, empty_secrets, has_secrets};
 
-use crate::{aside::Aside, install::Sources, now_ms, worker::Worker};
+use crate::{aside::Aside, install::Sources, internet::Internet, now_ms, worker::Worker};
 use base::{
     Board, Keep, Work, log,
     secrets::{SecretId, Secrets},
@@ -95,7 +95,7 @@ pub enum GatewayError {
     #[error(transparent)]
     ChatGpt(#[from] components::agents::ChatGptError),
     #[error(transparent)]
-    SignIn(#[from] components::connectors::SignInError),
+    SignIn(#[from] shared::sign_ins::Error),
     #[error("the gateway couldn't save that: {0}")]
     Store(#[from] StoreError),
     #[error("the gateway's key, certificate or secrets: {0}")]
@@ -149,7 +149,8 @@ pub struct Elsewhere {
     pub openai: String,
     pub github: Places,
     pub agents: Sources,
-    pub icons: icons::Web,
+    pub internet: Internet,
+    pub sentrys_app: String,
 }
 
 impl Elsewhere {
@@ -158,7 +159,8 @@ impl Elsewhere {
             openai: OpenAi::address(),
             github: Places::usual(),
             agents: Sources::default(),
-            icons: icons::Web::usual(),
+            internet: Internet::usual(),
+            sentrys_app: components::extensions::sentrys_app(),
         }
     }
 }
@@ -186,7 +188,8 @@ impl Gateway {
             openai,
             github,
             agents,
-            icons,
+            internet,
+            sentrys_app,
         } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
@@ -198,7 +201,13 @@ impl Gateway {
         let openai = OpenAi::new(openai, key.public().thumbprint());
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
-            let parts = together::start::load(&tx, book, dir, icons, openai, agents)?;
+            let from = together::start::From {
+                internet,
+                openai,
+                newest: agents,
+                sentrys_app,
+            };
+            let parts = together::start::load(&tx, book, dir, from)?;
             let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
             (parts, known)
@@ -259,6 +268,7 @@ impl Gateway {
                     })
                 })?;
         }
+        together::start::settle(&mut gateway.core());
         together::start::show(&mut gateway.core().view());
         Ok(gateway)
     }
@@ -360,7 +370,7 @@ impl Gateway {
     #[doc(hidden)]
     pub async fn renew_sign_ins(&self) {
         components::agents::renew_now(self).await;
-        components::connectors::renew_now(self).await;
+        shared::sign_ins::renew_now(self).await;
     }
 
     #[doc(hidden)]

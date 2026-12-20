@@ -49,9 +49,13 @@ use meh_client::{
     to_thread::ToThread,
 };
 use meh_desktop::prefs;
-use meh_link::api::{Index, threads::MarkUnread};
+use meh_link::{
+    api::{Index, threads::MarkUnread},
+    shared::Whose,
+};
 use meh_proto::{
     content::Block,
+    extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
@@ -68,8 +72,8 @@ pub enum At {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
-    ConnectorTools(ConnectorId),
-    ConnectorCalls(ConnectorId),
+    ConnectorTools(Whose),
+    ConnectorCalls(Whose),
     GitHub,
     FoundConnectors,
     AddConnector(ProjectId),
@@ -77,6 +81,7 @@ pub enum At {
     Device(DeviceId),
     Project(ProjectId),
     Extension(ProjectId, extensions::Id),
+    ExtensionSettings(ExtensionId),
     Notifications,
     Credits,
     Licenses,
@@ -93,6 +98,22 @@ impl At {
         )
     }
 
+    pub fn of(whose: Whose) -> Self {
+        match whose {
+            Whose::Connector(id) => Self::Connector(id),
+            Whose::Extension(id) => Self::ExtensionSettings(id),
+        }
+    }
+
+    pub fn whose(self) -> Option<Whose> {
+        match self {
+            Self::Connector(id) => Some(id.into()),
+            Self::ExtensionSettings(id) => Some(id.into()),
+            Self::ConnectorTools(whose) | Self::ConnectorCalls(whose) => Some(whose),
+            _ => None,
+        }
+    }
+
     pub fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
@@ -105,6 +126,9 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
+            Self::ExtensionSettings(_)
+            | Self::ConnectorTools(Whose::Extension(_))
+            | Self::ConnectorCalls(Whose::Extension(_)) => Some(Page::Extensions),
             Self::Connector(_)
             | Self::ConnectorTools(_)
             | Self::ConnectorCalls(_)
@@ -126,9 +150,13 @@ impl At {
             | Self::AddConnector(id)
             | Self::Extension(id, _) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
-            Self::Connector(id) | Self::ConnectorTools(id) | Self::ConnectorCalls(id) => {
-                state.connectors.contains_key(&id)
-            }
+            Self::Connector(_)
+            | Self::ExtensionSettings(_)
+            | Self::ConnectorTools(_)
+            | Self::ConnectorCalls(_) => self.whose().is_some_and(|whose| match whose {
+                Whose::Connector(id) => state.connectors.contains_key(&id),
+                Whose::Extension(id) => extensions::has_settings(state, id),
+            }),
             Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,

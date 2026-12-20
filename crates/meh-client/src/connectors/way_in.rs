@@ -6,9 +6,11 @@ use meh_link::{
     },
     shared::{Connector, McpServer},
 };
+use meh_proto::extension::Account;
 use std::collections::BTreeSet;
 
 const SIGNED_OUT: &str = "Signed out";
+pub(super) const CANT_SIGN_IN: &str = "This build of meh can't sign in";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -90,6 +92,7 @@ pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
 pub(super) fn way_in(
     index: &Index,
     connector: &Connector,
+    account: Option<&Account>,
     state: &ConnectorState,
     now: u64,
 ) -> WayIn {
@@ -108,7 +111,10 @@ pub(super) fn way_in(
         }
         api::WayIn::Expired { who } => {
             return WayIn {
-                about: who.clone().unwrap_or_default(),
+                about: match cant_sign_in(account) {
+                    true => CANT_SIGN_IN.to_owned(),
+                    false => who.clone().unwrap_or_default(),
+                },
                 needs_you: true,
                 ..WayIn::says("Its sign-in expired", session_acts(state))
             };
@@ -119,6 +125,9 @@ pub(super) fn way_in(
                 about: servers::quoted(shown_as),
                 ..WayIn::asks("No key yet", Act::SetKey(name.clone()))
             };
+        }
+        api::WayIn::NotSignedIn | api::WayIn::SignedOut if cant_sign_in(account) => {
+            WayIn::says(CANT_SIGN_IN, [])
         }
         api::WayIn::SignedOut => WayIn {
             in_a_list: Some(SIGNED_OUT),
@@ -133,15 +142,20 @@ pub(super) fn way_in(
     };
     match state.may_still_be_live {
         true => WayIn {
-            about: may_still_be_live(connector),
+            about: may_still_be_live(connector, account),
             ..way
         },
         false => way,
     }
 }
 
-fn may_still_be_live(connector: &Connector) -> String {
-    let host = servers::host_alone(&connector.server);
+pub(super) fn cant_sign_in(account: Option<&Account>) -> bool {
+    account.is_some_and(|account| !account.can_sign_in())
+}
+
+fn may_still_be_live(connector: &Connector, account: Option<&Account>) -> String {
+    let account_at = account.map(|account| account.signs_in_at().to_owned());
+    let host = account_at.or_else(|| servers::host_alone(&connector.server));
     let place = host.unwrap_or_else(|| connector.name.clone());
     format!("Its access at {place} may still be live")
 }
@@ -259,7 +273,7 @@ mod tests {
             server,
             is_for: meh_link::shared::For::Every,
         };
-        way_in(&with_forge(), &connector, state, NOW)
+        way_in(&with_forge(), &connector, None, state, NOW)
     }
 
     fn can(way_in: api::WayIn, can: &[api::Act]) -> ConnectorState {

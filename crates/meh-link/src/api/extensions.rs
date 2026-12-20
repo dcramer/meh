@@ -42,6 +42,7 @@ pub struct OfferedExtension {
     pub api: u32,
     #[serde(alias = "may")]
     pub scopes: Value,
+    pub account: Value,
     pub runs: Option<String>,
     pub needs: Option<String>,
     pub mark: String,

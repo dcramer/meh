@@ -7,7 +7,6 @@ mod older;
 mod requests;
 mod servers;
 mod serving;
-mod sign_ins;
 mod state;
 mod store;
 #[cfg(test)]
@@ -15,15 +14,20 @@ mod tests;
 mod tools;
 mod trying;
 
-use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
-use meh_link::api::{News, tools::ConnectorTools};
+use crate::{
+    gateway::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins},
+    internet::Internet,
+};
+use meh_link::{
+    api::{News, tools::ConnectorTools},
+    shared::Whose,
+};
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use older::without_services;
 pub use requests::routes;
 pub use serving::{ask, serve};
-pub use sign_ins::{Error as SignInError, keep_unsaved, renew_now, to_lend};
 pub use state::{cleaned, show_each};
 pub use store::{LEARNED, SERVICES, TOOLS, own_servers_are_connectors_for_one_project};
 pub use tools::{ask_for_new_tools, nobody_looked_in_the_future};
@@ -33,11 +37,10 @@ const MOST_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
-    trying: BTreeMap<(ConnectorId, DeviceId), BTreeSet<DeviceId>>,
-    couldnt_try: BTreeMap<ConnectorId, String>,
+    trying: BTreeMap<(Whose, DeviceId), BTreeSet<DeviceId>>,
+    couldnt_try: BTreeMap<Whose, String>,
     found: offers::FoundThere,
     pub(in crate::gateway) keys: keys::Keys,
-    sign_ins: sign_ins::SignIns,
     icons: icons::Icons,
     services: serving::Services,
     asking: tools::Asking,
@@ -49,7 +52,7 @@ struct Described {
     sum: String,
 }
 
-fn connector_of(name: &str) -> Option<ConnectorId> {
+fn whose_is(name: &str) -> Option<Whose> {
     name.split('/').nth(1)?.parse().ok()
 }
 
@@ -57,13 +60,12 @@ fn was_removed() -> GatewayError {
     GatewayError::Worker("that connector was removed".into())
 }
 
-pub fn load(tx: &Tx, web: icons::Web) -> Result<State> {
+pub fn load(tx: &Tx, internet: Internet) -> Result<State> {
     let tools = store::described(tx)?;
     Ok(State {
         tools,
         keys: keys::load(tx)?,
-        sign_ins: sign_ins::SignIns::load(tx)?,
-        icons: icons::Icons::load(tx, web)?,
+        icons: icons::Icons::load(tx, icons::Web::on(internet.clone()))?,
         services: serving::Services::load(tx)?,
         ..State::default()
     })
@@ -82,9 +84,14 @@ pub fn show(view: &mut View) {
 
 pub fn follow(view: &mut View) {
     let index = view.index();
-    let sign_ins = sign_ins::shown(index, view.secrets());
-    let (keys, signed_out) = (keys::all(view), view.mine::<State>().sign_ins.signed_out());
-    let may_still_be_let_in = sign_ins::may_still_be_live(view);
+    let sign_ins = sign_ins::all(view).into_iter();
+    let sign_ins = sign_ins.filter_map(|(whose, its)| Some((whose.connector()?, its)));
+    let sign_ins = sign_ins.collect();
+    let keys = keys::all(view);
+    let signed_out = view.mine::<sign_ins::State>().signed_out();
+    let signed_out = signed_out.filter_map(Whose::connector).collect();
+    let live = sign_ins::may_still_be_live(view).into_iter();
+    let may_still_be_let_in = live.filter_map(Whose::connector).collect();
     let new = (&sign_ins, &keys, &signed_out, &may_still_be_let_in);
     let old = (
         &index.sign_ins,
@@ -100,9 +107,9 @@ pub fn follow(view: &mut View) {
             may_still_be_let_in,
         });
     }
+    serving::ends_whats_over(view);
+    trying::whats_new(view);
     state::show_each(view);
-    sign_ins::renew(view);
-    sign_ins::end(view);
     icons::follow(view);
 }
 
@@ -126,10 +133,10 @@ pub fn tools_described(
 }
 
 pub fn forget(step: &mut Step) -> Result<()> {
-    let unread = step.unread_connectors();
+    let unread = step.unread();
     let is_there = |id: &ConnectorId, its: &Described| {
         let next = step.settings().connectors.get(id);
-        unread.contains(id) || next.is_some_and(|next| next.server.mark() == its.server)
+        unread.contains(&(*id).into()) || next.is_some_and(|next| next.server.mark() == its.server)
     };
     let tools = step.mine::<State>().tools.iter();
     let gone = tools.filter(|(id, its)| !is_there(id, its));
@@ -141,7 +148,6 @@ pub fn forget(step: &mut Step) -> Result<()> {
     }
     serving::forget(step)?;
     keys::forget(step)?;
-    sign_ins::forget(step)?;
     icons::forget(step)
 }
 
@@ -152,7 +158,6 @@ pub fn forget_device(step: &mut Step, gone: DeviceId) {
             by.remove(&gone);
             *worker != gone && !by.is_empty()
         });
-        state.sign_ins.went(gone);
         state.asking.forget(gone);
     });
 }
@@ -164,5 +169,5 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 
 pub fn tools_of(view: &View, connector: ConnectorId) -> Result<ConnectorTools> {
     let its = view.read(|db| store::tools(db, connector))?;
-    its.ok_or_else(|| GatewayError::Worker("nobody has looked at its tools yet".into()))
+    its.ok_or_else(|| GatewayError::Worker(serving::NOBODY_LOOKED.into()))
 }

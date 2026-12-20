@@ -1,8 +1,10 @@
-use super::{Answer, Cause, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values};
+use super::{
+    Answer, Cause, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values,
+};
 use crate::rpc;
 use reqwest::{
     RequestBuilder, Response,
-    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,6 +19,10 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
+const CANT_BE_SENT: &str = "its sign-in can't be sent";
+const HOLD_A_CREDENTIAL: [&str; 6] = ["auth", "cookie", "key", "password", "secret", "token"];
+const TOO_SHORT_TO_BE_ONE: usize = 8;
+pub const BEARER: &str = "Bearer";
 const SESSION: &str = "Mcp-Session-Id";
 const NO_ROOM: &str = "it sent more at once than meh takes from one connector";
 const GATEWAY_LOST: &str = "the connection to your gateway was lost";
@@ -52,19 +58,38 @@ impl Taken {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Token {
+    pub word: String,
+    pub value: String,
+}
+
 pub struct Address {
     pub url: String,
     pub secrets: BTreeMap<String, String>,
-    pub token: Option<String>,
+    pub token: Option<Token>,
     pub settings: &'static str,
     pub room: Option<Room>,
+    pub through: Option<reqwest::Client>,
+}
+
+impl Address {
+    pub(super) fn credentials(&self) -> Hidden {
+        let holds_one = |name: &str| {
+            let name = name.to_ascii_lowercase();
+            HOLD_A_CREDENTIAL.iter().any(|word| name.contains(word))
+        };
+        let its = self.secrets.iter();
+        let its = its.filter(|(name, it)| holds_one(name) && it.len() >= TOO_SHORT_TO_BE_ONE);
+        Hidden::new(its.map(|(_, it)| it), self.token.as_ref())
+    }
 }
 
 pub struct Web {
     http: reqwest::Client,
     url: String,
     settings: &'static str,
-    token: Mutex<Option<String>>,
+    token: Mutex<Option<Token>>,
     session: Mutex<Option<HeaderValue>>,
     next: AtomicU64,
     lost: AtomicBool,
@@ -110,12 +135,17 @@ impl Web {
             value.set_sensitive(true);
             headers.insert(name, value);
         }
-        let http = meh_link::tls::internet()
-            .default_headers(headers)
-            .redirect(same_place_only())
-            .build();
+        let http = match &address.through {
+            Some(client) => client.clone(),
+            None => {
+                let client = meh_link::tls::internet()
+                    .default_headers(headers)
+                    .redirect(same_place_only());
+                client.build().map_err(|error| error.to_string())?
+            }
+        };
         Ok(Self {
-            http: http.map_err(|error| error.to_string())?,
+            http,
             url: address.url.clone(),
             settings: address.settings,
             token: Mutex::new(address.token.clone()),
@@ -130,7 +160,7 @@ impl Web {
         self.lost.load(Ordering::Relaxed)
     }
 
-    pub fn use_token(&self, token: Option<String>) {
+    pub fn use_token(&self, token: Option<Token>) {
         *self.token.lock().unwrap() = token;
     }
 
@@ -140,7 +170,7 @@ impl Web {
             .map(drop)
     }
 
-    fn message(&self, headers: HeaderMap, message: &Value) -> RequestBuilder {
+    fn message(&self, headers: HeaderMap, message: &Value) -> Result<RequestBuilder, Refusal> {
         let mut request = self
             .http
             .post(&self.url)
@@ -149,17 +179,23 @@ impl Web {
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
         if let Some(token) = self.token.lock().unwrap().as_ref() {
-            request = request.bearer_auth(token);
+            let said = HeaderValue::try_from(format!("{} {}", token.word, token.value));
+            let mut said = said.map_err(|_| {
+                let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
+                Refusal::because(Cause::NotLetIn, message)
+            })?;
+            said.set_sensitive(true);
+            request = request.header(AUTHORIZATION, said);
         }
         if let Some(session) = self.session.lock().unwrap().clone() {
             request = request.header(SESSION, session);
         }
-        request
+        Ok(request)
     }
 
     async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
         let response = self
-            .message(headers, &message)
+            .message(headers, &message)?
             .send()
             .await
             .map_err(|error| {
@@ -211,7 +247,7 @@ impl Web {
             let stop = json!({
                 "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id},
             });
-            waiting.stop = Some(self.message(headers.clone(), &stop).timeout(STOPPING));
+            waiting.stop = Some(self.message(headers.clone(), &stop)?.timeout(STOPPING));
         }
         let answer = self.ask(headers, method, params, id).await;
         waiting.stop = None;
@@ -454,6 +490,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let web = Web::new(&Address {
             room: None,
+            through: None,
             url,
             secrets: BTreeMap::new(),
             token: None,
@@ -489,6 +526,7 @@ mod tests {
         for (room, why) in [(10, NO_ROOM), (2000, "it answered with an error, 502")] {
             let web = Web::new(&Address {
                 room: Some(Room::of(room)),
+                through: None,
                 url: url.clone(),
                 secrets: BTreeMap::new(),
                 token: None,

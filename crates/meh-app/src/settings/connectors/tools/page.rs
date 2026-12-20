@@ -13,7 +13,7 @@ use meh_client::{
     },
     words,
 };
-use meh_proto::id::ConnectorId;
+use meh_link::shared::Whose;
 use std::rc::Rc;
 
 const SEARCH: &str = "tools";
@@ -68,16 +68,15 @@ impl Shell {
 
     pub(in crate::settings) fn render_tools_of(
         &mut self,
-        id: ConnectorId,
+        id: Whose,
         tabs: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let index = &self.hub.read(cx).index;
-        let Some(connector) = index.state.connectors.get(&id) else {
+        let Some(it) = connectors::row_of(index, id) else {
             return Empty.into_any_element();
         };
-        let it = connectors::row(index, id, connector);
         let page = self.fields.connectors.page.of(id).unwrap_or_default();
         let used = match it.has_answered {
             true => connectors::used(&page),
@@ -106,7 +105,7 @@ impl Shell {
         };
         let head = Head::new("Tools")
             .below(self.at, &cx.weak_entity(), cx)
-            .within(&it.name, At::Connector(id), &cx.weak_entity(), cx)
+            .within(&it.name, At::of(id), &cx.weak_entity(), cx)
             .about(ui::quiet(about, cx))
             .render();
         let kinds = (!kinds.is_empty()).then(|| {
@@ -195,8 +194,8 @@ impl Shell {
                 let At::ConnectorTools(id) = self.at else {
                     return Empty.into_any_element();
                 };
-                let connectors = &self.hub.read(cx).index.state.connectors;
-                let server = connectors.get(&id).map(|its| its.name.clone());
+                let its = connectors::row_of(&self.hub.read(cx).index, id);
+                let server = its.map(|its| its.name);
                 let is_chosen = Some(listed.lines.chosen() == Some(row));
                 let server = server.unwrap_or_default();
                 let tool = self.a_tool_row(*at, &tools.all[*at], &server, is_chosen, cx);

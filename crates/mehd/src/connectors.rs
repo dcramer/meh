@@ -3,11 +3,10 @@ pub mod described;
 pub mod tried;
 
 use crate::{
-    desk::extensions::has_a_fine_name,
     log_error,
-    mcp::{Era, Hidden, Listed, Refusal},
+    mcp::{BEARER, Era, Hidden, Listed, Refusal, Token},
     now_ms,
-    secrets::{connector_secret, connector_sign_in, server_secrets},
+    secrets::{connector_secret, server_secrets, sign_in},
     store::connector_calls::Called,
     worker::Worker,
 };
@@ -15,10 +14,10 @@ use described::Described;
 use meh_link::{
     api::{ConnectorUse, calls::Call, tools::ConnectorTools},
     servers::plain_name,
-    shared::{Connector, McpServer, State},
+    shared::{Connector, McpServer, State, Whose},
 };
 use meh_proto::{
-    extension::{Package, ours_in},
+    extension::{ExtensionId, Package, ours_in},
     id::{ConnectorId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
@@ -36,7 +35,15 @@ const BYTES_IN_A_TOKEN: usize = 4;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
     Connector(ConnectorId),
-    Extension { id: Arc<str>, mark: Arc<str> },
+    Extension {
+        id: Arc<str>,
+        mark: Arc<str>,
+    },
+    Service {
+        id: ExtensionId,
+        installation: Arc<str>,
+        word: Option<Arc<str>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +53,7 @@ pub struct Serving {
     pub server: McpServer,
 }
 
-pub type Secrets = (BTreeMap<String, String>, Option<String>);
+pub type Secrets = (BTreeMap<String, String>, Option<Token>);
 
 pub fn serving(
     state: &State,
@@ -66,25 +73,47 @@ pub fn serving(
     };
     let mut kept = extensions;
     kept.retain(|kept| !is_tried(kept));
+    let services =
+        services(state).filter(|service| has_its_account(state, service) && !is_tried(service));
+    let services: Vec<_> = services.collect();
     let mut taken = BTreeSet::new();
-    connectors
-        .chain(tried)
-        .chain(kept)
-        .filter(|serving| taken.insert(serving.name.clone()))
+    let own_names = connectors.chain(tried).chain(kept);
+    let own_names = own_names.filter(|serving| taken.insert(serving.name.clone()));
+    own_names
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(services)
         .collect()
 }
 
+pub fn services(state: &State) -> impl Iterator<Item = Serving> {
+    let kept = state.extensions.keys().filter(|id| state.has_on(id));
+    kept.filter_map(|id| Serving::service(state, id.parse().ok()?))
+}
+
+fn has_its_account(state: &State, service: &Serving) -> bool {
+    let id = service.whose().and_then(|whose| whose.extension());
+    !service.signs_in() || id.is_some_and(|id| state.is_signed_in(id))
+}
+
 pub fn extensions(in_use: &BTreeMap<String, Package>) -> Vec<Serving> {
-    let all = in_use.iter().filter(|(id, _)| has_a_fine_name(id));
+    let all = in_use
+        .iter()
+        .filter(|(id, _)| id.parse::<ExtensionId>().is_ok());
     all.filter_map(|(id, package)| Serving::extension(id, package).ok()?)
         .collect()
 }
 
 impl Source {
     pub fn is_a_version_of(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Extension { id, .. }, Self::Extension { id: other, .. }) => id == other,
-            _ => false,
+        self.extension().is_some() && self.extension() == other.extension()
+    }
+
+    pub fn extension(&self) -> Option<&str> {
+        match self {
+            Self::Connector(_) => None,
+            Self::Extension { id, .. } => Some(id),
+            Self::Service { id, .. } => Some(id.as_str()),
         }
     }
 }
@@ -109,6 +138,29 @@ impl Serving {
         }))
     }
 
+    pub fn service(state: &State, id: ExtensionId) -> Option<Self> {
+        let kept = state.extensions.get(id.as_str())?;
+        let service = kept.service.as_ref()?;
+        let account = kept.account();
+        let word = account
+            .as_ref()
+            .and_then(|its| its.word_for(service.host()));
+        let installation = state.installation(id.as_str()).unwrap_or_default();
+        Some(Self {
+            name: plain_name(&service.name),
+            source: Source::Service {
+                id,
+                installation: installation.into(),
+                word: word.map(Arc::from),
+            },
+            server: McpServer::Http {
+                url: service.url.clone(),
+                secrets: BTreeMap::new(),
+                sign_in: word.is_some(),
+            },
+        })
+    }
+
     pub fn connector(id: ConnectorId, connector: &Connector) -> Self {
         Self {
             name: plain_name(&connector.name),
@@ -128,7 +180,7 @@ impl Serving {
     pub fn settings(&self) -> &'static str {
         match self.source {
             Source::Connector(_) => "Settings, under Connectors",
-            Source::Extension { .. } => "Settings, under Extensions",
+            Source::Extension { .. } | Source::Service { .. } => "Settings, under Extensions",
         }
     }
 
@@ -136,6 +188,14 @@ impl Serving {
         match self.source {
             Source::Connector(id) => Some(id),
             _ => None,
+        }
+    }
+
+    pub fn whose(&self) -> Option<Whose> {
+        match &self.source {
+            Source::Connector(id) => Some((*id).into()),
+            Source::Service { id, .. } => Some((*id).into()),
+            Source::Extension { .. } => None,
         }
     }
 
@@ -149,35 +209,44 @@ impl Serving {
         for (to, secret) in server_secrets(&self.server) {
             let kept = match self.source {
                 Source::Connector(id) => connector_secret(id, &secret),
-                Source::Extension { .. } => continue,
+                Source::Extension { .. } | Source::Service { .. } => continue,
             };
             let missing = || format!("{secret} isn't set. Set it in {settings}");
             secrets.insert(to, held(&kept).ok_or_else(missing)?);
         }
-        let token = match self.source {
-            Source::Connector(id) if self.signs_in() => {
-                let token = held(&connector_sign_in(id));
-                let missing = || format!("sign in to {name} in Settings, under Connectors");
-                Some(token.ok_or_else(missing)?)
-            }
+        let word = match &self.source {
+            Source::Connector(_) if self.signs_in() => Some(BEARER),
+            Source::Service { word, .. } => word.as_deref(),
             _ => None,
+        };
+        let token = match word.zip(self.whose()) {
+            Some((word, whose)) => {
+                let missing = || format!("sign in to {name} in {settings}");
+                let value = held(&sign_in(whose)).ok_or_else(missing)?;
+                let word = word.to_owned();
+                Some(Token { word, value })
+            }
+            None => None,
         };
         Ok((secrets, token))
     }
 
-    fn whose(&self) -> String {
+    fn comes_from(&self) -> String {
         match &self.source {
             Source::Connector(id) => format!("connector/{id}"),
             Source::Extension { id, mark } => format!("extension/{id}/{mark}"),
+            Source::Service {
+                id, installation, ..
+            } => format!("service/{id}/{installation}"),
         }
     }
 
     pub fn leads(&self) -> String {
-        format!("{}/{}", self.whose(), self.server.mark())
+        format!("{}/{}", self.comes_from(), self.server.mark())
     }
 
     pub fn key(&self) -> String {
-        let source = self.whose();
+        let source = self.comes_from();
         let server = serde_json::to_vec(&self.server).unwrap_or_default();
         let hash = Sha256::digest(server);
         let hash: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
@@ -235,6 +304,10 @@ impl Learned {
 
     pub fn is_old(&self) -> bool {
         self.age_ms() >= self.fresh_for_ms.unwrap_or(DAY_MS).min(DAY_MS)
+    }
+
+    pub fn version(&self) -> String {
+        self.looked_ms.to_string()
     }
 
     fn age_ms(&self) -> u64 {
@@ -377,8 +450,8 @@ impl Connectors {
         self.tried.failed(serving, why)
     }
 
-    pub fn called(&self, id: ConnectorId, call: &Call) {
-        let kept = self.worker.put_call(id, call);
+    pub fn called(&self, whose: Whose, call: &Call) {
+        let kept = self.worker.put_call(whose, call);
         log_error("couldn't save a call of a connector", kept);
     }
 
@@ -395,10 +468,7 @@ impl Connectors {
         }
         drop(kept);
         self.tried.keep_only(&keys);
-        let ids = there.iter().filter_map(|serving| match serving.source {
-            Source::Connector(id) => Some(id),
-            _ => None,
-        });
+        let ids = there.iter().filter_map(Serving::whose);
         let kept = self.worker.keep_calls_only_of(&ids.collect());
         log_error("couldn't forget the calls of a connector", kept);
     }
@@ -409,7 +479,7 @@ impl Connectors {
             let Source::Connector(id) = serving.source else {
                 return None;
             };
-            let used = self.use_when(serving, called.get(&id));
+            let used = self.use_when(serving, called.get(&id.into()));
             (used != ConnectorUse::default()).then_some((id, used))
         };
         there.iter().filter_map(one).collect()
@@ -420,7 +490,7 @@ impl Connectors {
         its.into_values().next().unwrap_or_default()
     }
 
-    fn how_theyre_called(&self) -> BTreeMap<ConnectorId, Called> {
+    fn how_theyre_called(&self) -> BTreeMap<Whose, Called> {
         let called = self.worker.how_connectors_are_called();
         log_error("couldn't read how connectors are called", called).unwrap_or_default()
     }

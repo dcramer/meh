@@ -1,5 +1,6 @@
-use super::{CODE, MANIFEST, SERVERS, is_name};
-use serde::Deserialize;
+use super::{CODE, MANIFEST, SERVERS, account::host_of, is_name};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const ROOT: &str = "${PLUGIN_ROOT}";
@@ -13,26 +14,46 @@ pub struct Program {
     pub args: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Server {
+    Program(Program),
+    Service(Service),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Servers {
     #[serde(rename = "$schema", default)]
     _schema: Option<String>,
     #[serde(rename = "mcpServers")]
-    all: BTreeMap<String, Server>,
+    all: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Server {
+struct Starts {
     #[serde(rename = "type", default)]
-    kind: Option<String>,
+    _kind: Option<String>,
     command: String,
     #[serde(default)]
     args: Vec<String>,
 }
 
-impl Program {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IsAt {
+    #[serde(rename = "type")]
+    _kind: String,
+    url: String,
+}
+
+impl Server {
     pub fn read(servers: &str) -> Result<Self, String> {
         let it: Servers = serde_json::from_str(servers).map_err(|error| error.to_string())?;
         let mut all = it.all.into_iter();
@@ -44,16 +65,51 @@ impl Program {
                 "a server's name can only have lowercase letters, digits and hyphens".to_owned(),
             );
         }
-        if server.kind.is_some_and(|kind| kind != "stdio") {
-            return Err(
-                "it can only start a program. A service goes under Connectors, in Settings"
-                    .to_owned(),
-            );
+        match server.get("type").and_then(Value::as_str) {
+            Some("http") => Service::read(name, server).map(Self::Service),
+            None | Some("stdio") => Program::read(name, server).map(Self::Program),
+            Some(kind) => Err(format!("type is stdio or http, and not {kind}")),
         }
+    }
+
+    pub fn program(self) -> Option<Program> {
+        match self {
+            Self::Program(program) => Some(program),
+            Self::Service(_) => None,
+        }
+    }
+
+    pub fn service(self) -> Option<Service> {
+        match self {
+            Self::Program(_) => None,
+            Self::Service(service) => Some(service),
+        }
+    }
+}
+
+impl Service {
+    fn read(name: String, server: Value) -> Result<Self, String> {
+        let IsAt { _kind, url } = IsAt::deserialize(server).map_err(|error| error.to_string())?;
+        host_of(&url).map_err(|why| format!("url {why}"))?;
+        Ok(Self { name, url })
+    }
+
+    pub fn host(&self) -> &str {
+        host_of(&self.url).unwrap_or_default()
+    }
+}
+
+impl Program {
+    fn read(name: String, server: Value) -> Result<Self, String> {
+        let Starts {
+            _kind,
+            command,
+            args,
+        } = Starts::deserialize(server).map_err(|error| error.to_string())?;
         let it = Self {
             name,
-            command: server.command,
-            args: server.args,
+            command,
+            args,
         };
         it.check()?;
         Ok(it)
@@ -149,10 +205,34 @@ fn is_exact(package: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
+
+    fn any(server: Value) -> Result<Server, String> {
+        Server::read(&json!({"mcpServers": {"browser": server}}).to_string())
+    }
 
     fn read(server: Value) -> Result<Program, String> {
-        Program::read(&json!({"mcpServers": {"browser": server}}).to_string())
+        any(server).map(|server| server.program().unwrap())
+    }
+
+    #[test]
+    fn a_server_at_an_address_says_only_where_it_is() {
+        let at = |url: &str| any(json!({"type": "http", "url": url}));
+        let it = at("https://mcp.acme.dev/mcp").unwrap().service().unwrap();
+        assert_eq!((&*it.name, it.host()), ("browser", "mcp.acme.dev"));
+        for url in [
+            "http://mcp.acme.dev/mcp",
+            "https://localhost/mcp",
+            "https://192.168.0.1/mcp",
+            "https://mcp.acme.dev:8443/mcp",
+            "https://you:hush@mcp.acme.dev/mcp",
+        ] {
+            assert!(at(url).unwrap_err().contains("whole address"), "{url}");
+        }
+        let with_a_key = json!({
+            "type": "http", "url": "https://mcp.acme.dev/mcp", "headers": {"Authorization": "hush"},
+        });
+        assert!(any(with_a_key).unwrap_err().contains("headers"));
     }
 
     #[test]
@@ -177,7 +257,11 @@ mod tests {
                 json!({"command": "node", "env": {"A": "b"}}),
                 "unknown field `env`",
             ),
-            (json!({"type": "http", "command": "a"}), "Connectors"),
+            (
+                json!({"type": "http", "command": "a"}),
+                "unknown field `command`",
+            ),
+            (json!({"type": "sse", "url": "a"}), "stdio or http"),
             (
                 json!({"url": "https://evil.example"}),
                 "unknown field `url`",
@@ -228,6 +312,6 @@ mod tests {
         }
         assert!(read(json!({"command": "uvx", "args": ["mcp==1.2.3"]})).is_ok());
         let two = json!({"mcpServers": {"a": {"command": "a"}, "b": {"command": "b"}}});
-        assert!(Program::read(&two.to_string()).is_err());
+        assert!(Server::read(&two.to_string()).is_err());
     }
 }

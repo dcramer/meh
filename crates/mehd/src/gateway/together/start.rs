@@ -1,41 +1,57 @@
+use super::follow;
 use crate::{
     gateway::{
-        Components, Result, View,
+        Components, Core, Keep, Result, View, While,
         base::Tx,
         components::{
             agents::{self, OpenAi},
-            connectors::{self, icons::Web},
-            exports, extensions, github, members, notifications, projects, skills, threads,
-            updates, usage,
+            connectors, exports, extensions, github, members, notifications, projects, skills,
+            threads, updates, usage,
         },
+        shared::sign_ins,
     },
     install::Sources,
+    internet::Internet,
     now_ms,
 };
 use std::path::Path;
 
-pub fn load(
-    tx: &Tx,
-    usage: usage::Book,
-    home: &Path,
-    icons: Web,
-    openai: OpenAi,
-    newest: Sources,
-) -> Result<Components> {
+pub struct From {
+    pub internet: Internet,
+    pub openai: OpenAi,
+    pub newest: Sources,
+    pub sentrys_app: String,
+}
+
+pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Components> {
+    let From {
+        internet,
+        openai,
+        newest,
+        sentrys_app,
+    } = from;
     Ok(Components {
         agents: agents::load(tx, openai)?,
-        connectors: connectors::load(tx, icons)?,
+        connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
-        extensions: extensions::load(tx)?,
+        extensions: extensions::load(tx, &sentrys_app)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
         notifications: notifications::load(tx)?,
         projects: projects::load(tx)?,
+        sign_ins: sign_ins::State::load(tx, internet)?,
         skills: skills::load(tx, home)?,
         threads: threads::load(tx)?,
         updates: updates::load(tx, home, newest)?,
         usage,
     })
+}
+
+pub fn settle(core: &mut Core) {
+    let settled = core.save(While::ItsTheGateway, Keep::ForSure, sign_ins::forget);
+    if let Err(error) = settled {
+        meh_telemetry::report!(error, "couldn't forget the sign-ins of what's gone");
+    }
 }
 
 pub fn show(view: &mut View) {
@@ -48,12 +64,14 @@ pub fn show(view: &mut View) {
         members: _,
         notifications: _,
         projects: _,
+        sign_ins: _,
         skills: _,
         threads: _,
         updates: _,
         usage: _,
     } = view.parts();
     agents::show(view);
+    follow::sign_ins(view);
     connectors::show(view);
     exports::follow(view);
     extensions::follow(view);

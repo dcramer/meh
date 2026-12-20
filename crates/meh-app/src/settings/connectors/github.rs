@@ -140,12 +140,12 @@ impl Shell {
         let connectors = &self.hub.read(cx).index.state.connectors;
         let adds_to = &self.fields.connectors.adds_to;
         let is_its = |it: &Connector| {
-            let its = connectors.get(&it.id);
+            let its = it.id.connector().and_then(|id| connectors.get(&id));
             its.is_some_and(|its| its.is_for == *adds_to)
         };
         let mut refused = tools.iter();
         let refused = refused.find(|it| is_its(it) && self.wants_another_token(it));
-        let refused = refused.map(|it| it.id);
+        let refused = refused.and_then(|it| it.id.connector());
         let mut rows: Vec<_> = tools
             .into_iter()
             .map(|it| self.render_connector_line(it, window, cx))

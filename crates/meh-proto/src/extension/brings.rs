@@ -1,4 +1,4 @@
-use super::{Package, ours_in};
+use super::{Package, Server, ours_in};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,15 +14,30 @@ pub struct Brings {
 #[serde(default)]
 pub struct Tools {
     pub server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+impl Brings {
+    pub fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Package {
     pub fn brings(&self) -> Brings {
         let ours = ours_in(&self.manifest).ok();
-        let program = self.program().ok().flatten();
+        let server = self.server().ok().flatten();
         Brings {
-            tools: program.map(|program| Tools {
-                server: program.name,
+            tools: server.map(|server| match server {
+                Server::Program(it) => Tools {
+                    server: it.name,
+                    host: None,
+                },
+                Server::Service(it) => Tools {
+                    host: Some(it.host().to_owned()),
+                    server: it.name,
+                },
             }),
             screens: ours.as_ref().is_some_and(|it| it.screens.is_some()),
             panel: ours.as_ref().is_some_and(|it| it.panel.is_some()),
@@ -51,7 +66,7 @@ mod tests {
             .insert(SERVERS.to_owned(), servers.to_string().into());
         let server = "toy".to_owned();
         let all = Brings {
-            tools: Some(Tools { server }),
+            tools: Some(Tools { server, host: None }),
             screens: true,
             panel: false,
             page: false,

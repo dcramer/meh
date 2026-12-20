@@ -2,7 +2,7 @@ use crate::{
     harness::{AlsoTakes, one_that_takes},
     runner::Cloud,
 };
-use meh_link::shared::{Connector, McpServer, Profile};
+use meh_link::shared::{Connector, McpServer, Profile, Whose};
 use meh_proto::{
     id::{ConnectorId, ProfileId},
     profile::{Account, Harness},
@@ -64,7 +64,8 @@ pub fn chatgpt_account(name: &str) -> Option<String> {
 pub fn is_of_a_known_kind(name: &str) -> bool {
     match name.split_once('/') {
         Some((kind, _)) => {
-            name == EXPORT_KEY || ["key", "connector", "sign-in", "project"].contains(&kind)
+            name == EXPORT_KEY
+                || ["key", "connector", "sign-in", "account", "project"].contains(&kind)
         }
         None => {
             let its = |agent: &Harness| name.strip_prefix(agent.slug());
@@ -108,12 +109,16 @@ pub fn connector_secret(id: ConnectorId, name: &str) -> String {
     format!("connector/{id}/{name}")
 }
 
-pub fn connector_sign_in(id: ConnectorId) -> String {
-    format!("sign-in/{id}")
+pub fn sign_in(whose: Whose) -> String {
+    match whose {
+        Whose::Connector(id) => format!("sign-in/{id}"),
+        Whose::Extension(id) => format!("account/{id}"),
+    }
 }
 
-pub fn is_sign_in(name: &str) -> bool {
-    name.starts_with("sign-in/")
+pub fn whose_sign_in(name: &str) -> Option<Whose> {
+    let whose = name.split_once('/')?.1.parse().ok()?;
+    (sign_in(whose) == name).then_some(whose)
 }
 
 pub fn signs_in(connector: &Connector) -> bool {
@@ -125,9 +130,9 @@ pub fn connector_secrets(
     connector: &Connector,
 ) -> impl Iterator<Item = String> + use<> {
     let all = server_secrets(&connector.server).into_values();
-    let sign_in = signs_in(connector).then(|| connector_sign_in(id));
+    let signs_in = signs_in(connector).then(|| sign_in(id.into()));
     all.map(move |secret| connector_secret(id, &secret))
-        .chain(sign_in)
+        .chain(signs_in)
 }
 
 #[cfg(test)]

@@ -121,17 +121,17 @@ fn a_device_thats_missing_is_named() {
 #[test]
 fn an_older_meh_that_only_counts_calls_shows_none() {
     let (mut index, id) = with(remote(false));
-    assert!(are_known(&index, id), "nobody called it");
+    assert!(are_known(&index, id.into()), "nobody called it");
     let mut its = ConnectorUse {
         calls_this_week: 2,
         ..ConnectorUse::default()
     };
     on_a_computer(&mut index, id, its.clone());
-    assert!(!are_known(&index, id));
-    let before = Called::so_far(&index, id);
+    assert!(!are_known(&index, id.into()));
+    let before = Called::so_far(&index, id.into());
     assert!(before.is_nothing());
     its.called_ms = Some(5);
     index.workers.clear();
     on_a_computer(&mut index, id, its);
-    assert!(are_known(&index, id) && Called::so_far(&index, id) != before);
+    assert!(are_known(&index, id.into()) && Called::so_far(&index, id.into()) != before);
 }

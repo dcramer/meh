@@ -7,7 +7,7 @@ use crate::{
     seen::on_one_line,
     servers::LeadsTo,
     shared::{
-        Connector, For, McpServer, State, as_older_ones_read_it,
+        Connector, For, McpServer, State, Whose, as_older_ones_read_it,
         setting::{CantSet, Setting, has_room, named, there},
     },
 };
@@ -60,6 +60,7 @@ pub struct ConnectorState {
     pub is_being_tried: bool,
     pub page: String,
     pub called_ms: Option<u64>,
+    pub also: Vec<ConnectorId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +140,7 @@ pub struct Trouble {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetConnector {
-    pub connector: ConnectorId,
+    pub connector: Whose,
 }
 
 endpoint!(GetConnector: GET "/v2/connectors/{connector}" (connector), Admin => ConnectorPage);
@@ -363,7 +364,7 @@ endpoint!(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSignIn {
-    pub connector: ConnectorId,
+    pub connector: Whose,
     pub redirect: String,
 }
 
@@ -378,7 +379,7 @@ pub struct SignInStarted {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FinishSignIn {
-    pub connector: ConnectorId,
+    pub connector: Whose,
     pub back: Hidden,
 }
 
@@ -388,7 +389,7 @@ endpoint!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignOut {
-    pub connector: ConnectorId,
+    pub connector: Whose,
 }
 
 endpoint!(SignOut: POST "/v2/connectors/{connector}/sign-out" (connector), Admin => SignedOut);
@@ -401,7 +402,7 @@ pub struct SignedOut {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TryConnector {
-    pub connector: ConnectorId,
+    pub connector: Whose,
 }
 
 endpoint!(

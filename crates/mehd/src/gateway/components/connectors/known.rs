@@ -35,14 +35,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 13] = [
-    Popular {
-        name: "Sentry",
-        about: "Errors, traces and logs",
-        site: "sentry.io",
-        reach: Reach::Address("https://mcp.sentry.dev/mcp"),
-        needs: Needs::SignIn,
-    },
+pub const ALL: [Popular; 12] = [
     Popular {
         name: "Linear",
         about: "Issues and projects",

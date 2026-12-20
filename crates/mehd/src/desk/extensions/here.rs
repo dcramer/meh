@@ -8,7 +8,7 @@ use meh_link::{
     api::extensions::{Check, ExtensionThere},
     shared::State,
 };
-use meh_proto::extension::{Ours, Package, Works, name_of, ours_in, tags_which};
+use meh_proto::extension::{Ours, Package, Works, is_own, name_of, ours_in, tags_which};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,6 +42,8 @@ pub struct Here {
     pub changed: Notify,
 }
 
+const SHIPPED: &str = "meh_";
+
 fn ours(package: &Package) -> Option<Ours> {
     let ours = ours_in(&package.manifest).ok()?;
     let fits = |needs: meh_proto::extension::Needs| needs.fits(std::env::consts::OS);
@@ -55,11 +57,18 @@ fn kept(state: &State, id: &str) -> Option<(Package, Ours)> {
     Some((package, ours))
 }
 
+pub fn code_of(id: &str) -> String {
+    match is_own(id) {
+        true => name_of(id).to_owned(),
+        false => format!("{SHIPPED}{id}"),
+    }
+}
+
 pub fn folder_of(state: &State, id: &str) -> String {
-    let name = name_of(id);
+    let name = code_of(id);
     match state.installation(id) {
         Some(installation) => format!("{name}.{installation}"),
-        None => name.to_owned(),
+        None => name,
     }
 }
 
@@ -295,4 +304,19 @@ pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
     let name = tags_which(tag)?;
     let mut ids = state.extensions.keys();
     ids.find(|id| name_of(id) == name).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_from_meh_and_your_own_with_its_name_share_no_files() {
+        let state = State::default();
+        let folders = ["sentry", "own:sentry", "own:meh-sentry"].map(|id| {
+            assert_eq!(folder_of(&state, id), code_of(id));
+            code_of(id)
+        });
+        assert_eq!(folders.into_iter().collect::<BTreeSet<_>>().len(), 3);
+    }
 }

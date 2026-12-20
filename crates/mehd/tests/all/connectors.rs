@@ -188,7 +188,10 @@ impl Place {
 
     async fn calls(&self) -> ConnectorCalls {
         let (connector, most) = (self.notes().await, MOST);
-        let asked = GetConnectorCalls { connector, most };
+        let asked = GetConnectorCalls {
+            connector: connector.into(),
+            most,
+        };
         self.person().ask(asked).await.unwrap()
     }
 
@@ -606,7 +609,10 @@ async fn how_each_call_went_is_known_without_what_was_said() {
     place.start();
     let thread = all[0].thread;
     let (connector, most) = (notes, 3);
-    let asked = GetConnectorCalls { connector, most };
+    let asked = GetConnectorCalls {
+        connector: connector.into(),
+        most,
+    };
     let again = async || place.person().ask(asked).await;
     let is_back =
         |its: &Result<ConnectorCalls, _>| its.as_ref().is_ok_and(|its| its.calls.len() == 3);

@@ -101,8 +101,8 @@ async fn go(
 
 fn load(package: &Package) -> Result<Extension, String> {
     let it = Extension::tried(package)?;
-    let icon = &it.is.shown_as().icon;
-    if !ui::has_icon(icon) {
+    let icons = [&it.is.shown_as().icon, &it.is.tab().icon];
+    if let Some(icon) = icons.iter().find(|icon| !ui::has_icon(icon)) {
         return Err(format!("plugin.json: Lucide has no icon called {icon}"));
     }
     Ok(it)
@@ -169,8 +169,8 @@ impl Shell {
             if let Some(it) = &trial.it {
                 let tab = Tab {
                     key: Key::Tool(it.id.clone()),
-                    name: it.is.shown_as().name.clone(),
-                    icon: it.is.shown_as().icon.clone(),
+                    name: it.is.tab().name.clone(),
+                    icon: it.is.tab().icon.clone(),
                     news: true,
                 };
                 shell.side.tabs.tries(tab, of.since);

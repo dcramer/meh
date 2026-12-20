@@ -1,5 +1,5 @@
 use super::endpoint::endpoint;
-use meh_proto::id::ConnectorId;
+use crate::shared::Whose;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ fn is_none_of_them(count: &usize) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetConnectorTools {
-    pub connector: ConnectorId,
+    pub connector: Whose,
 }
 
 endpoint!(GetConnectorTools: GET "/v2/connectors/{connector}/tools" (connector), Admin => ConnectorTools);

@@ -120,11 +120,29 @@ fn what_you_have_serves_the_same_address_and_package_however_its_written() {
 }
 
 #[test]
+fn whats_inside_a_service_is_below_its_own_address() {
+    let of = |typed: &str| read(typed).unwrap().1;
+    let inside = |other: &str| is_inside(&of("https://mcp.acme.dev/mcp"), &of(other));
+    for url in ["", "/web", "?project=web"] {
+        assert!(inside(&format!("https://mcp.acme.dev/mcp{url}")), "{url}");
+    }
+    for url in [
+        "https://mcp.acme.dev/mcp2",
+        "https://mcp.acme.dev/other",
+        "https://acme.dev/mcp",
+        "http://mcp.acme.dev/mcp",
+        "npx acme",
+    ] {
+        assert!(!inside(url), "{url}");
+    }
+}
+
+#[test]
 fn only_one_thats_known_serves_all_of_its_host() {
     for (known, longer) in [
         (
-            "https://mcp.sentry.dev/mcp",
-            "https://mcp.sentry.dev/mcp/acme/web",
+            "https://mcp.notion.com/mcp",
+            "https://mcp.notion.com/mcp/acme/web",
         ),
         (
             "https://mcp.supabase.com/mcp",

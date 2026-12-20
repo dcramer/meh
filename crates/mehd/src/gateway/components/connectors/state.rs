@@ -1,5 +1,8 @@
 use super::{State, known::GITHUB_TOKENS, servers, serving};
-use crate::{gateway::View, mcp::shortened};
+use crate::{
+    gateway::{View, shared::sign_ins},
+    mcp::shortened,
+};
 use meh_link::{
     api::{
         ConnectorKey, ConnectorSignIn, ConnectorUse, Index, News, WorkerInfo,
@@ -10,9 +13,12 @@ use meh_link::{
     },
     place, seen,
     servers::secrets,
-    shared::{Connector, McpServer, State as Settings},
+    shared::{McpServer, State as Settings, Whose},
 };
-use meh_proto::id::{ConnectorId, DeviceId};
+use meh_proto::{
+    extension::{ExtensionId, Kept},
+    id::{ConnectorId, DeviceId},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -53,22 +59,33 @@ fn clean(its: &mut ConnectorUse) {
 pub(super) struct Known<'a> {
     index: &'a Index,
     state: &'a State,
+    sign_ins: BTreeMap<Whose, ConnectorSignIn>,
+    signed_out: BTreeSet<Whose>,
+    live: BTreeSet<Whose>,
     get: BTreeMap<DeviceId, BTreeSet<ConnectorId>>,
-    services: BTreeMap<ConnectorId, ConnectorUse>,
+    services: BTreeMap<Whose, ConnectorUse>,
 }
 
 impl<'a> Known<'a> {
-    pub(super) fn of(index: &'a Index, state: &'a State) -> Self {
+    pub(super) fn of(view: &'a View) -> Self {
+        let (index, state) = (view.index(), view.mine::<State>());
         let workers = index.workers.keys();
         let get = workers.map(|id| (*id, place::connectors_of(index, *id)));
-        let services = index.state.connectors.keys().filter_map(|id| {
-            let serving = serving::of(&index.state, *id)?;
-            let mut its = state.services.use_of(*id, &serving);
-            its.described = index.connector_tools.get(id).cloned().unwrap_or_default();
+        let services = serving::everyone(&index.state).filter_map(|whose| {
+            let serving = serving::of(&index.state, whose)?;
+            let mut its = state.services.use_of(whose, &serving);
+            its.described = match whose {
+                Whose::Connector(id) => index.connector_tools.get(&id).cloned(),
+                Whose::Extension(_) => state.services.learned(&serving).map(|its| its.version()),
+            }
+            .unwrap_or_default();
             clean(&mut its);
-            Some((*id, its))
+            Some((whose, its))
         });
         Self {
+            sign_ins: sign_ins::all(view),
+            signed_out: view.mine::<sign_ins::State>().signed_out().collect(),
+            live: sign_ins::may_still_be_live(view),
             index,
             state,
             get: get.collect(),
@@ -80,42 +97,46 @@ impl<'a> Known<'a> {
         self.get.get(&worker).is_some_and(|its| its.contains(&id))
     }
 
-    fn uses(&self, id: ConnectorId) -> Vec<(Option<DeviceId>, &ConnectorUse)> {
-        if let Some(its) = self.services.get(&id) {
+    fn uses(&self, whose: Whose) -> Vec<(Option<DeviceId>, &ConnectorUse)> {
+        if let Some(its) = self.services.get(&whose) {
             return vec![(None, its)];
         }
+        let Some(id) = whose.connector() else {
+            return vec![];
+        };
         let workers = self.index.workers.iter();
         let used = workers
             .filter_map(|(worker, info)| Some((Some(*worker), info.connectors.used.get(&id)?)));
         used.collect()
     }
 
-    fn newest(&self, id: ConnectorId) -> Option<&ConnectorUse> {
-        if let Some(its) = self.services.get(&id) {
+    fn newest(&self, whose: Whose) -> Option<&ConnectorUse> {
+        if let Some(its) = self.services.get(&whose) {
             return (its.looked_ms > 0).then_some(its);
         }
+        let id = whose.connector()?;
         let gets_it = |worker| self.gets(worker, id);
         let looked = place::looked_at_the_tools(self.index, id, gets_it);
         looked.first().map(|(_, its)| *its)
     }
 
-    fn is_being_tried(&self, id: ConnectorId, on: DeviceId) -> bool {
-        self.state.trying.contains_key(&(id, on))
+    fn is_being_tried(&self, whose: Whose, on: DeviceId) -> bool {
+        self.state.trying.contains_key(&(whose, on))
     }
 
-    pub(super) fn page(&self, id: ConnectorId) -> ConnectorPage {
-        let newest = self.newest(id);
-        let sign_in = self.index.sign_ins.get(&id);
-        let scopes = sign_in.map_or(&[][..], |its| &its.scopes);
+    pub(super) fn page(&self, whose: Whose) -> ConnectorPage {
+        let newest = self.newest(whose);
+        let sign_in = self.sign_ins.get(&whose);
+        let scopes = sign_in.as_ref().map_or(&[][..], |its| &its.scopes);
         let scopes = scopes.iter().take(MOST_SCOPES);
         let page = ConnectorPage {
             page: String::new(),
-            devices: self.devices(id),
+            devices: self.devices(whose),
             tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
             described: newest.map(|its| its.described.clone()).unwrap_or_default(),
             scopes: scopes.map(|it| shortened(it, LONGEST_NAME)).collect(),
             calls_this_week: self
-                .uses(id)
+                .uses(whose)
                 .iter()
                 .map(|(_, its)| its.calls_this_week)
                 .sum(),
@@ -128,10 +149,11 @@ impl<'a> Known<'a> {
         }
     }
 
-    fn devices(&self, id: ConnectorId) -> Vec<OnADevice> {
-        if self.services.contains_key(&id) {
+    fn devices(&self, whose: Whose) -> Vec<OnADevice> {
+        let id = whose.connector();
+        let Some(id) = id.filter(|_| !self.services.contains_key(&whose)) else {
             return vec![];
-        }
+        };
         let workers = self.index.workers.iter();
         let mut online = workers.clone().filter(|(_, info)| info.online);
         let another_stands_in = !online.any(|(worker, _)| self.gets(*worker, id));
@@ -141,7 +163,7 @@ impl<'a> Known<'a> {
         let shown = shown.map(|(worker, info)| OnADevice {
             worker: *worker,
             is_online: info.online,
-            how: match info.online && self.is_being_tried(id, *worker) {
+            how: match info.online && self.is_being_tried(whose, *worker) {
                 true => How::Checking,
                 false => info.connectors.used.get(&id).map_or(How::NotTried, how),
             },
@@ -149,36 +171,65 @@ impl<'a> Known<'a> {
         shown.collect()
     }
 
-    pub(super) fn shown(&self, id: ConnectorId, connector: &Connector) -> ConnectorState {
-        let server = &connector.server;
-        let was_refused = self.uses(id).iter().any(|(_, its)| its.was_refused);
-        let way_in = self.way_in(id, server, was_refused);
+    pub(super) fn shown(&self, whose: Whose, server: &McpServer) -> ConnectorState {
+        let was_refused = self.uses(whose).iter().any(|(_, its)| its.was_refused);
+        let way_in = self.way_in(whose, server, was_refused);
         let waits = matches!(
             way_in,
             WayIn::NotSignedIn | WayIn::SignedOut | WayIn::Expired { .. } | WayIn::TurnedAway
         );
         let mut tried = self.state.trying.keys();
         ConnectorState {
-            can: can(server, &way_in, was_refused),
+            can: match whose {
+                Whose::Connector(_) => can(server, &way_in, was_refused),
+                Whose::Extension(id) => self.can_with_its_account(id, &way_in, was_refused),
+            },
             leads_to: servers::leads_to(server),
             site: servers::site_of(server),
             known_as: servers::known(server).map(|it| it.name.to_owned()),
-            trouble: match waits {
+            trouble: match waits || !serving::is_on(&self.index.state, whose) {
                 true => vec![],
-                false => self.trouble(id),
+                false => self.trouble(whose),
             },
-            may_still_be_live: self.index.may_still_be_let_in.contains(&id),
-            has_answered: self.newest(id).is_some(),
-            is_being_tried: tried.any(|(its, _)| *its == id),
-            page: self.page(id).page,
-            called_ms: self.services.get(&id).and_then(|its| its.called_ms),
+            may_still_be_live: self.live.contains(&whose),
+            has_answered: self.newest(whose).is_some(),
+            is_being_tried: tried.any(|(its, _)| *its == whose),
+            page: self.page(whose).page,
+            called_ms: self.services.get(&whose).and_then(|its| its.called_ms),
+            also: match whose {
+                Whose::Connector(_) => vec![],
+                Whose::Extension(_) => self.connectors_inside(server),
+            },
             way_in,
         }
     }
 
-    fn trouble(&self, id: ConnectorId) -> Vec<Trouble> {
+    fn connectors_inside(&self, service: &McpServer) -> Vec<ConnectorId> {
+        let all = self.index.state.connectors.iter();
+        let inside = all.filter(|(_, its)| servers::is_inside(service, &its.server));
+        inside.map(|(id, _)| *id).collect()
+    }
+
+    fn can_with_its_account(&self, id: ExtensionId, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
+        let kept = self.index.state.extensions.get(id.as_str());
+        let account = kept.and_then(Kept::account);
+        let may_sign_in = account.is_some_and(|account| account.can_sign_in());
+        let signs_in = match way_in {
+            WayIn::NotSignedIn | WayIn::SignedOut | WayIn::Expired { .. } => may_sign_in,
+            WayIn::SignedIn { .. } => may_sign_in && was_refused,
+            _ => false,
+        };
+        let has_a_session = matches!(way_in, WayIn::SignedIn { .. } | WayIn::Expired { .. });
+        let all = [
+            signs_in.then_some(Act::SignIn),
+            has_a_session.then_some(Act::SignOut),
+        ];
+        all.into_iter().flatten().collect()
+    }
+
+    fn trouble(&self, whose: Whose) -> Vec<Trouble> {
         let mut all: BTreeMap<&str, Trouble> = BTreeMap::new();
-        for (worker, its) in self.uses(id) {
+        for (worker, its) in self.uses(whose) {
             let problem = its.problem.as_deref();
             let problem = problem.map(|why| if its.was_refused { NOT_LET_IN } else { why });
             if let Some(problem) = problem {
@@ -187,7 +238,12 @@ impl<'a> Known<'a> {
                 one.on.extend(worker);
             }
         }
-        if let Some(why) = self.state.couldnt_try.get(&id).filter(|_| all.is_empty()) {
+        if let Some(why) = self
+            .state
+            .couldnt_try
+            .get(&whose)
+            .filter(|_| all.is_empty())
+        {
             all.insert(why, Trouble::default());
         }
         let all = all.into_iter().map(|(what, one)| Trouble {
@@ -197,11 +253,11 @@ impl<'a> Known<'a> {
         all.collect()
     }
 
-    fn way_in(&self, id: ConnectorId, server: &McpServer, was_refused: bool) -> WayIn {
+    fn way_in(&self, whose: Whose, server: &McpServer, was_refused: bool) -> WayIn {
         if let McpServer::Http { sign_in: true, .. } = server {
-            return match self.index.sign_ins.get(&id) {
+            return match self.sign_ins.get(&whose) {
                 Some(its) => signed_in(its),
-                None if self.index.signed_out.contains(&id) => WayIn::SignedOut,
+                None if self.signed_out.contains(&whose) => WayIn::SignedOut,
                 None => WayIn::NotSignedIn,
             };
         }
@@ -214,7 +270,8 @@ impl<'a> Known<'a> {
             };
         }
         let none = BTreeMap::new();
-        let held = self.index.keys.get(&id).unwrap_or(&none);
+        let held = whose.connector().and_then(|id| self.index.keys.get(&id));
+        let held = held.unwrap_or(&none);
         if let Some(name) = secrets.iter().find(|name| !held.contains_key(*name)) {
             return WayIn::WantsKey {
                 name: name.clone(),
@@ -314,56 +371,81 @@ fn is_an_address(who: &str) -> bool {
 }
 
 pub fn show_each(view: &mut View) {
-    let settings = view.index().state.connectors.clone();
-    let is_there = |id: &ConnectorId| settings.contains_key(id);
+    let settings = view.index().state.clone();
+    let is_there = |whose: &Whose| match whose {
+        Whose::Connector(id) => settings.connectors.contains_key(id),
+        Whose::Extension(_) => serving::of(&settings, *whose).is_some(),
+    };
     let mine = view.mine_mut::<State>();
-    mine.couldnt_try.retain(|id, _| is_there(id));
-    mine.trying.retain(|(id, _), _| is_there(id));
+    let is_used = |whose: &Whose| is_there(whose) && serving::is_on(&settings, *whose);
+    mine.couldnt_try.retain(|whose, _| is_used(whose));
+    mine.trying.retain(|(whose, _), _| is_there(whose));
     let index = view.index();
-    let known = Known::of(index, view.mine());
-    let gone = index.connectors.keys().filter(|id| !is_there(id));
-    let gone = gone.map(|id| (*id, None));
-    let shown = settings.iter().filter_map(|(id, it)| {
-        let now = known.shown(*id, it);
-        (index.connectors.get(id) != Some(&now)).then(|| (*id, Some(Box::new(now))))
+    let known = Known::of(view);
+    let gone = index
+        .connectors
+        .keys()
+        .filter(|id| !settings.connectors.contains_key(id));
+    let gone = gone.map(|connector| News::Connector {
+        connector: *connector,
+        state: None,
     });
-    for (connector, state) in gone.chain(shown).collect::<Vec<_>>() {
-        view.show(News::Connector { connector, state });
-    }
+    let shown = settings.connectors.iter().filter_map(|(id, it)| {
+        let now = known.shown((*id).into(), &it.server);
+        let is_news = index.connectors.get(id) != Some(&now);
+        is_news.then(|| News::Connector {
+            connector: *id,
+            state: Some(Box::new(now)),
+        })
+    });
+    let left = index.services.keys().filter(|id| {
+        let whose = id.parse().map(Whose::Extension);
+        !whose.is_ok_and(|whose| is_there(&whose))
+    });
+    let left = left.map(|extension| News::Service {
+        extension: extension.clone(),
+        state: None,
+    });
+    let services = serving::everyone(&settings).filter_map(|whose| {
+        let extension = whose.extension()?.to_string();
+        let now = known.shown(whose, &serving::of(&settings, whose)?.server);
+        let is_news = index.services.get(&extension) != Some(&now);
+        is_news.then(|| News::Service {
+            extension,
+            state: Some(Box::new(now)),
+        })
+    });
+    let news: Vec<_> = gone.chain(shown).chain(left).chain(services).collect();
+    news.into_iter().for_each(|news| view.show(news));
 }
 
-pub(super) fn is_tried(view: &mut View, connector: ConnectorId, by: DeviceId, on: &[DeviceId]) {
+pub(super) fn is_tried(view: &mut View, whose: Whose, by: DeviceId, on: &[DeviceId]) {
     let state = view.mine_mut::<State>();
-    state.couldnt_try.remove(&connector);
-    state.is_no_longer_tried(connector, by, |_| true);
+    state.couldnt_try.remove(&whose);
+    state.is_no_longer_tried(whose, by, |_| true);
     for worker in on {
-        let its = state.trying.entry((connector, *worker)).or_default();
+        let its = state.trying.entry((whose, *worker)).or_default();
         its.insert(by);
     }
     show_each(view);
 }
 
-pub(super) fn was_tried(view: &mut View, connector: ConnectorId, by: DeviceId, on: DeviceId) {
+pub(super) fn was_tried(view: &mut View, whose: Whose, by: DeviceId, on: DeviceId) {
     let state = view.mine_mut::<State>();
-    state.is_no_longer_tried(connector, by, |worker| worker == on);
+    state.is_no_longer_tried(whose, by, |worker| worker == on);
     show_each(view);
 }
 
-pub(super) fn isnt_tried(view: &mut View, connector: ConnectorId, by: DeviceId) {
+pub(super) fn isnt_tried(view: &mut View, whose: Whose, by: DeviceId) {
     let state = view.mine_mut::<State>();
-    state.is_no_longer_tried(connector, by, |_| true);
+    state.is_no_longer_tried(whose, by, |_| true);
     show_each(view);
 }
 
 impl State {
-    fn is_no_longer_tried(
-        &mut self,
-        connector: ConnectorId,
-        by: DeviceId,
-        there: impl Fn(DeviceId) -> bool,
-    ) {
+    fn is_no_longer_tried(&mut self, whose: Whose, by: DeviceId, there: impl Fn(DeviceId) -> bool) {
         for ((its, worker), all) in &mut self.trying {
-            if *its == connector && there(*worker) {
+            if *its == whose && there(*worker) {
                 all.remove(&by);
             }
         }
@@ -371,16 +453,16 @@ impl State {
     }
 }
 
-pub(super) fn couldnt_try(view: &mut View, connector: ConnectorId, why: &str) {
+pub(super) fn couldnt_try(view: &mut View, whose: Whose, why: &str) {
     let why = shortened(&seen::on_one_line(why), LONGEST_PROBLEM);
     let state = view.mine_mut::<State>();
-    state.couldnt_try.insert(connector, why);
+    state.couldnt_try.insert(whose, why);
     show_each(view);
 }
 
-pub(super) fn could_try(view: &mut View, connector: ConnectorId) {
+pub(super) fn could_try(view: &mut View, whose: Whose) {
     let state = view.mine_mut::<State>();
-    if state.couldnt_try.remove(&connector).is_some() {
+    if state.couldnt_try.remove(&whose).is_some() {
         show_each(view);
     }
 }

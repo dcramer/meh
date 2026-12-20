@@ -1,3 +1,5 @@
+mod services;
+
 use super::*;
 use crate::gateway::{
     base::secrets::SecretId,
@@ -15,7 +17,7 @@ use meh_link::api::{
     connectors::{GetConnector, RemoveConnector},
     settings::{Change, Grouped},
 };
-use meh_proto::id::ProfileId;
+use meh_proto::id::{ConnectorId, ProfileId};
 use std::{
     pin::Pin,
     task::{Context, Poll},
@@ -231,7 +233,9 @@ impl Office {
             "tokens": {"access": "access-old", "refresh": refresh, "ends_ms": ends_ms},
         });
         let connector = connector();
-        let id = SecretId::SignIn { connector };
+        let id = SecretId::SignIn {
+            whose: connector.into(),
+        };
         let mut core = self.bench.gateway.core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             Ok(step.secrets().set(&id, session.to_string(), None)?)
@@ -241,7 +245,7 @@ impl Office {
 
     fn leads(&self) -> String {
         let settings = self.bench.gateway.index().state;
-        of(&settings, connector()).unwrap().leads()
+        of(&settings, connector().into()).unwrap().leads()
     }
 
     async fn asks(&self, by: usize, thread: ThreadId, method: &str, params: Value) -> Answer {
@@ -259,14 +263,15 @@ impl Office {
     fn told(&self) -> ConnectorUse {
         let core = self.bench.gateway.core();
         let index = &core.index;
-        let serving = of(&index.state, connector()).unwrap();
+        let serving = of(&index.state, connector().into()).unwrap();
         let services = &core.parts.connectors.services;
-        services.use_of(connector(), &serving)
+        services.use_of(connector().into(), &serving)
     }
 
     fn kept(&self) -> Vec<Call> {
         self.bench.gateway.with(|core| {
-            let read = |db: &rusqlite::Connection| Ok(connector_calls::of(db, connector(), 9)?);
+            let read =
+                |db: &rusqlite::Connection| Ok(connector_calls::of(db, connector().into(), 9)?);
             core.view().read(read).unwrap()
         })
     }
@@ -479,7 +484,7 @@ async fn a_check_that_failed_is_forgotten_once_a_call_works() {
     let gateway = &office.bench.gateway;
     let trouble = || gateway.index().connectors[&connector()].trouble.len();
     let couldnt = super::super::state::couldnt_try;
-    gateway.with(|core| couldnt(&mut core.view(), connector(), "it's down"));
+    gateway.with(|core| couldnt(&mut core.view(), connector().into(), "it's down"));
     assert_eq!(trouble(), 1);
     office.calls("find").await.unwrap();
     assert_eq!(trouble(), 0);
@@ -528,7 +533,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
     };
     office.bench.gateway.clone().set(add).unwrap();
     let settings = office.bench.gateway.index().state;
-    let connector = of(&settings, another).unwrap().leads();
+    let connector = of(&settings, another.into()).unwrap().leads();
     let asked = AskConnector {
         thread: office.thread,
         connector,
@@ -561,7 +566,7 @@ async fn devices_no_longer_say_how_a_service_does_nor_what_it_was_asked() {
     assert!(said.is_empty());
     assert_eq!(index.connectors[&connector()].trouble, []);
     let caller = || gateway.lets_in(gateway.id(), &[meh_link::api::Scope::Admin]);
-    let connector = connector();
+    let connector = connector().into();
     let asked = GetConnector { connector };
     let page = super::super::requests::get_connector(gateway.clone(), caller().unwrap(), asked);
     let page = page.await.unwrap();

@@ -387,7 +387,8 @@ async function turn(run, words, handover) {
       const calls = (name, args) => server(run, 'connectors', `${of}_${name}`, args);
       if (!times) await calls('show_ticket', { number: '12' });
       for (let at = 1; at <= times; at++) {
-        if (at % 6 === 2) await calls('close_ticket', { number: `${at}`, reason: 'No' });
+        if (of === 'sentry') await calls('search_issues', { query: 'is:unresolved' });
+        else if (at % 6 === 2) await calls('close_ticket', { number: `${at}`, reason: 'No' });
         else if (at % 6 === 5) await calls('make_ticket', { title: 'Safari', body: 'It fails' });
         else await calls('find_tickets', { text: 'Safari' });
       }

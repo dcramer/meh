@@ -37,7 +37,7 @@ fn drawn(icon: &Picture, size: Pixels, cx: &App) -> Div {
         .child(picture)
 }
 
-fn tile(glyph: &str, size: Pixels, cx: &App) -> Div {
+pub fn tile(glyph: &str, size: Pixels, cx: &App) -> Div {
     let look = look(cx);
     let glyph = ui::icon(glyph).size(size * 0.5).text_color(look.quiet);
     space(size)

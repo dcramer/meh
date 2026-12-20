@@ -2,24 +2,25 @@ use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use std::{
-    collections::BTreeMap,
-    fmt::Write as _,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
 
+mod account;
 mod brings;
+mod id;
 mod program;
 
+pub use account::Account;
 pub use brings::{Brings, Tools};
-pub use program::{Program, in_root};
+pub use id::{ExtensionId, NotAnExtension};
+pub use program::{Program, Server, Service, in_root};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 1;
+pub const API: u32 = 2;
 
+const SINCE_ACCOUNTS: u32 = 2;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -155,42 +156,134 @@ impl Needs {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Panel {
     pub name: String,
     pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "Said")]
 pub struct Ours {
     pub api: u32,
-    #[serde(default)]
     pub panel: Option<Panel>,
-    #[serde(default)]
     pub page: Option<Panel>,
-    #[serde(default)]
     pub screens: Option<Panel>,
-    #[serde(default)]
     pub opens: Option<String>,
-    #[serde(default, alias = "may")]
     pub scopes: Scopes,
-    #[serde(default)]
     pub needs: Option<Needs>,
-    #[serde(default)]
     pub checks: bool,
+    pub account: Option<Account>,
+    is_named: bool,
+    shown_as: Panel,
+    others: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Said {
+    api: u32,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    panel: Option<Panel>,
+    #[serde(default)]
+    page: Option<Panel>,
+    #[serde(default)]
+    screens: Option<Panel>,
+    #[serde(default)]
+    opens: Option<String>,
+    #[serde(default, alias = "may")]
+    scopes: Scopes,
+    #[serde(default)]
+    needs: Option<Needs>,
+    #[serde(default)]
+    checks: bool,
+    #[serde(default)]
+    account: Option<Account>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
+impl From<Said> for Ours {
+    fn from(said: Said) -> Self {
+        let Said {
+            api,
+            name,
+            icon,
+            panel,
+            page,
+            screens,
+            opens,
+            scopes,
+            needs,
+            checks,
+            account,
+            others,
+        } = said;
+        let is_named = name.is_some() || icon.is_some();
+        let top = Panel {
+            name: name.unwrap_or_default(),
+            icon: icon.unwrap_or_default(),
+        };
+        let called = |its: Panel| Panel {
+            name: Some(its.name)
+                .filter(|it| !it.is_empty())
+                .unwrap_or(top.name.clone()),
+            icon: Some(its.icon)
+                .filter(|it| !it.is_empty())
+                .unwrap_or(top.icon.clone()),
+        };
+        let [panel, page, screens] = [panel, page, screens].map(|it| it.map(called));
+        let part = panel.as_ref().or(page.as_ref()).or(screens.as_ref());
+        let or_its = |own: &String, its: fn(&Panel) -> &String| match (own.is_empty(), part) {
+            (true, Some(part)) => its(part).clone(),
+            _ => own.clone(),
+        };
+        let shown_as = Panel {
+            name: or_its(&top.name, |its| &its.name),
+            icon: or_its(&top.icon, |its| &its.icon),
+        };
+        Self {
+            shown_as,
+            api,
+            panel,
+            page,
+            screens,
+            opens,
+            scopes,
+            needs,
+            checks,
+            account,
+            is_named,
+            others,
+        }
+    }
+}
+
 impl Ours {
     pub fn shown_as(&self) -> &Panel {
-        static NONE: LazyLock<Panel> = LazyLock::new(Panel::default);
-        let first = self.panel.as_ref().or(self.page.as_ref());
-        first.or(self.screens.as_ref()).unwrap_or(&NONE)
+        &self.shown_as
+    }
+
+    pub fn tab(&self) -> &Panel {
+        self.panel.as_ref().unwrap_or(&self.shown_as)
+    }
+
+    fn needs_code(&self) -> bool {
+        self.panel.is_some() || self.page.is_some() || (self.screens.is_none() && !self.is_named)
     }
 
     fn is_all_known(&self) -> Result<(), String> {
         if self.api > API {
             return Err("it's made for a newer meh".to_owned());
+        }
+        if self.api < SINCE_ACCOUNTS && (self.is_named || self.account.is_some()) {
+            return Err(needs_api("account, name and icon"));
+        }
+        if self.account.as_ref().is_some_and(|its| !its.can_sign_in()) {
+            return Err(format!("{MANIFEST}: account: client is empty"));
         }
         match self.others.keys().find(|field| *field != FOR_OLDER) {
             Some(field) => Err(format!(
@@ -199,6 +292,10 @@ impl Ours {
             None => Ok(()),
         }
     }
+}
+
+fn needs_api(what: &str) -> String {
+    format!("{MANIFEST}: {what} need \"api\": {SINCE_ACCOUNTS}")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,7 +418,17 @@ impl Package {
     }
 
     pub fn is_all_known(&self) -> Result<(), String> {
-        ours_in(&self.manifest)?.is_all_known()
+        let ours = ours_in(&self.manifest)?;
+        ours.is_all_known()?;
+        let has_service = self.service()?.is_some();
+        if has_service && ours.api < SINCE_ACCOUNTS {
+            return Err(needs_api("servers at an address"));
+        }
+        if ours.account.is_some() && !has_service {
+            let why = format!("{SERVERS} has no server at an address, so nothing would use it");
+            return Err(format!("{MANIFEST}: account: {why}"));
+        }
+        Ok(())
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -334,15 +441,25 @@ impl Package {
         self.manifest.len() + self.code.len() + files <= Self::LARGEST
     }
 
-    pub fn program(&self) -> Result<Option<Program>, String> {
+    pub fn server(&self) -> Result<Option<Server>, String> {
         let Some(servers) = self.files.get(SERVERS) else {
             return Ok(None);
         };
-        let it = Program::read(servers).map_err(|why| format!("{SERVERS}: {why}"))?;
-        if let Some(file) = it.files().find(|file| !self.files.contains_key(*file)) {
+        let it = Server::read(servers).map_err(|why| format!("{SERVERS}: {why}"))?;
+        if let Server::Program(program) = &it
+            && let Some(file) = program.files().find(|file| !self.files.contains_key(*file))
+        {
             return Err(format!("{SERVERS}: there's no {file}"));
         }
         Ok(Some(it))
+    }
+
+    pub fn program(&self) -> Result<Option<Program>, String> {
+        Ok(self.server()?.and_then(Server::program))
+    }
+
+    pub fn service(&self) -> Result<Option<Service>, String> {
+        Ok(self.server()?.and_then(Server::service))
     }
 
     pub fn mark(&self) -> String {
@@ -381,6 +498,8 @@ pub struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<Service>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Arc<str>>,
@@ -393,9 +512,24 @@ impl Kept {
             mark: package.mark(),
             release: package.release.clone(),
             installation: None,
+            service: package.service().ok().flatten(),
             code: None,
             files: BTreeMap::new(),
         }
+    }
+
+    pub fn account(&self) -> Option<Account> {
+        ours_in(&self.manifest).ok()?.account
+    }
+
+    pub fn needs_its_account(&self) -> bool {
+        let (account, service) = (self.account(), self.service.as_ref());
+        let word = |service: &Service| account?.word_for(service.host()).map(drop);
+        service.and_then(word).is_some()
+    }
+
+    pub fn is_known_to(&self, api: u32) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
     }
 
     #[must_use]
@@ -417,13 +551,8 @@ impl Kept {
     }
 }
 
-fn has_code(manifest: &str) -> bool {
-    let read: Result<Value, _> = serde_json::from_str(manifest);
-    read.is_ok_and(|it| {
-        let its = &it["extensions"]["tools.meh"];
-        let draws = ["panel", "page"].iter().any(|it| !its[*it].is_null());
-        draws || its["screens"].is_null()
-    })
+fn needs_code(manifest: &str) -> bool {
+    ours_in(manifest).is_ok_and(|ours| ours.needs_code())
 }
 
 pub struct InFolder {
@@ -472,7 +601,7 @@ impl InFolder {
         let (manifest, code) = (looking.text(MANIFEST).await?, looking.text(CODE).await?);
         let mut files = BTreeMap::new();
         if let Ok(servers) = looking.text(SERVERS).await? {
-            if let Ok(program) = Program::read(&servers) {
+            if let Ok(Server::Program(program)) = Server::read(&servers) {
                 for file in program.files() {
                     if let Ok(found) = looking.text(file).await? {
                         files.insert(file.to_owned(), found);
@@ -483,7 +612,7 @@ impl InFolder {
         }
         let main = manifest.and_then(|manifest| {
             let code = match code {
-                Err(_) if !has_code(&manifest) => Arc::default(),
+                Err(_) if !needs_code(&manifest) => Arc::default(),
                 code => code?,
             };
             Ok((manifest, code))
@@ -621,6 +750,88 @@ mod tests {
         let newer = package(json!({"api": API + 1, "microphone": true}));
         let why = "it's made for a newer meh".to_owned();
         assert_eq!(newer.is_all_known(), Err(why));
+    }
+
+    fn sentry(its: &Value, url: &str) -> Package {
+        let manifest = json!({"extensions": {"tools.meh": its}});
+        let server = json!({"mcpServers": {"sentry": {"type": "http", "url": url}}});
+        let mut it = Package::new(manifest.to_string(), "");
+        it.files
+            .insert(SERVERS.to_owned(), server.to_string().into());
+        it
+    }
+
+    #[test]
+    fn one_with_an_account_or_a_service_says_that_it_needs_a_newer_meh() {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"mcp.acme.dev": "Bearer"}});
+        let its = json!({"api": 2, "name": "Acme", "icon": "acme", "account": account});
+        let at = "https://mcp.acme.dev/mcp";
+        let it = sentry(&its, at);
+        assert_eq!(it.is_all_known(), Ok(()));
+        let ours = ours_in(&it.manifest).unwrap();
+        assert_eq!((&*ours.shown_as().name, ours.needs_code()), ("Acme", false));
+        let kept = Kept::without_files(&it);
+        assert_eq!(kept.service.as_ref().unwrap().url, at);
+        assert!(kept.account().is_some());
+
+        let elsewhere = sentry(&its, "https://mcp.other.dev/mcp");
+        assert_eq!(elsewhere.is_all_known(), Ok(()));
+        let with_a_key = sentry(&its, "https://mcp.acme.dev/mcp?key=1");
+        assert!(
+            with_a_key
+                .is_all_known()
+                .unwrap_err()
+                .contains("without a ?")
+        );
+        let mut without = it;
+        without.files.clear();
+        let why = without.is_all_known().unwrap_err();
+        assert!(why.contains("no server at an address"), "{why}");
+
+        let mut older = its.clone();
+        older["api"] = json!(1);
+        for its in [older, json!({"api": 1})] {
+            let why = sentry(&its, at).is_all_known().unwrap_err();
+            assert!(why.contains(r#""api": 2"#), "{why}");
+        }
+        let mut nobody = its;
+        nobody["account"]["client"] = json!("");
+        let why = sentry(&nobody, at).is_all_known().unwrap_err();
+        assert!(why.contains("client is empty"), "{why}");
+    }
+
+    #[test]
+    fn a_name_and_an_icon_are_said_once() {
+        let its = json!({"api": 2, "name": "Toy", "icon": "box", "panel": {},
+            "screens": {"name": "Live"}});
+        let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+        let ours = ours_in(&manifest).unwrap();
+        let panel = |name: &str| {
+            Some(Panel {
+                name: name.into(),
+                icon: "box".into(),
+            })
+        };
+        assert_eq!((ours.panel, ours.screens), (panel("Toy"), panel("Live")));
+    }
+
+    #[test]
+    fn what_it_is_called_comes_before_what_its_parts_are() {
+        let shown = |its: Value| {
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            let ours = ours_in(&manifest).unwrap();
+            [ours.shown_as(), ours.tab()].map(|it| format!("{} {}", it.name, it.icon))
+        };
+        let page = json!({"name": "Issues", "icon": "bug"});
+        let its = json!({"api": 2, "name": "Sentry", "icon": "sentry", "page": page});
+        assert_eq!(shown(its), ["Sentry sentry", "Sentry sentry"]);
+        let its = json!({"api": 2, "name": "Sentry", "panel": page});
+        assert_eq!(shown(its), ["Sentry bug", "Issues bug"]);
+        assert_eq!(
+            shown(json!({"api": 1, "page": page})),
+            ["Issues bug", "Issues bug"]
+        );
     }
 
     #[test]

@@ -1,3 +1,34 @@
+import { createHash } from 'node:crypto';
+
+const SCOPES = ['org', 'project', 'team', 'member', 'event'].flatMap((what) => ['read', 'write', 'admin'].map((may) => `${what}:${may}`));
+const MORE = ['project:releases', 'project:distribution', 'org:integrations', 'org:ci', 'alerts:read', 'alerts:write', 'dashboard:read', 'dashboard:write', 'saved_query:read', 'saved_query:write'];
+const EXISTS = new Set([...SCOPES, ...MORE]);
+
+let asked;
+let last = 0;
+const access = (at) => `sntryu_pretend_${at}`;
+const renews = (at) => `sntryr_pretend_${at}`;
+
+export const letsIn = (key) => key === `Sentry-Bearer ${access(last)}`;
+
+export function authorizes(it) {
+  const scopes = it.get('scope').split(' ');
+  const isRight = it.get('client_id') && it.get('response_type') === 'code' && it.get('code_challenge_method') === 'S256' && it.get('code_challenge')?.length === 43 && scopes.every((scope) => EXISTS.has(scope));
+  if (isRight) asked = { client: it.get('client_id'), challenge: it.get('code_challenge'), scope: scopes.join(' ') };
+  return isRight;
+}
+
+export function grants(it) {
+  const proves = () => createHash('sha256').update(it.get('code_verifier') ?? '').digest('base64url') === asked.challenge;
+  const isRight = {
+    authorization_code: () => it.get('code') === 'pretend' && proves(),
+    refresh_token: () => !it.has('scope') && it.get('refresh_token') === renews(last),
+  }[it.get('grant_type')];
+  if (!asked || it.has('client_secret') || it.get('client_id') !== asked.client || !isRight?.()) return undefined;
+  last += 1;
+  return { access_token: access(last), refresh_token: renews(last), expires_in: 2592000, scope: asked.scope, user: { id: '1', name: 'Dana', email: 'dana@acme.example' } };
+}
+
 const reads = { readOnlyHint: true };
 const tools = ['find_organizations', 'find_projects', 'search_issues', 'get_issue_details'];
 

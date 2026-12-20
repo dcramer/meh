@@ -14,7 +14,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{Package, Program, SERVERS, Works, in_root, is_name, is_own, name_of},
+    extension::{Package, SERVERS, Server, Works, in_root, name_of},
     hlc::Stamp,
     id::ThreadId,
 };
@@ -57,7 +57,8 @@ impl Ready {
 
     async fn starts(&self, name: &str, more: Environment) -> Result<Start, String> {
         let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
-        let program = Program::read(&servers)?;
+        let program = Server::read(&servers)?.program();
+        let program = program.ok_or("it has no program")?;
         let mut environment = more;
         environment.extend(search_path::now().await);
         let mut start = Start {
@@ -148,7 +149,7 @@ impl Desk {
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
         let (all, folder) = (self.home().extensions(), here::folder_of(&state, id));
-        let root = all.join(CODE).join(name_of(id)).join(mark);
+        let root = all.join(CODE).join(here::code_of(id)).join(mark);
         let data = all.join(DATA).join(thread.to_string()).join(&folder);
         let cache = all.join(CACHE).join(folder);
         let ready = Ready {
@@ -177,7 +178,7 @@ impl Desk {
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {
-            root: all.join(CODE).join(name).join(mark),
+            root: all.join(CODE).join(here::code_of(id)).join(mark),
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,
@@ -185,10 +186,6 @@ impl Desk {
         ready.unpack(package.clone()).await?;
         ready.check(name).await
     }
-}
-
-pub fn has_a_fine_name(id: &str) -> bool {
-    is_own(id) && is_name(name_of(id))
 }
 
 fn unpack(package: &Package, root: &Path) -> io::Result<()> {

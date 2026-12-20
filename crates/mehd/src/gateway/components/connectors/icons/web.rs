@@ -1,153 +1,36 @@
-mod nat64;
-
 use super::{
     drawing::{Drawn, Found, draw},
     page::{HEAD_ENDS, icons_named, is_short},
     whose,
 };
-use crate::gateway::shared::trouble::{self, Trouble};
-use meh_link::{
-    listen::{is_nearby, is_public},
-    pretend, tls,
+use crate::{
+    gateway::shared::trouble::{self, Trouble},
+    internet::{Internet, is_usual},
 };
 use reqwest::{
-    Client, ClientBuilder, Response, StatusCode,
-    dns::{Addrs, Name, Resolve, Resolving},
-    header::LOCATION,
-    redirect::Policy,
+    Response, StatusCode,
+    header::{LOCATION, USER_AGENT},
 };
-use std::{
-    ffi::OsString,
-    fmt, io,
-    net::{IpAddr, SocketAddr},
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use tracing::field::Empty;
-use url::{Host, Url};
+use url::Url;
 
-const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 const TAKES_AT_MOST: Duration = Duration::from_secs(10);
 const REDIRECTS: usize = 4;
 const LARGEST_ICON: usize = 512 * 1024;
 const LARGEST_PAGE: usize = 256 * 1024;
 const GOOD_SIDE: u32 = 32;
 const AGENT: &str = "Mozilla/5.0 (compatible; icons/1.0)";
-const ENCRYPTED: u16 = 443;
-const PROXIES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
 const FOR_A_SERVICE: [&str; 3] = ["mcp.", "api.", "www."];
 
 const REFUSED: Trouble = Trouble::Limited("the site");
 const UNREACHABLE: Trouble = Trouble::Unreachable("the site");
 
-type Looking = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;
-type LookUp = Arc<dyn Fn(String) -> Looking + Send + Sync>;
-
-#[derive(Clone)]
-struct Names {
-    look_up: LookUp,
-    is_nearby: fn(IpAddr) -> bool,
-    pretend: Option<SocketAddr>,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("that name leads to no public address")]
-struct NotPublic;
-
-impl Names {
-    fn lets(&self, address: SocketAddr) -> bool {
-        let (ip, port) = (address.ip(), address.port());
-        Some(address) == self.pretend || port == ENCRYPTED && is_public(ip) && !(self.is_nearby)(ip)
-    }
-
-    async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
-        if !found.iter().any(IpAddr::is_ipv6) {
-            return;
-        }
-        let Ok(answers) = (self.look_up)(nat64::ASKED.to_owned()).await else {
-            return found.retain(IpAddr::is_ipv4);
-        };
-        let prefixes = nat64::prefixes(&answers);
-        found.retain(|address| match address {
-            IpAddr::V4(_) => true,
-            IpAddr::V6(v6) => {
-                let mut real = prefixes.iter().filter_map(|prefix| prefix.translates(*v6));
-                real.all(|v4| is_public(v4.into()))
-            }
-        });
-    }
-}
-
-impl Resolve for Names {
-    fn resolve(&self, name: Name) -> Resolving {
-        let (names, found) = (self.clone(), (self.look_up)(name.as_str().to_owned()));
-        Box::pin(async move {
-            let port = names.pretend.map_or(ENCRYPTED, |at| at.port());
-            let mut found = found.await?;
-            names.leave_translated(&mut found).await;
-            let all = found.into_iter();
-            let all = all.map(|address| SocketAddr::new(address, port));
-            let safe: Vec<_> = all.filter(|address| names.lets(*address)).collect();
-            if safe.is_empty() {
-                return Err(NotPublic.into());
-            }
-            Ok(Box::new(safe.into_iter()) as Addrs)
-        })
-    }
-}
-
-fn may_ask(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.host(), Some(Host::Domain(_)))
-        && is_short(url)
-}
-
-struct Internet {
-    client: Client,
-    names: Names,
-}
-
-impl Internet {
-    fn new(builder: ClientBuilder, names: Names) -> reqwest::Result<Self> {
-        let client = builder
-            .dns_resolver(names.clone())
-            .no_proxy()
-            .https_only(true)
-            .redirect(Policy::none())
-            .referer(false)
-            .user_agent(AGENT)
-            .connect_timeout(CONNECTS_WITHIN)
-            .pool_max_idle_per_host(0)
-            .build()?;
-        Ok(Self { client, names })
-    }
-}
-
-impl fmt::Debug for Internet {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the internet")
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Web {
-    internet: Option<Arc<Internet>>,
+    internet: Internet,
     working: Arc<Mutex<()>>,
-}
-
-fn is_behind_a_proxy(env: impl Fn(&str) -> Option<OsString>) -> bool {
-    let is_set = |name| env(name).is_some_and(|proxy| !proxy.is_empty());
-    PROXIES.into_iter().any(is_set)
-}
-
-async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
-    let found = tokio::net::lookup_host((name, ENCRYPTED)).await?;
-    Ok(found.map(|address| address.ip()).collect())
 }
 
 impl PartialEq for Web {
@@ -158,65 +41,29 @@ impl PartialEq for Web {
 
 impl Default for Web {
     fn default() -> Self {
-        Self::nowhere()
+        Self::on(Internet::nowhere())
     }
 }
 
 impl Web {
-    pub fn usual() -> Self {
-        match pretend::icons() {
-            Some(at) => Self::pretend(at, tls::internet_checked_here()),
-            None if is_behind_a_proxy(|name| std::env::var_os(name)) => Self::nowhere(),
-            None => {
-                let look_up: LookUp = Arc::new(|name| Box::pin(addresses_of(name)));
-                let names = Names {
-                    look_up,
-                    is_nearby,
-                    pretend: None,
-                };
-                Self::with(tls::internet_checked_here(), names)
-            }
-        }
-    }
-
-    pub fn nowhere() -> Self {
-        Self::on(None)
-    }
-
-    pub fn pretend(at: SocketAddr, builder: ClientBuilder) -> Self {
-        let look_up: LookUp = Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) }));
-        let names = Names {
-            look_up,
-            is_nearby,
-            pretend: Some(at),
-        };
-        Self::with(builder, names)
-    }
-
-    fn with(builder: ClientBuilder, names: Names) -> Self {
-        let made = Internet::new(builder, names);
-        if let Err(error) = &made {
-            meh_telemetry::report!(error, "couldn't get ready to ask for icons");
-        }
-        Self::on(made.ok())
-    }
-
-    fn on(internet: Option<Internet>) -> Self {
+    pub fn on(internet: Internet) -> Self {
         Self {
-            internet: internet.map(Arc::new),
+            internet,
             working: Arc::default(),
         }
     }
 
     pub fn asks_nobody(&self) -> bool {
-        self.internet.is_none()
+        !self.internet.looks_names_up_itself()
     }
 
     #[tracing::instrument(name = "icon.find", skip_all, fields(meh.found = Empty, meh.requests = Empty))]
     pub async fn icon_of(&self, site: &str) -> trouble::Result<Option<Drawn>> {
-        let internet = self.internet.as_ref().ok_or(UNREACHABLE)?;
+        if self.asks_nobody() {
+            return Err(UNREACHABLE);
+        }
         let mut look = Look {
-            internet,
+            internet: &self.internet,
             working: &self.working,
             is_listed: whose(site).is_some(),
             best: None,
@@ -344,13 +191,14 @@ impl Look<'_> {
     }
 
     async fn ask(&mut self, at: Url) -> Option<Response> {
-        if !may_ask(&at) || !self.may_show_from(&at) {
+        if !is_usual(&at) || !is_short(&at) || !self.may_show_from(&at) {
             return None;
         }
         self.requests += 1;
-        let reply = self.internet.client.get(at).send().await.ok()?;
+        let asking = self.internet.client()?.get(at);
+        let reply = asking.header(USER_AGENT, AGENT).send().await.ok()?;
         let from = reply.remote_addr()?;
-        let is_fine = self.internet.names.lets(from);
+        let is_fine = self.internet.lets(from);
         self.has_answered |= is_fine;
         is_fine.then_some(reply)
     }

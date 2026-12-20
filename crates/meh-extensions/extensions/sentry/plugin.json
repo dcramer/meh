@@ -1,0 +1,35 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sentry",
+  "description": "Its tools for your agents",
+  "homepage": "https://sentry.io/",
+  "extensions": {
+    "tools.meh": {
+      "api": 2,
+      "name": "Sentry",
+      "icon": "sentry",
+      "account": {
+        "authorize": "https://sentry.io/oauth/authorize/",
+        "token": "https://sentry.io/oauth/token/",
+        "client": "MEH_SENTRY_APP",
+        "scopes": [
+          "org:read",
+          "project:write",
+          "team:write",
+          "event:write",
+          "alerts:write",
+          "dashboard:read",
+          "dashboard:write",
+          "saved_query:read",
+          "saved_query:write"
+        ],
+        "hosts": {
+          "sentry.io": "Bearer",
+          "us.sentry.io": "Bearer",
+          "de.sentry.io": "Bearer",
+          "mcp.sentry.dev": "Sentry-Bearer"
+        }
+      }
+    }
+  }
+}

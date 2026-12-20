@@ -1,4 +1,5 @@
 mod offers;
+mod page;
 
 pub use offers::Seen;
 use offers::Take;
@@ -45,7 +46,7 @@ impl Shell {
         let rows = listed.map(|it| self.render_extension(it, cx));
         let rows: Vec<_> = rows.collect();
         let kept = &self.hub.read(cx).index.state.extensions;
-        let has_own = !kept.is_empty();
+        let has_own = kept.keys().any(|id| is_own(id));
         let new = self.fields.extensions.to_add(kept).into_iter();
         let more: Vec<_> = new
             .map(|offer| self.render_offered_extension(offer, cx))
@@ -82,7 +83,7 @@ impl Shell {
                 .detail(why)
                 .refused(true)
                 .show_some(self.extension_sign(&it.id, cx))
-                .show(self.more_of_extension(it.id, it.name, cx))
+                .show_some(is_own(&it.id).then(|| self.more_of_extension(it.id, it.name, cx)))
                 .render(cx);
         }
         let on = !self
@@ -103,7 +104,17 @@ impl Shell {
             .detail(it.about)
             .beside(it.brings_tools.then(|| self.brings_tools(&it.id, cx)))
             .below(self.on_its_devices(&it.id, cx))
-            .show_some(self.lacks(it.needs, cx));
+            .show_some(self.lacks(it.needs, cx))
+            .show_some(on.then(|| self.wants_its_account(&it.id, cx)).flatten());
+        let row = match self.settings_of(&it.id, cx) {
+            Some(id) => row.opens(
+                SharedString::from(format!("extension-{}", it.id)),
+                cx.listener(move |shell, _, window, cx| {
+                    shell.go(At::ExtensionSettings(id), window, cx);
+                }),
+            ),
+            None => row,
+        };
         let row = match is_own(&it.id) {
             true => row
                 .show_some(self.extension_sign(&it.id, cx))

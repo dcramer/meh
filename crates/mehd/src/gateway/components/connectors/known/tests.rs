@@ -87,7 +87,7 @@ fn each_site_of_datadog_is_datadog() {
     for site in sites {
         assert_eq!(site.url, format!("https://mcp.{}/v1/mcp", site.of));
     }
-    assert!(named("Sentry").sites().is_empty());
+    assert!(named("Linear").sites().is_empty());
 }
 
 fn site_at(url: &str) -> Option<String> {

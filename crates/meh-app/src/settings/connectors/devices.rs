@@ -13,7 +13,11 @@ use meh_client::{
 const BESIDE_THE_MARK: Pixels = px(36.);
 
 impl Shell {
-    pub(super) fn how_it_goes(&self, it: &Connector, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::settings) fn how_it_goes(
+        &self,
+        it: &Connector,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if it.wants_sign_in.is_some() || it.way_in.needs_you {
             return None;
         }

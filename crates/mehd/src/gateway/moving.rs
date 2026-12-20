@@ -5,10 +5,9 @@ pub use requests::routes;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::{agents, connectors, github},
+    components::{agents, github},
     save::While,
-    shared::devices::another_name,
-    shared::{access::Moving, settings::StagedSettings},
+    shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
 };
 use crate::{home::Home, log_error, update::trial};
@@ -220,7 +219,7 @@ impl Gateway {
     fn keeps_unsaved(&self) -> Result<()> {
         let saved = [
             agents::keep_unsaved(self),
-            connectors::keep_unsaved(self),
+            sign_ins::keep_unsaved(self),
             github::keep_unsaved(self),
         ];
         saved.into_iter().collect()

@@ -1,6 +1,9 @@
+use super::Token;
 use meh_link::seen;
 use regex::Regex;
+use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fmt::Write,
     sync::{Arc, Mutex},
@@ -29,13 +32,10 @@ struct Known {
 }
 
 impl Hidden {
-    pub fn new<'a>(
-        secrets: impl IntoIterator<Item = &'a String>,
-        token: Option<&'a String>,
-    ) -> Self {
+    pub fn new<'a>(secrets: impl IntoIterator<Item = &'a String>, token: Option<&Token>) -> Self {
         let mut known = Known {
             secrets: secrets.into_iter().cloned().collect(),
-            tokens: token.into_iter().cloned().collect(),
+            tokens: token.into_iter().map(|its| its.value.clone()).collect(),
             ..Known::default()
         };
         known.learn_how_theyre_written();
@@ -56,6 +56,10 @@ impl Hidden {
 
     pub fn out_of(&self, text: &str) -> String {
         self.0.lock().unwrap().out_of(&seen::lines(text))
+    }
+
+    pub fn leave(&self, answer: &mut Value) {
+        self.0.lock().unwrap().leave(answer);
     }
 
     pub fn out_of_at_most(&self, text: &str, most: usize) -> Start {
@@ -119,9 +123,37 @@ impl Known {
     }
 
     fn out_of(&self, text: &str) -> String {
-        match &self.written {
-            Some(written) => written.replace_all(text, HIDDEN).into_owned(),
-            None => text.to_owned(),
+        let without = self.without(text);
+        without.unwrap_or_else(|| text.to_owned())
+    }
+
+    fn without(&self, text: &str) -> Option<String> {
+        match self.written.as_ref()?.replace_all(text, HIDDEN) {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(without) => Some(without),
+        }
+    }
+
+    fn leave(&self, answer: &mut Value) {
+        match answer {
+            Value::String(text) => {
+                if let Some(without) = self.without(text) {
+                    *text = without;
+                }
+            }
+            Value::Array(all) => all.iter_mut().for_each(|it| self.leave(it)),
+            Value::Object(all) => {
+                all.values_mut().for_each(|it| self.leave(it));
+                let named = all
+                    .keys()
+                    .filter_map(|name| Some((name.clone(), self.without(name)?)));
+                for (name, without) in named.collect::<Vec<_>>() {
+                    if let Some(it) = all.remove(&name) {
+                        all.insert(without, it);
+                    }
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
     }
 }

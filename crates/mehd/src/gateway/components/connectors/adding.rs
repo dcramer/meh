@@ -44,7 +44,7 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
     gateway.with(|core| {
         let next = core.act(&caller, Keep::ForSure, |step| add(step, &asked, new))?;
         if next != Next::SignIn {
-            trying::again(&mut core.view(), &caller, id);
+            trying::again(&mut core.view(), &caller, id.into());
         }
         Ok(Added { next })
     })

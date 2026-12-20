@@ -9,17 +9,19 @@ pub enum Gain {
     Page,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Runs {
     Everywhere,
     OnAMac,
+    At(String),
 }
 
 impl Runs {
-    fn words(self) -> &'static str {
+    fn words(&self) -> String {
         match self {
-            Self::Everywhere => "on each of your devices",
-            Self::OnAMac => "only on a Mac",
+            Self::Everywhere => "on each of your devices".to_owned(),
+            Self::OnAMac => "only on a Mac".to_owned(),
+            Self::At(host) => format!("at {host}"),
         }
     }
 }
@@ -32,11 +34,14 @@ impl Gain {
             panel,
             page,
         } = brings;
-        let runs = match needs {
-            Some(Needs::Mac) => Runs::OnAMac,
-            None => Runs::Everywhere,
-        };
-        let tools = tools.map(|Tools { server }| Self::Tools { server, runs });
+        let tools = tools.map(|Tools { server, host }| Self::Tools {
+            server,
+            runs: match (host, needs) {
+                (Some(host), _) => Runs::At(host),
+                (None, Some(Needs::Mac)) => Runs::OnAMac,
+                (None, None) => Runs::Everywhere,
+            },
+        });
         let mut all: Vec<_> = tools.into_iter().collect();
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
@@ -74,9 +79,12 @@ mod tests {
             all.map(|it| Says::from(&it).to_string())
                 .collect::<Vec<_>>()
         };
-        let server = "phone".to_owned();
+        let tools = |host| {
+            let server = "phone".to_owned();
+            Some(Tools { server, host })
+        };
         let all = Brings {
-            tools: Some(Tools { server }),
+            tools: tools(None),
             screens: true,
             panel: true,
             page: true,
@@ -89,6 +97,9 @@ mod tests {
         ];
         assert_eq!(said(&all, Some(Needs::Mac)), [&[mac], &more[..]].concat());
         assert!(said(&all, None)[0].ends_with("on each of your devices"));
+        let tools = tools(Some("mcp.sentry.dev".to_owned()));
+        let far = Brings { tools, ..all };
+        assert!(said(&far, Some(Needs::Mac))[0].ends_with("phone, at mcp.sentry.dev"));
         assert!(said(&Brings::default(), None).is_empty());
     }
 }
