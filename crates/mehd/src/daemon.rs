@@ -22,7 +22,7 @@ use crate::{
         Updates,
         trial::{self, Trial},
     },
-    worker::Worker,
+    worker::{Worker, was_at_work},
 };
 use meh_link::{
     client::{Client, Paired},
@@ -103,18 +103,20 @@ impl Daemon {
             }
         }
         let mut store_acked = BTreeMap::new();
-        let mut unattached = vec![];
-        for thread in threads.into_keys() {
+        let mut cut_off = vec![];
+        for (thread, (_, summary)) in threads {
             if let Ok(local) = store.local(thread)
                 && let Some(run) = local.run
             {
                 store_acked.insert(run.id, run.acked);
             }
-            if !attached.sessions.contains_key(&thread) && !attached.scripts.contains_key(&thread) {
-                unattached.push(thread);
+            let goes_on =
+                attached.sessions.contains_key(&thread) || attached.scripts.contains_key(&thread);
+            if !goes_on && was_at_work(&summary, &store.handed(thread)?) {
+                cut_off.push(thread);
             }
         }
-        let _ = runtime.stop_processes(&unattached, None).await;
+        let _ = runtime.stop_processes(&cut_off, None).await;
         let worker = Worker::start_attached(store, agents.clone(), runtime.clone(), attached)?;
         let desk = Desk::new(
             config.device,

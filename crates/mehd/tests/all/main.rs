@@ -10,6 +10,7 @@ mod moving;
 mod news;
 mod place;
 mod real_github;
+#[cfg(target_os = "linux")]
 mod runner_orphans;
 mod runner_updates;
 mod running;

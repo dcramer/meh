@@ -143,7 +143,7 @@ answers and what worked around them.
 | --- | --- |
 | **`mehd`** | Databases, thread state, inbox, waits, installs, profiles, gateway link, HTTP connectors, and one-shot agent ops |
 | **`mehd runner`** | Live agent sessions, setup/cleanup scripts, local stdio connector/extension servers, screens, and terminals |
-| **`mehd runner --collect`** | On Linux, a runner's parent. It adopts and collects what the runner's programs leave behind, and stops what's left once the runner has ended |
+| **`mehd runner --collect`** | On Linux, a runner's parent. It adopts and collects what the runner's programs leave behind, and once the runner has ended stops what's left, except what threads left when an update replaced it |
 
 - **Wire compatibility is one-way:** a newer `mehd` speaks to an older runner (`mehd/src/runner/wire.rs`). Every extensible struct uses `#[serde(default)]`, unknown requests reply `Unsupported`, and wire tests check literal JSON in both directions.
 - **Numbered outputs and tool-call cache:** durable outputs are numbered per `run_id` and kept in the runner until `mehd` saves and acknowledges them. Tool calls carry `after_seq`, wait for that output to be saved, and save their answer in `threads.db` (`tool_calls`) in the same `Change` as what they changed.

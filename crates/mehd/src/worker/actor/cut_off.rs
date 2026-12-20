@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_proto::{
     event::{CutOff, EventKind},
-    thread::WaitsForYou,
+    thread::{Summary, WaitsForYou},
     words,
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
@@ -29,6 +29,14 @@ const WAITS: [Duration; MOST_CUT_OFFS] = if cfg!(test) {
 };
 const LONGEST_STEP: usize = 200;
 const MOST_STEPS: usize = 5;
+
+pub fn was_at_work(summary: &Summary, handed: &[String]) -> bool {
+    summary.as_stored().running || has_left_something(summary) || !handed.is_empty()
+}
+
+fn has_left_something(summary: &Summary) -> bool {
+    !summary.background.is_empty() || !summary.wake_ups.is_empty()
+}
 
 impl Actor {
     pub(super) fn account_is_ready(&self) -> bool {
@@ -113,8 +121,7 @@ impl Actor {
         let mut local = self.next_local();
         self.forget_agent(&mut local);
         let was_working = self.was_working();
-        let has_left = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        if !was_working && !has_left {
+        if !was_working && !has_left_something(&self.summary) {
             return self.keep(local);
         }
         let Some(wait) = wait_after_another(&mut local) else {

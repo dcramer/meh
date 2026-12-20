@@ -32,7 +32,7 @@ pub fn started(_leads_a_group: Option<u32>, _environment: &Environment) {}
 pub async fn remember_whose_is_what() {}
 
 #[cfg(not(target_os = "linux"))]
-pub use mac::started;
+pub use mac::{only_this_one_knows_whose_something_is, started};
 
 #[cfg(not(target_os = "linux"))]
 pub async fn remember_whose_is_what() {
@@ -55,7 +55,12 @@ pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
         for (pid, ()) in &of_the_thread {
             let pid_of_it = pid.to_string();
             if first_words(pid).iter().any(|word| is_it(word)) {
-                its.extend(pid_of_it.parse().map(under).unwrap_or_default());
+                its.extend(
+                    pid_of_it
+                        .parse()
+                        .map(|pid| under(&[pid]))
+                        .unwrap_or_default(),
+                );
                 its.insert(pid_of_it);
             }
         }
@@ -78,26 +83,54 @@ pub fn adopt_what_is_orphaned() {
 pub fn adopt_what_is_orphaned() {}
 
 pub fn stop_what_this_one_started(grace: Duration) {
-    stop_within(grace, || under(std::process::id()));
+    stop_within(grace, || under(&[std::process::id()]));
+}
+
+pub fn stop_what_no_thread_left(grace: Duration) {
+    let started_by = std::env::var(MARK).ok().and_then(|own| own.parse().ok());
+    let is_a_threads = |variable: &str| {
+        let thread = marked(variable)?;
+        (Some(thread) != started_by).then_some(())
+    };
+    stop_within(grace, || {
+        let own = under(&[std::process::id()]);
+        let left = all(is_a_threads).into_iter();
+        let left: Vec<_> = left
+            .filter_map(|(pid, ())| pid.to_string().parse().ok())
+            .collect();
+        let mut stays: BTreeSet<_> = left.iter().map(u32::to_string).collect();
+        stays.extend(under(&left));
+        own.into_iter().filter(|pid| !stays.contains(pid)).collect()
+    });
 }
 
 #[cfg(target_os = "linux")]
-fn under(top: u32) -> Vec<String> {
-    let mut parents = BTreeMap::<u32, Vec<u32>>::new();
+pub fn only_this_one_knows_whose_something_is() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn under(tops: &[u32]) -> Vec<String> {
+    let parents = parents();
+    let is_under = |id: &&u32| ancestors(&parents, **id).any(|parent| tops.contains(&parent));
+    parents
+        .keys()
+        .filter(is_under)
+        .map(u32::to_string)
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn parents() -> BTreeMap<u32, u32> {
     let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
-    for process in processes {
-        let stat = std::fs::read_to_string(process.path().join("stat")).unwrap_or_default();
-        if let Some((pid, parent)) = with_its_parent(&stat) {
-            parents.entry(parent).or_default().push(pid);
-        }
-    }
-    let (mut found, mut next) = (vec![], vec![top]);
-    while let Some(parent) = next.pop() {
-        let children = parents.remove(&parent).unwrap_or_default();
-        found.extend(children.iter().map(u32::to_string));
-        next.extend(children);
-    }
-    found
+    let stats = processes.filter_map(|it| std::fs::read_to_string(it.path().join("stat")).ok());
+    stats.filter_map(|stat| with_its_parent(&stat)).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn ancestors(parents: &BTreeMap<u32, u32>, id: u32) -> impl Iterator<Item = u32> {
+    let and_up = std::iter::successors(parents.get(&id).copied(), |id| parents.get(id).copied());
+    and_up.take(parents.len())
 }
 
 #[cfg(target_os = "linux")]
@@ -204,21 +237,47 @@ fn not_given_back(rollup: &str) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
-fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
-    let own = std::process::id().to_string();
-    let Ok(processes) = std::fs::read_dir("/proc") else {
-        return vec![];
+fn all<T: Copy>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
+    let own = std::process::id();
+    let parents = parents();
+    let others = parents.keys().filter(|id| **id != own);
+    let says: BTreeMap<_, _> = others
+        .filter_map(|id| Some((*id, said_by(*id, &read)?)))
+        .collect();
+    let whose = |id: u32| {
+        let and_up = std::iter::once(id).chain(ancestors(&parents, id));
+        let mut each = and_up.take_while(|id| *id != own);
+        each.find_map(|id| match says.get(&id)? {
+            Says::Nothing => None,
+            Says::AnotherThread => Some(None),
+            Says::This(found) => Some(Some(*found)),
+        })?
     };
-    processes
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.bytes().all(|b| b.is_ascii_digit()) && *name != own)
-        .filter_map(|pid| {
-            let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-            let mut variables = environment.split(|&b| b == 0);
-            let found = variables.find_map(|it| read(std::str::from_utf8(it).ok()?))?;
-            Some((pid, found))
-        })
-        .collect()
+    let found = says.keys().map(|id| Some((id.to_string(), whose(*id)?)));
+    found.flatten().collect()
+}
+
+#[cfg(target_os = "linux")]
+enum Says<T> {
+    Nothing,
+    AnotherThread,
+    This(T),
+}
+
+#[cfg(target_os = "linux")]
+fn said_by<T>(id: u32, read: impl Fn(&str) -> Option<T>) -> Option<Says<T>> {
+    let environment = std::fs::read(format!("/proc/{id}/environ")).ok()?;
+    let variables = environment.split(|&b| b == 0);
+    let variables = variables.filter_map(|it| std::str::from_utf8(it).ok());
+    if let Some(found) = variables.clone().find_map(read) {
+        return Some(Says::This(found));
+    }
+    let is_marked = variables.into_iter().any(|it| marked(it).is_some());
+    Some(if is_marked {
+        Says::AnotherThread
+    } else {
+        Says::Nothing
+    })
 }
 
 #[cfg(test)]
@@ -288,6 +347,32 @@ mod tests {
         assert_eq!(with_its_parent(stat), Some((42, 17)));
         assert_eq!(with_its_parent("42 (gone) Z 17 42 42 0"), None);
         assert_eq!(with_its_parent(""), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn what_lost_its_mark_belongs_to_what_started_it() {
+        let folder = meh_testing::Folder::new();
+        let started = folder.join("started");
+        let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
+        let path = started.display();
+        let script = format!(
+            "env -i sleep 600 & echo $! >> {path}
+             MEH_THREAD={other} sleep 600 & echo $! >> {path}; wait"
+        );
+        let mut server = start(ours, &script);
+        has_two(ours).await;
+        until(async || find(of(&[other])), |found| found.len() == 1).await;
+        let text = std::fs::read_to_string(&started).unwrap();
+        let [unmarked, others] = text.lines().collect::<Vec<_>>()[..] else {
+            panic!("{text}");
+        };
+        let its = BTreeSet::from_iter(find(of(&[ours])));
+        assert_eq!(its, [server.id().to_string(), unmarked.to_owned()].into());
+        assert_eq!(find(of(&[other])), [others]);
+        let reaper = std::thread::spawn(move || server.wait());
+        stop_all(&[ours, other]);
+        reaper.join().unwrap().unwrap();
     }
 
     #[tokio::test]

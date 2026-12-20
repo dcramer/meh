@@ -1527,6 +1527,7 @@ impl Runtime for Arc<Runners> {
                     .conn
                     .request::<RunnerRequest, RunnerReply>(&req)
                     .await;
+                self.spawn_drain_check(runner.id.clone());
             }
             Ok(())
         })
@@ -1542,6 +1543,9 @@ impl Runtime for Arc<Runners> {
                 .values()
                 .cloned()
                 .collect();
+            if runners.is_empty() {
+                return scripts::memory().await;
+            }
             let mut total = BTreeMap::<ThreadId, u64>::new();
             for runner in runners {
                 if let Ok(RunnerReply::Memory { memory }) = runner
@@ -1556,6 +1560,7 @@ impl Runtime for Arc<Runners> {
                             .or_insert(bytes);
                     }
                 }
+                self.spawn_drain_check(runner.id.clone());
             }
             Ok(total)
         })

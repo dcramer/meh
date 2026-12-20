@@ -1,4 +1,4 @@
-use super::{engine::SHUTDOWN_GRACE, server::RunnerArgs};
+use super::server::{Leaves, RunnerArgs};
 use crate::processes;
 use rustix::{
     io::Errno,
@@ -31,9 +31,9 @@ pub fn collect(args: &RunnerArgs) -> io::Result<()> {
         return Err(nobody_knows_of_it);
     }
     let runner = Pid::from_raw(runner.id().cast_signed());
-    let has_crashed = runner.and_then(collect_until_it_ends) != Some(0);
-    if !has_crashed {
-        processes::stop_what_this_one_started(SHUTDOWN_GRACE);
+    let said = runner.and_then(collect_until_it_ends);
+    if let Some(leaves) = said.and_then(Leaves::said_by) {
+        leaves.stop_the_rest();
         collect_what_has_ended();
     }
     Ok(())

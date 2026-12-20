@@ -110,6 +110,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       configDir: params.config_dir || process.env.HOME,
       env: params.env || {},
     });
+    const { configDir } = runs.get(params.run);
+    if (fs.existsSync(join(configDir, 'starts-slowly'))) {
+      fs.writeFileSync(join(configDir, 'starts'), '');
+      waitForFile(join(configDir, 'may-start'), () => writeLine({ id, result: {} }));
+      return;
+    }
     writeLine({ id, result: {} });
     return;
   }
@@ -130,14 +136,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     sendMsg(params.run, { type: 'system', subtype: 'status', status: 'requesting' });
 
     const bgBin = join(stateDir, 'bg-program');
-    if (text.includes('WITH_BG') && fs.existsSync(bgBin)) {
+    const leavesOne = text.includes('LEAVES_ONE');
+    if ((leavesOne || text.includes('WITH_BG')) && fs.existsSync(bgBin)) {
       const child = spawn(bgBin, ['600'], {
         env: { ...process.env, MEH_THREAD: info.thread },
         stdio: 'ignore',
-        detached: false,
+        detached: leavesOne,
       });
       fs.writeFileSync(join(stateDir, 'bg.pid'), String(child.pid));
-      sendMsg(params.run, {
+      if (!leavesOne) sendMsg(params.run, {
         type: 'system',
         subtype: 'background_tasks_changed',
         tasks: [{ task_id: 'bg1', task_type: 'local_bash', description: 'Keep running' }],
@@ -384,6 +391,15 @@ pub fn pid_is_alive(pid: u32) -> bool {
         .stderr(Stdio::null())
         .status();
     output.is_ok_and(|s| s.success())
+}
+
+pub fn runs(pid: u32) -> bool {
+    let pid = pid.to_string();
+    let asked = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid])
+        .output();
+    let state = asked.unwrap().stdout;
+    !state.is_empty() && !state.starts_with(b"Z")
 }
 
 pub fn parent_pid(pid: u32) -> u32 {
@@ -673,14 +689,26 @@ impl Instance {
         limits: Limits,
         threads_restored: bool,
     ) -> Self {
+        let own = Version::own();
+        Self::start_as(own, home, catalog, limits, threads_restored).await
+    }
+
+    async fn start_as(
+        version: Version,
+        home: &Home,
+        catalog: Arc<TestCatalog>,
+        limits: Limits,
+        threads_restored: bool,
+    ) -> Self {
         let host = RecordingHost::new();
         let tracked = Arc::new(TrackedHost {
             inner: host.clone(),
         });
-        let runners = Runners::new(
+        let runners = Runners::with_version(
             home.clone(),
             PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
             tracked,
+            version,
         );
         let attached = runners.attach_all(threads_restored).await.unwrap();
         let mut store = Store::open(&home.0.join("threads.db")).unwrap();
@@ -2810,4 +2838,136 @@ async fn attach_still_finds_a_runner_with_a_16_hex_id() {
     runners.close_connections();
     server.abort();
     let _ = std::fs::remove_file(&legacy_sock);
+}
+
+fn read_pid(file: &Path) -> u32 {
+    let text = std::fs::read_to_string(file).unwrap();
+    text.trim().parse().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_thread() {
+    let folder = meh_testing::Folder::new();
+    let home = Home(folder.join("home"));
+    std::fs::create_dir_all(&home.0).unwrap();
+    let repo = folder.repository("repo");
+    let trees = folder.join("trees");
+    std::fs::create_dir_all(&trees).unwrap();
+    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let state_dir = catalog.state_dir.clone();
+    let server = meh_testing::lasting_program(&folder);
+    std::os::unix::fs::symlink(server, state_dir.join("bg-program")).unwrap();
+    let mut guard = RunnersGuard(vec![]);
+    let inst1 = Instance::start(&home, catalog.clone(), Limits::default(), false).await;
+    guard.0.push(inst1.runners.clone());
+
+    let profile = catalog.claude_profile;
+    let new = new_thread(&repo, &trees, profile, "LEAVES_ONE", Setup::default());
+    let thread = inst1.worker.create(new).await.unwrap();
+    let is_over = |events: &[Event]| {
+        let ended = |event: &Event| matches!(event.kind, EventKind::TurnFinished { .. });
+        events.iter().any(ended)
+    };
+    wait_events(&inst1.worker, thread, is_over).await;
+    let left = read_pid(&state_dir.join("bg.pid"));
+    let run_dir = home.0.join("run");
+    let socket = find_runner_socket(&run_dir).unwrap();
+    let runner = read_pid(&run_dir.join(socket.replace(".sock", ".pid")));
+    let collector = cfg!(target_os = "linux").then(|| parent_pid(runner));
+    inst1.detach().await;
+
+    let sleeps_soon = Limits {
+        rests_after: std::time::Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let newer = Version::new(99, 0, 0);
+    let inst2 = Instance::start_as(newer, &home, catalog, sleeps_soon, false).await;
+    guard.0.push(inst2.runners.clone());
+    let old = async || runs(runner) || collector.is_some_and(runs);
+    meh_testing::until(old, |runs| !runs).await;
+    assert_eq!(find_runner_socket(&run_dir), None);
+    assert!(runs(left));
+    let memory = inst2.runners.runtime().memory().await.unwrap();
+    assert!(memory.contains_key(&thread), "{memory:?}");
+
+    let by_hand = meh_proto::event::Archived::ByHand;
+    inst2.worker.archive(thread, by_hand).await.unwrap();
+    let kept = mehd::worker::OnUnsaved::Keep;
+    let cleaned = inst2.worker.clean(thread, None, None, kept).await.unwrap();
+    assert_eq!(cleaned, mehd::worker::Cleanup::Removed);
+    assert!(!runs(left));
+    inst2.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() {
+    let folder = meh_testing::Folder::new();
+    let home = Home(folder.join("home"));
+    std::fs::create_dir_all(&home.0).unwrap();
+    let repo = folder.repository("repo");
+    let trees = folder.join("trees");
+    std::fs::create_dir_all(&trees).unwrap();
+    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let state_dir = catalog.state_dir.clone();
+    std::fs::write(state_dir.join("starts-slowly"), "").unwrap();
+    let mut guard = RunnersGuard(vec![]);
+    let inst1 = Instance::start(&home, catalog.clone(), Limits::default(), false).await;
+    guard.0.push(inst1.runners.clone());
+    let profile = catalog.claude_profile;
+    let new = new_thread(&repo, &trees, profile, "Go", Setup::default());
+    inst1.worker.create(new).await.unwrap();
+    let starts = state_dir.join("starts");
+    meh_testing::until(async || starts.exists(), |starts| *starts).await;
+    let run_dir = home.0.join("run");
+    let socket = find_runner_socket(&run_dir).unwrap();
+    let runner = read_pid(&run_dir.join(socket.replace(".sock", ".pid")));
+    inst1.detach().await;
+
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
+    let newer = Version::new(99, 0, 0);
+    let host = Arc::new(TrackedHost {
+        inner: RecordingHost::new(),
+    });
+    let next = Runners::with_version(home, program, host, newer);
+    guard.0.push(next.clone());
+    let attached = next.attach_all(false).await.unwrap();
+    assert!(attached.sessions.is_empty());
+    next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+    std::fs::write(state_dir.join("may-start"), "").unwrap();
+    let still_runs = async || {
+        next.runtime().memory().await.unwrap();
+        runs(runner)
+    };
+    meh_testing::until(still_runs, |runs| !runs).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mehd_that_starts_again_leaves_alone_what_a_sleeping_thread_left_running() {
+    let mut place = Place::with_a_gateway().await;
+    place.stop();
+    let node = place.folder.join("bin/node");
+    std::fs::remove_file(&node).unwrap();
+    std::os::unix::fs::symlink(real_node(), &node).unwrap();
+    std::fs::write(place.folder.join("agents/claude.mjs"), SCRIPTED_CLAUDE_MJS).unwrap();
+    place.start();
+    let is_up = |said: &Said| said.out.contains("Listening");
+    place.until("meh status", is_up).await;
+    let mut place = place.with_a_project().await;
+    let thread = place.start_a_thread("Say it", "Sleeps").await;
+    let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+    place.until_event(thread, ends).await;
+    place.stop();
+    place.stop_runners();
+
+    let mut left = Command::new(meh_testing::lasting_program(&place.folder))
+        .arg("600")
+        .env("MEH_THREAD", thread.to_string())
+        .spawn()
+        .unwrap();
+    place.start();
+    place.until("meh status", is_up).await;
+    let ended = left.try_wait().unwrap();
+    left.kill().unwrap();
+    left.wait().unwrap();
+    assert_eq!(ended, None);
 }

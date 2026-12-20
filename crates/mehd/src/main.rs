@@ -28,7 +28,7 @@ fn main() -> ExitCode {
         Begin::Service(asked) => asked,
         Begin::Runner(args) => {
             return match run_a_runner(args) {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(code) => code,
                 Err(error) => {
                     eprintln!("mehd runner: {error}");
                     ExitCode::FAILURE
@@ -60,16 +60,18 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_a_runner(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn run_a_runner(args: RunnerArgs) -> Result<ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     match args.part {
         Part::Starts => println!("{}", collector::start(&args)?),
         Part::Collects => collector::collect(&args)?,
         Part::Runs => {
             let mut runtime = tokio::runtime::Builder::new_multi_thread();
-            runtime.enable_all().build()?.block_on(server::run(args))?;
+            let runtime = runtime.enable_all().build()?;
+            let leaves = runtime.block_on(server::run(args))?;
+            return Ok(leaves.exit_code().into());
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

@@ -1,6 +1,7 @@
 use super::{
     CallContext, DurableOutput, EphemeralOutput, HostCall, NumberedOutput, ProgramMatch, RunId,
     ScriptId, SessionOutput, StartOutcome, StartSession, scripts,
+    server::Leaves,
     services::{LocalServices, ServiceCallbacks},
     transport::Connection,
     wire::{
@@ -38,7 +39,6 @@ use tokio::{
 };
 
 const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
-pub(super) const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 struct AttachedLink {
     id: u64,
@@ -195,7 +195,7 @@ pub struct Engine {
     screen_watches: Mutex<HashMap<String, AbortHandle>>,
     starting: AtomicUsize,
     attached_changed: Notify,
-    shutdown_tx: watch::Sender<bool>,
+    shutdown_tx: watch::Sender<Option<Leaves>>,
 }
 
 impl Engine {
@@ -205,7 +205,7 @@ impl Engine {
         run_dir: PathBuf,
         door: Arc<Door>,
     ) -> Arc<Self> {
-        let (shutdown_tx, _) = watch::channel(false);
+        let (shutdown_tx, _) = watch::channel(None);
         let screen_prefix = format!("s-{runner_id}-");
         Arc::new_cyclic(|weak: &std::sync::Weak<Self>| {
             let screen_engine = weak.clone();
@@ -293,8 +293,13 @@ impl Engine {
         }
     }
 
-    pub fn shutdown_rx(&self) -> watch::Receiver<bool> {
+    pub fn shutdown_rx(&self) -> watch::Receiver<Option<Leaves>> {
         self.shutdown_tx.subscribe()
+    }
+
+    fn is_attached_to(&self, conn_id: u64) -> bool {
+        let attached = self.attached.lock().unwrap();
+        attached.as_ref().is_some_and(|link| link.id == conn_id)
     }
 
     pub fn is_attached(&self) -> bool {
@@ -427,7 +432,7 @@ impl Engine {
             RunnerRequest::StartSession {
                 spec,
                 program_match,
-            } => self.start_session(*spec, program_match).await,
+            } => self.start_session(conn_id, *spec, program_match).await,
             RunnerRequest::Send {
                 run_id,
                 handover,
@@ -505,17 +510,21 @@ impl Engine {
                 RunnerReply::Ok
             }
             RunnerRequest::ShutdownIfEmpty => {
-                let empty = self.is_empty();
-                if empty {
+                let may_go = self.is_empty() && {
                     self.services.stop_all_servers().await;
-                    let _ = self.shutdown_tx.send(true);
+                    let only_we_know =
+                        meh_telemetry::blocking(processes::only_this_one_knows_whose_something_is);
+                    !only_we_know.await.unwrap_or(false) && self.is_empty()
+                };
+                if may_go {
+                    let _ = self.shutdown_tx.send(Some(Leaves::WhatThreadsLeft));
                 }
-                RunnerReply::Bool { value: empty }
+                RunnerReply::Bool { value: may_go }
             }
             RunnerRequest::Shutdown => {
                 self.end_all_sessions().await;
                 self.services.stop_all().await;
-                let _ = self.shutdown_tx.send(true);
+                let _ = self.shutdown_tx.send(Some(Leaves::Nothing));
                 RunnerReply::Ok
             }
             RunnerRequest::StartLocalServer { spec } => {
@@ -1012,6 +1021,7 @@ impl Engine {
 
     async fn start_session(
         self: &Arc<Self>,
+        asked_by: u64,
         spec: StartSession,
         program_match: Option<ProgramMatch>,
     ) -> RunnerReply {
@@ -1061,6 +1071,11 @@ impl Engine {
             Err(error) => return RunnerReply::StartSession(StartOutcome::Failed(error)),
         };
         match started {
+            LiveStart::Started { agent, .. } if !self.is_attached_to(asked_by) => {
+                let _ = agent.close().await;
+                let nobody_waits = "mehd left before it had started".to_owned();
+                RunnerReply::StartSession(StartOutcome::Failed(nobody_waits))
+            }
             LiveStart::Started { agent, outputs } => {
                 let session_id = agent.session();
                 let capabilities = agent.capabilities();
@@ -1557,13 +1572,15 @@ impl Engine {
             let mut scripts = self.scripts.lock().unwrap();
             scripts.drain().map(|(_, entry)| entry).collect()
         };
+        processes::remember_whose_is_what().await;
+        let mut threads = BTreeSet::new();
         for entry in scripts {
             if let Some(abort) = entry.abort {
+                threads.insert(entry.thread);
                 abort.abort();
             }
         }
         self.pending_calls.lock().unwrap().clear();
-        let mut threads = BTreeSet::new();
         for entry in &entries {
             threads.insert(entry.thread);
             let _ = tokio::time::timeout(INTERRUPTS_WITHIN, entry.agent.close()).await;
@@ -1573,16 +1590,13 @@ impl Engine {
         self.push_using_paths();
     }
 
-    pub async fn stop_all(&self) {
+    pub async fn stop_all(&self, leaves: Leaves) {
         for (_, abort) in self.screen_watches.lock().unwrap().drain() {
             abort.abort();
         }
         self.end_all_sessions().await;
         self.services.stop_all().await;
-        let _ = meh_telemetry::blocking(|| {
-            processes::stop_what_this_one_started(SHUTDOWN_GRACE);
-        })
-        .await;
+        let _ = meh_telemetry::blocking(move || leaves.stop_the_rest()).await;
     }
 }
 

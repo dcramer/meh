@@ -4,6 +4,8 @@ mod output;
 pub mod plans;
 mod slots;
 
+pub use actor::cut_off::was_at_work;
+
 use crate::{
     adapter::{Catalog, ItsSkills},
     aside::Aside,

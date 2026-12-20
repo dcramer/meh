@@ -1,7 +1,6 @@
 use crate::{
     asks::{Asks, change},
     place::{Place, Said},
-    runner_updates::zombie_children_of,
 };
 use meh_link::{
     api::{Index, devices::GetIndex, settings::Change},
@@ -577,7 +576,10 @@ async fn an_update_collects_what_ended_and_nobody_waited_for() {
     place.until("meh update --from built --json", sent).await;
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
-    assert_eq!(zombie_children_of(pid), Vec::<String>::new());
+    assert_eq!(
+        crate::runner_updates::zombie_children_of(pid),
+        Vec::<String>::new()
+    );
 }
 
 #[cfg(target_os = "linux")]

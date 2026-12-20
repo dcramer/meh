@@ -1,4 +1,4 @@
-use super::{Environment, PROGRAM_AND_SCRIPT};
+use super::{Environment, PROGRAM_AND_SCRIPT, marked};
 use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
@@ -35,6 +35,15 @@ struct Seen {
 struct Own {
     id: u32,
     group: u32,
+}
+
+impl Own {
+    fn now() -> Self {
+        Self {
+            id: std::process::id(),
+            group: getpgrp().as_raw_pid().cast_unsigned(),
+        }
+    }
 }
 
 pub struct Pid {
@@ -74,21 +83,36 @@ pub fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
         .collect()
 }
 
-pub fn under(top: u32) -> Vec<String> {
+pub fn under(tops: &[u32]) -> Vec<String> {
     let everything = everything();
-    let is_under = |id: &&u32| ancestors(&everything, **id).any(|its| its.parent == top);
+    let is_under = |id: &&u32| ancestors(&everything, **id).any(|its| tops.contains(&its.parent));
     let found = everything.keys().filter(is_under);
     found.map(u32::to_string).collect()
 }
 
+pub fn only_this_one_knows_whose_something_is() -> bool {
+    has_to_be_told_whose(everything(), &mut GROUPS.lock().unwrap(), Own::now())
+}
+
+fn has_to_be_told_whose(mut everything: Everything, groups: &mut Groups, own: Own) -> bool {
+    let known = whose_is_what(&everything, groups, own);
+    everything.remove(&own.id);
+    for its in everything.values_mut().filter(|its| its.parent == own.id) {
+        its.parent = LAUNCHD;
+    }
+    let another = Own { id: 0, group: 0 };
+    let seen_by_another = whose_is_what(&everything, &mut Groups::new(), another);
+    let thread = |marks: &Marks| marks.iter().find_map(|mark| marked(mark));
+    known.iter().any(|(id, marks)| {
+        let knows = seen_by_another.get(id).and_then(thread);
+        thread(marks).is_some_and(|whose| knows != Some(whose))
+    })
+}
+
 fn marks_of_each() -> Vec<(Pid, Marks)> {
-    let own = Own {
-        id: std::process::id(),
-        group: getpgrp().as_raw_pid().cast_unsigned(),
-    };
     let mut groups = GROUPS.lock().unwrap();
     let everything = everything();
-    let found = whose_is_what(&everything, &mut groups, own).into_iter();
+    let found = whose_is_what(&everything, &mut groups, Own::now()).into_iter();
     found
         .map(|(number, marks)| {
             let its = &everything[&number];
@@ -254,5 +278,28 @@ mod tests {
             seen(22, 10, 22, None),
         ]);
         assert_eq!(of_a(&whose_is_what(&now, &mut groups, OWN)), [20, 21]);
+    }
+
+    #[test]
+    fn a_runner_may_go_once_another_finds_all_that_threads_left() {
+        let thread = format!("MEH_THREAD={}", meh_proto::id::ThreadId::made_at(1));
+        let ours = || marks([thread.clone()].into_iter());
+        let runner = seen(10, 1, 10, Some("MEH_HOME=/"));
+        let says_so = Everything::from([
+            runner.clone(),
+            seen(20, 10, 20, Some(&thread)),
+            seen(21, 20, 21, None),
+            seen(30, 1, 31, None),
+            seen(32, 1, 31, Some(&thread)),
+            seen(40, 10, 40, None),
+        ]);
+        let mut groups = Groups::from([(31, ours())]);
+        assert!(!has_to_be_told_whose(says_so, &mut groups, OWN));
+
+        for parent in [10, LAUNCHD] {
+            let hides = Everything::from([runner.clone(), seen(20, parent, 20, None)]);
+            let mut groups = Groups::from([(20, ours())]);
+            assert!(has_to_be_told_whose(hides, &mut groups, OWN), "{parent}");
+        }
     }
 }

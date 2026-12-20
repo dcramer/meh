@@ -3,6 +3,7 @@ use crate::{
     door::{self, Door},
     home::Home,
     log::Log,
+    processes,
 };
 use meh_link::release::Version;
 use std::{
@@ -15,6 +16,7 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 
 pub const DETACHED_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunnerArgs {
@@ -29,6 +31,35 @@ pub enum Part {
     Starts,
     Collects,
     Runs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    Nothing,
+    WhatThreadsLeft,
+}
+
+impl Leaves {
+    const ALL: [Self; 2] = [Self::Nothing, Self::WhatThreadsLeft];
+
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Nothing => 0,
+            Self::WhatThreadsLeft => 10,
+        }
+    }
+
+    pub fn said_by(code: i32) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|leaves| i32::from(leaves.exit_code()) == code)
+    }
+
+    pub fn stop_the_rest(self) {
+        match self {
+            Self::Nothing => processes::stop_what_this_one_started(SHUTDOWN_GRACE),
+            Self::WhatThreadsLeft => processes::stop_what_no_thread_left(SHUTDOWN_GRACE),
+        }
+    }
 }
 
 pub fn runner_socket(run_dir: &Path, id: &str) -> PathBuf {
@@ -57,7 +88,7 @@ pub fn cleanup_files(run_dir: &Path, id: &str) {
     }
 }
 
-pub async fn run(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error + Send + Sync>> {
     let home = Home(args.home);
     let log = Log::follow(&home);
     let _telemetry = meh_telemetry::start_logging_to("mehd-runner", log);
@@ -71,7 +102,7 @@ pub async fn run(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Sen
             _ = interrupt.recv() => {}
         }
     };
-    serve(
+    let leaves = serve(
         &home,
         args.id,
         args.program,
@@ -80,7 +111,7 @@ pub async fn run(args: RunnerArgs) -> Result<(), Box<dyn std::error::Error + Sen
         stop,
     )
     .await?;
-    Ok(())
+    Ok(leaves)
 }
 
 pub async fn serve<F>(
@@ -90,7 +121,7 @@ pub async fn serve<F>(
     version: Version,
     detached_timeout: Duration,
     stop: F,
-) -> io::Result<()>
+) -> io::Result<Leaves>
 where
     F: std::future::Future<Output = ()>,
 {
@@ -142,21 +173,26 @@ where
     };
 
     let wait_shutdown = async move {
-        let _ = shutdown.wait_for(|done| *done).await;
+        let asked = shutdown.wait_for(Option::is_some).await;
+        asked
+            .ok()
+            .and_then(|leaves| *leaves)
+            .unwrap_or(Leaves::Nothing)
     };
 
-    tokio::select! {
-        () = accept_loop => {}
-        () = wait_shutdown => {}
+    let leaves = tokio::select! {
+        () = accept_loop => Leaves::Nothing,
+        leaves = wait_shutdown => leaves,
         () = wait_detached_timeout(&engine, detached_timeout) => {
             tracing::info!(runner = %id, "runner exiting after detached timeout");
+            Leaves::Nothing
         }
-        () = stop => {}
-    }
+        () = stop => Leaves::Nothing,
+    };
 
-    engine.stop_all().await;
+    engine.stop_all(leaves).await;
     cleanup_files(&run_dir, &id);
-    Ok(())
+    Ok(leaves)
 }
 
 async fn wait_detached_timeout(engine: &Engine, timeout: Duration) {
