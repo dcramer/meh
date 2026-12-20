@@ -618,6 +618,21 @@ test("something in the background can be stopped without opening it", async () =
   assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
 });
 
+test("the time and Stop are centred on what a row in the background says, open or not", async () => {
+  const { tab } = await host.open("background");
+  const off = () => tab.run<number[]>(`
+    const row = document.querySelector(".task"), box = (what) => row.querySelector(what).getBoundingClientRect();
+    const last = row.querySelector("p").hidden ? ".act" : "p";
+    const middle = (box(".act").top + box(last).bottom) / 2;
+    return [".took", ".button"].map((what) => Math.abs((box(what).top + box(what).bottom) / 2 - middle));`);
+  const isCentred = async (when: string) => assert.ok((await off()).every((by) => by <= 1), `${when}: ${await off()}`);
+  await isCentred("one line");
+  await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("", null))} })`);
+  await isCentred("two lines");
+  await tab.run("document.querySelector('.task .act').click()");
+  await isCentred("open");
+});
+
 test("a long command in the background ends in an ellipsis, clear of its time", async () => {
   for (const width of [1000, 360]) {
     const { tab } = await host.open("backgroundLong", { width });
