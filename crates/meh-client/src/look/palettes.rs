@@ -131,6 +131,16 @@ static AYU_LIGHT: Palette = palette(
     0x5c6166,
     [0xf06b6c, 0x6cbf43, 0xe7a100, 0x21a1e2, 0xa176cb, 0x4abc96],
 );
+static SENTRY_DARK: Palette = palette(
+    [0x181225, 0x181225],
+    0xf9f8f9,
+    [0xfe4144, 0x92dd00, 0xfdb81b, 0x9e86ff, 0xff45a8, 0x3edcff],
+);
+static SENTRY_LIGHT: Palette = palette(
+    [0xffffff, 0xf6f6f8],
+    0x181225,
+    [0xfe4144, 0x008900, 0xee8019, 0x7553ff, 0xa737b4, 0x226dfc],
+);
 
 pub fn of(theme: Theme, system_is_dark: bool) -> &'static Palette {
     match theme {
@@ -154,5 +164,7 @@ pub fn of(theme: Theme, system_is_dark: bool) -> &'static Palette {
         Theme::RosePineDawn => &ROSE_PINE_DAWN,
         Theme::SolarizedLight => &SOLARIZED_LIGHT,
         Theme::AyuLight => &AYU_LIGHT,
+        Theme::SentryDark => &SENTRY_DARK,
+        Theme::SentryLight => &SENTRY_LIGHT,
     }
 }

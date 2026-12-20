@@ -13,6 +13,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
     case rosePine = "rose_pine"
     case solarizedDark = "solarized_dark"
     case ayuDark = "ayu_dark"
+    case sentryDark = "sentry_dark"
     case mehLight = "meh_light"
     case githubLight = "github_light"
     case oneLight = "one_light"
@@ -21,6 +22,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
     case gruvboxLight = "gruvbox_light"
     case solarizedLight = "solarized_light"
     case ayuLight = "ayu_light"
+    case sentryLight = "sentry_light"
 
     var id: String { rawValue }
 
@@ -38,6 +40,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
         case .rosePine: "Rosé Pine"
         case .solarizedDark: "Solarized Dark"
         case .ayuDark: "Ayu Dark"
+        case .sentryDark: "Sentry Dark"
         case .mehLight: "Meh Light"
         case .githubLight: "GitHub Light"
         case .oneLight: "One Light"
@@ -46,6 +49,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
         case .gruvboxLight: "Gruvbox Light"
         case .solarizedLight: "Solarized Light"
         case .ayuLight: "Ayu Light"
+        case .sentryLight: "Sentry Light"
         }
     }
 }
@@ -101,6 +105,7 @@ struct Look: Equatable, Sendable {
         case .rosePine: rosePine
         case .solarizedDark: solarizedDark
         case .ayuDark: ayuDark
+        case .sentryDark: sentryDark
         case .mehLight: mehLight
         case .githubLight: githubLight
         case .oneLight: oneLight
@@ -109,6 +114,7 @@ struct Look: Equatable, Sendable {
         case .gruvboxLight: gruvboxLight
         case .solarizedLight: solarizedLight
         case .ayuLight: ayuLight
+        case .sentryLight: sentryLight
         }
     }
 
@@ -530,6 +536,44 @@ struct Look: Equatable, Sendable {
         yours: Color(hex: 0x9a9996)
     )
 
+    static let sentryDark = Look(
+        isDark: true,
+        added: Color(hex: 0x9e86ff),
+        addedRow: Color(hex: 0x261e3b),
+        addedText: Color(hex: 0xc4bbff),
+        bar: Color(hex: 0x5f5870),
+        branch: Color(hex: 0x544e64),
+        code: Color(hex: 0xd6d5d9),
+        deep: Color(hex: 0x0f091c),
+        failed: Color(hex: 0xfe4144),
+        faint: Color(hex: 0xa6a3ad),
+        focus: Color(hex: 0xb0ecfd),
+        hover: Color(hex: 0x1a1326),
+        ink: Color(hex: 0x181225),
+        key: Color(hex: 0x4b455b),
+        line: Color(hex: 0x3c364c),
+        merged: Color(hex: 0xff45a8),
+        needsYou: Color(hex: 0xfdb81b),
+        news: Color(hex: 0x3edcff),
+        open: Color(hex: 0x92dd00),
+        panel: Color(hex: 0x221c2f),
+        pick: Color(hex: 0x322b40),
+        pop: Color(hex: 0x262034),
+        quiet: Color(hex: 0xb1aeb7),
+        rail: Color(hex: 0x0b0516),
+        raise: Color(hex: 0x282236),
+        raise2: Color(hex: 0x363046),
+        raise3: Color(hex: 0x403a50),
+        removed: Color(hex: 0xff8439),
+        removedRow: Color(hex: 0x2f1f2c),
+        removedText: Color(hex: 0xffbb97),
+        ring: Color(hex: 0x928f9a),
+        text: Color(hex: 0xf9f8f9),
+        thread: Color(hex: 0xe4e3e6),
+        underline: Color(hex: 0x4c465d),
+        yours: Color(hex: 0xc9c7cd)
+    )
+
     static let mehLight = Look(
         isDark: false,
         added: Color(hex: 0x1c5fa8),
@@ -832,5 +876,43 @@ struct Look: Equatable, Sendable {
         thread: Color(hex: 0x54595d),
         underline: Color(hex: 0xc6c6c6),
         yours: Color(hex: 0x62666b)
+    )
+
+    static let sentryLight = Look(
+        isDark: false,
+        added: Color(hex: 0x6e4af6),
+        addedRow: Color(hex: 0xececff),
+        addedText: Color(hex: 0x443291),
+        bar: Color(hex: 0xa9a9ab),
+        branch: Color(hex: 0xa2a2a4),
+        code: Color(hex: 0x312c3f),
+        deep: Color(hex: 0xf6f6f8),
+        failed: Color(hex: 0xe62330),
+        faint: Color(hex: 0x555060),
+        focus: Color(hex: 0x2654bf),
+        hover: Color(hex: 0xebebed),
+        ink: Color(hex: 0xffffff),
+        key: Color(hex: 0xc6c6c8),
+        line: Color(hex: 0xd2d2d3),
+        merged: Color(hex: 0xa737b4),
+        needsYou: Color(hex: 0xdd7000),
+        news: Color(hex: 0x226dfc),
+        open: Color(hex: 0x008900),
+        panel: Color(hex: 0xf2f2f4),
+        pick: Color(hex: 0xdbdbdd),
+        pop: Color(hex: 0xffffff),
+        quiet: Color(hex: 0x534e5e),
+        rail: Color(hex: 0xf6f6f8),
+        raise: Color(hex: 0xededef),
+        raise2: Color(hex: 0xdedee0),
+        raise3: Color(hex: 0xd1d1d2),
+        removed: Color(hex: 0xc73600),
+        removedRow: Color(hex: 0xfceae5),
+        removedText: Color(hex: 0x732b26),
+        ring: Color(hex: 0x6d6978),
+        text: Color(hex: 0x181225),
+        thread: Color(hex: 0x272134),
+        underline: Color(hex: 0xb4b4b6),
+        yours: Color(hex: 0x433e4f)
     )
 }

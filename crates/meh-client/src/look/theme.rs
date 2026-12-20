@@ -17,6 +17,7 @@ pub enum Theme {
     RosePine,
     SolarizedDark,
     AyuDark,
+    SentryDark,
     MehLight,
     GithubLight,
     OneLight,
@@ -25,10 +26,11 @@ pub enum Theme {
     GruvboxLight,
     SolarizedLight,
     AyuLight,
+    SentryLight,
 }
 
 impl Theme {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::System,
         Self::MehDark,
         Self::GithubDark,
@@ -41,6 +43,7 @@ impl Theme {
         Self::RosePine,
         Self::SolarizedDark,
         Self::AyuDark,
+        Self::SentryDark,
         Self::MehLight,
         Self::GithubLight,
         Self::OneLight,
@@ -49,6 +52,7 @@ impl Theme {
         Self::GruvboxLight,
         Self::SolarizedLight,
         Self::AyuLight,
+        Self::SentryLight,
     ];
 
     pub fn name(self) -> &'static str {
@@ -65,6 +69,7 @@ impl Theme {
             Self::RosePine => "Rosé Pine",
             Self::SolarizedDark => "Solarized Dark",
             Self::AyuDark => "Ayu Dark",
+            Self::SentryDark => "Sentry Dark",
             Self::MehLight => "Meh Light",
             Self::GithubLight => "GitHub Light",
             Self::OneLight => "One Light",
@@ -73,6 +78,7 @@ impl Theme {
             Self::GruvboxLight => "Gruvbox Light",
             Self::SolarizedLight => "Solarized Light",
             Self::AyuLight => "Ayu Light",
+            Self::SentryLight => "Sentry Light",
         }
     }
 

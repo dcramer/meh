@@ -200,7 +200,7 @@ const fn theme(name: &'static str, by: &'static str, does: &'static str) -> Cred
     }
 }
 
-pub const THEMES: [Credit; 11] = [
+pub const THEMES: [Credit; 12] = [
     theme("GitHub", "GitHub", "GitHub Dark and Light."),
     theme("One Dark Pro", "Binaryify", "One Dark."),
     theme("Atom One Light", "Mahmoud Ali", "One Light."),
@@ -212,6 +212,7 @@ pub const THEMES: [Credit; 11] = [
     theme("Rosé Pine", "Rosé Pine", "Rosé Pine and Rosé Pine Dawn."),
     theme("Solarized", "Ethan Schoonover", "Solarized Dark and Light."),
     theme("Ayu", "Ike Kurghinyan", "Ayu Dark and Light."),
+    theme("Sentinel", "Sentry", "Sentry Dark and Light."),
 ];
 
 pub const INSTALLED: [Credit; 6] = [
