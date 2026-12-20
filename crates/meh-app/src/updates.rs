@@ -246,6 +246,8 @@ impl Hub {
     }
 
     pub fn check_for_update(&mut self, cx: &mut Context<Self>) {
+        self.updates.giving.asks_again();
+        self.give_builds(cx);
         self.look_for_update(false, cx);
     }
 

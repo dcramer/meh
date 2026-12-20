@@ -155,6 +155,9 @@ pub fn sign(update: &UpdateState, waits: &str, is_asked: bool, name: &str) -> Op
         Updating::Sending { percent, .. } if !update.when_its_back => {
             return still(Shows::Sending(*percent), &format!("Updating, {percent}%"));
         }
+        Updating::Arriving { percent, .. } if !update.when_its_back => {
+            return still(Shows::Sending(*percent), waits);
+        }
         _ => {
             let goes_by_itself = update.goes_by_itself();
             let Some(act) = update.can else {
@@ -366,7 +369,7 @@ pub(crate) mod tests {
         assert_eq!(
             shown(of(Step::Arriving)),
             still(
-                Shows::Waiting,
+                Shows::Sending(40),
                 "Build 142 is on its way to your gateway, 40%"
             )
         );

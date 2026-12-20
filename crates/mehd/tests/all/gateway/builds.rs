@@ -318,6 +318,22 @@ impl Drop for Handed {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_shows_its_update_while_the_app_still_sends_anothers() {
+    let group = Handed::new().await;
+    let mac = Fake::joins(&group.net, "studio", MAC, "1.0.0").await;
+    mac.is_on(How::Works);
+    let (linux, darwin) = (new(LINUX, "1.1.0", 10), new(MAC, "1.1.0", 2 * PART));
+    let arriving = |percent| Updating::Arriving {
+        version: "1.1.0".into(),
+        percent,
+    };
+    offer(&group.app, &[&linux, &darwin], None).await;
+    assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(0)));
+    part(&group.app, &darwin, 0).await.unwrap();
+    assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(50)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_app_gives_a_build_once_and_can_close() {
     let group = Handed::new().await;
     let same = Fake::joins(&group.net, "atlas-2", LINUX, "1.0.0").await;

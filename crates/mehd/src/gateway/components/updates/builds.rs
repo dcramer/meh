@@ -114,13 +114,15 @@ impl Builds {
             .collect()
     }
 
-    pub fn arriving(&self) -> BTreeMap<&str, (&str, Percent)> {
-        let arriving = self.wanted.iter().filter(|(_, it)| it.is_arriving());
-        let arriving = arriving.map(|(kind, it)| {
-            let percent = it.percent.unwrap_or_default();
-            (kind.as_str(), (it.build.version.as_str(), percent))
-        });
-        arriving.collect()
+    pub fn arriving(&self) -> BTreeMap<&str, (&Build, Percent)> {
+        let is_bringing = self.wanted.values().any(Wanted::is_arriving);
+        let is_next =
+            |it: &Wanted| it.percent.is_none() && (is_bringing || it.heard.elapsed() < STALLED);
+        let wanted = self.wanted.iter();
+        let arriving = wanted.filter(|(_, it)| it.is_arriving() || is_next(it));
+        arriving
+            .map(|(kind, it)| (kind.as_str(), (&it.build, it.percent.unwrap_or_default())))
+            .collect()
     }
 
     pub fn turned_down(&self, itself: &Itself) -> Option<&TurnedDown> {
@@ -146,6 +148,7 @@ impl Builds {
         let there = self.wanted.get_mut(&build.file);
         if let Some(there) = there.filter(|it| it.build.sum == build.sum) {
             there.build = build;
+            there.heard = Instant::now();
             there.asked_for.extend(asked_for);
             return;
         }

@@ -193,7 +193,7 @@ pub struct Fleet<'a> {
     pub kept: BTreeMap<&'a str, &'a Build>,
     pub handed: &'a BTreeMap<DeviceId, Handed>,
     pub sending: Option<(DeviceId, Percent)>,
-    pub arriving: BTreeMap<&'a str, (&'a str, Percent)>,
+    pub arriving: BTreeMap<&'a str, (&'a Build, Percent)>,
     pub turned_down: Option<&'a TurnedDown>,
     pub now: u64,
 }
@@ -420,12 +420,11 @@ impl<'a> Fleet<'a> {
     }
 
     fn arriving_for(&self, id: DeviceId) -> Option<Handout> {
-        let (version, percent) = *self.arriving.get(self.its_kind(id)?)?;
-        let is_newer = read(version) > self.runs(id);
+        let (build, percent) = *self.arriving.get(self.its_kind(id)?)?;
         let new = self.info(id)?.update.next.as_ref();
-        let has_it = new.is_some_and(|new| read(&new.version) >= read(version));
-        (is_newer && !has_it).then(|| Handout {
-            version: version.to_owned(),
+        let has_newer = new.is_some_and(|new| read(&new.version) > build.version());
+        (self.takes(id, build) && !has_newer).then(|| Handout {
+            version: build.version.clone(),
             step: Step::Arriving,
             percent,
             ..Handout::default()

@@ -78,6 +78,10 @@ impl Giving {
         Some(carried.to_vec())
     }
 
+    pub fn asks_again(&mut self) {
+        self.seen = None;
+    }
+
     pub fn has_taken(&mut self, percent: Percent) -> bool {
         let percent = Some(percent - percent % STEP);
         self.is_busy && std::mem::replace(&mut self.sent, percent) != percent
@@ -205,6 +209,10 @@ mod tests {
             offer,
             "in case it was cut off"
         );
+        giving.ended(LATER);
+        assert_eq!(next(&mut giving, &bench, LATER), None);
+        giving.asks_again();
+        assert_eq!(next(&mut giving, &bench, LATER), offer, "someone asked");
     }
 
     #[test]

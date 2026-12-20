@@ -17,7 +17,7 @@ struct Group {
     kept: Vec<Build>,
     handed: BTreeMap<DeviceId, Handed>,
     sending: Option<(DeviceId, Percent)>,
-    arriving: Vec<(String, String, Percent)>,
+    arriving: Vec<(Build, Percent)>,
     turned_down: Option<TurnedDown>,
     now: u64,
 }
@@ -138,7 +138,7 @@ impl Group {
             handed: &self.handed,
             sending: self.sending,
             arriving: arriving
-                .map(|(kind, version, percent)| (kind.as_str(), (version.as_str(), *percent)))
+                .map(|(build, percent)| (build.file.as_str(), (build, *percent)))
                 .collect(),
             turned_down: self.turned_down.as_ref(),
             now: self.now,
@@ -530,11 +530,21 @@ fn a_release_comes_from_meh_tools_unless_that_fails() {
 fn whats_arriving_shows_on_the_devices_its_for() {
     let mut group = Group::new("linux-x64", "1.0.0");
     let mac = group.worker("darwin-arm64", "1.0.0");
-    group.arriving = vec![("mehd-linux-x64".into(), "1.1.0".into(), 40)];
+    group.arriving = vec![(build("linux-x64", "1.1.0"), 40)];
     let shown = group.handouts();
     assert_eq!(shown[&group.gateway].step, Step::Arriving);
     assert_eq!(shown[&group.gateway].percent, 40);
     assert!(!shown.contains_key(&mac));
+
+    let running = build("linux-x64", "1.0.0");
+    let again = Build {
+        sum: build("linux-x64", "1.0.0 again").sum,
+        ..running.clone()
+    };
+    for (arriving, is_shown) in [(again, true), (running, false)] {
+        group.arriving = vec![(arriving, 40)];
+        assert_eq!(group.handouts().contains_key(&group.gateway), is_shown);
+    }
 }
 
 #[test]
@@ -562,7 +572,7 @@ fn the_gateway_says_why_it_turned_one_down_unless_theres_more_to_say() {
     let looks_itself = group.fleet().ask(gateway);
     assert_eq!(looks_itself, Ok(Asking::Start), "it may be downloading one");
 
-    group.arriving = vec![("mehd-linux-x64".into(), "1.3.0".into(), 40)];
+    group.arriving = vec![(signed(build("linux-x64", "1.3.0")), 40)];
     assert_eq!(shown(&group), Some(("1.3.0".into(), None)));
     group.arriving.clear();
 

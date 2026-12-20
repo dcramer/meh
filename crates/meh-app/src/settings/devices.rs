@@ -14,6 +14,7 @@ use crate::{
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
     update_ring::{self, Along},
+    updates::Standing,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -311,9 +312,12 @@ impl Shell {
     }
 
     fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = !self.hub.read(cx).index.state.no_updates;
+        let hub = self.hub.read(cx);
+        let on = !hub.index.state.no_updates;
+        let is_own_build = hub.updates.standing == Standing::BuiltFromSource;
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
+            None if is_own_build => "Your devices get mehd from this app.".to_owned(),
             None => "meh checks every 6 hours anyway.".to_owned(),
             Some(Check::Looking) => "Looking".to_owned(),
             Some(Check::Done(words)) => words.clone(),
@@ -337,6 +341,9 @@ impl Shell {
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
                 .detail(match on {
+                    true if is_own_build => {
+                        "meh's extensions, and each device. You built this app, so updating it is on you."
+                    }
                     true => "This app, meh's extensions, and each device.",
                     false => "A device 14 days behind takes no new work until it's updated.",
                 })
