@@ -1,0 +1,32 @@
+---
+import { emblem } from "../plates/scenes.js";
+const { parts, caption } = Astro.props;
+---
+
+<figure class="drawing not-content">
+  <div class="parts">
+    {parts.map(({ is, name, does, keeps, off }) => (
+      <div class="one">
+        {[true, false].map((isLit) => <svg class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} viewBox="0 0 64 64" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round" set:html={emblem(is, isLit)} />)}
+        <p class="who"><b set:html={name} /><span set:html={does} /></p>
+        <p><span class="label">Keeps</span><span>{keeps}</span></p>
+        <p><span class="label">When it's off</span><span>{off}</span></p>
+      </div>
+    ))}
+  </div>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .parts { container-type: inline-size; }
+  .one { display: grid; grid-template-columns: 72px repeat(3, minmax(0, 1fr)); gap: 4px 20px; align-items: start; padding: 16px 0; font-size: var(--sl-text-sm); }
+  .one + .one { border-top: 1px solid var(--line); }
+  svg { grid-row: 1; grid-column: 1; width: 72px; height: 72px; overflow: visible; --band: var(--sl-color-bg); --on-band: var(--sl-color-white); }
+  p > * { display: block; }
+  .who b { font-size: 1.0625rem; }
+  @container (max-width: 32rem) {
+    .one { grid-template-columns: 56px minmax(0, 1fr); gap: 10px 16px; }
+    svg { width: 56px; height: 56px; }
+    p { grid-column: 2; }
+  }
+</style>

@@ -3,11 +3,27 @@ title: What meh is
 description: Coding agents on your own devices, followed and answered from one app.
 ---
 
+import Grid from "../../../drawings/Grid.astro";
+import Parts from "../../../drawings/Parts.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Seq from "../../../drawings/Seq.astro";
+import Sky from "../../../drawings/Sky.astro";
 
-You give Claude Code, Codex or Antigravity work in a thread. meh runs it on one of your devices, and tells you
-when it needs you. It's [open source](https://github.com/dcramer/meh).
+meh runs Claude Code, Codex and Antigravity on computers you own. You give one some work, do something else, and answer when it
+asks. It's [open source](https://github.com/dcramer/meh), and there's no account with us.
+
+<Route
+  stops={[
+    { name: "You ask", text: "Then close your laptop" },
+    { name: "An agent works", text: "On your home server" },
+    { name: "It needs a Mac", text: "It hands that part to an agent on yours" },
+    { name: "It's unsure", text: "You answer from your phone", is: "you" },
+    { name: "Pull request", text: "You merge it" },
+  ]}
+/>
+
+## How it works
 
 <Plate
   name="orrery"
@@ -19,40 +35,98 @@ when it needs you. It's [open source](https://github.com/dcramer/meh).
     [56, 68, "Laptop", "Client"],
     [62, 358, "Desktop", "Client"],
   ]}
-  caption="The moons are threads."
+  caption="The moons are threads. Each is one conversation with one agent."
 />
 
-- **The gateway** is the sun. Everything connects to it, and it's the only one that listens.
-- **Workers** are planets. Each one runs threads.
-- **Clients** are stars: the [desktop app](/docs/desktop/), the [mobile app](/docs/mobile/), or [your own](/docs/api/).
-  They look on, and when one goes out nothing else notices.
+<Parts
+  parts={[
+    {
+      is: "sun",
+      name: "<a href='/docs/gateway/'>Gateway</a>",
+      does: "Connects all the others. There's one",
+      keeps: "Settings, keys and the list of threads",
+      off: "Threads carry on, but you can't see or answer them",
+    },
+    {
+      is: "planet",
+      name: "<a href='/docs/worker/'>Worker</a>",
+      does: "Runs agents. The app calls it a device",
+      keeps: "Its threads' conversations and code",
+      off: "Its threads stop until it's back",
+    },
+    {
+      is: "star",
+      name: "Client",
+      does: "The <a href='/docs/desktop/'>desktop app</a>, the <a href='/docs/mobile/'>mobile app</a> or <a href='/docs/api/'>your own</a>",
+      keeps: "On a computer, copies of what you've read",
+      off: "Nothing else notices",
+    },
+  ]}
+/>
 
-The gateway and the workers run the same program, [mehd](/docs/mehd/).
+It can all be one computer. The gateway and the workers run the same program, [mehd](/docs/mehd/).
 
-## One message, start to finish
+### One message, start to finish
 
 <Seq
   actors={["Client", "Gateway", "Worker", "Agent"]}
   steps={[
     { from: "Client", to: "Gateway", say: "“Fix the login bug”" },
+    { at: "Gateway", do: "Picks a worker" },
     { from: "Gateway", to: "Worker", say: "Passes it on" },
-    { at: "Worker", do: "Writes it in the log" },
-    { from: "Worker", to: "Agent", say: "Starts a turn" },
-    { at: "Agent", do: "Reads, edits, runs" },
+    { at: "Worker", do: "Makes a worktree" },
+    { from: "Worker", to: "Agent", say: "Starts it, as your user" },
+    { at: "Agent", do: "Edits and runs things" },
     { from: "Agent", to: "Worker", say: "What it did" },
-    { at: "Worker", do: "Logs each step" },
-    { from: "Worker", to: "Gateway", say: "New events" },
-    { from: "Gateway", to: "Client", say: "New events" },
+    { at: "Worker", do: "Keeps the conversation" },
+    { from: "Worker", to: "Gateway", say: "What's new" },
+    { from: "Gateway", to: "Client", say: "What's new" },
+  ]}
+  caption="Workers and clients call the gateway, so it's the only one that listens."
+/>
+
+## What you open up
+
+**Treat meh like SSH.** Agents run as your user and never ask for permission,
+[or you'd be watching them again](/docs/design/#the-choices). With meh, one message can start one on any of your workers, and what
+an agent reads can tell it what to do too.
+
+<Sky
+  zones={[{ name: "A worker", has: ["agent"] }]}
+  bodies={{
+    phone: { is: "phone", at: [0, 0], name: "Your phone", text: "Whoever unlocks it" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Has every key" },
+    agent: { is: "moon", at: [2, 0], name: "An agent", text: "Can do what you can" },
+    web: { is: "far", at: [3, 0], name: "A comment", text: "Whoever wrote it" },
+  }}
+  beams={[
+    { from: "phone", to: "gateway", say: "“Run this”" },
+    { from: "gateway", to: "agent", say: "“Run this”" },
+    { from: "web", to: "agent", say: "“Run this”" },
   ]}
 />
 
-## What's kept where
+<Grid
+  columns={["Can they run things as you?"]}
+  rows={[
+    ["Somebody on your network", { no: "No. Only devices you let in can connect" }],
+    ["Somebody with your unlocked phone", { yes: "Yes, until you remove the phone" }],
+    ["Somebody who writes what an agent reads", { yes: "Yes, if the agent falls for it. There's no sandbox yet" }],
+    ["Somebody who gets into the gateway", { yes: "Yes, on every worker, and they have every key" }],
+  ]}
+  caption="If agents run on the gateway too, as they do when it's all one computer, a tricked one can get into it."
+/>
 
-| | Keeps | When it's off |
-| --- | --- | --- |
-| **Gateway** | Settings, keys, and every thread's title and state | Threads carry on, but you can't see or answer them |
-| **Worker** | Its threads' conversations, code and worktrees | Its threads can't be reached |
-| **Client** | Copies of what you've read, and messages that wait to be sent | Nothing else notices |
+So before you connect anything:
+
+- **Run agents where there's little to take,** such as a spare computer, a virtual machine or a user made for them. This helps the
+  most.
+- **Put the gateway on the computer you trust most.** If agents can run elsewhere,
+  [don't run them there](/docs/placement/#a-device-that-runs-no-threads).
+- **Lock every device that has the app,** and [remove one](/docs/pairing/#removing-a-device) as soon as you miss it.
+
+[Security](/docs/security/) has how far a tricked agent gets, who holds which key and what goes online. A
+[sandbox](/docs/sandbox/) is planned.
 
 ## The words
 
@@ -60,11 +134,8 @@ The gateway and the workers run the same program, [mehd](/docs/mehd/).
 | --- | --- |
 | [**Project**](/docs/projects/) | A git repository and its settings |
 | [**Profile**](/docs/profiles/) | An agent and the account it uses |
-| [**Thread**](/docs/threads/) | One conversation with one agent, in a worktree of its own |
+| [**Thread**](/docs/threads/) | One conversation with one agent, in [a worktree](/docs/worktrees/) of its own |
 | **Turn** | The agent's work from your message until it stops |
-| [**Gateway**](/docs/gateway/) | The device everything else connects to |
-| [**Worker**](/docs/worker/) | A device that runs threads. The app just calls it a device |
-| **Client** | What you use to follow and answer threads, such as the [desktop app](/docs/desktop/) |
 
 ## Where to go next
 
