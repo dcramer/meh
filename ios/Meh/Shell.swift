@@ -6,13 +6,9 @@ enum Place: Hashable {
     case usage
     case settings
     case profile(String)
+    case devices
     case notifications
     case nothing
-}
-
-private enum SettingsRoute: Hashable {
-    case usage
-    case profile(String)
 }
 
 struct Layout {
@@ -169,7 +165,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             if count == 0 {
                 switch place {
-                case .usage, .profile:
+                case .usage, .profile, .devices:
                     place = .settings
                 default:
                     break
@@ -224,7 +220,12 @@ struct Shell: View {
             closePanel()
             gateway.open = nil
             gateway.tell(["ask": "close"])
-            setNavPath([.profile(id)], animated: false)
+            setNavPath([.profiles, .profile(id)], animated: false)
+        case .devices:
+            closePanel()
+            gateway.open = nil
+            gateway.tell(["ask": "close"])
+            setNavPath([.devices], animated: false)
         case .settings:
             closePanel()
             gateway.open = nil
@@ -376,11 +377,10 @@ struct Shell: View {
                     )
                 case .newThread:
                     NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
-                case .settings, .usage, .profile:
+                case .settings, .usage, .profile, .devices:
                     SettingsScreen(
                         showSidebar: showSidebar,
-                        openProfile: { navPath.append(SettingsRoute.profile($0)) },
-                        openUsage: { navPath.append(SettingsRoute.usage) }
+                        open: { navPath.append($0) }
                     )
                 case .notifications:
                     NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
@@ -392,12 +392,26 @@ struct Shell: View {
             .navigationDestination(for: SettingsRoute.self) { route in
                 Group {
                     switch route {
-                    case .usage:
-                        UsageScreen(showSidebar: showSidebar, back: popNav) { id in
+                    case .profiles:
+                        ProfilesScreen(showSidebar: showSidebar, back: popNav) { id in
                             navPath.append(SettingsRoute.profile(id))
                         }
                     case .profile(let id):
                         ProfileScreen(id: id, showSidebar: showSidebar, back: popNav)
+                    case .usage:
+                        UsageScreen(showSidebar: showSidebar, back: popNav) { id in
+                            navPath.append(SettingsRoute.profile(id))
+                        }
+                    case .devices:
+                        DevicesScreen(showSidebar: showSidebar, back: popNav) { id in
+                            navPath.append(SettingsRoute.device(id))
+                        }
+                    case .device(let id):
+                        DeviceScreen(id: id, showSidebar: showSidebar, back: popNav)
+                    case .speech:
+                        SpeechScreen(showSidebar: showSidebar, back: popNav)
+                    case .about:
+                        AboutScreen(showSidebar: showSidebar, back: popNav)
                     }
                 }
                 .nativePushDestination()

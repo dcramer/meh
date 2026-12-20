@@ -153,7 +153,8 @@ struct Root: View {
         switch shot?.screen {
         case .new: place = .newThread
         case .usage: place = .usage
-        case .settings, .devices: place = .settings
+        case .settings: place = .settings
+        case .devices: place = .devices
         case .profile: place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: place = .notifications
         default: place = first.map(Place.thread) ?? .nothing

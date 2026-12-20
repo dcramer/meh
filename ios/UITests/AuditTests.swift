@@ -41,7 +41,7 @@ final class AuditTests: XCTestCase {
             audit("new thread, \(look)", of: phone)
             showSidebar(phone)
             phone.tap("Settings")
-            phone.see(phone.named("Add device"), "settings")
+            phone.see(phone.named("Devices"), "settings")
             audit("settings, \(look)", of: phone)
             phone.app.terminate()
         }

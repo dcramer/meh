@@ -6,35 +6,32 @@ struct ThemeRow: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Panel {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Theme").font(.sans(Size.control, .medium)).foregroundStyle(look.text)
-                    .accessibilityHidden(true)
-                Button {
-                    isChoosing = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Picture(theme: chosen).frame(width: 74, height: 44)
-                        Text(chosen.name)
-                            .font(.sans(Size.control, .semibold))
-                            .foregroundStyle(look.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Dots(theme: chosen, ground: look.raise2)
-                        Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
-                    }
-                    .padding(6)
-                    .padding(.trailing, 6)
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
-                    .contentShape(Rectangle())
+        Button {
+            isChoosing = true
+        } label: {
+            Panel {
+                HStack(spacing: 14) {
+                    ThemeMark(theme: chosen)
+                        .frame(width: 24)
+                    Text("Theme")
+                        .font(.sans(Size.control, .semibold))
+                        .foregroundStyle(look.text)
+                    Spacer(minLength: 8)
+                    Text(chosen.name)
+                        .font(.control)
+                        .foregroundStyle(look.quiet)
+                        .lineLimit(1)
+                    Icon(name: "chevron-left", size: 14)
+                        .foregroundStyle(look.quiet)
+                        .rotationEffect(.degrees(180))
                 }
-                .buttonStyle(Press())
-                .accessibilityLabel("Theme")
-                .accessibilityValue(chosen.name)
-                .named("Theme")
             }
-            .padding(.vertical, 8)
         }
+        .buttonStyle(Press())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Theme")
+        .accessibilityValue(chosen.name)
+        .named("Theme")
         .sheet(isPresented: $isChoosing) { Themes(chosen: $chosen) }
     }
 }
@@ -140,6 +137,30 @@ private struct Dots: View {
                 Circle().fill(colour).padding(2).background(ground, in: Circle()).frame(width: 15, height: 15)
             }
         }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ThemeMark: View {
+    let theme: Theme
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let dark = Look.of(theme, .dark)
+        let light = Look.of(theme, .light)
+        ZStack {
+            if theme == .system {
+                HStack(spacing: 0) {
+                    dark.ink
+                    light.ink
+                }
+            } else {
+                dark.ink
+            }
+        }
+        .frame(width: 18, height: 18)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(look.quiet.opacity(0.45), lineWidth: 1))
         .accessibilityHidden(true)
     }
 }

@@ -40,9 +40,12 @@ struct Sidebar: View {
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
-        case .settings, .usage, .profile: true
+        case .settings, .usage, .profile, .devices: true
         default: false
         }
+    }
+    private var settingsNeedsYou: Bool {
+        gateway.profiles.contains(where: \.needsSignIn)
     }
 
     var body: some View {
@@ -78,7 +81,9 @@ struct Sidebar: View {
             trouble
             if !isLooking {
                 HStack(spacing: 2) {
-                    Line(icon: "settings", words: "Settings", isOn: isInSettings) { go(.settings) }
+                    Line(icon: "settings", words: "Settings", isOn: isInSettings, needsYou: settingsNeedsYou) {
+                        go(.settings)
+                    }
                     Bell(isOn: place == .notifications) { go(.notifications) }
                         .padding(.trailing, Self.markColumn)
                 }
@@ -279,6 +284,7 @@ private struct Line: View {
     let icon: String
     let words: String
     let isOn: Bool
+    var needsYou = false
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -290,6 +296,9 @@ private struct Line: View {
                     .font(.control)
                     .foregroundStyle(isOn ? look.text : look.quiet)
                 Spacer(minLength: 0)
+                if needsYou {
+                    StateMark(state: .needsYou)
+                }
             }
             .padding(.horizontal, 7)
             .frame(height: Size.line)
