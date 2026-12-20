@@ -1,0 +1,20 @@
+---
+const { at } = Astro.props;
+---
+
+<foreignObject x={at.x} y={at.y} width={at.width} height={at.height}>
+  <div class:list={["words", at.side, at.sits, at.say && "says"]} style={`height:${at.height}px`}>
+    {at.say ? <span>{at.say}</span> : <><b>{at.name}</b>{at.text && <span>{at.text}</span>}</>}
+  </div>
+</foreignObject>
+
+<style>
+  foreignObject { overflow: visible; }
+  .words { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 13px; line-height: 17px; font-weight: 400; text-wrap: balance; color: var(--words, var(--sl-color-gray-3)); }
+  .words b { font-size: 15px; line-height: 20px; color: var(--names, var(--sl-color-white)); }
+  .start { align-items: flex-start; text-align: left; }
+  .end { align-items: flex-end; text-align: right; }
+  .low { justify-content: flex-end; }
+  .high { justify-content: flex-start; }
+  .says { font-weight: 600; color: var(--names, var(--sl-color-white)); }
+</style>

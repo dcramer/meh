@@ -4,7 +4,7 @@ description: How the app, mehd and the agents stay current without cutting off a
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Steps from "../../../drawings/Steps.astro";
+import Route from "../../../drawings/Route.astro";
 
 <Plate name="hourglass" alt="A moon sleeps in the top of an hourglass, while stars run through." />
 
@@ -20,24 +20,27 @@ Everything stays current by itself. Turn off **Update automatically** to decide 
 
 ## mehd
 
-Agents, local connectors, screens and terminals run in their own process, so mehd updates itself without stopping or holding a turn.
+Running turns don't notice. Agents, local connectors, screens and terminals are in a process of their own, which stays.
 
-<Steps
-  steps={[
-    ["Checked", "Signed by us, and it starts"],
-    ["Swapped", "mehd starts again while running agents carry on"],
-    ["Proven", "It reaches its gateway within 5 minutes, and keeps running for 10 seconds"],
-    ["Passed on", "Only then do workers take it"],
+<Route
+  stops={[
+    { name: "Checked", text: "Signed by us, and it starts" },
+    { name: "Swapped", text: "The old one is kept" },
+    { name: "Proven", text: "It reaches its gateway, and keeps running" },
+    { name: "Passed on", text: "Now workers take it" },
   ]}
+  turns={[{ from: 2, name: "It doesn't work", text: "The old one takes over again, and Settings > Devices says why" }]}
 />
 
 **The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older one. The
 gateway updates itself first, then the others. A device that's off gets it when it's back.
 
-**One that doesn't work gets rolled back.** If the new version can't start, can't reach its gateway or keeps stopping, the old one
-takes over again and **Settings > Devices** says why. Turns that started before the update carry on unless the new one changed how
-meh stores things, in which case what happened since is lost — a few minutes of messages, settings and keys — and threads
-[pick up by themselves](/docs/threads/#when-a-turn-is-cut-off). Turns that started during the trial pick up the same way. Files stay.
+After a rollback, turns that started before the update carry on, and one that started since [picks up by itself](/docs/threads/#when-a-turn-is-cut-off).
+
+:::caution[A rollback can lose a few minutes]
+If the new version had changed how meh stores things, the messages, settings and keys since then are lost, and every thread picks up by
+itself. Files stay.
+:::
 
 **A device can't stay behind for good.** A worker that's two weeks behind the gateway takes no new threads or messages until it's
 updated. What's running there finishes.
@@ -45,10 +48,18 @@ updated. What's running there finishes.
 ## Agents
 
 meh installs its own copy of each agent you use, on every device that needs it. New models show up by themselves. You don't pick
-versions, and there's nothing to set per device. 
+versions, and there's nothing to set per device.
 
-The gateway looks for new versions and tells every device. A turn that's running finishes on the old version, and the thread's next
-one is on the new. The profile's page in **Settings > Profiles** says which devices are behind and why.
+<Route
+  stops={[
+    { name: "Found", text: "The gateway looks" },
+    { name: "Fetched", text: "By each device" },
+    { name: "Not in use" },
+    { name: "The new one", text: "From the next turn on" },
+  ]}
+  turns={[{ from: 2, to: 2, name: "A turn is running", text: "It waits, for a day at most" }]}
+  caption="The profile's page in <b>Settings > Profiles</b> says which devices are behind and why."
+/>
 
 - **Update now** updates every device that's online. Nothing that's running stops.
 - **An agent that's too old for meh** is updated before the next thread, also with automatic updates off.

@@ -3,53 +3,66 @@ title: Changing gateways
 description: How to move the gateway, switch to another one, or go on without one that's gone.
 ---
 
+import Asks from "../../../drawings/Asks.astro";
+import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
-import Steps from "../../../drawings/Steps.astro";
+import Route from "../../../drawings/Route.astro";
 
 <Plate name="cart" alt="A sun with a bored face is carted off in a wheelbarrow." />
 
-| You want | Your settings and keys | Your threads |
-| --- | --- | --- |
-| [To move it](#moving-it) to another device | Go along | Stay where they are |
-| [To use another one](#using-another-one) you have | Stay behind | Come along, if you want |
-| [To go on without it](#losing-it) | Gone | The ones on other devices stay |
+<Grid
+  columns={["Your settings and keys", "Your threads"]}
+  rows={[
+    ["<a href='#moving-it'>Move it</a> to another device", { yes: "Go along" }, { yes: "Stay where they are" }],
+    ["<a href='#using-another-one'>Use another one</a> you have", { partly: "Go along, if you want" }, { partly: "Come along, if you want" }],
+    ["<a href='#losing-it'>Go on without it</a>", { no: "Gone" }, { partly: "Those on other devices stay" }],
+  ]}
+/>
 
 ## Moving it
 
-In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both have to be on, with no
-thread running.
+In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both have to be on
+and up to date, with no thread running.
 
-<Steps
-  steps={[
-    ["Asks", "Can your devices reach the new one?"],
-    ["Stops", "It takes no more changes"],
-    ["Hands over", "Everything it keeps"],
-    ["Steps down", "The new one answers, and the old one becomes a worker"],
-    ["Points the way", "For 30 days, to anyone who still asks it"],
+<Route
+  stops={[
+    { name: "All can reach it", text: "meh asks each device" },
+    { name: "Hands over", text: "And takes no more changes" },
+    { name: "It answers" },
+    { name: "Moved", text: "The old one is a worker" },
   ]}
-  caption="If anything fails before the new one answers, nothing has changed."
+  turns={[
+    { from: 0, name: "One can't", text: "Nothing moves" },
+    { from: 2, name: "It doesn't", text: "The old one goes on, and nothing has changed" },
+  ]}
+  caption="For 30 days, the old one tells anyone who still asks it where the new one is."
 />
 
-Every other device has to be able to reach the new one. If one says it can't, nothing moves. meh can't ask devices that are off, or
-your other apps and phones, so check those yourself.
+meh can't ask devices that are off, or your other apps and phones, if they can reach the new one. Check those yourself.
 
 Keep the old one on for a while, so devices that were off can find the new one.
 
 ## Using another one
 
 In **Settings > Devices**, choose **Add device > Server** and type what you'd type after `ssh` to reach it, or paste the link from
-`meh setup code`. Then choose:
+`meh setup code`. If studio is a gateway already, choose **Make studio your gateway**.
 
-- **Move to studio** takes your settings along. This also works from WSL, which other devices often can't reach.
-- **Use what's on studio** or **Start fresh instead** doesn't.
+<Asks
+  title="Make studio your gateway"
+  choices={[
+    ["Move to studio", "Settings, keys and sign-ins go along. The old one becomes a worker, and keeps its threads and code", "main"],
+    ["Start fresh instead", "They don't. The app then asks if the old one should run threads for studio, or stay a gateway you can go back to"],
+  ]}
+  caption="If studio has settings of its own, these say <b>Replace it with what's on atlas…</b> and <b>Use what's on studio</b>."
+/>
+
+Moving also works from WSL, which other devices often can't reach.
+
+If you start fresh and the old one becomes a worker, its threads, projects and agents' sign-ins come along. The rest of its settings
+are deleted, and its other devices have to be added again. Threads that used an API key or a sign-in made for every device can't go
+on.
 
 Send or copy messages that still wait before you switch. They belong to the old gateway, and are deleted after a week.
-
-If you don't take your settings, the app asks if the old gateway should keep running threads:
-
-- **Yes, for studio:** it becomes a worker. Its threads, projects and the agents signed in there come along. The rest of its settings are
-  deleted, and its other devices have to be added again. Threads that used an API key or a sign-in made for every device can't go on.
-- **No, leave it as it is:** it stays a gateway, and you can go back the same way.
 
 :::caution[Two sets of settings can't be combined]
 If studio has its own and you replace them, its settings, API keys and sign-ins are deleted. Its other devices have to be added again.
@@ -60,11 +73,19 @@ If studio has its own and you replace them, its settings, API keys and sign-ins 
 meh makes no backup of the gateway. Click **Can't reach atlas** in the app, then **Use another gateway**. You can still go back until
 the new one lets you in.
 
-- **Gone:** settings, API keys, connectors, sign-ins made for every device, and the threads that ran on it.
-- **Still there:** threads on your other devices. Run `meh setup reset` on each, then add it again. Its projects and the agents signed in
-  there come along.
+<Route
+  stops={[
+    { name: "Another gateway", text: "With new settings and keys" },
+    { name: "Reset", text: "Each device, with meh setup reset" },
+    { name: "Added again", text: "With its threads, projects and agents' sign-ins" },
+  ]}
+  caption="Settings, API keys, connectors, sign-ins made for every device and the threads that ran on the lost gateway are gone."
+/>
 
 ### If it was stolen
 
-Your workers obey whoever has it. So first run `meh setup reset` on each of them. Then change every API key and sign-in the gateway had,
-and take it off your VPN.
+Your workers obey whoever has it. So be quick, in this order:
+
+1. Run `meh setup reset` on each worker.
+2. Change every API key and sign-in the gateway had.
+3. Take it off your VPN.

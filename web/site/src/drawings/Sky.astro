@@ -1,0 +1,60 @@
+---
+import { emblem, star } from "../plates/scenes.js";
+import Label from "./Label.astro";
+import { layOut } from "./sky.js";
+const { bodies, beams, zones, caption } = Astro.props;
+const layouts = [["wide", layOut({ bodies, beams, zones })], ["narrow", layOut({ bodies, beams, zones, isNarrow: true })]];
+const kinds = [...new Set(Object.values(bodies).map(({ is }) => is))];
+const key = Astro.url.pathname.replaceAll("/", "") + Object.keys(bodies).join("");
+const name = (id) => bodies[id].name;
+---
+
+<figure class="drawing not-content">
+  <div class="sky">
+    <svg class="store" aria-hidden="true">
+      {kinds.flatMap((is) => [true, false].map((isLit) => <symbol id={`${key}-${is}-${isLit ? "night" : "day"}`} viewBox="0 0 64 64" overflow="visible" set:html={emblem(is, isLit)} />))}
+    </svg>
+    {layouts.map(([size, { width, height, bodies: all, areas, lines, words, dust }]) => (
+      <svg class={size} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">
+        {dust.map(([x, y, r]) => <g transform={`translate(${x - r} ${y - r}) scale(${r / 32})`} set:html={star()} />)}
+        {areas.map(({ name: title, x, y, width: wide, height: tall, isRight }) => (
+          <>
+            <rect class="zone" {x} {y} width={wide} height={tall} rx="22" />
+            <text class="title" x={isRight ? x + wide - 18 : x + 18} y={y + 21} text-anchor={isRight ? "end" : "start"}>{title}</text>
+          </>
+        ))}
+        {lines.map(({ path, tip: [x, y, turn] }) => (
+          <>
+            <path class="beam" d={path} />
+            <path class="tip" transform={`translate(${x} ${y}) rotate(${turn})`} d="M5 0L-6 -5.5V5.5Z" />
+          </>
+        ))}
+        {all.map(({ is, x, y, r }) => ["night", "day"].map((time) => (
+          <use class={time === "night" ? "light:sl-hidden" : "dark:sl-hidden"} href={`#${key}-${is}-${time}`} x={x - r} y={y - r} width={2 * r} height={2 * r} />
+        )))}
+        {words.map((at) => <Label at={at} />)}
+      </svg>
+    ))}
+  </div>
+  <ul class="sr-only">
+    {(zones ?? []).map(({ name: title, has }) => <li>{title}: {has.map(name).join(", ")}</li>)}
+    {Object.values(bodies).filter(({ text }) => text).map(({ name: who, text }) => <li>{who}: {text}</li>)}
+    {(beams ?? []).map(({ from, to, say, back }) => <li>{name(from)} to {name(to)}{say && `: ${say}`}{typeof back === "string" && `. Back: ${back}`}</li>)}
+  </ul>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .sky { container-type: inline-size; overflow: hidden; border-radius: 12px; background: var(--band); color: var(--on-band); --words: color-mix(in srgb, var(--on-band) 78%, var(--band)); --names: var(--on-band); }
+  svg { display: block; width: 100%; height: auto; }
+  .store { position: absolute; width: 0; height: 0; }
+  .narrow { display: none; max-width: 420px; margin: 0 auto; }
+  .zone { fill: color-mix(in srgb, var(--on-band) 9%, transparent); }
+  .title { font-size: 12.5px; font-weight: 600; fill: color-mix(in srgb, var(--on-band) 78%, var(--band)); }
+  .beam { fill: none; stroke: var(--on-band); stroke-width: 2.4; stroke-dasharray: 0.1 6; }
+  .tip { fill: var(--on-band); }
+  @container (max-width: 38rem) {
+    .wide { display: none; }
+    .narrow { display: block; }
+  }
+</style>

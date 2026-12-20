@@ -1,0 +1,46 @@
+---
+import { emblem } from "../plates/scenes.js";
+const code = [..."K7Q4M2"];
+---
+
+<figure class="drawing not-content">
+  <div class="pairing">
+    <section>
+      <h4><em>1</em>The new computer shows a code</h4>
+      <div class="screen"><p class="dots" aria-hidden="true"><i></i><i></i><i></i></p><b>Type this on your other computer</b><p class="keys">{code.map((letter) => <kbd>{letter}</kbd>)}</p><span>Waiting for atlas</span></div>
+    </section>
+    <div class="between" aria-hidden="true">
+      {[true, false].map((isLit) => <svg viewBox="0 0 64 64" class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" stroke-linecap="round" set:html={emblem("sun", isLit)} />)}
+    </div>
+    <section>
+      <h4><em>2</em>You approve it, and type the code</h4>
+      <div class="screen"><p class="dots" aria-hidden="true"><i></i><i></i><i></i></p><b>Code on studio</b><p class="keys">{code.map((letter, at) => <kbd class:list={[at > 3 && "empty"]}>{at > 3 ? "" : letter}</kbd>)}</p><span>Not one of yours? <u>Not mine</u></span></div>
+    </section>
+  </div>
+  <figcaption><em>3</em><span>Through the <a href="/docs/gateway/">gateway</a>, each proves to the other that it knows the code, without sending it. From then on they know each other by their keys.</span></figcaption>
+</figure>
+
+<style>
+  .pairing { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr); }
+  section { display: grid; grid-template-rows: auto 1fr; }
+  h4, figcaption { display: flex; gap: 9px; align-items: center; margin: 0 0 10px; font-family: var(--sl-font); font-size: var(--sl-text-sm); font-weight: 600; line-height: 1.4; color: var(--sl-color-white); }
+  .drawing figcaption { align-items: flex-start; margin: 16px 0 0; }
+  em { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--amber); font: 800 13px/22px var(--slab); text-align: center; color: #1b1c1e; }
+  figcaption span { font-weight: 400; color: var(--sl-color-gray-3); }
+  .screen { display: grid; gap: 4px; justify-items: center; align-content: start; min-height: 172px; padding: 12px 14px 20px; border-radius: 12px; background: var(--part); }
+  .dots { display: flex; gap: 6px; justify-self: start; margin-bottom: 14px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--sl-color-gray-5); }
+  .screen b { font-size: 0.9375rem; text-align: center; }
+  .screen span { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+  .screen u { margin-left: 4px; padding: 4px 10px; border-radius: 6px; background: var(--pick); text-decoration: none; color: var(--sl-color-white); }
+  .drawing .keys { display: flex; gap: 5px; margin: 10px 0 12px; }
+  kbd { display: grid; place-items: center; width: 34px; height: 42px; border: 0; border-radius: 7px; background: var(--sl-color-white); font: 800 20px var(--slab); color: var(--sl-color-bg); }
+  kbd.empty { background: var(--sl-color-gray-5); }
+  .between { align-self: center; padding: 34px 8px 0; color: var(--on-band); }
+  .between svg { width: 100%; vertical-align: top; --band: var(--amber); }
+  :global([data-theme="dark"]) .between svg { --band: var(--sl-color-bg); }
+  @media (max-width: 40rem) {
+    .pairing { grid-template-columns: minmax(0, 1fr); }
+    .between { justify-self: center; width: 84px; padding: 10px 8px; }
+  }
+</style>

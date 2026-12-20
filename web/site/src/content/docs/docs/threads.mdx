@@ -6,7 +6,8 @@ description: One conversation with one agent, kept as a list of everything that 
 import Log from "../../../drawings/Log.astro";
 import Mark from "../../../drawings/Mark.astro";
 import Plate from "../../../drawings/Plate.astro";
-import Steps from "../../../drawings/Steps.astro";
+import Route from "../../../drawings/Route.astro";
+import Setting from "../../../drawings/Setting.astro";
 import Thread from "../../../drawings/Thread.astro";
 
 <Plate name="spool" alt="A spool of thread. The thread runs over a star, and a moon hangs from its end." />
@@ -63,33 +64,38 @@ again every half hour.
 
 ## When a turn is cut off
 
-Closing the app stops nothing. If mehd stops during a turn, because of a crash or a power cut, the thread carries on
-by itself once it's back. The same goes for an agent that stops unexpectedly.
+Closing the app stops nothing, and neither does an update. A crash or a power cut does, and then the thread carries on by itself:
+
+<Route
+  stops={[
+    { name: "Cut off", text: "mehd or the agent stopped" },
+    { name: "It's back", text: "With the same session" },
+    { name: "Carries on", text: "By itself" },
+  ]}
+  turns={[{ from: 1, is: "you", name: "A fourth time in an hour", text: "It waits for a message from you" }]}
+/>
 
 - **Nothing you sent is lost.** meh asks the agent's own session what it heard, and sends only the rest. If it can't say, as with
   Antigravity, the agent gets the message again, with a warning.
 - **What it was running has stopped.** The agent is told what that was. It can still repeat its last step.
 - **What you stopped stays stopped,** until you write to it or choose **Resume**.
-- **If it keeps crashing,** the thread waits for you.
 
 ## How it ends
 
-<Steps
-  steps={[
-    ["Merged", "Or closed, or nothing in it"],
-    ["Archived", "Gone from the sidebar, but search still finds it"],
-    ["Worktree deleted", "5 minutes later, <a href='/docs/worktrees/'>if nothing would be lost</a>"],
+<Setting
+  moons={[
+    ["1 hour", "Merged"],
+    ["1 day", "Nothing changed", "Once you've read it"],
+    ["3 days", "Closed"],
+    ["Never", "No pull request", "After a week, meh asks"],
   ]}
 />
 
-| A thread with | Is archived |
-| --- | --- |
-| A merged pull request | After an hour |
-| A closed pull request | After 3 days |
-| No changes at all | After a day, once you've read it |
-| Changes, but no pull request | Never by itself. After a week, meh asks |
+That's how long a thread stays after something last happened in it. Then it's archived: gone from the sidebar, but search still finds
+it. Its worktree goes 5 minutes later, [if nothing would be lost](/docs/worktrees/#deleting-it-without-losing-work).
 
-Never while it works, waits for something or needs you, or if it's pinned or open. A subthread is archived with the thread at
+It's never archived while it works, waits for something or needs you, or if
+it's pinned or open. A subthread is archived with the thread at
 the top. When its pull request was merged or closed, the [bell](/docs/desktop/#the-bell) says so.
 
 Archive one yourself and it stops, with its subthreads. The app asks first if something is running, or if

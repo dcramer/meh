@@ -4,21 +4,22 @@ description: The agent opens one, and meh watches it until it's merged.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
-import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="pulley" alt="A moon hangs from a rope over a pulley. The other end has a handle, for you to pull." />
 
-A thread has at most one open pull request. meh watches the one the agent opened with meh's tool, not one made another way.
+A thread has at most one open pull request. The agent opens it with meh's tool, and meh watches it. One made another way isn't watched.
 
-<Steps
-  steps={[
-    ["Opened", "The agent calls <code>pr_open</code>, for a draft"],
-    ["Watched", "meh looks for news by itself"],
-    ["Fixed", "A check fails, and wakes the agent"],
-    ["Merged", "By you"],
-    ["Archived", "The thread, an hour later. The bell says so"],
+<Route
+  stops={[
+    { name: "Opened", text: "As a draft" },
+    { name: "Checks pass" },
+    { name: "You merge", is: "you" },
+    { name: "Archived", text: "The thread, an hour later" },
   ]}
+  turns={[{ from: 1, to: 1, name: "One fails", text: "It wakes the agent, which fixes it" }]}
 />
 
 ## Signing in
@@ -41,8 +42,9 @@ The [gateway](/docs/gateway/) asks GitHub, and keeps the answer for everyone.
 
 <Status is="partial">Reviews, comments and conflicts will wake it too, so you're only asked when a person has to decide.</Status>
 
-Today only a failed check does, and 8 times in a row at most, or an agent that can't fix it could go on forever at your cost.
-The agent hears of reviews, comments and conflicts with your next message.
+Today only a failed check does, or what the agent [said it waits for](/docs/agent-tools/#waiting). After 8 turns in a row that nobody
+asked for, it waits for you, or an agent that can't fix it could go on forever at your cost. It hears of reviews, comments and
+conflicts with your next message.
 
 You get a [notification](/docs/desktop/#notifications) when someone asks for changes, or when a check fails and the agent gives up.
 
@@ -57,12 +59,25 @@ main branch, they do that, and meh doesn't watch what happens there.
   [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
 - **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock, protect the branch
   on GitHub.
-- **Only the gateway has your GitHub sign-in.** When a worker pushes, clones or fetches, git goes through the gateway. It only
-  passes on the repositories of [projects that worker is for](/docs/profiles/#keeping-work-and-personal-apart), and pushes to
-  branches that start with `meh/`.
 - **Only you comment, approve or merge with your sign-in,** by clicking it in the app.
-- **Anything else uses the worker's own git sign-in,** if it has one: when an agent runs `git push` itself, or for a repository
-  that isn't on GitHub.
 - **Say yes on GitHub's page only when you just chose Sign in yourself.** Anyone can copy the name of an open-source app.
 - **Signing out** asks GitHub to end meh's access, for every gateway you signed in on. If that fails, end it in
   [GitHub's settings](https://github.com/settings/applications).
+
+### Who pushes with what
+
+<Sky
+  zones={[{ name: "The thread's device", has: ["meh", "agent"] }]}
+  bodies={{
+    meh: { is: "planet", at: [0, 0], name: "meh", text: "Clones, fetches, and pushes what the agent opens" },
+    agent: { is: "moon", at: [0, 1], name: "Agent", text: "Runs git push itself" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Checks the repository and branch" },
+    github: { is: "far", at: [2, 0.5], name: "GitHub" },
+  }}
+  beams={[
+    { from: "meh", to: "gateway" },
+    { from: "gateway", to: "github", say: "Your sign-in" },
+    { from: "agent", to: "github", say: "The device's own" },
+  ]}
+  caption="The gateway only passes on <a href='/docs/profiles/#keeping-work-and-personal-apart'>projects that worker is for</a>, and pushes to its own threads' <code>meh/</code> branches. Remotes over SSH, or not on GitHub, always use the device's own sign-in."
+/>

@@ -4,6 +4,7 @@ description: An agent says it's up at localhost:5173. On your laptop, that's the
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Status is="planned">[The panel](/docs/desktop/#the-panel) shows most pages today. Ones that use WebSockets, such as a
@@ -16,9 +17,26 @@ expects to be at `localhost:5173` can tell.
 
 ## The idea
 
-Make the link true. The app opens the same port on your laptop and passes everything through
-the gateway to the dev server: pages, live reload and all. Only programs on your laptop can use the port, and it
-closes with the server.
+Make the link true.
+
+<Sky
+  zones={[
+    { name: "Your laptop", has: ["browser", "app"] },
+    { name: "The thread's device", has: ["server"] },
+  ]}
+  bodies={{
+    browser: { is: "window", at: [0, 0], name: "Browser", text: "localhost:5173" },
+    app: { is: "star", at: [1, 0], name: "The app", text: "Has the same port open" },
+    gateway: { is: "sun", at: [2, 0], name: "Gateway", text: "Passes it on" },
+    server: { is: "craft", at: [3, 0], name: "Dev server", text: "localhost:5173" },
+  }}
+  beams={[
+    { from: "browser", to: "app", back: true },
+    { from: "app", to: "gateway", back: true },
+    { from: "gateway", to: "server", back: true },
+  ]}
+  caption="Pages, live reload and all. Only programs on your laptop can use the port, and it closes with the server."
+/>
 
 ## Not decided
 

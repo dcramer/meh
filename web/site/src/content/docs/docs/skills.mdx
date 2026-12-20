@@ -4,6 +4,7 @@ description: Add a repository of skills once, and every agent on every device ha
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 
 <Plate name="reading" alt="Three moons read from the same open book." />
 
@@ -20,12 +21,16 @@ There's [no sandbox](/docs/sandbox/). A skill you didn't read is like a script y
 
 ## Updates
 
-A skill can make an agent run commands as you, so who can change one matters:
+A skill can make an agent run commands as you, so who can change one matters.
 
-| A repository | Its skills |
-| --- | --- |
-| **You can push to** | Follow its default branch by themselves |
-| **Of anyone else** | Stay as they are until you click **Update**. **See changes** shows them on GitHub first |
+<Route
+  stops={[
+    { name: "A skill changes", text: "On its repository's default branch", say: "You can push there", isLong: true },
+    { name: "Agents get it" },
+  ]}
+  turns={[{ from: 0, to: 1, is: "you", name: "You can't", text: "The old one stays until you click Update" }]}
+  caption="<b>See changes</b> shows them on GitHub first."
+/>
 
 meh only knows what you can push to once you [sign in to GitHub](/docs/pull-requests/#signing-in). Until then every repository counts
 as someone else's.

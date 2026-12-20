@@ -1,0 +1,44 @@
+---
+const lanes = [
+  { at: 12, name: "main", text: "Yours. No thread works here", rail: ["M12 32V64"] },
+  { at: 34, name: "meh/bump-sqlx-to-0-9", folder: "api/bump-sqlx-to-0-9", port: 20000, rail: ["M12 0V64", "M12 0C12 20 34 8 34 32", "M34 32V64"] },
+  { at: 56, name: "meh/fix-the-offline-build", folder: "api/fix-the-offline-build", port: 20001, text: "Its subthread", rail: ["M12 0V64", "M34 0C34 20 56 8 56 32"] },
+  { at: 34, name: "meh/fix-login-race", folder: "api/fix-login-race", port: 20002, rail: ["M12 0C12 20 34 8 34 32"] },
+];
+const { caption } = Astro.props;
+---
+
+<figure class="drawing not-content branches">
+  <ol class="box">
+    {lanes.map(({ at, name, folder, port, text, rail }) => (
+      <li>
+        <svg viewBox="0 0 68 64" aria-hidden="true">{rail.map((path) => <path d={path} />)}<circle cx={at} cy="32" r="5.5" /></svg>
+        <div><code>{name}</code>{text && <span>{text}</span>}</div>
+        {folder && <div class="own"><code>{folder}/</code><span>PORT={port}</span></div>}
+      </li>
+    ))}
+  </ol>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .drawing ol { padding: 6px 14px 6px 10px; }
+  li { display: grid; grid-template-columns: 68px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; height: 64px; }
+  svg { width: 68px; height: 64px; overflow: visible; }
+  path { fill: none; stroke: var(--sl-color-gray-4); stroke-width: 1.8; }
+  circle { fill: var(--sl-color-white); stroke: var(--part); stroke-width: 2; }
+  div { display: grid; gap: 2px; }
+  div > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--sl-color-white); }
+  .own code { font-weight: 400; color: var(--sl-color-gray-2); }
+  span { color: var(--sl-color-gray-3); }
+  .own span { font-family: var(--sl-font-mono); }
+  @media (max-width: 40rem) {
+    li { grid-template-columns: 60px minmax(0, 1fr); grid-template-rows: auto auto; gap: 1px 8px; align-content: center; }
+    svg { grid-row: 1 / 3; margin: -8px 0; }
+    li > div { gap: 1px; }
+    .own { display: flex; }
+    .own code { display: none; }
+    li:not(:has(.own)) { grid-template-rows: auto; }
+    li:not(:has(.own)) svg { grid-row: auto; margin: 0; }
+  }
+</style>

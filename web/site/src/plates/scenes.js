@@ -1,6 +1,7 @@
 import { ball, engraver, plain } from "../face.js";
 import { agents } from "./agents.js";
 import { devices } from "./devices.js";
+import { emblems } from "./emblems.js";
 import { pen } from "./pen.js";
 import { programs } from "./programs.js";
 import { threads } from "./threads.js";
@@ -22,7 +23,7 @@ const pitted = (u, v) => {
 
 const surfaces = { smooth, banded, pitted, face: plain };
 
-function plate(isLit, paint) {
+export function plate(isLit, paint) {
   const c = pen(GROUND);
   const arc = (x, y, rx, ry, from = 0, to = TURN, width = 1.3) => {
     c.beginPath();
@@ -128,7 +129,7 @@ export const scenes = {
   },
 
   suns: {
-    size: [720, 230],
+    size: [720, 266],
     paint({ body, star, arc }) {
       arc(360, 122, 230, 74, Math.PI, TURN);
       body("sun", 215, 116, 60, { lids: 0.3, gaze: [0.05, 0.015] });
@@ -211,8 +212,12 @@ export const scenes = {
 
 export const engrave = (name, isLit) => plate(isLit, scenes[name].paint);
 
+export const emblem = (is, isLit) => plate(isLit, emblems[is]);
+
 export const waxing = (part, isLit) =>
   plate(isLit, ({ body }) => {
     const turn = (1 - part) * 0.62 * Math.PI;
     body("moon", 32, 32, 30, { light: [Math.sin(turn) - 0.3 * part, -0.12 - 0.18 * part, Math.cos(turn)], lids: 0.1, fine: 2.2, step: 2.5 });
   });
+
+export const star = () => `<path fill="currentColor" d="M32 8C33.5 24 40 30.5 56 32C40 33.5 33.5 40 32 56C30.5 40 24 33.5 8 32C24 30.5 30.5 24 32 8Z"/>`;

@@ -3,16 +3,14 @@ title: Worktrees
 description: Each thread works in its own folder, on its own branch, so none gets in another's way, or in yours.
 ---
 
+import Branches from "../../../drawings/Branches.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="tree" alt="A tree with a moon at the end of every branch." />
 
-| | |
-| --- | --- |
-| **Branch** | `meh/`, then the thread's title. A subthread branches off its thread's last commit |
-| **Folder** | `~/.meh/worktrees/`, then the project and the title |
-| **Port** | A free one for each thread, in `PORT`, so two dev servers don't collide |
+<Branches caption="The folders are in <code>~/.meh/worktrees/</code>. A subthread starts from its thread's last commit. Each thread has a port of its own in <code>PORT</code>, so two dev servers don't collide." />
 
 ## Making it ready
 
@@ -33,19 +31,27 @@ You choose the files and the script in the [project](/docs/projects/#what-you-ca
 
 Five minutes after its thread is archived, its worktree goes. But only if no work in git would be lost:
 
-<Steps
-  steps={[
-    ["Committed?", "If not, it stays for a week"],
-    ["Pushed or merged?", "If not, it stays for a week"],
-    ["Cleanup script", "The project's own"],
-    ["Checked again", "Something may have been written since"],
-    ["Deleted", "And the branch, if it was merged"],
+<Route
+  wanes
+  stops={[
+    { name: "Archived", text: "5 minutes later", say: "All pushed or merged", isLong: true },
+    { name: "Clean-up", text: "Your script" },
+    { name: "Still safe?", text: "It looks again" },
+    { name: "Gone", text: "Its branch too, if merged as it is" },
+  ]}
+  turns={[
+    {
+      from: 0, to: 1, name: "Not pushed yet", text: "It stays for a week",
+      then: { name: "In a snapshot", text: "For 30 days" },
+      or: { is: "you", name: "A snapshot would miss some", text: "It stays until you choose Delete worktree" },
+    },
   ]}
 />
 
-- **Work that isn't committed or pushed** keeps it for a week. Then changes go into a snapshot, and the worktree goes too.
-- **What a snapshot would miss** keeps it until you choose **Delete worktree**: commits that no branch has, an unfinished rebase
-  or merge, or work in a submodule.
+- **A snapshot has changes that aren't committed.** It can't have commits that no branch has, an unfinished rebase, a merge with
+  conflicts, or work in a submodule.
+- **If the script fails,** or something was written meanwhile that isn't safe, the worktree stays. meh tries a failed script again
+  once a day.
 - **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep, or pin the
   thread.
 - **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come

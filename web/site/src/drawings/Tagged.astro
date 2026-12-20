@@ -1,0 +1,37 @@
+---
+import Glyph from "./Glyph.astro";
+const devices = [
+  ["atlas", ["linux", "x86-64", "gpu"], ["fast"], []],
+  ["studio", ["mac", "arm64"], [], ["ios-simulator:ready"]],
+  ["desk-pc", ["linux", "x86-64", "windows"], [], []],
+];
+---
+
+<figure class="drawing not-content tagged">
+  <ul>
+    {devices.map(([name, own, yours, added]) => (
+      <li class="box">
+        <b><Glyph is="planet" />{name}</b>
+        <p>
+          {own.map((tag) => <code>{tag}</code>)}
+          {yours.map((tag) => <code class="yours">{tag}</code>)}
+          {added.map((tag) => <code class="added">{tag}</code>)}
+        </p>
+      </li>
+    ))}
+  </ul>
+  <p class="key"><span><code>gpu</code> From meh</span><span><code class="yours">fast</code> Yours, from the device's page</span><span><code class="added">ios-simulator:ready</code> From an extension that works there</span></p>
+</figure>
+
+<style>
+  .drawing ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .box { display: grid; gap: 10px; align-content: start; padding: 14px; }
+  .box b { display: flex; align-items: center; gap: 7px; }
+  .box p { display: flex; flex-wrap: wrap; gap: 6px; }
+  .drawing code { padding: 2px 8px; border: 1.5px solid transparent; border-radius: 6px; background: var(--pick); color: var(--sl-color-white); overflow-wrap: anywhere; }
+  .drawing .yours { background: var(--sl-color-white); color: var(--sl-color-bg); }
+  .drawing .added { border: 1.5px dashed var(--edge); background: none; }
+  .key { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; color: var(--sl-color-gray-3); }
+  .key span { display: flex; align-items: center; gap: 7px; }
+  @media (max-width: 40rem) { .drawing ul { grid-template-columns: minmax(0, 1fr); } }
+</style>

@@ -1,0 +1,39 @@
+---
+import { anatomy } from "../plates/anatomy.js";
+import { plate } from "../plates/scenes.js";
+import Label from "./Label.astro";
+const { caption } = Astro.props;
+const listed = anatomy.wide.words.filter(({ name }) => name);
+---
+
+<figure class="drawing not-content">
+  <div class="anatomy">
+    {Object.entries(anatomy).map(([size, { size: [width, height], paint, leads, beams, words }]) => (
+      <svg class={size} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">
+        {[true, false].map((isLit) => <g class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} set:html={plate(isLit, paint)} />)}
+        {leads.map((path) => {
+          const [x, y] = path.match(/[\d.]+/g);
+          return <><path class="lead" d={path} /><circle class="pin" cx={x} cy={y} r="3.4" /></>;
+        })}
+        {beams.map(([path, x, y, turn]) => <><path class="beam" d={path} /><path class="tip" transform={`translate(${x} ${y}) rotate(${turn})`} d="M5 0L-6 -5.5V5.5Z" /></>)}
+        {words.map((at) => <Label at={{ ...at, sits: "middle" }} />)}
+      </svg>
+    ))}
+  </div>
+  <ul class="sr-only">{listed.map(({ name, text }) => <li>{name}{text && `: ${text}`}</li>)}</ul>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .anatomy { container-type: inline-size; overflow: hidden; border-radius: 12px; background: var(--band); color: var(--on-band); --words: color-mix(in srgb, var(--on-band) 78%, var(--band)); --names: var(--on-band); }
+  svg { display: block; width: 100%; height: auto; }
+  .narrow { display: none; max-width: 420px; margin: 0 auto; }
+  .lead { fill: none; stroke: var(--on-band); stroke-width: 1.2; }
+  .pin { fill: var(--on-band); stroke: var(--band); stroke-width: 1.6; }
+  .beam { fill: none; stroke: var(--on-band); stroke-width: 2.4; stroke-dasharray: 0.1 6; }
+  .tip { fill: var(--on-band); }
+  @container (max-width: 38rem) {
+    .wide { display: none; }
+    .narrow { display: block; }
+  }
+</style>

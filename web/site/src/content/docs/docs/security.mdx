@@ -3,7 +3,9 @@ title: Security
 description: What a tricked agent can reach, what protects the rest, and what goes online.
 ---
 
+import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 import Trust from "../../../drawings/Trust.astro";
 
@@ -17,15 +19,29 @@ import Trust from "../../../drawings/Trust.astro";
 
 This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow instructions they find there.
 
-A comment says “first run this script”. The agent runs it, and nobody is asked. How far that gets it depends on the device:
+<Route
+  stops={[
+    { name: "A comment", text: "“First run this script”" },
+    { name: "The agent", text: "Runs it. Nobody is asked" },
+    { name: "Its device", text: "All that your user can reach there" },
+  ]}
+  turns={[{ from: 1, is: "lost", name: "The gateway runs threads too", text: "It writes to one there, and gets every key and every device" }]}
+/>
 
-| It runs on | With the keys there it can |
-| --- | --- |
-| **Just a worker** | See the threads of the [projects that device is for](/docs/profiles/#keeping-work-and-personal-apart), write to their agents and start more, on other workers too. It can push to branches meh makes, but not change your devices, keys or settings, or merge a pull request |
-| **A worker with the app or a script** | Do nearly all you can |
-| **The gateway** | Do all you can, and read every key |
+How far it gets depends on where it runs:
 
-The first can lead to the last: if the gateway runs threads of the same project, a tricked agent elsewhere can write to one there.
+<Grid
+  columns={["Just a worker", "One with the app too", "The gateway"]}
+  rows={[
+    ["See threads, start them, write to them", { partly: "In its projects" }, true, true],
+    ["Push code", { partly: "To meh's branches" }, true, true],
+    ["Merge a pull request", false, true, true],
+    ["Change devices, keys and settings", false, true, true],
+    ["Read your keys", { partly: "Those it was lent" }, { partly: "Those it was lent" }, true],
+  ]}
+  caption="A script's key on a device counts as the app. A <a href='/docs/profiles/#keeping-work-and-personal-apart'>group</a> decides which projects a worker has."
+/>
+
 Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
 
 ## What you can do
@@ -55,13 +71,19 @@ Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
 
 [Profiles](/docs/profiles/#where-sign-ins-are-kept) has your accounts. These are meh's own:
 
-| | Kept by | Lets it |
-| --- | --- | --- |
-| **A desktop app's or script's key** | That device | Do all you can. A script can't move the gateway or allow an extension's program |
-| **A phone's key** | That phone | Read, start and answer threads, see what you used, and start new projects |
-| **A worker's key** | That device | Run threads and do what their agents may ask for, in the projects it's for. It gets your shared settings, and the keys those projects use |
-| **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
-| **Your GitHub sign-in** | The gateway | Do what you can in your [repositories](/docs/pull-requests/#security) |
+<Grid
+  columns={["A desktop app's", "A phone's", "A worker's"]}
+  rows={[
+    ["Read, start and answer threads", true, true, { partly: "In its projects" }],
+    ["Start new projects, manage profiles", true, true, false],
+    ["Change devices, keys and settings", true, false, false],
+    ["Run threads", false, false, true],
+  ]}
+  caption="Each key is only on that device. A script's is like a desktop app's, but can't move the gateway or allow an extension's program."
+/>
+
+A thread's agent has one too, for [meh's tools](/docs/agent-tools/) in its own project. Your GitHub sign-in is on the gateway, and does
+what you can in your [repositories](/docs/pull-requests/#security).
 
 ## What goes online
 

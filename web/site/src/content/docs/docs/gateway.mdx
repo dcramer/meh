@@ -3,33 +3,43 @@ title: Gateway
 description: The one part of meh that listens. Everything between clients and workers goes through it.
 ---
 
+import Anatomy from "../../../drawings/Anatomy.astro";
+import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Plate name="trumpet" alt="A sun holds an ear trumpet to its ear, and points it at the stars." />
 
-[Clients](/docs/#the-words) and [workers](/docs/worker/) connect to the gateway, and never to each other. There's one, and
-the device it's on is also a worker.
+[Clients](/docs/#the-words) and [workers](/docs/worker/) connect to the gateway, and never to each other. There's one, and the
+device it's on is also a worker.
 
-Workers call the gateway and stay on the line, and orders come back the same way. So a worker needs no open port, and can be
-behind any router.
+A worker calls, and orders come back on the same line. So it needs no open port, and can be behind any router. GitHub and your
+connectors are asked once, for everyone.
 
-| It does | It doesn't |
-| --- | --- |
-| [Let devices in](/docs/pairing/), and cut them off | Run agents |
-| Keep the [settings](#shared-settings), and every thread's title and state | Keep conversations or code. Workers do |
-| [Pick a worker](/docs/placement/) for each new thread | Move a thread to another worker |
-| Keep your [keys](/docs/profiles/), and lend them to workers | Show a key to a client |
-| [Ask GitHub](/docs/pull-requests/) about pull requests, once for everyone | |
-| Add up [what your agents used](#what-you-used) | |
+## What's where
+
+<Anatomy caption="The gateway also <a href='/docs/placement/'>picks a worker</a> for each new thread, <a href='/docs/pairing/'>lets devices in</a>, and cuts them off." />
 
 ## Shared settings
 
-Your projects, profiles, devices, connectors and skills are kept here. Change one in any app and it's changed everywhere. If
-two people change the same thing, the change that reaches the gateway last wins.
+Your projects, profiles, devices, connectors and skills are the same everywhere.
 
-The app shows your change before the gateway has it. If the gateway can't be reached, leave the app open until it can: quitting loses
-changes to settings that still wait. If the gateway refuses one, the app puts it back and says why.
+<Route
+  stops={[
+    { name: "You edit one", text: "The app shows it at once" },
+    { name: "Gateway", text: "The last change wins" },
+    { name: "Every app", text: "Has it" },
+  ]}
+  turns={[
+    { from: 0, to: 0, name: "It's away", text: "Waits in the app" },
+    { from: 1, name: "It can't be", text: "The app puts it back and says why" },
+  ]}
+/>
+
+:::caution[Leave the app open while a change waits]
+Quitting loses changes to settings that the gateway doesn't have yet.
+:::
 
 How an app looks, and what it notifies you about, stays with that app.
 
@@ -54,10 +64,15 @@ Without Tailscale, your router may give the gateway another address. If a device
 
 ## When a side is gone
 
-| What's off | What happens |
-| --- | --- |
-| **A worker** | Its threads can't be reached. What you send [waits in the app](/docs/conversation/#while-it-works) and goes once it's back |
-| **The gateway** | Threads carry on, but you can't see or answer them. Ones that use ChatGPT's sign-in soon stop, and nobody looks at pull requests |
+<Grid
+  columns={["Its threads go on", "You can read them", "You can answer"]}
+  rows={[
+    ["<b>Your app</b> is closed", true, { partly: "In another app" }, { partly: "In another app" }],
+    ["<b>A worker</b> is off", false, { partly: "What the app has" }, { partly: "Sent once it's back" }],
+    ["<b>The gateway</b> is off", true, { partly: "What the app has" }, { partly: "Sent once it's back" }],
+  ]}
+  caption="Without the gateway, threads that use ChatGPT's sign-in soon stop, and nobody looks at pull requests. <a href='/docs/conversation/#while-it-works'>What you send waits in the app</a>."
+/>
 
 So put the gateway on a device that stays on. [Changing gateways](/docs/moving/) says how to move it, and what to do if it's
 gone.
@@ -67,31 +82,40 @@ gone.
 **Whoever controls the gateway controls every worker,** and has your API keys and your GitHub sign-in. It belongs on the
 device you trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
 
-It listens on port 7433, on your local network and Tailscale. It never uses a public address unless you name one.
+It listens on port 7433, or the next free one, on your local network and Tailscale. It never uses a public address unless you name one.
 `meh audit` shows what each client changed.
 
 ## Every computer a gateway
 
 <Status is="planned" />
 
-<Plate name="suns" alt="Two suns on one orbit. One is awake, the other sleeps." />
+<Plate
+  name="suns"
+  alt="Two suns on one orbit. One is awake, the other sleeps."
+  labels={[
+    [215, 212, "Laptop", "Awake, so it carries on"],
+    [505, 212, "Home server", "Catches up later"],
+  ]}
+/>
 
 One gateway is one computer you can't do without. So each of your computers would be one, in a ring, with none to choose,
-move or lose. An app uses the one on its own computer, and a phone any it can reach.
+move or lose.
+
+They merge, and nobody is in charge. The newest change to each field wins, also after two couldn't see each other for a while.
 
 They don't all hold everything:
 
-| Where | What | Why |
-| --- | --- | --- |
-| **On every computer** | Settings, the list of threads, what you used | It's small, and any app can then show and change everything |
-| **On computers of its [group](/docs/profiles/#keeping-work-and-personal-apart)** | Keys and sign-ins | Work's keys stay on Work's computers |
-| **On the computer that ran it** | Conversations and code | It's nearly all of the size. Another gateway fetches it while you look |
+<Grid
+  columns={["Every computer", "Its group", "The one that ran it"]}
+  rows={[
+    ["Settings, the list of threads, what you used", true, true, true],
+    ["Keys and sign-ins", false, true, { partly: "If it's in the group" }],
+    ["Conversations and code", false, false, true],
+  ]}
+  caption="So Work's keys stay on computers in <a href='/docs/profiles/#keeping-work-and-personal-apart'>the group</a> Work. Conversations and code are nearly all of the size, and another gateway fetches them while you look."
+/>
 
-**They merge, and nobody is in charge.** Two that can't see each other both take changes. Once they can, the newest change to
-each field wins, and what was removed stays removed. A leader would need you to say who takes over when it's gone.
-
-**What should happen once is done by one of them,** such as renewing a sign-in, asking GitHub or notifying you. If
-that one goes, another carries on.
+What should happen once, such as asking GitHub or notifying you, is done by one of them. If that one goes, another carries on.
 
 Threads stay where they are, so when a computer is off, you still can't open its conversations.
 

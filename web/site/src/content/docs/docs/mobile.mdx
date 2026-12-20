@@ -1,13 +1,14 @@
 ---
 title: Mobile app
-description: A thin client. It reads, answers and starts threads, and manages nothing.
+description: A thin client. It reads, answers and starts threads, and leaves the rest to a computer.
 sidebar:
   label: Mobile
 ---
 
+import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
-import Steps from "../../../drawings/Steps.astro";
 
 <Status is="partial">It can't ring a locked phone, and it isn't in the App Store.</Status>
 
@@ -22,12 +23,21 @@ It's a [client](/docs/#the-words) like the [desktop app](/docs/desktop/): it sho
 you want. It runs no threads and never talks to a worker. Away from home it reaches the gateway
 [through Tailscale](/docs/gateway/#away-from-home).
 
-The desktop app manages everything. The mobile app reads, answers and starts threads. It has no
-[panel](/docs/desktop/#the-panel), and leaves devices, keys, connectors and shared settings to a computer.
+<Grid
+  columns={["Desktop", "Mobile"]}
+  rows={[
+    ["Read, answer and start threads", true, true],
+    ["Start a project, manage profiles", true, true],
+    ["See what a thread changed, and its files", true, true],
+    ["The rest of <a href='/docs/desktop/#the-panel'>the panel</a>", true, false],
+    ["Devices, connectors, keys and other settings", true, false],
+    ["Let a device in", true, false],
+    ["Delete a thread", true, false],
+  ]}
+/>
 
-The gateway enforces that, by the kind of device it let in, whatever the app says. A phone gets lost more easily than a
-computer, so it can't let a device in, lock you out or delete a thread. It can still tell an agent what to do, so
-[remove it](/docs/pairing/#removing-a-device) as soon as you miss it.
+The gateway enforces that, by the kind of device it let in, whatever the app says, because a phone gets lost more easily. It can still
+tell an agent what to do, so [remove it](/docs/pairing/#removing-a-device) as soon as you miss it.
 
 It keeps its key, where your gateway is and what you haven't sent yet. It keeps no conversations: those stay on the
 [workers](/docs/worker/).
@@ -48,12 +58,17 @@ closed, the phone stays silent until you open it.
 Only Apple can wake an iPhone, and Apple only listens to the app's maker. So your gateway would have to send its
 notifications through a relay of ours:
 
-<Steps
-  steps={[
-    ["Your gateway", "Encrypts it for your phone"],
-    ["Our relay", "Can't read it, and passes it on"],
-    ["Apple", "Can't read it, and passes it on"],
-    ["Your iPhone", "“Commit the query data?”"],
+<Sky
+  bodies={{
+    gateway: { is: "sun", at: [0, 0], name: "Gateway", text: "Encrypts it for your phone" },
+    relay: { is: "craft", at: [1, 0], name: "Our relay", text: "Can't read it" },
+    apple: { is: "far", at: [2, 0], name: "Apple", text: "Can't read it" },
+    phone: { is: "phone", at: [3, 0], name: "Your iPhone", text: "“Commit the query data?”" },
+  }}
+  beams={[
+    { from: "gateway", to: "relay" },
+    { from: "relay", to: "apple" },
+    { from: "apple", to: "phone" },
   ]}
 />
 

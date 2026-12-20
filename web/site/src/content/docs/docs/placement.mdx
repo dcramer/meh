@@ -6,35 +6,37 @@ description: Ask for one device, for a tag, or for anywhere. The gateway picks o
 import Picking from "../../../drawings/Picking.astro";
 import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
+import Tagged from "../../../drawings/Tagged.astro";
 
 <Plate name="compass" alt="A compass between four planets. Its needle points at the one that already has a moon." />
 
 <Picking />
 
-1. **Fits:** it has the tag you asked for, and isn't in
+1. **Fits:** it runs threads, has the tag you asked for, and isn't in
    [another group](/docs/profiles/#keeping-work-and-personal-apart).
 2. **Can have the project:** it has a checkout, or can clone it.
 3. **Online.**
 4. **Signed in** to the profile's account.
 5. **Has the model** you picked. An agent that isn't updated yet can lack a new one.
 
-Of those left, one with a checkout goes first, then one that has the agent, then the least busy. So a project stays
-where it was first cloned until you ask for somewhere else.
+If several are left, it's one with a checkout, so a project stays where it was cloned. Then one that has the agent, and then the one
+with the fewest threads. If none is left, you're told why.
 
 A device goes last, even with a checkout, if it couldn't get the agent, or has one that's too old for meh and couldn't
 update it. If your thread would go to one, the line above the message box says why. You can still send it: meh keeps
 trying, and tries again when the thread starts.
 
-If all that's missing is a sign-in, a thread that an agent starts waits there until
-[you've signed in](/docs/profiles/#a-worker-where-nobody-is-signed-in). Otherwise you're told why none are left.
+If no device is signed in to that account, a thread that an agent starts waits until
+[you've signed in](/docs/profiles/#a-worker-where-nobody-is-signed-in).
 
 ## Tags
 
-A tag is one word for what a device is. meh adds `linux` or `mac`, `x86-64` or `arm64`, `windows` for WSL, and
-`gpu` for one from NVIDIA or AMD. Add your own on the device's page, such as `fast`.
+A tag is one word for what a device is, so you can ask for a kind instead of a name.
 
-An [extension](/docs/extension-spec/#what-a-device-lacks) can add its own where it works, such as `ios-simulator:ready`. Its name
-is always in front, and the tag goes when the extension does.
+<Tagged />
+
+`windows` is for WSL, and `gpu` for a graphics card from NVIDIA or AMD. An
+[extension's tag](/docs/extension-spec/#what-a-device-lacks) starts with its name, and goes when the extension does.
 
 ## A device that runs no threads
 

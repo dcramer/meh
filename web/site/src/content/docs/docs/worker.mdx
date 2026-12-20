@@ -4,7 +4,7 @@ description: A device that runs threads. It owns their conversations, folders an
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Steps from "../../../drawings/Steps.astro";
+import Route from "../../../drawings/Route.astro";
 
 <Plate
   name="giant"
@@ -17,28 +17,30 @@ that's where its files are.
 
 ## From a message to a turn
 
-<Steps
-  steps={[
-    ["Logged", "On disk before anyone sees it"],
-    ["Waits its turn", "If the device is busy"],
-    ["Set up", "The first time: files and script"],
-    ["Agent works", "Each step becomes an event"],
-    ["Turn ends", "What you wrote meanwhile starts the next"],
+<Route
+  stops={[
+    { name: "Message", text: "On disk before anyone sees it" },
+    { name: "A free place" },
+    { name: "At work", text: "Each step goes in the log" },
+    { name: "Turn ends", text: "What you wrote meanwhile starts the next" },
+    { name: "Asleep", text: "After 10 minutes" },
   ]}
+  turns={[
+    { from: 1, to: 1, name: "None", text: "It waits in line" },
+    { from: 4, to: 2, name: "Your next message", text: "Wakes it, in the same session" },
+  ]}
+  caption="An agent that sleeps frees its memory. What it left running, such as a dev server, carries on."
 />
 
 A thread has one turn at a time, so two clients can't start two. What you write during one
 [reaches the agent at its next step](/docs/agents/#how-they-differ).
 
-A worker runs as many turns at once as it has cores, from 4 to 16. The others wait in line. **Agent limit** on the device's
-page in **Settings > Devices** sets another number.
-
-An agent with nothing to do for 10 minutes stops, to free its memory. Your next message starts it again in the same session,
-and what it left running, such as a dev server, carries on.
+A worker has a place for each of its cores, from 4 to 16. **Agent limit** on the device's page in **Settings > Devices** sets
+another number.
 
 ## How busy it is
 
-Each device's page shows its CPU, memory and disk, now and over the last 24 hours, and which threads use the most. A device
+Each device's page shows its CPU and memory over the last 24 hours, how full its disk is, and which threads use the most. A device
 that's short of something gets a warning sign in the list.
 
 Agents see the same when they pick a device for a [subthread](/docs/agent-tools/#handing-work-on). A busy device still gets

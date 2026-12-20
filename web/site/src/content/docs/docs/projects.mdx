@@ -4,6 +4,7 @@ description: A git repository and its settings. Set it up once, and every worker
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
@@ -28,9 +29,15 @@ A new project only works on that device. To use it on others, give its repositor
 
 ## Where it's cloned
 
-meh never searches your disk. It uses a checkout that Claude Code or Codex has worked in, or one you added by its path. Without
-one, it clones when the first thread starts, into `~/.meh/repositories` or the folder you choose per device under
-**Cloned repos**.
+<Route
+  stops={[
+    { name: "A thread starts" },
+    { name: "A checkout", text: "One an agent worked in, or whose path you gave" },
+    { name: "Its worktree" },
+  ]}
+  turns={[{ from: 0, to: 1, name: "None on that device", text: "It's cloned, once" }]}
+  caption="meh never searches your disk. Clones go into <code>~/.meh/repositories</code>, or the folder you choose per device under <b>Cloned repos</b>."
+/>
 
 ## What you can set
 

@@ -15,28 +15,30 @@ wrong if the app can't.
 
 ```text
 mehd
-├─ node claude.mjs        one helper for all Claude threads
-│  ├─ claude              a thread
-│  └─ claude              another thread
-├─ codex app-server       a Codex thread
-├─ agy acp                an Antigravity thread
-├─ zsh                    a terminal you opened
-└─ npx some-mcp-server    a connector
+└─ mehd runner            stays while mehd updates
+   ├─ node claude.mjs     one helper for all Claude threads
+   │  ├─ claude           a thread
+   │  └─ claude           another thread
+   ├─ codex app-server    a Codex thread
+   ├─ agy acp             an Antigravity thread
+   ├─ zsh                 a terminal you opened
+   └─ npx some-mcp-server a connector
 ```
 
 All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when you log in, so a Mac
-without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
+without a screen needs automatic login. Where neither can, `meh doctor` says what to run.
 
 If mehd stops, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off) once it's back.
 
 ## How it finds programs
 
-Agents, scripts, connectors and git find the programs you'd find in a new terminal. mehd starts your shell in the background,
-lets it read its startup files, such as `.zshrc`, and takes its `PATH`. So something you just installed is there for the next
-agent. Nothing else from those files is taken.
+Agents, scripts, connectors and git find the programs you'd find in a new terminal, also what you just installed.
 
-There's no terminal to type in, so a startup file that ends in `exec tmux` leaves mehd without an answer.
-`MEH_ASKS_FOR_PATH` is set while mehd asks, so your file can skip that part:
+Before an agent starts, mehd opens your shell without a window, lets it read its startup files, such as `.zshrc`, and takes over its
+`PATH`. Nothing else from those files gets through.
+
+A startup file that ends in `exec tmux` never answers, because there's no terminal to type in. `MEH_ASKS_FOR_PATH` is set while mehd
+asks, so your file can skip that part:
 
 ```sh
 [ -n "$MEH_ASKS_FOR_PATH" ] || [ -n "$TMUX" ] || exec tmux

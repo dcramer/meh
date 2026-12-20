@@ -4,14 +4,30 @@ description: Add an MCP server once, and every agent on every device can use it.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Sky from "../../../drawings/Sky.astro";
 
 <Plate name="plug" alt="A moon with a power cord. The plug is about to go into a planet that has a socket." />
 
 An issue tracker, a browser, a database: add it in **Settings > Connectors**, and agents get its tools in every thread, on every
 device.
 
-Your gateway calls the services and keeps their keys, so agents and workers never get one. A command runs on the thread's
-device, and gets its key there.
+<Sky
+  zones={[{ name: "The thread's device", has: ["agent", "meh", "command"] }]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0], name: "Agent" },
+    meh: { is: "planet", at: [1, 0], name: "meh", text: "One MCP server with all of them" },
+    gateway: { is: "sun", at: [2, 0], name: "Gateway", text: "Adds the key" },
+    service: { is: "far", at: [3, 0], name: "A service", text: "Such as Linear" },
+    command: { is: "craft", at: [1, 1], name: "A command", text: "Gets its key when it starts" },
+  }}
+  beams={[
+    { from: "agent", to: "meh", say: "Calls" },
+    { from: "meh", to: "gateway" },
+    { from: "gateway", to: "service", say: "With key" },
+    { from: "meh", to: "command", say: "Runs it" },
+  ]}
+  caption="A service's key never leaves the gateway, so no agent or worker gets it."
+/>
 
 Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
 

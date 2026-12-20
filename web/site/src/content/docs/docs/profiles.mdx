@@ -3,7 +3,8 @@ title: Profiles
 description: A profile is an agent and the account that pays for it.
 ---
 
-import Kept from "../../../drawings/Kept.astro";
+import Grid from "../../../drawings/Grid.astro";
+import Groups from "../../../drawings/Groups.astro";
 import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="coins" alt="A moon looks at two piles of coins, and at one coin with a face on it." />
@@ -34,9 +35,17 @@ If an agent starts a thread there first, the thread waits and starts by itself o
 
 ## Where sign-ins are kept
 
-<Kept />
-
-A worker is only lent the keys it can use. A client never gets one back.
+<Grid
+  columns={["Gateway", "Workers"]}
+  rows={[
+    ["The agent's own sign-in", false, { yes: "Kept" }],
+    ["API key", { yes: "Kept" }, { partly: "Lent" }],
+    ["Sign in with ChatGPT", { yes: "Kept" }, { partly: "Lent, a short pass at a time" }],
+    ["A connector's key", { yes: "Kept" }, { partly: "Only for a command" }],
+    ["GitHub", { yes: "Kept" }, false],
+  ]}
+  caption="Lent means in memory only, and gone when mehd stops. Clients never have any of these."
+/>
 
 Claude Code and Antigravity get an API key as an environment variable, so commands they run can use it too. With ChatGPT, the sign-in never leaves the gateway, and a worker gets a pass that soon runs out.
 
@@ -50,8 +59,9 @@ all of them carry on.
 
 ## Keeping work and personal apart
 
-Put a profile in a **group**, such as Work, and only projects in Work can use it. Connectors, skills and devices can be in a group
-too. What's in no group, every project can use.
+Put a profile in a **group**, and only that group's projects can use it. Connectors, skills and devices can be in one too.
+
+<Groups />
 
 Groups mostly fill themselves: a new project joins the group your others from the same GitHub owner are in, and what a device in a
 group brings along joins that one.

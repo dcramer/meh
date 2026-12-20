@@ -4,6 +4,7 @@ description: meh runs the real Claude Code, Codex and Antigravity. Here's how, a
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Plate
@@ -16,25 +17,33 @@ import Status from "../../../drawings/Status.astro";
   ]}
 />
 
-meh runs the agents just as their makers publish them, with one process per thread. An **adapter** starts each one and turns
-what it says into events. Past that point, nothing in meh needs to know which agent it is.
+meh runs the agents just as their makers publish them, with one process per thread. Past the adapter, nothing in meh needs
+to know which agent it is.
 
-| | Its adapter uses |
-| --- | --- |
-| **Claude Code** | The Agent SDK |
-| **Codex** | `codex app-server` |
-| **Antigravity** | `agy acp` |
+<Sky
+  zones={[{ name: "The thread's device", has: ["session", "agent", "adapter", "log"] }]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0], name: "Agent", text: "As its maker publishes it" },
+    adapter: { is: "craft", at: [1, 0], name: "Its adapter", text: "One for each agent" },
+    log: { is: "log", at: [2, 0], name: "The log", text: "meh's. What you see" },
+    you: { is: "star", at: [3, 0], name: "You" },
+    session: { is: "log", at: [0, 1], name: "Its session", text: "The agent's own. What it remembers" },
+  }}
+  beams={[
+    { from: "agent", to: "adapter", say: "Its steps", back: "Asks" },
+    { from: "adapter", to: "log", say: "Events" },
+    { from: "log", to: "you" },
+    { from: "agent", to: "session" },
+  ]}
+  caption="The adapters use the Agent SDK for Claude Code, <code>codex app-server</code> for Codex and <code>agy acp</code> for Antigravity."
+/>
 
 meh installs them and [keeps them up to date](/docs/updates/#agents), on every device.
 
 ## Two records of one conversation
 
-| | Kept by | For |
-| --- | --- | --- |
-| **The session** | The agent, in its own files | What the agent remembers |
-| [**The log**](/docs/threads/) | meh | What you see |
-
-meh knows which session belongs to which thread. That's how an agent goes on where it left off after a restart or a week.
+The agent keeps its session, and meh keeps [the log](/docs/threads/). meh knows which session belongs to which thread. That's how an
+agent goes on where it left off after a restart or a week.
 
 Sessions can go missing: Claude Code deletes its own after 30 days. The next message then starts a new one, which first gets
 what was said and done from the log, and the thread says so. What the agent read and what its commands printed is gone.

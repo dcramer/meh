@@ -3,8 +3,9 @@ title: Sandbox
 description: A wall around each thread, so a tricked agent can't take much.
 ---
 
+import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
-import Reach from "../../../drawings/Reach.astro";
+import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Status is="planned">Until it is, [run agents where there's little to take](/docs/security/#what-you-can-do).</Status>
@@ -13,12 +14,32 @@ Agents never ask for permission, so today only your user's own limits hold them 
 
 <Plate name="jar" alt="A moon with a bored face, under a glass bell." />
 
-<Reach />
+<Grid
+  columns={["Today", "In a sandbox"]}
+  rows={[
+    ["Its own folder", true, true],
+    ["The model it runs on", true, true],
+    ["Its own sign-in", true, true],
+    ["Sites you allow", true, true],
+    ["The rest of the internet", true, false],
+    ["Your other files", true, false],
+    ["Your other sign-ins and keys", true, false],
+    ["Your other devices", true, false],
+  ]}
+  caption="What an agent can reach."
+/>
 
 ## How
 
-**A wall of meh's own, around the whole agent** and everything it starts: Seatbelt on a Mac, bubblewrap on Linux. Neither
-can tell one site from another, so the internet goes through a small proxy that can.
+<Route
+  stops={[
+    { name: "The agent", text: "Behind a wall, with all it starts" },
+    { name: "A small proxy", text: "Looks where it goes" },
+    { name: "A site you allow" },
+  ]}
+  turns={[{ from: 1, name: "Anywhere else", text: "It doesn't get there" }]}
+  caption="The wall is Seatbelt on a Mac and bubblewrap on Linux. Neither can tell one site from another, so a proxy has to."
+/>
 
 The agents have sandboxes too, but those mostly hold the commands an agent runs. Anthropic says Claude Code's
 [isn't a security boundary](https://code.claude.com/docs/en/sandboxing), and inside Codex's an agent can't commit from a

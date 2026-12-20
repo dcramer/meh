@@ -1,0 +1,45 @@
+---
+import { plate } from "../plates/scenes.js";
+const { moons, caption } = Astro.props;
+const [WIDE, SEA, TALL] = [184, 122, 156];
+const last = moons.length - 1;
+const paint = (at) => ({ body, line, stars, shape }) => {
+  const isUp = at === last;
+  const y = isUp ? 58 : 142 - (at * 46) / (last - 1 || 1);
+  body("moon", WIDE / 2, y, 38, isUp ? { lids: 0.35, gaze: [0, 0.03] } : { lids: -1.5 });
+  shape([[-1, SEA], [WIDE + 1, SEA], [WIDE + 1, TALL + 1], [-1, TALL + 1]], "var(--band)");
+  line([[0, SEA], [WIDE, SEA]], 1.8);
+  for (let i = 0; i < 6; i++) {
+    const half = (isUp ? 20 : 48) - i * 4 + ((i * 7 + at * 3) % 5) * 2;
+    const middle = WIDE / 2 + (((i * 5 + at) % 3) - 1) * 4;
+    line([[middle - half, SEA + 5 + i * 5], [middle + half, SEA + 5 + i * 5]], 1.7 - i * 0.2);
+    line([[4 + ((i * 31) % 20), SEA + 5 + i * 5], [18 + ((i * 47) % 26), SEA + 5 + i * 5]], 0.8);
+    line([[WIDE - 8 - ((i * 37) % 28), SEA + 5 + i * 5], [WIDE - 2 - ((i * 13) % 8), SEA + 5 + i * 5]], 0.8);
+  }
+  stars([24 + at * 6, 26 + at * 9, 5], [150 - at * 9, 20 + at * 5, 4], [160 - at * 2, 74 - at * 6, 6 - at]);
+};
+---
+
+<figure class="drawing not-content">
+  <ol class="setting">
+    {moons.map(([when, name, text], at) => (
+      <li>
+        {[true, false].map((isLit) => <svg viewBox={`0 0 ${WIDE} ${TALL}`} aria-hidden="true" class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" stroke-linecap="round" set:html={plate(isLit, paint(at))} />)}
+        <p><strong>{when}</strong><b>{name}</b>{text && <span set:html={text} />}</p>
+      </li>
+    ))}
+  </ol>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .drawing .setting { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-bottom: 20px; border-radius: 12px; overflow: hidden; background: var(--band); color: var(--on-band); }
+  svg { width: 100%; height: auto; vertical-align: top; }
+  p { padding: 8px 12px 0; text-align: center; text-wrap: balance; }
+  strong { display: block; font: 800 1.3125rem/1.25 var(--slab); letter-spacing: -0.02em; color: var(--on-band); }
+  .drawing b { display: block; margin-top: 4px; color: var(--on-band); }
+  span { color: color-mix(in srgb, var(--on-band) 78%, var(--band)); }
+  @media (max-width: 40rem) {
+    .drawing .setting { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; }
+  }
+</style>

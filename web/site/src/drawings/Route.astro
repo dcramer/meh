@@ -1,0 +1,60 @@
+---
+import { star, waxing } from "../plates/scenes.js";
+import Label from "./Label.astro";
+import { layOut } from "./route.js";
+const { stops, turns = [], wanes = false, caption } = Astro.props;
+const layouts = [["wide", layOut({ stops, turns })], ["narrow", layOut({ stops, turns, isNarrow: true })]];
+const last = stops.length - 1;
+const moon = (at, isLit) => waxing(wanes ? 1 - (at / last) * 0.92 : (at + 1) / stops.length, isLit);
+const aims = { waits: "waits", saved: "saved", you: "yours", lost: "lost" };
+---
+
+<figure class="drawing not-content route">
+  {layouts.map(([size, { width, height, lines, marks, words, moons }]) => (
+    <svg class={size} viewBox={`0 0 ${width} ${height}`} style={`max-width:${width * (size === "wide" ? 1 : 1.2)}px`} aria-hidden="true">
+      {lines.map(({ is, path }) => <path class:list={["line", aims[is] ?? "goes"]} d={path} />)}
+      {lines.flatMap(({ is, points }) => points.map(([x, y, turn]) => <path class:list={["way", aims[is] ?? "goes"]} transform={`translate(${x} ${y}) rotate(${turn + (size === "narrow" && turn === 0 ? 90 : 0)})`} d="M-2.2 -3L1.6 0L-2.2 3" />))}
+      {marks.map(({ is, x, y, isEnd }) => <circle class:list={["mark", aims[is] ?? "goes", isEnd && "full"]} cx={x} cy={y} r={isEnd ? 9.5 : 8.5} />)}
+      {moons.map(({ x, y, size: r, isYours }, at) => (
+        <g transform={`translate(${x - r} ${y - r}) scale(${r / 32})`} stroke-linejoin="round" stroke-linecap="round">
+          {isYours && <circle class="disc" cx="32" cy="32" r="31" />}
+          {isYours ? <g class="your-star" set:html={star()} /> : [true, false].map((isLit) => <g class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} set:html={moon(at, isLit)} />)}
+        </g>
+      ))}
+      {words.map((at) => <Label at={at} />)}
+    </svg>
+  ))}
+  <ol class="sr-only">
+    {stops.map(({ name, text, say }, at) => (
+      <>
+        <li>{name}{text && `: ${text}`}{say && `. ${say}`}</li>
+        {turns.filter(({ from }) => from === at).flatMap((turn) => [turn, turn.then, turn.or]).filter(Boolean).map(({ name: turns_, text: why }) => <li>{turns_}{why && `: ${why}`}</li>)}
+      </>
+    ))}
+  </ol>
+  {caption && <figcaption set:html={caption} />}
+</figure>
+
+<style>
+  .route { container-type: inline-size; margin-block: 2.25rem; }
+  svg { display: block; width: 100%; height: auto; margin: 0 auto; overflow: visible; }
+  .narrow { display: none; margin: 0; }
+  .line { fill: none; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
+  .way { fill: none; stroke: var(--sl-color-bg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .goes { stroke: var(--sl-color-white); }
+  .waits { stroke: var(--edge); }
+  .saved { stroke: var(--edge); stroke-dasharray: 0.1 14; }
+  .yours { stroke: var(--amber); }
+  .lost { stroke: var(--failed); }
+  .way:is(.goes, .waits, .saved, .yours, .lost) { stroke: var(--sl-color-bg); }
+  .mark { fill: var(--sl-color-bg); stroke-width: 5; }
+  .waits.full { fill: var(--edge); }
+  .yours.full { fill: var(--amber); }
+  .lost.full { fill: var(--failed); }
+  .disc { fill: var(--amber); }
+  .your-star { color: #1b1c1e; }
+  @container (max-width: 38rem) {
+    .wide { display: none; }
+    .narrow { display: block; }
+  }
+</style>

@@ -4,6 +4,7 @@ description: You read what the agent tells you, asks you and made for you. The w
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
 import Status from "../../../drawings/Status.astro";
 import Thread from "../../../drawings/Thread.astro";
 
@@ -31,9 +32,16 @@ back or reorder it. **Stop and send** doesn't wait. Type `$` or `/` to [pick a s
 
 **Stop**, or **Esc** twice, ends the turn. **Resume** has the agent carry on where it left off.
 
-If the gateway or the thread's device can't be reached, your message waits in the app and goes by itself once it's back, even
-if you quit the app in between. It doesn't go if the thread moved on meanwhile, such as when it was archived or asked you
-something. Then it says why, and you decide.
+If the gateway or the thread's device can't be reached, your message isn't lost:
+
+<Route
+  stops={[
+    { name: "You send it" },
+    { name: "It waits in the app", text: "Also if you quit" },
+    { name: "It goes", text: "By itself, once they're back" },
+  ]}
+  turns={[{ from: 1, is: "you", name: "The thread moved on", text: "It asked you something, or was archived. So you decide" }]}
+/>
 
 An agent can leave something running, such as tests or a dev server. It's under the conversation, with its latest output and a
 button to stop it.
