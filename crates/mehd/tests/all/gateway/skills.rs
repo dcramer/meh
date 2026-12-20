@@ -15,6 +15,7 @@ use meh_link::api::{
     work::{Key, Kind},
 };
 use meh_proto::skills::Picked;
+use mehd::worker::{Cleanup, OnUnsaved};
 use std::{
     path::Path,
     pin::Pin,
@@ -318,13 +319,22 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
         on: Where::Anywhere,
     };
     let repository = remote.net.repository();
-    let own = repository.join(".agents/skills");
-    std::fs::create_dir_all(own.join("look")).unwrap();
-    std::fs::write(own.join("look/SKILL.md"), "Look.").unwrap();
+    has_a_skill(&repository, "look");
     git(&repository, "add .");
     git(&repository, "commit -q -m Look");
-    std::fs::create_dir_all(own.join("draft")).unwrap();
-    std::fs::write(own.join("draft/SKILL.md"), "Not committed.").unwrap();
+    has_a_skill(&repository, "not-committed");
+    let cleaned = remote.start("two").await;
+    let worker = remote.desk.worker();
+    let worktree = |thread| worker.local(thread).unwrap().worktree.path;
+    has_a_skill(&worktree(thread), "own");
+    has_a_skill(&worktree(cleaned), "back");
+    git(&worktree(cleaned), "add .");
+    git(&worktree(cleaned), "commit -q -m Back");
+    settled(worker).await;
+    worker.archive(cleaned, Archived::ByHand).await.unwrap();
+    let clean = worker.clean(cleaned, None, None, OnUnsaved::Save).await;
+    assert_eq!(clean.unwrap(), Cleanup::Removed);
+    assert!(!worktree(cleaned).exists());
     for by in [&remote.app, &phone] {
         let there = ask(by, &new, true).await.unwrap();
         assert!(there.is_all && !there.is_looking);
@@ -334,7 +344,10 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
         assert_eq!(names(there), ["look", "ship"]);
         let its = Whose::Thread { thread };
         let in_its_worktree = names(ask(by, &its, true).await.unwrap());
-        assert_eq!(in_its_worktree, ["ship"], "it started before");
+        assert_eq!(in_its_worktree, ["own", "ship"], "it started before");
+        let its = Whose::Thread { thread: cleaned };
+        let as_it_comes_back = names(ask(by, &its, true).await.unwrap());
+        assert_eq!(as_it_comes_back, ["back", "look", "ship"]);
     }
     let by_worker = ask(&remote.client, &new, false).await.unwrap_err();
     assert!(by_worker.to_string().contains("only a client can"));
@@ -350,6 +363,51 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     assert!(!there.is_all && !there.is_looking);
     assert_eq!(names(there), ["acme-skills:ship"], "what you picked");
     watching.abort();
+}
+
+fn has_a_skill(folder: &Path, name: &str) {
+    let skill = folder.join(".agents/skills").join(name);
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), name).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_has_its_skills_on_a_device_that_didnt_clone_it_yet() {
+    let net = Net::new().await;
+    let repository = net.repository();
+    has_a_skill(&repository, "look");
+    git(&repository, "add .");
+    git(&repository, "commit -q -m Look");
+    let remote = remote_of(net, Some(repository.display().to_string())).await;
+    let working = tokio::spawn(remote.net.gateway.clone().works());
+    let mut news = remote.app.follow(FollowNews {}).await.unwrap();
+    let mut index = Index::default();
+    let online = |index: &Index| index.workers.get(&remote.worker).is_some_and(|w| w.online);
+    until(&mut news, &mut index, online).await;
+    finds_accounts(&remote.app, remote.worker).await;
+    let signed_in = |index: &Index| {
+        let agents = &index.workers[&remote.worker].agents;
+        agents.profiles.contains(&remote.profile)
+    };
+    until(&mut news, &mut index, signed_in).await;
+
+    let ask = async || {
+        let of = GetProjectSkills {
+            project: remote.project,
+            profile: remote.profile,
+            on: On(Where::Computer { id: remote.worker }),
+            wait: true,
+        };
+        remote.app.ask(of).await.unwrap()
+    };
+    let there = ask().await;
+    assert!(there.is_all);
+    assert_eq!(there.skills.len(), 1);
+    assert_eq!(there.skills[0].name, "look");
+    let index = remote.net.gateway.index();
+    let has = &index.workers[&remote.worker].projects.has;
+    assert!(!has.contains(&remote.project), "nothing was cloned");
+    working.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

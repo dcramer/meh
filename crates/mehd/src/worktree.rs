@@ -19,7 +19,7 @@ use std::{
 
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
-pub use for_agents::for_agents;
+pub use for_agents::{ForAgents, Source};
 pub use moved::{can_move, has_any_of, is_free, move_to, was_moved};
 
 #[derive(Debug, thiserror::Error)]
@@ -105,12 +105,16 @@ fn git_with<S: AsRef<OsStr>>(
     args: impl IntoIterator<Item = S>,
     passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
+    run(through(passage), dir, args)
+}
+
+fn through(passage: Option<&Passage>) -> Command {
     let mut git = git::command();
     if let Some(passage) = passage {
         let (name, key) = passage.key();
         git.args(passage.settings()).env(name, key);
     }
-    run(git, dir, args)
+    git
 }
 
 fn run<S: AsRef<OsStr>>(
@@ -699,11 +703,25 @@ pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
     bring_back_uncommitted(repo, tree)
 }
 
+pub fn comes_back_at(repo: &Path, tree: &Worktree) -> Result<String> {
+    let there = [own_branch(tree), kept(tree)];
+    let mut there = there.into_iter();
+    let found = there.find(|its| git(repo, ["rev-parse", "--verify", "--quiet", its]).is_ok());
+    found.ok_or_else(|| {
+        let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
+        GitError::Git(why.to_owned())
+    })
+}
+
+fn own_branch(tree: &Worktree) -> String {
+    format!("refs/heads/{}", tree.branch)
+}
+
 fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["worktree", "prune"])?;
-    let branch = format!("refs/heads/{}", tree.branch);
+    let at = comes_back_at(repo, tree)?;
     let path: &OsStr = tree.path.as_ref();
-    if git(repo, ["rev-parse", "--verify", "--quiet", &branch]).is_ok() {
+    if at == own_branch(tree) {
         let args: [&OsStr; 5] = [
             "worktree".as_ref(),
             "add".as_ref(),
@@ -713,11 +731,6 @@ fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
         ];
         return git(repo, args).map(drop);
     }
-    let kept = kept(tree);
-    if git(repo, ["rev-parse", "--verify", "--quiet", &kept]).is_err() {
-        let why = "its worktree was cleaned up and its branch is gone, so it can't go on";
-        return Err(GitError::Git(why.to_owned()));
-    }
     let args: [&OsStr; 7] = [
         "worktree".as_ref(),
         "add".as_ref(),
@@ -725,7 +738,7 @@ fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
         "-b".as_ref(),
         tree.branch.as_ref(),
         path,
-        kept.as_ref(),
+        at.as_ref(),
     ];
     git(repo, args).map(drop)
 }
@@ -880,17 +893,16 @@ fn without_a_name(remote: String) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
+const GIVES_UP: [&str; 4] = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=10"];
+
 pub fn fetch(repo: &Path, passage: Option<&Passage>) -> Result<()> {
-    let args = [
-        "-c",
-        "http.lowSpeedLimit=1",
-        "-c",
-        "http.lowSpeedTime=10",
-        "fetch",
-        "--quiet",
-        "origin",
-    ];
+    let args = GIVES_UP.into_iter().chain(["fetch", "--quiet", "origin"]);
     git_with(repo, args, passage).map(drop)
+}
+
+pub fn would_start_at(repo: &Path) -> Option<String> {
+    let own = || git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"]).ok();
+    main(repo).or_else(own)
 }
 
 fn main(repo: &Path) -> Option<String> {
@@ -909,7 +921,7 @@ pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
     git(repo, ["rev-parse", "HEAD"])
 }
 
-pub fn copy(repo: &Path, tree: &Worktree, files: &[String]) -> std::io::Result<()> {
+pub fn copy(repo: &Path, to: &Path, files: &[String]) -> std::io::Result<()> {
     for file in files {
         let relative = Path::new(file);
         let inside = relative
@@ -919,7 +931,7 @@ pub fn copy(repo: &Path, tree: &Worktree, files: &[String]) -> std::io::Result<(
             let error = format!("{file} isn't inside the project");
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error));
         }
-        let (from, to) = (repo.join(relative), tree.path.join(relative));
+        let (from, to) = (repo.join(relative), to.join(relative));
         if !from.is_file() || to.exists() {
             continue;
         }
@@ -1798,7 +1810,7 @@ gpgsign = false
         fs::write(repo.repo().join("config/.env"), "A=1").unwrap();
         copy(
             &repo.repo(),
-            &tree,
+            &tree.path,
             &["config/.env".into(), "missing".into()],
         )
         .unwrap();
@@ -1806,8 +1818,8 @@ gpgsign = false
             fs::read_to_string(tree.path.join("config/.env")).unwrap(),
             "A=1"
         );
-        assert!(copy(&repo.repo(), &tree, &["../remote.git/config".into()]).is_err());
-        assert!(copy(&repo.repo(), &tree, &["/etc/passwd".into()]).is_err());
+        assert!(copy(&repo.repo(), &tree.path, &["../remote.git/config".into()]).is_err());
+        assert!(copy(&repo.repo(), &tree.path, &["/etc/passwd".into()]).is_err());
     }
 
     #[test]

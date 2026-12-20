@@ -370,7 +370,8 @@ impl Catalog for Echoes {
             name: its.file_name().into_string().unwrap(),
             about: "Looks for what could go wrong. ".repeat(100),
         });
-        let named = named.collect();
+        let mut named: Vec<_> = named.collect();
+        named.sort_by(|a, b| a.name.cmp(&b.name));
         Box::pin(async { Ok(named) })
     }
     fn check_key<'a>(&'a self, _: Harness, key: &'a str) -> Reply<'a, ()> {

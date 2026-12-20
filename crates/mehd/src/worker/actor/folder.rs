@@ -437,7 +437,8 @@ impl Actor {
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
-            let copy = move || shared.in_repo(thread, |repo| worktree::copy(repo, &tree, &files));
+            let copy =
+                move || shared.in_repo(thread, |repo| worktree::copy(repo, &tree.path, &files));
             if let Err(error) = meh_telemetry::blocking(copy)
                 .await
                 .map_err(|e| e.to_string())

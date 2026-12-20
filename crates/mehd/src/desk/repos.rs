@@ -241,7 +241,10 @@ impl Desk {
         self.set_checkout(project, top)
     }
 
-    fn name_and_remote(&self, project: ProjectId) -> Result<(String, Option<String>), String> {
+    pub(super) fn name_and_remote(
+        &self,
+        project: ProjectId,
+    ) -> Result<(String, Option<String>), String> {
         let held = self.0.held.lock().unwrap();
         let project = held.state.projects.get(&project).ok_or("no such project")?;
         Ok((project.name.clone(), project.remote.clone()))
@@ -341,26 +344,39 @@ impl Desk {
             return Ok(path);
         }
         let _one_at_a_time = self.0.cloning.lock().await;
+        if let Some(path) = self.find_checkout(project).await? {
+            return Ok(path);
+        }
+        let (name, remote) = self.name_and_remote(project)?;
+        let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
+        let path = self.clone_here(&name, remote).await?;
+        self.add_checkout(project, path)?;
+        let used = self.known_checkout(project)?;
+        used.ok_or_else(|| format!("{name} isn't on this device"))
+    }
+
+    pub(super) async fn find_checkout(
+        &self,
+        project: ProjectId,
+    ) -> Result<Option<PathBuf>, String> {
+        if let Ok(Some(path)) = self.known_checkout(project) {
+            return Ok(Some(path));
+        }
         let desk = self.clone();
         meh_telemetry::blocking(move || desk.follow_to_where_it_is(project))
             .await
             .map_err(say)??;
         if let Some(path) = self.known_checkout(project)? {
-            return Ok(path);
+            return Ok(Some(path));
         }
-        let (name, remote) = self.name_and_remote(project)?;
-        let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
-        let (desk, missing) = (self.clone(), [(project, remote.clone())]);
+        let (_, Some(remote)) = self.name_and_remote(project)? else {
+            return Ok(None);
+        };
+        let (desk, missing) = (self.clone(), [(project, remote)]);
         meh_telemetry::blocking(move || desk.look_for(&missing))
             .await
             .map_err(say)??;
-        if let Some(path) = self.known_checkout(project)? {
-            return Ok(path);
-        }
-        let path = self.clone_here(&name, remote).await?;
-        self.add_checkout(project, path)?;
-        let used = self.known_checkout(project)?;
-        used.ok_or_else(|| format!("{name} isn't on this device"))
+        self.known_checkout(project)
     }
 
     pub(super) fn set_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {

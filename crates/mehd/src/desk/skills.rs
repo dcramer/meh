@@ -5,8 +5,9 @@ use crate::{
     log_error, now_ms,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
     passage::Way,
+    store::Local,
     words::say,
-    worktree::{self, Toward},
+    worktree::{self, ForAgents, GitError, Source, Toward},
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
@@ -134,8 +135,8 @@ impl Skills {
         let folder = self.folder.join(name);
         let _one = self.laying.lock().await;
         if !folder.exists() {
-            let coming = folder.with_extension("coming");
-            let _ = std::fs::remove_dir_all(&coming);
+            let coming = format!("{name}.{:x}.coming", rand::random::<u64>());
+            let coming = self.folder.join(coming);
             lay_out(&coming).await?;
             std::fs::rename(&coming, &folder).map_err(say)?;
         }
@@ -224,10 +225,8 @@ impl Desk {
     }
 
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
-        let _its_repo_stays = self.0.repos_stay.read().await;
-        let repo = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
-        let Some(repo) = repo else {
-            return Ok(self.0.home.0.clone());
+        let Some(repo) = self.find_checkout(project).await? else {
+            return self.as_its_remote_has_it(project).await;
         };
         let fetch = async {
             let passage = self.passage(&repo, Toward::Fetching).await;
@@ -235,30 +234,74 @@ impl Desk {
             meh_telemetry::blocking(move || worktree::fetch(&at, passage.as_ref())).await
         };
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
-        let at = repo.clone();
-        let its = meh_telemetry::blocking(move || worktree::for_agents(&at)).await;
-        let its = its.map_err(say)?.map_err(say)?;
-        let name = format!("project-{}", &sum_of(its.listed())[..16]);
+        let state = self.state();
+        let copied = state.projects.get(&project);
+        let copied = copied.map_or(vec![], |project| project.setup.copy.clone());
+        self.lay_out_for_agents(move || match worktree::would_start_at(&repo) {
+            Some(start) => Source::here(repo, start).for_agents(&copied),
+            None => Ok(ForAgents::default()),
+        })
+        .await
+    }
+
+    async fn as_its_remote_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
+        let (_, remote) = self.name_and_remote(project)?;
+        let Some(remote) = remote else {
+            return self.lay_out_for_agents(|| Ok(ForAgents::default())).await;
+        };
+        let toward = Toward::Url(remote.clone());
+        let passage = self.passage(&self.0.user, toward).await;
+        self.lay_out_for_agents(move || Source::glimpse(&remote, passage)?.for_agents(&[]))
+            .await
+    }
+
+    async fn as_it_comes_back(&self, local: Local) -> Result<PathBuf, String> {
+        self.lay_out_for_agents(move || {
+            if local.is_chat && !local.repo.exists() {
+                return Ok(ForAgents::default());
+            }
+            let at = worktree::comes_back_at(&local.repo, &local.worktree)?;
+            Source::here(local.repo, at).for_agents(&[])
+        })
+        .await
+    }
+
+    async fn lay_out_for_agents(
+        &self,
+        find: impl FnOnce() -> Result<ForAgents, GitError> + Send + 'static,
+    ) -> Result<PathBuf, String> {
+        let all = self.0.skills.folder.clone();
+        let find = move || {
+            let its = find()?;
+            let name = format!("project-{}", &sum_of(&its.whats_in_it()?)[..16]);
+            if !all.join(&name).exists() {
+                its.get()?;
+            }
+            Ok::<_, GitError>((name, its))
+        };
+        let found = meh_telemetry::blocking(find).await.map_err(say)?;
+        let (name, its) = found.map_err(say)?;
         let lay_out = async |folder: &Path| {
             let folder = folder.to_owned();
-            let put = meh_telemetry::blocking(move || its.put_in(&repo, &folder)).await;
+            let put = meh_telemetry::blocking(move || its.put_in(&folder)).await;
             put.map_err(say)?.map_err(say)
         };
         self.0.skills.laid_out(&name, lay_out).await
     }
 
-    async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+    async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
         let local = of
             .thread
             .and_then(|thread| self.0.worker.local(thread).ok());
-        let worktree = local.map(|local| local.worktree.path);
-        let folder = async {
-            match worktree.filter(|path| path.is_dir()) {
-                Some(worktree) => Ok(worktree),
-                None => self.as_a_new_thread_has_it(of.project).await,
-            }
-        };
-        let (folder, packs) = tokio::join!(folder, self.packs(of.project));
+        match local {
+            Some(local) if local.worktree.path.is_dir() => Ok(local.worktree.path),
+            Some(local) => self.as_it_comes_back(local).await,
+            None => self.as_a_new_thread_has_it(of.project).await,
+        }
+    }
+
+    async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+        let (folder, packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));
         let looks = Looks {
             profile: of.profile,
             folder: folder?,
