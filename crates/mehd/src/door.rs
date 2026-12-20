@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{self, BufRead, Write},
-    os::unix::{fs::PermissionsExt, net::UnixStream as BlockingStream},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{SocketAddr, UnixStream as BlockingStream},
+    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -38,6 +41,29 @@ struct Ask {
 enum Reply {
     Ok(Value),
     Error(String),
+}
+
+fn too_long_if_invalid_input(path: &Path, error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::InvalidInput => {
+            let said = format!(
+                "{} is too long a path. Set MEH_HOME to a shorter folder",
+                path.display()
+            );
+            io::Error::new(error.kind(), said)
+        }
+        _ => error,
+    }
+}
+
+pub fn check_socket_path(path: &Path) -> io::Result<()> {
+    SocketAddr::from_pathname(path)
+        .map(|_| ())
+        .map_err(|error| too_long_if_invalid_input(path, error))
+}
+
+pub fn bind_unix(path: &Path) -> io::Result<UnixListener> {
+    UnixListener::bind(path).map_err(|error| too_long_if_invalid_input(path, error))
 }
 
 pub struct Door {
@@ -96,16 +122,7 @@ impl Door {
             ));
         }
         let _ = std::fs::remove_file(&self.socket);
-        let listener = UnixListener::bind(&self.socket).map_err(|error| match error.kind() {
-            io::ErrorKind::InvalidInput => {
-                let said = format!(
-                    "{} is too long a path. Set MEH_HOME to a shorter folder",
-                    self.socket.display()
-                );
-                io::Error::new(error.kind(), said)
-            }
-            _ => error,
-        })?;
+        let listener = bind_unix(&self.socket)?;
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o600))?;
         tokio::spawn(async move {
             loop {
@@ -274,5 +291,35 @@ mod tests {
         let problem = ask_over(asks, None, "status", Value::Null).unwrap_err();
         assert_eq!(problem.exit, problem::Exit::TimedOut);
         assert_eq!(problem.hint.as_deref(), Some("meh restart"));
+    }
+
+    #[tokio::test]
+    async fn check_socket_path_and_bind_unix_agree_at_the_limit() {
+        let dir = meh_testing::Folder::new();
+        let base = dir.display().to_string();
+        let mut max_len = base.len() + 2;
+        while SocketAddr::from_pathname(dir.join("a".repeat(max_len - base.len() - 1))).is_ok() {
+            max_len += 1;
+        }
+        max_len -= 1;
+
+        let ok_path = dir.join("a".repeat(max_len - base.len() - 1));
+        assert_eq!(ok_path.display().to_string().len(), max_len);
+        check_socket_path(&ok_path).unwrap();
+        let _listener = bind_unix(&ok_path).unwrap();
+
+        let bad_path = dir.join("b".repeat(max_len + 1 - base.len() - 1));
+        assert_eq!(bad_path.display().to_string().len(), max_len + 1);
+        let check_err = check_socket_path(&bad_path).unwrap_err();
+        assert_eq!(check_err.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            check_err
+                .to_string()
+                .contains("is too long a path. Set MEH_HOME to a shorter folder"),
+            "{check_err}"
+        );
+        let bind_err = bind_unix(&bad_path).unwrap_err();
+        assert_eq!(bind_err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(bind_err.to_string(), check_err.to_string());
     }
 }

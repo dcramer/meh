@@ -3,7 +3,7 @@ use super::{
     HostCall, InterruptOutcome, LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, RunId,
     RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
     StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
-    server::{cleanup_files, runner_pid_file, runner_socket},
+    server::{agent_socket, cleanup_files, runner_pid_file, runner_socket},
     transport::Connection,
     wire::{
         AttachRequest, HostReply, HostRequest, Inventory, PROTOCOL_VERSION, RunnerPush,
@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     adapter::{ItsSkills, Reply, Work},
+    door,
     home::Home,
     log,
     mcp::Refusal,
@@ -996,11 +997,13 @@ impl Runners {
         if let Some(runner) = self.current_own_runner() {
             return Ok(runner);
         }
+        let runner_id = format!("{:08x}", rand::random::<u32>());
+        let sock_path = runner_socket(&self.run_dir, &runner_id);
+        let agent_path = agent_socket(&self.run_dir, &runner_id);
+        door::check_socket_path(&sock_path).map_err(|error| error.to_string())?;
+        door::check_socket_path(&agent_path).map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.run_dir).map_err(|error| error.to_string())?;
         let _ = fs::set_permissions(&self.run_dir, fs::Permissions::from_mode(0o700));
-
-        let runner_id = format!("{:016x}", rand::random::<u64>());
-        let sock_path = runner_socket(&self.run_dir, &runner_id);
         let log_file = OpenOptions::new()
             .create(true)
             .append(true)

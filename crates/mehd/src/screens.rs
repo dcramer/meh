@@ -25,7 +25,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     sync::{broadcast, mpsc, watch},
     task::JoinHandle,
     time::timeout,
@@ -47,7 +47,7 @@ const SIGN: &str = ":\n\n";
 const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 const CHANGES_WITHIN: Duration = Duration::from_millis(500);
 const FRAMES_BEHIND: usize = 8;
-const ENDS_WITH: &str = ".screen";
+const ENDS_WITH: &str = ".s";
 
 static LAST: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now_ms()));
 
@@ -273,6 +273,7 @@ pub struct Screens {
     all: Arc<All>,
     folder: PathBuf,
     prefix: String,
+    next_socket: AtomicU64,
 }
 
 pub struct Listening {
@@ -443,15 +444,17 @@ impl Screens {
             }),
             folder,
             prefix,
+            next_socket: AtomicU64::new(0),
         }
     }
 
     pub fn listen(&self, thread: ThreadId, by: &str) -> io::Result<Listening> {
         std::fs::create_dir_all(&self.folder)?;
         std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700))?;
-        let name = format!("{}{:08x}{ENDS_WITH}", self.prefix, rand::random::<u32>());
+        let number = self.next_socket.fetch_add(1, Ordering::Relaxed) + 1;
+        let name = format!("{}{number:x}{ENDS_WITH}", self.prefix);
         let at = self.folder.join(name);
-        let listener = UnixListener::bind(&at)?;
+        let listener = crate::door::bind_unix(&at)?;
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))?;
         let (all, key) = (self.all.clone(), (thread, by.to_owned()));
         let accepting = tokio::spawn(async move {

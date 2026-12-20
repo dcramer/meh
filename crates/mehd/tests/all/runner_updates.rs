@@ -383,6 +383,36 @@ fn pid_is_alive(pid: u32) -> bool {
     output.is_ok_and(|s| s.success())
 }
 
+fn parent_pid(pid: u32) -> u32 {
+    let output = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+fn zombie_children_of(parent: u32) -> Vec<String> {
+    let output = Command::new("ps")
+        .args(["-e", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let _pid = fields.next()?;
+            let ppid: u32 = fields.next()?.parse().ok()?;
+            let state = fields.next()?;
+            (ppid == parent && state.starts_with('Z')).then(|| line.trim().to_owned())
+        })
+        .collect()
+}
+
 fn write_executable(path: &Path, content: &str) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -728,7 +758,6 @@ async fn wait_events(
     .await
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() {
     let mut place = Place::with_a_gateway().await;
@@ -801,6 +830,11 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         .strip_prefix("r-")
         .and_then(|rest| rest.strip_suffix(".sock"))
         .unwrap();
+    assert_eq!(runner_id.len(), 8, "runner id should be 8 hex: {runner_id}");
+    assert!(
+        runner_id.chars().all(|c| c.is_ascii_hexdigit()),
+        "runner id should be hex: {runner_id}"
+    );
     let runner_pid: u32 = std::fs::read_to_string(run_dir.join(format!("r-{runner_id}.pid")))
         .unwrap()
         .trim()
@@ -811,9 +845,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         .trim()
         .parse()
         .unwrap();
-    let runner_stat = std::fs::read_to_string(format!("/proc/{runner_pid}/stat")).unwrap();
-    let (_, after_name) = runner_stat.rsplit_once(") ").unwrap();
-    let runner_ppid: u32 = after_name.split(' ').nth(1).unwrap().parse().unwrap();
+    let runner_ppid = parent_pid(runner_pid);
     assert_ne!(
         runner_ppid, mehd_pid,
         "runner must be detached so exec cannot leave zombie runners"
@@ -882,18 +914,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     );
     let _ = Command::new("kill").arg(bg_pid.to_string()).status();
 
-    let zombie_children: Vec<String> = std::fs::read_dir("/proc")
-        .unwrap()
-        .flatten()
-        .filter_map(|entry| {
-            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-            let (_, after_name) = stat.rsplit_once(") ")?;
-            let mut fields = after_name.split(' ');
-            let state = fields.next()?;
-            let ppid: u32 = fields.next()?.parse().ok()?;
-            (state == "Z" && ppid == mehd_pid).then_some(stat)
-        })
-        .collect();
+    let zombie_children = zombie_children_of(mehd_pid);
     assert!(
         zombie_children.is_empty(),
         "mehd must have no zombie children after exec: {zombie_children:?}"
@@ -2602,4 +2623,193 @@ async fn attach_ends_orphaned_session_for_deleted_thread_and_drains_old_runner()
     inst.stop().await;
     server.abort();
     let _ = std::fs::remove_file(&old_sock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works() {
+    let folder = meh_testing::Folder::new();
+    let repo = folder.repository("repo");
+    let trees = folder.join("trees");
+    std::fs::create_dir_all(&trees).unwrap();
+    let catalog = Arc::new(TestCatalog::new(&folder.join("agents")));
+    let mut guard = RunnersGuard(vec![]);
+
+    let base = folder.display().to_string();
+    let mut max_home = base.len() + 2;
+    while mehd::door::check_socket_path(
+        &folder
+            .join("h".repeat(max_home - base.len() - 1))
+            .join("run/r-00000000.sock"),
+    )
+    .is_ok()
+    {
+        max_home += 1;
+    }
+    max_home -= 1;
+
+    let too_long_dir = folder.join("x".repeat(max_home + 1 - base.len() - 1));
+    assert_eq!(too_long_dir.display().to_string().len(), max_home + 1);
+    assert!(mehd::door::check_socket_path(&too_long_dir.join("run/mehd.sock")).is_ok());
+    std::fs::create_dir_all(&too_long_dir).unwrap();
+    let too_long_home = Home(too_long_dir);
+
+    let inst_bad = Instance::start(&too_long_home, catalog.clone(), Limits::default(), false).await;
+    guard.0.push(inst_bad.runners.clone());
+    let bad_thread = inst_bad
+        .worker
+        .create(new_thread(
+            &repo,
+            &trees,
+            catalog.claude_profile,
+            "Hello",
+            Setup::default(),
+        ))
+        .await
+        .unwrap();
+    let bad_events = wait_events(&inst_bad.worker, bad_thread, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::TurnFinished { .. }))
+    })
+    .await;
+    let failed = bad_events
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::TurnFinished {
+                end: TurnEnd::Failed { error },
+                ..
+            } => Some(error.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected TurnEnd::Failed, got {bad_events:?}"));
+    assert!(
+        failed.contains("is too long a path. Set MEH_HOME to a shorter folder"),
+        "{failed}"
+    );
+    assert!(!failed.contains("exited before starting"), "{failed}");
+    inst_bad.stop().await;
+
+    let ok_dir = folder.join("y".repeat(max_home - base.len() - 1));
+    assert_eq!(ok_dir.display().to_string().len(), max_home);
+    std::fs::create_dir_all(&ok_dir).unwrap();
+    let ok_home = Home(ok_dir);
+
+    let inst_ok = Instance::start(&ok_home, catalog.clone(), Limits::default(), false).await;
+    guard.0.push(inst_ok.runners.clone());
+    let ok_thread = inst_ok
+        .worker
+        .create(new_thread(
+            &repo,
+            &trees,
+            catalog.claude_profile,
+            "Hello at limit",
+            Setup::default(),
+        ))
+        .await
+        .unwrap();
+    wait_events(&inst_ok.worker, ok_thread, |events| {
+        events.iter().any(|e| {
+            matches!(
+                e.kind,
+                EventKind::TurnFinished {
+                    end: TurnEnd::Finished,
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+
+    let run_dir = ok_home.0.join("run");
+    let sock = find_runner_socket(&run_dir).unwrap();
+    let runner_id = sock
+        .strip_prefix("r-")
+        .and_then(|rest| rest.strip_suffix(".sock"))
+        .unwrap();
+    assert_eq!(runner_id.len(), 8, "{sock}");
+    assert!(runner_id.chars().all(|c| c.is_ascii_hexdigit()), "{sock}");
+
+    let mcp_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mcp.sh");
+    let mcp_heard = folder.join("mcp-heard-limit");
+    inst_ok
+        .runners
+        .runtime()
+        .start_local_server(LocalServerSpec {
+            slot: format!("one:{ok_thread}:screen"),
+            thread: ok_thread,
+            config_hash: "h1".to_owned(),
+            name: "screen".to_owned(),
+            command: mcp_script.display().to_string(),
+            args: vec!["new".to_owned(), mcp_heard.display().to_string()],
+            folder: repo.clone(),
+            environment: BTreeMap::new(),
+            secret_values: vec![],
+            era: None,
+            screen_by: Some("toy".to_owned()),
+        })
+        .await
+        .unwrap();
+    let screen_prefix = format!("s-{runner_id}-");
+    let has_short_screen = std::fs::read_dir(&run_dir).unwrap().flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        name.starts_with(&screen_prefix) && name.ends_with(".s")
+    });
+    assert!(
+        has_short_screen,
+        "expected short screen socket in {run_dir:?}"
+    );
+
+    inst_ok.stop().await;
+    guard.0.clear();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_still_finds_a_runner_with_a_16_hex_id() {
+    let folder = meh_testing::Folder::new();
+    let home = Home(folder.join("home"));
+    std::fs::create_dir_all(home.0.join("run")).unwrap();
+    let legacy_id = "0123456789abcdef";
+    let legacy_sock = home.0.join(format!("run/r-{legacy_id}.sock"));
+    let listener = UnixListener::bind(&legacy_sock).unwrap();
+
+    let seen_attach = Arc::new(AtomicBool::new(false));
+    let seen_flag = seen_attach.clone();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let handler: ReqHandler = Arc::new(move |_conn, body| {
+            let seen_flag = seen_flag.clone();
+            Box::pin(async move {
+                match body.get("op").and_then(Value::as_str).unwrap_or("") {
+                    "attach" => {
+                        seen_flag.store(true, Ordering::SeqCst);
+                        json!({
+                            "reply": "inventory",
+                            "runner_id": legacy_id,
+                            "version": "0.0.1"
+                        })
+                    }
+                    _ => serde_json::to_value(RunnerReply::Ok).unwrap(),
+                }
+            })
+        });
+        let conn = Connection::spawn(stream, handler, Arc::new(|_| {}));
+        conn.closed().await;
+    });
+
+    let runners = Runners::new(
+        home.clone(),
+        PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
+        Arc::new(TrackedHost {
+            inner: RecordingHost::new(),
+        }),
+    );
+    let _attached = runners.attach_all(false).await.unwrap();
+    assert!(
+        seen_attach.load(Ordering::SeqCst),
+        "attach must still find existing 16-hex runners"
+    );
+
+    runners.close_connections();
+    server.abort();
+    let _ = std::fs::remove_file(&legacy_sock);
 }

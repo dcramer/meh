@@ -1,5 +1,10 @@
 use super::{engine::Engine, transport::Connection};
-use crate::{door::Door, home::Home, log::Log, processes};
+use crate::{
+    door::{self, Door},
+    home::Home,
+    log::Log,
+    processes,
+};
 use meh_link::release::Version;
 use std::{
     fs, io,
@@ -9,10 +14,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{
-    net::UnixListener,
-    signal::unix::{SignalKind, signal},
-};
+use tokio::signal::unix::{SignalKind, signal};
 
 pub const DETACHED_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
@@ -61,7 +63,7 @@ pub fn cleanup_files(run_dir: &Path, id: &str) {
     let entries = fs::read_dir(run_dir).into_iter().flatten().flatten();
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&screen_prefix) && name.ends_with(".screen") {
+        if name.starts_with(&screen_prefix) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -120,7 +122,7 @@ where
 
     let sock_path = runner_socket(&run_dir, &id);
     let _ = fs::remove_file(&sock_path);
-    let listener = UnixListener::bind(&sock_path)?;
+    let listener = door::bind_unix(&sock_path)?;
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
 
     let mut shutdown = engine.shutdown_rx();
@@ -185,5 +187,34 @@ async fn wait_detached_timeout(engine: &Engine, timeout: Duration) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_files_removes_both_short_and_legacy_screen_sockets() {
+        let dir = meh_testing::Folder::new();
+        let own = [
+            "r-deadbeef.sock",
+            "r-deadbeef.pid",
+            "a-deadbeef.sock",
+            "s-deadbeef-1.s",
+            "s-deadbeef-01234567.screen",
+        ];
+        for name in own {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        let other = dir.join("s-cafebabe-1.s");
+        fs::write(&other, "").unwrap();
+
+        cleanup_files(&dir, "deadbeef");
+
+        for name in own {
+            assert!(!dir.join(name).exists(), "{name} should be removed");
+        }
+        assert!(other.exists(), "other runner's screen socket must stay");
     }
 }
