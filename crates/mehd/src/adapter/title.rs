@@ -13,11 +13,19 @@ pub fn ask(asked: &str) -> String {
 
 pub fn read(said: &str) -> Option<String> {
     let line = said.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let line = line.trim_start_matches("Title:").trim();
-    let line = line
-        .trim_matches(['"', '\'', '*', '`', '#', ' '])
-        .trim_end_matches('.');
-    (!line.is_empty() && line.chars().count() <= 60).then(|| line.to_owned())
+    let line = line.trim_start_matches(['#', ' ']);
+    let line = without_marks_around_it(line.trim_start_matches("Title:"));
+    let has_words = line.chars().any(char::is_alphanumeric);
+    (has_words && line.chars().count() <= 60).then(|| line.to_owned())
+}
+
+fn without_marks_around_it(line: &str) -> &str {
+    let line = line.trim().trim_end_matches('.');
+    let inside = ["**", "*", "\"", "'", "`"].iter().find_map(|mark| {
+        let inside = line.strip_prefix(mark)?.strip_suffix(mark)?;
+        (!inside.contains(mark)).then_some(inside)
+    });
+    inside.map_or(line, without_marks_around_it)
 }
 
 #[cfg(test)]
@@ -35,6 +43,20 @@ mod tests {
             Some("Bump sqlx to 0.9")
         );
         assert_eq!(read("\n\n"), None);
+        assert_eq!(read("\"\""), None);
         assert_eq!(read(&"I can't tell what this is about. ".repeat(3)), None);
+        assert_eq!(read("# **`Fix` it**").as_deref(), Some("`Fix` it"));
+    }
+
+    #[test]
+    fn marks_that_belong_to_a_title_stay() {
+        for title in [
+            "Rename `count`",
+            "`count` or `total`",
+            "Say \"offline\"",
+            "Find *.rs",
+        ] {
+            assert_eq!(read(title).as_deref(), Some(title));
+        }
     }
 }
