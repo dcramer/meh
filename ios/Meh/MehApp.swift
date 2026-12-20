@@ -31,11 +31,11 @@ struct MehApp: App {
                         Task { await gateway.lock.isBack() }
                         gateway.speech.front()
                     } else {
-                        if phase == .background { gateway.lock.leaves() }
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
                     if phase == .background, !phase.isInFront {
+                        gateway.lock.leaves()
                         gateway.speech.back()
                         leave()
                     }

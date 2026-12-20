@@ -833,12 +833,12 @@ impl Actor {
 
     fn tell_lock(&mut self) {
         let choice = self.lock.choice();
-        let is_paired = self.board.link.is_some() && self.mock.is_none();
+        let could_ask = self.board.link.is_some() && self.mock.is_none();
         let said = json!({
             "heard": "lock",
             "is_on": choice == Choice::On,
             "is_locked": self.is_locked(),
-            "is_offered": choice == Choice::Unasked && is_paired,
+            "is_unasked": choice == Choice::Unasked && could_ask,
         });
         if self.told_lock.as_ref() != Some(&said) {
             self.tell(said.clone());
@@ -852,9 +852,8 @@ impl Actor {
             self.ask(asked);
         }
         self.dirty = true;
-        if self.in_front {
-            self.say_its_used();
-        }
+        self.say_its_used();
+        self.tell_lock();
     }
 
     fn set_standing(&mut self, standing: Standing) {
@@ -989,7 +988,7 @@ impl Actor {
                 (thread, open) = self.screens.news() => self.has_open(thread, &open),
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
-                _ = used.tick(), if self.is_looked_at() => self.say_its_used(),
+                _ = used.tick(), if self.in_front => self.say_its_used(),
             }
             self.settle();
         }
@@ -1114,7 +1113,7 @@ impl Actor {
     }
 
     fn say_its_used(&self) {
-        if let Some(link) = &self.board.link {
+        if let Some(link) = self.board.link.as_ref().filter(|_| self.is_looked_at()) {
             drop(link.ask(SayHere {}));
         }
     }
@@ -1466,7 +1465,6 @@ impl Actor {
             }
             Ask::Unlock => {
                 self.unlock();
-                self.tell_lock();
                 return self.reply(id, Ok(Value::Null));
             }
             Ask::ChooseLock { on } => {
@@ -1537,9 +1535,7 @@ impl Actor {
             self.lock.is_back(now_ms());
             self.tell_lock();
             self.ask_usage();
-            if !self.is_locked() {
-                self.say_its_used();
-            }
+            self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::Leaving) {
@@ -2775,10 +2771,10 @@ mod tests {
         };
         let mut bench = bench();
         let told = bench.actor.told_lock.as_ref();
-        assert_eq!(told.expect("it's told")["is_offered"], true);
+        assert_eq!(told.expect("it's told")["is_unasked"], true);
         bench.ask(json!({"ask": "choose_lock", "on": false}));
         let chosen =
-            json!({"heard": "lock", "is_on": false, "is_locked": false, "is_offered": false});
+            json!({"heard": "lock", "is_on": false, "is_locked": false, "is_unasked": false});
         assert_eq!(last(&bench), Some(chosen));
         bench.ask(json!({"ask": "covered", "on": false}));
         assert_eq!(last(&bench), None, "it's only told when it changes");

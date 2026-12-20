@@ -10,15 +10,16 @@ final class Lock {
     private(set) var hasOpened = false
     private var isLocked = false
     private var isAway = false
-    private var isPaired = false
+    private var isUnasked = false
     @ObservationIgnored private var isKnown = false
     @ObservationIgnored private var checksBySelf = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private weak var gateway: Gateway?
 
     var isUp: Bool { isOn && (isLocked || isAway) }
-    var isOffered: Bool { isPaired && way != nil }
+    var isOffered: Bool { isUnasked && way != nil }
     var canChange: Bool { isOn || way != nil }
+    private var isOpen: Bool { isKnown && !isUp }
     var name: String { (way ?? .passcode).name }
 
     func start(gateway: Gateway) {
@@ -34,7 +35,7 @@ final class Lock {
         let wasLocked = isLocked
         isOn = said["is_on"] as? Bool ?? false
         isLocked = said["is_locked"] as? Bool ?? false
-        isPaired = said["is_offered"] as? Bool ?? false
+        isUnasked = said["is_unasked"] as? Bool ?? false
         if isLocked, !wasLocked { checksBySelf = true }
         isKnown = true
         settle()
@@ -76,7 +77,7 @@ final class Lock {
     }
 
     func opens() async -> Bool {
-        if isKnown, !isUp { return true }
+        if isOpen { return true }
         return await withCheckedContinuation { waiting.append($0) }
     }
 
@@ -95,7 +96,7 @@ final class Lock {
     }
 
     private func settle() {
-        guard isKnown, !isUp else { return }
+        guard isOpen else { return }
         hasOpened = true
         answer(true)
     }

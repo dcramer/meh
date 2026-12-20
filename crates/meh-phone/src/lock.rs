@@ -76,7 +76,7 @@ impl Lock {
             let _ = std::fs::remove_file(file);
         }
         self.choice = Choice::Unasked;
-        self.is_locked = false;
+        self.unlock();
     }
 
     pub fn lock(&mut self) {
