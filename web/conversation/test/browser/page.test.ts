@@ -610,6 +610,8 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   for (const name of ["read the page", "call the page", "read the top page", "cookies", "storage", "leave the page", "popup", "eval", "fetch elsewhere", "fetch the page's blobs", "image elsewhere", "script elsewhere", "websocket"]) {
     assert.match(tried[name] ?? "missing", /^blocked/, `${name}: ${tried[name]}`);
   }
+  const pageItself = "[...tallest].filter(([node]) => node.matches('iframe')).map(([, height]) => height)";
+  await tab.until(`return Math.max(...${pageItself}) >= 2000`);
   await tab.run(atRest);
 
   const all = await tab.run<any[]>("return posted");
@@ -627,7 +629,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
   const tallest = await tab.run<number[]>("return [...document.querySelectorAll('.stage')].map((stage) => tallest.get(stage))");
   assert.deepEqual(tallest, [640, 320], "an app's, and a page's that was shown");
-  assert.equal(await tab.run("return Math.max(...[...tallest].filter(([node]) => node.matches('iframe')).map(([, height]) => height))"), 2000, "the page itself, behind what's cut");
+  assert.equal(await tab.run(`return Math.max(...${pageItself})`), 2000, "the page itself, behind what's cut");
 });
 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
