@@ -6,8 +6,8 @@ use meh_link::build::hex;
 use meh_proto::{
     event::PrState,
     pr::{
-        Check, CheckState, Comment, MergeMethod, Mergeable, NewPr, PrChange, PrDetail, PrId,
-        Review, Size, Verdict,
+        Check, CheckState, Comment, Dropped, MergeMethod, Mergeable, Merging, NewPr, PrChange,
+        PrDetail, PrId, Queued, Review, Size, Verdict,
     },
 };
 use serde_json::{Value, json};
@@ -105,6 +105,13 @@ async fn open_one(github: &GitHub, new: &NewPr, repositories: &Value) -> Result<
 
 pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result<()> {
     let id = &pr.node;
+    let how = match pr.merges_by {
+        MergeMethod::Merge => "MERGE",
+        MergeMethod::Squash => "SQUASH",
+        MergeMethod::Rebase => "REBASE",
+    };
+    let as_it_is = json!({"pullRequestId": id, "expectedHeadOid": pr.head});
+    let merges = json!({"pullRequestId": id, "expectedHeadOid": pr.head, "mergeMethod": how});
     let (mutation, input) = match change {
         PrChange::Ready => (
             "markPullRequestReadyForReview",
@@ -115,17 +122,17 @@ pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result
             json!({"pullRequestId": id, "event": "APPROVE"}),
         ),
         PrChange::Comment { text } => ("addComment", json!({"subjectId": id, "body": text})),
-        PrChange::Merge => {
-            let how = match pr.merges_by {
-                MergeMethod::Merge => "MERGE",
-                MergeMethod::Squash => "SQUASH",
-                MergeMethod::Rebase => "REBASE",
-            };
-            let input = json!({
-                "pullRequestId": id, "mergeMethod": how, "expectedHeadOid": pr.head,
-            });
-            ("mergePullRequest", input)
+        PrChange::Merge if pr.merging.has_queue => ("enqueuePullRequest", as_it_is),
+        PrChange::Merge => ("mergePullRequest", merges),
+        PrChange::MergeWhenReady if pr.merging.has_queue => {
+            ("enablePullRequestAutoMerge", as_it_is)
         }
+        PrChange::MergeWhenReady => ("enablePullRequestAutoMerge", merges),
+        PrChange::DontMerge if pr.merging.queued.is_some() => {
+            ("dequeuePullRequest", json!({"id": id}))
+        }
+        PrChange::DontMerge => ("disablePullRequestAutoMerge", json!({"pullRequestId": id})),
+        PrChange::UpdateBranch => ("updatePullRequestBranch", as_it_is),
     };
     tell(github, mutation, input).await.map(drop)
 }
@@ -245,6 +252,7 @@ pub async fn read(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
 }
 
 const PEEKED: &str = "updatedAt title isDraft state headRefOid headRepository { nameWithOwner } mergeable mergeStateStatus
+    isInMergeQueue mergeQueueEntry { position } autoMergeRequest { enabledAt }
     reviewDecision additions deletions
     comments { totalCount } reviews { totalCount } reviewThreads { totalCount }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts { totalCount
@@ -253,6 +261,13 @@ const PEEKED: &str = "updatedAt title isDraft state headRefOid headRepository { 
 const FIELDS: &str = "id url title isDraft state headRefName headRefOid mergeable mergeStateStatus
     headRepository { nameWithOwner }
     reviewDecision viewerDidAuthor additions deletions changedFiles
+    baseRefName isMergeQueueEnabled viewerCanEnableAutoMerge
+    autoMergeRequest { enabledBy { login } }
+    mergeQueueEntry { position enqueuer { login } }
+    timelineItems(last: 1, itemTypes: [
+        ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT,
+        PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT
+    ]) { nodes { ... on RemovedFromMergeQueueEvent { reason } } }
     latestReviews(first: 30) { nodes { id state body author { login } } }
     reviewThreads(first: 60) { nodes { isResolved
         comments(first: 20) { nodes { id body path line author { login } } } } }
@@ -358,12 +373,40 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
         changes_requested: pr["reviewDecision"] == "CHANGES_REQUESTED",
         size: size(pr),
         yours: pr["viewerDidAuthor"] == true,
+        merging: merging(pr),
         merges_by: match pr["merges"].as_str() {
             Some("SQUASH") => MergeMethod::Squash,
             Some("REBASE") => MergeMethod::Rebase,
             _ => MergeMethod::Merge,
         },
     })
+}
+
+fn merging(pr: &Value) -> Merging {
+    let login = |who: &Value| who["login"].as_str().unwrap_or("ghost").to_owned();
+    let set = &pr["autoMergeRequest"];
+    let entry = &pr["mergeQueueEntry"];
+    let last = nodes(&pr["timelineItems"]).last();
+    let dropped = last.and_then(|last| match last["reason"].as_str()? {
+        "manual" | "merged" => None,
+        "failed_checks" => Some(Dropped::ChecksFailed),
+        "checks_timed_out" => Some(Dropped::ChecksTookTooLong),
+        "merge_conflict" => Some(Dropped::Conflicts),
+        _ => Some(Dropped::Unknown),
+    });
+    Merging {
+        into: text(&pr["baseRefName"]),
+        is_behind: pr["mergeStateStatus"] == "BEHIND",
+        needs_review: pr["reviewDecision"] == "REVIEW_REQUIRED",
+        has_queue: pr["isMergeQueueEnabled"] == true,
+        can_wait: pr["viewerCanEnableAutoMerge"] == true,
+        set_by: set.is_object().then(|| login(&set["enabledBy"])),
+        queued: entry.is_object().then(|| Queued {
+            position: entry["position"].as_u64().unwrap_or_default(),
+            by: login(&entry["enqueuer"]),
+        }),
+        dropped,
+    }
 }
 
 fn size(pr: &Value) -> Option<Size> {
@@ -529,6 +572,67 @@ mod tests {
         assert_eq!(
             (pr.state, pr.checks_state()),
             (PrState::Draft, Checks::None)
+        );
+    }
+
+    #[test]
+    fn it_reads_how_a_pull_request_gets_in() {
+        let read = |more: Value| {
+            let mut pr = json!({
+                "number": 1, "state": "OPEN", "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN", "baseRefName": "main",
+            });
+            pr.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            parse(&pr, &[]).unwrap()
+        };
+        let plain = Merging {
+            into: "main".into(),
+            ..Merging::default()
+        };
+        assert_eq!(read(json!({})).merging, plain);
+        let who = json!({"login": "maria"});
+        let its = read(json!({
+            "isMergeQueueEnabled": true, "viewerCanEnableAutoMerge": true,
+            "reviewDecision": "REVIEW_REQUIRED", "mergeStateStatus": "BEHIND",
+            "autoMergeRequest": {"enabledBy": who},
+            "mergeQueueEntry": {"position": 2, "enqueuer": who},
+        }));
+        let maria = || "maria".to_owned();
+        let queued = Queued {
+            position: 2,
+            by: maria(),
+        };
+        let expected = Merging {
+            into: "main".into(),
+            is_behind: true,
+            needs_review: true,
+            has_queue: true,
+            can_wait: true,
+            set_by: Some(maria()),
+            queued: Some(queued),
+            dropped: None,
+        };
+        assert_eq!(its.merging, expected);
+        let after = |last: Value| {
+            let last = json!({"timelineItems": {"nodes": [last]}});
+            read(last).merging.dropped
+        };
+        for (reason, dropped) in [
+            ("failed_checks", Some(Dropped::ChecksFailed)),
+            ("checks_timed_out", Some(Dropped::ChecksTookTooLong)),
+            ("merge_conflict", Some(Dropped::Conflicts)),
+            ("queue_cleared", Some(Dropped::Unknown)),
+            ("manual", None),
+            ("merged", None),
+        ] {
+            assert_eq!(after(json!({"reason": reason})), dropped, "{reason}");
+        }
+        assert_eq!(
+            after(json!({})),
+            None,
+            "a commit or a second try came after"
         );
     }
 }

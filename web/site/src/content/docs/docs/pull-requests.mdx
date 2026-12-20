@@ -40,13 +40,13 @@ The [gateway](/docs/gateway/) asks GitHub, and keeps the answer for everyone.
 
 ## What wakes the agent
 
-<Status is="partial">Reviews, comments and conflicts will wake it too, so you're only asked when a person has to decide.</Status>
+<Status is="partial">Reviews and comments will wake it too, so you're only asked when a person has to decide.</Status>
 
-Today only a failed check does, or what the agent [said it waits for](/docs/agent-tools/#waiting). After too many turns in a row that nobody
-asked for, it waits for you, or an agent that can't fix it could go on forever at your cost. It hears of reviews, comments and
-conflicts with your next message.
+Today a failed check, conflicts and dropping out of the merge queue do, or what the agent [said it waits for](/docs/agent-tools/#waiting). After too many turns in a row that nobody
+asked for, it waits for you, or an agent that can't fix it could go on forever at your cost. It hears of reviews and
+comments with your next message.
 
-You get a [notification](/docs/desktop/#notifications) when someone asks for changes, or when a check fails and the agent gives up.
+You get a [notification](/docs/desktop/#notifications) when someone asks for changes, or when the agent gives up on one of these.
 
 ## Without one
 

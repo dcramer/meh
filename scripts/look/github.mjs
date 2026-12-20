@@ -32,12 +32,20 @@ export async function serve() {
     const isDone = seconds(pr) > takes;
     return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? conclusion : null, detailsUrl: null };
   };
+  const isQueued = ({ queued, is }) => Boolean(queued) && !(is('drops') && Date.now() - queued > 10_000);
   const read = ({ number, title, isDraft, state, branch, comments, ...rest }) => {
-    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.fails ? 'FAILURE' : 'SUCCESS')];
+    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.is('red') ? 'FAILURE' : 'SUCCESS')];
     return {
       id: `PR_${number}`, number, title, isDraft, state, headRefName: branch, headRefOid: 'a'.repeat(40),
       url: `https://github.com/${repository}/pull/${number}`,
-      mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', viewerDidAuthor: true, additions: 182, deletions: 40, changedFiles: 4,
+      mergeable: !rest.is('conflicts') ? 'MERGEABLE' : seconds(rest) > 10 ? 'CONFLICTING' : 'UNKNOWN',
+      mergeStateStatus: rest.is('behind') ? 'BEHIND' : rest.is('review') ? 'BLOCKED' : 'CLEAN',
+      reviewDecision: rest.is('review') ? 'REVIEW_REQUIRED' : null,
+      baseRefName: 'main', isMergeQueueEnabled: rest.is('queue') || rest.is('drops'), viewerCanEnableAutoMerge: rest.is('review'),
+      autoMergeRequest: rest.goesInLater ? { enabledBy: { login: 'dana' } } : null,
+      isInMergeQueue: isQueued(rest), mergeQueueEntry: isQueued(rest) ? { position: 2, enqueuer: { login: 'dana' } } : null,
+      timelineItems: { nodes: rest.queued && !isQueued(rest) ? [{ reason: 'failed_checks' }] : [] },
+      viewerDidAuthor: true, additions: 182, deletions: 40, changedFiles: 4,
       comments: { nodes: comments.map((body, at) => ({ id: `c${at}`, body, author: { login: 'dana' } })) },
       commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } } } }] },
     };
@@ -46,11 +54,16 @@ export async function serve() {
   const change = {
     createPullRequest({ title, body, draft, headRefName }) {
       const number = 482 + prs.size;
-      prs.set(number, { number, title, isDraft: draft, state: 'OPEN', branch: headRefName, comments: [], opened: Date.now(), fails: /fails/.test(body) });
+      prs.set(number, { number, title, isDraft: draft, state: 'OPEN', branch: headRefName, comments: [], opened: Date.now(), is: (word) => new RegExp(`\\b${word}\\b`, 'i').test(body) });
       return { pullRequest: { number } };
     },
     markPullRequestReadyForReview: (_, pr) => void (pr.isDraft = false),
     mergePullRequest: (_, pr) => void (pr.state = 'MERGED'),
+    enqueuePullRequest: (_, pr) => void (pr.queued = Date.now()),
+    dequeuePullRequest: (_, pr) => void (pr.queued = null),
+    enablePullRequestAutoMerge: (_, pr) => void (pr.goesInLater = true),
+    disablePullRequestAutoMerge: (_, pr) => void (pr.goesInLater = false),
+    updatePullRequestBranch: (_, pr) => void (pr.is = () => false),
     addComment: ({ body }, pr) => void pr.comments.push(body),
     addPullRequestReview() {},
   };
@@ -58,7 +71,7 @@ export async function serve() {
   function graphql({ query, variables: { input } }) {
     const what = /^mutation.*?\{ (\w+)\(/s.exec(query)?.[1];
     if (what) {
-      const pr = prs.get(Number(/\d+$/.exec(input.pullRequestId ?? input.subjectId ?? '')?.[0]));
+      const pr = prs.get(Number(/\d+$/.exec(input.pullRequestId ?? input.subjectId ?? input.id ?? '')?.[0]));
       return { data: { [what]: change[what](input, pr) ?? {} } };
     }
     if (query.includes('viewer {')) {

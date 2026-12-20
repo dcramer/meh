@@ -159,6 +159,7 @@ export type PrCard = {
   url: string;
   title: string;
   state: PrState;
+  status: PrStatus | null;
   size: PrSize | null;
   trouble?: string;
 };
@@ -167,9 +168,33 @@ export type PrSize = { files: number, added: number, removed: number };
 
 export type PrState = "draft" | "open" | "merged" | "closed";
 
+export type PrStatus =
+  | "conflicts"
+  | "checks_fail"
+  | "changes_requested"
+  | "dropped"
+  | "draft"
+  | "checks_run"
+  | "in_review"
+  | "blocked"
+  | "open"
+  | "merges_itself"
+  | "queued"
+  | "ready"
+  | "behind"
+  | "merged"
+  | "closed";
+
 export type ProfileName = { agent: string, name: string };
 
-export type PullRequest = { number: number, url: string, state: PrState, checks: Checks, changes_requested: boolean };
+export type PullRequest = {
+  number: number;
+  url: string;
+  state: PrState;
+  checks: Checks;
+  changes_requested: boolean;
+  status: PrStatus;
+};
 
 export type ScreenRef = { by: string, id: string };
 
@@ -259,7 +284,7 @@ export type Tell =
 
 export type Tests = { passed: number, failed: number };
 
-export type Tone = "quiet" | "open" | "failed" | "merged";
+export type Tone = "quiet" | "open" | "failed" | "queued" | "merged";
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 

@@ -238,7 +238,7 @@ async function turn(run, words, handover) {
     if (what === 'pull') {
       fix(folders.get(run));
       await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 300);
-      const said = await tool('pr_open', { title: 'Make add add', body: /\bred\b/i.test(words) ? 'A check fails.' : 'It took one number away from the other.', draft: /\bdraft\b/i.test(words) });
+      const said = await tool('pr_open', { title: 'Make add add', body: `It took one number away from the other. Asked for: ${words}`, draft: /\bdraft\b/i.test(words) });
       await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
       return end();
     }

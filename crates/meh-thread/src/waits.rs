@@ -196,9 +196,12 @@ fn its_pull_request(
     });
     let (ids, mut news): (Vec<_>, Vec<_>) = its.unzip();
     let is_reviewed = news.iter().any(|news| news.is_a_review);
-    let has_a_result = news.iter().any(|news| news.is_a_result || news.fails);
+    let has_a_result = news
+        .iter()
+        .any(|news| news.is_a_result || news.is_for_the_agent());
     let checks = pr.checks_state();
     let has_none = is_current && pr.is_open() && checks == Checks::None;
+    let cannot_run = has_none && pr.has_conflicts();
     let has_results = is_current && matches!(checks, Checks::Passing | Checks::Failing);
     let is_over = |wait: &&Wait| {
         let was_looked_for = looked_for.contains(&wait.id);
@@ -206,7 +209,9 @@ fn its_pull_request(
         let has_ended = is_new && !pr.is_open();
         let never_come = was_looked_for && now_ms >= wait.id.created_ms() + NO_CHECKS_MS;
         match wait.what {
-            Awaited::Checks => has_ended || (is_new && has_results) || (has_none && never_come),
+            Awaited::Checks => {
+                has_ended || (is_new && (has_results || cannot_run)) || (has_none && never_come)
+            }
             Awaited::Review => has_ended || is_reviewed,
             Awaited::Threads { .. } | Awaited::Time | Awaited::Unknown => false,
         }
@@ -216,7 +221,11 @@ fn its_pull_request(
         return None;
     }
     let is_for_a_result = !is_reviewed || ended.iter().any(|wait| wait.what == Awaited::Checks);
-    if is_for_a_result && (has_none || !has_a_result) {
+    let is_told = match has_none {
+        true => news.iter().any(|news| news.conflicts),
+        false => has_a_result,
+    };
+    if is_for_a_result && !is_told {
         news.push(PrNews::result_of(pr));
     }
     let notes: Vec<_> = news.iter().map(|news| news.news.as_str()).collect();

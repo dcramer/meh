@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PlanItem, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, PR, isRunning } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -81,18 +81,10 @@ export function made(turn: Turn): Made[] {
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { card, passedPrOn } = turn;
   const pr = card ? null : turn.pr;
-  const state = pr && `${{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state]}#${pr.number}`;
-  const name = pr && passedPrOn ? `#${pr.number}` : state;
   return [
     ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed", verb: "Open changes" }] : []),
-    ...(pr && name ? [{ said: [[initial(name), ...(passedPrOn ? [] : standing(pr))].join(", ")], opens: "pr" as const, about: pr.url }] : []),
+    ...(pr ? [{ said: [passedPrOn ? `#${pr.number}` : `#${pr.number}, ${prStatus(pr)}`], opens: "pr" as const, about: pr.url }] : []),
   ];
-}
-
-function standing(pr: PullRequest): string[] {
-  if (pr.state === "merged" || pr.state === "closed") return [];
-  const checks = { none: "", pending: "checks running", passing: "checks pass", failing: "checks fail" }[pr.checks];
-  return [checks, pr.changes_requested ? "changes requested" : ""].filter(Boolean);
 }
 
 export function repository(url: string): string {
@@ -453,13 +445,14 @@ export function modelChanged(choice: ModelChoice, profile: string, names: Names)
   return `Switched to ${modelName(choice.model, profile, names)}${effort}.`;
 }
 
+export function prStatus(pr: Pick<PullRequest, "state" | "status">): string {
+  const said = PR[pr.status].says;
+  const isDraftToo = pr.state === "draft" && pr.status !== "draft";
+  return `${isDraftToo ? "draft, " : ""}${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+}
+
 export function pullRequest(pr: PullRequest): string {
-  const name = `ull request #${pr.number}`;
-  if (pr.state === "merged") return `P${name} is merged.`;
-  if (pr.state === "closed") return `P${name} is closed.`;
-  const checks = { none: "", pending: ", checks are running", passing: ", checks pass", failing: ", checks fail" }[pr.checks];
-  const changes = pr.changes_requested ? ", changes requested" : "";
-  return `${pr.state === "draft" ? "Draft p" : "P"}${name}${checks}${changes}.`;
+  return `Pull request #${pr.number}, ${prStatus(pr)}.`;
 }
 
 function capitalised(parts: Part[]): Part[] {

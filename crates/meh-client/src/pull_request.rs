@@ -1,4 +1,4 @@
-use meh_proto::event::{Checks, PrState, PullRequest};
+use meh_proto::event::{PrState, PrStatus, PullRequest};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -8,6 +8,7 @@ pub enum Tone {
     Quiet,
     Open,
     Failed,
+    Queued,
     Merged,
 }
 
@@ -25,99 +26,116 @@ impl From<&PullRequest> for Drawn {
         Self {
             number: pr.number,
             url: pr.url.clone(),
-            icon: icon(pr.state),
-            tone: tone(pr),
+            icon: icon_of(pr),
+            tone: tone(pr.status),
             says: says(pr),
         }
     }
 }
 
-pub fn icon(state: PrState) -> &'static str {
-    match state {
-        PrState::Draft => "git-pull-request-draft",
-        PrState::Open => "git-pull-request",
-        PrState::Merged => "git-merge",
-        PrState::Closed => "git-pull-request-closed",
+pub fn icon(status: PrStatus) -> &'static str {
+    match status {
+        PrStatus::Draft => "git-pull-request-draft",
+        PrStatus::Conflicts => "git-merge-conflict",
+        PrStatus::MergesItself | PrStatus::Queued => "git-pull-request-arrow",
+        PrStatus::Merged => "git-merge",
+        PrStatus::Closed => "git-pull-request-closed",
+        PrStatus::ChecksFail
+        | PrStatus::ChangesRequested
+        | PrStatus::Dropped
+        | PrStatus::ChecksRun
+        | PrStatus::InReview
+        | PrStatus::Blocked
+        | PrStatus::Open
+        | PrStatus::Ready
+        | PrStatus::Behind => "git-pull-request",
     }
 }
 
-fn word(state: PrState) -> &'static str {
-    match state {
-        PrState::Draft => "Draft",
-        PrState::Open => "Open",
-        PrState::Merged => "Merged",
-        PrState::Closed => "Closed",
+fn icon_of(pr: &PullRequest) -> &'static str {
+    match (pr.state, pr.status) {
+        (PrState::Draft, status) if status != PrStatus::Conflicts => icon(PrStatus::Draft),
+        (_, status) => icon(status),
     }
 }
 
-pub fn tone(pr: &PullRequest) -> Tone {
-    let needs_a_fix = pr.checks == Checks::Failing || pr.changes_requested;
-    match pr.state {
-        PrState::Merged => Tone::Merged,
-        PrState::Closed => Tone::Quiet,
-        PrState::Draft | PrState::Open if needs_a_fix => Tone::Failed,
-        PrState::Draft => Tone::Quiet,
-        PrState::Open => Tone::Open,
+pub fn tone(status: PrStatus) -> Tone {
+    match status {
+        PrStatus::Conflicts
+        | PrStatus::ChecksFail
+        | PrStatus::ChangesRequested
+        | PrStatus::Dropped => Tone::Failed,
+        PrStatus::Draft
+        | PrStatus::ChecksRun
+        | PrStatus::InReview
+        | PrStatus::Blocked
+        | PrStatus::Open
+        | PrStatus::Closed => Tone::Quiet,
+        PrStatus::MergesItself | PrStatus::Ready | PrStatus::Behind => Tone::Open,
+        PrStatus::Queued => Tone::Queued,
+        PrStatus::Merged => Tone::Merged,
     }
 }
 
 fn says(pr: &PullRequest) -> String {
-    let is_over = matches!(pr.state, PrState::Merged | PrState::Closed);
-    let checks = match pr.checks {
-        _ if is_over => None,
-        Checks::None => None,
-        Checks::Pending => Some("checks are running"),
-        Checks::Passing => Some("checks pass"),
-        Checks::Failing => Some("checks fail"),
-    };
-    let asked = (pr.changes_requested && !is_over).then_some("changes requested");
-    let state = word(pr.state).to_lowercase();
-    let parts = [Some(state.as_str()), checks, asked];
-    let parts: Vec<_> = parts.into_iter().flatten().collect();
-    format!("Pull request #{}, {}", pr.number, parts.join(", "))
+    let is_draft_too = pr.state == PrState::Draft && pr.status != PrStatus::Draft;
+    let draft = if is_draft_too { "draft, " } else { "" };
+    let status = pr.status.words();
+    let (first, rest) = status.split_at(1);
+    let first = first.to_lowercase();
+    format!("Pull request #{}, {draft}{first}{rest}", pr.number)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use meh_proto::event::Checks;
 
     pub(crate) fn every() -> Vec<PullRequest> {
-        let states = [
-            PrState::Draft,
-            PrState::Open,
-            PrState::Merged,
-            PrState::Closed,
-        ];
-        let checks = [
-            Checks::None,
-            Checks::Pending,
-            Checks::Passing,
-            Checks::Failing,
-        ];
-        let mut every = vec![];
-        for state in states {
-            for checks in checks {
-                for changes_requested in [false, true] {
-                    every.push(PullRequest {
-                        number: 482,
-                        url: "https://example.com/482".into(),
-                        state,
-                        checks,
-                        changes_requested,
-                    });
-                }
-            }
-        }
-        every
+        let is = |status| PullRequest {
+            number: 482,
+            url: "https://example.com/482".into(),
+            state: match status {
+                PrStatus::Draft => PrState::Draft,
+                PrStatus::Merged => PrState::Merged,
+                PrStatus::Closed => PrState::Closed,
+                _ => PrState::Open,
+            },
+            checks: Checks::None,
+            changes_requested: false,
+            status,
+        };
+        let failing = PullRequest {
+            state: PrState::Draft,
+            ..is(PrStatus::ChecksFail)
+        };
+        let conflicting = PullRequest {
+            state: PrState::Draft,
+            ..is(PrStatus::Conflicts)
+        };
+        let all = PrStatus::ALL.map(is).into_iter();
+        all.chain([failing, conflicting]).collect()
     }
 
     #[test]
-    fn red_is_only_for_one_thats_still_open_and_needs_a_fix() {
-        for pr in every() {
-            let is_open = matches!(pr.state, PrState::Draft | PrState::Open);
-            let is_wrong = pr.checks == Checks::Failing || pr.changes_requested;
-            assert_eq!(tone(&pr) == Tone::Failed, is_open && is_wrong, "{pr:?}");
+    fn red_is_what_needs_a_fix_and_yellow_only_the_queue() {
+        for status in PrStatus::ALL {
+            let (tone, needs_a_fix) = (tone(status), status.needs_a_fix());
+            assert_eq!(tone == Tone::Failed, needs_a_fix, "{status:?}");
+            let is_queued = status == PrStatus::Queued;
+            assert_eq!(tone == Tone::Queued, is_queued, "{status:?}");
         }
+    }
+
+    #[test]
+    fn a_draft_looks_like_one_unless_it_has_conflicts() {
+        let drafts = every().into_iter().filter(|pr| pr.state == PrState::Draft);
+        let drawn: Vec<_> = drafts.map(|pr| Drawn::from(&pr)).collect();
+        let icons: Vec<_> = drawn.iter().map(|it| it.icon).collect();
+        let draft = "git-pull-request-draft";
+        assert_eq!(icons, [draft, draft, "git-merge-conflict"]);
+        assert_eq!(drawn[0].says, "Pull request #482, draft");
+        assert_eq!(drawn[1].says, "Pull request #482, draft, checks failed");
     }
 
     #[test]
@@ -126,31 +144,5 @@ pub(crate) mod tests {
             let drawn = serde_json::to_value(Drawn::from(&pr)).unwrap();
             assert_eq!(drawn["url"], "https://example.com/482");
         }
-    }
-
-    #[test]
-    fn it_says_what_its_colour_does() {
-        let said = |state, checks, changes_requested| {
-            Drawn::from(&PullRequest {
-                number: 482,
-                url: String::new(),
-                state,
-                checks,
-                changes_requested,
-            })
-            .says
-        };
-        assert_eq!(
-            said(PrState::Open, Checks::Failing, true),
-            "Pull request #482, open, checks fail, changes requested"
-        );
-        assert_eq!(
-            said(PrState::Merged, Checks::Failing, true),
-            "Pull request #482, merged"
-        );
-        assert_eq!(
-            said(PrState::Draft, Checks::None, false),
-            "Pull request #482, draft"
-        );
     }
 }

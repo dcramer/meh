@@ -15,7 +15,6 @@ use meh_client::{
     words,
 };
 use meh_proto::{
-    event::PrState,
     pr::PrId,
     thread::State,
     ui::{Button, Does},
@@ -233,10 +232,9 @@ impl Shell {
         let glance = self.side.plugin(PULL_REQUEST);
         let glance = glance.and_then(|plugin| plugin.glance.clone());
         let glance = glance.unwrap_or_default();
-        let says_more = pr.state == PrState::Open || glance.failed;
         let drawn = Drawn::from(&pr);
         let about = match glance.more {
-            more if says_more && !more.is_empty() => format!("#{} · {more}", pr.number),
+            more if !more.is_empty() => format!("#{} · {more}", pr.number),
             _ => format!("#{}", pr.number),
         };
         let url = pr.url.clone();

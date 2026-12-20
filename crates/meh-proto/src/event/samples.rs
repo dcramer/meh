@@ -144,6 +144,7 @@ pub fn every_kind() -> Vec<EventKind> {
         state: PrState::Open,
         checks: Checks::Passing,
         changes_requested: false,
+        status: PrStatus::of(PrState::Open, Checks::Passing, false),
     };
     let usage = Usage {
         input: 1,

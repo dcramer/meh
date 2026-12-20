@@ -297,7 +297,7 @@ mod tests {
     use super::*;
     use meh_proto::{
         content::Data,
-        event::{Checks, PrState, PullRequest},
+        event::{Checks, PrState, PrStatus, PullRequest},
     };
     use serde_json::json;
 
@@ -400,6 +400,7 @@ mod tests {
             state: PrState::Open,
             checks: Checks::Failing,
             changes_requested: false,
+            status: PrStatus::of(PrState::Open, Checks::Failing, false),
         };
         let note = "Checks failed: lint".to_owned();
         let events = [event(3, EventKind::PrChanged { pr, note })];

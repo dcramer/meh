@@ -9,7 +9,7 @@ use meh_link::api::{
     },
 };
 use meh_proto::{
-    event::{Archived, PrState},
+    event::{Archived, PrStatus},
     id::ThreadId,
     thread::State,
 };
@@ -146,8 +146,8 @@ fn icon(what: &Happened) -> &'static str {
         Happened::Failed { .. } | Happened::Unread { .. } => "circle-alert",
         Happened::Finished => "circle-check",
         Happened::Archived { why, .. } => match why {
-            Archived::Merged => pull_request::icon(PrState::Merged),
-            Archived::Closed => pull_request::icon(PrState::Closed),
+            Archived::Merged => pull_request::icon(PrStatus::Merged),
+            Archived::Closed => pull_request::icon(PrStatus::Closed),
             Archived::Empty | Archived::ByHand | Archived::WithParent => "archive",
         },
         Happened::Unknown => "bell",

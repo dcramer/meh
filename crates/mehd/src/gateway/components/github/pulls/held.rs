@@ -122,7 +122,12 @@ impl Pulls {
                 mark,
             };
             let now = match (answer, before) {
-                (Answer::Read(is, mark), _) => as_asked(*is, mark),
+                (Answer::Read(mut is, mark), before) => {
+                    if let Some(before) = before {
+                        is.keeps_what_github_works_out(&before.known.is);
+                    }
+                    as_asked(*is, mark)
+                }
                 (Answer::Peeked(mark), Some(before)) if before.mark == mark => {
                     as_asked(before.known.is.clone(), mark)
                 }

@@ -127,7 +127,7 @@ pub mod tests {
 
     use crate::problem::Exit;
     use meh_proto::{
-        event::{Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest},
+        event::{Archived, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, PullRequest},
         id::{DeviceId, ProfileId, ProjectId},
     };
 
@@ -166,6 +166,7 @@ pub mod tests {
             state: PrState::Open,
             checks: Checks::None,
             changes_requested: false,
+            status: PrStatus::of(PrState::Open, Checks::None, false),
         });
         thread
     }

@@ -4,7 +4,7 @@ use meh_proto::{
     content::Block,
     event::{Awaited, EventKind, PrState, TurnEnd, Wait},
     id::{ThreadId, WaitId},
-    pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
+    pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
 };
 use serde_json::json;
 
@@ -34,6 +34,7 @@ pub(super) fn opened() -> PrDetail {
         head: "a".repeat(40),
         merges_by: MergeMethod::Merge,
         from: "acme/api".into(),
+        merging: Merging::default(),
     }
 }
 

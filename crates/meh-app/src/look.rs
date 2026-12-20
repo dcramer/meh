@@ -61,6 +61,7 @@ impl Look {
             Tone::Quiet => self.quiet,
             Tone::Open => self.open,
             Tone::Failed => self.failed,
+            Tone::Queued => self.needs_you,
             Tone::Merged => self.merged,
         }
     }

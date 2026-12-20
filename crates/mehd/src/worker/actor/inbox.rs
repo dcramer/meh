@@ -228,7 +228,7 @@ fn changes(decided: Decided) -> Change {
         .extend(decided.news.map(|news| ItemChange::Put {
             item: NewItem {
                 id: Id::OfItsLine("pr"),
-                starts: news.fails,
+                starts: news.is_for_the_agent(),
                 body: Body::PullRequest(news),
             },
             shown_by: Some(0),

@@ -1,6 +1,5 @@
 import { el, icon } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
-import { toneOf } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
 import type { Id, PullRequest } from "./proto.ts";
@@ -46,7 +45,7 @@ export class SubthreadRow {
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }
-    const known = `${facts} ${pr?.state} ${pr && toneOf(pr)}`;
+    const known = `${facts} ${pr?.state} ${pr?.status}`;
     if (known === this.#known) return;
     this.#known = known;
     const at = pr ? facts.indexOf(`#${pr.number}`) : -1;

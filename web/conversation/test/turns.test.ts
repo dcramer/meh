@@ -12,7 +12,7 @@ const note = (text: string): EventKind => ({ kind: "note", text });
 const yourTurn: EventKind = { kind: "note", text: "It waits for you.", waits_for_you: true };
 const asked: EventKind = { kind: "asked", id: "q", question: "Which?", choices: ["A", "B"], pick: 0 };
 const answer: EventKind = { kind: "answered", id: "q", answer: "A", device: "phone" };
-const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false } as const;
+const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } as const;
 const news = (what: string): EventKind => ({ kind: "pr_changed", pr, note: what });
 const plan = (...status: ("pending" | "doing" | "done")[]): EventKind => ({ kind: "plan", items: status.map((one, i) => ({ text: `Item ${i + 1}`, status: one })) });
 const image: Block = { type: "image", mime: "image/png", data: { base64: "" } };
@@ -312,7 +312,7 @@ test("once a thread goes on, nothing says that it waited for you", () => {
 test("a failure always shows, and so does a pull request that needs fixing", () => {
   assert.deepEqual(is(shown(turnsOf(you("a"), started, step("1", "read", "a"), failed).last!)), ["message", "failed"]);
   assert.deepEqual(is(shown(turnsOf(you("a"), started, news("Checks failed."), said("m"), finished).last!)), ["message", "pr", "said"]);
-  const fine: EventKind = { kind: "pr_changed", pr: { ...pr, checks: "passing" }, note: "Checks pass." };
+  const fine: EventKind = { kind: "pr_changed", pr: { ...pr, checks: "passing", status: "ready" }, note: "Checks pass." };
   const turn = turnsOf(you("a"), started, fine, said("m"), finished).last!;
   assert.deepEqual([is(shown(turn)), is(work(turn))], [["message", "said"], ["pr"]]);
 });
@@ -589,13 +589,13 @@ test("only the latest pull request event can be acted on, until somebody starts 
 
 test("a turn's pull request is the latest that's known about it", () => {
   const edit = step("1", "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] });
-  const turns = turnsOf(you("a"), started, edit, said("m"), finished, { kind: "pr_changed", pr: { ...pr, checks: "passing" }, note: "Checks pass." });
+  const turns = turnsOf(you("a"), started, edit, said("m"), finished, { kind: "pr_changed", pr: { ...pr, checks: "passing", status: "ready" }, note: "Checks pass." });
   assert.equal(turns.all[0]!.pr?.checks, "passing");
   assert.deepEqual([...turns.all[0]!.files], [["a", { added: 2, removed: 1 }]]);
 });
 
 test("only the newest turn with a pull request has its card", () => {
-  const card: PrCard = { number: 1, url: pr.url, title: "Fix it", state: "open", size: null };
+  const card: PrCard = { number: 1, url: pr.url, title: "Fix it", state: "open", status: "ready", size: null };
   const edited = (id: string): EventKind[] => [you(id), started, step(id, "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] }), said(`m${id}`), finished];
   const turns = turnsOf(...edited("1"), news("Opened."), ...edited("2"), you("3"), started, said("m3"), finished);
   const has = () => turns.all.filter((turn) => turn.pr).map((turn) => [turn.passedPrOn, turn.card?.title ?? null]);
@@ -611,11 +611,11 @@ test("a change that isn't news updates the pull request and adds no line", () =>
   const before = [you("a"), started, edit, said("m"), finished, news("Checks failed.")];
   const silent = (change: object): EventKind => ({ kind: "pr_changed", pr: { ...pr, ...change }, note: "" });
   const canAct = (turns: Turns) => turns.all.flatMap((turn) => turn.items).map((item) => item.is === "pr" && item.canAct).at(-1);
-  const again = turnsOf(...before, silent({ checks: "pending" }));
+  const again = turnsOf(...before, silent({ checks: "pending", status: "checks_run" }));
   assert.equal(again.all[0]!.pr?.checks, "pending");
   assert.equal(again.all.length, turnsOf(...before).all.length);
   assert.deepEqual([canAct(turnsOf(...before)), canAct(again)], [true, false]);
-  assert.equal(canAct(turnsOf(...before, silent({ checks: "failing", changes_requested: true }))), true);
+  assert.equal(canAct(turnsOf(...before, silent({ status: "changes_requested" }))), true);
 });
 
 test("what it waits for is known between turns, and a wait that's over starts its own turn", () => {

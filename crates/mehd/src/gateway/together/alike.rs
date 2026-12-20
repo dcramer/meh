@@ -10,7 +10,7 @@ use meh_link::{
 use meh_proto::{
     event::{
         Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
-        PullRequest, Wait,
+        PrStatus, PullRequest, Wait,
     },
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     thread::{Summary, WaitsForYou},
@@ -61,6 +61,7 @@ fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
         state,
         checks,
         changes_requested: false,
+        status: PrStatus::of(state, checks, false),
     });
 }
 

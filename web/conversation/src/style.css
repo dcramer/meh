@@ -206,6 +206,7 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .icon:is(.is-failed, .tone-failed) { stroke: var(--failed); }
 .icon.tone-quiet { stroke: var(--quiet); }
 .icon.tone-open { stroke: var(--open); }
+.icon.tone-queued { stroke: var(--needs-you); }
 .icon.tone-merged { stroke: var(--merged); }
 :is(.made > button > span, .facts) > .of-pr { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; }
 .icon:is(.is-pending, .is-later) { stroke-dasharray: 0.1 0.0667; stroke-dashoffset: 0.05; stroke-linecap: butt; }

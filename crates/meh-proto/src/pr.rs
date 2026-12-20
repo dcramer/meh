@@ -1,4 +1,4 @@
-use crate::event::{Checks, PrState, PullRequest};
+use crate::event::{Checks, PrState, PrStatus, PullRequest};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -137,6 +137,9 @@ pub enum PrChange {
     Approve,
     Comment { text: String },
     Merge,
+    MergeWhenReady,
+    DontMerge,
+    UpdateBranch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +193,47 @@ pub enum Mergeable {
     Unknown,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Merging {
+    pub into: String,
+    pub is_behind: bool,
+    pub needs_review: bool,
+    pub has_queue: bool,
+    pub can_wait: bool,
+    pub set_by: Option<String>,
+    pub queued: Option<Queued>,
+    pub dropped: Option<Dropped>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Queued {
+    pub position: u64,
+    pub by: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dropped {
+    ChecksFailed,
+    ChecksTookTooLong,
+    Conflicts,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Dropped {
+    fn why(self) -> &'static str {
+        match self {
+            Self::ChecksFailed => ": its checks failed there",
+            Self::ChecksTookTooLong => ": its checks took too long there",
+            Self::Conflicts => ": it conflicts with what's ahead of it",
+            Self::Unknown => "",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(rename = "PrSize"))]
@@ -206,6 +250,8 @@ pub struct PrCard {
     pub url: String,
     pub title: String,
     pub state: PrState,
+    #[serde(default)]
+    pub status: Option<PrStatus>,
     #[serde(default)]
     pub size: Option<Size>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +282,8 @@ pub struct PrDetail {
     pub merges_by: MergeMethod,
     #[serde(default)]
     pub from: String,
+    #[serde(default)]
+    pub merging: Merging,
 }
 
 impl PrDetail {
@@ -252,6 +300,46 @@ impl PrDetail {
         }
     }
 
+    pub fn status(&self) -> PrStatus {
+        let merging = &self.merging;
+        let known = PrStatus::of(self.state, self.checks_state(), self.changes_requested);
+        if !self.is_open() {
+            return known;
+        }
+        match known {
+            _ if merging.queued.is_some() => PrStatus::Queued,
+            _ if self.has_conflicts() => PrStatus::Conflicts,
+            PrStatus::ChecksFail | PrStatus::ChangesRequested => known,
+            _ if merging.dropped.is_some() => PrStatus::Dropped,
+            PrStatus::Draft => PrStatus::Draft,
+            _ if merging.set_by.is_some() => PrStatus::MergesItself,
+            PrStatus::ChecksRun => PrStatus::ChecksRun,
+            _ if merging.needs_review => PrStatus::InReview,
+            _ if merging.is_behind => PrStatus::Behind,
+            _ if self.mergeable == Mergeable::Blocked => PrStatus::Blocked,
+            _ if self.mergeable == Mergeable::Yes => PrStatus::Ready,
+            known => known,
+        }
+    }
+
+    pub fn keeps_what_github_works_out(&mut self, before: &Self) {
+        if self.mergeable == Mergeable::Unknown && self.head == before.head {
+            self.mergeable = before.mergeable;
+            self.merging.is_behind = before.merging.is_behind;
+        }
+    }
+
+    pub fn has_conflicts(&self) -> bool {
+        self.is_open() && self.mergeable == Mergeable::Conflicts
+    }
+
+    pub fn goes_into(&self) -> &str {
+        match self.merging.into.as_str() {
+            "" => "its base branch",
+            into => into,
+        }
+    }
+
     pub fn short(&self) -> PullRequest {
         PullRequest {
             number: self.number,
@@ -259,6 +347,7 @@ impl PrDetail {
             state: self.state,
             checks: self.checks_state(),
             changes_requested: self.changes_requested,
+            status: self.status(),
         }
     }
 
@@ -268,6 +357,7 @@ impl PrDetail {
             url: self.url.clone(),
             title: self.title.clone(),
             state: self.state,
+            status: Some(self.status()),
             size: self.size,
             trouble: None,
         }
@@ -289,9 +379,47 @@ impl PrDetail {
 
     pub fn has_new_results_since(&self, old: &Self) -> bool {
         let (before, now) = (old.checks_state(), self.checks_state());
-        let is_newer_commit = !old.head.is_empty() && old.head != self.head;
         let has_results = matches!(now, Checks::Passing | Checks::Failing);
-        before != now || (has_results && is_newer_commit)
+        before != now || (has_results && self.is_a_newer_commit_than(old))
+    }
+
+    pub fn has_new_conflicts_since(&self, old: &Self) -> bool {
+        self.has_conflicts() && (!old.has_conflicts() || self.is_a_newer_commit_than(old))
+    }
+
+    pub fn was_dropped_since(&self, old: &Self) -> bool {
+        let is_new = old.merging.dropped != self.merging.dropped || old.merging.queued.is_some();
+        self.is_open() && self.merging.dropped.is_some() && is_new
+    }
+
+    fn is_a_newer_commit_than(&self, old: &Self) -> bool {
+        !old.head.is_empty() && old.head != self.head
+    }
+
+    fn news_of_merging(&self, old: &Self) -> Option<String> {
+        let number = self.number;
+        let (before, now) = (&old.merging, &self.merging);
+        if !self.is_open() {
+            return None;
+        }
+        if self.was_dropped_since(old) {
+            let why = now.dropped.map_or("", Dropped::why);
+            return Some(format!("#{number} dropped out of the merge queue{why}."));
+        }
+        match (&before.queued, &now.queued) {
+            (None, Some(_)) => return Some(format!("#{number} is in the merge queue.")),
+            (Some(_), None) => {
+                return Some(format!("#{number} was taken out of the merge queue."));
+            }
+            _ => {}
+        }
+        match (&before.set_by, &now.set_by) {
+            (None, Some(who)) => Some(format!("{who} set #{number} to merge when it's ready.")),
+            (Some(_), None) if now.queued.is_none() => {
+                Some(format!("#{number} no longer merges by itself."))
+            }
+            _ => None,
+        }
     }
 
     pub fn asks_for_changes_since(&self, old: &Self) -> bool {
@@ -361,9 +489,13 @@ impl PrDetail {
                 Checks::Pending | Checks::None => {}
             }
         }
-        if self.mergeable == Mergeable::Conflicts && old.mergeable != Mergeable::Conflicts {
-            news.push(format!("#{number} has conflicts with its base branch."));
+        if self.has_new_conflicts_since(old) {
+            news.push(format!(
+                "#{number} has conflicts with {}.",
+                self.goes_into()
+            ));
         }
+        news.extend(self.news_of_merging(old));
         news
     }
 }
@@ -390,6 +522,7 @@ mod tests {
             head: String::new(),
             merges_by: MergeMethod::Merge,
             from: "acme/api".into(),
+            merging: Merging::default(),
         }
     }
 
@@ -574,5 +707,144 @@ mod tests {
             ..pr()
         };
         assert_eq!(merged.news(Some(&pr())), ["#482 was merged."]);
+    }
+
+    fn queued(position: u64) -> Option<Queued> {
+        let by = "maria".into();
+        Some(Queued { position, by })
+    }
+
+    fn with(change: impl FnOnce(&mut PrDetail)) -> PrDetail {
+        let mut its = PrDetail {
+            mergeable: Mergeable::Yes,
+            ..pr()
+        };
+        its.merging.into = "main".into();
+        change(&mut its);
+        its
+    }
+
+    #[test]
+    fn its_status_is_what_stands_in_the_way_first() {
+        let blocked = |it: &mut PrDetail| it.mergeable = Mergeable::Blocked;
+        let conflicts = |it: &mut PrDetail| it.mergeable = Mergeable::Conflicts;
+        let fails = |it: &mut PrDetail| it.checks = vec![check("test", CheckState::Failed)];
+        let runs = |it: &mut PrDetail| it.checks = vec![check("test", CheckState::Running)];
+        let asked = |it: &mut PrDetail| it.changes_requested = true;
+        let dropped = |it: &mut PrDetail| it.merging.dropped = Some(Dropped::Unknown);
+        let draft = |it: &mut PrDetail| it.state = PrState::Draft;
+        let set = |it: &mut PrDetail| it.merging.set_by = Some("maria".into());
+        let review = |it: &mut PrDetail| it.merging.needs_review = true;
+        let behind = |it: &mut PrDetail| it.merging.is_behind = true;
+        let waits = |it: &mut PrDetail| it.merging.queued = queued(1);
+        let unknown = |it: &mut PrDetail| it.mergeable = Mergeable::Unknown;
+        type Change = fn(&mut PrDetail);
+        let by_what_comes_first: [(Change, PrStatus); 11] = [
+            (waits, PrStatus::Queued),
+            (conflicts, PrStatus::Conflicts),
+            (fails, PrStatus::ChecksFail),
+            (asked, PrStatus::ChangesRequested),
+            (dropped, PrStatus::Dropped),
+            (draft, PrStatus::Draft),
+            (set, PrStatus::MergesItself),
+            (runs, PrStatus::ChecksRun),
+            (review, PrStatus::InReview),
+            (behind, PrStatus::Behind),
+            (blocked, PrStatus::Blocked),
+        ];
+        assert_eq!(with(|_| {}).status(), PrStatus::Ready);
+        assert_eq!(with(unknown).status(), PrStatus::Open);
+        for (at, (first, status)) in by_what_comes_first.into_iter().enumerate() {
+            assert_eq!(with(first).status(), status);
+            for (later, _) in &by_what_comes_first[at + 1..] {
+                let both = with(|it| {
+                    later(it);
+                    first(it);
+                });
+                assert_eq!(both.status(), status, "{both:?}");
+            }
+        }
+        for (state, status) in [
+            (PrState::Merged, PrStatus::Merged),
+            (PrState::Closed, PrStatus::Closed),
+        ] {
+            let over = with(|it| {
+                conflicts(it);
+                waits(it);
+                it.state = state;
+            });
+            assert_eq!(over.status(), status);
+        }
+    }
+
+    #[test]
+    fn whats_from_before_statuses_or_from_a_newer_meh_still_has_one() {
+        let kept = |status: &str| {
+            let kept = format!(
+                r#"{{"number":1,"url":"u","state":"open","checks":"failing","changes_requested":false{status}}}"#
+            );
+            serde_json::from_str::<PullRequest>(&kept).unwrap().status
+        };
+        assert_eq!(kept(""), PrStatus::ChecksFail);
+        assert_eq!(kept(r#","status":"on_fire""#), PrStatus::ChecksFail);
+        assert_eq!(kept(r#","status":"queued""#), PrStatus::Queued);
+    }
+
+    #[test]
+    fn the_way_to_a_merge_is_news_once() {
+        let waits = |it: &mut PrDetail| it.merging.queued = queued(2);
+        let set = |it: &mut PrDetail| it.merging.set_by = Some("maria".into());
+        let dropped = |it: &mut PrDetail| it.merging.dropped = Some(Dropped::ChecksFailed);
+        let conflicts = |it: &mut PrDetail| it.mergeable = Mergeable::Conflicts;
+        let plain = with(|_| {});
+        for (before, now, news) in [
+            (
+                &plain,
+                with(set),
+                "maria set #482 to merge when it's ready.",
+            ),
+            (
+                &with(set),
+                plain.clone(),
+                "#482 no longer merges by itself.",
+            ),
+            (&with(set), with(waits), "#482 is in the merge queue."),
+            (
+                &with(waits),
+                plain.clone(),
+                "#482 was taken out of the merge queue.",
+            ),
+            (
+                &with(waits),
+                with(dropped),
+                "#482 dropped out of the merge queue: its checks failed there.",
+            ),
+            (&plain, with(conflicts), "#482 has conflicts with main."),
+        ] {
+            assert_eq!(now.news(Some(before)), [news]);
+            assert_eq!(now.news(Some(&now)), [""; 0], "{news}");
+        }
+        let moved_up = with(|it| it.merging.queued = queued(1));
+        assert_eq!(moved_up.news(Some(&with(waits))), [""; 0]);
+        let merged = with(|it| it.state = PrState::Merged);
+        assert_eq!(merged.news(Some(&with(waits))), ["#482 was merged."]);
+    }
+
+    #[test]
+    fn conflicts_arent_over_while_github_works_them_out_again() {
+        let conflicts = with(|it| {
+            it.mergeable = Mergeable::Conflicts;
+            it.head = "a".into();
+        });
+        let asked_too_soon = |head: &str| {
+            let mut now = with(|it| {
+                it.mergeable = Mergeable::Unknown;
+                it.head = head.into();
+            });
+            now.keeps_what_github_works_out(&conflicts);
+            now.mergeable
+        };
+        assert_eq!(asked_too_soon("a"), Mergeable::Conflicts);
+        assert_eq!(asked_too_soon("b"), Mergeable::Unknown);
     }
 }

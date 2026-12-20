@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     event::{
         Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
-        PullRequest, Wait,
+        PrStatus, PullRequest, Wait,
     },
     id::{ProfileId, QuestionId, WaitId},
 };
@@ -29,6 +29,7 @@ fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
         state,
         checks,
         changes_requested: false,
+        status: PrStatus::of(state, checks, false),
     });
 }
 

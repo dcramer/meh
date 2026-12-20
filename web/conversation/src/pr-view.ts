@@ -1,5 +1,5 @@
 import { el, icon } from "./dom.ts";
-import { toneOf } from "./items.ts";
+import { PR } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
 import type { PrCard, PullRequest } from "./proto.ts";
 import { count } from "./time.ts";
@@ -7,14 +7,19 @@ import { initial, pullRequest, repository } from "./words.ts";
 
 const ICONS = { draft: "draft", open: "pull", merged: "merged", closed: "closed" } as const;
 
-export function prIcon(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): SVGSVGElement {
-  const drawn = icon(ICONS[pr.state]);
-  drawn.classList.add("of-pr", `tone-${toneOf(pr)}`);
+function iconOf({ state, status }: Pick<PullRequest, "state" | "status">) {
+  if (status === "conflicts") return "conflict";
+  return status === "queued" || status === "merges_itself" ? "going" : ICONS[state];
+}
+
+export function prIcon(pr: Pick<PullRequest, "state" | "status">): SVGSVGElement {
+  const drawn = icon(iconOf(pr));
+  drawn.classList.add("of-pr", `tone-${PR[pr.status].tone}`);
   return drawn;
 }
 
-export function drawPr({ number, url, title, state, size, trouble }: PrCard, pr: PullRequest, send: Send): HTMLElement {
-  const now = { ...pr, state };
+export function drawPr({ number, url, title, state, status, size, trouble }: PrCard, pr: PullRequest, send: Send): HTMLElement {
+  const now = { ...pr, state, status: status ?? pr.status };
   const says = pullRequest(now);
   const mark = prIcon(now);
   mark.removeAttribute("aria-hidden");

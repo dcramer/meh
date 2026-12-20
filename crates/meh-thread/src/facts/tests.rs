@@ -1,9 +1,9 @@
 use super::*;
-use crate::{News, Other, Seen};
+use crate::{FIND_OUT_WHY, News, Other, RESOLVE, Seen};
 use meh_proto::{
     event::{PrState, Usage, Wait, WaitEnd},
     id::{ProfileId, QuestionId, ThreadId, WaitId},
-    pr::CheckState,
+    pr::{CheckState, Dropped, Mergeable},
     thread::WaitsForYou,
 };
 use serde_json::{Value, json};
@@ -59,6 +59,19 @@ fn running() -> PrDetail {
     checks(&[CheckState::Running])
 }
 
+fn conflicting(pr: PrDetail) -> PrDetail {
+    PrDetail {
+        mergeable: Mergeable::Conflicts,
+        ..pr
+    }
+}
+
+fn dropped() -> PrDetail {
+    let mut pr = passed();
+    pr.merging.dropped = Some(Dropped::ChecksFailed);
+    pr
+}
+
 fn merged() -> PrDetail {
     PrDetail {
         state: PrState::Merged,
@@ -102,6 +115,8 @@ fn unheard(news: &str, is_a_review: bool, is_a_result: bool) -> Unheard {
         is: News::ItsPullRequest(PrNews {
             news: news.into(),
             fails: false,
+            conflicts: false,
+            was_dropped: false,
             is_a_review,
             is_a_result,
         }),
@@ -287,6 +302,74 @@ fn checks_of_a_commit_before_the_push_are_no_news() {
         let told = decided.news.map(|it| (it.news, it.fails));
         assert_eq!(told, news.map(|news| (news.to_owned(), false)), "{now:?}");
         assert_eq!(decided.its.unwrap().known, now);
+    }
+}
+
+#[test]
+fn conflicts_and_a_drop_from_the_queue_wake_the_agent_and_say_what_to_do() {
+    let at = |head: &str, pr: PrDetail| PrDetail {
+        head: head.into(),
+        ..pr
+    };
+    let wakes = |known: &PrDetail, now: PrDetail| {
+        let news = decided(&[], &[], known, hears(now), SOON).news?;
+        news.is_for_the_agent().then(|| news.words())
+    };
+    let conflicts = format!("#1 has conflicts with its base branch. {RESOLVE}");
+    let still = conflicting(passed());
+    assert_eq!(wakes(&passed(), still.clone()), Some(conflicts.clone()));
+    assert_eq!(wakes(&still, reviewed("approved", still.clone())), None);
+    assert_eq!(
+        wakes(&still, at("b2", still.clone())),
+        Some(format!("The check passed. {conflicts}"))
+    );
+    assert_eq!(wakes(&still, passed()), None);
+    let out = format!("#1 dropped out of the merge queue: its checks failed there. {FIND_OUT_WHY}");
+    assert_eq!(wakes(&passed(), dropped()), Some(out));
+
+    let before_the_push = hears_outdated(conflicting(passed()));
+    let decided = decided(&[], &[], &running(), before_the_push, SOON);
+    assert_eq!(decided.news, None);
+}
+
+#[test]
+fn a_wait_for_checks_ends_when_conflicts_keep_them_from_running() {
+    let none = || pr(json!({}));
+    for (case, known, then, is_over) in [
+        ("they come", none(), hears(conflicting(none())), true),
+        ("they were there", conflicting(none()), Then::Looked, true),
+        (
+            "checks run anyway",
+            running(),
+            hears(conflicting(running())),
+            false,
+        ),
+        (
+            "it was pushed since",
+            conflicting(none()),
+            Then::LookedOutdated,
+            false,
+        ),
+    ] {
+        let decided = decided(&[Awaited::Checks], &[], &known, then, SOON);
+        let notes: Vec<_> = decided.over.iter().map(|over| &over.note).collect();
+        let told = ["#1 has conflicts with its base branch."];
+        assert_eq!(notes, &told[..usize::from(is_over)], "{case}");
+    }
+}
+
+#[test]
+fn you_hear_what_the_agent_left() {
+    for (known, told) in [
+        (failed(), "Checks still fail on #1: 0."),
+        (
+            conflicting(failed()),
+            "#1 still has conflicts with its base branch.",
+        ),
+        (dropped(), "#1 is still out of the merge queue."),
+    ] {
+        let decided = decided(&[], &[], &known, Then::Looked, SOON);
+        assert_eq!(decided.asks_you.as_deref(), Some(told));
     }
 }
 

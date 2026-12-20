@@ -3,8 +3,8 @@ use meh_link::api::Why;
 use meh_proto::{
     content::Block,
     event::{
-        Checks, EventKind, FileChange, PrState, PullRequest, Step, StepKind, StepStatus, TurnEnd,
-        Usage,
+        Checks, EventKind, FileChange, PrState, PrStatus, PullRequest, Step, StepKind, StepStatus,
+        TurnEnd, Usage,
     },
     id::{MessageId, QuestionId, ThreadId},
     pr::{PrCard, PrId, Size as PrSize},
@@ -134,6 +134,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                         url: url.clone(),
                         title: "Apply requested changes".into(),
                         state: PrState::Open,
+                        status: Some(PrStatus::Ready),
                         size: Some(PrSize {
                             files: 1,
                             added: 24,
@@ -152,6 +153,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                         state: PrState::Open,
                         checks: Checks::Passing,
                         changes_requested: false,
+                        status: PrStatus::Ready,
                     },
                     note: format!("Opened pull request #{number}"),
                 },

@@ -7,7 +7,7 @@ use crate::{
     store::{Local, STEPS, Store},
 };
 use meh_proto::{
-    event::{Checks, FileChange, ModelChoice, PrState, PullRequest, StepKind},
+    event::{Checks, FileChange, ModelChoice, PrState, PrStatus, PullRequest, StepKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
 };
 
@@ -167,6 +167,7 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
         state: PrState::Open,
         checks: Checks::None,
         changes_requested: false,
+        status: PrStatus::of(PrState::Open, Checks::None, false),
     };
     let note = "Dana left a comment on due.rs.".to_owned();
     bench.log(thread, EventKind::PrChanged { pr, note });

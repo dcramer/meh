@@ -1,4 +1,4 @@
-import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Tone } from "./proto.ts";
+import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PrStatus, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Tone } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
@@ -101,15 +101,25 @@ function isTalk(item: Item): boolean {
   }
 }
 
-export function toneOf(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): Tone {
-  if (needsFix(pr)) return "failed";
-  return pr.state === "open" || pr.state === "merged" ? pr.state : "quiet";
-}
+export const PR: Record<PrStatus, { tone: Tone; says: string }> = {
+  conflicts: { tone: "failed", says: "Has conflicts" },
+  checks_fail: { tone: "failed", says: "Checks failed" },
+  changes_requested: { tone: "failed", says: "Changes requested" },
+  dropped: { tone: "failed", says: "Dropped from the merge queue" },
+  draft: { tone: "quiet", says: "Draft" },
+  checks_run: { tone: "quiet", says: "Checks are running" },
+  in_review: { tone: "quiet", says: "Waiting for review" },
+  blocked: { tone: "quiet", says: "Blocked by branch rules" },
+  open: { tone: "quiet", says: "Open" },
+  merges_itself: { tone: "open", says: "Merges when it's ready" },
+  queued: { tone: "queued", says: "In the merge queue" },
+  ready: { tone: "open", says: "Ready to merge" },
+  behind: { tone: "open", says: "Behind its base branch" },
+  merged: { tone: "merged", says: "Merged" },
+  closed: { tone: "quiet", says: "Closed" },
+};
 
-export function needsFix(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): boolean {
-  const open = pr.state === "draft" || pr.state === "open";
-  return open && (pr.checks === "failing" || pr.changes_requested);
-}
+export const needsFix = (pr: Pick<PullRequest, "status">): boolean => PR[pr.status].tone === "failed";
 
 export interface Stretch {
   key: string;

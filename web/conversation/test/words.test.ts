@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
-import { type ItemOf, type Turn, needsFix, stretches, toneOf } from "../src/items.ts";
+import { type ItemOf, type Turn, PR, needsFix, stretches } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
 import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
@@ -149,17 +149,17 @@ test("folded work says how long it took", () => {
   assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 8m 00s"]);
 });
 
-test("under a reply is what changed, and the pull request with its checks", () => {
+test("under a reply is what changed, and the pull request with its status", () => {
   assert.deepEqual(madeOf(turnsOf(you("a"), started, said("m"), finished).last!), []);
-  const pr: PullRequest = { number: 91, url: "https://x.test/91", state: "draft", checks: "passing", changes_requested: false };
+  const pr: PullRequest = { number: 91, url: "https://x.test/91", state: "draft", checks: "passing", changes_requested: false, status: "draft" };
   const sub: EventKind = { kind: "subthread_started", thread: "t", title: "Write a test" };
   const over: EventKind = { kind: "subthread_finished", thread: "t", title: "Write a test", summary: "Wrote it.", end: "finished" };
   assert.deepEqual(madeOf(turnsOf(...work, sub, said("m"), finished).last!), ["2 files +10 −4"], "it's still in the conversation");
   const all = turnsOf(...work, sub, over, { kind: "pr_changed", pr, note: "" }, said("m"), finished).last!;
-  assert.deepEqual(madeOf(all), ["2 files +10 −4", "Draft #91, checks pass"]);
+  assert.deepEqual(madeOf(all), ["2 files +10 −4", "#91, draft"]);
   assert.deepEqual(made(all).map(({ opens }) => opens), ["changes", "pr"]);
-  const merged = turnsOf(you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "" }, said("m"), finished).last!;
-  assert.deepEqual(madeOf(merged), ["`a.rs` +5 −2", "Merged #91"]);
+  const merged = turnsOf(you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "" }, said("m"), finished).last!;
+  assert.deepEqual(madeOf(merged), ["`a.rs` +5 −2", "#91, merged"]);
 });
 
 test("a subthread's time is in minutes, or seconds once it's done", () => {
@@ -274,15 +274,18 @@ test("the latest line is the last one with words, as someone would read it", () 
 });
 
 test("only a pull request that's open can need fixing", () => {
-  const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false };
+  const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" };
   assert.equal(needsFix(pr), true);
-  assert.equal(needsFix({ ...pr, state: "merged" }), false);
-  assert.equal(pullRequest({ ...pr, state: "draft", checks: "passing" }), "Draft pull request #482, checks pass.");
+  assert.equal(needsFix({ status: "merged" }), false);
+  assert.equal(pullRequest({ ...pr, state: "draft", status: "draft" }), "Pull request #482, draft.");
+  assert.equal(pullRequest({ ...pr, state: "draft" }), "Pull request #482, draft, checks failed.");
+  assert.equal(pullRequest({ ...pr, status: "queued" }), "Pull request #482, in the merge queue.");
 });
 
-test("a pull request has the same colour here as in the apps", () => {
-  for (const [pr, tone] of tones) assert.equal(toneOf(pr), tone, JSON.stringify(pr));
-  assert.deepEqual([...new Set(tones.map(([, tone]) => tone))].sort(), ["failed", "merged", "open", "quiet"]);
+test("a pull request has the same colour and words here as in the apps", () => {
+  for (const [{ status }, tone, says] of tones) assert.deepEqual(PR[status], { tone, says }, status);
+  assert.deepEqual(Object.keys(PR).filter((status) => !tones.some(([pr]) => pr.status === status)), []);
+  assert.deepEqual([...new Set(tones.map(([, tone]) => tone))].sort(), ["failed", "merged", "open", "queued", "quiet"]);
 });
 
 test("small sentences", () => {

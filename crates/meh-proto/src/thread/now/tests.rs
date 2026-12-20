@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    event::{Archived, Awaited, BackgroundTask, CutOff, Wait, WakeUp},
+    event::{
+        Archived, Awaited, BackgroundTask, Checks, CutOff, PrStatus, PullRequest, Wait, WakeUp,
+    },
     id::{QuestionId, WaitId},
 };
 use serde_json::{Value, json};
@@ -51,6 +53,7 @@ fn a_pull_request(state: PrState, checks: Checks) -> PullRequest {
         state,
         checks,
         changes_requested: false,
+        status: PrStatus::of(state, checks, false),
     }
 }
 

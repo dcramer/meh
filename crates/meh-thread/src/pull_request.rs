@@ -1,10 +1,16 @@
 use crate::{Decided, Hold};
 use meh_proto::{
-    event::{Checks, EventKind, PrState, PullRequest},
-    pr::PrDetail,
+    event::{Checks, EventKind, PrState, PrStatus},
+    pr::{Mergeable, PrDetail},
     thread::{Doing, Summary},
 };
 use serde::{Deserialize, Serialize};
+
+pub const ONLY_ITS_OWN: &str =
+    "Fix only the failures this pull request caused, and never skip a check.";
+pub const RESOLVE: &str = "Bring the branch up to date with it, keep what both sides meant, see \
+that it still works, and push.";
+pub const FIND_OUT_WHY: &str = "Find out why, and fix it if this pull request caused it.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItsPullRequest {
@@ -17,6 +23,10 @@ pub struct PrNews {
     pub news: String,
     pub fails: bool,
     #[serde(default)]
+    pub conflicts: bool,
+    #[serde(default)]
+    pub was_dropped: bool,
+    #[serde(default)]
     pub is_a_review: bool,
     #[serde(default)]
     pub is_a_result: bool,
@@ -24,11 +34,19 @@ pub struct PrNews {
 
 impl PrNews {
     pub fn words(&self) -> String {
-        let news = &self.news;
-        if !self.fails {
-            return news.clone();
-        }
-        format!("{news} Fix only the failures this pull request caused, and never skip a check.")
+        let what_to_do = [
+            (self.conflicts, RESOLVE),
+            (self.was_dropped, FIND_OUT_WHY),
+            (self.fails, ONLY_ITS_OWN),
+        ];
+        let what_to_do = what_to_do.into_iter().filter(|(is_needed, _)| *is_needed);
+        let words = [self.news.as_str()].into_iter();
+        let words: Vec<_> = words.chain(what_to_do.map(|(_, what)| what)).collect();
+        words.join(" ")
+    }
+
+    pub fn is_for_the_agent(&self) -> bool {
+        self.fails || self.conflicts || self.was_dropped
     }
 
     fn between(known: &PrDetail, pr: &PrDetail) -> Option<Self> {
@@ -42,6 +60,8 @@ impl PrNews {
             is_a_review: news != besides_reviews.news(Some(known)).join(" "),
             is_a_result: (has_results && is_new) || (known.is_open() && !pr.is_open()),
             fails: fails(pr) && is_new,
+            conflicts: pr.has_new_conflicts_since(known),
+            was_dropped: pr.was_dropped_since(known),
             news,
         })
     }
@@ -50,12 +70,15 @@ impl PrNews {
         let mut before = pr.clone();
         if pr.is_open() {
             before.checks.clear();
+            before.mergeable = Mergeable::Unknown;
         } else {
             before.state = PrState::Open;
         }
         Self::between(&before, pr).unwrap_or_else(|| Self {
             news: format!("#{} has no checks.", pr.number),
             fails: false,
+            conflicts: false,
+            was_dropped: false,
             is_a_review: false,
             is_a_result: true,
         })
@@ -91,6 +114,8 @@ pub(crate) fn hears(
         if !is_current {
             known.checks.clone_from(&pr.checks);
             known.head.clone_from(&pr.head);
+            known.mergeable = pr.mergeable;
+            known.merging.clone_from(&pr.merging);
         }
         PrNews::between(&known, pr)
     });
@@ -114,9 +139,8 @@ pub(crate) fn gives_up(its: Option<ItsPullRequest>, summary: &Summary, hold: &Ho
     let Some(ItsPullRequest { known, .. }) = gave_up else {
         return Decided::default();
     };
-    let failed = known.failed_checks().join(", ");
     Decided {
-        asks_you: Some(format!("Checks still fail on #{}: {failed}.", known.number)),
+        asks_you: Some(what_is_left(&known)),
         its: Some(ItsPullRequest {
             failure_told: Some(known.head.clone()),
             known,
@@ -125,17 +149,31 @@ pub(crate) fn gives_up(its: Option<ItsPullRequest>, summary: &Summary, hold: &Ho
     }
 }
 
+fn what_is_left(pr: &PrDetail) -> String {
+    let number = pr.number;
+    match pr.status() {
+        PrStatus::Conflicts => format!("#{number} still has conflicts with {}.", pr.goes_into()),
+        PrStatus::Dropped => format!("#{number} is still out of the merge queue."),
+        _ => {
+            let failed = pr.failed_checks().join(", ");
+            format!("Checks still fail on #{number}: {failed}.")
+        }
+    }
+}
+
 pub fn gave_up(summary: &Summary) -> bool {
     let now = summary.now();
-    let is_failing = |pr: &PullRequest| {
-        pr.checks == Checks::Failing && matches!(pr.state, PrState::Draft | PrState::Open)
-    };
-    now.doing == Doing::Over && !now.failed && summary.pr.as_ref().is_some_and(is_failing)
+    let pr = summary.pr.as_ref();
+    let is_left = pr.is_some_and(|pr| pr.status.is_for_the_agent());
+    now.doing == Doing::Over && !now.failed && is_left
 }
 
 impl ItsPullRequest {
     pub fn has_been_given_up(&self, summary: &Summary, hold: &Hold) -> bool {
         let is_told = self.failure_told.as_ref() == Some(&self.known.head);
-        fails(&self.known) && !is_told && hold.why().is_none() && gave_up(summary)
+        self.known.status().is_for_the_agent()
+            && !is_told
+            && hold.why().is_none()
+            && gave_up(summary)
     }
 }

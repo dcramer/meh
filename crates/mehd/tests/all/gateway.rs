@@ -29,13 +29,13 @@ use meh_proto::{
     brief::{Brief, Tests},
     content::Block,
     event::{
-        Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
-        StepStatus, TurnEnd, Usage, Wait,
+        Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, PrStatus, Sender, Step,
+        StepKind, StepStatus, TurnEnd, Usage, Wait,
     },
     extension::Works,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     known::Known,
-    pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
+    pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
     skills::Skill,
     thread::{Mark, Summary},
@@ -3763,6 +3763,7 @@ fn pull_request(test: CheckState) -> PrDetail {
         head: "a".repeat(40),
         merges_by: MergeMethod::Merge,
         from: "acme/api".into(),
+        merging: Merging::default(),
     }
 }
 

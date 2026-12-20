@@ -174,7 +174,12 @@ pub async fn change(
         PrChange::Ready => "marked ready",
         PrChange::Approve => "approved",
         PrChange::Comment { .. } => "commented on",
+        PrChange::Merge if before.merging.has_queue => "queued",
         PrChange::Merge => "merged",
+        PrChange::MergeWhenReady => "turned on auto-merge for",
+        PrChange::DontMerge if before.merging.queued.is_some() => "took out of the merge queue",
+        PrChange::DontMerge => "turned off auto-merge for",
+        PrChange::UpdateBranch => "updated the branch of",
     };
     note(gateway, &caller, &[format!("{did} pull request {id}")]);
     after_a_change(gateway, id).await

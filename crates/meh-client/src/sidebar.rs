@@ -508,7 +508,7 @@ pub(crate) mod tests {
     use meh_proto::{
         event::{
             Archived, Awaited, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState,
-            PullRequest, Wait, WakeUp,
+            PrStatus, PullRequest, Wait, WakeUp,
         },
         id::{DeviceId, ProfileId, QuestionId, WaitId},
         thread::Summary,
@@ -696,6 +696,7 @@ pub(crate) mod tests {
             state,
             checks,
             changes_requested: false,
+            status: PrStatus::of(state, checks, false),
         }
     }
 
@@ -1252,8 +1253,8 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let mut shown = |is_unread: bool| {
             let red = bench.thread("Red", |s| {
-                let checks = Checks::Failing;
-                s.pr = Some(PullRequest { checks, ..pr(91) });
+                let status = PrStatus::ChecksFail;
+                s.pr = Some(PullRequest { status, ..pr(91) });
                 s.unread = is_unread.then_some(2);
             });
             let row = row(&bench.index, &Showing::default(), red);

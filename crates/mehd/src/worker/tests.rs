@@ -24,8 +24,8 @@ use meh_link::api::{Line, UnsavedFolder};
 use meh_proto::{
     content::Data,
     event::{
-        Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step,
-        StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
+        Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PrStatus, PullRequest,
+        Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
     },
     extension::Notes,
     profile::Harness,
@@ -713,6 +713,8 @@ impl Worker {
         let body = Body::PullRequest(PrNews {
             news,
             fails: false,
+            conflicts: false,
+            was_dropped: false,
             is_a_review: false,
             is_a_result: false,
         });
@@ -3326,6 +3328,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         state: PrState::Open,
         checks: Checks::Pending,
         changes_requested: false,
+        status: PrStatus::of(PrState::Open, Checks::Pending, false),
     };
     bench.records(thread, told).await;
     bench.fake.say(finished(TurnEnd::Interrupted));

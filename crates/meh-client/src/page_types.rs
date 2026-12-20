@@ -15,8 +15,8 @@ use crate::{
 use meh_proto::{
     content::{Block, Data},
     event::{
-        Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PullRequest, Step,
-        StepKind, StepStatus, TurnEnd, Usage,
+        Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PrStatus, PullRequest,
+        Step, StepKind, StepStatus, TurnEnd, Usage,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
@@ -219,16 +219,18 @@ fn asked_for_changes() -> Option<PullRequest> {
         state: PrState::Open,
         checks: Checks::Passing,
         changes_requested: true,
+        status: PrStatus::of(PrState::Open, Checks::Passing, true),
     })
 }
 
 fn tones() -> String {
     let lines = every_pull_request().into_iter().map(|pr| {
-        let sample = serde_json::to_string(&(&pr, tone(&pr))).unwrap();
+        let words = pr.status.words();
+        let sample = serde_json::to_string(&(&pr, tone(pr.status), words)).unwrap();
         format!("  {sample},\n")
     });
     let lines = lines.collect::<String>();
-    format!("\nexport const tones: [PullRequest, Tone][] = [\n{lines}];\n")
+    format!("\nexport const tones: [PullRequest, Tone, string][] = [\n{lines}];\n")
 }
 
 fn cards() -> Vec<PrCard> {
@@ -237,6 +239,7 @@ fn cards() -> Vec<PrCard> {
         url: "https://example.com/1".into(),
         title: "Title".into(),
         state: PrState::Open,
+        status: Some(PrStatus::Ready),
         size: Some(Size {
             files: 1,
             added: 2,

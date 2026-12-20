@@ -1,6 +1,9 @@
 use super::*;
 use meh_proto::{
-    event::{Checks, CutOff, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage},
+    event::{
+        Checks, CutOff, Event, EventKind, ModelChoice, PrState, PrStatus, PullRequest, TurnEnd,
+        Usage,
+    },
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId},
     thread::{Summary, WaitsForYou},
 };
@@ -111,6 +114,7 @@ fn merged() -> EventKind {
             state: PrState::Merged,
             checks: Checks::None,
             changes_requested: false,
+            status: PrStatus::of(PrState::Merged, Checks::None, false),
         },
         note: String::new(),
     }
@@ -123,6 +127,7 @@ fn checks_fail() -> EventKind {
     let pr = PullRequest {
         state: PrState::Open,
         checks: Checks::Failing,
+        status: PrStatus::ChecksFail,
         ..pr
     };
     EventKind::PrChanged { pr, note }

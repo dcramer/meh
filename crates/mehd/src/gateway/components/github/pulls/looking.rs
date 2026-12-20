@@ -327,7 +327,7 @@ mod tests {
     use crate::gateway::bench::summary;
     use meh_link::api::Listed;
     use meh_proto::{
-        event::{Archived, Awaited, Checks, PrState, PullRequest, Wait},
+        event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
         id::{DeviceId, ProfileId, ProjectId, ThreadId},
     };
     use serde_json::json;
@@ -344,6 +344,7 @@ mod tests {
             state,
             checks: Checks::None,
             changes_requested: false,
+            status: PrStatus::of(state, Checks::None, false),
         });
         summary
     }

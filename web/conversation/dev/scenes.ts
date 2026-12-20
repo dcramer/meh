@@ -169,7 +169,7 @@ const handedOut: Line[] = [
 ];
 
 export const card: PrCard = {
-  number: 482, url: "https://github.com/acme/api-server/pull/482", title: "fix(auth): Refresh each token once", state: "draft",
+  number: 482, url: "https://github.com/acme/api-server/pull/482", title: "fix(auth): Refresh each token once", state: "draft", status: "draft",
   size: { files: 4, added: 182, removed: 40 },
 };
 
@@ -197,7 +197,7 @@ function crowded(now: number): Scene {
 }
 
 export function scenes(now: number): Record<string, Scene> {
-  const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false } as const;
+  const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false, status: "draft" } as const;
   const half = Math.ceil(now / (30 * MINUTE)) * 30 * MINUTE;
 
   const noticed = (id: string, title: string, why: string): EventKind => ({ kind: "suggested", id, title, why, prompt: `${title}.` });
@@ -379,7 +379,7 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
+        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } },
         [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
         [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },
@@ -458,17 +458,17 @@ export function scenes(now: number): Record<string, Scene> {
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.5 and keep an eye on its checks.") }],
       [40, { kind: "turn_started" }],
       [39, { kind: "step", id: "s1", action: "edit", subject: "CHANGELOG.md", status: "done", files: [{ path: "CHANGELOG.md", added: 14, removed: 1 }] }],
-      [38, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending" }, note: "Opened pull request #482." }],
+      [38, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending", status: "checks_run" }, note: "Opened pull request #482." }],
       [38, { kind: "waiting", id: "w0", for: { what: "checks" }, text: "checks on #482", until_ms: now + 60 * MINUTE }],
       [37.9, { kind: "agent_message", id: "m2", content: text("It's open. I'll tell you if a check fails.") }],
       [37.8, { kind: "turn_finished", outcome: "finished", usage }],
-      [15.8, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "passing" }, note: "Checks on #482 passed." }],
+      [15.8, { kind: "pr_changed", pr: { ...pr, state: "open", status: "ready" }, note: "Checks on #482 passed." }],
       [15.8, { kind: "wait_over", id: "w0", end: "happened", note: "" }],
       [15.8, { kind: "turn_started" }],
       [15.7, { kind: "step", id: "s2", action: "run", subject: "gh pr checks 482", status: "done" }],
       [15.6, { kind: "agent_message", id: "m3", content: text("Nothing for you.") }],
       [15.5, { kind: "turn_finished", outcome: "finished", usage }],
-    ] as Line[], now, { pr: { ...pr, state: "open", checks: "passing" } }),
+    ] as Line[], now, { pr: { ...pr, state: "open", status: "ready" } }),
 
     everything: scene("Everything the page can show", [
       [2000, { kind: "user_message", id: "m1", device: DESK, content: [...text("Here's the chart from staging.\nWhat's wrong with it? See https://example.com/dash?a=1 and\n\n```\n# not a heading\nerror: *not emphasis*\n```"), { type: "image", mime: "image/svg+xml", data: { text: CHART }, name: "staging.png" }] }],
@@ -506,11 +506,11 @@ export function scenes(now: number): Record<string, Scene> {
       [60, { kind: "turn_started" }],
       [58, { kind: "step", id: "s3", action: "run", subject: "cargo test --workspace", status: "failed", brief: { tests: { passed: 40, failed: 2 } }, result: text("test result: FAILED. 40 passed; 2 failed; 0 ignored") }],
       [57, { kind: "turn_finished", outcome: "failed", error: "The model is overloaded. Try again in a minute.", usage }],
-      [30, { kind: "pr_changed", pr: { ...pr, state: "open" }, note: "maria approved #482." }],
-      [20, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "failing" }, note: "Checks fail on #482: `test (linux)`." }],
+      [30, { kind: "pr_changed", pr: { ...pr, state: "open", status: "ready" }, note: "maria approved #482." }],
+      [20, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "failing", status: "checks_fail" }, note: "Checks fail on #482: `test (linux)`." }],
       [15, { kind: "asked", id: "q3", question: "Should I look into the Linux failure?", choices: [], pick: null }],
       [10, { kind: "turn_finished", outcome: "finished", usage }],
-    ], now, { pr: { ...pr, state: "open", checks: "failing" } }),
+    ], now, { pr: { ...pr, state: "open", checks: "failing", status: "checks_fail" } }),
 
     arriving: {
       ...scene("Watch things arrive", [
@@ -524,9 +524,9 @@ export function scenes(now: number): Record<string, Scene> {
         [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "done", result: text("    Finished `dev` profile in 4.1s") }],
         [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }],
         [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }],
-        [{ kind: "pr_changed", pr: { ...pr, checks: "failing" }, note: "Checks failed on #482: `test (linux)`." }],
+        [{ kind: "pr_changed", pr: { ...pr, checks: "failing", status: "checks_fail" }, note: "Checks failed on #482: `test (linux)`." }],
         [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
-        [{ kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "Merged #482." }],
+        [{ kind: "pr_changed", pr: { ...pr, state: "merged", status: "merged" }, note: "Merged #482." }],
         [{ kind: "turn_finished", outcome: "finished", usage }],
       ],
     },
@@ -570,7 +570,7 @@ export function scenes(now: number): Record<string, Scene> {
       [32, { kind: "turn_started" }],
       [31, { kind: "step", id: "s1", action: "edit", subject: "CHANGELOG.md", status: "done", files: [{ path: "CHANGELOG.md", added: 31, removed: 2 }] }],
       [30, { kind: "step", id: "s2", action: "run", subject: "gh pr create --fill", status: "done" }],
-      [29.6, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending" }, note: "Opened pull request #482." }],
+      [29.6, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending", status: "checks_run" }, note: "Opened pull request #482." }],
       [29.5, { kind: "waiting", id: "w0", for: { what: "checks" }, text: "checks on #482", until_ms: now + 60 * MINUTE }],
       [29.4, { kind: "agent_message", id: "m2", content: text("The pull request is open. I'll merge it when its checks pass.") }],
       [29.3, { kind: "turn_finished", outcome: "finished", usage }],
@@ -579,7 +579,7 @@ export function scenes(now: number): Record<string, Scene> {
       [11, { kind: "step", id: "s3", action: "run", subject: "gh run rerun --failed", status: "done" }],
       [10.8, { kind: "waiting", id: "w1", for: { what: "checks" }, text: "checks on #482", until_ms: half + 60 * MINUTE }],
       [10.5, { kind: "turn_finished", outcome: "finished", usage }],
-    ] as Line[], now, { pr: { ...pr, state: "open", checks: "pending" } }),
+    ] as Line[], now, { pr: { ...pr, state: "open", checks: "pending", status: "checks_run" } }),
 
     background: scene("Faster test runs", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Run the whole test suite and tell me what fails.") }],

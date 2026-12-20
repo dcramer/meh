@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Tone: String, Codable, Sendable {
-    case quiet, open, failed, merged
+    case quiet, open, failed, queued, merged
 }
 
 extension Color {
@@ -32,6 +32,7 @@ extension Look {
         case .quiet: quiet
         case .open: open
         case .failed: failed
+        case .queued: needsYou
         case .merged: merged
         }
     }

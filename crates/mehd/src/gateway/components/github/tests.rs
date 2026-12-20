@@ -14,7 +14,7 @@ use axum::{
 };
 use meh_link::api::{Report, What, WorkerInfo};
 use meh_proto::{
-    event::{Awaited, Checks, PrState, PullRequest, Wait},
+    event::{Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
     pr::{NewPr, PrId},
     thread::Summary,
@@ -256,6 +256,7 @@ fn with(number: u64, waits_for: Option<Awaited>) -> Summary {
         state: PrState::Open,
         checks: Checks::None,
         changes_requested: false,
+        status: PrStatus::of(PrState::Open, Checks::None, false),
     });
     let wait = |what| Wait {
         id: WaitId::made_at(1),

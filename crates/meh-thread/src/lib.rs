@@ -16,7 +16,7 @@ pub use letting_go::{
 pub use next::{
     Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming, next,
 };
-pub use pull_request::{ItsPullRequest, PrNews, gave_up};
+pub use pull_request::{FIND_OUT_WHY, ItsPullRequest, ONLY_ITS_OWN, PrNews, RESOLVE, gave_up};
 pub use waits::{
     MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };

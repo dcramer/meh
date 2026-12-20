@@ -18,7 +18,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data, Size as ImageSize},
     event::{
-        Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState,
+        Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState, PrStatus,
         PullRequest, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
     },
     id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
@@ -620,6 +620,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 state: PrState::Open,
                 checks: Checks::Passing,
                 changes_requested: false,
+                status: PrStatus::Ready,
             },
             note: "Opened pull request #482".into(),
         },
@@ -650,6 +651,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 url: pr_url,
                 title: "Coalesce concurrent OAuth token refreshes".into(),
                 state: PrState::Open,
+                status: Some(PrStatus::Ready),
                 size: Some(PrSize {
                     files: 2,
                     added: 112,

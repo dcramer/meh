@@ -383,6 +383,12 @@ impl How {
             pr["state"] = json!("MERGED");
         } else if what == "markPullRequestReadyForReview" {
             self.prs.get_mut(&482).unwrap()["isDraft"] = json!(false);
+        } else if what == "enqueuePullRequest" {
+            let entry = json!({"position": 1, "enqueuer": {"login": "dana"}});
+            self.prs.get_mut(&482).unwrap()["mergeQueueEntry"] = entry;
+        } else if what == "dequeuePullRequest" {
+            assert_eq!(input["id"], "PR_482");
+            self.prs.get_mut(&482).unwrap()["mergeQueueEntry"] = Value::Null;
         }
         json!({"data": {what: said}})
     }
@@ -1096,6 +1102,42 @@ async fn everybody_shares_one_list_of_your_repositories() {
     github.set(|how| how.is_down = true);
     let why = list(60).await.unwrap_err().to_string();
     assert_eq!(why, "couldn't reach GitHub", "nothing came in after");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_goes_through_the_merge_queue_where_there_is_one() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    remote.net.works();
+    let (mut news, mut index) = remote.ready().await;
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    github.change(482, checked(Some("SUCCESS")));
+    github.change(482, json!({"isMergeQueueEnabled": true}));
+    remote.is_on_github("acme/api").await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let is = |status: PrStatus| {
+        move |index: &Index| card(index).is_some_and(|its| its.status == Some(status))
+    };
+    until(&mut news, &mut index, is(PrStatus::Ready)).await;
+    remote.clicks(thread, json!({"do": "merge"})).await.unwrap();
+    until(&mut news, &mut index, is(PrStatus::Queued)).await;
+    remote
+        .clicks(thread, json!({"do": "dont_merge"}))
+        .await
+        .unwrap();
+    until(&mut news, &mut index, is(PrStatus::Ready)).await;
+    assert_eq!(github.told(), ["enqueuePullRequest", "dequeuePullRequest"]);
+
+    let dropped = json!({"nodes": [{"reason": "failed_checks"}]});
+    github.change(482, json!({"timelineItems": dropped, "title": "Fix it"}));
+    github.change(482, json!({"mergeStateStatus": "UNSTABLE"}));
+    remote
+        .desk
+        .pr_at_most(thread, Duration::ZERO)
+        .await
+        .unwrap();
+    until(&mut news, &mut index, is(PrStatus::Dropped)).await;
+    remote.idle_after(thread, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

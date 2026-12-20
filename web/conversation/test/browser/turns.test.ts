@@ -626,14 +626,14 @@ test("a pull request's card follows what's known about it, and opens it", async 
   const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.pr')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
   const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(thread)}, card: ${JSON.stringify(card)} }); ${frame}`);
   assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files"]);
-  await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged" });
+  await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged", status: "merged" });
   assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482"]);
   await tab.run("document.querySelector('.pr').click()");
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openLink" && call.url), [scene.card!.url]);
   await hear(null, "another");
   assert.equal((await cards()).length, 1);
   await hear(null);
-  assert.match(await tab.run("return document.querySelector('.made').innerText"), /Draft #482, checks pass/);
+  assert.match(await tab.run("return document.querySelector('.made').innerText"), /#482, draft/);
 });
 
 test("a pull request's card is two lines at any width", async () => {

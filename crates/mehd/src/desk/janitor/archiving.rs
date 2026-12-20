@@ -134,7 +134,7 @@ pub mod tests {
     use super::*;
     use meh_link::api::Listed;
     use meh_proto::{
-        event::{Awaited, Checks, Event, EventKind, ModelChoice, PullRequest, Wait},
+        event::{Awaited, Checks, Event, EventKind, ModelChoice, PrStatus, PullRequest, Wait},
         id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
     use meh_testing::Pretend as _;
@@ -174,6 +174,7 @@ pub mod tests {
             state,
             checks: Checks::None,
             changes_requested: false,
+            status: PrStatus::of(state, Checks::None, false),
         });
         summary
     }

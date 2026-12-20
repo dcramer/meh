@@ -484,7 +484,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Checks, PrState, Step, StepKind, WaitEnd},
+        event::{Checks, PrState, PrStatus, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -539,6 +539,7 @@ mod tests {
             state,
             checks,
             changes_requested,
+            status: PrStatus::of(state, checks, changes_requested),
         };
         EventKind::PrChanged {
             pr,

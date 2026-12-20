@@ -50,7 +50,12 @@ fn pr() -> Value {
             "node": "n", "number": 1, "url": "https://github.com/a/b/pull/1", "title": "t",
             "branch": "b", "state": "open", "checks": [], "reviews": [], "comments": [],
             "mergeable": "yes", "changes_requested": false, "size": null, "yours": true,
-            "head": "h", "merges_by": "merge", "from": "a/b"
+            "head": "h", "merges_by": "merge", "from": "a/b",
+            "merging": {
+                "into": "main", "is_behind": false, "needs_review": true, "has_queue": true,
+                "can_wait": true, "set_by": "a", "queued": {"position": 1, "by": "a"},
+                "dropped": "checks_failed"
+            }
         },
         "as_of_ms": 1
     })

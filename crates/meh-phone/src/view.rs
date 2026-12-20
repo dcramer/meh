@@ -237,7 +237,7 @@ mod tests {
     use super::*;
     use meh_link::api::Listed;
     use meh_proto::{
-        event::PrState,
+        event::PrStatus,
         id::{ProjectId, ThreadId},
     };
     use meh_testing::Pretend as _;
@@ -373,13 +373,7 @@ mod tests {
             "circle-alert",
             "circle-check",
         ];
-        let states = [
-            PrState::Draft,
-            PrState::Open,
-            PrState::Merged,
-            PrState::Closed,
-        ];
-        let pull_requests = states.map(meh_client::pull_request::icon);
+        let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
         let anywhere = [place_icon(&index, &Where::Anywhere)];
         let all: Vec<_> = places
             .chain(systems)

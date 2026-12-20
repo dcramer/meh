@@ -321,14 +321,130 @@ pub enum Checks {
     Failing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PrStatus {
+    Conflicts,
+    ChecksFail,
+    ChangesRequested,
+    Dropped,
+    Draft,
+    ChecksRun,
+    InReview,
+    Blocked,
+    Open,
+    MergesItself,
+    Queued,
+    Ready,
+    Behind,
+    Merged,
+    Closed,
+}
+
+impl PrStatus {
+    pub const ALL: [Self; 15] = [
+        Self::Conflicts,
+        Self::ChecksFail,
+        Self::ChangesRequested,
+        Self::Dropped,
+        Self::Draft,
+        Self::ChecksRun,
+        Self::InReview,
+        Self::Blocked,
+        Self::Open,
+        Self::MergesItself,
+        Self::Queued,
+        Self::Ready,
+        Self::Behind,
+        Self::Merged,
+        Self::Closed,
+    ];
+
+    pub fn of(state: PrState, checks: Checks, changes_requested: bool) -> Self {
+        match (state, checks) {
+            (PrState::Merged, _) => Self::Merged,
+            (PrState::Closed, _) => Self::Closed,
+            (_, Checks::Failing) => Self::ChecksFail,
+            _ if changes_requested => Self::ChangesRequested,
+            (PrState::Draft, _) => Self::Draft,
+            (PrState::Open, Checks::Pending) => Self::ChecksRun,
+            (PrState::Open, Checks::None | Checks::Passing) => Self::Open,
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Conflicts => "Has conflicts",
+            Self::ChecksFail => "Checks failed",
+            Self::ChangesRequested => "Changes requested",
+            Self::Dropped => "Dropped from the merge queue",
+            Self::Draft => "Draft",
+            Self::ChecksRun => "Checks are running",
+            Self::InReview => "Waiting for review",
+            Self::Blocked => "Blocked by branch rules",
+            Self::Open => "Open",
+            Self::MergesItself => "Merges when it's ready",
+            Self::Queued => "In the merge queue",
+            Self::Ready => "Ready to merge",
+            Self::Behind => "Behind its base branch",
+            Self::Merged => "Merged",
+            Self::Closed => "Closed",
+        }
+    }
+
+    pub fn needs_a_fix(self) -> bool {
+        self.is_for_the_agent() || self == Self::ChangesRequested
+    }
+
+    pub fn is_for_the_agent(self) -> bool {
+        matches!(self, Self::Conflicts | Self::ChecksFail | Self::Dropped)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(from = "KeptPullRequest")]
 pub struct PullRequest {
     pub number: u64,
     pub url: String,
     pub state: PrState,
     pub checks: Checks,
     pub changes_requested: bool,
+    pub status: PrStatus,
+}
+
+#[derive(Deserialize)]
+struct KeptPullRequest {
+    number: u64,
+    url: String,
+    state: PrState,
+    checks: Checks,
+    changes_requested: bool,
+    #[serde(default)]
+    status: serde_json::Value,
+}
+
+impl From<KeptPullRequest> for PullRequest {
+    fn from(kept: KeptPullRequest) -> Self {
+        let KeptPullRequest {
+            number,
+            url,
+            state,
+            checks,
+            changes_requested,
+            status,
+        } = kept;
+        let status = PrStatus::deserialize(status);
+        Self {
+            number,
+            url,
+            state,
+            checks,
+            changes_requested,
+            status: status.unwrap_or_else(|_| PrStatus::of(state, checks, changes_requested)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

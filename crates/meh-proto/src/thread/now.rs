@@ -1,5 +1,5 @@
 use super::{Mark, Summary};
-use crate::event::{Checks, PrState, PullRequest};
+use crate::event::PrState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Now {
@@ -169,7 +169,7 @@ impl Summary {
             Doing::Over | Doing::Archived => match &self.pr {
                 Some(pr) if pr.state == PrState::Merged => Mark::Done,
                 _ if now.failed => Mark::Failed,
-                Some(pr) if needs_work(pr) => Mark::Failed,
+                Some(pr) if pr.status.needs_a_fix() => Mark::Failed,
                 _ => Mark::Idle,
             },
         }
@@ -178,10 +178,6 @@ impl Summary {
     pub fn is_unread(&self) -> bool {
         self.unread.is_some() && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
     }
-}
-
-fn needs_work(pr: &PullRequest) -> bool {
-    pr.state != PrState::Closed && (pr.checks == Checks::Failing || pr.changes_requested)
 }
 
 #[cfg(test)]
