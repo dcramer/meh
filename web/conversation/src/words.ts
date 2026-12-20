@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PullRequest, Sender, Step, StepKind, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, isRunning, stateOf } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -26,9 +26,21 @@ function short(command: string): string {
   return line.length > 80 || line !== command.trim() ? `${line.slice(0, 80).trimEnd()}…` : line;
 }
 
-function command(text: string): Part {
-  const code = short(text);
+function command(text: string, isBrief = false): Part {
+  const code = isBrief ? program(text) : short(text);
   return code === text ? { code } : { code, title: text };
+}
+
+const BEFORE_THE_PROGRAM = /^(?:cd\s+\S+\s*(?:&&|;)\s*|env\s+(?:-u\s+\S+\s+)*|[A-Za-z_]\w*=\S*\s+)+/;
+const AFTER_ITS_NAME = /\s+-{1,2}[A-Za-z0-9]|\s*(?:[&|;<>]|\d>)/;
+const AND_ANOTHER = /&&|[|;\n]/;
+
+function program(text: string): string {
+  const line = short(text);
+  const from = text.trim().replace(BEFORE_THE_PROGRAM, "");
+  const name = short(from.split(AFTER_ITS_NAME)[0]!.trim());
+  if (!name) return line;
+  return AND_ANOTHER.test(from) && !name.endsWith("…") ? `${name}…` : name;
 }
 
 const VERBS: Record<StepKind, [now: string, past: string]> = {
@@ -43,7 +55,7 @@ export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[
   const running = steps.filter(isRunning);
   const settled = steps.filter((step) => !isRunning(step));
   if (helper && !steps.length) return ["A helper, ", { said: helper }, "."];
-  const parts = listed([...clauses(settled, 1), ...clauses(running, 0)]);
+  const parts = listed([...clauses(settled, 1, true), ...clauses(running, 0, true)]);
   const end = ending(steps).filter(Boolean);
   const all = end.length ? [...ended(parts), ...end] : parts;
   if (helper) all.unshift("A helper, ", { said: helper }, ", ");
@@ -56,10 +68,11 @@ function ended(parts: Part[]): Part[] {
   return last.code.endsWith("…") ? parts : [...parts.slice(0, -1), { ...last, end: "." }];
 }
 
-export function worked({ items, workedMs, steps }: Stretch): string {
-  const failed = items.reduce((sum, item) => sum + (item.is === "steps" ? item.steps.filter(isTrouble).length : item.is === "away" ? item.failed : 0), 0);
-  const time = workedMs < 1000 ? "less than 1s" : spent(workedMs);
-  return [`Worked for ${time}`, steps ? count(steps, "step") : "", failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
+export function worked({ settled, workedMs }: Stretch, { workingSince }: Turn, now: number): string {
+  const isGoing = !settled && workingSince !== null;
+  const time = workedMs + (isGoing ? Math.max(0, now - workingSince) : 0);
+  if (isGoing) return `Working for ${spent(time)}`;
+  return `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
 }
 
 export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
@@ -103,13 +116,13 @@ export function nothingForYou(turn: Turn): string {
   return `${initial(duration(since))} later: ${lower} Nothing needed you.`;
 }
 
-function clauses(steps: Step[], tense: 0 | 1): Part[][] {
+function clauses(steps: Step[], tense: 0 | 1, isBrief = false): Part[][] {
   const out: Part[][] = [];
   let files = false;
   for (const action of new Set(steps.map((step) => step.action))) {
     const same = steps.filter((step) => step.action === action);
     if (!same.length) continue;
-    const said = objects(action, same);
+    const said = objects(action, same, isBrief);
     const counts = typeof said[0] === "string" && said[0].endsWith(" files");
     if (counts && files) said[0] = (said[0] as string).replace(" files", "");
     files = counts;
@@ -120,7 +133,7 @@ function clauses(steps: Step[], tense: 0 | 1): Part[][] {
 
 const listed = (all: Part[][]): Part[] => all.flatMap((clause, i) => (i ? [", ", ...clause] : clause));
 
-function objects(action: StepKind, steps: Step[]): Part[] {
+function objects(action: StepKind, steps: Step[], isBrief: boolean): Part[] {
   const subjects = [...new Set(steps.map((step) => step.subject))];
   const only = subjects.length === 1 ? subjects[0]! : null;
   switch (action) {
@@ -134,10 +147,10 @@ function objects(action: StepKind, steps: Step[]): Part[] {
       const files = steps.flatMap((step) => step.files ?? []);
       const paths = new Set(files.map((file) => file.path));
       const target = paths.size ? [...paths] : subjects;
-      return [target.length === 1 ? file(target[0]!) : count(target.length, "file"), ...lines(files)];
+      return [target.length === 1 ? file(target[0]!) : count(target.length, "file")];
     }
     case "run":
-      return steps.length === 1 && only ? [command(only)] : [count(steps.length, "command")];
+      return steps.length === 1 && only ? [command(only, isBrief)] : [count(steps.length, "command")];
     case "other": {
       if (steps.length === 1) return [tool(only!)];
       const servers = new Set(subjects.map((subject) => server(subject) ?? subject));
@@ -173,10 +186,6 @@ function tool(subject: string, bare = false): Part {
 
 export function exitCode(step: Step): number | null {
   return step.brief?.exit_code ?? null;
-}
-
-export function isTrouble(step: Step): boolean {
-  return step.status === "failed" && exitCode(step) === null;
 }
 
 export const withCode = (code: number) => `exit code\u00a0${code}`;
@@ -283,15 +292,16 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
 }
 
 export interface Mood {
-  thinking: boolean;
   trouble: string;
 }
 
-export function status(turn: Turn, mood: Mood, now: number): string {
-  if (turn.state === "paused") return "Starting again.";
-  const what = turn.workingSince === null ? "Waiting for your answer" : `Working for ${spent(elapsed(turn, now))}`;
-  const more = mood.trouble || (mood.thinking ? "Thinking." : "");
-  return `${what}.${more ? ` ${more}` : ""}`;
+export function status({ state, workingSince, items }: Turn, { trouble }: Mood, running?: Step): string {
+  if (state === "paused") return "Starting again.";
+  if (workingSince === null) return "Waiting for your answer.";
+  if (trouble) return trouble;
+  if (running) return `${initial(VERBS[running.action][0])}.`;
+  const last = items.at(-1);
+  return last?.is === "said" && last.live ? "Writing." : "Thinking.";
 }
 
 const BETWEEN_SENTENCES = /(?<!\b(?:vs|cf|e\.g|i\.e)\.)(?<=[.?!][)"”*_`]*)\s+/;

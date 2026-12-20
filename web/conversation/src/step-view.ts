@@ -171,9 +171,9 @@ function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext)
   const code = words.exitCode(step);
   const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (whole?.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
-  const files = (step.files ?? []).map((file, _, all) => {
+  const files = (step.files ?? []).map((file) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
-    return el("p", { class: "file" }, el("code", {}, file.path), ...(all.length > 1 ? drawParts(words.lines([file]), send) : []), " ", open);
+    return el("p", { class: "file" }, el("code", {}, file.path), ...drawParts(words.lines([file]), send), " ", open);
   });
   const shown = step.action === "run" ? drawOutput(`$ ${(whole ?? step).subject.trim()}`, text, step.id, context)
     : !text ? null

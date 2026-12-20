@@ -105,10 +105,10 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .from .link:focus-visible { outline-offset: -2px; }
 .theirs .words.cut { max-height: var(--shown); mask-image: linear-gradient(#000 calc(var(--shown) - 28px), transparent var(--shown)); }
 .cut .past, .cut .past ~ *, .cut .md:has(> .past) ~ .md { display: none; }
-.theirs:not(.task) .words { font-size: var(--control); line-height: 20px; }
-.theirs:not(.task) :is(.words, .md) { gap: 8px; }
-.theirs:not(.task) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
-.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: var(--control); line-height: 20px; color: var(--text); }
+:is(.theirs:not(.task), .past) .words { font-size: var(--control); line-height: 20px; }
+:is(.theirs:not(.task), .past) :is(.words, .md) { gap: 8px; }
+:is(.theirs:not(.task), .past) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
+:is(.theirs:not(.task), .past) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: var(--control); line-height: 20px; color: var(--text); }
 .task { --shown: 288px; padding-bottom: 24px; }
 .what > .asked { font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .asked .md { gap: 8px; }
@@ -263,7 +263,6 @@ th { font-weight: 600; color: var(--quiet); }
 .took, .subthreads .facts { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .steps .said { display: flex; align-items: baseline; white-space: pre; overflow: hidden; }
 .steps .said > :is(code, .told) { overflow: hidden; text-overflow: ellipsis; min-width: 4ch; }
-.steps .said > :is(.added, .removed) { flex: none; margin-left: 0.25em; }
 code > .end { font-family: var(--sans); }
 .output { font-size: var(--control); color: var(--quiet); margin: 6px 0 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .output .code { max-height: 420px; font-size: 12px; line-height: 19px; margin-top: 0; }

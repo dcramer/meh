@@ -15,7 +15,7 @@ const names: Names = {
 };
 const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minutes).getTime();
 const today = at(9, 0);
-const calm = { thinking: false, trouble: "" };
+const calm = { trouble: "" };
 
 const sentence = (...kinds: EventKind[]) => {
   const [group, ...more] = turnsOf(...kinds).all.flatMap((turn) => turn.items).filter((item): item is ItemOf<"steps"> => item.is === "steps");
@@ -31,15 +31,15 @@ test("the sentence says what the steps did, in the order they started", () => {
       step("2", "search", "refresh_token"),
       step("3", "edit", "src/auth/refresh.rs", { files: [{ path: "src/auth/refresh.rs", added: 18, removed: 6 }] }),
     ),
-    "Read `refresh.rs`, searched for `refresh_token`, edited `refresh.rs` +18 −6",
+    "Read `refresh.rs`, searched for `refresh_token`, edited `refresh.rs`",
   );
 });
 
-test("the same file read twice is one file, and edits to several add up", () => {
+test("the same file read or edited twice is one file", () => {
   const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 2, removed: 1 }] });
   assert.equal(
     sentence(step("1", "read", "a.rs"), step("2", "read", "a.rs"), edit("3", "a.rs"), edit("4", "b.rs"), edit("5", "a.rs")),
-    "Read `a.rs`, edited 2 files +6 −3",
+    "Read `a.rs`, edited 2 files",
   );
 });
 
@@ -62,18 +62,25 @@ test("a command's exit code is said as it is", () => {
   assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
 });
 
-test("a long or many-line command is cut to fit the sentence", () => {
-  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`");
+test("a sentence names the program, and a step's own line has all that fits", () => {
+  const ran = (subject: string) => sentence(step("1", "run", subject)).replace(/^Ran `|`$/g, "");
+  assert.equal(ran("cargo clippy --locked --workspace --all-targets"), "cargo clippy");
+  assert.equal(ran("env -u GIT_EDITOR RUST_LOG=debug cargo nextest run --locked -p mehd"), "cargo nextest run");
+  assert.equal(ran("cd web/site && npm test -- login"), "npm test -- login");
+  assert.equal(ran("git add -A && git commit -m \"feat: Add it\""), "git add…");
+  assert.equal(ran("cat <<E\nhello\nE"), "cat…");
+  assert.equal(ran("--help"), "--help");
+  assert.equal(ran("ls src/*.ts 2>/dev/null"), "ls src/*.ts");
+  assert.equal(line("run", "cargo clippy --locked"), "Ran `cargo clippy --locked`");
   assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
-  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE", { status: "failed" })), "Ran `cat <<E…` It failed.");
   assert.equal(line("run", "cat <<E\nhello\nE", { status: "failed" }), "Ran `cat <<E…` It failed.");
 });
 
 test("only what changed is counted", () => {
-  const edited = (added: number, removed: number) => sentence(step("1", "edit", "a", { files: [{ path: "a", added, removed }] }));
-  assert.equal(edited(9, 0), "Edited `a` +9");
-  assert.equal(edited(0, 3), "Edited `a` −3");
-  assert.equal(edited(0, 0), "Edited `a`");
+  const changed = (added: number, removed: number) => madeOf(turnsOf(you("a"), started, step("1", "edit", "a", { files: [{ path: "a", added, removed }] }), said("m"), finished).last!);
+  assert.deepEqual(changed(9, 0), ["`a` +9"]);
+  assert.deepEqual(changed(0, 3), ["`a` −3"]);
+  assert.deepEqual(changed(0, 0), []);
 });
 
 test("other tools are named for people, and a description isn't shown as code", () => {
@@ -111,25 +118,31 @@ const work = [you("a"), started, step("1", "read", "a"), step("2", "read", "b"),
 
 test("a turn that's going says for how long", () => {
   const turn = turnsOf(...work).last!;
-  assert.equal(status(turn, calm, MINUTE + 48_000), "Working for 48s.");
-  assert.equal(status(turn, { ...calm, thinking: true }, 2 * MINUTE), "Working for 1m 00s. Thinking.");
-  assert.equal(status(turn, { ...calm, trouble: "Claude is overloaded. Trying again." }, 2 * MINUTE), "Working for 1m 00s. Claude is overloaded. Trying again.");
+  assert.equal(worked(stretches(turn)[0]!, turn, MINUTE + 48_000), "Working for 48s");
+  assert.equal(worked(stretches(turn)[0]!, turn, 2 * MINUTE), "Working for 1m 00s");
+});
+
+test("what it does between steps is thinking, writing, or trying again", () => {
+  const turns = turnsOf(...work);
+  assert.equal(status(turns.last!, calm), "Thinking.");
+  assert.equal(status(turns.last!, { trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
+  turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
+  assert.equal(status(turns.last!, calm), "Writing.");
 });
 
 test("a turn that waits for you says that instead", () => {
   const asked: EventKind = { kind: "asked", id: "q", question: "Which?", choices: [], pick: null };
-  assert.equal(status(turnsOf(you("a"), started, asked).last!, calm, 0), "Waiting for your answer.");
+  assert.equal(status(turnsOf(you("a"), started, asked).last!, calm), "Waiting for your answer.");
 });
 
-const workedOf = (turn: Turn) => stretches(turn).map(worked);
+const workedOf = (turn: Turn) => stretches(turn).map((stretch) => worked(stretch, turn, 0));
 const madeOf = (turn: Turn) => made(turn).map(({ said }) => words(said));
 
-test("folded work says how long it took, how many steps, and how many failed", () => {
+test("folded work says how long it took", () => {
   const turns = new Turns();
   for (const event of log(you("a"), started, said("m"), finished)) turns.apply({ ...event, at_ms: 0 });
   assert.deepEqual(workedOf(turns.last!), ["Worked for less than 1s"]);
-  assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 8m 00s, 6 steps"]);
-  assert.deepEqual(workedOf(turnsOf(you("a"), started, step("1", "run", "a", { status: "failed" }), said("m"), finished).last!), ["Worked for 3m 00s, 1 step, 1 failed"]);
+  assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 8m 00s"]);
 });
 
 test("under a reply is what changed, the pull request with its checks, and subthreads", () => {

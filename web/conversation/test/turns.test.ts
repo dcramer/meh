@@ -43,7 +43,7 @@ test("folded, a turn looks the same whether its work is here or not", () => {
   const looks = (events: Event[]) => reduced(events).all.map((turn) => ({
     key: turn.key,
     shown: shown(turn).map(({ key }) => key),
-    said: stretches(turn).map((stretch) => [worked(stretch), stretch.work.size > 0]),
+    said: stretches(turn).map((stretch) => [worked(stretch, turn, 0), stretch.work.size > 0]),
     made: made(turn),
     pictures: turn.gallery?.pictures.map(({ key }) => key),
   }));
@@ -78,11 +78,12 @@ test("a turn is your message, its work and its answer", () => {
   assert.deepEqual(is(work(all[0]!)), ["said", "steps"]);
 });
 
-test("while a turn is going everything shows, in the order it came", () => {
+test("while a turn is going, only the latest it said shows, with what it made and told you, in the order it came", () => {
   const made: EventKind = { kind: "shown", content: [image], by: "show" };
   const turn = turnsOf(you("a"), started, said("m"), step("1", "read", "a"), made, replied("r"), said("n")).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "said", "steps", "gallery", "reply", "said"]);
-  assert.deepEqual(work(turn), []);
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "reply", "said"]);
+  assert.deepEqual(is(work(turn)), ["said", "steps"]);
+  assert.equal(only(shown(turn), "said").key, "n");
 });
 
 test("what it made is below what it said once a turn is over", () => {
@@ -133,7 +134,7 @@ test("the work before a question folds, and what the agent said about it stays a
   assert.deepEqual(is(work(turn)), ["said", "steps"]);
   const later = turnsOf(...before, answer, step("2", "read", "b"), said("n")).last!;
   assert.deepEqual(stretches(later).map(({ settled }) => settled), [true, true, false]);
-  assert.deepEqual(is(shown(later)), ["message", "said", "question", "message", "steps", "said"]);
+  assert.deepEqual(is(shown(later)), ["message", "said", "question", "message", "said"]);
 });
 
 test("your answer is a message of yours, after all the agent said before you gave it", () => {
@@ -168,9 +169,9 @@ test("a turn that went on after your answer is still working", () => {
   assert.notEqual(early.workingSince, null);
 });
 
-test("each stretch of work has its own time and steps", () => {
+test("each stretch of work has its own time", () => {
   const turn = turnsOf(you("a"), started, step("1", "read", "a"), step("2", "read", "b"), asked, answer, step("3", "read", "c"), said("m"), finished).last!;
-  assert.deepEqual(stretches(turn).map(({ workedMs, steps }) => [workedMs / MINUTE, steps]), [[3, 2], [0, 0], [3, 1]]);
+  assert.deepEqual(stretches(turn).map(({ workedMs }) => workedMs / MINUTE), [3, 0, 3]);
   assert.equal(new Set(stretches(turn).map(({ key }) => key)).size, 3);
 });
 
@@ -186,7 +187,7 @@ const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" 
 
 test("a subthread shows until it's done, and is in the work after that", () => {
   const of = (...kinds: EventKind[]) => rows(shown(turnsOf(you("a"), started, begin("t"), ...kinds).last!));
-  assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [["t Done."]], [["t"]], []]);
+  assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [], [["t"]], []]);
 });
 
 test("a stopped subthread is over, and one that failed stays in sight", () => {
@@ -415,10 +416,11 @@ const goingPlan = (turn: Turn) => stretches(turn).at(-1)!.plan?.items.map((item)
 test("a plan is one card, at the end until all of it is done", () => {
   const going = turnsOf(...planned).last!;
   assert.deepEqual(goingPlan(going), ["done", "doing"]);
-  assert.deepEqual(is(shown(going)), ["message", "steps", "said"]);
+  assert.deepEqual(is(shown(going)), ["message", "said"]);
   const done = turnsOf(...planned, plan("done", "done")).last!;
   assert.equal(goingPlan(done), undefined);
-  assert.deepEqual(is(shown(done)), ["message", "plan", "steps", "said"]);
+  assert.deepEqual(is(shown(done)), ["message", "said"]);
+  assert.deepEqual(is(work(done)), ["plan", "steps"]);
   assert.deepEqual(goingPlan(turnsOf(...planned, plan("done", "done"), plan("done", "done", "doing")).last!), ["done", "done", "doing"]);
 });
 

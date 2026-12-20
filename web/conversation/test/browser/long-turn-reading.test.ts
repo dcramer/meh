@@ -7,7 +7,7 @@ import { atRest } from "./rest.ts";
 
 const host = hostForTests();
 
-test("two hundred steps move nothing you're reading, and swap nothing that's running", async (t) => {
+test("two hundred steps move nothing you're reading in the opened work, and swap nothing that's running", async (t) => {
   const { tab } = await host.open("long", { edit: (scene) => Object.assign(scene, many(3, Date.now())) });
   const told = script(200);
   const before = many(3, 0).events.length;
@@ -57,7 +57,10 @@ test("two hundred steps move nothing you're reading, and swap nothing that's run
       } else if (box.scrollHeight - box.scrollTop - box.clientHeight > 1) wrong.push(what + " lost the end");
 
       if (steps === 100 && !reading) {
-        box.scrollTop -= 1500;
+        turn.querySelector(".fold .act").click();
+        known.clear();
+        ${atRest}
+        box.scrollTop = box.scrollHeight - box.clientHeight - 1500;
         ${atRest}
         reading = [...document.querySelectorAll(".turn .entry[data-key]")].map((node) => ({ node, ...node.getBoundingClientRect().toJSON() })).filter((at) => at.bottom > 0 && at.top < 450);
       }

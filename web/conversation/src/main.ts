@@ -92,7 +92,7 @@ const viewer = new Viewer(send, tellClosable);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
-const mood: Mood = { thinking: false, trouble: "" };
+const mood: Mood = { trouble: "" };
 const context: ViewContext = {
   send,
   frames,
@@ -287,7 +287,7 @@ function add(events: Event[], next: Summary, news: boolean) {
     apply(event);
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
-  setMood();
+  setTrouble();
 }
 
 function apply(event: Event) {
@@ -316,9 +316,9 @@ function put(events: Event[], fold: HTMLElement | null = null): boolean {
   return true;
 }
 
-function setMood(thinking = false, trouble = "") {
-  if (mood.thinking === thinking && mood.trouble === trouble) return;
-  Object.assign(mood, { thinking, trouble });
+function setTrouble(trouble = "") {
+  if (mood.trouble === trouble) return;
+  mood.trouble = trouble;
   conversation.tick(Date.now());
 }
 
@@ -428,7 +428,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     replay();
     dropWhatLanded();
     hasLanded = false;
-    setMood();
+    setTrouble();
     conversation.show(turns);
     seen = turns.news;
     opening = true;
@@ -476,11 +476,11 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   live({ live: next }) {
     if (!thread) return;
-    if (next.live === "trouble") return setMood(false, next.text);
-    if (next.live === "thinking") return setMood(true);
+    if (next.live === "trouble") return setTrouble(next.text);
+    if (next.live === "thinking") return setTrouble();
     if (next.live === "background") return background.hear(next);
     if (next.live !== "text") return;
-    setMood();
+    setTrouble();
     turns.hear(next, Date.now());
     draw();
   },

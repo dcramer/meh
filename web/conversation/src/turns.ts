@@ -237,11 +237,11 @@ export class Turns {
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
-        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, state: "open", workedMs: 0, steps: 0 }, at);
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, state: "open", workedMs: 0 }, at);
         this.#questions.set(id, asked);
         if (event.offer) this.#offers.add(id);
         this.#stopClock(asked.turn, at);
-        Object.assign(asked.item, { workedMs: asked.turn.workedMs, steps: asked.turn.steps });
+        Object.assign(asked.item, { workedMs: asked.turn.workedMs });
         break;
       }
       case "answered": {
@@ -396,13 +396,12 @@ export class Turns {
     this.hear({ live: "text", message: live.key, append: text }, live.at);
   }
 
-  #skip({ seq, steps, failed, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+  #skip({ seq, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
     this.#endStepGroups();
-    turn.steps += steps;
     for (const file of files ?? []) change(turn, file, 1);
-    this.#push(turn, { key: `away ${seq}`, is: "away", seq, failed }, at);
+    this.#push(turn, { key: `away ${seq}`, is: "away", seq }, at);
   }
 
   #working(): Turn {
@@ -452,7 +451,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      steps: 0, answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
+      answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
     };
     this.all.push(turn);
     this.#steps.clear();
@@ -474,7 +473,7 @@ export class Turns {
         continue;
       }
       this.#stopClock(turn, at);
-      this.#say({ ...message, answers: { ...answers, workedMs: turn.workedMs, steps: turn.steps } }, at, turn);
+      this.#say({ ...message, answers: { ...answers, workedMs: turn.workedMs } }, at, turn);
       this.#startClock(turn, at);
     }
     if (beginsIt) turn.leadCount = turn.items.length;
@@ -638,7 +637,6 @@ export class Turns {
         this.#groups.set(helper, group);
       }
       this.#steps.set(event.id, { group, at: group.steps.push(step) - 1 });
-      turn.steps++;
       this.#touch(turn, group);
     }
     count(turn, before, -1);

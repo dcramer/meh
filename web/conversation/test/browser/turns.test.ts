@@ -16,23 +16,26 @@ const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 const finished: EventKind = { kind: "turn_finished", outcome: "finished", usage };
 const said = (id: string, text: string): EventKind => ({ kind: "agent_message", id, content: [{ type: "text", text }] });
 
-test("while it works you see what it says and does, and then the work is a click away", async () => {
+test("while it works you see the latest it said and what it does now, and the rest is a click away", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
   const shown = (words: string) => tab.run<boolean>(`return document.querySelector(".log").innerText.includes(${JSON.stringify(words)})`);
   const now = () => tab.run<string | undefined>("return document.querySelector('.now-line')?.innerText.replace(/\\s+/g, ' ').trim()");
   assert.equal(await shown("I'll look at how the other limits are done first."), true);
-  assert.equal(await shown("Edited login.ts +24 −2"), true);
+  assert.equal(await shown("Edited login.ts"), false);
+  const clock = () => tab.run<string>("return document.querySelector('.fold').innerText");
+  assert.match(await clock(), /^Working for 3m \d\ds$/);
   assert.match((await now())!, /^Running npm test -- login \d\ds$/);
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
-  assert.match((await now())!, /^Working for 3m \d\ds\.$/);
+  assert.equal(await now(), "Thinking.");
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m9", append: "The limiter is in.\\n\\nIt counts per" } }); ${frame}`);
   assert.equal(await shown("The limiter is in."), true);
+  assert.equal(await shown("I'll look at how the other limits"), false);
+  assert.equal(await now(), "Writing.");
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
   await tell(finished, OVER);
   assert.equal(await now(), undefined);
-  assert.equal(await shown("I'll look at how the other limits"), false);
-  assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 3m \d\ds, 5 steps$/);
+  assert.match(await clock(), /^Worked for 3m \d\ds$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
@@ -54,8 +57,6 @@ test("the plan stays at the end while the agent works through it, and goes once 
   assert.equal(await tab.run("return plan.isConnected && plan.children.length"), 2);
   await tell(plan("done"));
   assert.ok(!(await order()).includes("plan"));
-  assert.equal(await tab.run("return document.querySelectorAll('.plan').length"), 1);
-  await tell(finished, OVER);
   assert.equal(await tab.run("return document.querySelectorAll('.plan').length"), 0);
 });
 
@@ -63,6 +64,7 @@ test("a plan that moves doesn't move what you're reading", async () => {
   const { tab, scene } = await host.open("queue", { height: 420 });
   const tell = teller(tab, scene);
   const plan = (status: "doing" | "done"): EventKind => ({ kind: "plan", items: Array.from({ length: 8 }, (_, i) => ({ text: `Part ${i + 1}`, status })) });
+  await tab.run(unfold);
   for (let i = 0; i < 30; i++) await tell(said(`n${i}`, `Thing ${i} to know about it.`));
   await tab.run(`window.line = [...document.querySelectorAll(".agent")].find((node) => node.innerText.includes("Thing 2 "));
     document.querySelector(".scroll").scrollTop += line.getBoundingClientRect().top - 20; ${atRest}`);
@@ -79,7 +81,7 @@ test("what's running opens to its command, and closes like any other step", asyn
   const { tab } = await host.open("running");
   await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
   assert.match(await tab.run("return document.querySelector('.output .code').textContent"), /^\$ npm test -- login/);
-  assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for/);
+  assert.equal(await tab.run("return document.querySelector('.now-line').innerText"), "Running.");
   await tab.run(`[...document.querySelectorAll(".did .step-line")].findLast((b) => b.getAttribute("aria-expanded") === "true").click(); ${frame}`);
   assert.equal(await tab.run("return document.querySelectorAll('.output').length"), 0);
 });
@@ -88,19 +90,42 @@ test("work you're in doesn't fold under you when the turn ends", async () => {
   const ends = async (first: (tab: Tab) => Promise<unknown>) => {
     const { tab, scene } = await host.open("running", { height: 300 });
     const tell = teller(tab, scene);
-    for (let i = 0; i < 9; i++) await tell(said(`n${i}`, "One more thing to know about it."));
+    await tell(said("n1", Array(12).fill("One more thing to know about it.").join("\n\n")));
     await first(tab);
     await tell(said("m9", "The limiter is in."));
     await tell(finished, OVER);
     return tab;
   };
-  const open = (tab: Tab) => tab.run("return document.querySelector('.fold .act').getAttribute('aria-expanded')");
-  assert.equal(await open(await ends(async () => {})), "false");
-  const away = await ends((tab) => tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`));
-  assert.equal(await open(away), "true");
-  const picked = await ends((tab) => tab.run("getSelection().selectAllChildren(document.querySelector('.agent .md'))"));
-  assert.equal(await open(picked), "true");
-  assert.equal(await picked.run("return getSelection().toString()"), "I'll look at how the other limits are done first.");
+  const isThere = (tab: Tab) => tab.run<boolean>("return document.querySelector('.log').innerText.includes('One more thing')");
+  assert.equal(await isThere(await ends(async () => {})), false);
+  assert.equal(await isThere(await ends((tab) => tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`))), true);
+  const picked = await ends((tab) => tab.run("getSelection().selectAllChildren(document.querySelector('.agent .md p'))"));
+  assert.equal(await isThere(picked), true);
+  assert.equal(await picked.run("return getSelection().toString().trim()"), "One more thing to know about it.");
+});
+
+test("output you opened stays when its command ends, until you close all the work", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const outputs = () => tab.run<number>("return document.querySelectorAll('.output').length");
+  await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  await tell(said("m9", "The limiter is in."));
+  await tell(finished, OVER);
+  assert.equal(await outputs(), 1);
+  await tab.run(`${unfold} ${frame} ${unfold} ${frame}`);
+  assert.equal(await outputs(), 0);
+  assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child .did').length"), 0);
+});
+
+test("a helper's work is what it does now, unless the agent does something itself", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const now = () => tab.run<string>("return document.querySelector('.now-line .act > span').innerText");
+  await tell({ kind: "step", id: "h9", action: "read", subject: "src/limits.ts", status: "running", helper: "Find existing limits" });
+  assert.equal(await now(), "Running npm test -- login");
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  assert.equal(await now(), "A helper, Find existing limits, reading limits.ts");
 });
 
 const TEXT_EDGE = `
@@ -115,7 +140,7 @@ const TEXT_EDGE = `
   const seen = (all) => [...document.querySelectorAll(all)].filter((node) => node.offsetParent);`;
 
 test("everything you read starts on one edge or behind a mark that does, and what's behind it sticks out as far as the composer", async () => {
-  for (const [name, more] of [["finished", unfold], ["queue", ""], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
+  for (const [name, more] of [["finished", unfold], ["queue", unfold], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
     const { tab } = await host.open(name, { height: 5000 });
     await tab.run(`${more} ${frame}`);
     const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]> }>(`${TEXT_EDGE}
@@ -134,13 +159,10 @@ test("everything you read starts on one edge or behind a mark that does, and wha
   }
 });
 
-test("a step's line keeps its spaces, and stays one line when it's opened", async () => {
+test("a step's line stays one line when it's opened", async () => {
   const { tab } = await host.open("finished", { width: 560 });
   await tab.run(`${unfold} document.querySelectorAll(".did > .step-line").forEach((b) => b.click()); ${frame}`);
   const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
-  const gaps = await tab.run<number[]>(`const all = [...${row}.querySelector(".said").children].map((node) => node.getBoundingClientRect()); return all.slice(1).map((at, i) => at.left - all[i].right)`);
-  assert.equal(gaps.length, 2);
-  assert.ok(gaps.every((gap) => gap > 2), `${gaps}`);
   const height = `return ${row}.getBoundingClientRect().height`;
   const before = await tab.run<number>(height);
   await tab.run(`${row}.click(); ${frame}`);
@@ -167,21 +189,21 @@ test("the work before a question folds, and what comes after your answer goes un
   const { tab, scene } = await host.open("question");
   const tell = teller(tab, scene);
   assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0);
-  assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 13m 00s, 2 steps, 1 failed$/);
+  assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 13m 00s$/);
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone" }, ANSWERED);
   await tell({ kind: "step", id: "s9", action: "read", subject: "db.rs", status: "done" });
   const classes = await tab.run<string[]>("return [...document.querySelector('.turn').children].map((node) => node.className.split(' ').at(-1))");
-  assert.deepEqual(classes, ["you", "fold", "arrives", "did", "now-line"]);
+  assert.deepEqual(classes, ["you", "fold", "arrives", "fold", "now-line"]);
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished, OVER);
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d Worked for .*, 1 step .*It builds\. \d\d:\d\d 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d Worked for .*It builds\. \d\d:\d\d 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is a card that opens it", async () => {
   const { tab } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
-  assert.match(turn, /one long page[^]*Phone-size check 1m [^]*Splitting it into four tabs now\.[^]*Edited Settings\.tsx \+190 −136 Running npm test \d\ds$/);
+  assert.match(turn, /one long page[^]*Phone-size check 1m [^]*Splitting it into four tabs now\.[^]*Running npm test \d\ds$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
 });
@@ -227,6 +249,7 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   const { tab } = await host.open("messages");
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
   assert.deepEqual(await words(".theirs .from > span, .theirs .words"), ["", "From Install on macOS", "The build isn't notarized. Is that expected?"]);
+  await tab.run(`${unfold} ${frame}`);
   assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.”", "Read Install on Windows", "Stopped Install on macOS"]);
   await tab.run("document.querySelector('.theirs .link').click(); document.querySelector('.turn .entry.line .link').click()");
   const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [call.detail] : []));
@@ -719,6 +742,7 @@ test("a step by itself has its time beside it, and steps in a list have theirs i
   await tell({ kind: "agent_message", id: "m8", content: [{ type: "text", text: "One more." }] });
   await tell({ kind: "step", id: "s8", action: "run", subject: "cargo bench", status: "running" });
   await tell({ kind: "step", id: "s8", action: "run", subject: "cargo bench", status: "done" }, undefined, 113_000);
+  await tab.run(`${unfold} ${frame}`);
   const gap = await tab.run<number>(`
     const row = [...document.querySelectorAll(".steps .step-line")].find((one) => one.textContent.includes("cargo bench"));
     const words = document.createRange(); words.selectNodeContents(row.querySelector(".said"));
@@ -892,7 +916,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   assert.equal(await tray(), "Keep the macros on 0.8 for now How should I handle it?");
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
-  assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);
+  assert.equal(await tab.run("return document.querySelector('.now-line').innerText"), "Thinking.");
   await tell(said("m9", "I'd keep 0.8."));
   await tell(finished, OVER);
   await tell({ kind: "delivered", messages: [], answers: ["q1"] });

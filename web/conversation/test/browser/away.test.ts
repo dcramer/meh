@@ -35,13 +35,13 @@ const fold = (nth: number) => `[...document.querySelectorAll(".fold > button")].
 const topOf = (tab: Tab, node: string) => tab.run<number>(`return ${node}.getBoundingClientRect().top`);
 const says = (tab: Tab) => tab.run<string>(`return document.querySelector(".log").innerText`);
 
-test("a folded turn counts its work before it's here, and opening it brings it", async () => {
+test("a folded turn says how long it took before its work is here, and opening it brings it", async () => {
   const { tab } = await open();
-  assert.match(await tab.run(`return ${fold(-1)}.innerText`), /^Worked for .*, 1 step$/);
+  assert.match(await tab.run(`return ${fold(-2)}.innerText`), /^Worked for [^,]*$/);
   assert.deepEqual(await asked(tab), []);
   await tab.run(`document.querySelector(".scroll").scrollTop -= 200; ${frame}`);
-  const before = await topOf(tab, fold(-1));
-  await tab.run(`${fold(-1)}.click(); ${frame}`);
+  const before = await topOf(tab, fold(-2));
+  await tab.run(`${fold(-2)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   assert.equal(SHORT.find((event) => event.seq === seq)?.kind, "skipped");
   assert.match(await says(tab), /Loading\./);
@@ -49,16 +49,16 @@ test("a folded turn counts its work before it's here, and opening it brings it",
   const said = await says(tab);
   assert.match(said, /Running them\./);
   assert.doesNotMatch(said, /Loading\./);
-  assert.ok(Math.abs((await topOf(tab, fold(-1))) - before) < 1, "it stays where you clicked");
+  assert.ok(Math.abs((await topOf(tab, fold(-2))) - before) < 1, "it stays where you clicked");
   assert.deepEqual(await asked(tab), [seq]);
   assert.deepEqual(tab.errors, []);
 });
 
 test("its work is on its way as soon as you point at it, and asked for once", async () => {
   const { tab } = await open();
-  await tab.run(`${fold(-1)}.dispatchEvent(new PointerEvent("pointerenter")); ${frame}`);
+  await tab.run(`${fold(-2)}.dispatchEvent(new PointerEvent("pointerenter")); ${frame}`);
   const [seq] = await asked(tab);
-  await tab.run(`${fold(-1)}.click(); ${frame}`);
+  await tab.run(`${fold(-2)}.click(); ${frame}`);
   assert.deepEqual(await asked(tab), [seq]);
   await brings(tab, seq!, first + 1, second);
   assert.match(await says(tab), /Running them\./);
@@ -67,7 +67,7 @@ test("its work is on its way as soon as you point at it, and asked for once", as
 
 test("work that can't be loaded says so, and you can try again", async () => {
   const { tab } = await open();
-  await tab.run(`${fold(-1)}.click(); ${frame}`);
+  await tab.run(`${fold(-2)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   await tab.run(`meh.hear({ tell: "turn", seq: ${seq}, events: null }); ${frame}`);
   assert.match(await says(tab), /Couldn't load this\. The device it's on may be offline\. Try again/);
@@ -168,7 +168,7 @@ test("a place in a turn that isn't here yet is found once it is", async () => {
 
 test("what's being written goes on while a turn above it comes in", async () => {
   const { tab } = await open();
-  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "Half of it\\n\\nis" } }); ${frame} ${fold(-1)}.click(); ${frame}`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "Half of it\\n\\nis" } }); ${frame} ${fold(-2)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   await brings(tab, seq!, first + 1, second);
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: " here.\\n\\nAnd" } }); ${frame}`);

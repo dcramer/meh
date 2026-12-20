@@ -1,5 +1,4 @@
 import { el } from "./dom.ts";
-import { elapsed } from "./items.ts";
 import type { Event } from "./proto.ts";
 import { spent } from "./time.ts";
 import type { Turns } from "./turns.ts";
@@ -23,5 +22,5 @@ function words(event: Event, turns: Turns, agent: string): string {
   if (event.outcome === "failed") return `The turn failed. ${event.error ?? ""}`;
   const turn = turns.last;
   if (turn?.state !== "done" || turn.quiet) return "";
-  return event.outcome === "finished" ? `${agent} finished after ${spent(elapsed(turn, 0))}.` : `${agent} stopped.`;
+  return event.outcome === "finished" ? `${agent} finished after ${spent(turn.workedMs)}.` : `${agent} stopped.`;
 }

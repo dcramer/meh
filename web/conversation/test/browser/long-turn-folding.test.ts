@@ -25,6 +25,6 @@ test("a step changes one line, and a turn's end folds its work above the answer"
     return { wrong };`);
   assert.deepEqual(found.wrong, []);
   assert.equal(await tab.run("return document.querySelectorAll('.turn:last-child :is(.did, .now-line)').length"), 0);
-  assert.match(await tab.run("return document.querySelector('.turn:last-child').innerText"), /Worked for [^]*200 steps[^]*Every module is on the new guard, and all tests pass\./);
+  assert.match(await tab.run("return document.querySelector('.turn:last-child').innerText"), /Worked for [^]*Every module is on the new guard, and all tests pass\./);
   assert.deepEqual(tab.errors, []);
 });
