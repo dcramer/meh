@@ -2,9 +2,9 @@ use crate::{
     harness::{AlsoTakes, one_that_takes},
     runner::Cloud,
 };
-use meh_link::shared::{Connector, McpServer, Profile, Project};
+use meh_link::shared::{Connector, McpServer, Profile};
 use meh_proto::{
-    id::{ConnectorId, ProfileId, ProjectId},
+    id::{ConnectorId, ProfileId},
     profile::{Account, Harness},
 };
 use std::collections::BTreeMap;
@@ -64,10 +64,6 @@ pub fn may_be_a_profiles(name: &str) -> bool {
     name != GITHUB && !name.contains('/')
 }
 
-pub fn secret_name(project: ProjectId, name: &str) -> String {
-    format!("project/{project}/{name}")
-}
-
 pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { .. } => Some(profile_key(id)),
@@ -92,19 +88,6 @@ pub fn server_secrets(server: &McpServer) -> BTreeMap<String, String> {
         }
         McpServer::Http { secrets, .. } => secrets.clone(),
     }
-}
-
-pub fn project_secrets(id: ProjectId, project: &Project) -> impl Iterator<Item = String> {
-    let all = project.servers.values().flat_map(server_secrets);
-    all.map(move |(_, secret)| secret_name(id, &secret))
-}
-
-pub fn secrets_there(id: ProjectId, project: &Project) -> impl Iterator<Item = String> {
-    let servers = project.servers.values();
-    let there = servers.filter(|server| server.is_on_the_device());
-    there
-        .flat_map(server_secrets)
-        .map(move |(_, secret)| secret_name(id, &secret))
 }
 
 pub fn connector_secret(id: ConnectorId, name: &str) -> String {

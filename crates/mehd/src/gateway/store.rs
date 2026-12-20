@@ -31,7 +31,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 21] = [
+const STEPS: [Step; 22] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -106,6 +106,7 @@ const STEPS: [Step; 21] = [
     Step::Sql("DELETE FROM notifications WHERE json_extract(row, '$.is.what.why') = 'empty';"),
     Step::Code(agents::a_key_of_its_own_for_each_profile),
     Step::Sql(connectors::SERVICES),
+    Step::Code(connectors::own_servers_are_connectors_for_one_project),
 ];
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
 
@@ -414,7 +415,8 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49"
+                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
+                "2be21c49"
             ],
             "add a step instead of changing one, and its shape here"
         );

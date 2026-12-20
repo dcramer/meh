@@ -16,6 +16,7 @@ use checks::Checks;
 use meh_link::{
     api::{ConnectorUse, calls::Call},
     seen,
+    servers::CONNECTORS,
     shared::McpServer,
 };
 use meh_proto::{
@@ -44,12 +45,11 @@ mod agents_side;
 mod as_objects;
 mod checks;
 mod instructions;
-mod names;
+pub mod names;
 mod reach;
 mod together;
 
 pub use crate::mcp::same_place_only;
-pub use together::CONNECTORS;
 
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
@@ -218,21 +218,6 @@ struct Server {
 struct Page {
     html: String,
     domains: Vec<String>,
-}
-
-pub fn plain_name(name: &str) -> String {
-    let plain = |c: char| {
-        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-            c
-        } else {
-            '-'
-        }
-    };
-    let name: String = name.chars().map(plain).collect();
-    match &*name {
-        "meh" | CONNECTORS => format!("{name}-server"),
-        _ => name,
-    }
 }
 
 impl Proxy {
@@ -987,11 +972,5 @@ mod tests {
             page_of(&json!({"_meta": {"ui": {"resourceUri": "https://a.dev"}}})),
             None
         );
-    }
-
-    #[test]
-    fn names_are_ones_agents_take() {
-        assert_eq!(plain_name("Acme bench.tools"), "Acme-bench-tools");
-        assert_eq!(plain_name("meh"), "meh-server");
     }
 }

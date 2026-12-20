@@ -8,7 +8,7 @@ use meh_link::{
         FoundServer, Hidden, What, WorkerCommand, WorkerInfo,
         connectors::{GetOffers, Offer, Offers, RemoveConnector},
     },
-    shared::Project,
+    shared::{For, Project},
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
@@ -54,7 +54,10 @@ impl Office {
 
     async fn offers(&mut self, found: &[FoundServer]) -> Offers {
         let gateway = self.bench.gateway.clone();
-        let asked = GetOffers { look: true };
+        let asked = GetOffers {
+            look: true,
+            ..GetOffers::default()
+        };
         let asked = tokio::spawn(get_offers(gateway, self.caller(), asked));
         self.says_what_is_there(found).await;
         meh_testing::soon(asked).await.unwrap().unwrap()
@@ -121,7 +124,7 @@ fn typed(words: &str) -> AddConnector {
         from: AddFrom::Typed {
             words: words.into(),
         },
-        group: None,
+        is_for: For::Every,
         key: None,
         agreed: false,
     }
@@ -260,7 +263,7 @@ async fn nothing_is_added_that_nobody_was_shown() {
 }
 
 #[tokio::test]
-async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
+async fn what_was_found_in_a_project_is_only_for_it_whatever_was_asked() {
     let mut office = Office::new();
     let project = ProjectId::made_at(1);
     let calc = Project {
@@ -277,10 +280,10 @@ async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
         ..board("board")
     }];
     let offer = found(&office.offers(&there).await.offers).clone();
-    assert_eq!(offer.group.as_deref(), Some("Work"));
+    assert_eq!(offer.is_for, Some(For::Project(project)));
     let asked = AddConnector {
         agreed: true,
-        group: Some("Home".into()),
+        is_for: For::Group("Home".into()),
         ..offered(&offer.id)
     };
     let adding = office.asks_to_add(asked.clone());
@@ -288,8 +291,8 @@ async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
     office.gives_its_keys(&[("BOARD_KEY", "hush")]).await;
     meh_testing::soon(adding).await.unwrap().unwrap();
     let state = office.bench.gateway.index().state;
-    let group = state.connectors[&asked.connector].group.as_deref();
-    assert_eq!(group, Some("Work"));
+    let is_for = &state.connectors[&asked.connector].is_for;
+    assert_eq!(is_for, &For::Project(project));
 }
 
 #[tokio::test]
@@ -303,7 +306,7 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     };
     let adds = |number: u64| AddConnector {
         connector: ConnectorId::made_at(number),
-        group: Some("Work".into()),
+        is_for: For::Group("Work".into()),
         ..typed(&format!("board --port {number}"))
     };
     office.bench.gateway.set(is_for("Home")).unwrap();
@@ -440,12 +443,16 @@ async fn what_is_typed_can_have_a_key_and_nonsense_is_refused() {
 async fn a_device_that_says_nothing_is_named_and_what_it_said_before_stays_a_while() {
     let mut office = Office::new();
     let gateway = office.bench.gateway.clone();
-    let now = |look| get_offers(gateway.clone(), office.caller(), GetOffers { look });
+    let ask = |look| GetOffers {
+        look,
+        ..GetOffers::default()
+    };
+    let now = |look| get_offers(gateway.clone(), office.caller(), ask(look));
     assert_eq!(now(false).await.unwrap().silent, [office.atlas.id]);
     let there = [board("board")];
     assert_eq!(office.offers(&there).await.silent, []);
     let caller = office.caller();
-    let looks_again = get_offers(gateway.clone(), caller.clone(), GetOffers { look: true });
+    let looks_again = get_offers(gateway.clone(), caller.clone(), ask(true));
     let looks_again = tokio::spawn(looks_again);
     office.atlas.is_asked(looks).await;
     office
@@ -478,11 +485,14 @@ fn a_name_in_use_gets_a_number_whatever_its_case() {
     let linear = meh_link::shared::Connector {
         name: "linear".into(),
         server: read("board").unwrap().1,
-        group: None,
+        is_for: For::Every,
     };
     settings.connectors.insert(connector(), linear);
-    assert_eq!(a_free_name(&settings, "Linear"), "Linear-2");
-    assert_eq!(a_free_name(&settings, "Sentry"), "Sentry");
+    let free = |name, is_for| a_free_name(&settings, name, &is_for);
+    assert_eq!(free("Linear", For::Every), "Linear-2");
+    assert_eq!(free("Sentry", For::Every), "Sentry");
+    let web = For::Project(ProjectId::made_at(1));
+    assert_eq!(free("Linear", web), "Linear", "it's instead of everyone's");
 }
 
 #[tokio::test]

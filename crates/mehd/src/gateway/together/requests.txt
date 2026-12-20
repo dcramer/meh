@@ -72,9 +72,6 @@ GET    /v2/projects/offers              admin    GetProjectOffers
 DELETE /v2/projects/{project}           admin    RemoveProject
 PUT    /v2/projects/{project}/repository admin    ConfirmRepository
 POST   /v2/projects/{project}/repository/refuse admin    RefuseRepository
-DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer
-DELETE /v2/projects/{project}/servers/{server}/secrets/{name} admin    RemoveProjectKey
-PUT    /v2/projects/{project}/servers/{server}/secrets/{name} admin    SetProjectKey
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 POST   /v2/settings                     admin    ChangeSettings

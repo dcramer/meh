@@ -9,7 +9,7 @@ const LEAST_OF_IT_FOR_FROM: f32 = 0.4;
 const MOST_FOR_A_HOST: f32 = 190.;
 const ENOUGH_FOR_A_NAME: f32 = 110.;
 const ENOUGH_FOR_FROM: f32 = 64.;
-const LEAST_FOR_A_GROUP: f32 = 34.;
+const LEAST_FOR_A_TAG: f32 = 34.;
 const LEAST_FOR_WORDS: f32 = 64.;
 const ICON_BUTTON: f32 = 28.;
 const CHEVRON: f32 = 16.;
@@ -22,7 +22,7 @@ struct Wants {
     mark: f32,
     words: f32,
     button: f32,
-    group: f32,
+    tag: f32,
     remove: f32,
     chevron: f32,
     has_failed: bool,
@@ -32,7 +32,7 @@ struct Wants {
 struct Fit {
     who: f32,
     words: f32,
-    group: f32,
+    tag: f32,
     has_mark: bool,
     is_the_button_an_icon: bool,
     has_remove: bool,
@@ -74,11 +74,11 @@ fn fit(room: f32, wants: Wants) -> Fit {
     if !is_the_button_an_icon {
         left.0 -= more;
     }
-    let least = left.up_to(wants.group.min(LEAST_FOR_A_GROUP), LEAST_FOR_A_GROUP);
+    let least = left.up_to(wants.tag.min(LEAST_FOR_A_TAG), LEAST_FOR_A_TAG);
     let has_remove = left.all_of(wants.remove);
     let has_chevron = left.all_of(wants.chevron);
     let wider = match least > 0. {
-        true => (wants.group - least).min(left.0.max(0.)),
+        true => (wants.tag - least).min(left.0.max(0.)),
         false => 0.,
     };
     left.0 -= wider;
@@ -90,7 +90,7 @@ fn fit(room: f32, wants: Wants) -> Fit {
     Fit {
         who: who + left.0,
         words,
-        group: least + wider,
+        tag: least + wider,
         has_mark,
         is_the_button_an_icon,
         has_remove: has_remove && !would_be_two_crosses,
@@ -141,7 +141,7 @@ pub struct Entry {
     pub name: SharedString,
     pub from: Option<String>,
     pub leads_to: LeadsTo,
-    pub group: Option<String>,
+    pub only_for: Option<String>,
     pub mark: Option<AnyElement>,
     pub words: Option<SharedString>,
     pub has_failed: bool,
@@ -179,13 +179,13 @@ impl Entry {
             let words = act.words.map(|words| ui::button_width(words, window));
             words.unwrap_or(ICON_BUTTON)
         };
-        let group = self.group.as_deref();
+        let only_for = self.only_for.as_deref();
         Wants {
             who: 0.,
             mark: self.mark.as_ref().map_or(0., |_| MARK),
             words: self.words.as_deref().map_or(0., quiet),
             button: self.act.as_ref().map_or(0., button),
-            group: group.map_or(0., |group| ui::tag_width(group, window)),
+            tag: only_for.map_or(0., |name| ui::tag_width(name, window)),
             remove: self.remove.as_ref().map_or(0., |_| ICON_BUTTON),
             chevron: if self.opens { CHEVRON } else { 0. },
             has_failed: self.has_failed,
@@ -205,9 +205,9 @@ impl Entry {
             let words = ui::quiet(words, cx).truncate().flex_none();
             words.w(px(fit.words)).into_any_element()
         });
-        let group = self.group.filter(|_| fit.group > 0.).map(|group| {
-            let tag = ui::tag(group, true, cx);
-            tag.w(px(fit.group)).into_any_element()
+        let tag = self.only_for.filter(|_| fit.tag > 0.).map(|name| {
+            let tag = ui::tag(name, true, cx);
+            tag.w(px(fit.tag)).into_any_element()
         });
         let mark = self.mark.filter(|_| fit.has_mark).map(|mark| {
             let mark = div().flex().flex_none().w(px(MARK)).child(mark);
@@ -215,7 +215,7 @@ impl Entry {
         });
         let act = self.act.map(|it| (it.draw)(fit.is_the_button_an_icon));
         let remove = self.remove.filter(|_| fit.has_remove);
-        let ends = [group, mark, words, act, remove];
+        let ends = [tag, mark, words, act, remove];
         Drawn {
             who: div()
                 .flex_1()
@@ -274,7 +274,7 @@ mod tests {
             mark: MARK,
             words: 78.,
             button: 65.,
-            group: 41.,
+            tag: 41.,
             remove: ICON_BUTTON,
             chevron: CHEVRON,
             has_failed: false,
@@ -289,7 +289,7 @@ mod tests {
         let there = |is_there: bool, width: f32| if is_there { width } else { 0. };
         let ends = [
             fit.words,
-            fit.group,
+            fit.tag,
             button,
             there(fit.has_mark, wants.mark),
             there(fit.has_remove, wants.remove),
@@ -337,21 +337,21 @@ mod tests {
     }
 
     #[test]
-    fn words_go_before_the_group_shrinks_and_all_is_there_with_room() {
+    fn words_go_before_the_tag_shrinks_and_all_is_there_with_room() {
         let wants = waits_for_a_sign_in(100.);
         let mut was = fit(WIDEST, wants);
-        assert_eq!((was.words, was.group), (78., 41.));
+        assert_eq!((was.words, was.tag), (78., 41.));
         assert!(was.has_mark && was.has_remove && was.has_chevron);
         for room in (NARROWEST as u16..WIDEST as u16).rev() {
             let now = fit(f32::from(room), wants);
-            assert!(now.words == 0. || now.group == wants.group, "{now:?}");
+            assert!(now.words == 0. || now.tag == wants.tag, "{now:?}");
             assert!(now.words <= was.words, "{now:?}");
             was = now;
         }
     }
 
     #[test]
-    fn a_group_stays_whole_beside_where_a_server_is_from() {
+    fn a_tag_stays_whole_beside_where_a_server_is_from() {
         let room = (700. - BETWEEN) / 2. - 28. - 28. - BESIDE_THE_ICON;
         for who in [
             wants_for_who(52., Some(146.), 104., true),
@@ -360,25 +360,25 @@ mod tests {
         ] {
             let wants = Wants {
                 who,
-                group: 41.,
+                tag: 41.,
                 button: ICON_BUTTON,
                 ..Wants::default()
             };
-            assert_eq!(fit(room, wants).group, 41., "{who}");
+            assert_eq!(fit(room, wants).tag, 41., "{who}");
         }
         assert_eq!(wants_for_who(52., None, 180., true), 180.);
         let long = wants_for_who(52., Some(146.), 2000., true);
         let wants = Wants {
             who: long,
-            group: 41.,
+            tag: 41.,
             button: ICON_BUTTON,
             ..Wants::default()
         };
-        assert_eq!(fit(room, wants).group, 41.);
+        assert_eq!(fit(room, wants).tag, 41.);
     }
 
     #[test]
-    fn what_a_cut_host_leaves_goes_to_the_group() {
+    fn what_a_cut_host_leaves_goes_to_the_tag() {
         let ends = [400., 150., 30.];
         let cut = |who: f32| {
             let fits = ends.into_iter().find(|end| *end <= who);
@@ -386,7 +386,7 @@ mod tests {
         };
         let who = |host| wants_for_who(52., None, host, true);
         let wants = Wants {
-            group: 41.,
+            tag: 41.,
             button: ICON_BUTTON,
             ..Wants::default()
         };
@@ -395,10 +395,10 @@ mod tests {
             who: who(ends[0]),
             ..wants
         };
-        assert_eq!(fit(240., has_none).group, 0., "the whole host has its room");
-        assert_eq!(around(240.).group, 41.);
+        assert_eq!(fit(240., has_none).tag, 0., "the whole host has its room");
+        assert_eq!(around(240.).tag, 41.);
         assert_eq!(cut(around(240.).who), 150.);
-        assert_eq!(around(180.).group, 41.);
+        assert_eq!(around(180.).tag, 41.);
         for room in NARROWEST as u16..WIDEST as u16 {
             let room = f32::from(room);
             let (before, now) = (fit(room, has_none), around(room));

@@ -5,14 +5,15 @@ use meh_link::{
         Index, News,
         connectors::{GetConnector, TryConnector},
         mcp::AskConnector,
+        settings::{Change, ChangeSettings, Named},
     },
     client::{Client, Stream},
     pairing::DeviceKind,
-    shared::McpServer,
+    shared::{For, McpServer},
 };
 use meh_proto::{
     event::{Archived, EventKind},
-    id::{ConnectorId, ThreadId},
+    id::{ConnectorId, ProjectId, ThreadId},
 };
 use mehd::{desk::Desk, gateway::changes::Op};
 use serde_json::{Value, json};
@@ -156,6 +157,41 @@ impl Bench {
         let secret = json!({"name": "KEY", "value": KEY});
         let path = format!("/v1/connectors/{connector}/secrets");
         self.remote.app.post::<()>(&path, &secret).await.unwrap();
+    }
+
+    async fn is_for(&self, connector: ConnectorId, is_for: For) {
+        self.sets([Change::ConnectorFor { connector, is_for }])
+            .await;
+    }
+
+    async fn sets(&self, changes: impl Into<Vec<Change>>) {
+        let changes = changes.into();
+        let asked = self.remote.app.ask(ChangeSettings { changes });
+        asked.await.unwrap();
+    }
+
+    async fn adds_its_own(&self, name: &str) -> (ConnectorId, Service) {
+        let (service, connector) = (Service::start().await, ConnectorId::made_at(9));
+        let add = Op::Connector {
+            id: connector,
+            name: "Its own".into(),
+            server: service.server(),
+        };
+        change(&self.remote.app, [add]).await;
+        self.is_for(connector, For::Project(self.remote.project))
+            .await;
+        let (of, name) = (Named::Connector(connector), name.to_owned());
+        self.sets([Change::Name { of, name }]).await;
+        (connector, service)
+    }
+
+    async fn thread_has(&self, thread: ThreadId, connector: ConnectorId, has_it: bool) {
+        let desk = &self.remote.desk;
+        let has = async || {
+            let mut all = desk.servers(thread).into_iter();
+            all.any(|its| its.connector_id() == Some(connector))
+        };
+        meh_testing::until(has, |has| *has == has_it).await;
     }
 
     async fn ask(&self, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
@@ -349,6 +385,58 @@ async fn a_thread_only_has_what_its_project_has() {
     let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
     assert_eq!(refused.unwrap_err(), "there's no tool called tracker_find");
     assert_eq!(bench.service.times("tools/call"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_uses_its_own_instead_of_everyones_also_before_its_signed_in() {
+    let bench = Bench::new().await;
+    let (own, service) = bench.adds_its_own("tracker").await;
+    let thread = bench.remote.start("One").await;
+    bench.thread_has(thread, own, true).await;
+    bench.thread_has(thread, bench.tracker, false).await;
+    let names = bench.tools(thread).await;
+    assert!(names.iter().all(|it| it.starts_with("notes_")), "{names:?}");
+
+    bench.sets_the_key_of(own).await;
+    bench.remote.desk.proxy().agent_starts(thread);
+    let found = bench.ask(thread, "tools/call", call("tracker_find")).await;
+    assert_eq!(text(&found.unwrap()), "through the gateway");
+    assert_eq!(service.times("tools/call"), 1);
+    assert_eq!(bench.service.times("tools/call"), 0, "it's another account");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it() {
+    let bench = Bench::new().await;
+    let (own, service) = bench.adds_its_own("Board").await;
+    bench.sets_the_key_of(own).await;
+    let other = ProjectId::made_at(9);
+    let name = "other".to_owned();
+    change(&bench.remote.app, [Op::Project { id: other, name }]).await;
+    let thread = bench.remote.start("One").await;
+    bench.thread_has(thread, own, true).await;
+    let before = bench.tools(thread).await;
+    assert!(before.contains(&"board_find".to_owned()), "{before:?}");
+    let project = bench.remote.project;
+    for (is_for, others_have_it) in [(For::Every, true), (For::Project(project), false)] {
+        bench.is_for(own, is_for).await;
+        let state = async || bench.remote.desk.state();
+        let is_told = |state: &meh_link::shared::State| {
+            state.projects[&other].connectors.contains(&own) == others_have_it
+        };
+        meh_testing::until(state, is_told).await;
+        let found = bench.ask(thread, "tools/call", call("board_find")).await;
+        assert_eq!(text(&found.unwrap()), "through the gateway");
+        assert_eq!(bench.tools(thread).await, before);
+    }
+    assert_eq!(service.times("tools/call"), 2);
+
+    bench.is_for(own, For::Project(other)).await;
+    bench.thread_has(thread, own, false).await;
+    let refused = bench.ask(thread, "tools/call", call("board_find")).await;
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("it was removed or changed"), "{refused}");
+    assert_eq!(service.times("tools/call"), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

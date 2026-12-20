@@ -86,8 +86,8 @@ pub(super) fn now(view: &mut View, caller: &Caller, connector: ConnectorId) -> A
 
 fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {
     let online = view.linked();
-    let gets_it = |id: &DeviceId| place::gets_connector(view.index(), *id, connector);
-    let all: Vec<_> = online.iter().copied().filter(gets_it).collect();
+    let may_try = |id: &DeviceId| place::may_try_connector(view.index(), *id, connector);
+    let all: Vec<_> = online.iter().copied().filter(may_try).collect();
     if !all.is_empty() {
         return all;
     }

@@ -1,3 +1,4 @@
+mod adding;
 mod calls;
 mod devices;
 mod fit;
@@ -12,7 +13,6 @@ mod way_in;
 
 use crate::{
     emblem::{self, emblem},
-    groups::Grouped,
     look::look,
     over::{Answer, Line, Wait, then},
     rows::{Head, group},
@@ -21,6 +21,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, field, mono},
 };
+pub use adding::SEARCH as ADDING;
 pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::{Mine, Pointed};
@@ -41,9 +42,9 @@ use meh_link::{
         settings::{Change, Named},
     },
     client::ClientError,
-    shared::{Connector as Known, McpServer},
+    shared::{Connector as Known, For, McpServer},
 };
-use meh_proto::id::ConnectorId;
+use meh_proto::id::{ConnectorId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
 use still::Still;
 
@@ -61,14 +62,15 @@ struct SigningIn {
 pub struct State {
     offers: offers::Seen,
     adding: BTreeMap<ConnectorId, Adding>,
-    unsure: Option<(AddFrom, ConnectorId)>,
+    unsure: Option<(AddFrom, For, ConnectorId)>,
     trying: BTreeMap<ConnectorId, Task<()>>,
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     signing_out: BTreeSet<ConnectorId>,
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
     still: Still,
-    adds_to: Option<String>,
+    adds_to: For,
+    added_to_before: Option<For>,
     page: page::Seen,
     tools: tools::Seen,
     calls: calls::Seen,
@@ -87,6 +89,17 @@ impl State {
             pointed: None,
             still: Still::default(),
             ..self
+        }
+    }
+
+    pub fn adds_only_for(&mut self, project: ProjectId) {
+        let before = std::mem::replace(&mut self.adds_to, For::Project(project));
+        self.added_to_before.get_or_insert(before);
+    }
+
+    pub fn adds_as_before(&mut self) {
+        if let Some(before) = self.added_to_before.take() {
+            self.adds_to = before;
         }
     }
 
@@ -121,9 +134,10 @@ impl State {
         self.adding.contains_key(&id)
     }
 
-    fn id_for(&mut self, from: &AddFrom) -> ConnectorId {
-        let asked = self.unsure.take().filter(|(asked, _)| asked == from);
-        asked.map_or_else(|| ConnectorId::made_at(meh_client::now_ms()), |(_, id)| id)
+    fn id_for(&mut self, from: &AddFrom, is_for: &For) -> ConnectorId {
+        let asked = self.unsure.take();
+        let asked = asked.filter(|(asked, whose, _)| (asked, whose) == (from, is_for));
+        asked.map_or_else(|| ConnectorId::made_at(meh_client::now_ms()), |(.., id)| id)
     }
 }
 
@@ -138,7 +152,8 @@ impl Shell {
         let mut just_added = its.just_added.clone();
         just_added
             .retain(|it| index.state.connectors.contains_key(&it.id) || its.is_busy_with(it.id));
-        connectors::shown(index, its.offers.known(), &just_added)
+        let offers = its.offers.known(&its.adds_to);
+        connectors::shown(index, offers, &its.adds_to, &just_added)
     }
 
     pub fn render_connectors(
@@ -157,7 +172,7 @@ impl Shell {
             let about = [
                 Some(&*it.address),
                 Some(it.leads_to.as_str()),
-                it.group.as_deref(),
+                it.only_for.as_deref(),
             ];
             is_pointed_at || search.finds(&it.name, &about)
         });
@@ -171,9 +186,7 @@ impl Shell {
         let rows = rows.map(|it| self.render_connector_line(it, window, cx));
         let rows: Vec<_> = github.into_iter().chain(rows).collect();
 
-        let add = ui::button("add-connector", "Add your own", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_connector(window, cx)));
-        let mut head = Head::new("Connectors").action(add);
+        let mut head = Head::new("Connectors").action(self.add_your_own(cx));
         if has_none {
             let words = "Give your agents more tools. Add a connector once, and they have it on every device.";
             head = head.about(ui::quiet(words, cx).text_size(ui::CONTROL));
@@ -230,7 +243,7 @@ impl Shell {
         let how_it_goes = self.how_it_goes(&it, cx);
         let called = self.recent_calls(&it, cx);
         let brings = self.what_it_brings(&it, cx);
-        let group_row = self.group_row(Grouped::Connector(id), cx);
+        let used_by = self.used_by_row(id, cx);
         let head = Head::new(it.name)
             .lead(icon)
             .below(self.at, &cx.weak_entity(), cx)
@@ -241,7 +254,7 @@ impl Shell {
         content.extend(how_it_goes);
         content.extend(called);
         content.extend(brings);
-        content.push(group([group_row]));
+        content.push(group([used_by]));
         content
     }
 
@@ -257,9 +270,14 @@ impl Shell {
         }
     }
 
+    fn add_your_own(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        ui::button("add-connector", "Add your own", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.add_connector(window, cx)))
+    }
+
     fn add_connector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut setup = Setup::connector(window, cx);
-        setup.group.clone_from(&self.fields.connectors.adds_to);
+        setup.is_for = self.fields.connectors.adds_to.clone();
         setup.field.update(cx, |field, cx| field.focus(window, cx));
         (self.setup, self.over) = (Some(setup), None);
         cx.notify();
@@ -272,7 +290,7 @@ impl Shell {
     ) -> (String, Vec<AnyElement>) {
         let is_ready = !setup.field.read(cx).value().trim().is_empty();
         let mut content = vec![field("Address or command", &setup.field, cx)];
-        content.extend(self.group_of_new(cx));
+        content.extend(self.who_uses_the_new_one(cx));
         let add = self.next_button("Add", is_ready, cx);
         content.push(self.foot(None, vec![add], cx));
         ("Add your own".into(), content)
@@ -285,22 +303,22 @@ impl Shell {
             return;
         }
         (setup.waiting, setup.trouble) = (true, None);
-        let (of, group) = (setup.id, setup.group.clone());
+        let (of, is_for) = (setup.id, setup.is_for.clone());
         let from = AddFrom::Typed {
             words: typed.to_owned(),
         };
-        let id = self.fields.connectors.id_for(&from);
+        let id = self.fields.connectors.id_for(&from, &is_for);
         let asked = link.ask_again(AddConnector {
             connector: id,
             from: from.clone(),
-            group,
+            is_for: is_for.clone(),
             key: None,
             agreed: false,
         });
         cx.spawn_in(window, async move |shell, cx| {
             let added = asked.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
-                shell.typed_is_added(of, id, from, added, window, cx);
+                shell.typed_is_added(of, id, (from, is_for), added, window, cx);
                 cx.notify();
             });
         })
@@ -312,7 +330,7 @@ impl Shell {
         &mut self,
         setup: u64,
         id: ConnectorId,
-        from: AddFrom,
+        (from, is_for): (AddFrom, For),
         added: Result<Added, ClientError>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -326,14 +344,14 @@ impl Shell {
                 self.fields.connectors.just_added.push(JustAdded {
                     id,
                     offer: None,
-                    group: None,
+                    is_for,
                 });
                 self.goes_on(id, &next, window, cx);
                 self.stand_at(Mine::Connector(id), window, cx);
             }
             Err(error) => {
                 if matches!(error, ClientError::Lost) {
-                    self.fields.connectors.unsure = Some((from, id));
+                    self.fields.connectors.unsure = Some((from, is_for, id));
                 }
                 let why = self.hub.read(cx).why(&error);
                 match self.setup.as_mut().filter(|_| is_open) {
@@ -350,7 +368,7 @@ impl Shell {
         &mut self,
         offer: &Offer,
         place: Option<String>,
-        group: Option<String>,
+        is_for: For,
         key: Option<NewKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -360,15 +378,16 @@ impl Shell {
             offer: offer.is.id.clone(),
             place,
         };
-        let id = self.fields.connectors.id_for(&from);
+        let id = self.fields.connectors.id_for(&from, &is_for);
         let signs_in = offer.signs_in() && key.is_none();
         let asked = link.ask_again(AddConnector {
             connector: id,
             from: from.clone(),
-            group: group.clone(),
+            is_for: is_for.clone(),
             key,
             agreed: offer.is.ask_first.is_some(),
         });
+        let goes_to = offer.is.is_for.clone().unwrap_or_else(|| is_for.clone());
         let work = cx.spawn_in(window, async move |shell, cx| {
             let added = asked.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
@@ -379,7 +398,7 @@ impl Shell {
                     Err(error) => {
                         its.just_added.retain(|it| it.id != id);
                         if matches!(error, ClientError::Lost) {
-                            its.unsure = Some((from, id));
+                            its.unsure = Some((from, is_for, id));
                         }
                         shell.failed(NOT_SET_UP, &error.to_string(), cx);
                         shell.look_for_offers(cx);
@@ -397,7 +416,7 @@ impl Shell {
         its.just_added.push(JustAdded {
             id,
             offer: Some(offer.is.clone()),
-            group: offer.is.group.clone().or(group),
+            is_for: goes_to,
         });
         let is_inside_github = offer.is_githubs() && self.at == At::Settings(Page::Connectors);
         let there = match is_inside_github {
@@ -533,13 +552,20 @@ impl Shell {
                 cx,
             );
         }));
-        let name = connector.name;
+        let (name, used_by) = (
+            connector.name,
+            connectors::used_by(index, &connector.is_for),
+        );
+        let what = format!(
+            "Agents lose its tools in {}, and your gateway forgets its key or sign-in.",
+            used_by.replace("Every project", "every project")
+        );
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Remove {name}?"),
-                    "Agents lose its tools in every project, and your gateway forgets its key or sign-in.",
+                    what.clone(),
                     vec![],
                     "Remove connector",
                     then(move |shell, window, cx| {
@@ -672,9 +698,9 @@ mod tests {
         let added = JustAdded {
             id: ConnectorId::made_at(1),
             offer: Some(offer),
-            group: None,
+            is_for: For::Every,
         };
-        let shown = connectors::shown(&Index::default(), &[], &[added]);
+        let shown = connectors::shown(&Index::default(), &[], &For::Every, &[added]);
         let words = inside_github(&shown.github);
         assert!(words.contains("acme-code") && words.contains("api.githubcopilot.com"));
         assert!(words.contains(shown.github.about));
@@ -694,12 +720,17 @@ mod tests {
             place: None,
         };
         let mut state = State::default();
-        let id = state.id_for(&offer("known-linear"));
-        state.unsure = Some((offer("known-linear"), id));
-        assert_eq!(state.id_for(&offer("known-linear")), id);
-        assert_ne!(state.id_for(&offer("known-linear")), id, "it was answered");
-        state.unsure = Some((offer("known-linear"), id));
-        assert_ne!(state.id_for(&offer("known-sentry")), id);
+        let (linear, sentry) = (offer("known-linear"), offer("known-sentry"));
+        let [calc, web] = [1, 2].map(|at| For::Project(ProjectId::made_at(at)));
+        let id = state.id_for(&linear, &calc);
+        let asked = || Some((linear.clone(), calc.clone(), id));
+        state.unsure = asked();
+        assert_eq!(state.id_for(&linear, &calc), id);
+        assert_ne!(state.id_for(&linear, &calc), id, "it was answered");
+        state.unsure = asked();
+        assert_ne!(state.id_for(&sentry, &calc), id);
+        state.unsure = asked();
+        assert_ne!(state.id_for(&linear, &web), id, "it's calc's");
     }
 
     #[test]

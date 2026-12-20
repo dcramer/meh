@@ -48,7 +48,9 @@ async fn a_secret_is_only_in_the_gateways_database() {
         .unwrap();
     let id = net.with_secret().await;
 
-    let path = format!("/v1/projects/{id}/secrets");
+    let index = app.ask(GetIndex {}).await.unwrap();
+    let connector = *index.state.connectors.keys().next().unwrap();
+    let path = format!("/v1/connectors/{connector}/secrets");
     let sets = async |value: &str| {
         let secret = json!({"name": "TOKEN", "value": value});
         app.post::<()>(&path, &secret).await
@@ -81,7 +83,7 @@ async fn a_secret_is_only_in_the_gateways_database() {
     for asked in ["/v1/index", "/v1/audit?limit=100"] {
         said += &app.get::<Value>(asked).await.unwrap().to_string();
     }
-    assert!(said.contains("set TOKEN for notes"), "it says who set it");
+    assert!(said.contains("set TOKEN for docs"), "it says who set it");
     assert!(!said.contains(SECRET));
 
     let heard = async || sentry.heard("/secrets");

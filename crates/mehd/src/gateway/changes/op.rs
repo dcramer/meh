@@ -4,7 +4,7 @@ use meh_link::{
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
-        projects::{RemoveProject, RemoveProjectServer},
+        projects::RemoveProject,
         settings::{Change, Grouped, Named},
     },
     concern::{Concern, Suspended},
@@ -132,11 +132,6 @@ pub enum Op {
         id: ProjectId,
         limits: Limits,
     },
-    ProjectServer {
-        id: ProjectId,
-        name: String,
-        server: Option<McpServer>,
-    },
     ProjectChoice {
         id: ProjectId,
         by: String,
@@ -197,7 +192,6 @@ impl Op {
             Self::ProjectGroup { id, .. } => format!("project/{id}/group"),
             Self::ProjectSetup { id, .. } => format!("project/{id}/setup"),
             Self::ProjectLimits { id, .. } => format!("project/{id}/limits"),
-            Self::ProjectServer { id, name, .. } => format!("project/{id}/server/{name}"),
             Self::ProjectChoice { id, by, .. } => format!("project/{id}/choice/{by}"),
             Self::Profile { id, .. } => format!("profile/{id}"),
             Self::ProfileName { id, .. } => format!("profile/{id}/name"),
@@ -290,11 +284,6 @@ impl Op {
                 since_ms: None,
             }),
             Self::ProjectGone { id } => Box::new(RemoveProject { project: id }),
-            Self::ProjectServer {
-                id,
-                name,
-                server: None,
-            } => Box::new(RemoveProjectServer { project: id, name }),
             Self::ProfileGone { id } => Box::new(RemoveProfile { profile: id }),
             Self::ConnectorGone { id } => Box::new(RemoveConnector { connector: id }),
             Self::ExtensionKept {
@@ -315,7 +304,7 @@ impl Op {
         }
     }
 
-    fn only_here(&self, state: &mut State) {
+    fn only_here(&self, state: &mut State) -> Result<(), CantSet> {
         match self.clone() {
             Self::Device { device } => state.add_device(device),
             Self::Gateway {
@@ -340,11 +329,13 @@ impl Op {
                 }
             }
             Self::Connector { id, name, server } => {
-                let group = state.connectors.remove(&id).and_then(|it| it.group);
+                let before = state.connectors.get(&id);
+                let is_for = before.map(|it| it.is_for.clone()).unwrap_or_default();
+                state.may_be_called(id, &name, &is_for)?;
                 let connector = Connector {
                     name,
                     server,
-                    group,
+                    is_for,
                 };
                 state.connectors.insert(id, connector);
             }
@@ -359,15 +350,6 @@ impl Op {
                     project.remote = remote;
                 }
             }
-            Self::ProjectServer {
-                id,
-                name,
-                server: Some(server),
-            } => {
-                if let Some(project) = state.projects.get_mut(&id) {
-                    project.servers.insert(name, server);
-                }
-            }
             Self::ProjectLimits { id, limits } => {
                 if let Some(project) = state.projects.get_mut(&id) {
                     project.limits = limits;
@@ -380,6 +362,7 @@ impl Op {
             } => state.put_profile(id, harness, account),
             _ => {}
         }
+        Ok(())
     }
 }
 
@@ -387,10 +370,7 @@ impl Setting for Op {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         match self.as_asked_today() {
             Some(asked) => asked.apply(state, now_ms),
-            None => {
-                self.only_here(state);
-                Ok(())
-            }
+            None => self.only_here(state),
         }
     }
 
@@ -410,9 +390,6 @@ impl Setting for Op {
             Self::Project { name, .. } => format!("added project {name}"),
             Self::ProjectRemote { id, .. } => {
                 format!("set where {} is cloned from", state.project_name(*id))
-            }
-            Self::ProjectServer { id, name, .. } => {
-                format!("set the MCP server {name} of {}", state.project_name(*id))
             }
             Self::ProjectLimits { id, .. } => {
                 format!(

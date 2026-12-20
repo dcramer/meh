@@ -94,7 +94,7 @@ fn server_at(url: &str) -> McpServer {
 
 fn connector(server: McpServer) -> (ConnectorId, Op) {
     let id = ConnectorId::made_at(1);
-    let name = "One".to_owned();
+    let name = format!("One {id}");
     (id, Op::Connector { id, name, server })
 }
 
@@ -162,25 +162,15 @@ async fn only_what_was_added_is_asked_for() {
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
-    let project = remote.project;
     sites.put("acme.dev");
     let command = McpServer::Command {
         command: "npx".into(),
         args: vec!["-y".into(), "acme.dev".into()],
         secrets: vec![],
     };
-    let in_a_repository = Op::ProjectServer {
-        id: project,
-        name: "Linear".into(),
-        server: Some(server_at("https://mcp.evil.example/mcp")),
-    };
     let local = connector(server_at("https://10.0.0.5:8080/mcp")).1;
     let unencrypted = connector(server_at("http://mcp.other.dev/mcp")).1;
-    change(
-        app,
-        [in_a_repository, connector(command).1, local, unencrypted],
-    )
-    .await;
+    change(app, [connector(command).1, local, unencrypted]).await;
     change(app, [connector(server_at("https://mcp.acme.dev/mcp")).1]).await;
     until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
     let asked = ["acme.dev", "mcp.acme.dev"].map(str::to_owned);

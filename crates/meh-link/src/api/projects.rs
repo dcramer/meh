@@ -1,5 +1,5 @@
 use super::{
-    Hidden, Unstarted,
+    Unstarted,
     endpoint::{BeforeV2, Means, endpoint},
 };
 use crate::shared::{
@@ -192,52 +192,6 @@ impl Setting for RemoveProject {
         format!("removed project {}", state.project_name(self.project))
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoveProjectServer {
-    pub project: ProjectId,
-    pub name: String,
-}
-
-endpoint!(RemoveProjectServer:
-    DELETE "/v2/projects/{project}/servers/{name}" (project, name), Admin => ());
-
-impl Setting for RemoveProjectServer {
-    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
-        if let Some(project) = state.projects.get_mut(&self.project) {
-            project.servers.remove(&self.name);
-        }
-        Ok(())
-    }
-
-    fn describe(&self, state: &State) -> String {
-        let project = state.project_name(self.project);
-        format!("removed the MCP server {} of {project}", self.name)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SetProjectKey {
-    pub project: ProjectId,
-    pub server: String,
-    pub name: String,
-    pub value: Hidden,
-}
-
-endpoint!(SetProjectKey:
-    PUT "/v2/projects/{project}/servers/{server}/secrets/{name}" (project, server, name),
-    Admin => ());
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoveProjectKey {
-    pub project: ProjectId,
-    pub server: String,
-    pub name: String,
-}
-
-endpoint!(RemoveProjectKey:
-    DELETE "/v2/projects/{project}/servers/{server}/secrets/{name}" (project, server, name),
-    Admin => ());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryToConfirm {

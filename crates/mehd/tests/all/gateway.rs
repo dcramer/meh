@@ -2270,21 +2270,22 @@ async fn a_key_typed_once_works_on_every_computer() {
     change(&remote.app, [group(None)]).await;
     until(&mut news, &mut index, has(own.own())).await;
 
+    let connector = ConnectorId::made_at(1);
     let secret = json!({"name": "TOKEN", "value": "hush"});
-    let path = format!("/v1/projects/{}/secrets", remote.project);
+    let path = format!("/v1/connectors/{connector}/secrets");
     remote.app.post::<()>(&path, &secret).await.unwrap();
     assert!(!kept("hush"), "no server uses it yet");
-    let docs = |server| Op::ProjectServer {
-        id: remote.project,
-        name: "docs".into(),
-        server,
-    };
     let server = McpServer::Command {
         command: "docs".into(),
         args: vec![],
         secrets: vec!["TOKEN".to_owned()],
     };
-    change(&remote.app, [docs(Some(server))]).await;
+    let docs = Op::Connector {
+        id: connector,
+        name: "docs".into(),
+        server,
+    };
+    change(&remote.app, [docs]).await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
     meh_testing::until(
@@ -2310,7 +2311,7 @@ async fn a_key_typed_once_works_on_every_computer() {
         assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
     }
     gateway.set(Op::ProfileGone { id }).unwrap();
-    change(&remote.app, [docs(None)]).await;
+    change(&remote.app, [Op::ConnectorGone { id: connector }]).await;
     assert!(!kept("sk-good-4f2a") && !kept("hush"));
 }
 

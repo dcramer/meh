@@ -50,7 +50,6 @@ async fn a_phone_cant_manage_the_gateway() {
         "/v1/agents/check".to_owned(),
         "/v1/agents/update".to_owned(),
         "/v1/profiles".to_owned(),
-        format!("/v1/projects/{project}/secrets"),
         format!("/v1/connectors/{connector}/secrets"),
         format!("/v1/connectors/{connector}/import"),
         format!("/v1/connectors/{connector}/sign-in"),

@@ -113,13 +113,7 @@ impl Shell {
         let id = it.id;
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
         let problem = self.fields.connectors.problems_of(&it).into_iter().next();
-        let icon = match it.takes_a_token {
-            true => emblem::githubs(emblem::IN_A_ROW, cx),
-            false => {
-                let icon = self.hub.read(cx).icon(it.site.as_ref());
-                emblem(icon, emblem::IN_A_ROW, cx)
-            }
-        };
+        let icon = self.icon_of(&it, cx);
         let act = self.can_sign_in(&it).then(|| self.sign_in_act(id, cx));
         let take_away = self.can_be_taken_away(&it).then(|| {
             self.take_connector_away(id, &it.name, cx)
@@ -132,13 +126,13 @@ impl Shell {
             Some((_, words)) => Some(words.clone()),
             None => it.way_in.in_a_list.map(SharedString::from),
         };
-        let described = described(it.leads_to.as_str(), says.clone(), it.group.as_deref());
+        let described = described(it.leads_to.as_str(), says.clone(), it.only_for.as_deref());
         let entry = Entry {
             icon,
             name: it.name.clone().into(),
             from: None,
             leads_to: it.leads_to,
-            group: it.group,
+            only_for: it.only_for,
             mark: standing.map(|(mark, _)| mark),
             words: says,
             has_failed,
@@ -166,6 +160,46 @@ impl Shell {
         match problem {
             Some(problem) => row.tooltip(ui::tip(problem, &self.holes)),
             None => row,
+        }
+    }
+
+    pub(super) fn connector_line_of_a_project(
+        &self,
+        it: Connector,
+        who: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = it.id;
+        let described = described(it.leads_to.as_str(), Some(who.clone().into()), None);
+        let entry = Entry {
+            icon: self.icon_of(&it, cx),
+            name: it.name.into(),
+            from: None,
+            leads_to: it.leads_to,
+            only_for: None,
+            mark: None,
+            words: Some(who.into()),
+            has_failed: false,
+            act: None,
+            remove: None,
+            opens: true,
+        };
+        let open = cx.listener(move |shell, _, window, cx| {
+            shell.go(At::Connector(id), window, cx);
+        });
+        let row = self.connector_row(entry, window, cx);
+        let key = SharedString::from(format!("connector-{id}"));
+        row.opens(key, open).render(cx).aria_description(described)
+    }
+
+    fn icon_of(&self, it: &Connector, cx: &App) -> Div {
+        match it.takes_a_token {
+            true => emblem::githubs(emblem::IN_A_ROW, cx),
+            false => {
+                let icon = self.hub.read(cx).icon(it.site.as_ref());
+                emblem(icon, emblem::IN_A_ROW, cx)
+            }
         }
     }
 
@@ -311,14 +345,17 @@ impl Shell {
     fn beside(&self, id: ConnectorId, cx: &App) -> Option<Mine> {
         let shown = self.shown_connectors(cx);
         let github = &shown.github;
-        let (yours, has_github) = match self.at {
-            At::GitHub => (&github.tools, false),
-            At::FoundConnectors => (&shown.yours, false),
-            _ => (&shown.yours, github.is_yours),
+        let no_tools = [].as_slice();
+        let (yours, tools, has_github) = match self.at {
+            At::GitHub => (no_tools, &*github.tools, false),
+            At::FoundConnectors => (&*shown.yours, no_tools, false),
+            At::AddConnector(_) => (&*shown.yours, &*github.tools, false),
+            _ => (&*shown.yours, no_tools, github.is_yours),
         };
-        let is_here = |it: &&Connector| self.at != At::FoundConnectors || self.is_new(it.id);
+        let only_new = matches!(self.at, At::FoundConnectors | At::AddConnector(_));
+        let is_here = |it: &&Connector| !only_new || self.is_new(it.id);
         let first = has_github.then_some(Mine::GitHub);
-        let yours = yours.iter().filter(is_here);
+        let yours = yours.iter().chain(tools).filter(is_here);
         let yours = yours.map(|it| Mine::Connector(it.id));
         next_to(&first.into_iter().chain(yours).collect::<Vec<_>>(), id)
     }
@@ -331,11 +368,11 @@ fn stop(id: ConnectorId) -> SharedString {
 pub(super) fn described(
     host: &str,
     says: Option<SharedString>,
-    group: Option<&str>,
+    only_for: Option<&str>,
 ) -> SharedString {
-    let group = group.map(|group| format!("For {group}"));
+    let only_for = only_for.map(|name| format!("For {name}"));
     let says = says.map(|says| says.to_string());
-    let all = [says, group, Some(host.to_owned())];
+    let all = [says, only_for, Some(host.to_owned())];
     all.into_iter()
         .flatten()
         .collect::<Vec<_>>()

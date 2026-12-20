@@ -40,7 +40,7 @@ impl Crowd {
 
     pub fn join(&self, index: &mut Index) {
         let state = &mut index.state;
-        let project = state.projects.values().next().cloned();
+        let project = state.real_projects().next().map(|(_, its)| its.clone());
         let profile = state.profiles.values().next().cloned();
         let connector = state.connectors.values().next().cloned();
         let worker = index.workers.iter().find(|(_, info)| info.online);

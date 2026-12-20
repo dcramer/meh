@@ -43,6 +43,8 @@ fn secrets() -> BTreeMap<String, String> {
 fn name_today(name: &str) -> &str {
     match name {
         A_KEY => "key/01HF7YAT06AS3D965X3ZRK5ZNG",
+        "project/01HF7YAT01QN14DTRC7VZ7R8MM/TOKEN" => "connector/01HF7YAT014BBA0A3FA64718C3/TOKEN",
+        "project/01HF7YAT01QN14DTRC7VZ7R8MM/OTHER" => "connector/01HF7YAT014BBA0A3FA64718C3/OTHER",
         _ => name,
     }
 }

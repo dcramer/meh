@@ -4,7 +4,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, Setup, State,
+        Diagnostics, For, Setup, State,
         setting::{CantSet, Setting, has_room, named, put_in, there},
     },
 };
@@ -68,6 +68,10 @@ pub enum Change {
         of: Grouped,
         group: Option<String>,
     },
+    ConnectorFor {
+        connector: ConnectorId,
+        is_for: For,
+    },
     DeviceTag {
         device: DeviceId,
         tag: String,
@@ -130,14 +134,36 @@ fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, Can
     Ok(Some(group))
 }
 
+pub(super) fn found_for(state: &State, asked: &For) -> Result<For, CantSet> {
+    if let For::Project(project) = asked {
+        not_for_chats(state, *project)?;
+        let is_there = state.projects.contains_key(project);
+        return is_there
+            .then(|| asked.clone())
+            .ok_or(CantSet::Gone("project"));
+    }
+    Ok(For::in_group(group_in(state, asked.group())?))
+}
+
+fn put_connector(state: &mut State, connector: ConnectorId, asked: &For) -> Result<(), CantSet> {
+    let is_for = found_for(state, asked)?;
+    let name = there(&mut state.connectors, &connector, "connector")?
+        .name
+        .clone();
+    state.may_be_called(connector, &name, &is_for)?;
+    there(&mut state.connectors, &connector, "connector")?.is_for = is_for;
+    Ok(())
+}
+
 impl Setting for Change {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         match self {
             Self::Name { of, name } => of.rename(state, named(name)?)?,
             Self::Group { of, group } => {
                 let group = group_in(state, group.as_ref())?;
-                *of.group_of(state)? = group;
+                of.put_in(state, group)?;
             }
+            Self::ConnectorFor { connector, is_for } => put_connector(state, *connector, is_for)?,
             Self::DeviceTag { device, tag, on } => {
                 let tags = &mut there(&mut state.devices, device, "device")?.tags;
                 if !on {
@@ -222,6 +248,17 @@ impl Setting for Change {
                 format!("renamed {} to {}", of.named(state), on_one_line(name))
             }
             Self::Group { of, group } => put_in(&of.named(state), group.as_deref()),
+            Self::ConnectorFor { connector, is_for } => {
+                let whose = match is_for {
+                    For::Every => "every project".to_owned(),
+                    For::Group(group) => format!("the group {group}"),
+                    For::Project(project) => {
+                        format!("the project {}", state.project_name(*project))
+                    }
+                };
+                let name = state.connector_name(*connector);
+                format!("made the connector {name} for {whose}")
+            }
             Self::DeviceTag { device, tag, on } => {
                 let device = state.device_name(*device);
                 match on {
@@ -308,7 +345,13 @@ impl Named {
                 &mut there(&mut state.projects, &id, "project")?.name
             }
             Self::Profile(id) => &mut there(&mut state.profiles, &id, "profile")?.name,
-            Self::Connector(id) => &mut there(&mut state.connectors, &id, "connector")?.name,
+            Self::Connector(id) => {
+                let is_for = there(&mut state.connectors, &id, "connector")?
+                    .is_for
+                    .clone();
+                state.may_be_called(id, &name, &is_for)?;
+                &mut there(&mut state.connectors, &id, "connector")?.name
+            }
         };
         *its = name;
         Ok(())
@@ -326,18 +369,20 @@ impl Grouped {
         }
     }
 
-    fn group_of<'a>(&self, state: &'a mut State) -> Result<&'a mut Option<String>, CantSet> {
-        Ok(match self {
+    fn put_in(&self, state: &mut State, group: Option<String>) -> Result<(), CantSet> {
+        let its = match self {
             Self::Device(id) => &mut there(&mut state.devices, id, "device")?.group,
             Self::Project(id) => {
                 not_for_chats(state, *id)?;
                 &mut there(&mut state.projects, id, "project")?.group
             }
             Self::Profile(id) => &mut there(&mut state.profiles, id, "profile")?.group,
-            Self::Connector(id) => &mut there(&mut state.connectors, id, "connector")?.group,
+            Self::Connector(id) => return put_connector(state, *id, &For::in_group(group)),
             Self::Skills(repository) => {
                 &mut there(&mut state.skills, repository, "repository of skills")?.group
             }
-        })
+        };
+        *its = group;
+        Ok(())
     }
 }

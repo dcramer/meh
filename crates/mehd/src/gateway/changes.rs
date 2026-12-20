@@ -162,10 +162,7 @@ fn may_send(step: &Step, author: DeviceId, op: &Op) -> Result<()> {
             since_ms: Some(_), ..
         } => "only the gateway raises questions about a device",
         Op::ProjectForChats { .. } => return Err(CantSet::is_for_chats().into()),
-        Op::Project { id, .. }
-        | Op::ProjectRemote { id, .. }
-        | Op::ProjectServer { id, .. }
-        | Op::ProjectLimits { id, .. }
+        Op::Project { id, .. } | Op::ProjectRemote { id, .. } | Op::ProjectLimits { id, .. }
             if step.settings().is_for_chats(*id) =>
         {
             return Err(CantSet::is_for_chats().into());

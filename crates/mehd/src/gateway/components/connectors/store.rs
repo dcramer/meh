@@ -1,3 +1,7 @@
+mod own_servers;
+
+pub use own_servers::own_servers_are_connectors_for_one_project;
+
 use super::{Described, MOST_BYTES, serving::Known};
 use crate::gateway::{
     GatewayError, Result,

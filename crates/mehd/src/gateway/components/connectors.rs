@@ -28,7 +28,7 @@ pub use sign_ins::{
     Error as SignInError, finish, keep_unsaved, renew_now, sign_out, start, to_lend,
 };
 pub use state::{cleaned, how_it_did, show_each};
-pub use store::{SERVICES, TOOLS};
+pub use store::{SERVICES, TOOLS, own_servers_are_connectors_for_one_project};
 pub use trying::try_now;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;

@@ -1,7 +1,7 @@
 use crate::{
     groups::Grouped,
     look::look,
-    over::{Answer, Line, Wait, then},
+    over::{Line, then},
     rows::{Head, Row, group, section},
     settings::search::Search,
     shell::{At, Shell},
@@ -11,14 +11,12 @@ use gpui_kit::*;
 use meh_client::{sidebar::Page, words};
 use meh_link::{
     api::{
-        Hidden,
-        projects::{RemoveProject, RemoveProjectServer, SetProjectKey},
+        projects::RemoveProject,
         settings::{Change, Named},
     },
-    shared::{McpServer, Project, Setup},
+    shared::{Project, Setup},
 };
 use meh_proto::{id::ProjectId, pr::github_repository};
-use std::collections::BTreeMap;
 
 impl Shell {
     pub fn render_projects(
@@ -111,15 +109,12 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx)
             .about(from)
             .action(more);
-        let mut content = vec![
+        vec![
             head.render(),
             group([self.group_row(Grouped::Project(id), cx)]),
             self.render_worktrees(id, &project.setup, window, cx),
-        ];
-        if !project.servers.is_empty() {
-            content.push(self.render_servers(id, &project.servers, cx));
-        }
-        content
+            self.render_connectors_of(id, window, cx),
+        ]
     }
 
     fn show_project_menu(
@@ -129,7 +124,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.hub.read(cx).index.state.projects.get(&id) else {
+        let state = &self.hub.read(cx).index.state;
+        let Some(project) = state.projects.get(&id) else {
             return;
         };
         let (rename, remove) = (project.name.clone(), project.name.clone());
@@ -147,9 +143,13 @@ impl Shell {
             );
         });
         let remove = Line::new("Remove…", move |shell, window, cx| {
+            let state = &shell.hub.read(cx).index.state;
+            let its = state.connectors_only_for(id);
+            let its = its.map(|id| state.connectors[&id].name.clone());
+            let what = what_goes_with_it(its.collect());
             shell.confirm_removal(
                 format!("Remove {remove}?"),
-                "It's gone from meh on every device. Its folders and its threads' branches stay put.",
+                what,
                 vec![],
                 "Remove project",
                 then(move |shell, window, cx| {
@@ -228,140 +228,34 @@ impl Shell {
         });
         section("Worktrees", rows)
     }
+}
 
-    fn render_servers(
-        &self,
-        id: ProjectId,
-        servers: &BTreeMap<String, McpServer>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rows: Vec<_> = servers
-            .iter()
-            .enumerate()
-            .map(|(at, (name, server))| {
-                let what = match server {
-                    McpServer::Command { command, args, .. } => {
-                        [std::slice::from_ref(command), args].concat().join(" ")
-                    }
-                    McpServer::Http { url, .. } => url.clone(),
-                };
-                let (own, server) = (name.clone(), server.clone());
-                let more = ui::more(("server", at), &self.spots, &self.holes, cx).on_click(
-                    cx.listener(move |shell, _, window, cx| {
-                        shell.show_server_menu(
-                            id,
-                            own.clone(),
-                            server.clone(),
-                            shell.spots.menu(("server", at)),
-                            window,
-                            cx,
-                        );
-                    }),
-                );
-                Row::new(name.clone())
-                    .icon("plug", cx)
-                    .code(what)
-                    .control(more)
-                    .render(cx)
-            })
-            .collect();
-        section("Only for this project", rows)
-    }
+fn what_goes_with_it(mut connectors: Vec<String>) -> String {
+    connectors.sort_by_key(|name| name.to_lowercase());
+    let also = match connectors.len() {
+        0 => String::new(),
+        1 => format!(" Its connector {} goes too.", connectors[0]),
+        _ => format!(" Its connectors {} go too.", words::all(&connectors)),
+    };
+    format!(
+        "It's gone from meh on every device.{also} Its folders and its threads' branches stay put."
+    )
+}
 
-    fn show_server_menu(
-        &mut self,
-        id: ProjectId,
-        name: String,
-        server: McpServer,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let secrets: Vec<String> = match &server {
-            McpServer::Command { secrets, .. } => secrets.clone(),
-            McpServer::Http { secrets, .. } => secrets.values().cloned().collect(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn removing_a_project_names_the_connectors_that_go_with_it() {
+        let says = |names: &[&str]| {
+            let names = names.iter().map(ToString::to_string);
+            what_goes_with_it(names.collect())
         };
-        let mut lines = vec![];
-        for secret in secrets {
-            let server = name.clone();
-            lines.push(Line::new(
-                format!("Set {secret}…"),
-                move |shell, window, cx| {
-                    shell.set_key(id, server.clone(), secret.clone(), window, cx)
-                },
-            ));
-        }
-        let own = name.clone();
-        lines.push(Line::new("Add a secret…", move |shell, window, cx| {
-            let name = own.clone();
-            let title = match &server {
-                McpServer::Command { .. } => {
-                    "Which environment variable? Something like LINEAR_API_KEY."
-                }
-                McpServer::Http { .. } => "Which header? Something like Authorization.",
-            };
-            shell.ask_for(
-                title,
-                "",
-                "Continue",
-                move |shell, secret, window, cx| {
-                    shell.set_key(id, name.clone(), secret, window, cx);
-                },
-                window,
-                cx,
-            );
-        }));
-        lines.push(Line {
-            danger: true,
-            ..Line::new("Remove…", move |shell, window, cx| {
-                let gone = RemoveProjectServer {
-                    project: id,
-                    name: name.clone(),
-                };
-                shell.confirm_removal(
-                    format!("Remove {name}?"),
-                    "Agents lose its tools in this project.",
-                    vec![],
-                    "Remove connector",
-                    then(move |shell, _, cx| shell.change(gone.clone(), cx)),
-                    window,
-                    cx,
-                );
-            })
-        });
-        self.show_menu(at, lines, window, cx);
-    }
-
-    fn set_key(
-        &mut self,
-        project: ProjectId,
-        server: String,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = format!(
-            "What's {name}? Your gateway keeps it for every device that runs this project."
-        );
-        self.ask_for_secret(
-            title,
-            move |shell, value, _, cx| {
-                let Some(link) = shell.link(cx) else {
-                    return Answer::Done;
-                };
-                Answer::Waits(Wait {
-                    on: link.ask(SetProjectKey {
-                        project,
-                        server: server.clone(),
-                        name: name.clone(),
-                        value: Hidden(value),
-                    }),
-                    to: format!("save {name}"),
-                    then: then(|_, _, _| {}),
-                })
-            },
-            window,
-            cx,
-        );
+        assert!(!says(&[]).contains("connector"));
+        assert!(says(&["Sentry"]).contains("Its connector Sentry goes too."));
+        let several = says(&["Sentry", "linear"]);
+        assert!(several.contains("Its connectors linear and Sentry go too."));
     }
 }

@@ -664,7 +664,7 @@ mod tests {
         api::{Scope, agents::ModelsSaid},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, McpServer},
+        shared::{Connector, For, McpServer},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId, ProfileId},
@@ -845,7 +845,7 @@ mod tests {
                 args: vec![],
                 secrets: vec![secret.into()],
             },
-            group: None,
+            is_for: For::Every,
         }
     }
 

@@ -4,9 +4,9 @@ use super::{
 };
 use crate::secrets::{
     GITHUB, chatgpt_account, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt,
-    is_sign_in, profile_key, secret_name,
+    is_sign_in, profile_key,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProfileId, ProjectId};
+use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -61,10 +61,6 @@ pub enum SecretId {
     ChatGpt {
         account: String,
     },
-    Project {
-        project: ProjectId,
-        name: String,
-    },
     Connector {
         connector: ConnectorId,
         name: String,
@@ -80,7 +76,6 @@ impl fmt::Display for SecretId {
             Self::GitHub => GITHUB.to_owned(),
             Self::Key { profile } => profile_key(*profile),
             Self::ChatGpt { account } => chatgpt_name(account),
-            Self::Project { project, name } => secret_name(*project, name),
             Self::Connector { connector, name } => connector_secret(*connector, name),
             Self::SignIn { connector } => connector_sign_in(*connector),
         })

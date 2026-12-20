@@ -7,7 +7,7 @@ use crate::{
     },
     load::Load,
     pairing::DeviceKind,
-    shared::{Connector, Device, Project, State, Where, shares},
+    shared::{Connector, Device, For, Project, State, Where, shares},
 };
 use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
@@ -192,7 +192,22 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
 }
 
 pub fn could_get_connector(device: &Device, connector: &Connector) -> bool {
-    device.may_have_keys() && !device.is_outdated() && shares(&connector.group, &device.group)
+    let reaches_it = match &connector.is_for {
+        For::Every => device.group.is_none(),
+        For::Group(group) => device.group.as_ref().is_none_or(|its| its == group),
+        For::Project(_) => false,
+    };
+    reaches_it && device.may_have_keys() && !device.is_outdated()
+}
+
+pub fn may_try_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
+    let its = index.state.connectors.get(&connector);
+    let its_project = its.and_then(|its| its.is_for.project());
+    let has_it = |project: ProjectId| {
+        let info = index.workers.get(&id);
+        info.is_some_and(|info| info.projects.has.contains(&project))
+    };
+    its_project.is_none_or(has_it) && gets_connector(index, id, connector)
 }
 
 pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {
@@ -625,10 +640,11 @@ pub fn suits(state: &State, project: ProjectId, profile: ProfileId) -> bool {
 pub fn groups(state: &State) -> BTreeSet<String> {
     let projects = state.real_projects().map(|(_, it)| &it.group);
     let profiles = state.profiles.values().map(|it| &it.group);
-    let connectors = state.connectors.values().map(|it| &it.group);
     let devices = state.devices.values().map(|it| &it.group);
-    let all = projects.chain(profiles).chain(connectors).chain(devices);
-    all.flatten().cloned().collect()
+    let all = projects.chain(profiles).chain(devices).flatten();
+    let connectors = state.connectors.values();
+    let connectors = connectors.filter_map(|it| it.is_for.group());
+    all.chain(connectors).cloned().collect()
 }
 
 pub fn group(state: &State, typed: &str) -> Result<String, String> {
@@ -675,7 +691,7 @@ mod tests {
             agents::{ModelsOf, Offered},
         },
         keys::DeviceKey,
-        shared::{Connector, McpServer, Profile},
+        shared::{Connector, For, McpServer, Profile},
     };
     use meh_proto::extension::{Kept, Package};
     use meh_proto::{
@@ -1345,7 +1361,7 @@ mod tests {
         let its = Connector {
             name: "Sentry".into(),
             server: now.clone(),
-            group: None,
+            is_for: For::Every,
         };
         bench.index.state.connectors.insert(connector, its);
         let project = bench.index.state.projects.get_mut(&bench.project);
@@ -1371,5 +1387,46 @@ mod tests {
         );
         let before = at("https://mcp.sentry.dev/old").mark();
         assert_eq!(looks(second, 8, before), [first]);
+    }
+    #[test]
+    fn a_command_for_one_project_is_only_tried_where_that_project_is() {
+        let mut bench = Bench::new();
+        let connector = ConnectorId::made_at(1);
+        let (here, could) = (bench.computer("atlas", &[]), bench.computer("forge", &[]));
+        let project = bench.project;
+        bench.project().remote = Some("git@github.com:acme/api.git".into());
+        bench.index.state.connectors.insert(
+            connector,
+            Connector {
+                name: "Notes".into(),
+                server: McpServer::Command {
+                    command: "./notes".into(),
+                    args: vec![],
+                    secrets: vec![],
+                },
+                is_for: For::Project(project),
+            },
+        );
+        bench.index.state.share_connectors();
+        let info = bench.index.workers.get_mut(&here).unwrap();
+        info.projects.has.insert(project);
+        bench
+            .index
+            .workers
+            .get_mut(&could)
+            .unwrap()
+            .projects
+            .has
+            .clear();
+        let tries =
+            |bench: &Bench| [here, could].map(|id| may_try_connector(&bench.index, id, connector));
+        assert!(gets_connector(&bench.index, could, connector));
+        assert_eq!(tries(&bench), [true, false]);
+        let its = bench.index.state.connectors.get_mut(&connector).unwrap();
+        let device = &bench.index.state.devices[&could];
+        assert!(!could_get_connector(device, its));
+        its.is_for = For::Every;
+        assert!(could_get_connector(device, its));
+        assert_eq!(tries(&bench), [true, true]);
     }
 }

@@ -151,9 +151,9 @@ fn only_so_many_are_wanted_and_the_popular_ones_always_are() {
         let server = json!({"type": "http", "url": format!("https://mcp{at}.acme.dev/")});
         let one = NewConnector {
             connector: ConnectorId::made_at(at),
-            name: "One".into(),
+            name: format!("One {at}"),
             server: from_value(server).unwrap(),
-            group: None,
+            is_for: shared::For::Every,
         };
         state.show(&one, 1).unwrap();
     }

@@ -63,7 +63,7 @@ impl Shell {
             name: GITHUB.into(),
             from: None,
             leads_to: LeadsTo::Host(GITHUBS_SITE.to_owned()),
-            group: None,
+            only_for: None,
             mark,
             words,
             has_failed: false,
@@ -107,6 +107,7 @@ impl Shell {
             needs_you: is_needed,
             tools,
             offers,
+            takes_a_token,
             ..
         } = shown.github;
         let github = self.hub.read(cx).index.github.clone();
@@ -132,11 +133,18 @@ impl Shell {
             false => row,
         };
 
-        let has_none = tools.is_empty();
+        let takes_a_token = takes_a_token.is_some();
         let where_it_goes = self
             .where_it_goes(cx)
-            .filter(|_| has_none || !offers.is_empty());
-        let refused = tools.iter().find(|it| self.wants_another_token(it));
+            .filter(|_| takes_a_token || !offers.is_empty());
+        let connectors = &self.hub.read(cx).index.state.connectors;
+        let adds_to = &self.fields.connectors.adds_to;
+        let is_its = |it: &Connector| {
+            let its = connectors.get(&it.id);
+            its.is_some_and(|its| its.is_for == *adds_to)
+        };
+        let mut refused = tools.iter();
+        let refused = refused.find(|it| is_its(it) && self.wants_another_token(it));
         let refused = refused.map(|it| it.id);
         let mut rows: Vec<_> = tools
             .into_iter()
@@ -145,7 +153,7 @@ impl Shell {
         for offer in offers {
             let place = offer.place.clone().unwrap_or_default();
             let row = Row::new("Found on your devices").detail(format!("From {place}"));
-            let row = row.show_some(offer.is.group.clone().map(|group| ui::tag(group, true, cx)));
+            let row = row.show_some(offer.only_for.clone().map(|name| ui::tag(name, true, cx)));
             let add = ui::button(
                 SharedString::from(offer.is.id.clone()),
                 "Add",
@@ -157,7 +165,7 @@ impl Shell {
             );
             rows.push(row.control(add).render(cx));
         }
-        if let Some(made_at) = made_at.filter(|_| has_none || refused.is_some()) {
+        if let Some(made_at) = made_at.filter(|_| takes_a_token || refused.is_some()) {
             let make = ui::button("make-token", "Make one", Weight::Plain, cx)
                 .on_click(move |_, _, cx| cx.open_url(&made_at))
                 .named("Make a token on GitHub");
@@ -215,12 +223,12 @@ impl Shell {
         let Some(offer) = self.shown_connectors(cx).github.takes_a_token else {
             return;
         };
-        let group = self.fields.connectors.adds_to.clone();
+        let is_for = self.fields.connectors.adds_to.clone();
         let key = NewKey {
             name: None,
             value: Hidden(token),
         };
-        self.set_up_connector(&offer, None, group, Some(key), window, cx);
+        self.set_up_connector(&offer, None, is_for, Some(key), window, cx);
     }
 
     fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {

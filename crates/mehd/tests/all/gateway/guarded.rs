@@ -99,7 +99,7 @@ async fn only_a_client_sets_up_connectors_and_their_secrets() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    let (connector, project) = (ConnectorId::made_at(1), ProjectId::made_at(1));
+    let connector = ConnectorId::made_at(1);
     let server = McpServer::Http {
         url: "https://mcp.example.com".into(),
         secrets: [("Authorization".to_owned(), "TOKEN".to_owned())].into(),
@@ -115,7 +115,6 @@ async fn only_a_client_sets_up_connectors_and_their_secrets() {
     let secret = json!({"name": "TOKEN", "value": "its-own"});
     let redirect = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
     for (path, body) in [
-        (format!("/v1/projects/{project}/secrets"), &secret),
         (format!("/v1/connectors/{connector}/secrets"), &secret),
         (format!("/v1/connectors/{connector}/sign-in"), &redirect),
     ] {

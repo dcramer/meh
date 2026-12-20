@@ -12,10 +12,7 @@ use crate::{
             db::{Stored, json, parse},
         },
     },
-    secrets::{
-        GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles,
-        project_secrets,
-    },
+    secrets::{GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles},
 };
 use meh_link::shared::{Device, Diagnostics, Project, Refused, State};
 use meh_proto::{
@@ -55,7 +52,7 @@ const EXTENSION: &str = "extension";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const THE_ONLY_ONE: &str = "";
-const WORKED_OUT: [&str; 4] = ["connectors", "allowed", "rules", "archiving"];
+const WORKED_OUT: [&str; 5] = ["connectors", "servers", "allowed", "rules", "archiving"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Id {
@@ -478,11 +475,9 @@ pub fn went<K: Copy + Ord, V>(before: &BTreeMap<K, V>, now: &BTreeMap<K, V>) -> 
 pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let keys = state.profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(*id, profile));
-    let servers = state.projects.iter();
-    let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
     let connectors = state.connectors.iter();
     let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
     let github = std::iter::once(GITHUB.to_owned());
-    let used = keys.chain(servers).chain(connectors).chain(github);
+    let used = keys.chain(connectors).chain(github);
     used.collect()
 }

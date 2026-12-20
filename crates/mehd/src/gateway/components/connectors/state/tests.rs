@@ -34,7 +34,7 @@ fn shown(index: &Index, server: McpServer) -> ConnectorState {
     let its = Connector {
         name: "Linear".into(),
         server,
-        group: None,
+        is_for: meh_link::shared::For::Every,
     };
     let mut index = index.clone();
     index.state.connectors.insert(connector(), its.clone());

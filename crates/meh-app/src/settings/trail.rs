@@ -78,7 +78,7 @@ fn crumb(
 #[cfg(test)]
 mod tests {
     use super::{At, Page};
-    use meh_proto::id::{ConnectorId, DeviceId};
+    use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 
     fn names(at: At) -> Vec<&'static str> {
         at.above().into_iter().map(|(name, _)| name).collect()
@@ -91,6 +91,8 @@ mod tests {
         let tools = At::ConnectorTools(ConnectorId::made_at(1));
         assert_eq!(names(tools), ["Connectors"]);
         assert_eq!(names(At::FoundConnectors), ["Connectors"]);
+        let adding = At::AddConnector(ProjectId::made_at(1));
+        assert_eq!(names(adding), ["Projects"]);
         assert_eq!(names(At::Credits), ["General"]);
         assert_eq!(names(At::Licenses), ["General", "Credits"]);
     }

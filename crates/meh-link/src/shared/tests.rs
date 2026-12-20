@@ -45,9 +45,11 @@ fn an_older_app_can_still_read_a_project() {
     for list in ["allowed", "rules"] {
         assert_eq!(project[list], serde_json::json!([]), "{list}");
     }
+    assert_eq!(project["servers"], json!({}));
     assert_eq!(project["archiving"]["merged_after_ms"], 60 * 60 * 1000);
     let mut older = project;
     older["allowed"] = serde_json::json!([ProfileId::made_at(1)]);
+    older["servers"] = json!({"docs": {"type": "command", "command": "docs"}});
     older["rules"] = serde_json::json!([{"when": "**", "note": "Test it."}]);
     let read: Project = serde_json::from_value(older).unwrap();
     assert_eq!(read, Project::default());

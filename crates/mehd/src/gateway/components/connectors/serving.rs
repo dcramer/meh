@@ -148,10 +148,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     let settings = step.settings();
     let connectors = settings.connectors.keys();
     let connectors: Vec<_> = connectors.filter_map(|id| of(settings, *id)).collect();
-    let projects = settings.projects.keys();
-    let own = projects.flat_map(|project| serving(settings, *project, vec![], None));
-    let own: Vec<_> = own.filter(Serving::is_a_service).collect();
-    let keys: BTreeSet<_> = connectors.iter().chain(&own).map(Serving::key).collect();
+    let keys: BTreeSet<_> = connectors.iter().map(Serving::key).collect();
     let ids: BTreeSet<_> = connectors
         .iter()
         .filter_map(Serving::connector_id)
@@ -197,7 +194,6 @@ fn knows(gateway: &Gateway, serving: &Serving, change: impl FnOnce(&mut Known)) 
             let is_there = |its: &Serving| its.key() == key;
             let is_there = match serving.source {
                 Source::Connector(id) => of(step.settings(), id).is_some_and(|it| is_there(&it)),
-                Source::Project(id) => serving_in(step.settings(), id).iter().any(is_there),
                 Source::Extension { .. } => false,
             };
             if !is_there {

@@ -15,7 +15,7 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::Connector,
+    shared::{Connector, For},
 };
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
@@ -35,7 +35,7 @@ pub struct Row {
     pub host: Option<String>,
     pub site: Option<String>,
     pub known_as: Option<String>,
-    pub group: Option<String>,
+    pub only_for: Option<String>,
     pub way_in: WayIn,
     pub in_the_menu: Vec<Act>,
     pub wants_sign_in: Option<&'static str>,
@@ -82,6 +82,27 @@ pub fn rows(index: &Index) -> Vec<Row> {
     rows
 }
 
+pub fn rows_of(index: &Index, project: ProjectId) -> Vec<(Row, String)> {
+    let its = index.state.projects.get(&project);
+    let its = its.into_iter().flat_map(|its| &its.connectors);
+    let its = its.filter_map(|id| {
+        let connector = index.state.connectors.get(id)?;
+        let is_for = match connector.is_for {
+            For::Project(_) => "Only here".to_owned(),
+            ref other => used_by(index, other),
+        };
+        Some((row(index, *id, connector), is_for))
+    });
+    let mut rows: Vec<_> = its.collect();
+    rows.sort_by_key(|(row, _)| row.name.to_lowercase());
+    rows
+}
+
+pub fn used_by(index: &Index, is_for: &For) -> String {
+    let name = is_for.name(&index.state);
+    name.unwrap_or_else(|| "Every project".to_owned())
+}
+
 pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     let state = index.connectors.get(&id).cloned();
     let state = state.unwrap_or_else(|| unheard_of(connector));
@@ -96,7 +117,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
         host: servers::host_alone(&connector.server),
-        group: connector.group.clone(),
+        only_for: connector.is_for.name(&index.state),
         in_the_menu: in_the_menu(&state, &way_in),
         wants_sign_in: wants_sign_in(&state),
         was_never_signed_in,
@@ -157,6 +178,7 @@ pub struct Offer {
     pub is: api::Offer,
     pub source: Option<Source>,
     pub place: Option<String>,
+    pub only_for: Option<String>,
 }
 
 impl Offer {
@@ -172,8 +194,13 @@ impl Offer {
             OfferFrom::Known | OfferFrom::Unknown => None,
         };
         let source = is.is_found().then(|| Source::of(index, &is.from));
-        let is = is.clone();
-        Self { is, source, place }
+        let is_for = is.is_for.as_ref();
+        Self {
+            only_for: is_for.and_then(|is_for| is_for.name(&index.state)),
+            is: is.clone(),
+            source,
+            place,
+        }
     }
 
     pub fn brings_its_key_from(&self) -> Option<String> {
@@ -227,11 +254,11 @@ fn place(index: &Index, file: &str, on: DeviceId, project: Option<ProjectId>) ->
 pub struct JustAdded {
     pub id: ConnectorId,
     pub offer: Option<api::Offer>,
-    pub group: Option<String>,
+    pub is_for: For,
 }
 
 impl JustAdded {
-    fn drawn(&self) -> Option<Row> {
+    fn drawn(&self, index: &Index) -> Option<Row> {
         let offer = self.offer.as_ref()?;
         let agreed = offer.ask_first.as_ref();
         Some(Row {
@@ -242,7 +269,7 @@ impl JustAdded {
             known_as: offer.known_as.clone(),
             host: None,
             site: offer.site.clone(),
-            group: self.group.clone(),
+            only_for: self.is_for.name(&index.state),
             way_in: WayIn::default(),
             in_the_menu: vec![],
             wants_sign_in: None,
@@ -301,13 +328,20 @@ impl Shown {
     }
 }
 
-pub fn shown(index: &Index, offers: &[api::Offer], just_added: &[JustAdded]) -> Shown {
+pub fn shown(
+    index: &Index,
+    offers: &[api::Offer],
+    adds_to: &For,
+    just_added: &[JustAdded],
+) -> Shown {
     let is_githubs = |it: &Row| it.known_as.as_deref() == Some(GITHUB);
     let all = with_just_added(index, just_added).into_iter();
     let (tools, yours): (Vec<_>, Vec<_>) = all.partition(is_githubs);
     let is_taken = |offer: &api::Offer| {
-        let mut added = just_added.iter().filter_map(|it| it.offer.as_ref());
-        added.any(|its| its.id == offer.id)
+        let is_for = offer.is_for.as_ref().unwrap_or(adds_to);
+        let is_it = |its: &api::Offer| its.id == offer.id;
+        let mut added = just_added.iter();
+        added.any(|it| it.is_for == *is_for && it.offer.as_ref().is_some_and(is_it))
     };
     let offers = offers.iter().filter(|offer| !is_taken(offer));
     let offers = offers.map(|offer| Offer::of(index, offer));
@@ -348,7 +382,7 @@ fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
     let before = rows(index).into_iter().filter(|row| !is_new(row.id));
     let new = just_added.iter().filter_map(|it| {
         let there = index.state.connectors.get(&it.id);
-        there.map_or_else(|| it.drawn(), |there| Some(row(index, it.id, there)))
+        there.map_or_else(|| it.drawn(index), |there| Some(row(index, it.id, there)))
     });
     before.chain(new).collect()
 }
@@ -403,11 +437,11 @@ mod tests {
     pub(super) fn with(server: McpServer) -> (Index, ConnectorId) {
         let (mut index, id) = (Index::default(), ConnectorId::made_at(1));
         let name = "Linear".to_owned();
-        let group = None;
+        let is_for = For::Every;
         let connector = Connector {
             name,
             server,
-            group,
+            is_for,
         };
         index.state.connectors.insert(id, connector);
         (index, id)
@@ -603,7 +637,7 @@ mod tests {
         JustAdded {
             id,
             offer: Some(offer),
-            group: Some("Work".into()),
+            is_for: For::Group("Work".into()),
         }
     }
 
@@ -669,7 +703,7 @@ mod tests {
     #[test]
     fn github_says_in_a_few_words_what_it_waits_for() {
         let mut index = Index::default();
-        let state = |index: &Index| shown(index, &[], &[]).github.state;
+        let state = |index: &Index| shown(index, &[], &For::Every, &[]).github.state;
         assert_eq!(state(&index), None);
         let remote = Some("git@github.com:acme/calc.git".into());
         let calc = Project {
@@ -690,7 +724,7 @@ mod tests {
     fn there_is_one_github_with_its_tools_inside() {
         let mut index = Index::default();
         let offers = [known(GITHUB), githubs(in_settings("Codex", None))];
-        let see = |index: &Index| shown(index, &offers, &[]);
+        let see = |index: &Index| shown(index, &offers, &For::Every, &[]);
         let there = see(&index);
         let [offer] = &there.offers[..] else {
             panic!("one GitHub");
@@ -716,12 +750,12 @@ mod tests {
             ..is(api::WayIn::Nothing)
         };
         index.connectors.insert(id, state);
-        let there = shown(&index, &[], &[]);
+        let there = shown(&index, &[], &For::Every, &[]);
         assert!(there.yours.is_empty() && there.github.is_yours);
         assert_eq!(there.github.about, "Tools for agents");
         assert_eq!(there.github.tools[0].id, id);
         index.github.who = Some("dana".into());
-        let about = shown(&index, &[], &[]).github.about;
+        let about = shown(&index, &[], &For::Every, &[]).github.about;
         assert_eq!(about, "Pull requests and tools");
     }
 
@@ -729,7 +763,12 @@ mod tests {
     fn one_that_is_only_called_github_is_a_connector_like_any_other() {
         let (mut index, id) = with(remote(false));
         index.state.connectors.get_mut(&id).unwrap().name = GITHUB.into();
-        let there = shown(&index, &[found(GITHUB, in_repository(None))], &[]);
+        let there = shown(
+            &index,
+            &[found(GITHUB, in_repository(None))],
+            &For::Every,
+            &[],
+        );
         assert_eq!(there.yours[0].id, id);
         assert!(there.github.tools.is_empty() && there.github.offers.is_empty());
         assert!(there.offers.is_empty());
@@ -747,12 +786,15 @@ mod tests {
             JustAdded {
                 id: ConnectorId::made_at(7),
                 offer: None,
-                group: None,
+                is_for: For::Every,
             },
         ];
         let offers = [known("Notion"), known("Sentry"), found("board", from)];
+        let work = For::Group("Work".into());
+        let for_others = shown(&index, &offers, &For::Every, &just_added);
+        assert!(for_others.still_offers("known-sentry"), "Work alone has it");
         let check = |index: &Index| {
-            let there = shown(index, &offers, &just_added);
+            let there = shown(index, &offers, &work, &just_added);
             let yours: Vec<_> = there.yours.iter().map(|row| &*row.name).collect();
             assert_eq!(yours, ["Linear", "Sentry", "board"]);
             assert_eq!(names(&there.offers), ["Notion"]);
@@ -763,17 +805,17 @@ mod tests {
         };
         let there = check(&index);
         assert!(there.yours[1].is_being_tried && !there.yours[0].is_being_tried);
-        assert_eq!(there.yours[1].group.as_deref(), Some("Work"));
+        assert_eq!(there.yours[1].only_for.as_deref(), Some("Work"));
         for (id, name) in [(sentry, "Sentry"), (board, "board")] {
             let connector = Connector {
                 name: name.into(),
                 server: remote(true),
-                group: None,
+                is_for: For::Every,
             };
             index.state.connectors.insert(id, connector);
             check(&index);
         }
-        let there = shown(&index, &offers, &[]);
+        let there = shown(&index, &offers, &For::Every, &[]);
         assert_eq!(
             there.all_offers().count(),
             3,
@@ -805,7 +847,7 @@ mod tests {
             with_a_key(in_repository(Some(project)), "theirs"),
             found("new", OfferFrom::Unknown),
         ];
-        let there = shown(&index, &offers, &[]);
+        let there = shown(&index, &offers, &For::Every, &[]);
         assert_eq!(names(&there.offers), ["Linear", "Notion"]);
         let keys = |offers: &[Offer]| {
             let keys = offers.iter().map(Offer::brings_its_key_from);
@@ -829,9 +871,59 @@ mod tests {
     }
 
     #[test]
+    fn a_project_says_who_else_has_what_its_agents_get() {
+        let (mut index, everyones) = with(remote(false));
+        let project = ProjectId::made_at(1);
+        let web = Project {
+            name: "web".into(),
+            group: Some("Work".into()),
+            ..Project::default()
+        };
+        index.state.projects.insert(project, web);
+        let mut add = |at, name: &str, is_for: For| {
+            let connector = Connector {
+                name: name.into(),
+                server: remote(false),
+                is_for,
+            };
+            let id = ConnectorId::made_at(at);
+            index.state.connectors.insert(id, connector);
+            id
+        };
+        let own = add(2, "Sentry", For::Project(project));
+        let shadowed = add(3, "Sentry", For::Every);
+        let works = add(4, "board", For::Group("Work".into()));
+        add(5, "Notes", For::Group("Home".into()));
+        index.state.share_connectors();
+        let all = rows_of(&index, project);
+        let all: Vec<_> = all.iter().map(|(row, by)| (row.id, by.as_str())).collect();
+        let expected = [
+            (works, "Work"),
+            (everyones, "Every project"),
+            (own, "Only here"),
+        ];
+        assert_eq!(all, expected);
+        let tag = |id| {
+            rows(&index)
+                .into_iter()
+                .find(|it| it.id == id)
+                .unwrap()
+                .only_for
+        };
+        assert_eq!(tag(own).as_deref(), Some("web"));
+        assert_eq!(tag(works).as_deref(), Some("Work"));
+        assert_eq!(tag(shadowed), None);
+    }
+
+    #[test]
     fn github_is_yours_as_soon_as_its_tools_are_added() {
         let just_added = [added(ConnectorId::made_at(1), known(GITHUB))];
-        let there = shown(&Index::default(), &[known(GITHUB)], &just_added);
+        let there = shown(
+            &Index::default(),
+            &[known(GITHUB)],
+            &just_added[0].is_for,
+            &just_added,
+        );
         assert!(there.github.is_yours && there.yours.is_empty());
         assert!(there.offers.is_empty() && there.github.tools[0].takes_a_token);
     }
@@ -842,7 +934,7 @@ mod tests {
         let another = Connector {
             name: "Board".into(),
             server: remote(false),
-            group: None,
+            is_for: For::Every,
         };
         let connectors = &mut index.state.connectors;
         connectors.insert(ConnectorId::made_at(2), another);

@@ -3,7 +3,7 @@ mod page;
 use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
-    groups::PickGroup,
+    groups::PickFor,
     look::look,
     names::Named as _,
     over::{Line, then},
@@ -12,8 +12,8 @@ use crate::{
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
-use meh_client::connectors::Offer;
-use meh_link::{api::connectors::Agree, place};
+use meh_client::connectors::{self, Offer};
+use meh_link::{api::connectors::Agree, place, shared::For};
 pub(super) use page::Seen;
 use std::rc::Rc;
 
@@ -64,25 +64,26 @@ impl Shell {
 
     pub(super) fn where_it_goes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let now = self.fields.connectors.adds_to.clone();
-        if now.is_none() && place::groups(&self.hub.read(cx).index.state).is_empty() {
-            return None;
-        }
-        let words = match &now {
-            Some(group) => format!("For {group}"),
-            None => "For every project".to_owned(),
-        };
-        let pick: PickGroup = Rc::new(|shell, group, cx| {
-            shell.fields.connectors.adds_to = group;
+        let words = format!("For {}", self.who_gets_it(&now, cx)?);
+        let pick: PickFor = Rc::new(|shell, is_for, cx| {
+            shell.fields.connectors.adds_to = is_for;
+            shell.look_for_offers(cx);
             cx.notify();
         });
         let select = ui::select("adds-to", None, words, &self.spots, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                let at = shell.spots.menu("adds-to");
-                let lines = shell.group_lines(now.as_ref(), "For every project", &pick, cx);
-                shell.show_menu_of("groups", at, lines, window, cx)
-            },
+            move |shell, _, window, cx| shell.show_who_uses_it("adds-to", &now, &pick, window, cx),
         ));
         Some(select.into_any_element())
+    }
+
+    fn who_gets_it(&self, is_for: &For, cx: &App) -> Option<String> {
+        let index = &self.hub.read(cx).index;
+        match is_for {
+            For::Every => {
+                (!place::groups(&index.state).is_empty()).then(|| "every project".to_owned())
+            }
+            _ => Some(connectors::used_by(index, is_for)),
+        }
     }
 
     fn room_in_a_cell(&self, columns: usize, window: &Window) -> f32 {
@@ -111,6 +112,7 @@ impl Shell {
             }
         };
         let needs = offer.needs_first();
+        let is_for_one = matches!(self.at, At::AddConnector(_));
         let tip = [Some(&*says), needs.as_deref()];
         let tip = tip.into_iter().flatten().collect::<Vec<_>>().join(". ");
         let described = SharedString::from(format!("{tip}. {}", host.as_str()));
@@ -120,7 +122,7 @@ impl Shell {
             name: name.clone().into(),
             from: self.says_where_from(&offer),
             leads_to: host,
-            group: offer.is.group.clone(),
+            only_for: offer.only_for.clone().filter(|_| !is_for_one),
             mark: None,
             words: needs.map(SharedString::from),
             has_failed: false,
@@ -188,14 +190,14 @@ impl Shell {
         };
         let taken = offer.clone();
         let take = then(move |shell, window, cx| shell.add_at_once(&taken, None, window, cx));
-        let group = offer.is.group.as_ref();
-        let group = group.or(self.fields.connectors.adds_to.as_ref());
-        let has_groups = !place::groups(&self.hub.read(cx).index.state).is_empty();
-        let is_for = match group {
-            Some(group) => Some(group.as_str()),
-            None => has_groups.then_some("every project"),
-        };
-        let (says, shows) = what_you_agree_to(offer.place.as_deref(), agree, is_for);
+        let is_for = offer.is.is_for.as_ref();
+        let is_for = is_for.unwrap_or(&self.fields.connectors.adds_to);
+        let who = self.who_gets_it(is_for, cx);
+        let who = who.map(|who| match is_for {
+            For::Project(_) => format!("only for {who}"),
+            _ => format!("for {who}"),
+        });
+        let (says, shows) = what_you_agree_to(offer.place.as_deref(), agree, who.as_deref());
         let title = format!("Add {}?", offer.is.name);
         self.confirm_with(title, says, shows, "Add", take, window, cx);
         self.has_to_be_read_first();
@@ -209,8 +211,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.shown_connectors(cx).still_offers(&offer.is.id) {
-            let group = self.fields.connectors.adds_to.clone();
-            self.set_up_connector(offer, place, group, None, window, cx);
+            let is_for = self.fields.connectors.adds_to.clone();
+            self.set_up_connector(offer, place, is_for, None, window, cx);
         }
     }
 }
@@ -233,7 +235,7 @@ fn what_you_agree_to(
     agree: &Agree,
     is_for: Option<&str>,
 ) -> (String, Vec<(String, String)>) {
-    let is_for = is_for.map(|it| format!(", for {it}")).unwrap_or_default();
+    let is_for = is_for.map(|it| format!(", {it}")).unwrap_or_default();
     let from = format!("From {}{is_for}.", place.unwrap_or("one of your devices"));
     let (says, what, with) = match agree.runs_as_you {
         true => (
@@ -323,7 +325,7 @@ mod tests {
             &["NODE_OPTIONS", "PATH"],
             true,
         );
-        let (says, shows) = what_you_agree_to(place, &command, Some("Work"));
+        let (says, shows) = what_you_agree_to(place, &command, Some("for Work"));
         let from = "From .mcp.json in calc, for Work. It runs as you.";
         assert_eq!(says, format!("{from} {REAL}"));
         let sets = box_of("Variables it sets", "NODE_OPTIONS\nPATH");
@@ -341,7 +343,7 @@ mod tests {
             isnt_the_real: None,
             ..address
         };
-        let (says, shows) = what_you_agree_to(None, &alone, Some("every project"));
+        let (says, shows) = what_you_agree_to(None, &alone, Some("for every project"));
         assert_eq!(says, "From one of your devices, for every project.");
         assert_eq!(shows.len(), 1);
     }

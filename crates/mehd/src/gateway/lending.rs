@@ -1,5 +1,5 @@
 use super::{Core, components::agents};
-use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, secrets_there};
+use crate::secrets::{account_name, is_chatgpt, key_of, profile_key};
 use meh_link::{
     api::{Lent, order},
     place,
@@ -36,11 +36,6 @@ impl Core {
             .collect();
         let keys = profiles.iter();
         let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
-        let projects = index.state.projects.iter();
-        let servers = projects
-            .filter(|(id, _)| place::runs(index, worker, **id).is_ok())
-            .filter(|(id, _)| place::can_have(index, worker, **id).is_ok())
-            .flat_map(|(id, project)| secrets_there(*id, project));
         let held = |name: String| {
             let kept = match is_chatgpt(&name) {
                 true => agents::token_to_lend(&self.parts.agents, &self.secrets, &name),
@@ -49,7 +44,7 @@ impl Core {
             Some((name, kept?))
         };
         let connectors = self.connectors_for(worker);
-        let all = keys.chain(servers).chain(connectors);
+        let all = keys.chain(connectors);
         let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
         lent.extend(self.as_older_ones_look_for_them(&profiles));
         Lent(lent)
@@ -90,7 +85,7 @@ mod tests {
         api::{Report, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, McpServer},
+        shared::{Connector, For, McpServer},
     };
     use meh_proto::{
         id::{ConnectorId, ProjectId, ThreadId},
@@ -120,7 +115,7 @@ mod tests {
         let connector = Connector {
             name,
             server,
-            group: None,
+            is_for: For::Every,
         };
         let connectors = |change: &dyn Fn(&mut Connectors)| {
             bench.edits(|state| change(&mut state.connectors)).unwrap();

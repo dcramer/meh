@@ -5,13 +5,13 @@ use crate::{
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
-        projects::{RemoveProject, RemoveProjectServer},
+        projects::RemoveProject,
         settings::{Change, ChangeSettings, Grouped, Named},
     },
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device, Diagnostics, McpServer, Project, Setup},
+    shared::{Device, Diagnostics, For, McpServer, Project, Setup},
 };
 use meh_proto::{
     extension::Package,
@@ -74,7 +74,7 @@ impl All {
             connector: self.connector,
             name: name.into(),
             server: server("https://example.com"),
-            group: None,
+            is_for: For::Every,
         }
     }
 
@@ -264,16 +264,6 @@ fn each_other_request_does_the_same_the_second_time() {
     assert_eq!(suspended.why, Some(Concern::CopiedKey));
     assert_eq!(suspended.since_ms, NOW, "not when it was sent again");
     assert_eq!(all.does(&resume(None)), "resumed gpu-01");
-
-    let name = || "board".to_owned();
-    let board = server("https://example.com?key=secret");
-    let its = all.state.projects.get_mut(&project).unwrap();
-    its.servers.insert(name(), board);
-    let gone = RemoveProjectServer {
-        project,
-        name: name(),
-    };
-    assert_eq!(all.does(&gone), "removed the MCP server board of api");
 
     let again = all.adds("Another");
     all.does(&again);

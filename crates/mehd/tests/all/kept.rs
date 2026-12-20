@@ -1,10 +1,10 @@
 use meh_link::{
     pairing::{Bytes, Introduction},
-    shared::{Device, Project},
+    shared::{Connector, Device, Project},
 };
 use meh_proto::{
     hlc::Stamp,
-    id::{DeviceId, ProjectId},
+    id::{ConnectorId, DeviceId, ProjectId},
 };
 use mehd::gateway::changes::{Change, Op};
 use rusqlite::{Connection, OpenFlags, params};
@@ -122,10 +122,10 @@ pub fn older(from: &Path, to: &Path) {
     for (id, project) in rows::<ProjectId, Project>(&now, "project") {
         let name = project.name;
         put(&db, Op::Project { id, name });
-        for (name, server) in project.servers {
-            let server = Some(server);
-            put(&db, Op::ProjectServer { id, name, server });
-        }
+    }
+    for (id, connector) in rows::<ConnectorId, Connector>(&now, "connector") {
+        let Connector { name, server, .. } = connector;
+        put(&db, Op::Connector { id, name, server });
     }
     let secrets = serde_json::to_string(&secrets(from)).unwrap();
     std::fs::write(to.join("secrets.json"), secrets).unwrap();

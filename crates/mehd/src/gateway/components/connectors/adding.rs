@@ -21,7 +21,7 @@ use meh_link::{
         connectors::{AddConnector, AddFrom, Added, NewConnector, NewKey, Next},
     },
     servers::{AUTHORIZATION, secrets},
-    shared::{McpServer, State as Settings},
+    shared::{For, McpServer, State as Settings},
 };
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeSet;
@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 struct New {
     name: String,
     server: McpServer,
-    group: Option<String>,
+    is_for: Option<For>,
     is_offered: bool,
     keys: Vec<NewSecret>,
 }
@@ -76,7 +76,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
             Ok(New {
                 name,
                 server,
-                group: None,
+                is_for: None,
                 is_offered: false,
                 keys: vec![],
             })
@@ -86,7 +86,7 @@ async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -
                 return Ok(New {
                     name: name.to_owned(),
                     server,
-                    group: None,
+                    is_for: None,
                     is_offered: true,
                     keys: vec![],
                 });
@@ -117,7 +117,7 @@ fn from_a_device(taken: Taken) -> New {
     New {
         name: found.offer.name,
         server: found.server,
-        group: found.offer.group,
+        is_for: found.offer.is_for,
         is_offered: true,
         keys: keys.collect(),
     }
@@ -159,10 +159,8 @@ fn next(server: &McpServer, mut has: impl FnMut(&str) -> bool) -> Next {
     }
 }
 
-pub(super) fn a_free_name(settings: &Settings, name: &str) -> String {
-    let taken = settings.connectors.values();
-    let taken: BTreeSet<_> = taken.map(|it| it.name.to_lowercase()).collect();
-    free_name(name, |name| taken.contains(&name.to_lowercase()))
+pub(super) fn a_free_name(settings: &Settings, name: &str, is_for: &For) -> String {
+    free_name(name, |name| settings.is_called(name, is_for).is_some())
 }
 
 fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
@@ -178,19 +176,16 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
     if step.is_gone(connector) {
         return Err(GatewayError::Worker("that connector was removed".into()));
     }
-    if new.is_offered && offers::is_yours(step.settings(), &new.server) {
+    let is_for = new.is_for.clone().unwrap_or_else(|| asked.is_for.clone());
+    if new.is_offered && offers::is_yours(step.settings(), &new.server, &is_for) {
         return Err(GatewayError::Worker("you have that one already".into()));
     }
     let new = New {
-        name: a_free_name(step.settings(), &new.name),
+        name: a_free_name(step.settings(), &new.name, &is_for),
         ..new
     };
     let New {
-        name,
-        server,
-        group,
-        keys,
-        ..
+        name, server, keys, ..
     } = with_what_was_given(new, asked.key.as_ref())?;
     let has: BTreeSet<_> = keys.iter().map(|key| key.name.clone()).collect();
     let next = next(&server, |name| has.contains(name));
@@ -198,7 +193,7 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
         connector,
         name,
         server,
-        group: group.or_else(|| asked.group.clone()),
+        is_for,
     })?;
     for key in keys {
         keys::keep(step, connector, key)?;

@@ -1,3 +1,5 @@
+connector 01HF7YAT014BBA0A3FA64718C3 {"group":null,"name":"tests","project":"01HF7YAT01QN14DTRC7VZ7R8MM","server":{"args":["--all"],"command":"docs","secrets":["TOKEN","OTHER"],"type":"command"}}
+connector 01HF7YAT01B23B5C28CEB561DF {"group":null,"name":"docs-2","project":"01HF7YAT01QN14DTRC7VZ7R8MM","server":{"secrets":{},"sign_in":false,"type":"http","url":"https://docs.acme.dev"}}
 connector 01HF7YAT01DDM3HWMJGWQHZCRM {"name":"docs","server":{"type":"command","command":"docs","args":["--all"],"secrets":["TOKEN","OTHER"]},"group":null}
 connector 01HF7YAT02EQHHP8JDZZR03DFK {"name":"tracker","server":{"type":"http","url":"https://mcp.acme.dev","secrets":{"X-Key":"KEY"},"sign_in":true},"group":"Office"}
 device 01HF7YAT01R5BN36M2PBNPCSDT {"name":"atlas","kind":"computer","key":"gZIMo1RvmminhYuuBnPt0SO_I9Y3LDWKqRkdCg2xvQ8","gateway":{"addresses":["https://atlas:7433","https://10.0.0.2:7433"],"certificate":"AQID"},"tags":[],"group":null,"no_threads":false,"most_turns":null,"concerns":{},"suspended":null}
@@ -15,8 +17,8 @@ profile 01HF7YAT030T1V0G743HYX5TFX {"name":"Codex","harness":"codex","account":{
 profile 01HF7YAT04PJHNP18E4P2BEPWE {"name":"Antigravity","harness":"antigravity","account":{"type":"agent_platform","project":"acme-1","location":"global"},"group":null}
 profile 01HF7YAT05V8MRM07EMHSEJ1YF {"name":"Codex","harness":"codex","account":{"type":"on_device","way":"bedrock"},"group":null}
 profile 01HF7YAT06AS3D965X3ZRK5ZNG {"name":"Codex","harness":"codex","account":{"type":"api_key","organization":"acme","ends":"4f2a"},"group":null}
-project 01HF7YAT01QN14DTRC7VZ7R8MM {"name":"web-app","remote":"git@github.com:acme/api.git","group":"Office","setup":{"script":"npm ci","copy":[".env"],"cleanup":"rm -r tmp"},"limits":{"subthreads":9,"depth":2},"servers":{"docs":{"type":"http","url":"https://docs.acme.dev","secrets":{},"sign_in":false},"tests":{"type":"command","command":"docs","args":["--all"],"secrets":["TOKEN","OTHER"]}},"choices":{"own:quiet":{"shows":"all"}}}
-project 01HF7YAT02A7E08S9ENFS7XZH5 {"name":"chats","is_for_chats":true,"remote":null,"group":null,"setup":{"script":null,"copy":[],"cleanup":null},"limits":{"subthreads":6,"depth":2},"servers":{},"choices":{"own:notes":{"from":"after it was added again"}}}
+project 01HF7YAT01QN14DTRC7VZ7R8MM {"choices":{"own:quiet":{"shows":"all"}},"group":"Office","limits":{"depth":2,"subthreads":9},"name":"web-app","remote":"git@github.com:acme/api.git","setup":{"cleanup":"rm -r tmp","copy":[".env"],"script":"npm ci"}}
+project 01HF7YAT02A7E08S9ENFS7XZH5 {"choices":{"own:notes":{"from":"after it was added again"}},"group":null,"is_for_chats":true,"limits":{"depth":2,"subthreads":6},"name":"chats","remote":null,"setup":{"cleanup":null,"copy":[],"script":null}}
 skills acme/more {"picked":{"only":["review","write"]},"group":"Office"}
 skills acme/skills {"picked":"all","group":null}
 updates  {"off":true}

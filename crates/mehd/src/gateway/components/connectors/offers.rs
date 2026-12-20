@@ -21,7 +21,7 @@ use meh_link::{
     },
     seen,
     servers::{quoted, readable, runs, secrets},
-    shared::{Connector, McpServer, State as Settings, shares},
+    shared::{For, McpServer, State as Settings},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{collections::BTreeMap, time::Duration};
@@ -176,12 +176,12 @@ fn of_known(it: &Popular) -> Offer {
         needs: needs(it),
         has_a_key: false,
         places: places.collect(),
-        group: None,
+        is_for: None,
         ask_first: None,
     }
 }
 
-fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
+fn found(worker: DeviceId, is: &FoundServer) -> Found {
     let listed = as_listed(&is.server);
     let it = listed.as_ref().map(|(it, _)| *it);
     let server = match listed {
@@ -192,13 +192,13 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
     let ask_first = asks_first(&name, &server);
     let mut keys = secrets(&server).into_iter();
     let has_a_key = keys.any(|key| !is.unset.contains(&key));
-    let group = |project: ProjectId| index.state.projects.get(&project)?.group.clone();
-    let group = is.project.and_then(group).filter(|_| ask_first.is_some());
+    let is_for = is.project.filter(|_| ask_first.is_some());
+    let is_for = is_for.map(For::Project);
     let what = (&is.name, &is.server, is.project, &is.from);
     let mark =
         |what: serde_json::Result<Vec<u8>>| sum_of(&what.expect("an offer always serializes"));
     let same_as = mark(serde_json::to_vec(&what));
-    let shown = mark(serde_json::to_vec(&(what, &ask_first, &group, has_a_key)));
+    let shown = mark(serde_json::to_vec(&(what, &ask_first, &is_for, has_a_key)));
     let id = match (it, &ask_first, &server) {
         (Some(it), None, McpServer::Http { url, .. }) => {
             known_id(it, it.sites().iter().find(|site| site.url == url))
@@ -236,7 +236,7 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
         needs,
         has_a_key,
         places: vec![],
-        group,
+        is_for,
         ask_first,
     };
     Found {
@@ -261,36 +261,51 @@ fn each_once(all: Vec<Found>, is_same: impl Fn(&Found, &Found) -> bool) -> Vec<F
     once
 }
 
-pub(super) fn is_yours(settings: &Settings, server: &McpServer) -> bool {
+pub(super) fn is_yours(settings: &Settings, server: &McpServer, is_for: &For) -> bool {
     let mut yours = settings.connectors.values();
-    yours.any(|its| is_same(&its.server, server))
+    yours.any(|its| its.is_for == *is_for && is_same(&its.server, server))
 }
 
-fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
+fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
     let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|info| info.online);
     let mut devices: Vec<_> = there.iter().collect();
     devices.sort_by_key(|(id, _)| !is_online(id));
     let all = devices.into_iter().flat_map(|(worker, its)| {
         let its = its.servers.iter();
-        its.map(|is| found(index, *worker, is))
+        its.map(|is| found(*worker, is))
     });
-    let is_new = |it: &Found| !is_yours(&index.state, &it.server);
+    let goes_to = |it: &Found| it.offer.is_for.clone().unwrap_or_else(|| picked.clone());
+    let is_new = |it: &Found| {
+        let to = goes_to(it);
+        let project = to.project();
+        project.is_none_or(|its| index.state.projects.contains_key(&its))
+            && (picked.project().is_none() || to == *picked)
+            && !is_yours(&index.state, &it.server, &to)
+    };
     let (own, theirs): (Vec<_>, Vec<_>) = all.filter(is_new).partition(|it| it.is_own);
-    let mut own = each_once(own, |one, other| is_same(&one.server, &other.server));
+    let mut own = each_once(own, |one, other| {
+        is_same(&one.server, &other.server) && one.offer.is_for == other.offer.is_for
+    });
     own.retain(|it| !matches!(it.offer.needs, Needs::Token { .. }));
-    let is_in_own = |server: &McpServer| own.iter().any(|it| is_same(&it.server, server));
+    let is_in_own = |server: &McpServer, to: &For| {
+        let mut own = own
+            .iter()
+            .filter(|it| goes_to(it) == *to || it.offer.is_for.is_none());
+        own.any(|it| is_same(&it.server, server))
+    };
     let mut theirs = each_once(theirs, |one, other| one.same_as == other.same_as);
-    theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server));
+    theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server, &goes_to(it)));
     let is_left = |it: &Popular| {
         let has_a_page = it.needs == known::Needs::Token;
-        let is_there =
-            |its: &McpServer| is_yours(&index.state, its) || (is_in_own(its) && !has_a_page);
+        let is_there = |its: &McpServer| {
+            is_yours(&index.state, its, picked) || (is_in_own(its, picked) && !has_a_page)
+        };
         !it.servers().iter().any(is_there)
     };
     let left: Vec<_> = ALL.iter().map(|it| (it, is_left(it))).collect();
     let all = own.into_iter().chain(theirs);
     let (mut found, listed): (Vec<_>, Vec<_>) = all.partition(|it| it.offer.is_found());
-    found.retain(|it| !is_served(&index.state, it));
+    found.retain(|it| !is_served(&index.state, it, &goes_to(it)));
     found.sort_by_cached_key(|it| in_order(index, &it.offer));
     let known = left.into_iter().flat_map(|(it, is_left)| {
         let its = listed.iter().map(|one| &one.offer);
@@ -302,10 +317,9 @@ fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
     known.into_iter().chain(found).collect()
 }
 
-fn is_served(settings: &Settings, found: &Found) -> bool {
-    let reaches_it = |its: &&Connector| shares(&found.offer.group, &its.group);
-    let mut yours = settings.connectors.values().filter(reaches_it);
-    yours.any(|its| already_serves(&its.server, &found.server))
+fn is_served(settings: &Settings, found: &Found, is_for: &For) -> bool {
+    let mut yours = settings.connectors.values();
+    yours.any(|its| its.is_for == *is_for && already_serves(&its.server, &found.server))
 }
 
 fn in_order(index: &Index, offer: &Offer) -> (bool, String, Option<ProjectId>, String) {
@@ -332,7 +346,7 @@ pub async fn get_offers(gateway: Gateway, caller: Caller, asked: GetOffers) -> R
         let there = &view.mine::<State>().found;
         let workers = view.index().workers.keys();
         Offers {
-            offers: offers(view.index(), there),
+            offers: offers(view.index(), there, &asked.is_for),
             silent: workers
                 .filter(|id| !there.contains_key(id))
                 .copied()
@@ -400,11 +414,8 @@ pub(super) async fn take(
     let worker = of.and_then(|of| of.rsplit_once('-')?.0.parse().ok());
     let worker: DeviceId = worker.ok_or_else(changed)?;
     let there = what_is_on(gateway, caller, worker).await?;
-    let found = gateway.with(|core| {
-        let view = core.view();
-        let mut all = there.iter().map(|is| found(view.index(), worker, is));
-        all.find(|it| it.offer.id == offer)
-    });
+    let mut all = there.iter().map(|is| found(worker, is));
+    let found = all.find(|it| it.offer.id == offer);
     let found = found.ok_or_else(changed)?;
     if found.offer.ask_first.is_some() && !has_agreed {
         let why = "nobody agreed to what that runs. Its offer says what that is";

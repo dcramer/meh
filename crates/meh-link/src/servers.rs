@@ -6,6 +6,24 @@ use std::sync::LazyLock;
 pub const AUTHORIZATION: &str = "Authorization";
 const LONGEST_NAME: usize = 40;
 
+pub const CONNECTORS: &str = "connectors";
+
+pub fn plain_name(name: &str) -> String {
+    let plain = |c: char| match c {
+        c if c.is_ascii_alphanumeric() || c == '-' || c == '_' => c,
+        _ => '-',
+    };
+    let name: String = name.chars().map(plain).collect();
+    match &*name {
+        "meh" | CONNECTORS => format!("{name}-server"),
+        _ => name,
+    }
+}
+
+pub fn as_agents_know(name: &str) -> String {
+    plain_name(name).to_ascii_lowercase()
+}
+
 pub fn secrets(server: &McpServer) -> Vec<String> {
     match server {
         McpServer::Command { secrets, .. } => secrets.clone(),
@@ -232,6 +250,13 @@ mod tests {
         ] {
             assert_eq!(shown(url), seen);
         }
+    }
+
+    #[test]
+    fn names_are_ones_agents_take() {
+        assert_eq!(plain_name("Acme bench.tools"), "Acme-bench-tools");
+        assert_eq!(plain_name("meh"), "meh-server");
+        assert_eq!(as_agents_know("Acme bench"), as_agents_know("acme-Bench"));
     }
 
     #[test]

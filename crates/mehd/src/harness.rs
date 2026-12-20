@@ -11,10 +11,9 @@ use crate::{
     door::Door,
     install::npm::Package,
     processes::Environment,
-    proxy::CONNECTORS,
     runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
 };
-use meh_link::release::Version;
+use meh_link::{release::Version, servers::CONNECTORS};
 use meh_proto::{
     content::Block,
     event::ModelChoice,

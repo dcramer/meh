@@ -20,7 +20,7 @@ pub(super) fn is_match(search: &Search, it: &Offer) -> bool {
         Some(&*says),
         Some(host.as_str()),
         needs.as_deref(),
-        it.is.group.as_deref(),
+        it.only_for.as_deref(),
     ];
     search.finds(&it.is.name, &about)
 }

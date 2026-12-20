@@ -1,4 +1,5 @@
 pub mod setting;
+mod used_by;
 
 use crate::{
     concern::{Concern, Suspended},
@@ -19,6 +20,8 @@ use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use url::{Host, Url};
+pub use used_by::For;
+pub(crate) use used_by::as_older_ones_read_it;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
@@ -120,15 +123,6 @@ impl State {
         let is_of = |it: &Profile| it.harness == harness && it.account.is(account);
         let mut profiles = self.profiles.iter();
         profiles.find(|(_, it)| is_of(it)).map(|(id, _)| *id)
-    }
-
-    pub fn share_connectors(&mut self) {
-        let connectors = &self.connectors;
-        for project in self.projects.values_mut() {
-            let has = |connector: &Connector| shares(&project.group, &connector.group);
-            let its = connectors.iter().filter(|(_, connector)| has(connector));
-            project.connectors = its.map(|(id, _)| *id).collect();
-        }
     }
 
     pub fn apply_to_reports(&self) {
@@ -341,7 +335,6 @@ pub struct Project {
     pub group: Option<String>,
     pub setup: Setup,
     pub limits: Limits,
-    pub servers: BTreeMap<String, McpServer>,
     #[serde(default)]
     pub connectors: BTreeSet<ConnectorId>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
@@ -352,17 +345,21 @@ pub struct Project {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct WhatOlderAppsNeed {
+    servers: Nothing,
     allowed: [ProfileId; 0],
     rules: [String; 0],
     archiving: Archiving,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+struct Nothing {}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connector {
     pub name: String,
     pub server: McpServer,
-    #[serde(default)]
-    pub group: Option<String>,
+    #[serde(flatten, with = "as_older_ones_read_it")]
+    pub is_for: For,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

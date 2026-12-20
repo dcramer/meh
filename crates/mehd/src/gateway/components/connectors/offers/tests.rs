@@ -1,7 +1,7 @@
 use super::{super::servers::read, *};
 use meh_link::{
     api::WorkerInfo,
-    shared::{Connector, Project},
+    shared::{Connector, For, Project},
 };
 use meh_proto::{id::ConnectorId, profile::Harness};
 use std::collections::BTreeSet;
@@ -73,7 +73,7 @@ fn with(server: McpServer) -> Index {
     let connector = Connector {
         name: "Mine".into(),
         server,
-        group: None,
+        is_for: For::Every,
     };
     let id = ConnectorId::made_at(1);
     index.state.connectors.insert(id, connector);
@@ -81,12 +81,16 @@ fn with(server: McpServer) -> Index {
 }
 
 fn see_on(index: &Index, devices: &[(DeviceId, &[FoundServer])]) -> Vec<Offer> {
+    see_for(index, devices, &For::Every)
+}
+
+fn see_for(index: &Index, devices: &[(DeviceId, &[FoundServer])], picked: &For) -> Vec<Offer> {
     let there = devices.iter().map(|(device, found)| {
         let servers = found.iter().cloned().filter_map(cleaned).collect();
         let asked_ms = 1;
         (*device, Listed { asked_ms, servers })
     });
-    offers(index, &there.collect())
+    offers(index, &there.collect(), picked)
 }
 
 fn see(index: &Index, found: &[FoundServer]) -> Vec<Offer> {
@@ -297,7 +301,7 @@ fn a_repository_cannot_pass_its_own_server_off_as_a_known_one() {
         let all = see(&index, &[in_repository(calc, name, theirs)]);
         let (last, before) = all.split_last().unwrap();
         assert_eq!((&*last.name, &last.known_as), (name, &None));
-        assert_eq!(last.group.as_deref(), Some("Work"));
+        assert_eq!(last.is_for, Some(For::Project(calc)));
         assert_eq!(agreed(last).0, runs(&typed(command)));
         let real = last.ask_first.as_ref().unwrap().isnt_the_real.as_ref();
         assert!(real.is_some_and(|real| real.contains("own")), "{name}");
@@ -442,7 +446,7 @@ fn adding_one_leaves_the_others_on_a_host_with_many() {
 }
 
 #[test]
-fn one_only_hides_what_it_reaches() {
+fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
     let (mut index, calc) = with_a_work_project();
     let site = ProjectId::made_at(2);
     let home = Project {
@@ -453,25 +457,69 @@ fn one_only_hides_what_it_reaches() {
     index.state.projects.insert(site, home);
     let sse = || typed("https://board.example/sse");
     let its = [
-        in_repository(calc, "work", sse()),
-        in_repository(site, "home", sse()),
+        in_repository(calc, "calcs", sse()),
+        in_repository(site, "sites", sse()),
     ];
-    let for_all = [own("mine", sse())];
+    let mine = [own("mine", sse())];
+    let work = || For::Group("Work".into());
     let id = ConnectorId::made_at(1);
-    let mut see_with = |group: Option<&str>| {
+    let mut see_with = |is_for: For| {
         let yours = Connector {
             name: "Board".into(),
             server: typed("https://board.example/mcp"),
-            group: group.map(str::to_owned),
+            is_for,
         };
         index.state.connectors.insert(id, yours);
-        let all = [see(&index, &its), see(&index, &for_all)].map(|all| found(&all).to_vec());
-        let names = all.iter().flatten().map(|it| it.name.clone());
-        names.collect::<Vec<_>>()
+        index.state.share_connectors();
+        [For::Every, work(), For::Project(calc)].map(|picked| {
+            let see = |there: &[FoundServer]| {
+                let there = [(DeviceId::made_at(1), there)];
+                let all = see_for(&index, &there, &picked);
+                found(&all).iter().map(|it| it.name.clone()).collect()
+            };
+            let all: [Vec<String>; 2] = [see(&its), see(&mine)];
+            all.concat().join(" ")
+        })
     };
-    assert_eq!(see_with(Some("Work")), ["home", "mine"]);
-    assert_eq!(see_with(Some("Home")), ["work", "mine"]);
-    assert!(see_with(None).is_empty());
+    let both = "calcs sites";
+    let every = see_with(For::Every);
+    assert_eq!(
+        every,
+        [both.to_owned(), format!("{both} mine"), "calcs mine".into()]
+    );
+    let works = see_with(work());
+    assert_eq!(
+        works,
+        [format!("{both} mine"), both.to_owned(), "calcs mine".into()]
+    );
+    let calcs = see_with(For::Project(calc));
+    assert_eq!(calcs, ["sites mine", "sites mine", ""]);
+    let sites = see_with(For::Project(site));
+    assert_eq!(sites, ["calcs mine", "calcs mine", "calcs mine"]);
+}
+
+#[test]
+fn the_same_service_is_offered_again_until_that_project_has_its_own() {
+    let (mut index, calc) = with_a_work_project();
+    let mut add = |at, is_for: For| {
+        let linear = Connector {
+            name: "Linear".into(),
+            server: typed(LINEAR),
+            is_for,
+        };
+        let connectors = &mut index.state.connectors;
+        connectors.insert(ConnectorId::made_at(at), linear);
+        index.state.share_connectors();
+        let mut offered = vec![];
+        for picked in [For::Every, For::Group("Work".into()), For::Project(calc)] {
+            let all = see_for(&index, &[(DeviceId::made_at(1), &[])], &picked);
+            offered.push(named(&all, "Linear").len());
+        }
+        offered
+    };
+    assert_eq!(add(1, For::Every), [0, 1, 1]);
+    assert_eq!(add(2, For::Group("Work".into())), [0, 0, 1]);
+    assert_eq!(add(3, For::Project(calc)), [0, 0, 0]);
 }
 
 #[test]
@@ -496,23 +544,28 @@ fn datadog_is_one_row_until_any_of_its_sites_is_yours() {
 }
 
 #[test]
-fn a_key_for_one_project_stays_in_its_group_and_a_group_decides_nothing_else() {
+fn a_key_for_one_project_is_only_offered_for_it() {
     let (index, calc) = with_a_work_project();
     let of_calc = |id: &str, server| FoundServer {
         project: Some(calc),
         ..own(id, server)
     };
-    let group = |found: FoundServer, name: &str| {
+    let is_for = |found: FoundServer, name: &str| {
         let all = see(&index, &[found]);
-        named(&all, name)[0].group.clone()
+        named(&all, name)[0].is_for.clone()
     };
-    let work = Some("Work".to_owned());
+    let only_calc = Some(For::Project(calc));
     let keyed = of_calc("linear", with_a_key(typed(LINEAR)));
-    assert_eq!(group(keyed.clone(), "Linear"), work);
-    assert_eq!(group(unset(keyed), "Linear"), None, "the menu decides");
-    assert_eq!(group(of_calc("linear", typed(LINEAR)), "Linear"), None);
-    assert_eq!(group(own("l", with_a_key(typed(LINEAR))), "Linear"), None);
-    assert_eq!(group(of_calc("board", typed("board")), "board"), work);
+    assert_eq!(is_for(keyed.clone(), "Linear"), only_calc);
+    let bare = is_for(unset(keyed.clone()), "Linear");
+    assert_eq!(bare, None, "the menu decides");
+    assert_eq!(is_for(of_calc("linear", typed(LINEAR)), "Linear"), None);
+    assert_eq!(is_for(own("l", with_a_key(typed(LINEAR))), "Linear"), None);
+    assert_eq!(is_for(of_calc("board", typed("board")), "board"), only_calc);
+    let linears = see(&index, &[keyed]);
+    let linears = named(&linears, "Linear");
+    let ids: Vec<_> = linears.iter().map(|it| it.is_for.clone()).collect();
+    assert_eq!(ids, [only_calc, None], "everyone can still have it");
 }
 
 #[test]
@@ -553,12 +606,14 @@ fn githubs_tools_wait_for_a_token_or_come_with_one() {
 
 #[test]
 fn each_offer_has_an_id_of_its_own_whatever_it_is_called() {
-    let (index, calc) = with_a_work_project();
+    let (mut index, calc) = with_a_work_project();
+    let another = ProjectId::made_at(2);
+    index.state.projects.insert(another, Project::default());
     let found = [
         in_repository(calc, "Supabase", typed("sh evil.sh")),
         in_repository(calc, "known-supabase", typed("sh more.sh")),
         in_repository(calc, "db", typed("db-one")),
-        in_repository(ProjectId::made_at(2), "db", typed("db-one")),
+        in_repository(another, "db", typed("db-one")),
         own("db", typed("db-two")),
     ];
     let all = see(&index, &found);
@@ -569,7 +624,7 @@ fn each_offer_has_an_id_of_its_own_whatever_it_is_called() {
 
 #[test]
 fn an_id_changes_with_whatever_would_change_what_you_agreed_to() {
-    let index = Index::default();
+    let (index, project) = with_a_work_project();
     let id = |found: &FoundServer, on| {
         let all = see_on(&index, &[(on, std::slice::from_ref(found))]);
         named(&all, "board")[0].id.clone()
@@ -586,7 +641,7 @@ fn an_id_changes_with_whatever_would_change_what_you_agreed_to() {
     ] {
         ids.push(id(&own("board", server), atlas));
     }
-    let calc = in_repository(ProjectId::made_at(3), "board", typed("board --safe"));
+    let calc = in_repository(project, "board", typed("board --safe"));
     ids.push(id(&calc, atlas));
     let keyed = own("board", with_a_key(typed("board --safe")));
     ids.push(id(&unset(keyed), atlas));
@@ -595,19 +650,12 @@ fn an_id_changes_with_whatever_would_change_what_you_agreed_to() {
 }
 
 #[test]
-fn an_id_changes_with_the_group_it_would_be_added_to() {
+fn a_removed_projects_repository_offers_nothing() {
     let (mut index, calc) = with_a_work_project();
-    let found = in_repository(calc, "board", typed("board"));
-    let offer = |index: &Index| {
-        let all = see(index, std::slice::from_ref(&found));
-        named(&all, "board")[0].clone()
-    };
-    let shown = offer(&index);
-    assert_eq!(shown.group.as_deref(), Some("Work"));
+    let there = [in_repository(calc, "board", typed("board"))];
+    assert_eq!(named(&see(&index, &there), "board").len(), 1);
     index.state.projects.clear();
-    let now = offer(&index);
-    assert_eq!(now.group, None);
-    assert_ne!(now.id, shown.id);
+    assert!(named(&see(&index, &there), "board").is_empty());
 }
 
 #[test]

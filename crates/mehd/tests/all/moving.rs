@@ -14,7 +14,7 @@ use meh_link::{
     shared::McpServer,
     tls::GatewayCertificate,
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use mehd::{
     config::{Before, Config, Role, Taken},
     gateway::changes::{Op, Signed},
@@ -266,20 +266,21 @@ impl Net {
         let id = ProjectId::made_at(1);
         let name = "notes".to_owned();
         self.change(&app, Op::Project { id, name }).await.unwrap();
-        let secret = json!({"name": "TOKEN", "value": HUSH});
-        let path = format!("/v1/projects/{id}/secrets");
-        app.post::<()>(&path, &secret).await.unwrap();
         let server = McpServer::Command {
             command: "docs".into(),
             args: vec![],
             secrets: vec!["TOKEN".into()],
         };
-        let docs = Op::ProjectServer {
-            id,
+        let connector = ConnectorId::made_at(1);
+        let docs = Op::Connector {
+            id: connector,
             name: "docs".into(),
-            server: Some(server),
+            server,
         };
         self.change(&app, docs).await.unwrap();
+        let secret = json!({"name": "TOKEN", "value": HUSH});
+        let path = format!("/v1/connectors/{connector}/secrets");
+        app.post::<()>(&path, &secret).await.unwrap();
         assert!(self.atlas.keeps(HUSH));
         id
     }
@@ -655,20 +656,21 @@ impl Another {
         };
         let name = "left behind".into();
         change(Op::Project { id: project, name }).await;
-        let secret = json!({"name": "OLD", "value": STALE});
-        let path = format!("/v1/projects/{project}/secrets");
-        app.post::<()>(&path, &secret).await.unwrap();
         let server = McpServer::Command {
             command: "docs".into(),
             args: vec![],
             secrets: vec!["OLD".into()],
         };
-        let docs = Op::ProjectServer {
-            id: project,
+        let connector = ConnectorId::made_at(2);
+        let docs = Op::Connector {
+            id: connector,
             name: "docs".into(),
-            server: Some(server),
+            server,
         };
         change(docs).await;
+        let secret = json!({"name": "OLD", "value": STALE});
+        let path = format!("/v1/connectors/{connector}/secrets");
+        app.post::<()>(&path, &secret).await.unwrap();
         assert!(computer.keeps(STALE));
         Self {
             computer,

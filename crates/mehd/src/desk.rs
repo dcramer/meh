@@ -35,7 +35,7 @@ use crate::{
     passage::Way,
     pc,
     processes::Environment,
-    proxy::{self, CONNECTORS, Proxy},
+    proxy::{self, Proxy},
     runner::{Cloud, Runtime},
     screens::Screens,
     search_path, service,
@@ -69,6 +69,7 @@ use meh_link::{
     load::Load,
     pairing::Bytes,
     place,
+    servers::CONNECTORS,
     shared::{self, Profile, Project, State, shares},
 };
 use meh_proto::{
@@ -1505,14 +1506,9 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let connectors = held.state.connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
-        let here = held.info.projects.has.iter();
-        let servers =
-            here.flat_map(|project| connectors::serving(&held.state, *project, vec![], None));
-        let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
         let extensions = self.extensions(&held.state);
         let tried = self.0.trials.all_serving();
         connectors
-            .chain(own)
             .filter(|serving| !serving.is_a_service())
             .chain(extensions)
             .chain(tried)
@@ -1570,11 +1566,19 @@ impl Desk {
         let connector = found.ok_or("that connector was removed")?;
         let serving = Serving::connector(id, &connector);
         let (secrets, token) = secrets_for(&serving, &lent)?;
+        let folder = match connector.is_for.project() {
+            Some(project) => {
+                let held = self.0.held.lock().unwrap();
+                let folder = held.checkouts.get(&project).cloned();
+                folder.ok_or("this device doesn't have its project")?
+            }
+            None => self.0.user.clone(),
+        };
         let setup = proxy::Setup {
             serving,
             secrets,
             token,
-            folder: self.0.user.clone(),
+            folder,
             port: None,
         };
         let used = self.0.proxy.look(self, &setup).await;
@@ -1597,7 +1601,7 @@ impl Desk {
             .filter(|serving| !self.lacks_something(serving))
             .map(|its| match its.source {
                 Source::Extension { .. } => its.name,
-                Source::Connector(_) | Source::Project(_) => CONNECTORS.to_owned(),
+                Source::Connector(_) => CONNECTORS.to_owned(),
             });
         let mut seen = BTreeSet::new();
         all.filter(|name| seen.insert(name.clone())).collect()
@@ -1926,7 +1930,7 @@ fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{mcp::Listed, no_agents, secrets::connector_secret};
-    use meh_link::shared::{Connector, McpServer};
+    use meh_link::shared::{Connector, For, McpServer};
     use meh_proto::{
         content::Block,
         event::{Event, ModelChoice, Usage},
@@ -2071,7 +2075,7 @@ mod tests {
                 args: vec![started.display().to_string()],
                 secrets: vec!["NOTES_KEY".into()],
             },
-            group: None,
+            is_for: For::Every,
         };
         let serving = Serving::connector(id, &connector);
         let hello = serde_json::json!({});

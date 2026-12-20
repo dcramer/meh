@@ -98,8 +98,17 @@ impl Shell {
             }
             At::Profile(_) => self.hub.update(cx, Hub::ask_usage),
             At::Device(id) => self.follow_load(id, cx),
-            At::Settings(Page::Connectors) | At::GitHub | At::FoundConnectors => {
+            At::Settings(Page::Connectors)
+            | At::GitHub
+            | At::FoundConnectors
+            | At::AddConnector(_) => {
+                match self.at {
+                    At::AddConnector(project) => self.fields.connectors.adds_only_for(project),
+                    At::Settings(_) => self.fields.connectors.adds_as_before(),
+                    _ => {}
+                }
                 self.fields.searches.remove(connectors::FOUND);
+                self.fields.searches.remove(connectors::ADDING);
                 self.hub.update(cx, Hub::look_for_icons);
                 self.look_for_offers(cx);
             }
@@ -237,6 +246,7 @@ impl Shell {
             At::Connector(id) => self.render_connector(id, cx),
             At::GitHub => self.render_github_page(window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
+            At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
             At::Skills(id) => self.render_skills_of(id, window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),

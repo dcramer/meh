@@ -1,7 +1,6 @@
 mod adding;
 mod answering;
 mod brought;
-mod keys;
 mod offers;
 mod requests;
 mod saying;
@@ -9,7 +8,6 @@ mod starting;
 mod store;
 
 pub use adding::add_project;
-pub use keys::set_by_name;
 pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
 pub use saying::{Reported, asks_from_now_on, follow, heard};

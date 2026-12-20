@@ -49,15 +49,14 @@ impl Kept {
 }
 
 fn token() -> SecretId {
-    SecretId::Project {
-        project: "0000000001KXSXT57Z82XJAVFB".parse().unwrap(),
+    SecretId::Connector {
+        connector: "0000000002KXSXT57Z82XJAVFB".parse().unwrap(),
         name: "TOKEN".into(),
     }
 }
 
 #[test]
 fn each_has_the_name_its_kept_under() {
-    let project: ProjectId = "0000000001KXSXT57Z82XJAVFB".parse().unwrap();
     let connector = ConnectorId::made_at(2);
     let profile = ProfileId::made_at(3);
     let name = "TOKEN".to_owned();
@@ -66,7 +65,6 @@ fn each_has_the_name_its_kept_under() {
         (SecretId::GitHub, "github".to_owned()),
         (SecretId::Key { profile }, format!("key/{profile}")),
         (SecretId::ChatGpt { account }, chatgpt_name("acme")),
-        (token(), format!("project/{project}/TOKEN")),
         (
             SecretId::Connector { connector, name },
             connector_secret(connector, "TOKEN"),

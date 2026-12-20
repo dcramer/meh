@@ -1,13 +1,13 @@
 use super::{
     Hidden,
     endpoint::{Means, endpoint},
-    settings::{Change, Grouped},
+    settings::found_for,
 };
 use crate::{
     seen::on_one_line,
     servers::LeadsTo,
     shared::{
-        Connector, McpServer, State,
+        Connector, For, McpServer, State, as_older_ones_read_it,
         setting::{CantSet, Setting, has_room, named, there},
     },
 };
@@ -185,10 +185,12 @@ pub struct Failed {
     pub names_a_program: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetOffers {
+    #[serde(default)]
     pub look: bool,
+    #[serde(flatten, with = "as_older_ones_read_it")]
+    pub is_for: For,
 }
 
 impl Offer {
@@ -223,7 +225,8 @@ pub struct Offer {
     pub needs: Needs,
     pub has_a_key: bool,
     pub places: Vec<Place>,
-    pub group: Option<String>,
+    #[serde(alias = "group")]
+    pub is_for: Option<For>,
     pub ask_first: Option<Agree>,
 }
 
@@ -284,8 +287,8 @@ pub struct Agree {
 pub struct AddConnector {
     pub connector: ConnectorId,
     pub from: AddFrom,
-    #[serde(default)]
-    pub group: Option<String>,
+    #[serde(default, rename = "group")]
+    pub is_for: For,
     #[serde(default)]
     pub key: Option<NewKey>,
     #[serde(default)]
@@ -410,11 +413,11 @@ pub struct NewConnector {
     pub connector: ConnectorId,
     pub name: String,
     pub server: McpServer,
-    pub group: Option<String>,
+    pub is_for: For,
 }
 
 impl Setting for NewConnector {
-    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         if state.connectors.contains_key(&self.connector) {
             return Ok(());
         }
@@ -422,11 +425,11 @@ impl Setting for NewConnector {
         let connector = Connector {
             name: named(&self.name)?,
             server: self.server.clone(),
-            group: None,
+            is_for: found_for(state, &self.is_for)?,
         };
+        state.may_be_called(self.connector, &connector.name, &connector.is_for)?;
         state.connectors.insert(self.connector, connector);
-        let (of, group) = (Grouped::Connector(self.connector), self.group.clone());
-        Change::Group { of, group }.apply(state, now_ms)
+        Ok(())
     }
 
     fn describe(&self, _: &State) -> String {

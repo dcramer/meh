@@ -1,18 +1,16 @@
-use super::plain_name;
 use crate::store::connector_names::Names;
-use meh_link::icons::sum_of;
+use meh_link::{
+    icons::sum_of,
+    servers::{as_agents_know, plain_name},
+};
 use std::collections::BTreeSet;
 
 const LONGEST: usize = 64 - "mcp__connectors_meh__".len();
 const LONGEST_CONNECTOR: usize = 20;
 const SUM: usize = 6;
 
-pub fn prefix(connector: &str) -> String {
-    plain_name(connector).to_ascii_lowercase()
-}
-
 pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
-    let own = prefix(connector);
+    let own = as_agents_know(connector);
     let others = (2..).map(|n| format!("{own}-{n}"));
     let mut all = std::iter::once(own.clone()).chain(others);
     let free = |name: &String| began_with.get(name).is_none_or(|it| it == leads);
@@ -22,7 +20,7 @@ pub fn kept(connector: &str, leads: &str, began_with: &mut Names) -> String {
 }
 
 pub fn scheme(connector: &str) -> String {
-    let name = prefix(connector).replace('_', "-");
+    let name = as_agents_know(connector).replace('_', "-");
     match name.starts_with(|first: char| first.is_ascii_alphabetic()) {
         true => name,
         false => format!("c{name}"),
@@ -61,7 +59,7 @@ mod tests {
         let mut taken = BTreeSet::new();
         let mut name = |connector: &str, name: &str| {
             in_one_server(
-                &prefix(connector),
+                &as_agents_know(connector),
                 &format!("connector/{connector}"),
                 name,
                 &mut taken,
@@ -91,7 +89,7 @@ mod tests {
     fn two_tools_never_get_one_name() {
         let mut taken = BTreeSet::new();
         let mut name = |connector: &str, name: &str| {
-            in_one_server(&prefix(connector), connector, name, &mut taken)
+            in_one_server(&as_agents_know(connector), connector, name, &mut taken)
         };
         let all = [
             name("a", "b_c"),

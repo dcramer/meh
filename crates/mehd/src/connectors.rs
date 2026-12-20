@@ -7,14 +7,14 @@ use crate::{
     log_error,
     mcp::{Era, Hidden, Listed, Refusal},
     now_ms,
-    proxy::plain_name,
-    secrets::{connector_secret, connector_sign_in, secret_name, server_secrets},
+    secrets::{connector_secret, connector_sign_in, server_secrets},
     store::connector_calls::Called,
     worker::Worker,
 };
 use described::Described;
 use meh_link::{
     api::{ConnectorUse, calls::Call, tools::ConnectorTools},
+    servers::plain_name,
     shared::{Connector, McpServer, State},
 };
 use meh_proto::{
@@ -35,7 +35,6 @@ const BYTES_IN_A_TOKEN: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
-    Project(ProjectId),
     Connector(ConnectorId),
     Extension { id: Arc<str>, mark: Arc<str> },
 }
@@ -61,8 +60,6 @@ pub fn serving(
     let connectors = its.connectors.iter();
     let connectors =
         connectors.filter_map(|id| Some(Serving::connector(*id, state.connectors.get(id)?)));
-    let own = its.servers.iter();
-    let own = own.map(|(name, server)| Serving::own(project, name, server));
     let is_tried = |kept: &Serving| {
         let tried = tried.as_ref();
         tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
@@ -71,7 +68,6 @@ pub fn serving(
     kept.retain(|kept| !is_tried(kept));
     let mut taken = BTreeSet::new();
     connectors
-        .chain(own)
         .chain(tried)
         .chain(kept)
         .filter(|serving| taken.insert(serving.name.clone()))
@@ -121,14 +117,6 @@ impl Serving {
         }
     }
 
-    pub fn own(project: ProjectId, name: &str, server: &McpServer) -> Self {
-        Self {
-            name: plain_name(name),
-            source: Source::Project(project),
-            server: server.clone(),
-        }
-    }
-
     pub fn is_remote(&self) -> bool {
         matches!(self.server, McpServer::Http { .. })
     }
@@ -139,7 +127,6 @@ impl Serving {
 
     pub fn settings(&self) -> &'static str {
         match self.source {
-            Source::Project(_) => "the project's settings",
             Source::Connector(_) => "Settings, under Connectors",
             Source::Extension { .. } => "Settings, under Extensions",
         }
@@ -161,7 +148,6 @@ impl Serving {
         let mut secrets = BTreeMap::new();
         for (to, secret) in server_secrets(&self.server) {
             let kept = match self.source {
-                Source::Project(id) => secret_name(id, &secret),
                 Source::Connector(id) => connector_secret(id, &secret),
                 Source::Extension { .. } => continue,
             };
@@ -181,7 +167,6 @@ impl Serving {
 
     fn whose(&self) -> String {
         match &self.source {
-            Source::Project(id) => format!("project/{id}/{}", self.name),
             Source::Connector(id) => format!("connector/{id}"),
             Source::Extension { id, mark } => format!("extension/{id}/{mark}"),
         }

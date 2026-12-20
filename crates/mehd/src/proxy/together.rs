@@ -11,6 +11,7 @@ use crate::{
     rpc,
     store::connector_names::Names,
 };
+use meh_link::servers::CONNECTORS;
 use meh_proto::id::ThreadId;
 use serde_json::{Map, Value, json};
 use std::{
@@ -21,7 +22,6 @@ use std::{
 use tokio::{task::JoinSet, time::timeout};
 use tracing::Instrument;
 
-pub const CONNECTORS: &str = "connectors";
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const LISTS_WITHIN: Duration = Duration::from_secs(30);
 const MOST_PAGES: usize = 100;
@@ -456,7 +456,7 @@ impl Proxy {
 mod tests {
     use super::*;
     use crate::{connectors::Serving, mcp::Listed};
-    use meh_link::shared::{Connector, McpServer};
+    use meh_link::shared::{Connector, For, McpServer};
     use meh_proto::id::ConnectorId;
 
     fn all(names: [&str; 2]) -> Together {
@@ -468,7 +468,7 @@ mod tests {
                     args: vec![],
                     secrets: vec![],
                 },
-                group: None,
+                is_for: For::Every,
             };
             let serving = Serving::connector(ConnectorId::made_at(id), &connector);
             let listed = Listed {

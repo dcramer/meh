@@ -109,6 +109,9 @@ impl State {
 
     pub fn remove_project(&mut self, id: ProjectId) {
         self.projects.remove(&id);
+        for connector in self.connectors_only_for(id).collect::<Vec<_>>() {
+            self.remove_connector(connector);
+        }
     }
 
     pub fn remove_profile(&mut self, id: ProfileId) {

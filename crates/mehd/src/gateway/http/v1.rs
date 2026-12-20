@@ -117,7 +117,6 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/projects", post(add_project))
-        .route("/v1/projects/{project}/secrets", post(set_secret))
         .route("/v1/changes", post(change))
         .route(
             "/v1/connectors/{connector}/secrets",
@@ -606,15 +605,6 @@ async fn update_agent(
         UpdateAgent { agent },
     ))
     .await
-}
-
-async fn set_secret(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Path(project): Path<ProjectId>,
-    Json(SetSecret { name, value }): Json<SetSecret>,
-) -> Result<Json<()>> {
-    projects::set_by_name(&gateway, &caller, project, name, value).map(Json)
 }
 
 async fn set_connector_secret(

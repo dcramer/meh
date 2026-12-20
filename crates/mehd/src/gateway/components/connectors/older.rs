@@ -1,8 +1,5 @@
-use crate::{
-    connectors::{Serving, serving},
-    proxy::plain_name,
-};
-use meh_link::shared::State as Settings;
+use crate::connectors::{Serving, serving};
+use meh_link::{servers::plain_name, shared::State as Settings};
 use meh_proto::extension::Package;
 use std::collections::BTreeSet;
 
@@ -15,10 +12,6 @@ pub fn without_services(settings: &mut Settings) {
             served.into_iter().partition(Serving::is_a_service);
         let connectors = there.iter().filter_map(Serving::connector_id);
         project.connectors = connectors.collect();
-        project.servers.retain(|name, server| {
-            let own = Serving::own(*id, name, server);
-            there.contains(&own)
-        });
         hidden.extend(services.into_iter().map(|its| its.name));
     }
     settings
@@ -38,7 +31,7 @@ pub fn without_services(settings: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::{Connector, McpServer, Project};
+    use meh_link::shared::{Connector, For, McpServer, Project};
     use meh_proto::id::{ConnectorId, ProjectId};
 
     fn service() -> McpServer {
@@ -60,39 +53,27 @@ mod tests {
     #[test]
     fn a_device_that_cant_ask_the_gateway_hears_of_no_service_and_nothing_takes_its_name() {
         let project = ProjectId::made_at(1);
-        let [tracker, another, notes] = [1, 2, 3].map(ConnectorId::made_at);
-        let named = |name: &str, server| Connector {
+        let [tracker, everyones, notes] = [1, 2, 3].map(ConnectorId::made_at);
+        let named = |name: &str, server, is_for| Connector {
             name: name.into(),
             server,
-            group: None,
+            is_for,
         };
-        let own = [
-            ("tracker", command()),
-            ("docs", service()),
-            ("build", command()),
-        ];
         let mut settings = Settings {
             connectors: [
-                (tracker, named("tracker", service())),
-                (another, named("tracker", command())),
-                (notes, named("notes", command())),
+                (tracker, named("tracker", service(), For::Project(project))),
+                (everyones, named("tracker", command(), For::Every)),
+                (notes, named("notes", command(), For::Every)),
             ]
             .into(),
-            projects: [(
-                project,
-                Project {
-                    connectors: [tracker, another, notes].into(),
-                    servers: own.map(|(name, server)| (name.to_owned(), server)).into(),
-                    ..Project::default()
-                },
-            )]
-            .into(),
+            projects: [(project, Project::default())].into(),
             ..Settings::default()
         };
+        settings.share_connectors();
         without_services(&mut settings);
         let left = serving(&settings, project, vec![], None);
         let left: Vec<_> = left.iter().map(|its| &*its.name).collect();
-        assert_eq!(left, ["notes", "build"]);
+        assert_eq!(left, ["notes"]);
         assert!(!settings.connectors.contains_key(&tracker));
     }
 }

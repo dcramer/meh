@@ -51,6 +51,7 @@ use meh_link::{
     pairing::Code,
     place::{self, Presence},
     problem::Reason,
+    shared::For,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
@@ -173,6 +174,7 @@ pub struct Setup {
     pub waiting: bool,
     pub trouble: Option<String>,
     pub group: Option<String>,
+    pub is_for: For,
     pub leaving: Option<String>,
     pub reaching: Option<Reaching>,
     pub switch_to: Option<SwitchTo>,
@@ -275,6 +277,7 @@ impl Setup {
             waiting: false,
             trouble: None,
             group: None,
+            is_for: For::Every,
             leaving: None,
             reaching: None,
             switch_to: None,

@@ -68,6 +68,7 @@ pub enum At {
     ConnectorCalls(ConnectorId),
     GitHub,
     FoundConnectors,
+    AddConnector(ProjectId),
     Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
@@ -78,12 +79,13 @@ pub enum At {
 
 impl At {
     pub fn offers_connectors(self) -> bool {
-        let has_offers = [
-            Self::Settings(Page::Connectors),
-            Self::GitHub,
-            Self::FoundConnectors,
-        ];
-        has_offers.contains(&self)
+        matches!(
+            self,
+            Self::Settings(Page::Connectors)
+                | Self::GitHub
+                | Self::FoundConnectors
+                | Self::AddConnector(_)
+        )
     }
 
     pub fn thread(self) -> Option<ThreadId> {
@@ -97,7 +99,7 @@ impl At {
         match self {
             Self::Settings(page) => Some(page),
             Self::Profile(_) => Some(Page::Profiles),
-            Self::Project(_) => Some(Page::Projects),
+            Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
             Self::Connector(_)
             | Self::ConnectorTools(_)
             | Self::ConnectorCalls(_)
@@ -114,7 +116,9 @@ impl At {
         let state = &index.state;
         match self {
             Self::Thread(thread) => index.threads.contains_key(&thread),
-            Self::New(Some(id)) | Self::Project(id) => state.projects.contains_key(&id),
+            Self::New(Some(id)) | Self::Project(id) | Self::AddConnector(id) => {
+                state.projects.contains_key(&id)
+            }
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::Connector(id) | Self::ConnectorTools(id) | Self::ConnectorCalls(id) => {
                 state.connectors.contains_key(&id)

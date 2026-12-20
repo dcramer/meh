@@ -12,6 +12,7 @@ use std::{collections::HashSet, mem::discriminant, path::PathBuf};
 
 pub const OLD: &str = include_str!("old.sql");
 const KINDS: usize = 32;
+const KINDS_TODAY: usize = 31;
 
 struct Old {
     _folder: meh_testing::Folder,
@@ -87,14 +88,26 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         install,
     } = &state;
     assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
-    assert_eq!((connectors.len(), skills.len()), (2, 2));
+    assert_eq!((connectors.len(), skills.len()), (4, 2));
     assert!(diagnostics.is_on() && *no_updates && install.is_some());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();
     assert_eq!(gone, ["own:gone", "own:notes"]);
 
-    assert_eq!(rows, include_str!("after.txt"));
+    let after = include_str!("after.txt");
+    assert_eq!(told_apart(&rows), told_apart(after));
+}
+
+fn told_apart(rows: &str) -> Vec<(&str, Option<Value>)> {
+    let rows = rows.lines().map(|row| match row.split_once(" {") {
+        Some((whose, text)) => {
+            let its = serde_json::from_str(&format!("{{{text}"));
+            (whose, Some(its.unwrap()))
+        }
+        None => (row, None),
+    });
+    rows.collect()
 }
 
 #[test]
@@ -108,7 +121,7 @@ fn the_old_database_has_a_change_of_every_kind() {
         .iter()
         .filter_map(|text| serde_json::from_str(text).ok());
     let kinds: HashSet<_> = known.map(|op: Op| discriminant(&op)).collect();
-    assert_eq!(kinds.len(), KINDS);
+    assert_eq!(kinds.len(), KINDS_TODAY);
     let frozen = all.iter().filter_map(|text| read(text));
     let frozen: HashSet<_> = frozen.map(|change| discriminant(&change.op)).collect();
     assert_eq!(frozen.len(), KINDS);

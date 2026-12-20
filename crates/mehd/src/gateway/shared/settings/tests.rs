@@ -3,7 +3,7 @@ use crate::gateway::base::db::{begin, open};
 use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, McpServer, Profile, Skills},
+    shared::{Connector, Device, For, McpServer, Profile, Skills},
 };
 use meh_proto::{
     extension,
@@ -90,13 +90,12 @@ fn server(secret: &str) -> McpServer {
 fn some_of_each(state: &mut State) {
     let project = Project {
         name: "api".into(),
-        servers: [("docs".to_owned(), server("TOKEN"))].into(),
         ..Project::default()
     };
     let connector = Connector {
         name: "docs".into(),
         server: server("KEY"),
-        group: None,
+        is_for: For::Every,
     };
     let profile = Profile {
         name: "Work".into(),
