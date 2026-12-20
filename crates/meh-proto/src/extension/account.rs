@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const LONGEST: usize = 500;
@@ -7,6 +8,7 @@ const LONGEST_HOST: usize = 253;
 const LONGEST_LABEL: usize = 63;
 const MOST_SCOPES: usize = 100;
 const MOST_HOSTS: usize = 16;
+const BASIC: &str = "Basic ";
 const NEVER_PUBLIC: [&str; 4] = ["localhost", "local", "internal", "arpa"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +18,27 @@ pub struct Account {
     token: String,
     client: String,
     scopes: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    who: Option<Who>,
     hosts: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Who {
+    url: String,
+    at: String,
+}
+
+impl Who {
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn is_in<'a>(&self, answer: &'a Value) -> Option<&'a str> {
+        let who = answer.pointer(&self.at)?.as_str()?;
+        Some(who).filter(|who| !who.trim().is_empty())
+    }
 }
 
 #[derive(Deserialize)]
@@ -27,6 +49,8 @@ struct Said {
     client: String,
     #[serde(default)]
     scopes: BTreeSet<String>,
+    #[serde(default)]
+    who: Option<Who>,
     hosts: BTreeMap<String, String>,
 }
 
@@ -39,6 +63,7 @@ impl TryFrom<Said> for Account {
             token,
             client,
             scopes,
+            who,
             hosts,
         } = said;
         let refused = |why: &str| Err(format!("account: {why}"));
@@ -60,14 +85,27 @@ impl TryFrom<Said> for Account {
         if let Some(host) = hosts.keys().find(|host| !is_public_host(host)) {
             return Err(format!("account: {host} isn't a whole public name"));
         }
-        if let Some(word) = hosts.values().find(|word| !is_word(word)) {
+        if let Some(word) = hosts
+            .values()
+            .find(|word| !is_word(word) && name_in(word).is_none())
+        {
             return Err(format!("account: {word:?} can't come before a token"));
+        }
+        if let Some(Who { url, at: place }) = &who {
+            let host = host_of(url).map_err(|why| at("who", why))?;
+            if !hosts.contains_key(host) {
+                return refused("who isn't on one of its hosts");
+            }
+            if !place.starts_with('/') || !is_plain(place) {
+                return refused("who needs a place in the answer, such as /login");
+            }
         }
         Ok(Self {
             authorize,
             token,
             client,
             scopes,
+            who,
             hosts,
         })
     }
@@ -88,6 +126,14 @@ impl Account {
 
     pub fn scopes(&self) -> impl Iterator<Item = &str> {
         self.scopes.iter().map(String::as_str)
+    }
+
+    pub fn who(&self) -> Option<&Who> {
+        self.who.as_ref()
+    }
+
+    pub(super) fn is_of_an_older_api(&self) -> bool {
+        self.who.is_none() && !self.hosts.values().any(|word| name_in(word).is_some())
     }
 
     pub fn signs_in_at(&self) -> &str {
@@ -120,7 +166,8 @@ impl Account {
     }
 
     pub fn is_what_was_signed_in_to(&self, then: &Self) -> bool {
-        let is_the_same_client = !self.can_sign_in() || self.client == then.client;
+        let both_said = self.can_sign_in() && then.can_sign_in();
+        let is_the_same_client = !both_said || self.client == then.client;
         is_the_same_client
             && (&self.authorize, &self.token, &self.scopes, &self.hosts)
                 == (&then.authorize, &then.token, &then.scopes, &then.hosts)
@@ -142,6 +189,10 @@ fn is_plain(text: &str) -> bool {
 fn is_word(word: &str) -> bool {
     let is_fine = |c: char| c.is_ascii_alphanumeric() || c == '-';
     (1..=LONGEST_WORD).contains(&word.len()) && word.chars().all(is_fine)
+}
+
+pub fn name_in(word: &str) -> Option<&str> {
+    word.strip_prefix(BASIC).filter(|name| is_word(name))
 }
 
 pub(super) fn host_of(url: &str) -> Result<&str, String> {
@@ -197,6 +248,40 @@ mod tests {
         assert_eq!(it.word_for("evilacme.dev"), None);
         let again = serde_json::to_value(&it).unwrap();
         assert_eq!(serde_json::from_value::<Account>(again).unwrap(), it);
+    }
+
+    #[test]
+    fn it_says_who_you_are_where_its_token_may_go() {
+        let who = |url: &str, at: &str| with("who", json!({"url": url, "at": at}));
+        let it = who("https://acme.dev/user", "/user/login").unwrap();
+        let who_is = |answer: &Value| it.who().unwrap().is_in(answer).map(str::to_owned);
+        let dana = json!({"user": {"login": "dana"}});
+        assert_eq!(who_is(&dana).as_deref(), Some("dana"));
+        for answer in [json!({}), json!({"user": {"login": 7}}), json!("dana")] {
+            assert_eq!(who_is(&answer), None);
+        }
+        for (url, at, why) in [
+            ("https://evil.dev/user", "/login", "one of its hosts"),
+            ("http://acme.dev/user", "/login", "whole address"),
+            ("https://acme.dev/user", "login", "a place in the answer"),
+        ] {
+            let refused = who(url, at).unwrap_err();
+            assert!(refused.contains(why), "{url} {at}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_token_can_be_the_password_of_a_name() {
+        let it = with("hosts", json!({"acme.dev": "Basic x-access-token"})).unwrap();
+        assert_eq!(it.word_for("acme.dev"), Some("Basic x-access-token"));
+        assert_eq!(name_in("Basic x-access-token"), Some("x-access-token"));
+        for word in ["Basic", "Bearer x", "Basic ", "Basic a b", "Basic a:b"] {
+            assert_eq!(name_in(word), None, "{word}");
+        }
+        assert!(!it.is_of_an_older_api());
+        let who = json!({"url": "https://acme.dev/user", "at": "/login"});
+        assert!(!with("who", who).unwrap().is_of_an_older_api());
+        assert!(with("client", json!("")).unwrap().is_of_an_older_api());
     }
 
     #[test]
@@ -269,6 +354,7 @@ mod tests {
         let cannot_sign_in = with("client", json!("")).unwrap();
         assert!(!cannot_sign_in.can_sign_in());
         assert!(cannot_sign_in.is_what_was_signed_in_to(&then));
+        assert!(then.is_what_was_signed_in_to(&cannot_sign_in));
     }
 
     #[test]

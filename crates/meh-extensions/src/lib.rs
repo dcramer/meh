@@ -378,7 +378,7 @@ impl Extension {
     }
 
     pub fn tried(package: &Package) -> Result<Self, String> {
-        package.is_all_known()?;
+        package.can_be_yours()?;
         Ok(Self {
             is_tried: true,
             ..Self::own(package)?

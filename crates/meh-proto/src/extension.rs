@@ -10,7 +10,7 @@ mod command;
 mod id;
 mod program;
 
-pub use account::Account;
+pub use account::{Account, Who, name_in};
 pub use brings::{Brings, Tools};
 pub use command::{Command, Commands, Download, FilledIn};
 pub use id::{ExtensionId, NotAnExtension};
@@ -23,6 +23,7 @@ pub const SERVERS: &str = "mcp.json";
 pub const API: u32 = 3;
 
 const SINCE_ACCOUNTS: u32 = 2;
+const SINCE_WHO: u32 = 3;
 const SINCE_COMMANDS: u32 = 3;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
@@ -303,6 +304,10 @@ impl Ours {
             let what = "account, settings, sends_threads, name and icon";
             return Err(needs_api(what, SINCE_ACCOUNTS));
         }
+        let mut account = self.account.iter();
+        if self.api < SINCE_WHO && !account.all(Account::is_of_an_older_api) {
+            return Err(needs_api("who, and Basic with a name,", SINCE_WHO));
+        }
         if self.api < SINCE_COMMANDS && !self.commands.is_empty() {
             return Err(needs_api("commands", SINCE_COMMANDS));
         }
@@ -465,12 +470,22 @@ impl Package {
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
         }
-        let is_used = has_service || ours.settings || !ours.commands.is_empty();
-        if ours.account.is_some() && !is_used {
+        Ok(ours)
+    }
+
+    fn uses_its_account(&self) -> Result<bool, String> {
+        let ours = ours_in(&self.manifest)?;
+        let has_a_use = ours.settings || !ours.commands.is_empty();
+        Ok(ours.account.is_none() || has_a_use || self.service()?.is_some())
+    }
+
+    pub fn can_be_yours(&self) -> Result<(), String> {
+        self.is_all_known()?;
+        if !self.uses_its_account()? {
             let why = "nothing uses it, neither settings, a command nor a server at an address";
             return Err(format!("{MANIFEST}: account: {why}"));
         }
-        Ok(ours)
+        Ok(())
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -603,6 +618,9 @@ impl Kept {
         };
         let package = kept.package()?;
         package.fits_its_api().ok()?;
+        if !package.uses_its_account().ok()? {
+            return None;
+        }
         kept.mark = package.mark();
         Some(kept)
     }
@@ -861,7 +879,7 @@ mod tests {
         );
         let mut without = it;
         without.files.clear();
-        let why = without.is_all_known().unwrap_err();
+        let why = without.can_be_yours().unwrap_err();
         assert!(why.contains("nothing uses it"), "{why}");
 
         let mut older = its.clone();
@@ -885,7 +903,7 @@ mod tests {
                 "sends_threads": sends_threads});
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
             assert!(!settings || needs_code(&manifest));
-            Package::new(manifest, "").is_all_known()
+            Package::new(manifest, "").can_be_yours()
         };
         assert_eq!(known(2, &account, true, false), Ok(()));
         assert_eq!(known(2, &account, true, true), Ok(()));
@@ -951,6 +969,29 @@ mod tests {
         let only_a_command = Package::new(package.manifest.clone(), "");
         let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
         assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
+    }
+
+    #[test]
+    fn what_an_account_says_since_api_3_needs_it() {
+        let account = |also: Value| {
+            let mut account = json!({"authorize": "https://acme.dev/a",
+                "token": "https://acme.dev/t", "client": "1", "hosts": {"acme.dev": "Bearer"}});
+            let also = also.as_object().unwrap().clone();
+            account.as_object_mut().unwrap().extend(also);
+            account
+        };
+        let known = |api: u32, account: &Value| {
+            let its = json!({"api": api, "account": account, "settings": true});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            Package::new(manifest, "").is_all_known()
+        };
+        let who = json!({"who": {"url": "https://acme.dev/user", "at": "/login"}});
+        let basic = json!({"hosts": {"acme.dev": "Basic x-access-token"}});
+        for account in [account(who), account(basic)] {
+            let why = known(2, &account).unwrap_err();
+            assert!(why.contains(r#""api": 3"#), "{why}");
+            assert_eq!(known(3, &account), Ok(()));
+        }
     }
 
     #[test]
