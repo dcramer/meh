@@ -144,6 +144,17 @@ pub struct Asked {
     pub answer: Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send>>,
 }
 
+struct Waiting<'a> {
+    peer: &'a Peer,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.peer.stop_waiting_for(self.id);
+    }
+}
+
 pub fn connect(
     reader: impl AsyncRead + Unpin + Send + 'static,
     writer: impl AsyncWrite + Unpin + Send + 'static,
@@ -259,7 +270,9 @@ pub fn call(mut message: Value, params: Value) -> Value {
 
 impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        self.ask(method, params)?.answer.await
+        let Asked { id, answer } = self.ask(method, params)?;
+        let _waiting = Waiting { peer: self, id };
+        answer.await
     }
 
     pub fn ask(&self, method: &str, params: Value) -> Result<Asked, RpcError> {
@@ -415,6 +428,19 @@ mod tests {
             peer.request("late", Value::Null).await,
             Err(RpcError::Closed)
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_given_up_is_forgotten() {
+        let (ours, _theirs) = duplex(4096);
+        let (reader, writer) = split(ours);
+        let (peer, _incoming) = connect(reader, writer, None);
+        let asking = peer.clone();
+        let asked = tokio::spawn(async move { asking.request("slow", Value::Null).await });
+        let waiting = async || peer.calls.lock().unwrap().waiting.len();
+        meh_testing::until(waiting, |waiting| *waiting == 1).await;
+        asked.abort();
+        meh_testing::until(waiting, |waiting| *waiting == 0).await;
     }
 
     #[tokio::test]

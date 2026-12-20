@@ -1,7 +1,7 @@
 use super::session;
 use crate::{
     adapter::{Output, retrying},
-    harness::shown,
+    harness::{shown, within},
     runner::Capabilities,
 };
 use meh_proto::{
@@ -18,7 +18,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -51,9 +51,9 @@ impl Tokens {
 
     fn and(self, more: Self) -> Self {
         Self {
-            input: self.input + more.input,
-            cached: self.cached + more.cached,
-            output: self.output + more.output,
+            input: self.input.saturating_add(more.input),
+            cached: self.cached.saturating_add(more.cached),
+            output: self.output.saturating_add(more.output),
         }
     }
 
@@ -205,7 +205,7 @@ impl Translator {
                 name: snapshot["limitName"].as_str().map(str::to_owned),
                 window: name.clone(),
                 used_percent,
-                resets_at_ms: window["resetsAt"].as_u64().map(|s| s * 1000),
+                resets_at_ms: window["resetsAt"].as_u64().map(|s| s.saturating_mul(1000)),
                 as_of_ms: now_ms,
             };
             self.readings.insert((limit.clone(), name), reading);
@@ -437,9 +437,7 @@ impl Translator {
     }
 
     fn relative(&self, path: &str) -> String {
-        Path::new(path)
-            .strip_prefix(&self.folder)
-            .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+        within(&self.folder, path)
     }
 }
 
@@ -467,6 +465,7 @@ fn unwrapped(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::odd;
     use serde_json::json;
 
     const NOW: u64 = 1_797_307_202_000;
@@ -826,5 +825,83 @@ mod tests {
             .map(|r| (r.window.as_str(), r.used_percent))
             .collect();
         assert_eq!(used, [("5-hour", 15.0), ("week", 20.0)]);
+    }
+
+    fn usual() -> Vec<Value> {
+        let main = |method: &str, mut params: Value| {
+            params["threadId"] = json!("main");
+            json!({"method": method, "params": params})
+        };
+        let item = |item: Value| {
+            [
+                main("item/started", json!({"item": item})),
+                main("item/completed", json!({"item": item})),
+            ]
+        };
+        let ended = |turn: Value| main("turn/completed", json!({"turn": turn}));
+        let tokens = json!({"inputTokens": 9, "cachedInputTokens": 3, "outputTokens": 5});
+        let used = json!({"tokenUsage": {"total": tokens, "last": tokens}});
+        let window = json!({"usedPercent": 100, "windowDurationMins": 300, "resetsAt": NOW});
+        let mut usual = vec![
+            main("turn/started", json!({"turn": {"id": "t"}})),
+            main("thread/tokenUsage/updated", used.clone()),
+            main(
+                "turn/plan/updated",
+                json!({"plan": [{"step": "One", "status": "completed"}]}),
+            ),
+            main(
+                "item/agentMessage/delta",
+                json!({"itemId": "m", "delta": "He"}),
+            ),
+            main(
+                "error",
+                json!({"willRetry": true, "error": {"message": "It broke.",
+                "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 503}}}}),
+            ),
+            json!({"method": "account/rateLimits/updated", "params": {"rateLimits":
+                {"limitId": "codex", "limitName": "x", "primary": window, "secondary": window}}}),
+            json!({"method": "thread/tokenUsage/updated", "params":
+                {"threadId": "helper", "tokenUsage": used["tokenUsage"]}}),
+            json!({"method": "turn/started", "params": {"threadId": "helper"}}),
+            ended(json!({"id": "t", "status": "completed"})),
+            ended(
+                json!({"id": "t", "status": "failed", "error": {"message": "no",
+                "codexErrorInfo": "usageLimitExceeded"}}),
+            ),
+            ended(
+                json!({"id": "t", "status": "failed", "error": {"message": "no",
+                "codexErrorInfo": {"responseTooManyFailedAttempts": {"httpStatusCode": 429}}}}),
+            ),
+        ];
+        for one in [
+            json!({"type": "agentMessage", "id": "m", "text": "Hello"}),
+            json!({"type": "reasoning", "id": "r"}),
+            json!({"type": "contextCompaction", "id": "k"}),
+            json!({"type": "commandExecution", "id": "c", "command": "bash -lc 'ls'",
+                "aggregatedOutput": "a", "commandActions": [{"type": "read", "path": "/work/a"}]}),
+            json!({"type": "fileChange", "id": "f", "status": "completed", "changes": [{
+                "path": "/work/a", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b"}]}),
+            json!({"type": "mcpToolCall", "id": "l", "server": "acme", "tool": "ship",
+                "result": {"content": [{"type": "text", "text": "ok"}]}, "error": {"message": "no"}}),
+            json!({"type": "webSearch", "id": "w", "query": "how"}),
+            json!({"type": "collabAgentToolCall", "id": "h", "prompt": "Help"}),
+        ] {
+            usual.extend(item(one));
+        }
+        usual
+    }
+
+    #[test]
+    fn whatever_codex_says_it_can_be_passed_on() {
+        let usual = usual();
+        for seed in odd::SEEDS {
+            let mut codex = Translator::new("main", "/work");
+            codex.on_plan = seed % 2 == 0;
+            for message in odd::conversation(&usual, &mut odd::dice(seed)) {
+                let method = message["method"].as_str().unwrap_or_default();
+                let said = codex.notification(method, &message["params"], NOW);
+                odd::can_be_passed_on(&said);
+            }
+        }
     }
 }

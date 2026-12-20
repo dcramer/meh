@@ -1,4 +1,6 @@
-use crate::{install::agent_versions::once_written, runner::SignInSpec, search_path};
+use crate::{
+    harness::percent, install::agent_versions::once_written, runner::SignInSpec, search_path,
+};
 use meh_proto::{
     quota::{Reading, window_name},
     words::read_time,
@@ -93,7 +95,7 @@ fn in_group(group: Group, now_ms: u64) -> Vec<Reading> {
             limit: limit.to_owned(),
             name: (!name.is_empty()).then(|| name.to_owned()),
             window: minutes(&bucket.window).map_or(bucket.name, window_name),
-            used_percent: (1.0 - bucket.remaining_fraction?) * 100.0,
+            used_percent: percent(1.0 - bucket.remaining_fraction?)?,
             resets_at_ms: bucket
                 .reset_time
                 .and_then(|at| read_time(&at))

@@ -1,7 +1,7 @@
 use super::background::Job;
 use crate::{
     adapter::{Output, retrying},
-    harness::shown,
+    harness::{percent, shown, within},
     runner::Capabilities,
 };
 use meh_proto::{
@@ -19,7 +19,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -280,7 +280,11 @@ impl Translator {
             }
             Some("rate_limit_event") => self.limits(&message["rate_limit_info"], now_ms),
             Some("result") if self.only_heard_what_ended(message) => vec![],
-            Some("result") => self.turn_finished(message, now_ms),
+            Some("result") => {
+                let mut out = self.begin();
+                out.extend(self.turn_finished(message, now_ms));
+                out
+            }
             _ => vec![],
         }
     }
@@ -382,7 +386,7 @@ impl Translator {
     pub fn is_late_at_ms(&self) -> Option<u64> {
         let due = self.wake_ups.iter().filter_map(|wake_up| wake_up.at_ms);
         let due = due.min().filter(|_| !self.in_turn)?;
-        Some(due.max(self.turn_ended_ms) + LATE_MS)
+        Some(due.max(self.turn_ended_ms).saturating_add(LATE_MS))
     }
 
     pub fn forget_what_is_late(&mut self, now_ms: u64) -> Vec<Output> {
@@ -648,14 +652,14 @@ impl Translator {
             if info["status"] == "rejected"
                 && let Some(at) = info["resetsAt"].as_u64()
             {
-                self.full = Some((window_name(name).1, at * 1000));
+                self.full = Some((window_name(name).1, at.saturating_mul(1000)));
             }
         }
         vec![Output::Quota(self.readings.values().cloned().collect())]
     }
 
     fn read_window(&mut self, name: &str, window: &Value, now_ms: u64) {
-        let Some(used) = window["utilization"].as_f64() else {
+        let Some(used_percent) = window["utilization"].as_f64().and_then(percent) else {
             return;
         };
         let (limit, short) = window_name(name);
@@ -663,8 +667,8 @@ impl Translator {
             name: None,
             limit,
             window: short,
-            used_percent: used * 100.0,
-            resets_at_ms: window["resetsAt"].as_u64().map(|s| s * 1000),
+            used_percent,
+            resets_at_ms: window["resetsAt"].as_u64().map(|s| s.saturating_mul(1000)),
             as_of_ms: now_ms,
         };
         self.readings.insert(name.to_owned(), reading);
@@ -725,9 +729,7 @@ impl Translator {
     }
 
     fn relative(&self, path: &str) -> String {
-        Path::new(path)
-            .strip_prefix(&self.folder)
-            .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+        within(&self.folder, path)
     }
 }
 
@@ -843,6 +845,8 @@ fn count_changes(detail: &Value) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::odd;
+    use rand::RngExt;
     use serde_json::json;
 
     const NOW: u64 = 1_797_310_000_000;
@@ -1042,7 +1046,8 @@ mod tests {
         replay(&mut claude);
         let info = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed",
             "rateLimitType": "five_hour", "utilization": 0.29, "resetsAt": 1,
-            "unifiedWindows": {"seven_day_opus": {"utilization": 0.5, "resetsAt": 2}}}});
+            "unifiedWindows": {"seven_day_opus": {"utilization": 0.5, "resetsAt": 2},
+                "seven_day_sonnet": {"utilization": f64::MAX, "resetsAt": 2}}}});
         let Output::Quota(readings) = claude.message(&info, NOW).remove(0) else {
             panic!()
         };
@@ -1671,6 +1676,103 @@ mod tests {
             (step.helper.as_deref(), step.subject.as_str()),
             (Some("task1"), "refresh")
         );
+        assert!(!claude.in_turn());
+    }
+
+    fn usual() -> Vec<Value> {
+        let tool = |id: &str, name: &str, input: Value| {
+            json!({"type": "assistant", "parent_tool_use_id": null, "user_message_uuid": "h",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+        };
+        let done = |id: &str, detail: Value| {
+            json!({"type": "user", "parent_tool_use_id": null, "tool_use_result": detail,
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": false,
+                    "content": [{"type": "text", "text": "ok"}, {"type": "image", "source":
+                        {"type": "base64", "media_type": "image/png", "data": "aGk="}}]}]}})
+        };
+        let mut usual: Vec<Value> = RECORDING
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        usual.extend([
+            tool("a", "Read", json!({"file_path": "/work/a.png"})),
+            tool("b", "Bash", json!({"command": "sleep 9"})),
+            tool("c", "mcp__acme__ship", json!({})),
+            tool("p", "TaskCreate", json!({"subject": "Paint"})),
+            tool("q", "TaskUpdate", json!({"taskId": "1", "status": "completed"})),
+            tool("t", "TodoWrite", json!({"todos": [{"content": "One", "status": "pending"}]})),
+            tool("w", "ScheduleWakeup", json!({})),
+            done("a", json!({})),
+            done("b", json!({"backgroundTaskId": "s", "backgroundOutputPath": "/tmp/s"})),
+            done("c", json!({"type": "create", "content": "a\nb"})),
+            done("p", json!({"task": {"id": "1"}})),
+            done("w", json!({"scheduledFor": NOW + 1000, "id": "w"})),
+            json!({"type": "system", "subtype": "init", "session_id": "one"}),
+            json!({"type": "system", "subtype": "init", "session_id": "two"}),
+            json!({"type": "system", "subtype": "status", "status": "requesting"}),
+            json!({"type": "system", "subtype": "compact_boundary"}),
+            json!({"type": "system", "subtype": "api_retry", "error_status": 529}),
+            json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+                {"task_id": "s", "description": "sleep 9"}, {"task_id": "x", "ambient": true}]}),
+            json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}),
+            json!({"type": "assistant", "error": "authentication_failed", "message": {}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected",
+                "resetsAt": NOW, "rateLimitType": "five_hour", "utilization": 1.0}}),
+            json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+                "errors": ["no"], "total_cost_usd": 0.5,
+                "modelUsage": {"m": {"inputTokens": 9, "outputTokens": 9, "costUSD": 0.5}}}),
+            json!({"type": "result", "subtype": "success", "origin": {"kind": "task-notification"}}),
+        ]);
+        usual
+    }
+
+    #[test]
+    fn whatever_claude_says_its_next_turn_begins_and_ends() {
+        let (usual, planned) = (
+            usual(),
+            json!([{"id": "w", "prompt": "Look again",
+            "next_fire_at": NOW, "recurring": false, "on_disk": true}]),
+        );
+        for seed in odd::SEEDS {
+            let mut dice = odd::dice(seed);
+            let mut claude = Translator::going_on("/work", Tally::default(), seed % 2 == 0);
+            let mut in_turn = false;
+            for message in odd::conversation(&usual, &mut dice) {
+                let mut said = match dice.random_range(0..12) {
+                    0 => claude.begin_after(claude.turns()),
+                    1 => claude.forget_what_is_late(NOW * 2),
+                    2 => claude.did_not_go_on(),
+                    3 => claude
+                        .plans(&odd::conversation(std::slice::from_ref(&planned), &mut dice)[0]),
+                    4 => {
+                        claude.interrupting();
+                        claude.finds_on_disk(&planned);
+                        vec![]
+                    }
+                    _ => vec![],
+                };
+                claude.is_handed("h");
+                said.extend(claude.message(&message, NOW));
+                odd::can_be_passed_on(&said);
+                for kind in events(said) {
+                    let is_over = matches!(kind, EventKind::TurnFinished { .. });
+                    if is_over || kind == EventKind::TurnStarted {
+                        assert_eq!(in_turn, is_over, "{seed}: {kind:?} after {message}");
+                        in_turn = !is_over;
+                    }
+                }
+                assert_eq!(claude.in_turn(), in_turn, "{seed}: {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_turn_that_never_asked_the_model_isnt_begun_again_once_its_over() {
+        let mut claude = Translator::new("/work");
+        let before = claude.turns();
+        let result = json!({"type": "result", "subtype": "success"});
+        assert_eq!(events(claude.message(&result, NOW)).len(), 2);
+        assert_eq!(claude.begin_after(before), []);
         assert!(!claude.in_turn());
     }
 }

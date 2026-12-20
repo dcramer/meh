@@ -897,6 +897,8 @@ mod tests {
         }
     }
 
+    mod stories;
+
     struct Told(mpsc::UnboundedSender<String>);
 
     impl HostCall for Told {

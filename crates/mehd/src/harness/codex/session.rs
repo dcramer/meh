@@ -93,7 +93,7 @@ pub struct Options {
 
 struct Asking {
     request: Value,
-    current: (QuestionId, String),
+    current: Option<(QuestionId, String)>,
     rest: VecDeque<Value>,
     answers: Map<String, Value>,
 }
@@ -109,14 +109,14 @@ struct State {
     last_finished: Option<String>,
     unread: Option<Unread>,
     answered: Option<String>,
-    asking: Option<Asking>,
+    asking: VecDeque<Asking>,
     commands: HashSet<String>,
     helpers: HashSet<String>,
 }
 
 impl State {
     fn can_rest(&self) -> bool {
-        let is_at_work = self.turn.is_some() || self.asking.is_some();
+        let is_at_work = self.turn.is_some() || !self.asking.is_empty();
         let has_left_something = !self.commands.is_empty() || !self.helpers.is_empty();
         self.last_finished.is_some() && !is_at_work && !has_left_something
     }
@@ -138,7 +138,8 @@ impl State {
         match method {
             "turn/started" => self.turn = turn,
             "turn/completed" => {
-                (self.turn, self.last_finished, self.asking) = (None, turn, None);
+                (self.turn, self.last_finished) = (None, turn);
+                self.asking.clear();
             }
             _ => {}
         }
@@ -175,6 +176,19 @@ impl State {
         let is_over = |unread: &mut Unread| unread.turn.is_some() && unread.turn == *over;
         let unread = self.unread.take_if(is_over)?;
         Some(Output::Dropped(unread.handover))
+    }
+
+    fn asks_the_next(&mut self, peer: &Peer, outputs: &mpsc::UnboundedSender<Output>) {
+        while let Some(mut asking) = self.asking.pop_front() {
+            if asking.current.is_none() {
+                let next = asking.rest.pop_front();
+                asking.current = next.map(|question| ask(&question, outputs));
+            }
+            if asking.current.is_some() {
+                return self.asking.push_front(asking);
+            }
+            let _ = peer.respond(asking.request, json!({"answers": asking.answers}));
+        }
     }
 
     fn saw_helper(&mut self, helper: &str, method: &str, params: &Value) {
@@ -706,23 +720,19 @@ impl Session {
     pub fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
         let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
         let mut state = self.state.lock().unwrap();
-        let Some(mut asking) = state.asking.take_if(|a| a.current.0 == question) else {
-            return Err(SessionError::NoQuestion);
-        };
-        asking
-            .answers
-            .insert(asking.current.1.clone(), json!({"answers": [answer]}));
-        match asking.rest.pop_front() {
-            Some(next) => {
-                asking.current = ask(&next, &outputs);
-                state.asking = Some(asking);
-            }
-            None => {
-                self.peer
-                    .respond(asking.request, json!({"answers": asking.answers}))?;
-                state.answered = Some(question.to_string());
-            }
+        let asking = state.asking.front_mut().ok_or(SessionError::NoQuestion)?;
+        let is_it = |current: &mut (QuestionId, String)| current.0 == question;
+        let answered = asking.current.take_if(is_it);
+        let (_, name) = answered.ok_or(SessionError::NoQuestion)?;
+        if self.peer.is_closed() {
+            return Err(SessionError::NotRunning);
         }
+        let answer = json!({"answers": [answer]});
+        asking.answers.insert(name, answer);
+        if asking.rest.is_empty() {
+            state.answered = Some(question.to_string());
+        }
+        state.asks_the_next(&self.peer, &outputs);
         Ok(())
     }
 
@@ -860,7 +870,7 @@ impl Pump {
             }
         }
         let mut state = self.state.lock().unwrap();
-        state.asking = None;
+        state.asking.clear();
         if state.turn.take().is_some() {
             let error = "Codex stopped unexpectedly".to_owned();
             let _ = self.outputs.send(Output::CutOff(error));
@@ -893,23 +903,18 @@ impl Pump {
                 json!({"action": "decline", "content": null, "_meta": null})
             }
             "item/tool/requestUserInput" => {
-                let mut rest: VecDeque<_> = match params["questions"].take() {
+                let rest = match params["questions"].take() {
                     Value::Array(questions) => questions.into(),
                     _ => VecDeque::new(),
                 };
-                let Some(first) = rest.pop_front() else {
-                    let _ = self.peer.respond(id, json!({"answers": {}}));
-                    return;
-                };
                 let mut state = self.state.lock().unwrap();
-                let current = ask(&first, &self.outputs);
-                state.asking = Some(Asking {
+                state.asking.push_back(Asking {
                     request: id,
-                    current,
+                    current: None,
                     rest,
                     answers: Map::new(),
                 });
-                return;
+                return state.asks_the_next(&self.peer, &self.outputs);
             }
             _ => {
                 let _ = self.peer.refuse(id, method);
@@ -938,6 +943,8 @@ mod tests {
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
         duplex, split,
     };
+
+    mod stories;
 
     struct Fake {
         lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
@@ -1293,6 +1300,30 @@ mod tests {
             fake.next().await,
             json!({"jsonrpc": "2.0", "id": 9, "result": expected})
         );
+    }
+
+    #[tokio::test]
+    async fn a_question_asked_while_another_is_open_comes_after_it() {
+        let (session, mut outputs, mut fake, _) = start(None).await;
+        for name in ["one", "two"] {
+            let questions = json!([{"id": name, "question": name}]);
+            fake.say(json!({"id": name, "method": "item/tool/requestUserInput",
+                "params": {"questions": questions}}))
+                .await;
+        }
+        for name in ["one", "two"] {
+            let Some(Output::Event(EventKind::Asked { id, question, .. })) = outputs.recv().await
+            else {
+                panic!()
+            };
+            assert_eq!(question, name);
+            assert!(outputs.try_recv().is_err());
+            session.answer(id, "yes").unwrap();
+            let answer = fake.next().await;
+            assert_eq!(answer["id"], name);
+            let expected = json!({name: {"answers": ["yes"]}});
+            assert_eq!(answer["result"]["answers"], expected);
+        }
     }
 
     #[tokio::test]

@@ -2,6 +2,8 @@ mod antigravity;
 mod claude_code;
 mod codex;
 mod models;
+#[cfg(test)]
+mod odd;
 pub mod servers;
 
 use crate::{
@@ -35,6 +37,17 @@ use tokio::sync::mpsc;
 pub enum AlsoTakes {
     ChatGptPlan,
     CloudProject,
+}
+
+fn within(folder: &Path, path: &str) -> String {
+    match Path::new(path).strip_prefix(folder) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
+        _ => path.to_owned(),
+    }
+}
+
+fn percent(share: f64) -> Option<f64> {
+    Some(share * 100.0).filter(|percent| percent.is_finite())
 }
 
 fn shown(server: &str, tool: &str) -> String {

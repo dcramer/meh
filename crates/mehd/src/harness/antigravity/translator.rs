@@ -1,5 +1,5 @@
 use crate::adapter::{Output, title};
-use crate::harness::shown;
+use crate::harness::{shown, within};
 use crate::rpc::RpcError;
 use crate::runner::Capabilities;
 use meh_proto::{
@@ -11,10 +11,7 @@ use meh_proto::{
     id::MessageId,
 };
 use serde_json::{Map, Value};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::PathBuf};
 
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
@@ -118,14 +115,21 @@ impl Translator {
         let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
         let (input, output) = (count("inputTokens"), count("outputTokens"));
         let (cached, thought) = (count("cachedReadTokens"), count("thoughtTokens"));
-        let is_beside_the_cache = count("totalTokens") >= input + output + thought + cached;
-        self.used.input += if is_beside_the_cache {
-            input
-        } else {
-            input.saturating_sub(cached)
+        let beside_the_cache = Usage {
+            input,
+            output: output.saturating_add(thought),
+            cache_read: cached,
+            ..Usage::default()
         };
-        self.used.output += output + thought;
-        self.used.cache_read += cached;
+        let is_beside_the_cache = count("totalTokens") >= beside_the_cache.total();
+        self.used.add(&Usage {
+            input: if is_beside_the_cache {
+                input
+            } else {
+                input.saturating_sub(cached)
+            },
+            ..beside_the_cache
+        });
     }
 
     pub fn finish(
@@ -150,7 +154,7 @@ impl Translator {
                     Some(wait_ms) => {
                         outputs.push(Output::Event(EventKind::Paused {
                             window: "usage".to_owned(),
-                            until_ms: now_ms + wait_ms,
+                            until_ms: now_ms.saturating_add(wait_ms),
                             auto_resume: true,
                             tries_again: false,
                             cut_off: None,
@@ -186,6 +190,10 @@ impl Translator {
     fn step(&mut self, update: &Value) -> Option<Output> {
         let id = update["toolCallId"].as_str()?;
         let known = self.calls.get(id);
+        let is_named = ["title", "name"].iter().any(|key| update[*key].is_string());
+        if known.is_none() && !is_named {
+            return None;
+        }
         let before = known.and_then(|call| self.read(id, call));
         let mut call = known.cloned().unwrap_or_default();
         for (key, value) in update.as_object()? {
@@ -302,9 +310,7 @@ impl Translator {
     }
 
     fn relative(&self, path: &str) -> String {
-        Path::new(path)
-            .strip_prefix(&self.folder)
-            .map_or_else(|_| path.to_owned(), |path| path.display().to_string())
+        within(&self.folder, path)
     }
 }
 
@@ -394,14 +400,18 @@ fn resets_in(error: &str) -> Option<u64> {
             's' => 1,
             _ => return None,
         };
-        seconds += std::mem::take(&mut digits).parse::<u64>().ok()? * length;
+        let many = std::mem::take(&mut digits).parse::<u64>().ok()?;
+        seconds = many.checked_mul(length)?.checked_add(seconds)?;
     }
-    (digits.is_empty() && seconds > 0).then_some(seconds * 1000)
+    let is_a_time = digits.is_empty() && seconds > 0;
+    is_a_time.then(|| seconds.checked_mul(1000))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::odd;
+    use rand::RngExt;
     use serde_json::json;
 
     const NOW: u64 = 1_797_400_000_000;
@@ -609,5 +619,78 @@ mod tests {
         let ended = events(agent.finish(Ok(json!({"stopReason": "cancelled"})), true, NOW));
         assert!(matches!(&ended[0], EventKind::Step(step) if step.status == StepStatus::Failed));
         assert_eq!(ended.len(), 2);
+    }
+
+    #[test]
+    fn whatever_antigravity_says_it_can_be_passed_on() {
+        let call = |id: &str, more: Value| {
+            let mut call = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Do it",
+                "status": "in_progress", "rawInput": {"CommandLine": "ls", "Path": "/work/api"}});
+            call.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            call
+        };
+        let usual = [
+            chunk("Hello", None),
+            chunk("Hello", Some("m")),
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {}}),
+            json!({"sessionUpdate": "usage_update"}),
+            json!({"sessionUpdate": "session_info_update", "title": "Paint the shed"}),
+            json!({"sessionUpdate": "plan", "entries": [{"content": "One", "status": "pending"}]}),
+            call("a", json!({"kind": "execute"})),
+            call(
+                "b",
+                json!({"kind": "read", "locations": [{"path": "/work/api/a"}]}),
+            ),
+            call(
+                "c",
+                json!({"rawInput": {"ServerName": "acme", "ToolName": "ship"}}),
+            ),
+            call(
+                "d",
+                json!({"kind": "edit", "content": [{"type": "diff", "path": "/work/api/a",
+                "oldText": "a\nb", "newText": "a\nc"}]}),
+            ),
+            call(
+                "a",
+                json!({"sessionUpdate": "tool_call_update", "status": "completed",
+                "rawOutput": {"output": "ok"}}),
+            ),
+            call(
+                "d",
+                json!({"sessionUpdate": "tool_call_update", "status": "failed"}),
+            ),
+        ];
+        let replies = [
+            json!({"stopReason": "end_turn", "usage": {"inputTokens": 9, "outputTokens": 2,
+                "cachedReadTokens": 3, "thoughtTokens": 1, "totalTokens": 15}}),
+            json!({"error": "Resets in 1d2h3m."}),
+        ];
+        for seed in odd::SEEDS {
+            let mut dice = odd::dice(seed);
+            let mut agent = translator();
+            for update in odd::conversation(&usual, &mut dice) {
+                odd::can_be_passed_on(&agent.update(&update, NOW));
+                if dice.random_bool(0.8) {
+                    continue;
+                }
+                let reply = odd::conversation(&replies, &mut dice).swap_remove(0);
+                agent.count(&reply);
+                let reply = match reply["error"].as_str() {
+                    Some(why) => Err(RpcError::Refused(1, why.to_owned(), Value::Null)),
+                    None => Ok(reply),
+                };
+                odd::can_be_passed_on(&agent.finish(reply, false, NOW));
+            }
+        }
+    }
+
+    #[test]
+    fn news_of_a_call_nobody_heard_begin_is_no_step() {
+        let mut agent = translator();
+        let late = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a",
+            "status": "failed"});
+        assert_eq!(agent.update(&late, NOW), []);
     }
 }

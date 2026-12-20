@@ -718,6 +718,8 @@ mod tests {
         duplex, split,
     };
 
+    mod stories;
+
     struct Agy {
         heard: Lines<BufReader<ReadHalf<DuplexStream>>>,
         says: WriteHalf<DuplexStream>,
