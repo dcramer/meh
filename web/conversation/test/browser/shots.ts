@@ -55,7 +55,6 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "heard-whole", scene: "heard", height: 1200, do: `document.querySelectorAll(".theirs .what > .link").forEach((b) => b.click())` },
   { name: "cut-short", scene: "cutShort", height: 620 },
   { name: "handed-back", scene: "handedBack", height: 760 },
-  { name: "handed-back-open", scene: "handedBack", height: 860, do: `[...document.querySelectorAll(".made [aria-expanded]")].forEach((b) => b.click())` },
   { name: "quiet", scene: "quiet", height: 560 },
   { name: "screens", scene: "screens", height: 620 },
   { name: "finished", scene: "finished", height: 900 },

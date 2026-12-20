@@ -165,10 +165,9 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .made > button { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px var(--bleed); border-radius: 8px; background: var(--raise); color: var(--quiet); }
 .made > button:hover { background: var(--raise-2); }
 .made code { font-size: 12px; }
-:is(.made, .subthreads, .card-button) .is-opens { align-self: center; margin: 0; }
+:is(.subthreads, .card-button) .is-opens { align-self: center; margin: 0; }
 .made .verb { color: var(--text); }
 .subthreads { list-style: none; margin-inline: var(--hang, 0px); padding: 4px; border-radius: 8px; background: var(--raise); font-size: var(--control); line-height: 20px; color: var(--quiet); }
-.made .subthreads { width: 100%; margin-inline: 0; }
 .subthreads li { position: relative; display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(45%) auto; align-items: center; gap: 0 8px; padding: 5px calc(var(--bleed) - 4px); border-radius: 6px; }
 .subthreads li:hover { background: var(--raise-2); }
 .subthreads .mark { display: grid; place-items: center; }

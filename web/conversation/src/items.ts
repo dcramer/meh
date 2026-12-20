@@ -81,13 +81,11 @@ export const stillIn = ({ key, threads }: ItemOf<"subthreads">) => threads.filte
 
 const hasMoved = (item: Item) => item.is === "subthreads" && !stillIn(item).length;
 
-export const canFold = (item: ItemOf<"subthreads">) => stillIn(item).every((thread) => ["finished", "stopped"].includes(stateOf(thread)));
-
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
-const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions";
+const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions" || item.is === "subthreads";
 
 function isTalk(item: Item): boolean {
   switch (item.is) {
@@ -179,7 +177,7 @@ function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
 
 function workIn(turn: Turn, items: Item[], isAnswered = false): Set<Item> {
   const latest = isAnswered ? null : items.findLast((item) => item.is === "said");
-  const stays = (item: Item) => isTalk(item) || isMade(item) || item === latest || item === turn.end || (item.is === "subthreads" && !canFold(item));
+  const stays = (item: Item) => isTalk(item) || isMade(item) || item === latest || item === turn.end;
   return new Set(items.filter((item) => !stays(item)));
 }
 

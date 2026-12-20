@@ -308,17 +308,13 @@ test("a card tells a subthread that failed or was stopped from one that finished
   assert.deepEqual(rows, ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Failed Install on Linux 5m Failed: No space left on device", "Install on macOS 6m Stopped."]);
 });
 
-test("finished subthreads fold into a button that lists them, and keeps the keyboard", async () => {
+test("finished subthreads are rows under the reply, each of them once", async () => {
   const { tab } = await host.open("handedBack");
-  const lists = () => tab.run<number[]>("return [...document.querySelectorAll('.subthreads')].map((list) => list.children.length)");
-  assert.deepEqual(await lists(), [1], "only the result that woke it");
-  await tab.run(`${button("3 subthreads")}.click(); ${frame}`);
-  assert.deepEqual(await lists(), [3, 1]);
-  assert.deepEqual(await calls(tab), []);
-  assert.equal(await tab.run("return document.activeElement.textContent"), "3 subthreads");
-  await tab.run(`${button("Install on macOS")}.click(); document.activeElement.click(); ${frame}`);
+  const rows = await tab.run<string[][]>("return [...document.querySelectorAll('.subthreads')].map((list) => [...list.querySelectorAll('.title')].map((title) => title.textContent))");
+  assert.deepEqual(rows, [["Install on Windows", "Install on macOS"], ["Install on Linux"]]);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Linux is still going\.[^]*Install on Windows[^]*Open changes[^]*Install on Linux/);
+  await tab.run(`${button("Install on macOS")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.detail), ["01JTHREADINSTALLMACOS00000"]);
-  assert.deepEqual(await lists(), [1]);
 });
 
 test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {

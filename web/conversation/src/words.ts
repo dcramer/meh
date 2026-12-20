@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PullRequest, Sender, Step, StepKind, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, isRunning, stateOf } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, isRunning, stateOf } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -75,15 +75,9 @@ export function worked({ settled, workedMs }: Stretch, { workingSince }: Turn, n
   return `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
 }
 
-export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
-
-export function folded(turn: Turn): Subthread[] {
-  const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" && canFold(item) ? [item.threads] : []));
-  return [...new Set(groups.flat())];
-}
+export type Made = { said: Part[]; opens: "changes" | "pr"; about: string; verb?: string };
 
 export function made(turn: Turn): Made[] {
-  const subthreads = folded(turn);
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { card, passedPrOn } = turn;
   const pr = card ? null : turn.pr;
@@ -92,7 +86,6 @@ export function made(turn: Turn): Made[] {
   return [
     ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed", verb: "Open changes" }] : []),
     ...(pr && name ? [{ said: [[initial(name), ...(passedPrOn ? [] : standing(pr))].join(", ")], opens: "pr" as const, about: pr.url }] : []),
-    ...(subthreads.length ? [{ said: [count(subthreads.length, "subthread")], opens: "subthread" as const, about: subthreads.map(({ title }) => title).join(", ") }] : []),
   ];
 }
 

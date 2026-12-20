@@ -185,17 +185,17 @@ const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w"
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
 const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [stillIn(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
 
-test("a subthread shows until it's done, and is in the work after that", () => {
+test("a subthread shows while it runs, and with its result once it's done", () => {
   const of = (...kinds: EventKind[]) => rows(shown(turnsOf(you("a"), started, begin("t"), ...kinds).last!));
-  assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [], [["t"]], []]);
+  assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [["t Done."]], [["t"]], [["t Done."]]]);
 });
 
-test("a stopped subthread is over, and one that failed stays in sight", () => {
+test("a subthread that's over stays in sight, however it ended", () => {
   const after = (how?: SubthreadEnd) => {
     const { all, hasRunningSubthread } = turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished);
-    return [rows(shown(all[0]!)), made(all[0]!).length, hasRunningSubthread];
+    return [rows(shown(all[0]!)), hasRunningSubthread];
   };
-  assert.deepEqual([after(), after("stopped"), after("failed")], [[[], 1, false], [[], 1, false], [[["t So."]], 0, false]]);
+  assert.deepEqual([after(), after("stopped"), after("failed")], Array(3).fill([[["t So."]], false]));
 });
 
 test("whether a subthread needs you is what the gateway says, not what it said when it ended", () => {
@@ -206,18 +206,6 @@ test("whether a subthread needs you is what the gateway says, not what it said w
     return turns.last!.items.flatMap((item) => (item.is === "subthreads" ? item.threads : [])).map(stateOf);
   };
   assert.deepEqual((["needs_you", "quiet", "unread", "working", "later"] as const).map(says), [["needs-you"], ["finished"], ["finished"], ["running"], ["later"]]);
-});
-
-test("a subthread that's over is back in sight when it goes on or needs you", () => {
-  const turns = turnsOf(you("a"), started, begin("t"), end("t"), said("m"), finished);
-  const now = (state: SubthreadNow["state"]) => {
-    turns.showSubthreads({ t: { state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null } });
-    return rows(shown(turns.last!)).length;
-  };
-  const states = ["quiet", "unread", "failed", "working", "later", "needs_you"] as const;
-  assert.deepEqual(states.map(now), [0, 0, 0, 1, 1, 1]);
-  turns.showSubthreads({});
-  assert.deepEqual(rows(shown(turns.last!)), []);
 });
 
 test("what it told, read or stopped is a line in the work, and reading again adds none", () => {
@@ -257,7 +245,7 @@ test("a result moves to where the thread is once it isn't working, and shows onl
   assert.deepEqual(turnsOf(...before).all.map((turn) => rows(shown(turn))), [[["t"]], [["s First."]]]);
   const { all } = turnsOf(...before, end("t", "Second.", "failed"), end("t", "Again.", "failed"));
   assert.deepEqual(all.map((turn) => rows(shown(turn))), [[], [["s First.", "t Again."]]]);
-  assert.deepEqual(made(all[0]!).map(({ said }) => said), [["2 subthreads"]]);
+  assert.deepEqual(made(all[0]!), []);
 });
 
 test("a result that ends a wait is what the next turn starts with, and says it all", () => {
@@ -363,7 +351,7 @@ test("what you need is never in the work: questions, failures, news to act on, m
     { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [file], by: "show" }, news("Checks failed."),
     note("Something to know."), said("m"), failed,
   ).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "subthreads", "pr", "note", "said", "card", "failed"]);
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "pr", "note", "said", "subthreads", "card", "failed"]);
 });
 
 test("a message for a busy agent waits outside of the conversation until it's taken", () => {

@@ -3,13 +3,13 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Subthread, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { drawPr, prIcon } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
-import { SubthreadList, SubthreadsView } from "./subthreads-view.ts";
+import { SubthreadsView } from "./subthreads-view.ts";
 import { ScreenView } from "./screen-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { spent } from "./time.ts";
@@ -27,7 +27,6 @@ export class TurnView {
   #folds = new Map<string, Fold>();
   #now: NowLine | null = null;
   #made: HTMLElement | null = null;
-  #unfolded: SubthreadList | null = null;
   #rev = -1;
   #fresh: ItemView[] = [];
 
@@ -204,43 +203,15 @@ export class TurnView {
 
   #drawMade(news: boolean): HTMLElement[] {
     const { turn } = this;
-    const { send, opened } = this.#context;
+    const { send } = this.#context;
     const all = turn.quiet ? [] : words.made(turn);
     const card = turn.quiet ? null : turn.card;
     if (!all.length && !card) return [];
-    const threads = words.folded(turn);
-    const key = `subthreads ${turn.key}`;
-    const isOpen = threads.length > 1 && opened.has(key);
-    const open = ({ opens }: words.Made) => {
-      if (opens === "changes") send({ call: "openPanel", name: "changes", detail: "" });
-      else if (opens === "pr") send({ call: "openLink", url: turn.pr!.url });
-      else if (threads.length === 1) send({ call: "openPanel", name: "thread", detail: threads[0]!.thread });
-      else this.#unfold(key);
-    };
+    const open = ({ opens }: words.Made) => send(opens === "changes" ? { call: "openPanel", name: "changes", detail: "" } : { call: "openLink", url: turn.pr!.url });
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
-    const buttons = all.map((one) => {
-      const isList = one.opens === "subthread" && threads.length > 1;
-      const button = el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb), isList && icon("opens"));
-      if (isList) button.setAttribute("aria-expanded", String(isOpen));
-      return button;
-    });
-    this.#made!.replaceChildren(...buttons, ...(isOpen ? [this.#list(threads)] : []), ...(card ? [drawPr(card, turn.pr!, send)] : []));
+    const buttons = all.map((one) => el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb)));
+    this.#made!.replaceChildren(...buttons, ...(card ? [drawPr(card, turn.pr!, send)] : []));
     return [this.#made!];
-  }
-
-  #list(threads: Subthread[]): HTMLElement {
-    this.#unfolded ??= new SubthreadList(this.#context);
-    this.#unfolded.update(threads);
-    return this.#unfolded.el;
-  }
-
-  #unfold(key: string) {
-    const { opened, keep } = this.#context;
-    keep(this.#made!, () => {
-      if (!opened.delete(key)) opened.add(key);
-      this.#draw(false);
-    });
-    this.#made!.querySelector<HTMLElement>("[aria-expanded]")?.focus();
   }
 
   #item(item: Item, news: boolean): HTMLElement {
