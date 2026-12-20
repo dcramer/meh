@@ -19,6 +19,7 @@ final class Lock {
     var isUp: Bool { isOn && (isLocked || isAway) }
     var isOffered: Bool { isUnasked && way != nil }
     var canChange: Bool { isOn || way != nil }
+    var mayBeOn: Bool { !isKnown || isOn }
     private var isOpen: Bool { isKnown && !isUp }
     var name: String { (way ?? .passcode).name }
 

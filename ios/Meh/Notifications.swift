@@ -10,7 +10,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: [String]] = [:]
-    @ObservationIgnored private var locks = false
+    @ObservationIgnored private var opensToAnswer = false
 
     private static let own = "own words"
 
@@ -43,13 +43,13 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     }
 
     private func followLock() {
-        guard let gateway, gateway.lock.isOn != locks else { return }
-        locks = gateway.lock.isOn
+        guard let gateway, gateway.lock.isOn != opensToAnswer else { return }
+        opensToAnswer = gateway.lock.isOn
         offerAnswers()
     }
 
     private func offerAnswers() {
-        let options: UNNotificationActionOptions = locks ? [.authenticationRequired, .foreground] : .authenticationRequired
+        let options: UNNotificationActionOptions = opensToAnswer ? [.authenticationRequired, .foreground] : .authenticationRequired
         let all = kinds.map { kind, choices in
             var actions: [UNNotificationAction] = choices.prefix(3).enumerated().map { at, choice in
                 UNNotificationAction(identifier: "choice \(at)", title: choice, options: options)
@@ -115,8 +115,9 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             answer = choices[at]
         }
         if let answer, !answer.isEmpty {
-            if locks { wanted = .thread(thread) }
-            guard let gateway, await gateway.lock.opens() else { return }
+            guard let gateway else { return }
+            if gateway.lock.mayBeOn { wanted = .thread(thread) }
+            guard await gateway.lock.opens() else { return }
             var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
             ask["question"] = question
             gateway.tell(ask)
