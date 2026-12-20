@@ -356,6 +356,13 @@ async fn one_you_tried_takes_the_place_of_what_you_had_and_is_on() {
     assert_eq!(its.packages(), [mine.mark()]);
     let unnamed = Package::new("{}", "");
     its.keeps(unnamed).await.unwrap_err();
+    let mut newer = toy(&json!({}), "newer");
+    newer.manifest = newer
+        .manifest
+        .replacen("\"api\"", "\"later\":true,\"api\"", 1)
+        .into();
+    let refused = its.keeps(newer).await.unwrap_err();
+    assert!(refused.to_string().contains("later"), "{refused}");
     let big = toy(&json!({}), &"x".repeat(Package::LARGEST));
     its.keeps(big).await.unwrap_err();
     assert_eq!(its.packages(), [mine.mark()]);
@@ -556,7 +563,7 @@ fn what_meh_offers_can_be_read_and_kept() {
         let words = [&shown.name, &shown.icon, &shown.about];
         assert!(words.iter().all(|it| !it.is_empty()), "{shown:?}");
         assert!(shown.site.is_some() && shown.api > 0, "{shown:?}");
-        meh_proto::extension::scopes_in(&offer.package.manifest).unwrap();
+        offer.package.is_all_known().unwrap();
         assert_eq!(
             shown.runs,
             offer.package.program().unwrap().map(|it| it.words())

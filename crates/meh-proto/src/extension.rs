@@ -2,7 +2,11 @@ use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    sync::{Arc, LazyLock},
+};
 
 mod program;
 
@@ -12,12 +16,14 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
+pub const API: u32 = 1;
 
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
 const MOST_NOTES: usize = 16;
 const READY: &str = "ready";
+const FOR_OLDER: &str = "tags";
 const LONGEST_LACK: usize = 80;
 const LONGEST_SETUP: usize = 2000;
 
@@ -138,12 +144,48 @@ impl Needs {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct Asks {
-    #[serde(alias = "may")]
+pub struct Panel {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ours {
+    pub api: u32,
+    #[serde(default)]
+    pub panel: Option<Panel>,
+    #[serde(default)]
+    pub screens: Option<Panel>,
+    #[serde(default)]
+    pub opens: Option<String>,
+    #[serde(default, alias = "may")]
     pub scopes: Scopes,
+    #[serde(default)]
     pub needs: Option<Needs>,
+    #[serde(default)]
     pub checks: bool,
+    #[serde(flatten)]
+    others: BTreeMap<String, Value>,
+}
+
+impl Ours {
+    pub fn shown_as(&self) -> &Panel {
+        static NEITHER: LazyLock<Panel> = LazyLock::new(Panel::default);
+        let either = self.panel.as_ref().or(self.screens.as_ref());
+        either.unwrap_or(&NEITHER)
+    }
+
+    fn is_all_known(&self) -> Result<(), String> {
+        if self.api > API {
+            return Err("it's made for a newer meh".to_owned());
+        }
+        match self.others.keys().find(|field| *field != FOR_OLDER) {
+            Some(field) => Err(format!(
+                "{MANIFEST}: this meh doesn't know {field}. Check its name, or update meh"
+            )),
+            None => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,11 +239,11 @@ impl Answer {
     }
 }
 
-pub fn asks_in(manifest: &str) -> Result<Asks, String> {
+pub fn ours_in(manifest: &str) -> Result<Ours, String> {
     #[derive(Deserialize)]
     struct Clients {
         #[serde(rename = "tools.meh")]
-        meh: Asks,
+        meh: Ours,
     }
     #[derive(Deserialize)]
     struct Manifest {
@@ -226,7 +268,7 @@ pub fn is_from_an_extension(tag: &str) -> bool {
 }
 
 pub fn scopes_in(manifest: &str) -> Result<Scopes, String> {
-    Ok(asks_in(manifest)?.scopes)
+    Ok(ours_in(manifest)?.scopes)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +305,10 @@ impl Package {
             return Err(format!("{MANIFEST}: {why}"));
         }
         Ok(it.name)
+    }
+
+    pub fn is_all_known(&self) -> Result<(), String> {
+        ours_in(&self.manifest)?.is_all_known()
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -490,11 +536,12 @@ mod tests {
 
     #[test]
     fn its_scopes_are_read_whole_or_not_at_all() {
-        let manifest =
-            |scopes: Value| json!({"extensions": {"tools.meh": {"scopes": scopes}}}).to_string();
+        let manifest = |scopes: Value| {
+            json!({"extensions": {"tools.meh": {"api": 1, "scopes": scopes}}}).to_string()
+        };
         assert_eq!(scopes_in(&manifest(json!({}))), Ok(Scopes::default()));
         assert!(scopes_in(&manifest(json!({"say": true}))).unwrap().say);
-        let before = r#"{"extensions": {"tools.meh": {"may": {"say": true}}}}"#;
+        let before = r#"{"extensions": {"tools.meh": {"api": 1, "may": {"say": true}}}}"#;
         assert!(scopes_in(before).unwrap().say, "one kept since before");
         let newer = scopes_in(&manifest(json!({"say": true, "microphone": true})));
         assert!(newer.unwrap_err().contains("microphone"));
@@ -546,29 +593,49 @@ mod tests {
     }
 
     #[test]
+    fn a_new_one_is_refused_for_a_field_that_a_kept_one_may_have() {
+        let package = |its: Value| {
+            let manifest = json!({"homepage": "", "extensions": {"tools.meh": its, "other": {}}});
+            Package::new(manifest.to_string(), "")
+        };
+        let known = package(json!({"api": 1, "may": {}, "tags": ["ready"], "checks": true}));
+        assert_eq!(known.is_all_known(), Ok(()));
+        let typo = package(json!({"api": 1, "pannel": {"name": "Toy", "icon": "box"}}));
+        assert!(typo.is_all_known().unwrap_err().contains("pannel"));
+        assert!(ours_in(&typo.manifest).is_ok(), "one kept since before");
+        let newer = package(json!({"api": API + 1, "microphone": true}));
+        let why = "it's made for a newer meh".to_owned();
+        assert_eq!(newer.is_all_known(), Err(why));
+    }
+
+    #[test]
     fn it_says_which_computer_it_needs() {
         let needs = |its: Value| {
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            asks_in(&manifest).map(|asks| asks.needs)
+            ours_in(&manifest).map(|ours| ours.needs)
         };
-        assert_eq!(needs(json!({})), Ok(None));
-        assert_eq!(needs(json!({"needs": "mac"})), Ok(Some(Needs::Mac)));
+        assert_eq!(needs(json!({"api": 1})), Ok(None));
+        let mac = json!({"api": 1, "needs": "mac"});
+        assert_eq!(needs(mac), Ok(Some(Needs::Mac)));
         assert!(Needs::Mac.fits("macos") && !Needs::Mac.fits("linux"));
         assert_eq!(
             (Needs::named("mac"), Needs::named("toaster")),
             (Some(Needs::Mac), None)
         );
-        assert!(needs(json!({"needs": "toaster"})).is_err());
+        assert!(needs(json!({"api": 1, "needs": "toaster"})).is_err());
     }
 
     #[test]
     fn it_says_if_it_has_to_look_whether_it_works() {
         let checks = |its: Value| {
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            asks_in(&manifest).unwrap().checks
+            ours_in(&manifest).unwrap().checks
         };
-        assert!(checks(json!({"checks": true})));
-        assert!(!checks(json!({"tags": ["ready"]})), "one from before");
+        assert!(checks(json!({"api": 1, "checks": true})));
+        assert!(
+            !checks(json!({"api": 1, "tags": ["ready"]})),
+            "one from before"
+        );
         assert_eq!(ready_tag("own:toy"), "toy:ready");
         assert_eq!(tags_which("toy:ready"), Some("toy"));
         assert_eq!((tags_which("toy:other"), tags_which("gpu")), (None, None));

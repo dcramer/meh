@@ -2,10 +2,10 @@ use crate::shell::Shell;
 use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{API, Ask, Call, Extension, GitHub, Say, ours};
+use meh_extensions::{Ask, Call, Extension, GitHub, Say, ours};
 use meh_link::api::threads::LookInFolder;
 use meh_proto::{
-    extension::{Kept, Needs, Package, is_own, name_of},
+    extension::{API, Kept, Needs, Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::ThreadId,
     pr::github_repository,

@@ -95,6 +95,7 @@ fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
 }
 
 fn keep_tried(step: &mut Step, package: Package) -> Result<()> {
+    package.is_all_known().map_err(|why| refused(&why))?;
     let name = package.name().map_err(|why| refused(&why))?;
     let extension = own_id(&name);
     turn_on(step, &extension)?;

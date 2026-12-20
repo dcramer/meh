@@ -18,7 +18,7 @@ use meh_link::{
     shared::{Connector, McpServer, State},
 };
 use meh_proto::{
-    extension::{Package, asks_in},
+    extension::{Package, ours_in},
     id::{ConnectorId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,7 @@ impl Source {
 
 impl Serving {
     pub fn extension(id: &str, package: &Package) -> Result<Option<Self>, String> {
-        let needs = asks_in(&package.manifest)?.needs;
+        let needs = ours_in(&package.manifest)?.needs;
         if let Some(needs) = needs.filter(|needs| !needs.fits(std::env::consts::OS)) {
             return Err(format!("{}, and this device isn't one", needs.words()));
         }

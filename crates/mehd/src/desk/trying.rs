@@ -266,6 +266,7 @@ impl Desk {
         if package.mark() != mark {
             return Err("it changed while you looked. Look again".to_owned());
         }
+        package.is_all_known()?;
         let agreed = Agreed::to(package)?;
         let project = self.worker().project(thread).map_err(say)?;
         let serving = agreed.serving.clone();

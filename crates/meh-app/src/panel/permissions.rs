@@ -1,8 +1,8 @@
 use crate::{look::look, ui};
 use gpui_kit::*;
-use meh_extensions::{API, Extension};
+use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{Needs, Program, Reads, Scopes};
+use meh_proto::extension::{API, Needs, Program, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
 

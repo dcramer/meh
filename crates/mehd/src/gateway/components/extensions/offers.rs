@@ -4,7 +4,7 @@ use meh_link::{
     release::Version,
     shared,
 };
-use meh_proto::extension::{CODE, Package, asks_in, own_id};
+use meh_proto::extension::{CODE, Package, ours_in, own_id};
 use serde_json::Value;
 
 macro_rules! offered {
@@ -109,7 +109,7 @@ fn is_within(offered: &Package, had: &Package) -> bool {
         (Ok(new), Ok(had)) => new == had,
         _ => false,
     };
-    let (Ok(new), Ok(had)) = (asks_in(&offered.manifest), asks_in(&had.manifest)) else {
+    let (Ok(new), Ok(had)) = (ours_in(&offered.manifest), ours_in(&had.manifest)) else {
         return false;
     };
     runs_nothing_else && new.scopes.is_within(&had.scopes)

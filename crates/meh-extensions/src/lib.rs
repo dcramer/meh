@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, CODE, Needs, Notes, Package, Program, Scopes},
+    extension::{self, API, CODE, Notes, Ours, Package, Program, Scopes},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -17,40 +17,7 @@ use std::{
 };
 use wall::{Now, Wall};
 
-pub const API: u32 = 1;
 const MOST_ASKED: usize = 1024;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct Panel {
-    pub name: String,
-    pub icon: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Ours {
-    pub api: u32,
-    #[serde(default)]
-    pub panel: Option<Panel>,
-    #[serde(default)]
-    pub screens: Option<Panel>,
-    #[serde(default)]
-    pub opens: Option<String>,
-    #[serde(default)]
-    #[serde(alias = "may")]
-    pub scopes: Scopes,
-    #[serde(default)]
-    pub needs: Option<Needs>,
-    #[serde(default)]
-    pub checks: bool,
-}
-
-impl Ours {
-    pub fn shown_as(&self) -> &Panel {
-        static NEITHER: LazyLock<Panel> = LazyLock::new(Panel::default);
-        let either = self.panel.as_ref().or(self.screens.as_ref());
-        either.unwrap_or(&NEITHER)
-    }
-}
 
 #[derive(Deserialize)]
 struct Clients {
@@ -202,7 +169,6 @@ impl Extension {
         if it.extensions.meh.api > API {
             return Err("it's made for a newer meh".to_owned());
         }
-        extension::asks_in(&package.manifest)?;
         Ok(Self {
             id: it.name,
             about: it.description,
@@ -242,6 +208,7 @@ impl Extension {
     }
 
     pub fn tried(package: &Package) -> Result<Self, String> {
+        package.is_all_known()?;
         Ok(Self {
             is_tried: true,
             ..Self::own(package)?

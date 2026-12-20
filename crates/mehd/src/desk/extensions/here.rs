@@ -8,7 +8,7 @@ use meh_link::{
     api::extensions::{Check, ExtensionThere},
     shared::State,
 };
-use meh_proto::extension::{Asks, Package, Works, asks_in, name_of, tags_which};
+use meh_proto::extension::{Ours, Package, Works, name_of, ours_in, tags_which};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,17 +42,17 @@ pub struct Here {
     pub changed: Notify,
 }
 
-fn asks(package: &Package) -> Option<Asks> {
-    let asks = asks_in(&package.manifest).ok()?;
+fn ours(package: &Package) -> Option<Ours> {
+    let ours = ours_in(&package.manifest).ok()?;
     let fits = |needs: meh_proto::extension::Needs| needs.fits(std::env::consts::OS);
-    asks.needs.is_none_or(fits).then_some(asks)
+    ours.needs.is_none_or(fits).then_some(ours)
 }
 
-fn kept(state: &State, id: &str) -> Option<(Package, Asks)> {
+fn kept(state: &State, id: &str) -> Option<(Package, Ours)> {
     let kept = state.extensions.get(id).filter(|_| state.has_on(id))?;
     let package = kept.package()?;
-    let asks = asks(&package)?;
-    Some((package, asks))
+    let ours = ours(&package)?;
+    Some((package, ours))
 }
 
 pub fn folder_of(state: &State, id: &str) -> String {
@@ -86,8 +86,8 @@ impl Here {
 
     pub fn in_use(&self, state: &State) -> BTreeMap<String, Package> {
         let on = state.extensions.keys().filter_map(|id| {
-            let (newest, asks) = kept(state, id)?;
-            let package = match asks.checks {
+            let (newest, ours) = kept(state, id)?;
+            let package = match ours.checks {
                 true => self.record(state, id)?.package,
                 false => newest,
             };
@@ -164,8 +164,8 @@ impl Desk {
 
     fn unchecked(&self, state: &State) -> Vec<Wanted> {
         let wanted = state.extensions.keys().filter_map(|id| {
-            let (package, asks) = kept(state, id)?;
-            asks.checks.then(|| Wanted {
+            let (package, ours) = kept(state, id)?;
+            ours.checks.then(|| Wanted {
                 id: id.clone(),
                 installation: state.installation(id),
                 mark: package.mark(),
@@ -219,7 +219,7 @@ impl Desk {
     pub async fn check_extension(&self, id: &str, again: bool) {
         let _only_one = self.0.here.one_at_a_time.lock().await;
         let state = self.state();
-        let Some((package, Asks { checks: true, .. })) = kept(&state, id) else {
+        let Some((package, Ours { checks: true, .. })) = kept(&state, id) else {
             return;
         };
         let wanted = Wanted {

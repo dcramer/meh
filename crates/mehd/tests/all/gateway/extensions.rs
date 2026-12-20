@@ -16,7 +16,7 @@ const TOY: &str = "own:toy";
 fn package(server: &str) -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
-    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {}}});
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1}}});
     Package {
         files: [
             (SERVERS.to_owned(), servers.into()),
@@ -524,7 +524,7 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
 async fn one_that_needs_a_mac_only_brings_its_tools_there() {
     let remote = remote().await;
     remote.ready().await;
-    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"needs": "mac"}}});
+    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "needs": "mac"}}});
     let toy = Package {
         manifest: needs.to_string().into(),
         ..package(include_str!("toy.mjs"))
@@ -537,7 +537,7 @@ async fn one_that_needs_a_mac_only_brings_its_tools_there() {
 }
 
 fn checking(code: &str) -> Package {
-    let its = json!({"name": "toy", "extensions": {"tools.meh": {"checks": true}}});
+    let its = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "checks": true}}});
     Package {
         manifest: its.to_string().into(),
         ..package(code)
