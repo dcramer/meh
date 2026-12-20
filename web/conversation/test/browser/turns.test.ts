@@ -736,26 +736,118 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.equal(await tab.run("return document.querySelector('.more-pictures').textContent"), "+4");
 
   await tab.run("window.tile = [...document.querySelectorAll('.tile')].at(-1); tile.focus(); tile.click()");
-  const about = () => tab.run<string>("return ['.viewer-name', '.viewer-count'].map((part) => document.querySelector(part).innerText).join(', ')");
+  const about = () => tab.run<string>("return `${document.querySelector('.viewer-name').innerText}, ${[...document.querySelectorAll('.viewer-strip button')].findIndex((one) => one.ariaCurrent === 'true') + 1} of ${document.querySelectorAll('.viewer-strip button').length}`");
   assert.equal(await about(), "settings-4.png, 4 of 8");
   await tab.key("ArrowRight");
   assert.equal(await about(), "settings-5.png, 5 of 8");
-  await tab.key("+");
-  assert.equal(await tab.run("return document.querySelector('.viewer-stage').classList.contains('zoomed')"), true);
-  await tab.key("-");
-  assert.deepEqual(await tab.run("return [document.querySelector('.viewer-stage').classList.contains('zoomed'), document.querySelector('.viewer [aria-label=\"Zoom out\"]').disabled]"), [false, true]);
-  const wide = () => tab.run<number>("return document.querySelector('.viewer-stage img').clientWidth");
-  const whole = await wide();
-  assert.equal(whole, await tab.run("return document.querySelector('.viewer-stage img').naturalWidth"));
-  await tab.run("document.querySelector('.viewer-stage img').click()");
-  assert.ok((await wide()) > whole);
-  await tab.run("document.querySelector('.viewer-stage img').click()");
-  assert.equal(await wide(), whole);
   await tab.run("for (const label of ['Copy', 'Save']) document.querySelector(`.viewer [aria-label=${label}]`).click()");
   const asked = (await calls(tab)).filter((call) => call.call === "copyBlock" || call.call === "saveBlock");
   assert.deepEqual(asked.map((call) => [call.call, "block" in call && call.block]), [["copyBlock", { seq: 19, index: 0 }], ["saveBlock", { seq: 19, index: 0 }]]);
   await tab.key("Escape");
   assert.deepEqual(await tab.run("return [document.querySelector('.viewer').open, document.activeElement === tile]"), [false, true]);
+});
+
+const picture = ".viewer-cell:not([inert]) img";
+const seen = (tab: Tab) =>
+  tab.run<{ name: string; size: string; isZoomed: boolean; open: boolean }>(
+    "return { name: document.querySelector('.viewer-name').innerText, size: document.querySelector('.viewer-size').innerText, isZoomed: document.querySelector('.viewer-stage').classList.contains('zoomed'), open: document.querySelector('.viewer').open }",
+  );
+const place = (tab: Tab) => tab.run<{ x: number; y: number; width: number; height: number }>(`return document.querySelector(${JSON.stringify(picture)}).getBoundingClientRect().toJSON()`);
+
+async function looksAt(nth: number, options: { platform?: "mobile"; width?: number; height?: number } = {}) {
+  const { tab } = await host.open("gallery", options);
+  await tab.run(`document.querySelector(".several .tile:nth-child(${nth})").click()`);
+  await tab.until(`return document.querySelector(${JSON.stringify(picture)})?.naturalWidth`);
+  await tab.run(atRest);
+  return tab;
+}
+
+test("the arrows and the small pictures go through all of them, as fast as you click", async () => {
+  const tab = await looksAt(1);
+  const [next, before] = ['.viewer [title="Next image"]', '.viewer [title="Previous image"]'];
+  const canGo = () => tab.run(`return [${JSON.stringify(before)}, ${JSON.stringify(next)}].map((one) => !document.querySelector(one).disabled)`);
+  assert.deepEqual(await canGo(), [false, true]);
+  await tab.run(`for (const detail of [1, 2]) document.querySelector(${JSON.stringify(next)}).dispatchEvent(new MouseEvent("click", { detail, bubbles: true }))`);
+  assert.equal((await seen(tab)).name, "settings-5.png");
+  assert.deepEqual(await canGo(), [true, false]);
+  assert.equal(await tab.run("return document.querySelectorAll('.viewer-cell').length"), 2);
+  await tab.mouse(".viewer-strip button");
+  assert.equal((await seen(tab)).name, "settings-1.png");
+});
+
+test("a picture alone has no arrows and nothing below", async () => {
+  const { tab } = await host.open("gallery");
+  await tab.run("document.querySelector('.one .tile').click()");
+  await tab.run(atRest);
+  assert.deepEqual(await tab.run("return ['.viewer-strip', '.viewer-stage > .icon-button'].map((one) => document.querySelector(one).checkVisibility())"), [false, false]);
+});
+
+test("the wheel and a click zoom where you point, and dragging moves the picture without letting it go", async () => {
+  const tab = await looksAt(1);
+  const whole = await place(tab);
+  await tab.wheel(picture, -100, { x: -100, y: -50 });
+  await tab.until("return document.querySelector('.viewer-stage').classList.contains('zoomed')");
+  const closer = await place(tab);
+  const under = (box: typeof whole, x: number) => (x - box.x) / box.width;
+  const pointed = whole.x + whole.width / 2 - 100;
+  assert.ok(closer.width > whole.width * 1.1);
+  assert.ok(Math.abs(under(whole, pointed) - under(closer, pointed)) < 0.01);
+  await tab.key("0");
+  await tab.run(atRest);
+
+  await tab.key("+");
+  await tab.key("+");
+  await tab.run(atRest);
+  const before = await place(tab);
+  await tab.mouse(picture, { x: 40, y: 0 });
+  await tab.run(atRest);
+  assert.ok(Math.abs((await place(tab)).x - before.x - 40) < 1);
+  assert.equal((await seen(tab)).isZoomed, true, "a drag isn't a click");
+  await tab.mouse(picture, { x: 390, y: 0 });
+  await tab.mouse(picture, { x: 390, y: 0 });
+  await tab.run(atRest);
+  assert.ok(Math.abs((await place(tab)).x) < 1, "its edge stays at the edge");
+
+  await tab.key("0");
+  await tab.run(atRest);
+  assert.deepEqual(await place(tab), whole);
+  await tab.mouse(picture);
+  assert.equal((await seen(tab)).isZoomed, true);
+  await tab.mouse(".viewer-stage");
+  assert.equal((await seen(tab)).isZoomed, false);
+  await tab.run(atRest);
+  await tab.mouse(".viewer-name");
+  assert.equal((await seen(tab)).open, true);
+  await tab.run("Object.assign(document.querySelector('.viewer-cell:not([inert]) img').style, { width: '40px', translate: '200px' })");
+  await tab.mouse(".viewer-stage");
+  assert.equal((await seen(tab)).open, false, "a click beside it closes");
+});
+
+test("a finger swipes to the next picture, two zoom, and pulling down closes", async () => {
+  const tab = await looksAt(1, { platform: "mobile", width: 390, height: 760 });
+  const at = (x: number, y = 0) => ({ x, y });
+  await tab.fingers(picture, [at(100)], [at(-100)]);
+  assert.equal((await seen(tab)).name, "settings-3.png");
+  await tab.run(atRest);
+  await tab.fingers(picture, [at(-100)], [at(100)]);
+  assert.equal((await seen(tab)).name, "settings-1.png");
+  await tab.run(atRest);
+  await tab.fingers(picture, [at(-100)], [at(100)]);
+  await tab.run(atRest);
+  assert.equal((await seen(tab)).name, "settings-1.png", "there's none before the first");
+  const whole = await place(tab);
+  assert.ok(whole.x >= 0 && whole.x + whole.width <= 390);
+
+  await tab.fingers(picture, [at(-30), at(30)], [at(-90), at(90)]);
+  assert.ok(Math.abs((await place(tab)).width / whole.width - 3) < 0.1);
+  await tab.fingers(picture, [at(60)], [at(-60)]);
+  assert.equal((await seen(tab)).name, "settings-1.png", "a finger moves what's zoomed");
+  for (const _ of [1, 2]) await tab.fingers(".viewer-stage", [at(0)], [at(0)]);
+  await tab.run(atRest);
+  assert.deepEqual(await place(tab), whole);
+
+  await tab.fingers(picture, [at(0, -20)], [at(0, 180)]);
+  assert.equal((await seen(tab)).open, false);
 });
 
 test("only someone using the keyboard sees what has the focus", async () => {

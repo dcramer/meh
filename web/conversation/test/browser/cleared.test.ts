@@ -53,7 +53,7 @@ test("some pictures can be cleared while others stay", async () => {
   assert.deepEqual(await all(tab, ".gone"), ["5 screenshots cleared"]);
   assert.equal((await all(tab, ".tile img")).length, 2);
   await tab.run(`document.querySelector(".tile").click(); ${atRest}`);
-  assert.deepEqual(await all(tab, ".viewer-count"), ["1 of 2"]);
+  assert.equal((await all(tab, ".viewer-strip button")).length, 2);
 });
 
 test("a device that's off never looks as if something was cleared, and you can try again", async () => {

@@ -165,6 +165,32 @@ export class Tab {
     await this.send("Input.dispatchMouseEvent", { type, x, y, ...pressed });
   }
 
+  async #middle(on: string): Promise<Point> {
+    return this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }`);
+  }
+
+  async mouse(on: string, by: Point = { x: 0, y: 0 }): Promise<void> {
+    const from = await this.#middle(on);
+    const to = { x: from.x + by.x, y: from.y + by.y };
+    await this.#mouse("mouseMoved", from);
+    await this.#mouse("mousePressed", from);
+    if (by.x || by.y) await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+    await this.#mouse("mouseReleased", to);
+  }
+
+  async wheel(on: string, deltaY: number, off: Point = { x: 0, y: 0 }) {
+    const { x, y } = await this.#middle(on);
+    await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: x + off.x, y: y + off.y, deltaX: 0, deltaY });
+  }
+
+  async fingers(on: string, from: Point[], to: Point[]) {
+    const { x, y } = await this.#middle(on);
+    const at = (part: number) => from.map((one, id) => ({ id, x: x + one.x + (to[id]!.x - one.x) * part, y: y + one.y + (to[id]!.y - one.y) * part }));
+    await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+    for (const part of [0.25, 0.5, 0.75, 1]) await this.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(part) });
+    await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+
   async rightClick(on: string) {
     const at = await this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + 20, y: r.y + 12 }`);
     for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });

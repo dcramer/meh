@@ -114,6 +114,9 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offline-open", scene: "offline", height: 1000, do: `${OFF} window.steps = {}; ${openAll}` },
   { name: "offline-several", scene: "severalOffline", height: 560, do: OFF },
   { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
+  { name: "viewer-alone", scene: "gallery", height: 760, do: `document.querySelector(".one .tile").click()` },
+  { name: "viewer-many", scene: "gallery", height: 760, do: `[...document.querySelectorAll(".tile")].at(-1).click()` },
+  { name: "viewer-zoomed", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[0].click(); ${atRest} document.querySelector(".viewer [title='Zoom in']").click(); document.querySelector(".viewer [title='Zoom in']").click()` },
   { name: "long", scene: "long", height: 900, inset: 96, do: `document.querySelector(".scroll").scrollTop -= 1200` },
   { name: "everything", scene: "everything", height: 4600 },
 ];
