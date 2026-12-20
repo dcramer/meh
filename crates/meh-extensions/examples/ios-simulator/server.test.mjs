@@ -106,7 +106,7 @@ const double = (field, value) => {
 const WIDE = Buffer.from("ffc0001108025c0520", "hex");
 const isWide = () => existsSync(join(FOLDER, "wide"));
 const jpeg = (text) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text), Buffer.from([0xff, 0xd9])]);
-const HOME_SCREEN = [{ type: "Button", AXLabel: "Safari", enabled: true, frame: { x: 100, y: 780, width: 60, height: 60 } }];
+const HOME_SCREEN = [{ type: "Button", AXLabel: "Safari", enabled: true, traits: ["LaunchIcon"], frame: { x: 100, y: 780, width: 60, height: 60 } }];
 const PASTE = { type: "StaticText", AXLabel: "Paste", enabled: true, traits: ["MenuItem"], frame: { x: 60, y: 250, width: 80, height: 40 } };
 const KEYBOARD = [
   { type: "Button", AXLabel: "The", traits: ["AutoCorrectCandidate"], frame: { x: 0, y: 700, width: 134, height: 44 } },
@@ -142,6 +142,34 @@ const ELEMENTS = [
   { type: "Button", AXLabel: "Remove", enabled: true, frame: { x: 0, y: 500, width: 100, height: 40 } },
 ];
 
+const BAR = { x: 0, y: 62, width: 402, height: 121 };
+const TAB_BAR = { x: 0, y: 791, width: 402, height: 83 };
+const EVERYWHERE = { x: 0, y: 0, width: 402, height: 874 };
+const TABBED = [
+  ELEMENTS[0],
+  { type: "Group", AXLabel: null, traits: ["Scrollable"], frame: BAR },
+  { type: "Group", AXLabel: "Shared", traits: ["Scrollable"], frame: EVERYWHERE },
+  { type: "Button", AXLabel: "Row", enabled: true, frame: { x: 0, y: 800, width: 402, height: 40 } },
+  { type: "Group", AXLabel: "Tab Bar", traits: ["Scrollable"], frame: TAB_BAR },
+];
+const tab = (AXLabel, x, ...traits) => ({ type: "Button", AXLabel, traits: ["Button", "TabButton", ...traits], frame: { x, y: 795, width: 94, height: 54 } });
+const VIEWS = [
+  { type: "NavigationBar", AXLabel: null, traits: ["Scrollable"], frame: BAR },
+  { type: "UILabel", AXLabel: "Files", traits: ["Header"], frame: { x: 16, y: 30, width: 112, height: 77 } },
+  { type: "Button", AXLabel: "Forward", traits: ["Button", "NotEnabled"], frame: { x: 72, y: 66, width: 36, height: 36 } },
+  { type: "Image", AXLabel: "magnifyingglass", traits: ["Image"], frame: { x: 28, y: 100, width: 20, height: 20 } },
+  { type: "DayCell", AXLabel: "Sunday", traits: ["Selected"], frame: { x: 0, y: 133, width: 57, height: 43 } },
+  { type: "UIView", AXLabel: null, traits: [], frame: EVERYWHERE },
+  { type: "Button", AXLabel: "Behind", traits: ["Button"], frame: { x: 0, y: 100, width: 40, height: 40 } },
+  { type: "TabBar", AXLabel: "Tab Bar", traits: ["Scrollable"], frame: TAB_BAR },
+  tab("Recents", 68),
+  { type: "Image", AXLabel: "clock", traits: ["Image"], frame: { x: 101, y: 801, width: 27, height: 27 } },
+  tab("Shared", 154, "Selected"),
+];
+const STOP = { type: "Button", AXLabel: "Close", AXUniqueId: "StopButton", enabled: true, frame: { x: 281, y: 806, width: 18, height: 20 } };
+const SILENT = [{ type: "Application", AXLabel: null, frame: { x: 0, y: 0, width: 0, height: 0 } }];
+const NO_ANSWER = "The application with pid 7 did not respond to an accessibility request before it timed out. Pid 7 is com.example.toy.";
+
 const pretendIdb = (...args) => {
   const [what, id] = args;
   if (what === "--boot") {
@@ -154,7 +182,7 @@ const pretendIdb = (...args) => {
     console.log("{}");
     return;
   }
-  let homeAt = Infinity;
+  let homeAt = 0;
   let held = 0;
   const happens = (event) => {
     if (event === "down button 1") homeAt = Date.now() + 400;
@@ -168,13 +196,16 @@ const pretendIdb = (...args) => {
   const seen = (asked) => {
     if (asked[2]) {
       const [x, y] = Object.values(decode(asked[2]));
-      return [...seen({ 8: 3 }), ...seen({})].findLast((it) => isIn(it, x, y)) ?? [];
+      const layers = existsSync(join(FOLDER, "tabs")) ? [TABBED, VIEWS] : [seen({ 8: 3 }), seen({})];
+      return layers.flat().findLast((it) => isIn(it, x, y)) ?? [];
     }
-    if (isBefore("draws-at")) return STATUS_BAR;
+    if (isBefore("draws-at") || isBefore("icons-at")) return STATUS_BAR;
+    if (isBefore("silent-until")) return SILENT;
+    if (existsSync(join(FOLDER, "tabs"))) return asked[8] === 3 ? VIEWS : TABBED;
     if (asked[8] === 3 && isBefore("page-at")) return EMPTY_PAGE;
     if (asked[8] === 3) return isHome() ? [] : existsSync(join(FOLDER, "covered")) ? [...PAGE, BENEATH] : PAGE;
     if (isHome()) return HOME_SCREEN;
-    if (existsSync(join(FOLDER, "page-at"))) return [{ ...ELEMENTS[0], AXLabel: "Safari" }, ...ELEMENTS.slice(1)];
+    if (existsSync(join(FOLDER, "page-at"))) return [{ ...ELEMENTS[0], AXLabel: "Safari" }, ...ELEMENTS.slice(1), ...(isBefore("page-at") || existsSync(join(FOLDER, "loads")) ? [STOP] : [])];
     if (existsSync(join(FOLDER, "covered"))) return [...ELEMENTS, UNNAMED_TAB, COVERED, { ...COVERED, AXLabel: "Search", type: "TextField", frame: { x: 16, y: 200, width: 370, height: 40 } }];
     return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
   };
@@ -215,6 +246,9 @@ const pretendIdb = (...args) => {
     stream.on("end", () => {
       if (method === "accessibility_info" && isBefore("app-at")) {
         refused = { "grpc-status": "13", "grpc-message": "The%20service%20named%20no%20frontmost%20application" };
+      }
+      if (method === "accessibility_info" && asked[8] === 3 && isBefore("silent-until")) {
+        refused = { "grpc-status": "13", "grpc-message": encodeURIComponent(NO_ANSWER) };
       }
       const answer = answers[method]?.(asked);
       if (answer && !refused) says(answer);
@@ -364,7 +398,10 @@ const tests = () => {
   });
 
   test("it opens the newest iPhone, named after the thread", async () => {
+    writeFileSync(join(folder, "icons-at"), `${Date.now() + 3000}`);
     const text = await works("open");
+    assert.equal(await works("look"), 'Button "Safari" at 130,810');
+    rmSync(join(folder, "icons-at"));
     assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*\nIts ID is ID-0/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
     const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
@@ -376,6 +413,7 @@ const tests = () => {
   });
 
   test("an agent finds things by name, and hears what else there is", async () => {
+    await works("tap", { x: 200, y: 600 });
     assert.equal(
       await works("look"),
       [
@@ -403,6 +441,34 @@ const tests = () => {
     assert.match((await call("tap")).text, /Give a name/);
     const swiped = await sees(() => works("swipe", { from_x: 200, from_y: 600, to_x: 200, to_y: 200 }));
     await swiped("swipe 200,600 200,200");
+  });
+
+  test("what's in a bar can be tapped by name, and is listed once", async () => {
+    writeFileSync(join(folder, "tabs"), "");
+    assert.equal(
+      await works("look"),
+      [
+        'Heading "Files" at 72,69',
+        'Button "Forward" at 90,84, off',
+        'GenericElement "Sunday" at 29,155, chosen',
+        'Group "Shared" at 201,437',
+        'Button "Row" at 201,820, under "Shared"',
+        'Tab "Recents" at 115,822',
+        'Tab "Shared" at 201,822, chosen',
+      ].join("\n"),
+    );
+    const tapped = await sees(() => works("tap", { name: "Recents" }));
+    await tapped("down 115,822", "up 115,822", "wait 0.05");
+    rmSync(join(folder, "tabs"));
+  });
+
+  test("an app that never answers is named, without waiting for it", async () => {
+    writeFileSync(join(folder, "silent-until"), `${Date.now() + 9000}`);
+    const stuck = /^com\.example\.toy doesn't answer.*simctl terminate ID-0 com\.example\.toy`/;
+    assert.match(await works("run", { url: "toy://1" }), stuck);
+    assert.match((await call("tap", { name: "Log in" })).text, stuck);
+    rmSync(join(folder, "silent-until"));
+    assert.match(await works("look"), /Log in/);
   });
 
   test("what's under something else can't be tapped by name", async () => {
@@ -480,7 +546,12 @@ const tests = () => {
       ["ID-0", "toy://1"],
     ]);
     assert.match((await call("run")).text, /Give an app or a url/);
-    assert.match(await works("run", { url: "https://example.com" }), /Heading "News"/);
+    const loaded = await works("run", { url: "https://example.com" });
+    assert.match(loaded, /Heading "News"/);
+    assert.doesNotMatch(loaded, /still loading/);
+    writeFileSync(join(folder, "loads"), "");
+    assert.match(await works("look"), /^The page is still loading\.\nTextField/);
+    rmSync(join(folder, "loads"));
     rmSync(join(folder, "page-at"));
   });
 
