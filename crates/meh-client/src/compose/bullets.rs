@@ -6,9 +6,47 @@ pub struct Edit {
     pub insert: String,
 }
 
-struct Bullet {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkerKind {
+    Bullet,
+    Ordered { label: String },
+    Task { checked: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListMarker {
+    pub line: Range<usize>,
+    pub marker: Range<usize>,
+    pub kind: MarkerKind,
+}
+
+struct ListItem {
     prefix_len: usize,
+    marker: Range<usize>,
     continuation: String,
+    kind: MarkerKind,
+}
+
+pub fn list_markers(text: &str) -> Vec<ListMarker> {
+    let mut markers = Vec::new();
+    let mut open_fence: Option<(u8, usize)> = None;
+    let mut offset = 0;
+    for raw_line in text.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let line_end = offset + line.len();
+        update_fence(&mut open_fence, line);
+        if open_fence.is_none()
+            && let Some(item) = parse_item(line)
+        {
+            markers.push(ListMarker {
+                line: offset..line_end,
+                marker: (offset + item.marker.start)..(offset + item.marker.end),
+                kind: item.kind,
+            });
+        }
+        offset += raw_line.len() + 1;
+    }
+    markers
 }
 
 pub fn newline(text: &str, selected: Range<usize>) -> Option<Edit> {
@@ -26,8 +64,8 @@ pub fn newline(text: &str, selected: Range<usize>) -> Option<Edit> {
         return None;
     }
     let line = &text[line_start..line_end];
-    let bullet = parse_bullet(line)?;
-    let prefix_end = line_start + bullet.prefix_len;
+    let item = parse_item(line)?;
+    let prefix_end = line_start + item.prefix_len;
     if start < prefix_end {
         return None;
     }
@@ -42,7 +80,7 @@ pub fn newline(text: &str, selected: Range<usize>) -> Option<Edit> {
     }
     Some(Edit {
         replace: start..end,
-        insert: format!("\n{}", bullet.continuation),
+        insert: format!("\n{}", item.continuation),
     })
 }
 
@@ -66,12 +104,11 @@ pub fn after_newline(text: &str, cursor: usize) -> Option<Edit> {
     let next_end = line_end_of(text, cursor);
     let after_cursor = &text[cursor..next_end];
     let whole = format!("{prev_line}{after_cursor}");
-    let bullet = parse_bullet(&whole)?;
-    if prev_line.len() < bullet.prefix_len {
+    let item = parse_item(&whole)?;
+    if prev_line.len() < item.prefix_len {
         return None;
     }
-    let is_empty =
-        prev_line[bullet.prefix_len..].trim().is_empty() && after_cursor.trim().is_empty();
+    let is_empty = prev_line[item.prefix_len..].trim().is_empty() && after_cursor.trim().is_empty();
     if is_empty {
         return Some(Edit {
             replace: line_start..next_end,
@@ -80,7 +117,7 @@ pub fn after_newline(text: &str, cursor: usize) -> Option<Edit> {
     }
     Some(Edit {
         replace: cursor..cursor,
-        insert: bullet.continuation,
+        insert: item.continuation,
     })
 }
 
@@ -96,13 +133,17 @@ fn line_end_of(text: &str, at: usize) -> usize {
     }
 }
 
-fn parse_bullet(line: &str) -> Option<Bullet> {
+fn parse_item(line: &str) -> Option<ListItem> {
     let indent_len = line
         .bytes()
         .take_while(|byte| matches!(byte, b' ' | b'\t'))
         .count();
     let indent = &line[..indent_len];
     let rest = &line[indent_len..];
+    parse_unordered(indent, indent_len, rest).or_else(|| parse_ordered(indent, indent_len, rest))
+}
+
+fn parse_unordered(indent: &str, indent_len: usize, rest: &str) -> Option<ListItem> {
     let bytes = rest.as_bytes();
     let marker = *bytes.first()?;
     if !matches!(marker, b'-' | b'*') {
@@ -117,19 +158,68 @@ fn parse_bullet(line: &str) -> Option<Bullet> {
     }
     let marker = marker as char;
     let after_marker = &rest[2..];
-    let checkbox = ["[ ] ", "[x] ", "[X] "]
-        .into_iter()
-        .find(|box_| after_marker.starts_with(box_));
+    let checkbox = (space == b' ')
+        .then(|| {
+            ["[ ] ", "[x] ", "[X] "]
+                .into_iter()
+                .find(|box_| after_marker.starts_with(box_))
+        })
+        .flatten();
     match checkbox {
-        Some(_) => Some(Bullet {
+        Some(box_) => Some(ListItem {
             prefix_len: indent_len + 6,
+            marker: indent_len..(indent_len + 6),
             continuation: format!("{indent}{marker} [ ] "),
+            kind: MarkerKind::Task {
+                checked: !box_.starts_with("[ ]"),
+            },
         }),
-        None => Some(Bullet {
-            prefix_len: indent_len + 2,
-            continuation: format!("{indent}{marker} "),
-        }),
+        None => {
+            let marker_end = if space == b' ' {
+                indent_len + 2
+            } else {
+                indent_len + 1
+            };
+            Some(ListItem {
+                prefix_len: indent_len + 2,
+                marker: indent_len..marker_end,
+                continuation: format!("{indent}{marker} "),
+                kind: MarkerKind::Bullet,
+            })
+        }
     }
+}
+
+fn parse_ordered(indent: &str, indent_len: usize, rest: &str) -> Option<ListItem> {
+    let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=9).contains(&digits_len) {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let delim = *bytes.get(digits_len)?;
+    if !matches!(delim, b'.' | b')') {
+        return None;
+    }
+    let space = *bytes.get(digits_len + 1)?;
+    if !matches!(space, b' ' | b'\t') {
+        return None;
+    }
+    let number: u64 = rest[..digits_len].parse().ok()?;
+    let delim = delim as char;
+    let prefix_len = indent_len + digits_len + 2;
+    let marker_end = if space == b' ' {
+        prefix_len
+    } else {
+        indent_len + digits_len + 1
+    };
+    Some(ListItem {
+        prefix_len,
+        marker: indent_len..marker_end,
+        continuation: format!("{indent}{}{delim} ", number + 1),
+        kind: MarkerKind::Ordered {
+            label: rest[..=digits_len].to_owned(),
+        },
+    })
 }
 
 fn is_rule(rest: &str, marker: u8) -> bool {
@@ -144,36 +234,40 @@ fn is_rule(rest: &str, marker: u8) -> bool {
     count >= 3
 }
 
+fn update_fence(open: &mut Option<(u8, usize)>, line: &str) {
+    let leading = line.bytes().take_while(|byte| *byte == b' ').count();
+    if leading > 3 {
+        return;
+    }
+    let rest = &line[leading..];
+    let Some(&fence) = rest.as_bytes().first().filter(|b| matches!(b, b'`' | b'~')) else {
+        return;
+    };
+    let len = rest.bytes().take_while(|byte| *byte == fence).count();
+    if len < 3 {
+        return;
+    }
+    let trailing = &rest[len..];
+    match *open {
+        None => {
+            if fence == b'`' && trailing.contains('`') {
+                return;
+            }
+            *open = Some((fence, len));
+        }
+        Some((kind, min)) => {
+            if kind == fence && len >= min && trailing.trim().is_empty() {
+                *open = None;
+            }
+        }
+    }
+}
+
 fn in_code_fence(before: &str) -> bool {
     let mut open: Option<(u8, usize)> = None;
     for line in before.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let leading = line.bytes().take_while(|byte| *byte == b' ').count();
-        if leading > 3 {
-            continue;
-        }
-        let rest = &line[leading..];
-        let Some(&fence) = rest.as_bytes().first().filter(|b| matches!(b, b'`' | b'~')) else {
-            continue;
-        };
-        let len = rest.bytes().take_while(|byte| *byte == fence).count();
-        if len < 3 {
-            continue;
-        }
-        let trailing = &rest[len..];
-        match open {
-            None => {
-                if fence == b'`' && trailing.contains('`') {
-                    continue;
-                }
-                open = Some((fence, len));
-            }
-            Some((kind, min)) => {
-                if kind == fence && len >= min && trailing.trim().is_empty() {
-                    open = None;
-                }
-            }
-        }
+        update_fence(&mut open, line);
     }
     open.is_some()
 }
@@ -234,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn continues_and_exits_ordered_lists() {
+        assert_both("1. first|", "1. first\n2. |");
+        assert_both("9. ninth|", "9. ninth\n10. |");
+        assert_both("1) first|", "1) first\n2) |");
+        assert_both("  3. nested|", "  3. nested\n  4. |");
+        assert_both("1. first |second", "1. first \n2. |second");
+        assert_both("1. |", "|");
+        assert_both("12) |", "|");
+        assert_both("  2.   |", "|");
+        assert_both("1. one\n2. |", "1. one\n|");
+        assert_both("|1. first", "\n|1. first");
+        assert_both("1|. first", "1\n|. first");
+        assert_both("1.| first", "1.\n| first");
+    }
+
+    #[test]
     fn splits_a_bullet_in_the_middle_and_keeps_prefix_when_cursor_is_before_it() {
         assert_both("- first |second", "- first \n- |second");
         assert_both("* |second", "* \n* |second");
@@ -267,10 +377,14 @@ mod tests {
         assert_both("-flag|", "-flag\n|");
         assert_both("*bold*|", "*bold*\n|");
         assert_both("**bold**|", "**bold**\n|");
+        assert_both("1.5|", "1.5\n|");
+        assert_both("1.|", "1.\n|");
+        assert_both("1234567890. too long|", "1234567890. too long\n|");
         assert_both("--- |", "--- \n|");
         assert_both("- - -|", "- - -\n|");
         assert_both("* * *|", "* * *\n|");
         assert_both("```\n- in code|", "```\n- in code\n|");
+        assert_both("```\n1. in code|", "```\n1. in code\n|");
         assert_both("~~~\n* in tilde|", "~~~\n* in tilde\n|");
         assert_both("```\ncode\n```\n- after|", "```\ncode\n```\n- after\n- |");
     }
@@ -284,5 +398,47 @@ mod tests {
         assert_eq!(newline("- a\n- b", 2..6), None);
         assert_eq!(newline("- first", 0..4), None);
         assert_eq!(newline("- café", 6..7), None);
+    }
+
+    #[test]
+    fn finds_list_markers_skipping_rules_and_fences() {
+        let text = "intro\n* star\n- dash\n  1. one\n10) ten\n- [ ] todo\n* [x] done\n* * *\n```\n- code\n1. code\n```\n- after";
+        let found: Vec<_> = list_markers(text)
+            .into_iter()
+            .map(|m| (&text[m.marker.clone()], m.kind))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("* ", MarkerKind::Bullet),
+                ("- ", MarkerKind::Bullet),
+                ("1. ", MarkerKind::Ordered { label: "1.".into() }),
+                (
+                    "10) ",
+                    MarkerKind::Ordered {
+                        label: "10)".into()
+                    }
+                ),
+                ("- [ ] ", MarkerKind::Task { checked: false }),
+                ("* [x] ", MarkerKind::Task { checked: true }),
+                ("- ", MarkerKind::Bullet),
+            ]
+        );
+    }
+
+    #[test]
+    fn excludes_tab_separators_from_marker_ranges() {
+        let text = "-\tbullet\n1.\tnumbered";
+        let found: Vec<_> = list_markers(text)
+            .into_iter()
+            .map(|m| (&text[m.marker.clone()], m.kind))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("-", MarkerKind::Bullet),
+                ("1.", MarkerKind::Ordered { label: "1.".into() }),
+            ]
+        );
     }
 }

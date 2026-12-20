@@ -1,3 +1,4 @@
+mod lists;
 mod skills;
 
 use crate::{
@@ -69,6 +70,7 @@ impl Composer {
             window,
             |shell, field, event, window, cx| match event {
                 InputEvent::Change => {
+                    field.update(cx, lists::sync);
                     shell.composer_changed(cx);
                     shell.offer_skills(window, cx);
                 }
@@ -166,7 +168,7 @@ impl Shell {
         let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
         self.composer.field.update(cx, |field, cx| {
             field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
-            field.set_value(draft, window, cx);
+            field.set_value(lists::content(draft), window, cx);
         });
     }
 
@@ -562,7 +564,7 @@ impl Shell {
         self.composer.field.update(cx, |field, cx| {
             let (selected, before) = (field.selected_range(), field.value().len());
             let now = text.len();
-            field.set_value(text, window, cx);
+            field.set_value(lists::content(text), window, cx);
             let moved = |at: usize| now.saturating_sub(before - at);
             field.set_selected_range(moved(selected.start)..moved(selected.end), cx);
         });
@@ -762,6 +764,7 @@ impl Shell {
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
+            .token(lists::render)
             .on_paste(move |item, window, cx| {
                 shell
                     .update(cx, |shell, cx| shell.pasted(item, window, cx))

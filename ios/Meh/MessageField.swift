@@ -1,3 +1,4 @@
+import CoreText
 import MehPhone
 import SwiftUI
 
@@ -59,8 +60,49 @@ private struct Writing: UIViewRepresentable {
 }
 
 private final class WritingView: UITextView {
+    private enum MarkerKind {
+        case bullet
+        case ordered(String)
+        case task(checked: Bool)
+    }
+
+    private struct StyledMarker {
+        let line: NSRange
+        let marker: NSRange
+        let kind: MarkerKind
+        let style: NSParagraphStyle
+    }
+
+    private struct WireMarker: Decodable {
+        let line_start: Int
+        let line_end: Int
+        let marker_start: Int
+        let marker_end: Int
+        let kind: String
+        let label: String
+    }
+
     private static let face = UIFont(name: "Geist-Regular", size: Size.body) ?? .systemFont(ofSize: Size.body)
+    private static let tabularFace: UIFont = {
+        let descriptor = face.fontDescriptor.addingAttributes([
+            .featureSettings: [[
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]]
+        ])
+        return UIFont(descriptor: descriptor, size: Size.body)
+    }()
+    private static let spaceWidth = (" " as NSString).size(withAttributes: [.font: face]).width
+
     private let asking = UILabel()
+    private let fillLayer = CAShapeLayer()
+    private let strokeLayer = CAShapeLayer()
+    private let checkLayer = CAShapeLayer()
+    private var markers: [StyledMarker] = []
+    private var hasPainted = false
+    private var textInk = UIColor.label
+    private var quietInk = UIColor.secondaryLabel
+    private var groundInk = UIColor.systemBackground
     var attach: ([UIImage]) -> Void = { _ in }
     weak var skills: SkillPicker?
 
@@ -85,10 +127,34 @@ private final class WritingView: UITextView {
         asking.font = Self.face
         asking.isAccessibilityElement = false
         addSubview(asking)
+        configureMarkerLayers()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("it's only made in code") }
+
+    private func configureMarkerLayers() {
+        let instant: [String: any CAAction] = [
+            "path": NSNull(),
+            "fillColor": NSNull(),
+            "strokeColor": NSNull(),
+        ]
+        fillLayer.actions = instant
+        fillLayer.zPosition = 1
+        strokeLayer.actions = instant
+        strokeLayer.fillColor = nil
+        strokeLayer.lineWidth = 1
+        strokeLayer.zPosition = 1
+        checkLayer.actions = instant
+        checkLayer.fillColor = nil
+        checkLayer.lineWidth = 1.5
+        checkLayer.lineCap = .round
+        checkLayer.lineJoin = .round
+        checkLayer.zPosition = 2
+        layer.addSublayer(fillLayer)
+        layer.addSublayer(strokeLayer)
+        layer.addSublayer(checkLayer)
+    }
 
     override var accessibilityValue: String? {
         get { text.isEmpty ? prompt : text }
@@ -124,17 +190,216 @@ private final class WritingView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         asking.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lineHeight.rounded(.up))
+        updateMarkerLayers()
     }
 
     func paint(_ look: Look) {
-        textColor = UIColor(look.text)
-        tintColor = UIColor(look.text)
-        asking.textColor = UIColor(look.quiet)
+        let nextText = UIColor(look.text)
+        let nextQuiet = UIColor(look.quiet)
+        let nextGround = UIColor(look.raise)
+        if hasPainted, textInk == nextText, quietInk == nextQuiet, groundInk == nextGround { return }
+        hasPainted = true
+        textInk = nextText
+        quietInk = nextQuiet
+        groundInk = nextGround
+        textColor = nextText
+        tintColor = nextText
+        asking.textColor = nextQuiet
+        fillLayer.fillColor = nextQuiet.cgColor
+        strokeLayer.strokeColor = nextQuiet.cgColor
+        checkLayer.strokeColor = nextGround.cgColor
+        styleLists()
     }
 
     func wordsChanged() {
         asking.isHidden = !text.isEmpty
+        styleLists()
         invalidateIntrinsicContentSize()
+    }
+
+    func markerEnding(at location: Int) -> NSRange? {
+        markers.first(where: { $0.marker.upperBound == location })?.marker
+    }
+
+    func syncTypingAttributes() {
+        let cursor = selectedRange.location
+        let style = markers.first(where: {
+            cursor >= $0.line.location && cursor <= $0.line.upperBound
+        })?.style ?? NSParagraphStyle.default
+        typingAttributes = [
+            .font: Self.face,
+            .foregroundColor: textInk,
+            .paragraphStyle: style,
+        ]
+    }
+
+    private func styleLists() {
+        guard markedTextRange == nil else { return }
+        let full = text ?? ""
+        let nsText = full as NSString
+        let whole = NSRange(location: 0, length: textStorage.length)
+        let parsed = Self.parseMarkers(in: full)
+        var styled: [StyledMarker] = []
+        styled.reserveCapacity(parsed.count)
+
+        textStorage.beginEditing()
+        if whole.length > 0 {
+            textStorage.addAttributes(
+                [
+                    .font: Self.face,
+                    .foregroundColor: textInk,
+                    .paragraphStyle: NSParagraphStyle.default,
+                ],
+                range: whole
+            )
+            textStorage.removeAttribute(.kern, range: whole)
+        }
+
+        for item in parsed {
+            guard item.line.upperBound <= whole.length,
+                item.marker.upperBound <= whole.length,
+                item.marker.length > 0
+            else { continue }
+            let indentRange = NSRange(location: item.line.location, length: item.marker.location - item.line.location)
+            let indentWidth = indentRange.length > 0
+                ? (nsText.substring(with: indentRange) as NSString).size(withAttributes: [.font: Self.face]).width
+                : 0
+            let rawMarker = nsText.substring(with: item.marker)
+            let endsWithSpace = rawMarker.hasSuffix(" ")
+            let lastChar = NSRange(location: item.marker.upperBound - 1, length: 1)
+            let style = NSMutableParagraphStyle()
+
+            switch item.kind {
+            case .bullet:
+                let leftPad: CGFloat = 8
+                let advance: CGFloat = 14
+                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: Self.face]).width
+                style.firstLineHeadIndent = leftPad
+                style.headIndent = indentWidth + leftPad + advance
+                textStorage.addAttribute(.paragraphStyle, value: style, range: item.line)
+                textStorage.addAttribute(.foregroundColor, value: UIColor.clear, range: item.marker)
+                if endsWithSpace {
+                    textStorage.addAttribute(.kern, value: advance - rawWidth, range: lastChar)
+                }
+            case .ordered(let label):
+                let leftPad: CGFloat = 6
+                let minLabelWidth: CGFloat = 12
+                let rightPad: CGFloat = 6
+                let labelWidth = (label as NSString).size(withAttributes: [.font: Self.tabularFace]).width
+                let labelSlot = max(labelWidth, minLabelWidth)
+                style.firstLineHeadIndent = leftPad + max(0, labelSlot - labelWidth)
+                style.headIndent = indentWidth + leftPad + labelSlot + rightPad
+                textStorage.addAttribute(.paragraphStyle, value: style, range: item.line)
+                let labelRange = endsWithSpace
+                    ? NSRange(location: item.marker.location, length: item.marker.length - 1)
+                    : item.marker
+                textStorage.addAttributes(
+                    [.font: Self.tabularFace, .foregroundColor: quietInk],
+                    range: labelRange
+                )
+                if endsWithSpace {
+                    textStorage.addAttribute(.kern, value: rightPad - Self.spaceWidth, range: lastChar)
+                }
+            case .task:
+                let leftPad: CGFloat = 6
+                let advance: CGFloat = 20
+                let rawWidth = (rawMarker as NSString).size(withAttributes: [.font: Self.face]).width
+                style.firstLineHeadIndent = leftPad
+                style.headIndent = indentWidth + leftPad + advance
+                textStorage.addAttribute(.paragraphStyle, value: style, range: item.line)
+                textStorage.addAttribute(.foregroundColor, value: UIColor.clear, range: item.marker)
+                if endsWithSpace {
+                    let delta = advance - rawWidth
+                    if delta < 0 {
+                        textStorage.addAttribute(.kern, value: delta / CGFloat(item.marker.length), range: item.marker)
+                    } else {
+                        textStorage.addAttribute(.kern, value: delta, range: lastChar)
+                    }
+                }
+            }
+
+            styled.append(StyledMarker(line: item.line, marker: item.marker, kind: item.kind, style: style))
+        }
+        textStorage.endEditing()
+
+        markers = styled
+        syncTypingAttributes()
+        setNeedsLayout()
+        updateMarkerLayers()
+    }
+
+    private func updateMarkerLayers() {
+        let fills = UIBezierPath()
+        let strokes = UIBezierPath()
+        let checks = UIBezierPath()
+        for item in markers {
+            guard case .ordered = item.kind else {
+                guard let start = position(from: beginningOfDocument, offset: item.marker.location) else { continue }
+                let rect = caretRect(for: start)
+                guard !rect.isNull, !rect.isInfinite, rect.height > 0 else { continue }
+                switch item.kind {
+                case .bullet:
+                    let dot: CGFloat = 5
+                    let circle = CGRect(x: rect.origin.x, y: rect.midY - dot / 2, width: dot, height: dot)
+                    fills.append(UIBezierPath(ovalIn: circle))
+                case .task(let checked):
+                    let side: CGFloat = 13
+                    let box = CGRect(x: rect.origin.x, y: rect.midY - side / 2, width: side, height: side)
+                    if checked {
+                        fills.append(UIBezierPath(roundedRect: box, cornerRadius: 3))
+                        let tick = UIBezierPath()
+                        tick.move(to: CGPoint(x: box.minX + 3, y: box.midY))
+                        tick.addLine(to: CGPoint(x: box.minX + 5.5, y: box.maxY - 3.5))
+                        tick.addLine(to: CGPoint(x: box.maxX - 2.8, y: box.minY + 3.5))
+                        checks.append(tick)
+                    } else {
+                        strokes.append(UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 2.5))
+                    }
+                case .ordered:
+                    break
+                }
+                continue
+            }
+        }
+        fillLayer.path = fills.cgPath
+        strokeLayer.path = strokes.cgPath
+        checkLayer.path = checks.cgPath
+    }
+
+    private static func parseMarkers(in text: String) -> [(line: NSRange, marker: NSRange, kind: MarkerKind)] {
+        guard !text.isEmpty else { return [] }
+        var answer = ""
+        withUnsafeMutablePointer(to: &answer) { pointer in
+            meh_phone_list_markers(
+                text,
+                { context, said in
+                    guard let context, let said else { return }
+                    context.assumingMemoryBound(to: String.self).pointee = String(cString: said)
+                }, pointer)
+        }
+        guard !answer.isEmpty,
+            let decoded = try? JSONDecoder().decode([WireMarker].self, from: Data(answer.utf8))
+        else { return [] }
+        return decoded.compactMap { item in
+            guard let lineFrom = text.utf8.index(text.startIndex, offsetBy: item.line_start, limitedBy: text.endIndex),
+                let lineTo = text.utf8.index(text.startIndex, offsetBy: item.line_end, limitedBy: text.endIndex),
+                let markFrom = text.utf8.index(text.startIndex, offsetBy: item.marker_start, limitedBy: text.endIndex),
+                let markTo = text.utf8.index(text.startIndex, offsetBy: item.marker_end, limitedBy: text.endIndex)
+            else { return nil }
+            let kind: MarkerKind
+            switch item.kind {
+            case "bullet": kind = .bullet
+            case "ordered": kind = .ordered(item.label)
+            case "task_open": kind = .task(checked: false)
+            case "task_done": kind = .task(checked: true)
+            default: return nil
+            }
+            return (
+                line: NSRange(lineFrom..<lineTo, in: text),
+                marker: NSRange(markFrom..<markTo, in: text),
+                kind: kind
+            )
+        }
     }
 }
 
@@ -152,22 +417,35 @@ private final class Writer: NSObject, UITextViewDelegate {
     init(skills: SkillPicker) { self.skills = skills }
 
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard view.markedTextRange == nil else { return true }
+        if text.isEmpty,
+            range.length == 1,
+            let writing = view as? WritingView,
+            let marker = writing.markerEnding(at: range.location + range.length),
+            range.location >= marker.location,
+            replace(in: view, range: marker, with: "")
+        {
+            return false
+        }
         guard text == "\n",
-            view.markedTextRange == nil,
             let full = view.text,
             let selected = Range(range, in: full),
             let edit = Self.newline(in: full, selected: selected),
             let from = full.utf8.index(full.startIndex, offsetBy: edit.start, limitedBy: full.endIndex),
             let to = full.utf8.index(full.startIndex, offsetBy: edit.end, limitedBy: full.endIndex)
         else { return true }
-        let replace = NSRange(from..<to, in: full)
-        guard let start = view.position(from: view.beginningOfDocument, offset: replace.location),
-            let end = view.position(from: start, offset: replace.length),
+        let target = NSRange(from..<to, in: full)
+        return !replace(in: view, range: target, with: edit.insert)
+    }
+
+    private func replace(in view: UITextView, range: NSRange, with insert: String) -> Bool {
+        guard let start = view.position(from: view.beginningOfDocument, offset: range.location),
+            let end = view.position(from: start, offset: range.length),
             let textRange = view.textRange(from: start, to: end)
-        else { return true }
-        view.replace(textRange, withText: edit.insert)
+        else { return false }
+        view.replace(textRange, withText: insert)
         view.scrollRangeToVisible(view.selectedRange)
-        return false
+        return true
     }
 
     private static func newline(in text: String, selected: Range<String.Index>) -> Edit? {
@@ -198,10 +476,14 @@ private final class Writer: NSObject, UITextViewDelegate {
         sayCursor(in: view)
     }
 
-    func textViewDidChangeSelection(_ view: UITextView) { sayCursor(in: view) }
+    func textViewDidChangeSelection(_ view: UITextView) {
+        (view as? WritingView)?.syncTypingAttributes()
+        sayCursor(in: view)
+    }
 
     func textViewDidBeginEditing(_ view: UITextView) {
         skills.isTyping = true
+        (view as? WritingView)?.syncTypingAttributes()
         sayCursor(in: view)
     }
 

@@ -163,6 +163,47 @@ fn newline_edit(asked: &str) -> Option<String> {
     serde_json::to_string(&reply).ok()
 }
 
+#[derive(serde::Serialize)]
+struct WireListMarker {
+    line_start: usize,
+    line_end: usize,
+    marker_start: usize,
+    marker_end: usize,
+    kind: &'static str,
+    label: String,
+}
+
+fn list_markers_json(text: &str) -> Option<String> {
+    let markers = meh_client::compose::list_markers(text);
+    if markers.is_empty() {
+        return None;
+    }
+    let reply: Vec<_> = markers
+        .into_iter()
+        .map(|item| {
+            let (kind, label) = match item.kind {
+                meh_client::compose::MarkerKind::Bullet => ("bullet", String::new()),
+                meh_client::compose::MarkerKind::Ordered { label } => ("ordered", label),
+                meh_client::compose::MarkerKind::Task { checked: false } => {
+                    ("task_open", String::new())
+                }
+                meh_client::compose::MarkerKind::Task { checked: true } => {
+                    ("task_done", String::new())
+                }
+            };
+            WireListMarker {
+                line_start: item.line.start,
+                line_end: item.line.end,
+                marker_start: item.marker.start,
+                marker_end: item.marker.end,
+                kind,
+                label,
+            }
+        })
+        .collect();
+    serde_json::to_string(&reply).ok()
+}
+
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
@@ -175,6 +216,25 @@ pub unsafe extern "C" fn meh_phone_newline(asked: *const c_char, hear: Hear, con
     };
     if let Some(edit) = text(asked).and_then(|asked| newline_edit(&asked)) {
         caller.tell(edit);
+    }
+}
+
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "only the iPhone app calls it, with a function and what that function gets back"
+)]
+pub unsafe extern "C" fn meh_phone_list_markers(
+    asked: *const c_char,
+    hear: Hear,
+    context: *mut c_void,
+) {
+    let caller = Caller {
+        hear,
+        context: context as usize,
+    };
+    if let Some(markers) = text(asked).and_then(|asked| list_markers_json(&asked)) {
+        caller.tell(markers);
     }
 }
 
@@ -198,6 +258,13 @@ mod tests {
             serde_json::json!({"start": 9, "end": 9, "insert": "\n  * "})
         );
 
+        let ordered = newline_edit(r#"{"text":"1. first","start":8,"end":8}"#).unwrap();
+        let ordered: serde_json::Value = serde_json::from_str(&ordered).unwrap();
+        assert_eq!(
+            ordered,
+            serde_json::json!({"start": 8, "end": 8, "insert": "\n2. "})
+        );
+
         let exit = newline_edit(r#"{"text":"- ","start":2,"end":2}"#).unwrap();
         let exit: serde_json::Value = serde_json::from_str(&exit).unwrap();
         assert_eq!(
@@ -206,5 +273,20 @@ mod tests {
         );
 
         assert_eq!(newline_edit(r#"{"text":"plain","start":5,"end":5}"#), None);
+    }
+
+    #[test]
+    fn list_markers_ffi_returns_bullets_ordered_and_tasks() {
+        assert_eq!(list_markers_json("plain text"), None);
+        let raw = list_markers_json("* one\n1. two\n- [x] done").unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!([
+                {"line_start": 0, "line_end": 5, "marker_start": 0, "marker_end": 2, "kind": "bullet", "label": ""},
+                {"line_start": 6, "line_end": 12, "marker_start": 6, "marker_end": 9, "kind": "ordered", "label": "1."},
+                {"line_start": 13, "line_end": 23, "marker_start": 13, "marker_end": 19, "kind": "task_done", "label": ""}
+            ])
+        );
     }
 }

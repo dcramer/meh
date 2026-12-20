@@ -1,6 +1,6 @@
 mod bullets;
 
-pub use bullets::{Edit, after_newline, newline};
+pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
 use crate::{
     outbox::{To, Unsent},
