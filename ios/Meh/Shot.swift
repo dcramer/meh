@@ -6,6 +6,7 @@ enum Screen: String, CaseIterable, Sendable {
     case sidebar
     case jump
     case thread
+    case live
     case new
     case usage
     case settings
@@ -21,6 +22,7 @@ enum Screen: String, CaseIterable, Sendable {
 @MainActor
 enum ShotMarks {
     static var answered = false
+    static var showsLive = false
 }
 
 struct Shot: Sendable {
@@ -66,8 +68,8 @@ struct Shot: Sendable {
         var last: Data?
         for _ in 0..<tries {
             try? await Task.sleep(for: apart)
-            guard ready(), let window = Self.window() else { continue }
-            let frame = Self.picture(of: window)
+            guard ready(), let view = Self.window().map(Self.onTop(of:)) else { continue }
+            let frame = Self.picture(of: view)
             if let last, frame == last {
                 do {
                     try frame.write(to: file)
@@ -90,12 +92,19 @@ struct Shot: Sendable {
     }
 
     @MainActor
-    private static func picture(of window: UIWindow) -> Data {
+    private static func onTop(of window: UIWindow) -> UIView {
+        var top = window.rootViewController?.presentedViewController
+        while let next = top?.presentedViewController { top = next }
+        return top?.view ?? window
+    }
+
+    @MainActor
+    private static func picture(of view: UIView) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = true
-        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).pngData { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        return UIGraphicsImageRenderer(bounds: view.bounds, format: format).pngData { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
         }
     }
 }

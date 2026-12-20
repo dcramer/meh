@@ -35,7 +35,7 @@ Every platform difference lives in `ios/Platform`, so the Mac Catalyst build tel
 ./dev ios look stop
 ```
 
-- Screens: `pair`, `sidebar`, `jump`, `thread`, `new`, `usage`, `settings`, `profile`, `devices`, `notifications`. All but `pair` need `./dev ios look start` first.
+- Screens: `pair`, `sidebar`, `jump`, `thread`, `live`, `new`, `usage`, `settings`, `profile`, `devices`, `notifications`. All but `pair` need `./dev ios look start` first. `live` needs `--browser` there, and `--thread Explain --say browser` once.
 - Options: `--thread <words>`, `--typed <words>`, `--say <words>`, `--size <WxH>`, `--name <file>`.
 - Pictures land in `target/ios-shots/<name>.png`. **Read the pictures.** A passing build or test doesn't catch clipped labels, contrast bugs, or broken spacing.
 - `./dev ios look` uses the same pretend prompts as desktop (`quick`, `long`, `fail`, `wide`, `escape`, `connector`, etc.) — see [pretend.md](../look/pretend.md).
@@ -58,7 +58,7 @@ Pick from what each suite in `ios/UITests` actually covers:
 
 | Suite | Covers |
 | --- | --- |
-| `AuditTests` | Apple's accessibility audit across pair, sidebar, thread, new thread and settings (light + dark) |
+| `AuditTests` | Apple's accessibility audit across pair, sidebar, thread, live screen, new thread and settings (light + dark) |
 | `ComposerTests` | Keyboard dismiss on scroll, photo attach, paste image/text (touch and keys), draft survival across kill |
 | `FrameTests` | Embedded page/connector app frame, tool calls, external link prompt, wide scroll, sandbox escape (`scripts/look/escape.mjs`) |
 | `LayoutTests` | Sidebar drawer/columns, edge swipe, keyboard vs column, Jump search, iPad rotation (`--on ipad`), Duo crease, fold & side buttons (`--on duo`) |

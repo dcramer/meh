@@ -84,7 +84,7 @@ struct Shell: View {
                             .background(look.ink.ignoresSafeArea())
                             .sheet(isPresented: hasPanel) {
                                 if trail.panel != nil {
-                                    panel(canExpand: false)
+                                    panel(canExpand: false, coversMessage: true)
                                         .presentationDetents([.large])
                                         .presentationDragIndicator(.visible)
                                 }
@@ -205,13 +205,14 @@ struct Shell: View {
         }
     }
 
-    private func panel(canExpand: Bool) -> some View {
+    private func panel(canExpand: Bool, coversMessage: Bool = false) -> some View {
         PanelPane(
             panel: Binding(
                 get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
                 set: { trail.open($0) }
             ),
-            canExpand: canExpand, isWide: $panelWide, isDeep: $panelIsDeep
+            canExpand: canExpand, isWide: $panelWide, isDeep: $panelIsDeep,
+            showMessage: { if coversMessage { trail.back() } else { panelWide = false } }
         ) { trail.back() }
     }
 
@@ -236,7 +237,9 @@ struct Shell: View {
                     .environment(\.isCovered, !side.shown.contains(.place))
             }
             if trail.panel != nil {
-                SidePane(step: .panel, side: side, top: top, isTyping: layout.isTyping) { panel(canExpand: false) }
+                SidePane(step: .panel, side: side, top: top, isTyping: layout.isTyping) {
+                    panel(canExpand: false, coversMessage: !side.isOpen)
+                }
             }
             if !side.isOpen, !trail.isAtThreads { backStrip }
         }
@@ -271,7 +274,7 @@ struct Shell: View {
     }
 
     private func turnPanel(_ kind: String) {
-        if trail.panel != nil {
+        if trail.showsFiles {
             trail.back()
         } else if let thread = trail.place.thread {
             gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
@@ -395,7 +398,8 @@ struct Shell: View {
                         showSidebar: showSidebar,
                         go: { trail.go(to: .thread($0)) },
                         openPanel: turnPanel,
-                        panelIsOpen: trail.panel != nil
+                        panelIsOpen: trail.panel != nil,
+                        showsFiles: trail.showsFiles
                     )
                 case .newThread:
                     NewThreadScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }

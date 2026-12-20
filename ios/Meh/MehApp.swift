@@ -24,8 +24,8 @@ struct MehApp: App {
                     Drive.start()
                 }
                 .onOpenURL { url in gateway.heard(link: url) }
-                .onChange(of: phase) {
-                    if phase == .active {
+                .onChange(of: phase, initial: Shot.asked != nil) {
+                    if phase.isInFront {
                         leaving?.cancel()
                         gateway.sayZone()
                         gateway.tell(["ask": "in_front"])
@@ -34,13 +34,17 @@ struct MehApp: App {
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
-                    if phase == .background {
+                    if phase == .background, !phase.isInFront {
                         gateway.speech.back()
                         leave()
                     }
                 }
         }
     }
+}
+
+extension ScenePhase {
+    var isInFront: Bool { self == .active || Shot.asked != nil }
 }
 
 extension MehApp {
@@ -175,6 +179,8 @@ struct Root: View {
             if shot.say != nil, !ShotMarks.answered { return false }
             if case .thread(let thread) = trail.place { return gateway.pageWaiting[thread] == "no" }
             return true
+        case .live:
+            return ShotMarks.showsLive
         case .usage:
             return gateway.usage.map { !$0.asking } ?? false
         case .profile:

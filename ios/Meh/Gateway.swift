@@ -2,6 +2,7 @@ import Foundation
 import MehPhone
 import Network
 import Observation
+import Synchronization
 
 enum RowState: String, Codable, Sendable {
     case needsYou = "needs_you"
@@ -254,6 +255,7 @@ enum Standing: Equatable, Sendable {
 
 private final class Listener: @unchecked Sendable {
     weak var gateway: Gateway?
+    let films = Mutex<[UInt64: Film]>([:])
 }
 
 private let hear: MehHear = { context, said in
@@ -263,6 +265,12 @@ private let hear: MehHear = { context, said in
     DispatchQueue.main.async {
         MainActor.assumeIsolated { listener.gateway?.heard(text) }
     }
+}
+
+private let see: MehSee = { context, seen in
+    guard let context, let seen = seen?.pointee, let frame = Frame(seen) else { return }
+    let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
+    listener.films.withLock { $0[seen.watching] }?.take(frame)
 }
 
 @MainActor
@@ -285,6 +293,7 @@ final class Gateway {
     var signInPrompt: SignInPrompt?
     var chatGptCallback: String?
     var panelOpen: OpenPanel?
+    private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
     private(set) var models: [String: Models] = [:]
     private(set) var news: RowState?
@@ -315,6 +324,7 @@ final class Gateway {
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private var replies: [UInt64: CheckedContinuation<Data, any Error>] = [:]
     @ObservationIgnored private var asked: UInt64 = 0
+    @ObservationIgnored private var watched: UInt64 = 0
     @ObservationIgnored private var unsaved: [String: String] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -327,7 +337,7 @@ final class Gateway {
         let context = Unmanaged.passRetained(listener).toOpaque()
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         Self.keepOutOfBackups(home)
-        phone = meh_phone_start(home.path, hear, context)
+        phone = meh_phone_start(home.path, hear, see, context)
         sayZone()
         if let scenario = UserDefaults.standard.string(forKey: "MehMock"), !scenario.isEmpty {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
@@ -493,6 +503,7 @@ final class Gateway {
             if let back = said["back"] as? String {
                 chatGptCallback = back
             }
+        case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "open_panel":
             if let thread = said["thread"] as? String, let name = said["panel"] as? String {
                 let atJSON: String? = said["at"].flatMap { value -> String? in
@@ -625,6 +636,27 @@ final class Gateway {
         let ok = said["ok"] ?? NSNull()
         let data = (try? JSONSerialization.data(withJSONObject: ok, options: .fragmentsAllowed)) ?? Data("null".utf8)
         answer.resume(returning: data)
+    }
+
+    func screens(of thread: String) -> [OnScreen]? {
+        openScreens.flatMap { $0.thread == thread ? $0.open : nil }
+    }
+
+    func watch(_ screen: ScreenRef, in thread: String, takesVideo: Bool) -> Stills {
+        watched += 1
+        let watching = watched
+        return Stills(bufferingPolicy: .bufferingNewest(1)) { shows in
+            listener.films.withLock { $0[watching] = Film(shows) }
+            shows.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.unwatch(watching) }
+            }
+            tell(["ask": "watch", "watching": watching, "thread": thread, "screen": screen.said, "takes_video": takesVideo])
+        }
+    }
+
+    private func unwatch(_ watching: UInt64) {
+        listener.films.withLock { $0[watching] = nil }
+        tell(["ask": "unwatch", "watching": watching])
     }
 
     func read(_ ids: [String]) {

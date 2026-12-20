@@ -1,7 +1,9 @@
 import SwiftUI
 import UIKit
 
-struct OpenPanel: Equatable, Sendable {
+struct OpenPanel: Hashable, Sendable {
+    private static let live = "screen"
+
     let thread: String
     let panel: String
     let atJSON: String?
@@ -23,6 +25,16 @@ struct OpenPanel: Equatable, Sendable {
         self.inlineTitle = inlineTitle
         self.inlineImage = inlineImage
         self.inlineViewJSON = inlineViewJSON
+    }
+
+    init(thread: String, screen: ScreenRef) {
+        let at = (try? JSONEncoder().encode(screen)).map { String(decoding: $0, as: UTF8.self) }
+        self.init(thread: thread, panel: Self.live, atJSON: at)
+    }
+
+    var screen: ScreenRef? {
+        guard panel == Self.live, let atJSON else { return nil }
+        return try? JSONDecoder().decode(ScreenRef.self, from: Data(atJSON.utf8))
     }
 }
 
@@ -268,6 +280,63 @@ private struct PanelResponse: Decodable, Sendable {
     }
 }
 
+struct PanelTitle: View {
+    let title: String
+    let subtitle: String?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.heading)
+                .foregroundStyle(look.text)
+                .lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+}
+
+struct PanelHeader<Leading: View, Buttons: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let buttons: Buttons
+    @Environment(\.look) private var look
+    @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.isSheet) private var isSheet
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                leading
+                buttons
+            }
+            .padding(.horizontal, 10)
+            .frame(height: hasSideButtons ? 42 : Size.bar)
+            .padding(.top, !hasSideButtons ? 0 : isSheet ? 8 : 14)
+            if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
+        }
+    }
+}
+
+private struct PanelButtons: View {
+    let canExpand: Bool
+    @Binding var isWide: Bool
+    let close: () -> Void
+    @Environment(\.hasSideButtons) private var hasSideButtons
+
+    var body: some View {
+        if canExpand {
+            PlainButton(words: isWide ? "Split" : "Expand") { isWide.toggle() }.fixedSize()
+        }
+        if !hasSideButtons { IconButton(icon: "x", name: "Close panel", action: close) }
+    }
+}
+
 private struct PanelDestination: Hashable, Sendable {
     let panel: String
     let atJSON: String?
@@ -278,6 +347,7 @@ struct PanelPane: View {
     let canExpand: Bool
     @Binding var isWide: Bool
     @Binding var isDeep: Bool
+    let showMessage: () -> Void
     let close: () -> Void
 
     @State private var stack: [PanelDestination] = []
@@ -295,6 +365,21 @@ struct PanelPane: View {
     }
 
     var body: some View {
+        Group {
+            if let screen = panel.screen {
+                LivePane(thread: panel.thread, screen: screen, showMessage: showMessage) {
+                    PanelButtons(canExpand: canExpand, isWide: $isWide, close: close)
+                }
+                .id(panel)
+            } else {
+                pages
+            }
+        }
+        .background(look.ink)
+        .onChange(of: panel.screen == nil && !stack.isEmpty, initial: true) { _, isIn in isDeep = isIn }
+    }
+
+    private var pages: some View {
         NavigationStack(path: $stack) {
             PanelPage(
                 thread: panel.thread,
@@ -344,15 +429,13 @@ struct PanelPane: View {
                 .nativePushDestination()
             }
         }
-        .background(look.ink)
         .onAppear { seedStack(for: panel) }
         .onChange(of: panel) { _, next in seedStack(for: next) }
-        .onChange(of: stack.isEmpty, initial: true) { _, isEmpty in isDeep = !isEmpty }
     }
 
     private func seedStack(for target: OpenPanel) {
         let nextStack: [PanelDestination] =
-            if !isInline, changed == nil, let atJSON = target.atJSON, !atJSON.isEmpty {
+            if !isInline, changed == nil, target.screen == nil, let atJSON = target.atJSON, !atJSON.isEmpty {
                 [PanelDestination(panel: target.panel, atJSON: atJSON)]
             } else {
                 []
@@ -389,7 +472,6 @@ private struct PanelPage: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
-    @Environment(\.isSheet) private var isSheet
 
     private var isCodeLookup: Bool {
         panelName == "changes" || panelName == "files"
@@ -402,7 +484,6 @@ private struct PanelPage: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
             bodyContent
         }
         .background(look.ink)
@@ -410,7 +491,7 @@ private struct PanelPage: View {
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
+        PanelHeader {
             if isPushed {
                 IconButton(icon: "chevron-left", name: hasSideButtons ? "Up" : "Back", action: back)
             }
@@ -433,30 +514,13 @@ private struct PanelPage: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(loaded?.title ?? inlineTitle ?? panelName.capitalized)
-                        .font(.heading)
-                        .foregroundStyle(look.text)
-                        .lineLimit(1)
-                    if let subtitle = loaded?.subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.note)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                .padding(.leading, isPushed ? 0 : 8)
+                PanelTitle(title: loaded?.title ?? inlineTitle ?? panelName.capitalized, subtitle: loaded?.subtitle)
+                    .padding(.leading, isPushed ? 0 : 8)
                 Spacer(minLength: 8)
             }
-            if canExpand {
-                PlainButton(words: isWide ? "Split" : "Expand") { isWide.toggle() }.fixedSize()
-            }
-            if !hasSideButtons { IconButton(icon: "x", name: "Close panel", action: close) }
+        } buttons: {
+            PanelButtons(canExpand: canExpand, isWide: $isWide, close: close)
         }
-        .padding(.horizontal, 10)
-        .frame(height: hasSideButtons ? 42 : Size.bar)
-        .padding(.top, !hasSideButtons ? 0 : isSheet ? 8 : 14)
     }
 
     private func sum(_ rows: [PanelRow], files: String?) -> some View {

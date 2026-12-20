@@ -7,6 +7,7 @@ struct ThreadScreen: View {
     let go: (String) -> Void
     let openPanel: (String) -> Void
     let panelIsOpen: Bool
+    let showsFiles: Bool
     @State private var sending = false
     @State private var justSent = false
     @State private var skills = SkillPicker()
@@ -48,7 +49,10 @@ struct ThreadScreen: View {
         }
         .background(look.ink)
         .onAppear { host.setGround(look) }
-        .task(id: thread) { await sayForShot() }
+        .task(id: thread) {
+            await sayForShot()
+            await openForShot()
+        }
         .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
         .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
@@ -84,7 +88,7 @@ struct ThreadScreen: View {
     private var menu: some View {
         if info != nil {
             HStack(spacing: 0) {
-                IconButton(icon: "file", name: "Changes and files", isOn: panelIsOpen) {
+                IconButton(icon: "file", name: "Changes and files", isOn: showsFiles) {
                     openPanel("changes")
                 }
                 Menu {
@@ -173,6 +177,12 @@ struct ThreadScreen: View {
                 }
             }
         }
+    }
+
+    private func openForShot() async {
+        guard Shot.asked?.screen == .live else { return }
+        while gateway.screens(of: thread)?.first == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        gateway.panelOpen = gateway.screens(of: thread)?.first.map { OpenPanel(thread: thread, screen: $0.ref) }
     }
 
     private func sayForShot() async {

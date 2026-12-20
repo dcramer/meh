@@ -383,4 +383,23 @@ mod tests {
             assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
         }
     }
+
+    #[test]
+    fn the_phone_draws_the_buttons_of_every_extension_we_ship() {
+        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-extensions/extensions");
+        let programs = std::fs::read_dir(all).expect("the extensions");
+        let programs = programs.filter_map(|its| {
+            let its = its.expect("an extension").path().join("server.mjs");
+            std::fs::read_to_string(its).ok()
+        });
+        let mut drawn = 0;
+        for program in programs {
+            for icon in program.split("icon: \"").skip(1) {
+                let icon = icon.split('"').next().unwrap_or_default();
+                assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
+                drawn += 1;
+            }
+        }
+        assert!(drawn > 0);
+    }
 }

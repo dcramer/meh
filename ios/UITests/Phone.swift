@@ -16,7 +16,7 @@ final class Phone {
         let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
         let home = paired && mock == nil ? homes.appendingPathComponent("paired") : homes.appendingPathComponent(UUID().uuidString)
         app.launchArguments = ["-MehHome", home.path]
-        if let look { app.launchArguments += ["-look", look] }
+        if let look { app.launchArguments += ["-theme", "meh_\(look)"] }
         if let mock {
             app.launchArguments += ["-MehMock", mock, "-MehMockInstant", "YES"]
         } else if paired {
@@ -84,6 +84,15 @@ final class Phone {
         message.tap()
         message.typeText(words)
         tap("Send")
+    }
+
+    @discardableResult
+    func openPage(_ words: String = "browser") -> XCUIElement {
+        start(words)
+        let card = NSPredicate(format: "label BEGINSWITH 'Sign in, Live'")
+        shown(app.webViews.buttons.matching(card).firstMatch, "the card of the page").tap()
+        see(named("Add a picture to your message"), "that its picture is there")
+        return named("Screen")
     }
 
     var window: CGRect { app.windows.firstMatch.frame }

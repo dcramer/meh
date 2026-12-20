@@ -24,8 +24,8 @@ extension Attached {
         return Attached(name: name, data: data, picture: small(source, preview).map { UIImage(cgImage: $0) })
     }
 
-    static func picture(_ copied: UIImage) -> Attached? {
-        copied.jpegData(compressionQuality: 1).flatMap { picture($0) }
+    static func picture(_ copied: UIImage, name: String = "photo.jpg") -> Attached? {
+        copied.jpegData(compressionQuality: 1).flatMap { picture($0, name: name) }
     }
 
     static func file(_ data: Data, name: String) -> Attached {

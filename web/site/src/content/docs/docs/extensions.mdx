@@ -67,7 +67,7 @@ A web page or a phone that an agent has open gets a panel. It's the same one the
 <Sky
   zones={[{ name: "The thread's device", has: ["program", "agent"] }]}
   bodies={{
-    you: { is: "star", at: [0, 0], name: "You", text: "On any computer" },
+    you: { is: "star", at: [0, 0], name: "You", text: "On any computer or iPhone" },
     gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Passes it on" },
     program: { is: "window", at: [2, 0], name: "Browser or phone", text: "Films itself only while you look" },
     agent: { is: "moon", at: [2, 1], name: "Agent" },
@@ -77,7 +77,7 @@ A web page or a phone that an agent has open gets a panel. It's the same one the
     { from: "gateway", to: "program", say: "Clicks, keys", back: "Video" },
     { from: "agent", to: "program", say: "Uses it too" },
   ]}
-  caption="The app doesn't know if it's a browser or a phone, so one viewer is enough for whatever comes next. On Linux you get pictures instead of video. The mobile app doesn't show live screens yet."
+  caption="The app doesn't know if it's a browser or a phone, so one viewer is enough for whatever comes next. On Linux you get pictures instead of video."
 />
 
 ## Updates
@@ -114,6 +114,5 @@ extension: add a [connector](/docs/mcp/).
 | | |
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address |
-| **Live screens on your phone** | A small card in the conversation, which opens the page or phone |
 | **Android Emulator** | Watched and used like the iOS simulator |
 | **Commands** | In search and in a thread's menu |

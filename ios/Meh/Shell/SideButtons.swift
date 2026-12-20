@@ -80,7 +80,7 @@ struct SideButtons: View {
 
     @ViewBuilder
     private func middle(_ thread: String) -> some View {
-        button("file", "Changes and files", isOn: trail.panel != nil) { act(.changes) }
+        button("file", "Changes and files", isOn: trail.showsFiles) { act(.changes) }
         if let pr, hasPullRequest {
             Button { open(pr) } label: {
                 Slot(icon: pr.icon, colour: look.colour(of: pr.tone))
