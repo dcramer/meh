@@ -378,11 +378,12 @@ mod tests {
     #[tokio::test]
     async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
-        let mut late = start(
-            thread,
-            "trap 'trap - TERM; sleep 600 & exit' TERM; sleep 600 & wait",
-        );
-        has_two(thread).await;
+        let folder = meh_testing::Folder::new();
+        let ready = folder.join("ready");
+        let late = "trap 'trap - TERM; sleep 600 & exit' TERM";
+        let script = format!("sleep 600 & {late}; : > '{}'; wait", ready.display());
+        let mut late = start(thread, &script);
+        until(async || ready.exists(), |is_ready| *is_ready).await;
         let reaper = std::thread::spawn(move || late.wait());
         let never_long_enough_to_kill = || Duration::ZERO;
         stop_as_time_passes(never_long_enough_to_kill, GRACE, || find(of(&[thread])));
