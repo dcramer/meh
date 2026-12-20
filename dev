@@ -173,7 +173,6 @@ if [ "$command" = install ] || [ "$command" = package ]; then
   only=''
   [ -z "$only_mehd" ] || only=${name#mehd-}
   scripts/mehd.sh --release target/packages $only
-  [ "$app" != mac ] || scripts/mac-sign.sh --identifier tools.meh.mehd "target/packages/$name"
   if [ -z "$only_mehd" ]; then
     chip=${name##*-} windows=''
     case "$app" in

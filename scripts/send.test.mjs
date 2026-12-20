@@ -13,6 +13,8 @@ const PINNED = readFileSync(fileURLToPath(new URL("zig.sh", import.meta.url)), "
 const [, ZIG] = PINNED.match(/^version=(.+)$/m);
 const [, ZIGBUILD] = PINNED.match(/^builder=(.+)$/m);
 
+const [, RCODESIGN] = readFileSync(fileURLToPath(new URL("rcodesign.sh", import.meta.url)), "utf8").match(/^version=(.+)$/m);
+
 const TARGETS = [
   "x86_64-unknown-linux-musl",
   "aarch64-unknown-linux-musl",
@@ -56,11 +58,13 @@ beforeEach(async () => {
   const programs = join(folder, "programs");
   const built = TARGETS.map((target) => join(folder, "target", target, "release"));
   const zig = join(folder, "cache/meh-dev", `zig-${ZIG}`, "ziglang");
+  const rcodesign = join(folder, "cache/meh-dev", `rcodesign-${RCODESIGN}`);
   const tools = join(folder, "rust/bin");
   const libraries = join(folder, "rust/lib");
-  await Promise.all([there, programs, zig, tools, libraries, ...built].map((at) => mkdir(at, { recursive: true })));
+  await Promise.all([there, programs, zig, rcodesign, tools, libraries, ...built].map((at) => mkdir(at, { recursive: true })));
   await Promise.all(built.map((at) => writeFile(join(at, "mehd"), MEHD)));
   await writeFile(join(zig, "zig"), "", { mode: 0o755 });
+  await writeFile(join(rcodesign, "rcodesign"), '#!/bin/sh\nfor program in "$@"; do :; done\nprintf "\\n# signed as %s\\n" "$3" >> "$program"\n', { mode: 0o755 });
   await writeFile(join(tools, "rust-objcopy"), '#!/bin/sh\ncp "$2" "$3"\n', { mode: 0o755 });
   const pretend = {
     ssh: SSH,
@@ -121,6 +125,8 @@ test("a device gets the kind it needs, whatever this computer is", async () => {
     const { ok, said } = await send(["atlas"], { KIND: kind });
     assert.ok(ok, said);
     assert.match(said, new RegExp(`^cargo zigbuild --locked --release -p mehd --target ${target}$`, "m"));
+    const isSigned = (await readFile(join(there, ".local/bin/mehd"), "utf8")).endsWith("# signed as tools.meh.mehd\n");
+    assert.equal(isSigned, kind.startsWith("Darwin"), kind);
   }
 });
 

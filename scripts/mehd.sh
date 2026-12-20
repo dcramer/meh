@@ -50,7 +50,7 @@ echo "building mehd $MEH_VERSION for $(echo "$kinds" | sed 's/ /, /g')"
 if [ "$system" = Darwin ]; then
   cargo build --locked $release -p mehd "$@"
 else
-  CARGO_ZIGBUILD_ZIG_PATH=$(scripts/zig.sh) || fail 'run ./dev setup first'
+  scripts/rcodesign.sh > /dev/null && CARGO_ZIGBUILD_ZIG_PATH=$(scripts/zig.sh) || fail 'run ./dev setup first'
   sum=$(cat scripts/mac-frameworks/*.tbd | sha256sum | cut -c 1-12)
   SDKROOT=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/mac-$sum
   for stub in scripts/mac-frameworks/*.tbd; do
@@ -70,4 +70,5 @@ mkdir -p "$to"
 for kind in $kinds; do
   built=${CARGO_TARGET_DIR:-target}/$(target_of "$kind")/$([ -n "$release" ] && echo release || echo debug)/mehd
   scripts/symbols.sh "$built" "$to/mehd-$kind"
+  case "$kind" in darwin-*) scripts/mac-sign.sh tools.meh.mehd "$to/mehd-$kind" ;; esac
 done

@@ -28,7 +28,7 @@ const ALSO_READ_BY = [
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
-  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
+  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|rcodesign|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
@@ -113,7 +113,7 @@ const quickChecks = () => [
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'docs', 'traces', 'room-for-tests', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'mac-sign', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'docs', 'traces', 'room-for-tests', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
@@ -139,8 +139,8 @@ async function buildTests() {
 }
 
 async function linkForAMac() {
-  if (succeeds('scripts/zig.sh')) await run('mehd for a Mac', ['scripts/mehd.sh', 'target/linked', 'darwin-arm64']);
-  else console.log('skipped linking mehd for a Mac, which needs ./dev setup');
+  if (succeeds('scripts/zig.sh') && succeeds('scripts/rcodesign.sh')) await run('mehd for a Mac', ['scripts/mehd.sh', 'target/linked', 'darwin-arm64']);
+  else console.log('skipped building mehd for a Mac, which needs ./dev setup');
 }
 
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';

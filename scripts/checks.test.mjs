@@ -32,7 +32,7 @@ test('words build nothing', () => {
 });
 
 test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {
-  for (const file of ['Cargo.lock', 'crates/meh-link/Cargo.toml', 'rust-toolchain.toml', 'scripts/mehd.sh', 'scripts/mac-frameworks/Security.tbd']) {
+  for (const file of ['Cargo.lock', 'crates/meh-link/Cargo.toml', 'rust-toolchain.toml', 'scripts/mehd.sh', 'scripts/mac-sign.sh', 'scripts/rcodesign.sh', 'scripts/mac-frameworks/Security.tbd']) {
     assert.ok(linksForAMac(['README.md', file]), file);
   }
   assert.ok(linksForAMac(undefined));

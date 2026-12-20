@@ -86,8 +86,8 @@ case "$name" in
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
     codesign --verify --strict "$bundle/MacOS/$name"
     microphone=crates/meh-app/macos/microphone.plist
-    scripts/mac-sign.sh --entitlements "$microphone" --identifier tools.meh.speech "$bundle/MacOS/speech/meh-speech"
-    scripts/mac-sign.sh --entitlements "$microphone" "$work/disk/meh.app"
+    scripts/mac-sign.sh tools.meh.speech --entitlements "$microphone" "$bundle/MacOS/speech/meh-speech"
+    scripts/mac-sign.sh tools.meh.app --entitlements "$microphone" "$work/disk/meh.app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"

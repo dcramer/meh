@@ -113,6 +113,14 @@ else
   lacks 'Zig and cargo-zigbuild, for mehd on every kind of device'
   ! has cargo || get scripts/zig.sh --install
 fi
+if [ -z "$web" ] || [ "$(uname -s)" != Linux ]; then
+  :
+elif scripts/rcodesign.sh > /dev/null; then
+  ok 'rcodesign, to sign mehd for a Mac'
+else
+  lacks 'rcodesign, to sign mehd for a Mac'
+  get scripts/rcodesign.sh --install
+fi
 if [ -n "$web" ]; then
   if has mbx && is_at_least "$mbx" "$(mbx --version | awk '{ print $2 }')"; then
     ok "$(mbx --version)"
