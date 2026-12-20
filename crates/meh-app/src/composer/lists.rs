@@ -127,6 +127,7 @@ fn id_of(kind: &MarkerKind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::test;
 
     #[test]
     fn builds_tokens_for_bullets_ordered_and_tasks() {
