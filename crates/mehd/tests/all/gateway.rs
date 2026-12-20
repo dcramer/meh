@@ -1358,6 +1358,7 @@ async fn a_stream_leaves_out_what_steps_printed_and_opening_one_brings_it() {
         tests,
         ..Brief::default()
     });
+    turn(&mut remote.follow(thread).await, &mut vec![]).await;
     let mut events = remote.follow(thread).await;
     let (seq, kept) = next_step(&mut events).await;
     assert_eq!(
