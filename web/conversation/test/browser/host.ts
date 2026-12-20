@@ -42,6 +42,7 @@ export async function start() {
     await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)});
       meh.hear(${JSON.stringify(begins)});
       meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(scene.card ?? null)} });
+      meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(scene.open ?? [])} });
       meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(scene.subthreads ?? {})} });
       meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(scene.held ?? null)} });
       meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] });

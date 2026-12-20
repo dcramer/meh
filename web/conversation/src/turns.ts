@@ -1,4 +1,4 @@
-import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
+import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isFile, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
@@ -77,6 +77,8 @@ export class Turns {
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
+  #screens: Of<"screen">[] = [];
+  #openNow: Set<string> | null = null;
   #hasPr: Turn | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
@@ -196,6 +198,19 @@ export class Turns {
       case "shown":
         this.#standAlone(this.#working(), place(event.content, seq), String(seq), event.by, at);
         break;
+      case "screen_used": {
+        const turn = this.#working();
+        const { by, id, title, about = "" } = event;
+        const [placed] = place(event.content, seq);
+        const key = `screen ${turn.key} ${by}/${id}`;
+        const picture = placed ? { ...placed, key: `${seq}/0`, by } : null;
+        const known = turn.items.find((item) => item.key === key);
+        if (known?.is === "screen") {
+          Object.assign(known, { title, about, picture: picture ?? known.picture });
+          this.#touch(turn, known);
+        } else this.#screens.push(this.#push(turn, { key, is: "screen", by, id, title, about, picture, isOpen: this.#isOpen(by, id) }, at));
+        break;
+      }
       case "plan": {
         const turn = this.#working();
         this.#startClock(turn, at);
@@ -724,6 +739,20 @@ export class Turns {
   showPr(card: PrCard | null) {
     this.#card = card;
     if (this.#hasPr?.pr) this.#givePr(this.#hasPr, this.#hasPr.pr);
+  }
+
+  showScreens(open: ScreenRef[] | null) {
+    this.#openNow = open && new Set(open.map(({ by, id }) => `${by}/${id}`));
+    for (const { turn, item } of this.#screens) {
+      const isOpen = this.#isOpen(item.by, item.id);
+      if (item.isOpen === isOpen) continue;
+      item.isOpen = isOpen;
+      this.#touch(turn, item);
+    }
+  }
+
+  #isOpen(by: string, id: string): boolean | null {
+    return this.#openNow && this.#openNow.has(`${by}/${id}`);
   }
 
   showSubthreads(now: Record<Id, SubthreadNow>) {

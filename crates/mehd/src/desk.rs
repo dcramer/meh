@@ -19,6 +19,7 @@ mod skills;
 mod tags;
 mod trying;
 mod usage;
+mod used;
 mod waits;
 
 pub use crate::proxy::At;

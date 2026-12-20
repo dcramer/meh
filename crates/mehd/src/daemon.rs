@@ -336,6 +336,10 @@ impl Daemon {
             its.clone().follow_extensions()
         });
         let its = desk.clone();
+        keep("keeping which screens agents used", move || {
+            its.clone().follow_what_is_used()
+        });
+        let its = desk.clone();
         keep("measuring how busy this device is", move || {
             load::measure(its.clone())
         });

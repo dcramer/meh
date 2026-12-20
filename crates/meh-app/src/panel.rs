@@ -49,7 +49,7 @@ use meh_client::{
     link::Link,
     opening::Opening,
     outbox::is_starting,
-    said::{BlockRef, Opens},
+    said::{BlockRef, Opens, ScreenRef},
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
@@ -326,6 +326,14 @@ impl Shell {
             })
         });
         self.side.on_screen = all.collect();
+        if let Some(thread) = self.side.thread {
+            let open = self.side.on_screen.iter().map(|it| ScreenRef {
+                by: it.by.clone(),
+                id: it.id.clone(),
+            });
+            let open = open.collect();
+            self.page.update(cx, |page, _| page.has_open(thread, open));
+        }
         for closed in self.side.tabs.shows(&self.side.on_screen) {
             self.shut_tab(&closed, window, cx);
         }
@@ -695,6 +703,18 @@ impl Shell {
         };
         let tab = self.side.tab_for(&url);
         self.open_tab(tab, window, cx);
+    }
+
+    pub fn open_screen(
+        &mut self,
+        ScreenRef { by, id }: &ScreenRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut open = self.side.on_screen.iter();
+        if let Some(its) = open.find(|its| (&its.by, &its.id) == (by, id)) {
+            self.open_tab(Tab::screen(its), window, cx);
+        }
     }
 
     pub fn go_to_page(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {

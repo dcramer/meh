@@ -943,6 +943,7 @@ impl Shell {
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
+            Wants::Screen(screen) => self.open_screen(screen, window, cx),
             Wants::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {

@@ -399,6 +399,14 @@ pub enum EventKind {
         content: Vec<Block>,
         by: String,
     },
+    ScreenUsed {
+        by: String,
+        id: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+        content: Vec<Block>,
+    },
     Note {
         text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

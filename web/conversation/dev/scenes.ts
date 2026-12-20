@@ -1,4 +1,4 @@
-import type { Block, Event, EventKind, Held, Names, Now, Pause, PrCard, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Block, Event, EventKind, Held, Names, Now, Pause, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {
@@ -7,6 +7,7 @@ export interface Scene {
   events: Event[];
   live?: { message: string; text: string };
   card?: PrCard;
+  open?: ScreenRef[];
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
   then?: [EventKind, Partial<Summary>?][];
@@ -599,6 +600,18 @@ export function scenes(now: number): Record<string, Scene> {
       [9.9, { kind: "agent_message", id: "m6", content: text("I replied with the screenshots.") }],
       [9.8, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
+
+    screens: { ...scene("Swipe to finish a to-do", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Let people swipe to finish one.") }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "step", id: "s1", action: "edit", subject: "App/ListView.swift", status: "done", files: [{ path: "App/ListView.swift", added: 22, removed: 7 }] }],
+      [38, { kind: "screen_used", by: "meh:ios-simulator", id: "phone", title: "iPhone 18 Pro", about: "iOS 27.3", content: [shot(4)] }],
+      [37, { kind: "screen_used", by: "meh:browser", id: "old", title: "Swipe actions, explained", about: "example.com/a/rather/long/address/that/does/not/fit", content: [shot(2)] }],
+      [36, { kind: "screen_used", by: "meh:browser", id: "page", title: "To-dos", about: "localhost:3000", content: [shot(0)] }],
+      [35, { kind: "screen_used", by: "meh:ios-simulator", id: "phone", title: "iPhone 18 Pro", about: "iOS 27.3", content: [shot(4)] }],
+      [35, { kind: "agent_message", id: "m2", content: text("Swiping right finishes a to-do now. I tried it in the simulator and on the web page.") }],
+      [35, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now), open: [{ by: "meh:ios-simulator", id: "phone" }, { by: "meh:browser", id: "page" }] },
 
     shownPages: scene("Pages an agent made", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("How does a burst get to one refresh? Draw it.") }],

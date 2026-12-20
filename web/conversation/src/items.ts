@@ -16,6 +16,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
+  | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean | null }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number }
   | { is: "subthreads"; threads: Subthread[] }
   | { is: "suggestions"; all: Suggested[] }
@@ -86,7 +87,7 @@ export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.s
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
-const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "suggestions";
+const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions";
 
 function isTalk(item: Item): boolean {
   switch (item.is) {

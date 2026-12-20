@@ -44,6 +44,8 @@ const COPIES_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
 const SIGN: &str = ":\n\n";
+const LOOKS_WITHIN: Duration = Duration::from_secs(5);
+const CHANGES_WITHIN: Duration = Duration::from_millis(500);
 const FRAMES_BEHIND: usize = 8;
 const ENDS_WITH: &str = ".screen";
 
@@ -94,6 +96,8 @@ struct About {
     buttons: Vec<Button>,
     #[serde(default)]
     video: bool,
+    #[serde(default)]
+    used: u64,
 }
 
 impl About {
@@ -151,18 +155,36 @@ enum Ours {
 struct Shows {
     at: u64,
     picture: Option<Raw>,
+    jpeg: Option<Arc<Bytes>>,
     is_closed: bool,
 }
 
 pub struct Screen {
     id: Arc<str>,
     gives_video: AtomicBool,
+    used: AtomicU64,
     shows: watch::Sender<Shows>,
     video: broadcast::Sender<Moment>,
     to: mpsc::Sender<ToProgram>,
     copied: watch::Sender<String>,
     of_pictures: Mutex<Watchers>,
     of_video: Mutex<Watchers>,
+    looks: Mutex<Looks>,
+}
+
+#[derive(Default)]
+enum Looks {
+    #[default]
+    No,
+    Now,
+    OnceMore,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Used {
+    pub thread: ThreadId,
+    pub screen: OnScreen,
+    pub jpeg: Bytes,
 }
 
 #[derive(Clone)]
@@ -236,6 +258,7 @@ struct Known {
 
 pub type ScreenChange = Arc<dyn Fn(ThreadId, Open) + Send + Sync>;
 pub type WorksReport = Arc<dyn Fn(String, Works) + Send + Sync>;
+pub type UsedReport = Arc<dyn Fn(Used) + Send + Sync>;
 
 #[derive(Default)]
 struct All {
@@ -243,6 +266,7 @@ struct All {
     news: watch::Sender<()>,
     on_change: Option<ScreenChange>,
     on_works: Option<WorksReport>,
+    on_used: Option<UsedReport>,
 }
 
 pub struct Screens {
@@ -303,7 +327,7 @@ impl All {
         }
     }
 
-    fn opens(&self, key: &Key, to: &mpsc::Sender<ToProgram>, listed: Vec<About>) {
+    fn opens(self: &Arc<Self>, key: &Key, to: &mpsc::Sender<ToProgram>, listed: Vec<About>) {
         let mut known = self.known.lock().unwrap();
         let Some(program) = known.programs.get_mut(key) else {
             return;
@@ -311,6 +335,7 @@ impl All {
         let mut before = std::mem::take(&mut program.open);
         let was: Vec<_> = before.iter().map(|(about, _)| about.clone()).collect();
         let mut seen = HashSet::new();
+        let mut used = vec![];
         for it in listed.into_iter().take(MOST_OPEN) {
             if it.id.is_empty() || it.id.len() > LONGEST_WORDS || !seen.insert(it.id.clone()) {
                 continue;
@@ -319,19 +344,66 @@ impl All {
             let screen = at.map(|at| before.remove(at).1);
             let screen = screen.unwrap_or_else(|| Arc::new(Screen::new(&it, to.clone())));
             screen.gives_video.store(it.video, Ordering::Relaxed);
+            if screen.used.swap(it.used, Ordering::Relaxed) < it.used {
+                used.push(it.id.clone());
+            }
             program.open.push((it.on_screen(&key.1), screen));
         }
         before.iter().for_each(|(_, closed)| closed.closes());
         if program.open.iter().map(|(about, _)| about).ne(&was) {
             self.changed(known, key.0);
+        } else {
+            drop(known);
+        }
+        for id in used {
+            self.was_used(key, &id);
         }
     }
 
-    fn of(&self, (thread, by): &Key, id: &str) -> Option<Arc<Screen>> {
+    fn of(&self, (thread, by): &Key, id: &str) -> Option<(OnScreen, Arc<Screen>)> {
         let known = self.known.lock().unwrap();
         let program = known.programs.get(&(*thread, by.clone()))?;
-        let mut open = program.open.iter();
-        open.find_map(|(about, screen)| (about.id == id).then(|| screen.clone()))
+        program
+            .open
+            .iter()
+            .find(|(about, _)| about.id == id)
+            .cloned()
+    }
+
+    fn was_used(self: &Arc<Self>, key: &Key, id: &str) {
+        let Some((mut screen, its)) = self.of(key, id) else {
+            return;
+        };
+        let mut looks = its.looks.lock().unwrap();
+        if !matches!(*looks, Looks::No) {
+            *looks = Looks::OnceMore;
+            return;
+        }
+        *looks = Looks::Now;
+        drop(looks);
+        let (all, key, id) = (self.clone(), key.clone(), id.to_owned());
+        tokio::spawn(async move {
+            loop {
+                if let Some(jpeg) = its.looks_now().await {
+                    if let Some((now, _)) = all.of(&key, &id) {
+                        screen = now;
+                    }
+                    if let Some(on_used) = &all.on_used {
+                        on_used(Used {
+                            thread: key.0,
+                            screen: screen.clone(),
+                            jpeg: Arc::unwrap_or_clone(jpeg),
+                        });
+                    }
+                }
+                let mut looks = its.looks.lock().unwrap();
+                if matches!(*looks, Looks::Now) {
+                    *looks = Looks::No;
+                    return;
+                }
+                *looks = Looks::Now;
+            }
+        });
     }
 
     fn open(&self, thread: ThreadId) -> Open {
@@ -353,6 +425,7 @@ impl Screens {
         prefix: String,
         on_change: Option<ScreenChange>,
         on_works: Option<WorksReport>,
+        on_used: Option<UsedReport>,
     ) -> Self {
         for left in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let name = left.file_name().to_string_lossy().into_owned();
@@ -366,6 +439,7 @@ impl Screens {
                 news: watch::Sender::default(),
                 on_change,
                 on_works,
+                on_used,
             }),
             folder,
             prefix,
@@ -401,7 +475,8 @@ impl Screens {
     }
 
     pub fn of(&self, thread: ThreadId, by: &str, id: &str) -> Option<Arc<Screen>> {
-        self.all.of(&(thread, by.to_owned()), id)
+        let (_, screen) = self.all.of(&(thread, by.to_owned()), id)?;
+        Some(screen)
     }
 
     pub async fn open(&self, thread: ThreadId, after: u64) -> Open {
@@ -417,13 +492,31 @@ impl Screen {
         Self {
             id: about.id.as_str().into(),
             gives_video: about.video.into(),
+            used: AtomicU64::default(),
             shows: watch::Sender::default(),
             video: broadcast::Sender::new(FRAMES_BEHIND),
             to,
             copied: watch::Sender::default(),
             of_pictures: Mutex::default(),
             of_video: Mutex::default(),
+            looks: Mutex::default(),
         }
+    }
+
+    async fn looks_now(self: &Arc<Self>) -> Option<Arc<Bytes>> {
+        let mut shows = self.shows.subscribe();
+        let last = shows.borrow().at;
+        let watching = Watching::start(self.clone(), false);
+        let within = match watching.joined {
+            true => CHANGES_WITHIN,
+            false => LOOKS_WITHIN,
+        };
+        if watching.joined {
+            self.tell(Ours::Next);
+        }
+        let is_new = |shows: &Shows| shows.is_closed || shows.at != last;
+        let _ = timeout(within, shows.wait_for(is_new)).await;
+        shows.borrow().jpeg.clone()
     }
 
     fn closes(&self) {
@@ -587,7 +680,7 @@ impl Drop for Watching {
     }
 }
 
-async fn serve(stream: UnixStream, all: &All, key: &Key) {
+async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key) {
     let (reader, mut writer) = stream.into_split();
     let (to, mut telling) = mpsc::channel::<ToProgram>(MOST_WAITING);
     let program = Program {
@@ -625,7 +718,7 @@ async fn serve(stream: UnixStream, all: &All, key: &Key) {
 
 async fn read(
     reader: impl tokio::io::AsyncRead + Unpin,
-    all: &All,
+    all: &Arc<All>,
     key: &Key,
     to: &mpsc::Sender<ToProgram>,
 ) {
@@ -647,17 +740,18 @@ async fn read(
                 width,
                 height,
             }) => {
-                let picture = line(&Frame {
+                let frame = Frame {
                     picture: Picture::Jpeg,
                     is_whole: true,
                     bytes: picture,
                     width,
                     height,
-                });
-                if let Some(screen) = all.of(key, &screen) {
+                };
+                if let Some((_, screen)) = all.of(key, &screen) {
                     screen.shows.send_modify(|shows| {
                         shows.at = next();
-                        shows.picture = Some(picture);
+                        shows.picture = Some(line(&frame));
+                        shows.jpeg = Some(Arc::new(frame.bytes));
                     });
                 }
             }
@@ -675,12 +769,12 @@ async fn read(
                     width,
                     height,
                 });
-                if let Some(screen) = all.of(key, &screen) {
+                if let Some((_, screen)) = all.of(key, &screen) {
                     let _ = screen.video.send(Moment { is_whole, line });
                 }
             }
             Ok(FromProgram::Copied { screen, copied }) => {
-                if let Some(screen) = all.of(key, &screen) {
+                if let Some((_, screen)) = all.of(key, &screen) {
                     screen.copied.send_replace(copied);
                 }
             }

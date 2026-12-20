@@ -23,6 +23,8 @@ const pretendTools = (endpoint) => {
     open: ({ url }) => ask(`new?${url}`, "PUT"),
     shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
+    use: ({ url }) => `### Page\n- Page URL: ${url}`,
+    browser_tabs: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_close: () => "closed",
   };
   createInterface({ input: process.stdin }).on("line", async (line) => {
@@ -219,6 +221,21 @@ const tests = () => {
     assert.deepEqual(film(over), []);
     const kinds = JSON.parse(await call("list")).map(({ url }) => url);
     assert.ok(kinds.every((url) => !url.startsWith("chrome://version")), `${kinds}`);
+  });
+
+  test("it says which page a tool used, but not which is left when it closed one", async () => {
+    const first = await open("used");
+    const second = await open("unused");
+    const used = (id) => onScreen().find((page) => page.id === id).used ?? 0;
+    const { about } = onScreen().find(({ id }) => id === first);
+    const url = `http://${about}`;
+    const before = [used(first), used(second)];
+    await call("use", { url });
+    await lists(() => used(first) === before[0] + 1);
+    await call("browser_tabs", { action: "close", url });
+    await call("use", { url });
+    await lists(() => used(first) >= before[0] + 2);
+    assert.deepEqual([used(first), used(second)], [before[0] + 2, before[1]]);
   });
 
   test("closing it ends the browser, and the next page starts one", async () => {

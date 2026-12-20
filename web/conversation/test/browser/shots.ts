@@ -55,6 +55,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "handed-back", scene: "handedBack", height: 760 },
   { name: "handed-back-open", scene: "handedBack", height: 860, do: `[...document.querySelectorAll(".made [aria-expanded]")].forEach((b) => b.click())` },
   { name: "quiet", scene: "quiet", height: 560 },
+  { name: "screens", scene: "screens", height: 620 },
   { name: "finished", scene: "finished", height: 900 },
   { name: "pull-open", scene: "finished", height: 560, do: pull({ state: "open", title: "fix(auth): Share one refresh for each account, and stop trying again once somebody has signed out of it" }) },
   { name: "pull-merged", scene: "finished", height: 560, do: pull({ state: "merged" }) },

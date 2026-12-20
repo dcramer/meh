@@ -301,6 +301,44 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
+    let remote = remote().await;
+    remote.ready().await;
+    tokio::spawn(remote.desk.clone().follow_what_is_used());
+    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let kept = async || {
+        let events = remote.desk.worker().after(thread, 0, 1000).unwrap();
+        let kept = events.into_iter().filter_map(|event| match event.kind {
+            EventKind::ScreenUsed {
+                by,
+                id,
+                title,
+                about,
+                content,
+            } => {
+                assert_eq!((&*by, &*about), (TOY, "localhost"));
+                assert!(matches!(&content[..], [Block::Image { .. }]));
+                Some(format!("{id} {title}"))
+            }
+            _ => None,
+        });
+        kept.collect::<Vec<_>>()
+    };
+    let show = |id: &str, title: &str, used: u64| json!({"jpeg": id, "title": title, "id": id, "about": "localhost", "used": used});
+    remote
+        .calls(thread, "show", show("b", "Docs", 0))
+        .await
+        .unwrap();
+    remote
+        .calls(thread, "show", show("a", "To-dos", 1))
+        .await
+        .unwrap();
+    meh_testing::until(kept, |all| *all == ["a To-dos"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     let remote = remote().await;
     remote.ready().await;

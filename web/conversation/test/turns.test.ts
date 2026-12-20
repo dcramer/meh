@@ -772,3 +772,16 @@ test("the same words from before, or that arrived as another message of yours, a
   assert.ok(turns.isStillSending(second));
   assert.ok(turns.isStillSending(sent("later", "Also the docs", MINUTE)));
 });
+
+test("a screen an agent uses again keeps one card in its turn, with the latest picture", () => {
+  const used = (id: string, title: string, base64: string): EventKind => ({ kind: "screen_used", by: "toy", id, title, content: [{ type: "image", mime: "image/jpeg", data: { base64 } }] });
+  const turns = turnsOf(you("m1"), started, used("a", "To-dos", "one"), used("b", "Docs", "two"), finished, used("a", "2 to-dos", "three"), you("m2"), started, used("a", "Again", "four"));
+  const cards = () => turns.all.map(({ items }) => items.flatMap((item) => {
+    if (item.is !== "screen" || item.picture?.block.type !== "image") return [];
+    return [[item.title, item.picture.block.data, item.isOpen]];
+  }));
+  const [one, two, four] = [{ base64: "three" }, { base64: "two" }, { base64: "four" }];
+  assert.deepEqual(cards(), [[["2 to-dos", one, null], ["Docs", two, null]], [["Again", four, null]]]);
+  turns.showScreens([{ by: "toy", id: "b" }]);
+  assert.deepEqual(cards(), [[["2 to-dos", one, false], ["Docs", two, true]], [["Again", four, false]]]);
+});

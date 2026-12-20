@@ -12,7 +12,7 @@ import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
-import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
+import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, ScreenRef, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -45,6 +45,7 @@ let log = new Log();
 let turns = new Turns();
 let sending: Sending[] = [];
 let pullRequest: { thread: Id; card: PrCard | null } | null = null;
+let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
 let hasLanded = false;
@@ -299,6 +300,7 @@ function replay() {
   const before = turns;
   turns = new Turns();
   turns.showPr(pullRequest?.thread === thread ? pullRequest.card : null);
+  turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   log.events.forEach(apply);
   turns.goOnFrom(before);
@@ -489,6 +491,12 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     pullRequest = { thread: id, card };
     if (id !== thread || !summary) return;
     turns.showPr(card);
+    draw();
+  },
+  screens({ thread: id, open }) {
+    screens = { of: id, open };
+    if (id !== thread || !summary) return;
+    turns.showScreens(open);
     draw();
   },
   subthreads({ thread: id, now }) {

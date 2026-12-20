@@ -29,6 +29,7 @@ export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean };
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
   | { "call": "openPanel", name: Opens, detail: string }
+  | { "call": "openScreen", screen: ScreenRef }
   | { "call": "openLink", url: string }
   | { "call": "dontResume" }
   | { "call": "resume" }
@@ -96,6 +97,7 @@ export type EventKind =
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string }
+  | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean }
@@ -193,6 +195,8 @@ export type ProfileName = { agent: string, name: string };
 
 export type PullRequest = { number: number, url: string, state: PrState, checks: Checks, changes_requested: boolean };
 
+export type ScreenRef = { by: string, id: string };
+
 export type Sender = { thread: Id, title: string };
 
 export type Sending = {
@@ -264,6 +268,7 @@ export type Tell =
   | { "tell": "summary", summary: Summary }
   | { "tell": "sending", messages: Array<Sending> }
   | { "tell": "pullRequest", thread: Id, card: PrCard | null }
+  | { "tell": "screens", thread: Id, open: Array<ScreenRef> }
   | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
   | { "tell": "held", thread: Id, held: Held | null }
   | { "tell": "look", look: Look }

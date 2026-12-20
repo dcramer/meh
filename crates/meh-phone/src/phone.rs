@@ -1561,7 +1561,9 @@ impl Actor {
                     self.open_attachment(thread, BlockRef { seq, index });
                 }
             }
-            Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
+            Wants::Panel(..) | Wants::Screen(_) => {
+                self.is_elsewhere("Open that in meh on your computer")
+            }
             Wants::SignIn => {
                 if let Some(listed) = self.board.index.threads.get(&thread) {
                     self.tell(json!({

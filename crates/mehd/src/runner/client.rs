@@ -16,7 +16,7 @@ use crate::{
     log,
     mcp::Refusal,
     now_ms, ports,
-    screens::{Followed, Sending},
+    screens::{Followed, Sending, Used},
     search_path,
 };
 use axum::body::Bytes as Raw;
@@ -152,6 +152,8 @@ pub struct Runners {
     terminal_output_tx: broadcast::Sender<(String, u64, Bytes)>,
     extension_works_tx: mpsc::UnboundedSender<(String, Works)>,
     extension_works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
+    used_tx: mpsc::UnboundedSender<Used>,
+    used_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Used>>>,
     detaching: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -169,6 +171,7 @@ impl Runners {
         let run_dir = home.0.join("run");
         let (terminal_output_tx, _) = broadcast::channel(1024);
         let (extension_works_tx, extension_works_rx) = mpsc::unbounded_channel();
+        let (used_tx, used_rx) = mpsc::unbounded_channel();
         Arc::new(Self {
             home,
             run_dir,
@@ -183,6 +186,8 @@ impl Runners {
             terminal_output_tx,
             extension_works_tx,
             extension_works_rx: Arc::new(tokio::sync::Mutex::new(extension_works_rx)),
+            used_tx,
+            used_rx: Arc::new(tokio::sync::Mutex::new(used_rx)),
             detaching: Arc::default(),
         })
     }
@@ -931,6 +936,9 @@ impl Runners {
             }
             RunnerPush::ExtensionWorks { extension, works } => {
                 let _ = self.extension_works_tx.send((extension, works));
+            }
+            RunnerPush::ScreenUsed(used) => {
+                let _ = self.used_tx.send(used);
             }
             RunnerPush::CallDone { thread, call_id } => {
                 self.host.call_done(thread, call_id);
@@ -2173,6 +2181,16 @@ impl Runtime for Arc<Runners> {
 
     fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
         Some(self.terminal_output_tx.subscribe())
+    }
+
+    fn screen_used(&self) -> Work<Used> {
+        let rx = self.used_rx.clone();
+        Box::pin(async move {
+            match rx.lock().await.recv().await {
+                Some(used) => used,
+                None => std::future::pending().await,
+            }
+        })
     }
 
     fn extension_works(&self) -> Work<(String, Works)> {

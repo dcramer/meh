@@ -244,12 +244,19 @@ impl Engine {
                     engine.push_if_began(&RunnerPush::ExtensionWorks { extension, works });
                 }
             });
+            let used_engine = weak.clone();
+            let on_used = Arc::new(move |used| {
+                if let Some(engine) = used_engine.upgrade() {
+                    engine.push_if_began(&RunnerPush::ScreenUsed(used));
+                }
+            });
             let services = LocalServices::new(
                 run_dir,
                 screen_prefix,
                 ServiceCallbacks {
                     on_screen_change: Some(on_screen),
                     on_works: Some(on_works),
+                    on_used: Some(on_used),
                     on_terminal_output: Some(on_term_out),
                     on_terminal_succeeded: Some(on_term_ok),
                     on_tools_changed: Some(on_tools),

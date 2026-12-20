@@ -7,7 +7,7 @@ pub mod transport;
 pub mod wire;
 
 pub use crate::mcp::Refusal;
-pub use crate::screens::Followed;
+pub use crate::screens::{Followed, Used};
 pub use wire::*;
 
 use crate::{
@@ -309,6 +309,9 @@ pub trait Runtime: Send + Sync {
     fn close_terminal(&self, _id: &str) {}
     fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
         None
+    }
+    fn screen_used(&self) -> Work<Used> {
+        Box::pin(std::future::pending())
     }
     fn extension_works(&self) -> Work<(String, Works)> {
         Box::pin(std::future::pending())

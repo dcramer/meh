@@ -17,6 +17,13 @@ pub struct BlockRef {
     pub index: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ScreenRef {
+    pub by: String,
+    pub id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Place {
@@ -53,6 +60,9 @@ pub enum Said {
     OpenPanel {
         name: Opens,
         detail: String,
+    },
+    OpenScreen {
+        screen: ScreenRef,
     },
     OpenLink {
         url: String,

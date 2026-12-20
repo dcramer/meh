@@ -8,7 +8,7 @@ use crate::{
     on_page::OnPage,
     outbox::{Item, Row},
     pull_request::{Tone, tests::every as every_pull_request, tone},
-    said::{BlockRef, Place, Said},
+    said::{BlockRef, Place, Said, ScreenRef},
     sidebar::{self, State},
     subthreads,
     tells::{Answering, AppReply, Host, Platform, Tells},
@@ -530,6 +530,13 @@ fn tells() -> String {
         Tells::Inset {
             bottom: 8.,
             joined: true,
+        },
+        Tells::Screens {
+            thread: id(1),
+            open: &[ScreenRef {
+                by: "text".into(),
+                id: "text".into(),
+            }],
         },
         Tells::Covered { covered: true },
         Tells::Choose { number: Some(1) },

@@ -51,7 +51,7 @@ use mehd::{
         Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome,
         LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, Refusal,
         RunningScript, Runtime, Session, SessionOutput, SignInSpec, StartResult, StartScript,
-        StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
+        StartSession, StartedLocalServer, StartedSession, TerminalSpec, Used, scripts,
         services::{LocalServices, ServiceCallbacks},
     },
     store::Store,
@@ -259,6 +259,7 @@ struct TestServices {
     services: Arc<LocalServices>,
     tx: broadcast::Sender<(String, u64, Bytes)>,
     works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
+    used_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Used>>>,
 }
 
 #[derive(Default)]
@@ -277,6 +278,7 @@ impl Echoes {
             let dir = meh_testing::Folder::new();
             let (tx, _) = broadcast::channel(1024);
             let (works_tx, works_rx) = mpsc::unbounded_channel();
+            let (used_tx, used_rx) = mpsc::unbounded_channel();
             let out_tx = tx.clone();
             let services = LocalServices::new(
                 dir.join("run"),
@@ -284,6 +286,9 @@ impl Echoes {
                 ServiceCallbacks {
                     on_works: Some(Arc::new(move |extension, works| {
                         let _ = works_tx.send((extension, works));
+                    })),
+                    on_used: Some(Arc::new(move |used| {
+                        let _ = used_tx.send(used);
                     })),
                     on_terminal_output: Some(Arc::new(move |id, at, bytes| {
                         let _ = out_tx.send((id, at, bytes));
@@ -296,6 +301,7 @@ impl Echoes {
                 services,
                 tx,
                 works_rx: Arc::new(tokio::sync::Mutex::new(works_rx)),
+                used_rx: Arc::new(tokio::sync::Mutex::new(used_rx)),
             }
         })
     }
@@ -487,6 +493,15 @@ impl Runtime for Echoes {
     }
     fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
         Some(self.services().tx.subscribe())
+    }
+    fn screen_used(&self) -> Work<Used> {
+        let rx = self.services().used_rx.clone();
+        Box::pin(async move {
+            match rx.lock().await.recv().await {
+                Some(used) => used,
+                None => std::future::pending().await,
+            }
+        })
     }
     fn extension_works(&self) -> Work<(String, Works)> {
         let rx = self.services().works_rx.clone();

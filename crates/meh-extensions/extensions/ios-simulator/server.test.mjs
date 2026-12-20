@@ -458,7 +458,8 @@ const tests = () => {
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
     const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
     const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true };
-    assert.deepEqual(seen, [{ ...its, buttons: "" }, { ...its, buttons: "home,lock,rotate,more" }]);
+    const isOn = { ...its, buttons: "home,lock,rotate,more" };
+    assert.deepEqual(seen, [{ ...its, buttons: "" }, isOn, { ...isOn, used: 1 }, { ...isOn, used: 2 }]);
     assert.ok(existsSync(join(folder, "data/clean-up")));
     await works("open");
     assert.equal(states().length, 1);

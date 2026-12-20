@@ -1,3 +1,4 @@
+use crate::screens::Used;
 use meh_link::{
     api::{Input, Open},
     pairing::Bytes,
@@ -715,6 +716,7 @@ pub enum RunnerPush {
         watch_id: String,
         line: Bytes,
     },
+    ScreenUsed(Used),
     TerminalOutput {
         id: String,
         at: u64,
@@ -783,6 +785,7 @@ pub enum HostReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::OnScreen;
     use meh_proto::event::{TurnEnd, Usage};
     use serde_json::json;
 
@@ -1808,6 +1811,19 @@ mod tests {
                 thread,
                 open: Open { at: 5, all: vec![] },
             },
+        );
+        assert_wire_json(
+            r#"{"push":"screen_used","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","screen":{"by":"browser","id":"main","icon":"","title":"To-dos","about":""},"jpeg":"aGk="}"#,
+            &RunnerPush::ScreenUsed(Used {
+                thread,
+                screen: OnScreen {
+                    by: "browser".to_owned(),
+                    id: "main".to_owned(),
+                    title: "To-dos".to_owned(),
+                    ..OnScreen::default()
+                },
+                jpeg: Bytes(b"hi".to_vec()),
+            }),
         );
         assert_wire_json(
             r#"{"push":"screen_frame","watch_id":"w1","line":"aGk="}"#,

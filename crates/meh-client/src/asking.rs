@@ -104,6 +104,7 @@ impl Asking {
             | EventKind::Plan { .. }
             | EventKind::Step(_)
             | EventKind::Shown { .. }
+            | EventKind::ScreenUsed { .. }
             | EventKind::Asked { .. } => Some(Sign::Answered),
             EventKind::TurnFinished { end, .. } => Some(Sign::Ended(match end {
                 TurnEnd::Finished => None,

@@ -107,7 +107,8 @@ pub fn blocks(event: &Event) -> &[Block] {
         | EventKind::MessageEdited { content, .. }
         | EventKind::AgentMessage { content, .. }
         | EventKind::Replied { content, .. }
-        | EventKind::Shown { content, .. } => content,
+        | EventKind::Shown { content, .. }
+        | EventKind::ScreenUsed { content, .. } => content,
         EventKind::Step(step) => &step.result,
         _ => &[],
     }

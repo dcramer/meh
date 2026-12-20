@@ -233,7 +233,7 @@ const PRESSES = [
   },
 ];
 const tell = () => {
-  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [], video: true }] : [];
+  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [], video: true, used: phone.used }] : [];
   const now = JSON.stringify(open);
   if (now === shown) return;
   shown = now;
@@ -1223,6 +1223,10 @@ const methods = {
     } finally {
       calls -= 1;
       lastUsed = Date.now();
+      if (phone?.isReady) {
+        phone.used = (phone.used ?? 0) + 1;
+        tell();
+      }
     }
   },
 };

@@ -14,7 +14,7 @@ use crate::{
     outbox::is_starting,
     printed::Printed,
     read_link,
-    said::{self, BlockRef, Heard, Opens, Place, Said},
+    said::{self, BlockRef, Heard, Opens, Place, Said, ScreenRef},
     sending::Sending,
     subthreads,
     tabs::Things,
@@ -97,6 +97,7 @@ pub enum Wants {
     Thread(ThreadId),
     Link(String),
     Panel(Opens, String),
+    Screen(ScreenRef),
     SignIn,
     ChangeLimit,
     Copy(String),
@@ -273,6 +274,7 @@ pub struct Conversation<V> {
     queues: bool,
     computer: Option<String>,
     pr: Option<(ThreadId, Option<PrCard>)>,
+    screens: Option<(ThreadId, Vec<ScreenRef>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
     only: Option<(BlockRef, Block)>,
@@ -324,6 +326,7 @@ impl<V: View> Conversation<V> {
             queues: false,
             computer: None,
             pr: None,
+            screens: None,
             subthreads: None,
             held: None,
             only: None,
@@ -415,6 +418,7 @@ impl<V: View> Conversation<V> {
         self.tell_computer();
         self.tell_number();
         self.tell_pr();
+        self.tell_screens();
         self.tell_subthreads();
         self.tell_held();
         self.tell_answering();
@@ -481,6 +485,21 @@ impl<V: View> Conversation<V> {
                 thread: *thread,
                 card: card.as_ref(),
             });
+        }
+    }
+
+    pub fn has_open(&mut self, thread: ThreadId, screens: Vec<ScreenRef>) {
+        let screens = Some((thread, screens));
+        if self.screens != screens {
+            self.screens = screens;
+            self.tell_screens();
+        }
+    }
+
+    fn tell_screens(&self) {
+        if let Some((thread, open)) = &self.screens {
+            let thread = *thread;
+            self.tell(&Tells::Screens { thread, open });
         }
     }
 
@@ -1125,6 +1144,7 @@ impl<V: View> Conversation<V> {
                 Opens::Thread => Wants::Thread(detail.parse().ok()?),
                 name => Wants::Panel(name, detail),
             },
+            Said::OpenScreen { screen } => Wants::Screen(screen),
             Said::SignIn => Wants::SignIn,
             Said::ChangeLimit => Wants::ChangeLimit,
             Said::Copy { text } => Wants::Copy(text),

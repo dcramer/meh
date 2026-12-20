@@ -1,6 +1,6 @@
 import type { AppFrames } from "./app-frame.ts";
 import { drawChart, readChart } from "./chart.ts";
-import { el, iconButton } from "./dom.ts";
+import { type IconName, el, icon, iconButton } from "./dom.ts";
 import { whenIdle } from "./idle.ts";
 import { target } from "./markdown.ts";
 import { MarkdownView, type Send, copyButton, diff } from "./markdown-view.ts";
@@ -21,12 +21,13 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   if (block.type === "app") return appCard(block, ref, context);
   const { send } = context;
   const name = nameOf(block);
+  const about = el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by));
+  const opens: Opens | null = openItself ? (context.hasPanel ? { icon: "opens", act: openItself } : null) : canOpen(block, context) ? openingOf(block, ref, send) : null;
+  if (block.type === "resource_link" && opens) return cardThatOpens(opens, about);
   const preview = drawPreview(block, ref, context);
 
   const actions: HTMLButtonElement[] = [];
-  if (openItself ? context.hasPanel : canOpen(block, context)) {
-    actions.push(openItself ? iconButton("panel", `Open ${name}`, openItself) : openButton(block, ref, send));
-  }
+  if (opens) actions.push(iconButton(opens.icon, `Open ${name}`, opens.act));
   if (block.type !== "resource_link") {
     if (canCopy(block)) actions.push(copyButton(() => send({ call: "copyBlock", block: ref }), `Copy ${name}`));
     actions.push(iconButton("save", `Save ${name}`, () => send({ call: "saveBlock", block: ref })));
@@ -39,10 +40,16 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
     el(
       "figcaption",
       {},
-      el("span", { class: "about" }, el("span", { class: "name" }, name), by.length > 0 && el("span", { class: "by" }, ...by)),
+      about,
       el("span", { class: "actions" }, ...actions),
     ),
   );
+}
+
+type Opens = { icon: IconName; act: () => void };
+
+export function cardThatOpens({ icon: shows, act }: Opens, ...what: Node[]): HTMLButtonElement {
+  return el("button", { class: "card-button", onclick: act }, ...what, icon(shows));
 }
 
 export function drawWhole(block: Block, ref: BlockRef, context: CardContext): HTMLElement {
@@ -78,10 +85,14 @@ function canOpen(block: Block, context: CardContext): boolean {
 const leadsTo = (block: Block) => (block.type === "resource_link" ? target(block.uri) : null);
 
 function openButton(block: Block, ref: BlockRef, send: Send): HTMLButtonElement {
+  const { icon, act } = openingOf(block, ref, send);
+  return iconButton(icon, `Open ${nameOf(block)}`, act);
+}
+
+function openingOf(block: Block, ref: BlockRef, send: Send): Opens {
   const to = leadsTo(block);
-  const label = `Open ${nameOf(block)}`;
-  if (to && "url" in to) return iconButton("outside", label, () => send({ call: "openLink", url: to.url }));
-  return iconButton("panel", label, () => send(to ? { call: "openPanel", name: "file", detail: to.path } : { call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` }));
+  if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
+  return { icon: block.type === "resource_link" ? "opens" : "expand", act: () => send(to ? { call: "openPanel", name: "file", detail: to.path } : { call: "openPanel", name: "attachment", detail: `${ref.seq}/${ref.index}` }) };
 }
 
 function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | null {

@@ -513,7 +513,7 @@ const words = (url) => {
 
 const tell = () => {
   const open = [...pages.values()].filter(({ url }) => url !== BLANK);
-  const all = open.map(({ id, title, url }) => ({
+  const all = open.map(({ id, title, url, used }) => ({
     id,
     title: title || words(url),
     icon: "globe",
@@ -521,6 +521,7 @@ const tell = () => {
     address: url,
     buttons: PRESSES,
     video: chrome?.films ?? false,
+    used,
   }));
   const now = JSON.stringify(all);
   if (now === shown) return;
@@ -791,13 +792,25 @@ const closeChrome = async () => {
 };
 
 const calls = new Map();
+let current;
+const wasUsed = ({ content = [] } = {}) => {
+  const said = content.map(({ text = "" }) => text).join("\n");
+  const at = said.match(/^- Page URL: (.+)$/m)?.[1];
+  const open = [...pages.values()].filter(({ url }) => url !== BLANK);
+  current = open.findLast(({ url }) => url === at) ?? open.find((page) => page === current) ?? open.at(-1);
+  if (!current) return;
+  current.used = (current.used ?? 0) + 1;
+  tell();
+};
 createInterface({ input: tools.stdout }).on("line", async (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, result } = JSON.parse(line);
   const tool = method ? undefined : calls.get(id);
   if (tool) {
+    const closes = tool.arguments?.action === "close";
     calls.delete(id);
     lastUsed = Date.now();
-    if (tool === "browser_close") await closeChrome();
+    if (tool.name === "browser_close") await closeChrome();
+    else if (!closes) wasUsed(result);
   }
   process.stdout.write(`${line}\n`);
 });
@@ -827,7 +840,7 @@ createInterface({ input: process.stdin })
         return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
       }
     }
-    if (method === "tools/call") calls.set(id, params.name);
+    if (method === "tools/call") calls.set(id, params);
     tools.stdin.write(`${line}\n`);
   })
   .on("close", end);

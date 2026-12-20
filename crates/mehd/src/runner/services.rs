@@ -3,7 +3,7 @@ use super::wire::{
 };
 use crate::{
     mcp::{self, Era, Hidden, Place, Refusal, Run, Words},
-    screens::{Listening, SCREEN, ScreenChange, Screens, Sending, WorksReport},
+    screens::{Listening, SCREEN, ScreenChange, Screens, Sending, UsedReport, WorksReport},
     terminal::{Start as TerminalStart, Terminals},
 };
 use axum::body::Bytes as Raw;
@@ -58,6 +58,7 @@ pub struct LocalServices {
 pub struct ServiceCallbacks {
     pub on_screen_change: Option<ScreenChange>,
     pub on_works: Option<WorksReport>,
+    pub on_used: Option<UsedReport>,
     pub on_terminal_output: Option<TerminalOutputCallback>,
     pub on_terminal_succeeded: Option<TerminalSucceededCallback>,
     pub on_tools_changed: Option<ToolsChangedCallback>,
@@ -69,6 +70,7 @@ impl LocalServices {
         let ServiceCallbacks {
             on_screen_change,
             on_works,
+            on_used,
             on_terminal_output,
             on_terminal_succeeded,
             on_tools_changed,
@@ -79,6 +81,7 @@ impl LocalServices {
             screen_prefix,
             on_screen_change,
             on_works,
+            on_used,
         ));
         let terminals_slot: Arc<Mutex<Option<Arc<Terminals>>>> = Arc::default();
         let terminals_slot_cb = terminals_slot.clone();

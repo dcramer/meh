@@ -1,6 +1,12 @@
 use crate::{
-    holds::Held, look::Look, names::Names, on_page::OnPage, outbox::Item, said::BlockRef,
-    said::Place, subthreads,
+    holds::Held,
+    look::Look,
+    names::Names,
+    on_page::OnPage,
+    outbox::Item,
+    said::BlockRef,
+    said::{Place, ScreenRef},
+    subthreads,
 };
 use meh_proto::{
     content::Block,
@@ -100,6 +106,10 @@ pub enum Tells<'a> {
     PullRequest {
         thread: ThreadId,
         card: Option<&'a PrCard>,
+    },
+    Screens {
+        thread: ThreadId,
+        open: &'a [ScreenRef],
     },
     Subthreads {
         thread: ThreadId,

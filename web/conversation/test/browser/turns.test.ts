@@ -646,11 +646,26 @@ test("a thread in line says how many start before it, and leads to the limit", a
 
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
-  const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
+  const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card-button')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
   assert.deepEqual(cards, ["Docs localhost:5173/docs", "localhost:5174"]);
-  await tab.run("for (const open of document.querySelectorAll('.card .actions button')) open.click()");
+  await tab.run("for (const card of document.querySelectorAll('.card-button')) card.click()");
   const opened = (await calls(tab)).map((call) => call.call === "openPanel" && [call.name, call.detail]);
   assert.deepEqual(opened, [["page", "http://localhost:5173/docs/"], ["page", "http://localhost:5174/"]]);
+});
+
+test("a page or phone an agent used has one card, which opens it while it's there", async () => {
+  const { tab, scene } = await host.open("screens");
+  const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.screen')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
+  const [phone, old, page] = await cards();
+  assert.deepEqual([phone, page], ["iPhone 18 Pro Live · iOS 27.3", "To-dos Live · localhost:3000"]);
+  assert.match(old!, /^Swipe actions, explained Closed · example\.com/);
+  await tab.run("document.querySelector('.screen').click()");
+  assert.deepEqual((await calls(tab)).map((call) => call.call === "openScreen" && call.screen), [{ by: "meh:ios-simulator", id: "phone" }]);
+  const hear = (open: object[]) => tab.run(`meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(open)} }); ${frame}`);
+  await hear([]);
+  assert.match((await cards())[0]!, /Closed/);
+  await tab.run("document.querySelector('.screen').click()");
+  assert.equal(await tab.run("return document.querySelector('.viewer-name').innerText"), "settings-5.png");
 });
 
 test("pictures take their place before they arrive, and a click looks at them", async () => {
