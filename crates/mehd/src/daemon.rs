@@ -178,7 +178,6 @@ impl Daemon {
                     link::stay_here(here.clone(), its_desk.clone())
                 });
                 let listening_to = gateway.clone();
-                let noticing = gateway.clone();
                 let checking = gateway.clone();
                 keep("looking for newer agents", move || {
                     checking.clone().watch_agents()
@@ -186,9 +185,6 @@ impl Daemon {
                 let still = Arc::new(Mutex::new(Some(gateway.holds_what_cant_go_back())));
                 let working = gateway.clone();
                 keep("working in the background", move || working.clone().works());
-                keep("sending notifications", move || {
-                    noticing.clone().watch_notifications()
-                });
                 keep("dropping silent devices", move || {
                     listening_to.clone().ticks()
                 });

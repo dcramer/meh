@@ -8,9 +8,12 @@ use crate::{
     settings::{By, Queue, Waiting, Wanted, Went, is_an_older_gateways},
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, read_with},
+    api::{
+        Endpoint, News, StartThread, ThreadCommand,
+        notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
+        read_with,
+    },
     client::ClientError,
-    notification::ForNotifications,
     shared::State,
 };
 use meh_proto::{
@@ -322,12 +325,23 @@ impl Board {
         Notice::NotAnswered(answer, problem)
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
-    pub fn change_notifications(&mut self, change: ForNotifications) {
+    fn ask_early<E: Endpoint + Clone>(&mut self, wanted: E, change: impl FnOnce(E) -> Change) {
         if let Some(link) = self.link.clone() {
-            let asked = link.change_notifications(change.clone());
-            self.show_early(&link, asked, Change::Notifications(change));
+            let asked = link.ask(wanted.clone());
+            self.show_early(&link, asked, change(wanted));
         }
+    }
+
+    pub fn see_notifications(&mut self) {
+        self.ask_early(SeeNotifications {}, Change::SeeNotifications);
+    }
+
+    pub fn read_notifications(&mut self, ids: Vec<String>) {
+        self.ask_early(ReadNotifications { ids }, Change::ReadNotifications);
+    }
+
+    pub fn clear_notifications(&mut self, ids: Vec<String>) {
+        self.ask_early(ClearNotifications { ids }, Change::ClearNotifications);
     }
 
     pub fn read(&mut self, thread: ThreadId) -> bool {
@@ -346,7 +360,9 @@ impl Board {
         match change {
             Change::Settings(wanted) => self.change(wanted),
             Change::Thread { thread, command } => self.tell(thread, command),
-            Change::Notifications(change) => self.change_notifications(change),
+            Change::SeeNotifications(_) => self.see_notifications(),
+            Change::ReadNotifications(its) => self.read_notifications(its.ids),
+            Change::ClearNotifications(its) => self.clear_notifications(its.ids),
         }
     }
 
@@ -618,7 +634,7 @@ impl Board {
             Change::Thread {
                 command: ThreadCommand::Read { .. },
                 ..
-            } | Change::Notifications(ForNotifications::Seen)
+            } | Change::SeeNotifications(_)
         );
         if is_reading && answer.is_err() {
             match shown {

@@ -9,7 +9,8 @@ use super::{
     },
     changes,
     components::{
-        agents, connectors, extensions, github, members, projects, skills, threads, usage,
+        agents, connectors, extensions, github, members, notifications, projects, skills, threads,
+        usage,
     },
     links::Links,
     not_redone::{self, After, NotRedone, Went},
@@ -42,6 +43,7 @@ pub struct Components {
     pub(super) extensions: extensions::State,
     pub(super) github: github::State,
     pub(super) members: members::State,
+    pub(super) notifications: notifications::State,
     pub(super) projects: projects::State,
     pub(super) skills: skills::State,
     pub(super) threads: threads::State,
@@ -100,6 +102,16 @@ impl Part for members::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.members
+    }
+}
+
+impl Part for notifications::State {
+    fn of(all: &Components) -> &Self {
+        &all.notifications
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.notifications
     }
 }
 
@@ -436,6 +448,10 @@ impl View<'_> {
         link.is_some_and(|link| link.asks_for_tools)
     }
 
+    pub fn tell(&self, client: DeviceId, news: News) {
+        self.board.tell(client, news);
+    }
+
     pub fn linked(&self) -> Vec<DeviceId> {
         self.links.keys().copied().collect()
     }
@@ -473,7 +489,7 @@ impl Core {
         self.access.may(settings, device, &[Scope::Member])?;
         let answer = self.save_by(Some(device), While::ItsTheGateway, keep, work)?;
         if is_in(self.settings.state(), device) {
-            self.used.insert(device, now_ms());
+            self.parts.notifications.is_used(device, now_ms());
         }
         Ok(answer)
     }

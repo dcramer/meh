@@ -22,7 +22,6 @@ mod lending;
 mod links;
 mod moving;
 mod not_redone;
-mod notifications;
 mod reports;
 mod restarting;
 mod save;
@@ -47,7 +46,7 @@ use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ConnectorKey, GitHub as Account, Index, Moved, TerminalChunk,
+        ConnectorKey, GitHub as Account, Index, Moved, Notifications, TerminalChunk,
         members::{Did, NewCode},
     },
     keys::DeviceKey,
@@ -173,8 +172,6 @@ struct Core {
     devices: Devices,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
-    used: HashMap<DeviceId, u64>,
-    rows: notifications::Rows,
     copies: copies::Copies,
     sending: components::threads::OneAtATime,
     secrets: Secrets,
@@ -240,7 +237,6 @@ impl Gateway {
         let certificate = GatewayCertificate::load_or_create(dir)?;
         let github = github::GitHub::new(github);
         let openai = OpenAi::new(openai, key.public().thumbprint());
-        let rows = notifications::Rows::open(&store)?;
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
             let parts = together::start::load(&tx, book, dir, icons, openai)?;
@@ -266,7 +262,7 @@ impl Gateway {
             github: Account::default(),
             skills: BTreeMap::new(),
             handouts: Some(BTreeMap::new()),
-            notifications: rows.shown(&store, now_ms())?,
+            notifications: Notifications::default(),
             newest_agents: BTreeMap::new(),
             icons: BTreeMap::new(),
             models: BTreeMap::new(),
@@ -299,8 +295,6 @@ impl Gateway {
             devices: Devices::default(),
             watches: HashMap::new(),
             terminals: HashMap::new(),
-            used: HashMap::new(),
-            rows,
             copies: copies::Copies::default(),
             sending: components::threads::OneAtATime::default(),
             secrets,
@@ -389,7 +383,7 @@ impl Gateway {
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {
-        core.used.insert(device, now_ms());
+        core.parts.notifications.is_used(device, now_ms());
         self.note(core, device, what, ongoing);
     }
 

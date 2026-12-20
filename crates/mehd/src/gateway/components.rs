@@ -4,6 +4,7 @@ pub mod devices;
 pub mod extensions;
 pub mod github;
 pub mod members;
+pub mod notifications;
 pub mod projects;
 pub mod skills;
 pub mod threads;

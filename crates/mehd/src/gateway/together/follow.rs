@@ -54,6 +54,7 @@ pub fn follow(view: &mut View) {
         extensions: _,
         github: _,
         members: _,
+        notifications: _,
         projects: _,
         skills: _,
         threads: _,

@@ -12,6 +12,7 @@ pub mod github;
 pub mod icons;
 pub mod mcp;
 pub mod members;
+pub mod notifications;
 pub mod order;
 pub mod profiles;
 pub mod projects;
@@ -34,6 +35,7 @@ pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use github::{GitHub, GitHubRepository};
+pub use notifications::{Notification, Notifications};
 pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
@@ -49,7 +51,6 @@ use crate::{
     icons::Icon,
     keys::PublicKey,
     load::Load,
-    notification::{Notification, Notifications},
     pairing::Bytes,
     shared::{McpServer, Profile, State, Where},
 };

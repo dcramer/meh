@@ -31,12 +31,11 @@ use meh_desktop::{
 use meh_link::{
     api::{
         News, ThreadCommand, Why, devices::GetLoad, members::SettleQuestion,
-        settings::Change as Setting,
+        notifications::SayHere, settings::Change as Setting,
     },
     client::Paired,
     concern::Concern,
     keys::DeviceKey,
-    notification::ForNotifications,
     pairing::DeviceKind,
     release::VERSION,
 };
@@ -710,7 +709,7 @@ impl Hub {
     pub fn is_used(&mut self) {
         let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
         if let Some(link) = self.board.link.as_ref().filter(|_| !is_known) {
-            link.say_its_used();
+            drop(link.ask(SayHere {}));
             self.used = Some(Instant::now());
         }
     }
@@ -806,14 +805,20 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn change_notifications(&mut self, change: ForNotifications, cx: &mut Context<Self>) {
-        self.board.change_notifications(change);
+    pub fn read_notifications(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        self.board.read_notifications(ids);
+        cx.notify();
+    }
+
+    pub fn clear_notifications(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        self.board.clear_notifications(ids);
         cx.notify();
     }
 
     pub fn see_notifications(&mut self, cx: &mut Context<Self>) {
         if notifications::news(&self.board.index).is_some() {
-            self.change_notifications(ForNotifications::Seen, cx);
+            self.board.see_notifications();
+            cx.notify();
         }
     }
 

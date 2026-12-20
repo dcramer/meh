@@ -8,6 +8,5 @@ disallowed-methods = [
     { path = "gpui::App::write_to_clipboard", reason = "nobody sees it was copied: use Shell::copy with a copy_button" },
     { path = "meh_client::link::Link::set", reason = "the screen waits for the gateway: use Board::change" },
     { path = "meh_client::link::Link::set_now", reason = "the screen waits for the gateway: use Board::change" },
-    { path = "meh_client::link::Link::change_notifications", reason = "the screen waits for the gateway: use Board::change_notifications" },
     { path = "meh_client::link::Link::tell_thread", reason = "the screen waits for the device: use Board::tell" },
 ]

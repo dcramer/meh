@@ -1,11 +1,14 @@
-use crate::gateway::{
-    Components, Result, View,
-    base::Tx,
-    components::{
-        agents::{self, OpenAi},
-        connectors::{self, icons::Web},
-        extensions, github, members, projects, skills, threads, usage,
+use crate::{
+    gateway::{
+        Components, Result, View,
+        base::Tx,
+        components::{
+            agents::{self, OpenAi},
+            connectors::{self, icons::Web},
+            extensions, github, members, notifications, projects, skills, threads, usage,
+        },
     },
+    now_ms,
 };
 use std::path::Path;
 
@@ -22,6 +25,7 @@ pub fn load(
         extensions: extensions::load(tx)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
+        notifications: notifications::load(tx)?,
         projects: projects::load(tx)?,
         skills: skills::load(tx, home)?,
         threads: threads::load(tx)?,
@@ -36,6 +40,7 @@ pub fn show(view: &mut View) {
         extensions: _,
         github: _,
         members: _,
+        notifications: _,
         projects: _,
         skills: _,
         threads: _,
@@ -45,6 +50,7 @@ pub fn show(view: &mut View) {
     connectors::show(view);
     extensions::follow(view);
     github::show(view);
+    notifications::show(view, now_ms());
     projects::follow(view);
     skills::show(view);
 }

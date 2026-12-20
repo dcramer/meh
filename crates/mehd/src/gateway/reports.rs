@@ -2,15 +2,16 @@ use super::{
     Core, Gateway, GatewayError, Keep, Result, ages, builds,
     commands::note_deleted,
     components::{
-        github,
+        github, notifications,
         projects::{self, Reported},
+        threads,
     },
     connectors::tools,
     following::Wake,
     restarting::hold_whats_held,
     save::{Step, While},
     shared::devices::others_on_its_computer,
-    together::reports,
+    together::{self, reports},
 };
 use crate::{log_error, now_ms};
 use meh_link::{
@@ -279,19 +280,25 @@ impl Gateway {
         if core.index.threads.get(&thread) == Some(&listed) {
             return Ok(());
         }
-        core.store.put_thread(thread, &listed)?;
         let archived = |listed: &Listed| listed.summary.archived.is_some();
         let is = archived(&listed);
         let before = core.index.threads.get(&thread).cloned();
         let was = before.as_ref().is_some_and(archived);
-        let now = listed.summary.clone();
-        core.index.show(News::Thread {
-            thread,
-            listed: Box::new(listed),
-        });
+        let unheard = core.save(While::ItMoves, Keep::Soon, |step| {
+            threads::put(step.tx(), thread, &listed)?;
+            step.show(News::Thread {
+                thread,
+                listed: Box::new(listed.clone()),
+            });
+            notifications::thread_changed(step, thread, before.as_ref(), &listed)
+        })?;
         let before = before.as_ref().map(|before| &before.summary);
-        github::thread_changed(&mut core.view(), before, Some(&now));
-        self.thread_changed(core, thread, before)?;
+        github::thread_changed(&mut core.view(), before, Some(&listed.summary));
+        if let Some(upto) = unheard {
+            let command = ThreadCommand::Read { upto }.into();
+            let _ = core.send(listed.worker, None, order::Thread { thread, command });
+        }
+        together::notifications::ring(core, now_ms());
         if is && !was {
             self.archive_along(core, |parent, _| parent == thread);
         }
@@ -322,13 +329,15 @@ impl Gateway {
     }
 
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {
-        core.store.remove_thread(thread)?;
+        core.save(While::ItMoves, Keep::Soon, |step| {
+            threads::forget(step.tx(), thread)?;
+            notifications::forget(step, thread)
+        })?;
         self.unlist(core, thread);
         Ok(())
     }
 
     pub(super) fn unlist(&self, core: &mut Core, thread: ThreadId) {
-        self.forget_notifications(core, thread);
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
         }

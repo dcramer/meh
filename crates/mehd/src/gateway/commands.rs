@@ -3,7 +3,7 @@ use super::{
     components::{
         agents::{is_set_up_again, key_works, sets_up},
         github::note_click,
-        threads,
+        notifications, threads,
     },
     following::PAGE,
     restarting::Relayed,
@@ -12,6 +12,8 @@ use super::{
         access::Caller,
         api::{Relay, relayed, words_for},
     },
+    store,
+    together::threads::read_thread,
 };
 use crate::{desk::extensions::wanted_by, log_error, now_ms, worker::WorkerError};
 use meh_link::{
@@ -152,11 +154,16 @@ impl Gateway {
                 self.core().only_up_to_date(worker)?;
             }
             ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
-                self.read_thread(device, thread, upto).await?;
+                read_thread(self, &caller, thread, upto).await?;
                 return Ok(Value::Null);
             }
-            ForThread::ThreadCommand(ThreadCommand::Unread) if self.put_back(thread)? => {
-                return Ok(Value::Null);
+            ForThread::ThreadCommand(ThreadCommand::Unread) => {
+                let is_done = self.core().save(While::ItsTheGateway, Keep::Soon, |step| {
+                    notifications::put_back(step, thread)
+                })?;
+                if is_done {
+                    return Ok(Value::Null);
+                }
             }
             _ => {}
         }
@@ -227,7 +234,12 @@ impl Gateway {
                 Some(now) if now != worker => worker = now,
                 Some(_) => {
                     note_deleted(&mut core, thread, worker)?;
-                    core.store.delete_later(thread, worker)?;
+                    core.save(While::ItMoves, Keep::ForSure, |step| {
+                        store::has_to_delete(step.tx(), thread, worker)
+                            .map_err(store::StoreError::from)?;
+                        threads::forget(step.tx(), thread)?;
+                        notifications::forget(step, thread)
+                    })?;
                     self.unlist(&mut core, thread);
                     self.is_deleted_elsewhere_too(&mut core, thread, worker)?;
                     return Ok(Value::Null);

@@ -3,9 +3,9 @@ use crate::{
     sidebar::State,
     words,
 };
-use meh_link::{
-    api::Index,
-    notification::{Happened, Notification, Notifications},
+use meh_link::api::{
+    Index,
+    notifications::{Happened, ListNotifications, Notification, NotificationPage, Notifications},
 };
 use meh_proto::{
     event::{Archived, PrState},
@@ -14,7 +14,7 @@ use meh_proto::{
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeSet};
 
-pub const PAGE: usize = 50;
+const PAGE: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Line {
@@ -227,9 +227,9 @@ impl History {
         self.sort();
     }
 
-    pub fn add(&mut self, page: Vec<Notification>, asked: usize) {
-        self.is_complete |= page.len() < asked;
-        for is in page {
+    pub fn add(&mut self, page: NotificationPage) {
+        self.is_complete |= page.next.is_none();
+        for is in page.items {
             self.all.retain(|own| own.id != is.id);
             self.all.push(is);
         }
@@ -241,9 +241,12 @@ impl History {
         self.all.sort_by_cached_key(key);
     }
 
-    pub fn older_than(&self) -> Option<Option<String>> {
-        let last = self.all.last().map(|is| is.id.clone());
-        (!self.is_complete()).then_some(last)
+    pub fn wants(&self) -> Option<ListNotifications> {
+        let older = ListNotifications {
+            after: self.all.last().map(|is| is.id.clone()),
+            limit: Some(PAGE),
+        };
+        (!self.is_complete()).then_some(older)
     }
 
     pub fn is_complete(&self) -> bool {
@@ -386,10 +389,13 @@ mod tests {
         let old = note(one, yesterday, Happened::Finished);
         let gone = note(two, yesterday - HOUR, merged());
         let mut history = History::default();
-        history.add(vec![old.clone(), gone.clone()], 2);
-        assert_eq!(history.older_than(), Some(Some(gone.id.clone())));
-        history.add(vec![], 2);
-        assert!(history.is_complete() && history.older_than().is_none());
+        history.add(NotificationPage {
+            items: vec![old.clone(), gone.clone()],
+            next: Some(gone.id.clone()),
+        });
+        assert_eq!(history.wants().unwrap().after, Some(gone.id.clone()));
+        history.add(NotificationPage::default());
+        assert!(history.is_complete() && history.wants().is_none());
 
         is_told(&mut bench, &old);
         history.learn(&bench.index.notifications, NOW);
@@ -419,13 +425,16 @@ mod tests {
             read_ms: Some(is.at_ms),
             ..is
         };
-        let page = vec![is_read(note(old, NOW - 2 * HOUR, Happened::Finished))];
+        let page = NotificationPage {
+            items: vec![is_read(note(old, NOW - 2 * HOUR, Happened::Finished))],
+            next: Some("older".into()),
+        };
         is_told(&mut bench, &note(asked, NOW - HOUR, asks()));
         is_told(&mut bench, &note(finished, NOW - HOUR, Happened::Finished));
         bench.index.notifications.cleared_ms = NOW - 3 * HOUR;
         let mut history = History::default();
         history.learn(&bench.index.notifications, NOW);
-        history.add(page, 1);
+        history.add(page);
         let shown = |history: &mut History, bench: &Bench, now| -> Vec<_> {
             history.learn(&bench.index.notifications, now);
             let days = history.days(&bench.index, now);

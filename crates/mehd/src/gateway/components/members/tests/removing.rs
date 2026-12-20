@@ -59,7 +59,7 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
                 && core.parts.projects.made_on().is_empty()
         );
         assert_eq!(core.parts.projects.brought_by().len(), 1);
-        assert!(!core.used.contains_key(&old));
+        assert!(!core.parts.notifications.has_used(old));
     }
 }
 

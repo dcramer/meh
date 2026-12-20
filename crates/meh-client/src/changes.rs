@@ -1,10 +1,11 @@
 use crate::settings::Wanted;
 use meh_link::{
     api::{
-        Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, members::Question,
+        Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family,
+        members::Question,
+        notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
     },
-    notification::{ForNotifications, Notifications},
     shared::State,
 };
 use meh_proto::{
@@ -24,7 +25,9 @@ pub enum Change {
         command: ThreadCommand,
     },
     Settings(Wanted),
-    Notifications(ForNotifications),
+    SeeNotifications(SeeNotifications),
+    ReadNotifications(ReadNotifications),
+    ClearNotifications(ClearNotifications),
 }
 
 struct Waiting {
@@ -35,9 +38,9 @@ struct Waiting {
 
 impl Waiting {
     fn was_cleared(&mut self) {
-        if let Change::Notifications(ForNotifications::Clear { ids }) = &mut self.change {
+        if let Change::ClearNotifications(ClearNotifications { ids }) = &mut self.change {
             let ids = std::mem::take(ids);
-            self.change = Change::Notifications(ForNotifications::Read { ids });
+            self.change = Change::ReadNotifications(ReadNotifications { ids });
         }
     }
 }
@@ -154,11 +157,11 @@ impl Real {
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
         match change {
             Change::Settings(wanted) => self.set(index, wanted, at_ms),
-            Change::Notifications(ForNotifications::Seen) => self.see(index, at_ms),
-            Change::Notifications(ForNotifications::Read { ids }) => {
+            Change::SeeNotifications(_) => self.see(index, at_ms),
+            Change::ReadNotifications(ReadNotifications { ids }) => {
                 self.read_these(index, ids, at_ms)
             }
-            Change::Notifications(ForNotifications::Clear { ids }) => {
+            Change::ClearNotifications(ClearNotifications { ids }) => {
                 self.read_these(index, ids, at_ms);
                 self.notifications
                     .get_or_insert_with(|| index.notifications.clone());
@@ -442,10 +445,12 @@ impl Change {
         let (thread, command) = match self {
             Self::Thread { thread, command } => (thread, command),
             Self::Settings(_) => return "Couldn't change that".into(),
-            Self::Notifications(ForNotifications::Clear { .. }) => {
+            Self::ClearNotifications(_) => {
                 return "Couldn't clear your notifications".into();
             }
-            Self::Notifications(_) => return "Couldn't mark those as read".into(),
+            Self::SeeNotifications(_) | Self::ReadNotifications(_) => {
+                return "Couldn't mark those as read".into();
+            }
         };
         let listed = index.threads.get(thread);
         let it = listed.map_or_else(
@@ -491,12 +496,12 @@ impl Change {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_link::api::notifications::{Happened, Notification};
     use meh_link::api::{
         members::{RemoveDevice, SettleQuestion, SuspendDevice},
         projects::RemoveProject,
         settings::{self, Named},
     };
-    use meh_link::notification::{Happened, Notification};
     use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::event::ModelChoice;
     use meh_testing::Pretend as _;
@@ -756,7 +761,7 @@ mod tests {
         let mut app = App::new(bench);
         let clear = || {
             let ids = vec!["1".into()];
-            Change::Notifications(ForNotifications::Clear { ids })
+            Change::ClearNotifications(ClearNotifications { ids })
         };
         let left = |app: &App| {
             let its = &app.shown.notifications;

@@ -38,7 +38,6 @@ use meh_link::{
         WorkerCommand, mcp, tools::ConnectorTools,
     },
     listen::{Guest, Limits, Strangers, encrypt},
-    notification::ForNotifications,
     pairing::PairError,
     search::{Results, Search},
     shared::{Refused, setting::CantSet},
@@ -202,11 +201,6 @@ pub fn router(gateway: Gateway) -> Router {
     let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
     let members = v1::for_members()
         .route("/v1/changes", post(change))
-        .route(
-            "/v1/notifications",
-            get(notifications).post(change_notifications),
-        )
-        .route("/v1/here", post(here))
         .route("/v1/threads", post(start))
         .route("/v1/threads/{thread}", post(command))
         .route("/v1/threads/{thread}/log", get(log))
@@ -337,41 +331,6 @@ impl Limit {
     fn usual() -> u32 {
         200
     }
-}
-
-#[derive(Deserialize)]
-struct Older {
-    before: Option<String>,
-    #[serde(default = "Older::usual")]
-    limit: usize,
-}
-
-impl Older {
-    fn usual() -> usize {
-        50
-    }
-}
-
-async fn notifications(
-    State(gateway): State<Gateway>,
-    _: Caller,
-    Query(older): Query<Older>,
-) -> Result<Response> {
-    let page = gateway.notifications(older.before.as_deref(), older.limit)?;
-    Ok(Json(page).into_response())
-}
-
-async fn change_notifications(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(change): Json<ForNotifications>,
-) -> Result<Json<()>> {
-    gateway.change_notifications(device, change).await.map(Json)
-}
-
-async fn here(State(gateway): State<Gateway>, Caller(device): Caller) -> Json<()> {
-    gateway.is_here(device);
-    Json(())
 }
 
 async fn start(

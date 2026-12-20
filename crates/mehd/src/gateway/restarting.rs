@@ -1,5 +1,5 @@
 use super::{
-    Core, Gateway, GatewayError, Result, StoreError, links::ORDER_LIMIT, save::Step, store,
+    Core, Gateway, GatewayError, Result, components::threads, links::ORDER_LIMIT, save::Step,
     together::devices::COMES_BACK_WITHIN,
 };
 use meh_link::api::{Index, Listed, News, What, WorkerInfo};
@@ -46,7 +46,7 @@ pub(super) fn hold_whats_held(step: &mut Step, worker: DeviceId, info: &WorkerIn
         }
         let (thread, mut listed) = (*thread, Box::new(listed.clone()));
         listed.summary.store_held(held);
-        store::put_thread(step.tx(), thread, &listed).map_err(StoreError::from)?;
+        threads::put(step.tx(), thread, &listed)?;
         step.show(News::Thread { thread, listed });
     }
     Ok(())

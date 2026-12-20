@@ -3,6 +3,7 @@ use super::{
     ages::Ages,
     base::db::keep,
     builds::{self, Builds},
+    components::{notifications, threads},
     connectors::tools::Asking,
     copies::Copies,
     restarting::show_if_held,
@@ -59,12 +60,13 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
         let settings = step.settings();
         let copy = copies.of(thread).find(|its| is_in(settings, its.worker));
         let Some(copy) = copy.cloned() else {
-            store::forget_thread(step.tx(), thread).map_err(store::StoreError::from)?;
+            threads::forget(step.tx(), thread)?;
+            notifications::forget(step, thread)?;
             gone.push(thread);
             continue;
         };
         listed.worker = copy.worker;
-        store::put_thread(step.tx(), thread, &listed).map_err(store::StoreError::from)?;
+        threads::put(step.tx(), thread, &listed)?;
         moved.push((thread, listed, copy));
     }
     store::forget_deletions(step.tx(), device)?;
@@ -89,7 +91,7 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
     for (thread, mut listed) in threads_of(step.index(), old) {
         listed.worker = new;
         show_if_held(step.index(), thread, &mut listed);
-        store::put_thread(step.tx(), thread, &listed).map_err(store::StoreError::from)?;
+        threads::put(step.tx(), thread, &listed)?;
         let listed = Box::new(listed);
         step.show(News::Thread { thread, listed });
         moved.push(thread);
@@ -109,7 +111,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
     builds::forget_handed(step.tx(), device)?;
     let beside = others_on_its_computer(step.index(), device);
     step.after(move |gateway, core| {
-        core.used.remove(&device);
         core.copies.went(device);
         core.builds.went(device);
         core.ages.went(device);

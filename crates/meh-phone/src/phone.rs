@@ -33,11 +33,12 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, members, usage::UsageKept,
+        News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, members,
+        notifications::{NotificationPage, SayHere},
+        usage::UsageKept,
     },
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
-    notification::{ForNotifications, Notification},
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
     shared::Where,
@@ -208,7 +209,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Used(AskedUsage, Result<UsageKept, String>),
-    History(Result<Vec<Notification>, ClientError>),
+    History(Result<NotificationPage, ClientError>),
     Skills(WantSkills, Result<SkillsThere, String>),
 }
 
@@ -702,14 +703,14 @@ impl Actor {
     }
 
     fn load_history(&mut self) {
-        let before = self.history.as_ref().and_then(History::older_than);
-        let (Some(before), Some(link)) = (before, &self.board.link) else {
+        let older = self.history.as_ref().and_then(History::wants);
+        let (Some(older), Some(link)) = (older, &self.board.link) else {
             return;
         };
         if std::mem::replace(&mut self.loads_history, true) {
             return;
         }
-        let (asked, done) = (link.notifications(before.as_deref()), self.done.clone());
+        let (asked, done) = (link.ask(older), self.done.clone());
         self.runtime.spawn(async move {
             let _ = done.send(Done::History(asked.await));
         });
@@ -717,7 +718,7 @@ impl Actor {
 
     fn say_its_used(&self) {
         if let Some(link) = &self.board.link {
-            link.say_its_used();
+            drop(link.ask(SayHere {}));
         }
     }
 
@@ -857,7 +858,7 @@ impl Actor {
             Done::History(page) => {
                 self.loads_history = false;
                 match (page, &mut self.history) {
-                    (Ok(page), Some(history)) => history.add(page, notifications::PAGE),
+                    (Ok(page), Some(history)) => history.add(page),
                     (Err(error), Some(_)) => {
                         let why = format!("Couldn't load notifications: {}", words(&error));
                         self.tell(json!({"heard": "trouble", "text": why}));
@@ -1133,17 +1134,15 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::SeeNotifications => {
-                self.board.change_notifications(ForNotifications::Seen);
+                self.board.see_notifications();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ReadNotifications { ids } => {
-                self.board
-                    .change_notifications(ForNotifications::Read { ids });
+                self.board.read_notifications(ids);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ClearNotifications { ids } => {
-                self.board
-                    .change_notifications(ForNotifications::Clear { ids });
+                self.board.clear_notifications(ids);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::History { on } => {

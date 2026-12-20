@@ -2,7 +2,7 @@ use super::{
     Core, Gateway, GatewayError, Result,
     following::Wake,
     shared::access::is_in,
-    together::{devices, follow},
+    together::{self, devices, follow},
 };
 use crate::now_ms;
 use meh_link::{
@@ -22,7 +22,7 @@ use tokio::{
     time::sleep,
 };
 
-const TICK: Duration = Duration::from_secs(15);
+const TICK: Duration = Duration::from_secs(5);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -178,7 +178,9 @@ impl Gateway {
     }
 
     pub fn tick(&self, now_ms: u64) {
-        devices::tick(&mut self.core(), now_ms);
+        let core = &mut self.core();
+        devices::tick(core, now_ms);
+        together::notifications::tick(core, now_ms);
     }
 
     pub fn drop_silent(&self) {

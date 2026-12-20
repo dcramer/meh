@@ -10,7 +10,6 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{agents, connectors, devices, extensions, skills, usage},
-    notifications::Row,
     shared::settings::{Settings, StagedSettings},
 };
 use crate::{
@@ -145,24 +144,11 @@ pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn forget_thread(db: &Connection, thread: ThreadId) -> rusqlite::Result<()> {
-    let id = thread.to_string();
-    db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
-    db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
-    Ok(())
-}
-
-pub(super) fn put_thread(
+pub(super) fn has_to_delete(
     db: &Connection,
     thread: ThreadId,
-    listed: &Listed,
+    on: DeviceId,
 ) -> rusqlite::Result<()> {
-    let put = "INSERT OR REPLACE INTO threads (id, listed) VALUES (?1, ?2)";
-    db.execute(put, params![thread.to_string(), json(listed)])?;
-    Ok(())
-}
-
-fn has_to_delete(db: &Connection, thread: ThreadId, on: DeviceId) -> rusqlite::Result<()> {
     let note = "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)";
     db.execute(note, [thread.to_string(), on.to_string()])?;
     Ok(())
@@ -320,81 +306,6 @@ impl Store {
         self.pairs("SELECT id, listed FROM threads")
     }
 
-    pub fn put_thread(&self, thread: ThreadId, listed: &Listed) -> Result<()> {
-        Ok(aside(|| put_thread(&self.fast.0, thread, listed))?)
-    }
-
-    pub fn remove_thread(&self, thread: ThreadId) -> Result<()> {
-        Ok(self.fast.all_or_nothing(|db| forget_thread(db, thread))?)
-    }
-
-    pub fn unread_notifications(&self) -> Result<Vec<Row>> {
-        self.rows("SELECT row FROM notifications WHERE is_read = 0", [])
-    }
-
-    pub fn notification(&self, id: &str) -> Result<Option<Row>> {
-        let found = self.rows("SELECT row FROM notifications WHERE id = ?1", [id])?;
-        Ok(found.into_iter().next())
-    }
-
-    pub fn last_notification(&self, thread: ThreadId) -> Result<Option<Row>> {
-        let sql = "SELECT row FROM notifications WHERE thread = ?1
-                   ORDER BY at_ms DESC, id DESC LIMIT 1";
-        let found = self.rows(sql, [thread.to_string()])?;
-        Ok(found.into_iter().next())
-    }
-
-    pub fn notifications(
-        &self,
-        before: Option<&str>,
-        limit: usize,
-        cleared_ms: u64,
-    ) -> Result<Vec<Row>> {
-        let sql = "SELECT row FROM notifications
-                   WHERE (?1 IS NULL OR (at_ms, id) < (
-                       SELECT at_ms, id FROM notifications WHERE id = ?1))
-                   AND (is_read = 0 OR json_extract(row, '$.is.read_ms') > ?3)
-                   ORDER BY at_ms DESC, id DESC LIMIT ?2";
-        self.rows(sql, params![before, limit as i64, cleared_ms as i64])
-    }
-
-    fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
-        let mut query = self.fast.prepare(sql)?;
-        let rows = query.query_map(params, |row| row.get::<_, String>(0))?;
-        rows.map(|row| parse(&row?)).collect()
-    }
-
-    pub fn put_notification(&self, row: &Row) -> Result<()> {
-        let is = &row.is;
-        self.fast.execute(
-            "INSERT OR REPLACE INTO notifications (id, thread, at_ms, is_read, row)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                is.id,
-                is.thread.to_string(),
-                is.at_ms as i64,
-                is.read_ms.is_some(),
-                json(row)
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn remove_notification(&self, id: &str) -> Result<()> {
-        self.fast
-            .execute("DELETE FROM notifications WHERE id = ?1", [id])?;
-        Ok(())
-    }
-
-    pub fn prune_notifications(&self, before_ms: u64, most: usize) -> Result<()> {
-        self.fast.execute(
-            "DELETE FROM notifications WHERE at_ms < ?1 OR id IN (
-                 SELECT id FROM notifications ORDER BY at_ms DESC, id DESC LIMIT -1 OFFSET ?2)",
-            params![before_ms as i64, most as i64],
-        )?;
-        Ok(())
-    }
-
     pub fn quotas(&self) -> Result<BTreeMap<ProfileId, Vec<Reading>>> {
         self.pairs("SELECT profile, readings FROM quotas")
     }
@@ -443,14 +354,6 @@ impl Store {
         .collect()
     }
 
-    pub fn delete_later(&self, thread: ThreadId, on: DeviceId) -> Result<()> {
-        self.durable.all_or_nothing(|db| {
-            has_to_delete(db, thread, on)?;
-            forget_thread(db, thread)
-        })?;
-        Ok(())
-    }
-
     pub fn delete_there(&self, thread: ThreadId, on: &[DeviceId]) -> Result<()> {
         self.durable.all_or_nothing(|db| {
             let mut all = on.iter();
@@ -496,7 +399,6 @@ mod tests {
     use crate::{gateway::shared, migrate::MigrateError, store::connector_calls};
     use meh_link::{
         api::{WorkerInfo, calls::Call},
-        notification::{Happened, Notification},
         release::Version,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
@@ -655,7 +557,8 @@ mod tests {
         connector_calls::put(db, connector, &call).unwrap();
         let kept = || connector_calls::of(db, connector, 9).unwrap();
         assert_eq!(kept(), [call]);
-        forget_thread(db, thread).unwrap();
+        db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])
+            .unwrap();
         assert_eq!(kept(), []);
     }
 
@@ -759,8 +662,10 @@ mod tests {
         }
         drop(old);
         let store = Store::open(&path).unwrap();
-        let left = store.unread_notifications().unwrap().into_iter();
-        let left: Vec<_> = left.map(|row| row.is.id).collect();
+        let ids = "SELECT id FROM notifications ORDER BY id";
+        let mut ids = store.fast.0.prepare(ids).unwrap();
+        let left = ids.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        let left: Vec<_> = left.map(|id| id.unwrap()).collect();
         assert_eq!(left, ["asked", "merged"]);
     }
 
@@ -817,32 +722,6 @@ mod tests {
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         forget_profile(&store.durable.0, profile).unwrap();
         assert!(store.quotas().unwrap().is_empty());
-        assert!(store.unread_notifications().unwrap().is_empty());
-        let thread = ThreadId::made_at(1);
-        let row = |id: &str, at_ms| Row {
-            rang: false,
-            is: Notification {
-                id: id.into(),
-                thread,
-                at_ms,
-                came_ms: at_ms,
-                read_ms: None,
-                what: Happened::Finished,
-            },
-        };
-        for (id, at_ms) in [("a", 1), ("b", 2), ("c", 2)] {
-            store.put_notification(&row(id, at_ms)).unwrap();
-        }
-        let ids = |before| {
-            let rows = store.notifications(before, 2, 0).unwrap();
-            rows.into_iter().map(|row| row.is.id).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            (ids(None), ids(Some("b"))),
-            (vec!["c".into(), "b".into()], vec!["a".into()])
-        );
-        store.prune_notifications(2, 1).unwrap();
-        assert_eq!(ids(None), ["c"]);
         for (kind, held) in [("book", "one"), ("film", "two")] {
             store.keep(kind, &7, Some(&held)).unwrap();
         }

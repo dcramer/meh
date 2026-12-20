@@ -11,7 +11,7 @@ use meh_client::{
     notifications::{self, Day, History, Line},
     sidebar::State,
 };
-use meh_link::{api::ThreadCommand, notification::ForNotifications};
+use meh_link::api::ThreadCommand;
 use meh_proto::id::ThreadId;
 use std::fmt;
 
@@ -290,10 +290,10 @@ impl Shell {
         let button = ui::icon_button(id, "check-check", "Mark all as read", &self.holes, cx);
         (!ids.is_empty()).then(|| {
             button.on_click(cx.listener(move |shell, _, _, cx| {
-                let read = ForNotifications::Read { ids: ids.clone() };
+                let ids = ids.clone();
                 shell
                     .hub
-                    .update(cx, |hub, cx| hub.change_notifications(read, cx));
+                    .update(cx, |hub, cx| hub.read_notifications(ids, cx));
             }))
         })
     }
@@ -307,10 +307,10 @@ impl Shell {
         let button = ui::icon_button("clear-all", "brush-cleaning", "Clear all", &self.holes, cx);
         notifications::can_be_cleared(lines).then(|| {
             button.on_click(cx.listener(move |shell, _, _, cx| {
-                let clear = ForNotifications::Clear { ids: ids.clone() };
+                let ids = ids.clone();
                 shell
                     .hub
-                    .update(cx, |hub, cx| hub.change_notifications(clear, cx));
+                    .update(cx, |hub, cx| hub.clear_notifications(ids, cx));
             }))
         })
     }
@@ -343,10 +343,9 @@ impl Shell {
             read.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
                 let ids = vec![id.clone()];
-                let read = ForNotifications::Read { ids };
                 shell
                     .hub
-                    .update(cx, |hub, cx| hub.change_notifications(read, cx));
+                    .update(cx, |hub, cx| hub.read_notifications(ids, cx));
             }))
         });
         let unread = line.can_put_back.then(|| {
@@ -486,17 +485,17 @@ impl Shell {
         let Some(all) = self.fields.notifications.as_mut() else {
             return;
         };
-        let Some(before) = all.history.older_than().filter(|_| !all.is_loading) else {
+        let Some(older) = all.history.wants().filter(|_| !all.is_loading) else {
             return;
         };
         all.is_loading = true;
-        let asked = link.notifications(before.as_deref());
+        let asked = link.ask(older);
         let what = "Couldn't load notifications";
         self.ask_either(asked, window, cx, move |shell, page, _, cx| {
             if let Some(all) = &mut shell.fields.notifications {
                 all.is_loading = false;
                 match page {
-                    Ok(page) => all.history.add(page, notifications::PAGE),
+                    Ok(page) => all.history.add(page),
                     Err(why) => return shell.failed(what, &why, cx),
                 }
             }

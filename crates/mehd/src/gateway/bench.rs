@@ -5,7 +5,9 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     changes::{Change, Op, Signed, after},
-    components::{agents, connectors, extensions, github, projects, skills, threads},
+    components::{
+        agents, connectors, extensions, github, notifications, projects, skills, threads,
+    },
     handing::Handed,
     icons::Web,
     save::While,
@@ -16,9 +18,8 @@ use super::{
     store::Store,
 };
 use meh_link::{
-    api::{Index, Listed, Order, Report, Threads, What, WorkerInfo, agents::Models},
+    api::{Index, Listed, Notifications, Order, Report, Threads, What, WorkerInfo, agents::Models},
     keys::DeviceKey,
-    notification::Notifications,
     pairing::{DeviceKind, Introduction},
     shared::State,
 };
@@ -157,6 +158,7 @@ impl Bench {
             extensions,
             github,
             members,
+            notifications,
             projects,
             skills,
             threads,
@@ -181,6 +183,7 @@ impl Bench {
             extensions: extensions.clone(),
             github: github.clone(),
             members: members.holds(),
+            notifications: notifications.whoever_used_it(),
             projects: projects.clone(),
             skills: skills.clone(),
             threads: threads.clone(),
@@ -280,6 +283,7 @@ pub(super) struct Everything {
     extensions: extensions::State,
     github: github::State,
     members: (bool, BTreeMap<DeviceId, String>),
+    notifications: notifications::State,
     projects: projects::State,
     skills: skills::State,
     threads: threads::State,

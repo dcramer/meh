@@ -10,11 +10,15 @@ use crate::gateway::{
         devices::get_load,
         extensions, github,
         members::{finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code},
+        notifications::{list_notifications, say_here, see_notifications},
         projects, skills,
         usage::{get_thread_usage, get_usage},
     },
     shared::api::{Listener, kept_forever, listens},
-    together::news::{follow_news, get_index},
+    together::{
+        news::{follow_news, get_index},
+        notifications::{clear_notifications, read_notifications},
+    },
 };
 use axum::{
     Router,
@@ -37,6 +41,10 @@ use meh_link::{
         icons::{GetIcon, LookForIcons},
         members::{
             FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
+        },
+        notifications::{
+            ClearNotifications, ListNotifications, Notification, ReadNotifications, SayHere,
+            SeeNotifications,
         },
         profiles::{ChatGptSignInStarted, StartChatGptSignIn},
         projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
@@ -73,6 +81,11 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/index", get(index))
         .route("/v1/news", get(news))
         .route("/v1/audit", get(audit))
+        .route(
+            "/v1/notifications",
+            get(notifications).post(change_notifications),
+        )
+        .route("/v1/here", post(here))
         .route("/v1/usage", get(usage))
         .route("/v1/threads/{thread}/usage", get(thread_used))
         .route("/v1/workers/{worker}/load", get(load))
@@ -191,6 +204,59 @@ async fn audit(
     Query(Limit { limit }): Query<Limit>,
 ) -> Result<Response> {
     Ok(Json(gateway.audited(limit)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct Older {
+    before: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn notifications(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Query(Older { before, limit }): Query<Older>,
+) -> Result<Json<Vec<Notification>>> {
+    let asked = ListNotifications {
+        after: before,
+        limit,
+    };
+    let page = list_notifications(gateway, caller, asked).await?;
+    Ok(Json(page.items))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+enum ForNotifications {
+    Read {
+        ids: Vec<String>,
+    },
+    Clear {
+        #[serde(default)]
+        ids: Vec<String>,
+    },
+    Seen,
+}
+
+async fn change_notifications(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(change): Json<ForNotifications>,
+) -> Result<Json<()>> {
+    let changed = match change {
+        ForNotifications::Read { ids } => {
+            read_notifications(gateway, caller, ReadNotifications { ids }).await
+        }
+        ForNotifications::Clear { ids } => {
+            clear_notifications(gateway, caller, ClearNotifications { ids }).await
+        }
+        ForNotifications::Seen => see_notifications(gateway, caller, SeeNotifications {}).await,
+    };
+    changed.map(Json)
+}
+
+async fn here(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<()>> {
+    say_here(gateway, caller, SayHere {}).await.map(Json)
 }
 
 async fn usage(
