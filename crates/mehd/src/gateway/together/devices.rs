@@ -2,14 +2,14 @@ use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{agents, connectors, github, members, projects, skills, threads},
+        components::{agents, connectors, github, members, skills, threads},
         shared::{api::Software, devices},
     },
     now_ms,
     update::trial::REACHES_WITHIN,
 };
 use meh_link::{
-    api::{AppInfo, News, WorkerInfo, devices::FollowNews},
+    api::{AppInfo, News, WorkerInfo},
     pairing::DeviceKind,
 };
 use meh_proto::id::DeviceId;
@@ -54,17 +54,12 @@ fn worker_is(core: &mut Core, worker: DeviceId, info: WorkerInfo) {
     });
 }
 
-fn app_is(core: &mut Core, app: DeviceId, info: AppInfo, asks_from_now_on: bool) {
+fn app_is(core: &mut Core, app: DeviceId, info: AppInfo) {
     let news = News::App {
         app,
         info: info.clone(),
     };
-    also_if_unsaved(core, news, |step| {
-        if asks_from_now_on {
-            projects::asks_from_now_on(step)?;
-        }
-        devices::app_is(step, app, info)
-    });
+    also_if_unsaved(core, news, |step| devices::app_is(step, app, info));
 }
 
 pub fn disconnected(core: &mut Core, worker: DeviceId) {
@@ -117,14 +112,11 @@ fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
     }
 }
 
-pub fn app_opened(core: &mut Core, app: DeviceId, software: Software, asked: &FollowNews) -> bool {
+pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
     let Software { release, system } = software;
     let mut view = core.view();
     let device = view.index().state.devices.get(&app);
-    let Some(kind) = device.map(|device| device.kind) else {
-        return false;
-    };
-    if kind == DeviceKind::Computer {
+    if device.is_none_or(|device| device.kind == DeviceKind::Computer) {
         return false;
     }
     view.devices().opens(app);
@@ -136,12 +128,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, software: Software, asked: &Fo
         release,
         system,
     };
-    app_is(
-        core,
-        app,
-        info,
-        kind == DeviceKind::App && asked.confirms_repositories,
-    );
+    app_is(core, app, info);
     true
 }
 
@@ -161,5 +148,5 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
         seen_ms: now_ms(),
         ..info
     };
-    app_is(core, app, info, false);
+    app_is(core, app, info);
 }

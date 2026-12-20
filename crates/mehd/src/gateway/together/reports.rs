@@ -1,7 +1,7 @@
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, Step, View, While,
-        components::{agents, connectors, devices::measured, projects, threads, usage::Book},
+        components::{agents, connectors, devices::measured, threads, usage::Book},
         shared::devices,
     },
     log_error,
@@ -40,7 +40,6 @@ pub fn is_followed(view: &mut View, worker: DeviceId) {
     view.devices().have_changed();
     agents::has_said_what_it_has(view, worker);
     connectors::show_each(view);
-    projects::follow(view);
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {

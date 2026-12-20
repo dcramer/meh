@@ -1,16 +1,15 @@
 mod adding;
-mod answering;
 mod brought;
+mod names;
 mod offers;
 mod requests;
-mod saying;
 mod starting;
 mod store;
 
 pub use adding::add_project;
+pub use brought::{Reported, heard};
 pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
-pub use saying::{Reported, asks_from_now_on, follow, heard};
 pub use starting::start_project;
 #[cfg(test)]
 pub use store::came_from;
@@ -38,8 +37,6 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 pub struct State {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
-    said: BTreeMap<ProjectId, saying::By>,
-    an_app_asks: bool,
     found: BTreeMap<DeviceId, offers::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
@@ -48,13 +45,6 @@ impl State {
     #[cfg(test)]
     pub(in crate::gateway) fn made_on(&self) -> &BTreeMap<ProjectId, DeviceId> {
         &self.made_on
-    }
-
-    #[cfg(test)]
-    pub(in crate::gateway) fn said_by(&self) -> Vec<(ProjectId, DeviceId)> {
-        let all = self.said.iter();
-        let all = all.flat_map(|(project, by)| by.keys().map(|device| (*project, *device)));
-        all.collect()
     }
 
     #[cfg(test)]

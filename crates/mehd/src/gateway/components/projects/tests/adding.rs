@@ -138,6 +138,22 @@ async fn a_folder_without_a_remote_is_in_the_group_of_its_device() {
 }
 
 #[tokio::test]
+async fn a_folder_with_a_remote_is_in_its_owners_group_and_not_its_devices() {
+    let mut office = Office::new();
+    office.is_in("Work");
+    let site = "https://github.com/acme/site";
+    office.has(ProjectId::made_at(1), at(Some(site), Some("Home")));
+    let id = ProjectId::made_at(2);
+    let adding = office.adds(id, DIR);
+    office.sees(Some(API)).await;
+    office.uses_it().await;
+    adding.await.unwrap().unwrap();
+    let its = &office.projects()[&id];
+    assert_eq!(its.group.as_deref(), Some("Home"));
+    assert_eq!(its.remote.as_deref(), Some(API));
+}
+
+#[tokio::test]
 async fn a_folder_thats_removed_while_its_added_stays_away() {
     let mut office = Office::new();
     let id = ProjectId::made_at(1);

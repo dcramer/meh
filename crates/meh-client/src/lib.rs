@@ -37,7 +37,6 @@ pub mod pleasantries;
 pub mod printed;
 pub mod pull_request;
 pub mod reach;
-pub mod repositories;
 pub mod said;
 pub mod search;
 pub mod sending;

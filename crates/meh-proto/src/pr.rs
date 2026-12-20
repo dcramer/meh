@@ -19,7 +19,7 @@ pub(crate) fn is_plain(name: &str) -> bool {
 }
 
 pub fn without_a_user(remote: &str) -> &str {
-    const KNOWN: [&str; 5] = ["https", "http", "ssh", "git", "git+ssh"];
+    const KNOWN: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
     let (rest, ends_a_host): (_, &[char]) = match remote.split_once("://") {
         Some((scheme, rest)) if KNOWN.contains(&&*scheme.to_ascii_lowercase()) => {
             (rest, &['/', '?', '#', '\\'])
@@ -431,6 +431,8 @@ mod tests {
             "https://github.com/acme/api.git",
             "git@github.com:acme/api.git",
             "ssh://git@github.com/acme/api",
+            "ssh+git://git@github.com/acme/api",
+            "git+ssh://git@github.com/acme/api",
             "https://dana:secret@github.com/acme/api/",
         ] {
             assert_eq!(

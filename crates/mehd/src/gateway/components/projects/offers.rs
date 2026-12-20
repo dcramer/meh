@@ -1,4 +1,4 @@
-use super::{State, saying};
+use super::{State, names::known_as};
 use crate::{
     gateway::{Gateway, Result, View, shared::access::Caller},
     now_ms,
@@ -18,6 +18,7 @@ use std::{
 
 const MOST_ON_A_DEVICE: usize = 500;
 const LONGEST_PATH: usize = 4096;
+const LONGEST_REMOTE: usize = 512;
 const LONGEST_NAME: usize = 200;
 const KNOWN_FOR: Duration = Duration::from_secs(10 * 60);
 const LOOKS_WITHIN: Duration = Duration::from_secs(10);
@@ -35,21 +36,23 @@ impl Listed {
     }
 }
 
+fn fits(text: &str, longest: usize) -> bool {
+    (1..=longest).contains(&text.len())
+}
+
 fn cleaned(is: FoundRepository) -> Option<FoundRepository> {
     let shown = Some(on_one_line(&is.shown)).filter(|shown| !shown.is_empty());
     let clean = FoundRepository {
         shown: shown.unwrap_or_else(|| on_one_line(&is.path)),
         name: on_one_line(&is.name),
-        remote: is.remote.filter(|remote| saying::can_be_asked(remote)),
+        remote: is
+            .remote
+            .filter(|remote| fits(remote, LONGEST_REMOTE) && on_one_line(remote) == **remote),
         ..is
     };
-    let sizes = [
-        (&clean.path, LONGEST_PATH),
-        (&clean.shown, LONGEST_PATH),
-        (&clean.name, LONGEST_NAME),
-    ];
-    let fits = |(text, longest): (&String, usize)| (1..=longest).contains(&text.len());
-    let is_one = sizes.into_iter().all(fits);
+    let is_one = fits(&clean.path, LONGEST_PATH)
+        && fits(&clean.shown, LONGEST_PATH)
+        && fits(&clean.name, LONGEST_NAME);
     is_one.then_some(clean)
 }
 
@@ -93,7 +96,7 @@ pub fn offers(
     on_github: &[GitHubRepository],
     now_called: &dyn Fn(&str) -> String,
 ) -> Left {
-    let names = |remote: &str| saying::known_as(remote, now_called);
+    let names = |remote: &str| known_as(remote, now_called);
     let (mut remotes, mut without) = (BTreeSet::new(), BTreeMap::new());
     for (id, project) in settings.real_projects() {
         match &project.remote {

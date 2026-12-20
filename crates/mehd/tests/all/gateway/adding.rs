@@ -161,7 +161,7 @@ async fn a_project_a_worker_brings_joins_its_owners_group_too() {
     let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
     has_in_work(&app, "https://github.com/acme/site").await;
     let _link = link_to(&client, &remote.desk);
-    let mut news = app.follow(FollowNews::default()).await.unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
     let mut index = Index::default();
     let here = |index: &Index| index.state.projects.contains_key(&remote.project);
     until(&mut news, &mut index, here).await;

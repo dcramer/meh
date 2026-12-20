@@ -51,6 +51,5 @@ pub fn show(view: &mut View) {
     extensions::follow(view);
     github::show(view);
     notifications::show(view, now_ms());
-    projects::follow(view);
     skills::show(view);
 }

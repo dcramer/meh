@@ -72,7 +72,7 @@ async fn a_request_that_was_under_way_says_what_happened_to_its_device() {
 async fn strangers_cant_take_up_every_connection() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.follow(FollowNews::default()).await.unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
     news.next().await.unwrap();
     let mut waiting = JoinSet::new();
     for _ in 0..200 {
@@ -339,7 +339,7 @@ async fn a_suspended_device_is_out_until_its_resumed() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
     let desktop = net.join("desktop", DeviceKind::App).await;
-    let mut news = desktop.follow(FollowNews::default()).await.unwrap();
+    let mut news = desktop.follow(FollowNews {}).await.unwrap();
     news.next().await.unwrap();
     let signed_before = signed(&desktop, [mine(&desktop)]).await;
     says(&laptop, suspends(&desktop)).await.unwrap();

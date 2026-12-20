@@ -1,5 +1,10 @@
-use super::{State, group_beside, group_of, is_there, put, store::was_brought_by};
-use crate::gateway::{Result, Step};
+use super::{
+    State, group_beside, group_of, is_there,
+    names::{NowCalled, is_only_for_others},
+    put,
+    store::was_brought_by,
+};
+use crate::gateway::{Result, Step, shared::access::is_for};
 use meh_link::{api::KnownProject, seen::on_one_line};
 use meh_proto::id::{DeviceId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +12,56 @@ use std::collections::{BTreeMap, BTreeSet};
 const MOST: usize = 500;
 const LONGEST_NAME: usize = 80;
 
-pub(super) fn take_in(
+pub struct Reported<'a> {
+    pub device: DeviceId,
+    pub is_new: bool,
+    pub known: BTreeMap<ProjectId, KnownProject>,
+    pub remotes: &'a BTreeMap<ProjectId, String>,
+}
+
+pub fn heard(step: &mut Step, reported: Reported, now_called: NowCalled) -> Result<()> {
+    let Reported {
+        device,
+        is_new,
+        known,
+        remotes,
+    } = reported;
+    let has_no_group = group_of(step.settings(), device).is_none();
+    let brings_its_history = (is_new && has_no_group) || device == step.access().own();
+    let brought_later = take_in(step, device, brings_its_history, known)?;
+    for (project, remote) in remotes {
+        if !brought_later.contains(project)
+            && may_say_the_remote_of(step, device, *project)
+            && !is_only_for_others(step.settings(), device, remote, now_called)
+        {
+            step.edit(|state| {
+                if let Some(its) = state.projects.get_mut(project) {
+                    its.remote = Some(remote.clone());
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn may_say_the_remote_of(step: &Step, device: DeviceId, project: ProjectId) -> bool {
+    let State {
+        made_on,
+        brought_by,
+        ..
+    } = step.mine();
+    let settings = step.settings();
+    let its = settings.projects.get(&project);
+    let has_none = its.is_some_and(|its| its.remote.is_none() && !its.is_for_chats);
+    let made_on = made_on.get(&project);
+    has_none
+        && is_for(settings, device, project)
+        && !brought_by.contains_key(&project)
+        && made_on.is_none_or(|on| *on == device)
+}
+
+fn take_in(
     step: &mut Step,
     worker: DeviceId,
     brings_its_history: bool,

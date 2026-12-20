@@ -1,7 +1,6 @@
 mod adding;
 mod brought;
 mod offers;
-mod saying;
 
 use super::*;
 use crate::gateway::bench::{Bench, Laptop, Worker};
@@ -49,20 +48,10 @@ impl Office {
     }
 
     fn is_in(&self, group: &str) {
-        self.is_in_group(self.worker.id, group);
-    }
-
-    fn is_in_group(&self, device: DeviceId, group: &str) {
-        self.moves(device, Some(group.into()));
-    }
-
-    fn is_in_no_group(&self) {
-        self.moves(self.worker.id, None);
-    }
-
-    fn moves(&self, device: DeviceId, group: Option<String>) {
+        let device = self.worker.id;
         let edit = |state: &mut Settings| {
-            state.devices.get_mut(&device).unwrap().group = group;
+            let its = state.devices.get_mut(&device).unwrap();
+            its.group = Some(group.into());
         };
         self.bench.edits(edit).unwrap();
     }

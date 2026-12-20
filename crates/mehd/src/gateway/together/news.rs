@@ -28,13 +28,8 @@ struct OpenApp {
 }
 
 impl OpenApp {
-    fn new(
-        gateway: &Gateway,
-        app: DeviceId,
-        software: Software,
-        asked: &FollowNews,
-    ) -> Option<Self> {
-        let is_an_app = gateway.with(|core| devices::app_opened(core, app, software, asked));
+    fn new(gateway: &Gateway, app: DeviceId, software: Software) -> Option<Self> {
+        let is_an_app = gateway.with(|core| devices::app_opened(core, app, software));
         is_an_app.then(|| Self {
             gateway: gateway.clone(),
             app,
@@ -85,11 +80,11 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
 pub async fn follow_news(
     gateway: Gateway,
     caller: Caller,
-    asked: FollowNews,
+    _: FollowNews,
     listener: Listener<News>,
 ) -> Result<Goes> {
     let client = caller.device();
-    let open = OpenApp::new(&gateway, client, listener.software.clone(), &asked);
+    let open = OpenApp::new(&gateway, client, listener.software.clone());
     Ok(Box::pin(async move {
         let _open = open;
         while tells(&gateway, client, &listener).await {}

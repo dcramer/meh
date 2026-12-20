@@ -921,7 +921,7 @@ async fn only_an_older_app_gets_an_extensions_files_with_the_settings() {
     let remote = remote().await;
     let its = package("1");
     let mut older = remote.app.stream::<News>("/v1/news").await.unwrap();
-    let mut newer = remote.app.follow(FollowNews::default()).await.unwrap();
+    let mut newer = remote.app.follow(FollowNews {}).await.unwrap();
     let (mut before, mut now) = (Index::default(), Index::default());
     change(&remote.app, [kept(Some(its.clone()))]).await;
     let has_it = |index: &Index| index.state.extensions.contains_key(TOY);

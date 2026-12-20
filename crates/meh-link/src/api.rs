@@ -145,8 +145,6 @@ pub struct Index {
     #[serde(default)]
     pub may_answer: BTreeSet<DeviceId>,
     #[serde(default)]
-    pub repositories_to_confirm: Vec<projects::RepositoryToConfirm>,
-    #[serde(default)]
     pub remembers_starts: bool,
 }
 
@@ -393,9 +391,6 @@ impl Index {
                 None => drop(self.work.remove(&key)),
             },
             News::Waiting { waiting } => self.waiting = waiting,
-            News::RepositoriesToConfirm { repositories } => {
-                self.repositories_to_confirm = repositories;
-            }
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -491,9 +486,6 @@ pub enum News {
     },
     Waiting {
         waiting: Vec<members::Waiting>,
-    },
-    RepositoriesToConfirm {
-        repositories: Vec<projects::RepositoryToConfirm>,
     },
     Handouts {
         handouts: Handouts,

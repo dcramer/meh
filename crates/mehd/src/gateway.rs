@@ -256,7 +256,6 @@ impl Gateway {
             work: BTreeMap::new(),
             questions: members::questions(settings.state()),
             waiting: vec![],
-            repositories_to_confirm: vec![],
             may_answer: members::may_answer(settings.state()),
         };
         components::threads::join(&mut index);

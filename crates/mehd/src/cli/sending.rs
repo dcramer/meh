@@ -130,7 +130,7 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
-        let news = reach.follow(FollowNews::default()).await?;
+        let news = reach.follow(FollowNews {}).await?;
         give(&reach, id, &build, from).await?;
         let followed = tokio::time::timeout(LONG_ENOUGH, follow(news, id, &build.sum)).await;
         out.say(match followed {

@@ -26,11 +26,8 @@ endpoint!(GetIndex: GET "/v2/index" (), Member => Index {
     }
 });
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowNews {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub confirms_repositories: bool,
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowNews {}
 
 endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News> {
     fn before_v2(&self) -> Option<BeforeV2> {

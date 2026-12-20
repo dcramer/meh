@@ -193,33 +193,6 @@ impl Setting for RemoveProject {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepositoryToConfirm {
-    pub project: ProjectId,
-    pub device: DeviceId,
-    pub remote: String,
-    #[serde(default)]
-    pub had_by: Option<ProjectId>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfirmRepository {
-    pub project: ProjectId,
-    pub remote: String,
-}
-
-endpoint!(ConfirmRepository: PUT "/v2/projects/{project}/repository" (project), Admin => ());
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RefuseRepository {
-    pub project: ProjectId,
-    pub device: DeviceId,
-    pub remote: String,
-}
-
-endpoint!(RefuseRepository:
-    POST "/v2/projects/{project}/repository/refuse" (project), Admin => ());
-
 #[cfg(test)]
 mod tests {
     use super::*;

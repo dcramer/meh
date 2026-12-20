@@ -332,7 +332,7 @@ async fn news(
     UntilRemoved(session): UntilRemoved,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let asked = (gateway, caller, FollowNews::default());
+    let asked = (gateway, caller, FollowNews {});
     let follows = |gateway: Gateway, caller, asked, listener: Listener<News>| {
         let its = gateway.clone();
         let listener = listener.after(move |news| its.news_with_files(news.clone()));

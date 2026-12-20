@@ -1,6 +1,6 @@
 use crate::gateway::{
     Components, View,
-    components::{agents, connectors, extensions, github, projects, skills, threads},
+    components::{agents, connectors, extensions, github, skills, threads},
     shared::{access::is_in, devices::was_before},
 };
 use meh_link::api::{News, WorkerInfo, order};
@@ -69,7 +69,6 @@ pub fn follow(view: &mut View) {
 
 pub fn github(view: &mut View) {
     github::follow(view);
-    projects::follow(view);
     if github::is_news_to_others(view) {
         skills::github_changed(view);
     }

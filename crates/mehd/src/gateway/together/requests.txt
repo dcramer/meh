@@ -81,8 +81,6 @@ GET    /v2/projects/new                 operate  GetUnstarted
 POST   /v2/projects/new                 operate  StartProject
 GET    /v2/projects/offers              admin    GetProjectOffers
 DELETE /v2/projects/{project}           admin    RemoveProject
-PUT    /v2/projects/{project}/repository admin    ConfirmRepository
-POST   /v2/projects/{project}/repository/refuse admin    RefuseRepository
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads

@@ -733,7 +733,7 @@ async fn listen(
     patience: &mut Patience,
     absence: &mut Absence,
 ) -> ClientError {
-    let connecting = client.follow(FollowNews::default());
+    let connecting = client.follow(FollowNews {});
     let mut stream = match absence.during(connecting).await {
         Ok(stream) => stream,
         Err(error) => return error,

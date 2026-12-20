@@ -31,7 +31,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 22] = [
+const STEPS: [Step; 23] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -107,6 +107,7 @@ const STEPS: [Step; 22] = [
     Step::Code(agents::a_key_of_its_own_for_each_profile),
     Step::Sql(connectors::SERVICES),
     Step::Code(connectors::own_servers_are_connectors_for_one_project),
+    Step::Sql("DELETE FROM kept WHERE kind IN ('said_its_repository', 'an_app_asks');"),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -360,7 +361,7 @@ mod tests {
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
-                "2be21c49"
+                "2be21c49", "2be21c49"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -585,6 +586,32 @@ mod tests {
             let row = before.query_row(one, [id], |row| row.get::<_, String>(0));
             assert_eq!(row.unwrap(), was.to_string(), "to go back to");
         }
+    }
+
+    #[test]
+    fn what_was_kept_for_a_question_nobody_is_asked_goes() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..22]).unwrap();
+        let (project, device) = (meh_proto::id::ProjectId::made_at(1), DeviceId::made_at(2));
+        let said = json!({device.to_string(): {"remote": "x", "refused": []}});
+        for (kind, id, held) in [
+            ("said_its_repository", project.to_string(), said),
+            ("an_app_asks", "repositories".into(), json!(true)),
+            ("made_on", project.to_string(), json!(device)),
+        ] {
+            let add = "INSERT INTO kept VALUES (?1, ?2, ?3)";
+            old.execute(add, params![kind, id, held.to_string()])
+                .unwrap();
+        }
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let kinds = store.read(|db| {
+            let all = "SELECT group_concat(kind) FROM kept";
+            Ok(db.query_row(all, [], |row| row.get::<_, String>(0))?)
+        });
+        assert_eq!(kinds.unwrap(), "made_on");
     }
 
     #[test]

@@ -99,7 +99,7 @@ fn connector(server: McpServer) -> (ConnectorId, Op) {
 }
 
 async fn news_of(app: &Client) -> (Stream<News>, Index) {
-    let news = app.follow(FollowNews::default()).await.unwrap();
+    let news = app.follow(FollowNews {}).await.unwrap();
     (news, Index::default())
 }
 
