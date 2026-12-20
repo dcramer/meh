@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, linksForAMac, touchesAHarness } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -37,6 +37,20 @@ test('mehd is linked for a Mac when what that needs may have changed, or nobody 
   }
   assert.ok(linksForAMac(undefined));
   assert.ok(!linksForAMac(['crates/mehd/src/daemon.rs', 'scripts/look/look.mjs']));
+});
+
+test('mehd is linked for a Mac again only when what it links differs, whichever worktree it was', () => {
+  const manifest = '[workspace.dependencies]\nserde = "1"\n\n[profile.dev]\ndebug = false\n';
+  const linked = ({ dependencies = 'mehd v0.1.0 (/one/crates/mehd)\nserde v1.0.0', folder = '/one', root = manifest, app = 'one', script = 'one' } = {}) =>
+    whatAMacLinks(dependencies, folder, [['Cargo.toml', root], ['Cargo.lock', app], ['crates/meh-app/Cargo.toml', app], ['scripts/mehd.sh', script]]);
+
+  assert.equal(linked({ app: 'two' }), linked());
+  assert.equal(linked({ root: manifest.replace('serde = "1"', 'serde = "1"\ngpui = "1"') }), linked());
+  assert.equal(linked({ dependencies: 'mehd v0.1.0 (/two/crates/mehd)\nserde v1.0.0', folder: '/two' }), linked());
+
+  assert.notEqual(linked({ dependencies: 'mehd v0.1.0 (/one/crates/mehd)\nserde v1.0.1' }), linked());
+  assert.notEqual(linked({ root: manifest.replace('false', 'true') }), linked());
+  assert.notEqual(linked({ script: 'two' }), linked());
 });
 
 test('Claude Code and Codex run when what meh does with them changes, or nobody says what did', () => {

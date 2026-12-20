@@ -1,6 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
 
 const root = resolve(import.meta.dirname, '..');
@@ -31,6 +33,16 @@ const DECIDES_WHAT_A_MAC_LINKS =
   /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|rcodesign|mac-sign|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
 
 export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
+
+const LINKED_FOR_A_MAC = resolve(process.env.XDG_CACHE_HOME || resolve(homedir(), '.cache'), 'meh-dev/linked-for-a-mac');
+const profilesIn = (manifest) => manifest.split(/^(?=\[)/m).filter((section) => section.startsWith('[profile.'));
+
+export function whatAMacLinks(dependencies, folder, files) {
+  const others = files.filter(([name]) => DECIDES_WHAT_A_MAC_LINKS.test(name) && !/(^|\/)Cargo\.(toml|lock)$/.test(name));
+  const [, manifest] = files.find(([name]) => name === 'Cargo.toml');
+  const all = [dependencies.replaceAll(folder, ''), profilesIn(manifest), others];
+  return createHash('sha256').update(JSON.stringify(all)).digest('hex');
+}
 
 const TOUCHES_A_HARNESS = [
   /^agents\//,
@@ -84,7 +96,11 @@ async function run(name, command) {
   const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   running.add(child);
   let all = '';
-  child.stdout.on('data', (data) => (all += data));
+  let said = '';
+  child.stdout.setEncoding('utf8').on('data', (data) => {
+    all += data;
+    said += data;
+  });
   child.stderr.on('data', (data) => (all += data));
   const ended = await new Promise((done) => {
     child.on('error', (error) => done(error.message));
@@ -98,6 +114,7 @@ async function run(name, command) {
     throw new Failed(name);
   }
   console.log(`  ok  ${name}  ${((Date.now() - began) / 1000).toFixed(1)} s`);
+  return said;
 }
 
 const together = async (jobs) => {
@@ -138,9 +155,22 @@ async function buildTests() {
   await run('tests built', [...NEXTEST, '--no-run']);
 }
 
-async function linkForAMac() {
-  if (succeeds('scripts/zig.sh') && succeeds('scripts/rcodesign.sh')) await run('mehd for a Mac', ['scripts/mehd.sh', 'target/linked', 'darwin-arm64']);
-  else console.log('skipped building mehd for a Mac, which needs ./dev setup');
+async function linkForAMac(changes) {
+  if (!succeeds('scripts/zig.sh') || !succeeds('scripts/rcodesign.sh')) {
+    console.log('skipped building mehd for a Mac, which needs ./dev setup');
+    return;
+  }
+  const dependencies = await run('what mehd uses on a Mac', ['cargo', 'tree', '--locked', '-p', 'mehd', '--target', 'aarch64-apple-darwin', '-e', 'normal,build,features', '--prefix', 'none']);
+  const names = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter((name) => DECIDES_WHAT_A_MAC_LINKS.test(name));
+  const links = whatAMacLinks(dependencies, root, names.map((name) => [name, readFileSync(resolve(root, name), 'utf8')]));
+  const linked = () => (existsSync(LINKED_FOR_A_MAC) ? readFileSync(LINKED_FOR_A_MAC, 'utf8').split('\n').filter(Boolean) : []);
+  if (changes && linked().includes(links)) {
+    console.log('skipped building mehd for a Mac, which was linked with the same dependencies before');
+    return;
+  }
+  await run('mehd for a Mac', ['scripts/mehd.sh', 'target/linked', 'darwin-arm64']);
+  mkdirSync(dirname(LINKED_FOR_A_MAC), { recursive: true });
+  writeFileSync(LINKED_FOR_A_MAC, [links, ...linked().filter((one) => one !== links)].slice(0, 20).join('\n'));
 }
 
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
@@ -149,7 +179,7 @@ async function check(changes) {
   const { crates, browser } = changedBy(changes, cratesHere());
   const mac = process.platform === 'linux' && linksForAMac(changes);
   const harnesses = process.platform === 'linux' && touchesAHarness(changes);
-  await together([...(crates.size ? [buildTests()] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac()] : []), ...quickChecks()]);
+  await together([...(crates.size ? [buildTests()] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
