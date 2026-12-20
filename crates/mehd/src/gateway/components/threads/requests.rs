@@ -28,7 +28,8 @@ pub fn routes() -> Routes {
 pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {
     let thread = asked.thread;
     let (worker, words, command) = gateway.with(|core| {
-        let index = &core.index;
+        let view = core.view();
+        let index = view.index();
         let listed = index.threads.get(&thread).ok_or(GatewayError::NoThread)?;
         let (worker, profile) = (listed.worker, listed.summary.profile);
         place::takes_model(index, worker, profile, &asked.choice.model).map_err(Failure::from)?;
