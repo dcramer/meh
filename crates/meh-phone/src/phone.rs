@@ -3407,6 +3407,28 @@ mod tests {
     }
 
     #[test]
+    fn sending_right_after_stopping_does_not_mark_the_message_as_queued() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.actor.board.index.beneath(|index| {
+            let listed = index.threads.get_mut(&thread).unwrap();
+            listed.changes(|summary| {
+                let _ = summary.apply(&meh_proto::event::Event {
+                    seq: 2,
+                    at_ms: 2,
+                    kind: meh_proto::event::EventKind::TurnStarted,
+                });
+            });
+        });
+        bench.heard();
+        bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "stop"}}));
+        bench.say(thread, "Try another way");
+        let rows = bench.actor.board.unsent(thread);
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].queued);
+    }
+
+    #[test]
     fn sidebar_cache_shows_saved_threads_while_connecting_and_clears_on_forget() {
         let mut bench = bench();
         let thread = bench.thread(None);

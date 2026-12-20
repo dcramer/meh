@@ -52,6 +52,7 @@ pub struct Board {
     answers: Answers,
     has_changed: bool,
     beside: Beside,
+    stopping: BTreeSet<ThreadId>,
 }
 
 pub struct Happened(What);
@@ -148,6 +149,7 @@ impl Board {
             answers,
             has_changed: false,
             beside: Beside::default(),
+            stopping: BTreeSet::new(),
         };
         (board, happened)
     }
@@ -275,6 +277,11 @@ impl Board {
             told => told,
         };
         if let Some(link) = self.link.clone() {
+            if matches!(&told, ToThread::StopThread(_)) {
+                let thread = told.thread();
+                self.stopping.insert(thread);
+                self.outbox.stopped(thread);
+            }
             if self.outbox.put_away(&told, &self.index, now_ms()) {
                 return self.send_what_waits();
             }
@@ -426,6 +433,12 @@ impl Board {
         }
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
+        self.stopping.retain(|thread| {
+            self.index
+                .threads
+                .get(thread)
+                .is_some_and(|listed| listed.status.is_in_a_turn())
+        });
         self.send_what_waits();
     }
 
@@ -479,6 +492,7 @@ impl Board {
         self.beside.start_over();
         self.settings.start_over();
         self.unread_again.clear();
+        self.stopping.clear();
     }
 
     pub fn has_changed(&mut self) -> bool {
@@ -503,6 +517,9 @@ impl Board {
         let gateway = self.link.as_ref()?.paired().gateway;
         let listed = self.index.threads.get(&thread)?;
         let id = self.outbox.say(gateway, thread, listed, content, now_ms());
+        if self.stopping.contains(&thread) {
+            self.outbox.stopped(thread);
+        }
         self.has_changed = true;
         Some(id)
     }
@@ -765,6 +782,11 @@ impl Board {
             times_back,
             answer,
         } = answered;
+        if answer.is_err()
+            && let Change::Thread(ToThread::StopThread(asked)) = &change
+        {
+            self.stopping.remove(&asked.thread);
+        }
         let is_reading = matches!(
             change,
             Change::Thread(ToThread::ReadThread(_)) | Change::SeeNotifications(_)

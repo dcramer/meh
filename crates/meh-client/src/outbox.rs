@@ -838,6 +838,15 @@ impl Outbox {
         (&self.shown, &self.marked) != (&before.0, &before.1)
     }
 
+    pub fn stopped(&mut self, thread: ThreadId) {
+        for unsent in &mut self.all {
+            if unsent.thread() == thread && unsent.now.queued {
+                unsent.now.queued = false;
+                unsent.now.version += 1;
+            }
+        }
+    }
+
     pub fn rows(
         &self,
         thread: ThreadId,
@@ -845,6 +854,10 @@ impl Outbox {
         gateway: &str,
         is_online: bool,
     ) -> Vec<Row> {
+        let still_queues = index
+            .threads
+            .get(&thread)
+            .is_some_and(|listed| will_queue(&listed.status));
         let all = self.all.iter().filter(|unsent| !unsent.is_taken_away());
         let its = all.filter(|unsent| unsent.thread() == thread);
         its.map(|unsent| {
@@ -860,7 +873,7 @@ impl Outbox {
             Row {
                 id: unsent.id,
                 at_ms: unsent.at_ms,
-                queued: unsent.now.queued,
+                queued: unsent.now.queued && still_queues,
                 starts: unsent.starts().is_some(),
                 goes_back: unsent.starts().is_some_and(was_typed_as_new),
                 busy: unsent.now.is_going || unsent.now.arrived_ms.is_some(),
