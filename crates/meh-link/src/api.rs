@@ -366,6 +366,9 @@ impl Index {
             }
             News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
             News::ThreadGone { thread } => drop(self.threads.remove(&thread)),
+            News::LeftTheList { threads } => {
+                self.threads.retain(|id, _| !threads.contains(id));
+            }
             News::Worker { worker, info } => {
                 if !info.online {
                     self.loads.remove(&worker);
@@ -434,7 +437,7 @@ impl Index {
             News::Notified { thread, .. } => drop(self.notifications.unread.remove(&thread)),
             News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
             News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
-            News::Alert { .. } | News::Moved { .. } => {}
+            News::NotOnTheList { .. } | News::Alert { .. } | News::Moved { .. } => {}
         }
     }
 }
@@ -458,6 +461,13 @@ pub enum News {
     },
     ThreadGone {
         thread: ThreadId,
+    },
+    LeftTheList {
+        threads: Vec<ThreadId>,
+    },
+    NotOnTheList {
+        thread: ThreadId,
+        listed: Option<Box<Listed>>,
     },
     Worker {
         worker: DeviceId,

@@ -29,6 +29,7 @@ use meh_client::{
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef, Opens, ScreenRef},
+    search::{Looking, Typed},
     sidebar,
     skills::Offers,
     tells::{Host, Platform},
@@ -49,7 +50,7 @@ use meh_link::{
         screen::FollowScreen,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
-            RestoreThread, StopThread, UseScreen,
+            RestoreThread, StopThread, ThreadsFound, UseScreen,
         },
         usage::UsageKept,
     },
@@ -360,6 +361,8 @@ impl Ask {
             self,
             Self::PageSaid { .. }
                 | Self::Open { .. }
+                | Self::OpenLink { .. }
+                | Self::Jump { .. }
                 | Self::Close
                 | Self::Join { .. }
                 | Self::Compose { .. }
@@ -402,6 +405,7 @@ enum Done {
     History(Result<NotificationPage, ClientError>),
     Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, Result<Option<String>, ClientError>),
+    Titles(String, Result<ThreadsFound, ClientError>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -448,6 +452,7 @@ impl Phone {
             board,
             starting: Starting::default(),
             models: Models::default(),
+            looking: Looking::default(),
             usage: Statistics::default(),
             shows_usage: false,
             offers: Offers::default(),
@@ -567,6 +572,7 @@ struct Actor {
     board: Board,
     starting: Starting,
     models: Models,
+    looking: Looking,
     usage: Statistics,
     shows_usage: bool,
     offers: Offers,
@@ -992,6 +998,8 @@ impl Actor {
     }
 
     fn settle(&mut self) {
+        self.board
+            .has_open(self.page.thread().into_iter().collect());
         self.dirty |= self.board.has_changed();
         self.follow_screens();
         self.tell_lock();
@@ -1159,6 +1167,7 @@ impl Actor {
         self.usage.forget();
         self.starting = Starting::default();
         self.models = Models::default();
+        self.looking = Looking::default();
         self.copies.forget();
         self.drafts = Drafts::default();
         self.outside.clear();
@@ -1189,6 +1198,7 @@ impl Actor {
         self.usage.forget();
         self.starting = Starting::default();
         self.models = Models::default();
+        self.looking = Looking::default();
         self.copies.forget();
         self.outside.clear();
         self.offers = Offers::default();
@@ -1335,6 +1345,7 @@ impl Actor {
                 self.usage.forget();
                 self.starting = Starting::default();
                 self.models = Models::default();
+                self.looking = Looking::default();
                 self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
@@ -1343,6 +1354,15 @@ impl Actor {
             Done::Used(asked, answer) => {
                 self.usage.answered(asked, answer);
                 self.dirty = true;
+            }
+            Done::Titles(typed, Ok(found)) => {
+                if self.looking.words() == typed.trim() {
+                    self.looking.found_titles(found);
+                    self.tell_found(&typed);
+                }
+            }
+            Done::Titles(_, Err(error)) => {
+                tracing::warn!("exception.message" = %error, "the gateway didn't search titles");
             }
             Done::Skills(asked, Ok(there)) => {
                 let rest = self.offers.hear(asked, there);
@@ -1366,6 +1386,7 @@ impl Actor {
                 self.usage.forget();
                 self.starting = Starting::default();
                 self.models = Models::default();
+                self.looking = Looking::default();
                 self.page.close();
                 self.copies.forget();
                 self.drafts = Drafts::default();
@@ -1620,8 +1641,8 @@ impl Actor {
             Ask::Blob { blob } => self.blob(id, &blob),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
-                let found = view::found(&self.board.index, &typed, now_ms());
-                self.reply(id, Ok(found));
+                self.jump(&link, typed);
+                self.reply(id, Ok(Value::Null));
             }
             Ask::Skills {
                 thread,
@@ -1931,7 +1952,27 @@ impl Actor {
         });
     }
 
+    fn jump(&mut self, link: &Link, typed: String) {
+        self.looking.start(&typed);
+        self.tell_found(&typed);
+        let Some(titles) = Typed::read(&self.board.index, &typed).titles() else {
+            return;
+        };
+        let (asked, done) = (link.ask(titles), self.done.clone());
+        self.runtime.spawn(async move {
+            let _ = done.send(Done::Titles(typed, asked.await));
+        });
+    }
+
+    fn tell_found(&self, typed: &str) {
+        let groups = view::found(&self.board.index, typed, &self.looking, now_ms());
+        self.tell(json!({"heard": "found", "typed": typed, "groups": groups}));
+    }
+
     fn open_link(&self, url: &str) {
+        if let Some(thread) = meh_client::read_link(url) {
+            return self.go(thread);
+        }
         if said::opens_outside(url) {
             self.tell(json!({"heard": "open_link", "url": url}));
         }
@@ -2012,9 +2053,7 @@ impl Actor {
     }
 
     fn go(&self, thread: ThreadId) {
-        if self.board.index.threads.contains_key(&thread) {
-            self.tell(json!({"heard": "go", "thread": thread}));
-        }
+        self.tell(json!({"heard": "go", "thread": thread}));
     }
 
     fn is_elsewhere(&self, words: &str) {
@@ -2390,6 +2429,7 @@ mod tests {
             board,
             starting: Starting::default(),
             models: Models::default(),
+            looking: Looking::default(),
             usage: Statistics::default(),
             shows_usage: false,
             offers: Offers::default(),
@@ -2606,6 +2646,23 @@ mod tests {
         assert_eq!(bench.actor.page.thread(), Some(shown));
         bench.ask(json!({"ask": "unlock"}));
         assert_eq!(bench.actor.page.thread(), Some(wanted));
+    }
+
+    #[test]
+    fn a_link_and_a_search_from_while_its_locked_go_on_once_its_you() {
+        let (mut bench, ..) = locked();
+        let old = ThreadId::made_at(9);
+        bench.ask(json!({"ask": "open_link", "url": meh_client::link_to(old)}));
+        bench.ask(json!({"ask": "jump", "typed": "login"}));
+        let went_on = |bench: &Bench| {
+            let heard = bench.heard().into_iter();
+            let heard = heard.map(|said| said["heard"].clone());
+            let mut of_them = heard.filter(|what| what == "go" || what == "found");
+            [of_them.next(), of_them.next()]
+        };
+        assert_eq!(went_on(&bench), [None, None]);
+        bench.ask(json!({"ask": "unlock"}));
+        assert_eq!(went_on(&bench), [Some(json!("go")), Some(json!("found"))]);
     }
 
     #[test]
@@ -3210,8 +3267,31 @@ mod tests {
         let elsewhere = "Open that in meh on your computer";
         let trouble = json!({"heard": "trouble", "text": elsewhere});
         assert_eq!(opens(page), [trouble]);
-        let gone = ThreadId::made_at(9);
-        assert_eq!(opens(link(meh_client::link_to(gone))), [] as [Value; 0]);
+        let old = ThreadId::made_at(9);
+        let goes = json!({"heard": "go", "thread": old});
+        let by_link = opens(link(meh_client::link_to(old)));
+        assert_eq!(by_link, [goes], "it isn't on this phone's list");
+    }
+
+    #[test]
+    fn a_deleted_thread_isnt_found_again() {
+        let mut bench = bench();
+        let old = bench.thread(None);
+        let index = &mut bench.actor.board.index;
+        let listed = index.beneath(|index| index.threads.remove(&old)).unwrap();
+        let finds = |bench: &mut Bench, threads: meh_link::api::Threads| {
+            bench.ask(json!({"ask": "jump", "typed": "login"}));
+            let found = Ok(ThreadsFound { threads });
+            bench.actor.finished(Done::Titles("login".into(), found));
+            let mut heard = bench.heard().into_iter();
+            let last = heard.rfind(|said| said["heard"] == "found");
+            last.expect("it's told")["groups"].to_string()
+        };
+        let before = finds(&mut bench, [(old, listed)].into());
+        assert!(before.contains(&old.to_string()), "{before}");
+        bench.actor.board.hears(News::ThreadGone { thread: old });
+        let after = finds(&mut bench, meh_link::api::Threads::new());
+        assert!(!after.contains(&old.to_string()), "{after}");
     }
 
     impl Bench {

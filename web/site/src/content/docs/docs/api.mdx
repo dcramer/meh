@@ -120,7 +120,8 @@ a `computer` runs them. Anything else is `refused`.
 
 ## Everything at a glance
 
-`GET /v2/index` is one `Index`: the shared settings, every thread's summary, and what each device says about itself.
+`GET /v2/index` is one `Index`: the shared settings, what each device says about itself, and the summary of each thread that's in use
+or was archived in the last 30 days. `GET /v2/threads?archived=true` pages through every archived one.
 
 `GET /v2/news` streams the same as server-sent events, one JSON object in each. The first is `{"news": "all", "index"}`. It can come
 again if you fall behind, and then it replaces everything you had. After it comes each change, named by `news`, such as `thread`, with the ID of

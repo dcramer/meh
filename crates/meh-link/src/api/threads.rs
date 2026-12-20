@@ -1,6 +1,6 @@
 use super::{
     Endpoint, Fetch, Fetched, ForThread, Input, Listed, Open, PutAway, StartThread, SuggestionAct,
-    ThreadCommand, ThreadNews, TurnPage,
+    ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{File, Live, Means, endpoint},
     for_thread,
 };
@@ -159,6 +159,19 @@ pub struct ThreadList {
 
 endpoint!(ListThreads: GET "/v2/threads" (), Read => ThreadList);
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadsFound {
+    pub threads: Threads,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetThread {
+    pub thread: ThreadId,
+}
+
+endpoint!(GetThread: GET "/v2/threads/{thread}" (thread), Read => ThreadsFound);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartedThread {
     pub thread: ThreadId,
@@ -240,6 +253,18 @@ pub struct SearchThreads {
 }
 
 endpoint!(SearchThreads: GET "/v2/search" (), Read => Live<Results>);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchTitles {
+    #[serde(default)]
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+endpoint!(SearchTitles: GET "/v2/search/titles" (), Read => ThreadsFound);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendMessage {

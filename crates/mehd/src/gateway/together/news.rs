@@ -45,14 +45,13 @@ impl Drop for OpenApp {
 }
 
 pub async fn get_index(gateway: Gateway, caller: Caller, _: GetIndex) -> Result<Index> {
-    Ok(gateway.with(|core| index_for(&core.view(), &caller)))
+    Ok(gateway.with(|core| index_for(&mut core.view(), &caller)))
 }
 
-fn index_for(view: &View, caller: &Caller) -> Index {
-    let index = view.index();
+fn index_for(view: &mut View, caller: &Caller) -> Index {
     match view.may(caller, Scope::Read) {
-        true => index.clone(),
-        false => only_its_own(index, caller.device()),
+        true => view.for_apps(),
+        false => only_its_own(view.index(), caller.device()),
     }
 }
 

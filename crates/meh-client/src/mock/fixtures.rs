@@ -1218,6 +1218,7 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         moments,
         threads,
         cleaned: cleaned.collect(),
+        ..LoadReport::default()
     }
 }
 
@@ -1249,5 +1250,6 @@ fn sample_usage(
         used,
         devices: index.workers.keys().copied().collect(),
         readings: index.quotas.clone(),
+        ..UsageKept::default()
     }
 }

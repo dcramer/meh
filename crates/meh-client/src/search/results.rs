@@ -1,12 +1,14 @@
-use super::{Looking, Quoted, Typed};
+use super::{Looking, MOST_THREADS, Quoted, Typed};
 use crate::{
     extensions::{Page, Pages},
-    find::score,
     project_name,
     sidebar::{self, Place},
     skills, words,
 };
-use meh_link::api::{Index, Listed};
+use meh_link::{
+    api::{Index, Listed},
+    find::{Fits, score, title_fits},
+};
 use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::State,
@@ -16,9 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-const MOST_THREADS: usize = 8;
 const MOST_PLACES: usize = 5;
-const MOST_IN_A_PROJECT: usize = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
@@ -66,11 +66,8 @@ pub fn groups(
         return before_you_type(index, pages, now);
     }
     let read = Typed::read(index, typed);
-    let most = match read.words.is_empty() {
-        true => MOST_IN_A_PROJECT,
-        false => MOST_THREADS,
-    };
-    let threads = best(threads_named(index, &read, now), most);
+    let threads = threads_named(index, looking, &read, now);
+    let threads = best(threads, read.most_threads());
     let places = best(places_named(index, &read, pages), MOST_PLACES);
     let listed: BTreeSet<_> = threads
         .iter()
@@ -101,7 +98,8 @@ fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
         .collect();
     open.sort_unstable_by_key(|(id, listed)| Reverse((listed.summary.last_active_ms, **id)));
     let recent = open.into_iter().take(MOST_THREADS);
-    let recent = recent.map(|(id, listed)| found_thread(index, *id, listed, None, now));
+    let nothing = Looking::default();
+    let recent = recent.map(|(id, listed)| found_thread(index, &nothing, *id, listed, None, now));
     let has_chats = index.state.chats().next().is_some();
     let places = [
         Some(Place::NewThread),
@@ -137,24 +135,18 @@ fn best(mut matches: Vec<Match>, most: usize) -> Vec<Match> {
     matches
 }
 
-fn threads_named(index: &Index, read: &Typed, now: u64) -> Vec<Match> {
-    let matches = index.threads.iter().filter_map(|(&id, listed)| {
-        if !read.can_list(index, Place::Thread(id)) {
-            return None;
-        }
-        let summary = &listed.summary;
-        let is_open = summary.archived.is_none();
-        let state = if is_open { "" } else { "archived" };
-        let mut words = read.words.split_whitespace();
-        let names_it = |word| score(word, &summary.title, state).is_some();
-        if !read.words.is_empty() && !words.any(names_it) {
-            return None;
-        }
-        let also = format!("{} {state}", project_name(index, listed.project));
+fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Vec<Match> {
+    if !read.names_things() {
+        return vec![];
+    }
+    let all = looking.knows(index).all();
+    let all = all.filter(|(_, its)| read.project.is_none_or(|only| only == its.project));
+    let matches = all.filter_map(|(id, listed)| {
+        let Fits { score, recent } = title_fits(&index.state, &read.words, listed)?;
         Some(Match {
-            score: score(&read.words, &summary.title, &also)?,
-            recent: (is_open, summary.last_active_ms),
-            found: found_thread(index, id, listed, None, now),
+            score,
+            recent,
+            found: found_thread(index, looking, id, listed, None, now),
         })
     });
     matches.collect()
@@ -162,6 +154,7 @@ fn threads_named(index: &Index, read: &Typed, now: u64) -> Vec<Match> {
 
 pub(super) fn found_thread(
     index: &Index,
+    looking: &Looking,
     id: ThreadId,
     listed: &Listed,
     said: Option<Quoted>,
@@ -174,7 +167,9 @@ pub(super) fn found_thread(
         title: summary.title.clone(),
         icon: is_archived.then_some("archive"),
         is: Is::Thread(Thread {
-            within: crate::parent(index, id)
+            within: looking
+                .knows(index)
+                .parent(id)
                 .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
             age: words::age(summary.last_active_ms, now),
             is_archived,

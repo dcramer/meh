@@ -370,7 +370,11 @@ fn a_connectors_calls_are_sent_as_other_releases_read_them() {
     let call = json!({"worker": T, "thread": T, "tool": "find", "at_ms": 1, "took_ms": 2});
     let mut failed = call.clone();
     failed["error"] = json!("Not found");
-    same::<ConnectorCalls>(&json!({"calls": [call, failed], "silent": [T]}));
+    let mut sent = json!({"calls": [call, failed], "silent": [T]});
+    let from_an_older: ConnectorCalls = serde_json::from_value(sent.clone()).unwrap();
+    assert!(from_an_older.not_on_the_list.is_empty());
+    sent["not_on_the_list"] = json!({});
+    same::<ConnectorCalls>(&sent);
 }
 
 #[test]

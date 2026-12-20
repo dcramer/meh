@@ -1,12 +1,17 @@
 import SwiftUI
 
-struct FoundGroup: Identifiable, Sendable {
+struct HeardFound: Equatable, Sendable {
+    let typed: String
+    let groups: [FoundGroup]
+}
+
+struct FoundGroup: Identifiable, Equatable, Sendable {
     let name: String
     let found: [Found]
     var id: String { name }
 }
 
-struct Found: Identifiable, Sendable {
+struct Found: Identifiable, Equatable, Sendable {
     let id: Int
     let title: String
     let detail: String
@@ -132,7 +137,8 @@ struct Sidebar: View {
         }
         .padding(gutter)
         .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
-        .task(id: looking) { await search() }
+        .task(id: Asks(typed: looking, isOnline: gateway.standing == .online)) { await search() }
+        .onChange(of: gateway.found) { _, heard in show(heard) }
         .onChange(of: isLooking) { if !isLooking { stopLooking() } }
         .onAppear {
             if let typed = Shot.asked?.typed { (looking, isLooking) = (typed, true) }
@@ -209,18 +215,30 @@ struct Sidebar: View {
         looking = ""
     }
 
+    private struct Asks: Equatable {
+        let typed: String
+        let isOnline: Bool
+    }
+
     private func search() async {
+        if hasTyped { try? await Task.sleep(for: .milliseconds(120)) }
+        guard !Task.isCancelled else { return }
         let typed = looking.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else {
-            found = []
+            (found, gateway.found) = ([], nil)
             return
         }
-        try? await Task.sleep(for: .milliseconds(120))
-        guard !Task.isCancelled,
-            let data = try? await gateway.ask(["ask": "jump", "typed": typed]),
-            let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
-        else { return }
-        found = all.map { group in
+        gateway.tell(["ask": "jump", "typed": typed])
+    }
+
+    private func show(_ heard: HeardFound?) {
+        let typed = looking.trimmingCharacters(in: .whitespaces)
+        guard let heard, heard.typed == typed else { return }
+        found = heard.groups
+    }
+
+    static func read(_ groups: [[String: Any]]) -> [FoundGroup] {
+        groups.map { group in
             let its = group["found"] as? [[String: Any]] ?? []
             return FoundGroup(name: group["name"] as? String ?? "", found: its.enumerated().map(Self.read))
         }

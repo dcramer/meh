@@ -48,14 +48,8 @@ pub fn place_icon(index: &Index, on: &Where) -> &'static str {
     }
 }
 
-pub fn found(index: &Index, typed: &str, now: u64) -> Value {
-    let groups = search::groups(
-        index,
-        typed,
-        &search::Looking::default(),
-        &Pages::default(),
-        now,
-    );
+pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) -> Value {
+    let groups = search::groups(index, typed, looking, &Pages::default(), now);
     let groups = groups.into_iter().map(|group| {
         let found = group.found.into_iter().map(one_found);
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
@@ -364,7 +358,7 @@ mod tests {
         let id = ThreadId::made_at(1);
         index.threads.insert(id, old);
         let day = 24 * 60 * 60 * 1000;
-        let view = found(&index, "token", 3 * day);
+        let view = found(&index, "token", &search::Looking::default(), 3 * day);
         assert_eq!(view[0]["name"], "Threads");
         let its = &view[0]["found"][0];
         assert_eq!(its["place"]["thread"], json!(id));

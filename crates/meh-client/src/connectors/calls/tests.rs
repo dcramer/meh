@@ -62,6 +62,7 @@ fn a_call_says_what_its_thread_is_called_and_how_it_went() {
             told(ThreadId::made_at(1), 1, None),
         ],
         silent: vec![],
+        ..ConnectorCalls::default()
     };
     let shown = calls(&index, &its, NOW);
     let first = Call {
@@ -107,6 +108,7 @@ fn a_device_thats_missing_is_named() {
         let its = ConnectorCalls {
             calls: vec![],
             silent,
+            ..ConnectorCalls::default()
         };
         whose_are_missing(&index, &its)
     };

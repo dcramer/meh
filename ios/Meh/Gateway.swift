@@ -313,6 +313,7 @@ final class Gateway {
     var invited: String?
     var open: String?
     var goTo: String?
+    var found: HeardFound?
     var startOver: String?
     var usage: Usage?
     private(set) var skillsHeard = 0
@@ -377,6 +378,10 @@ final class Gateway {
         if url.host() == "demo" {
             let name = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             enterDemo(scenario: name.isEmpty ? "typical" : name)
+            return
+        }
+        if url.host() == "thread" {
+            tell(["ask": "open_link", "url": url.absoluteString])
             return
         }
         guard url.host() == "pair" else { return }
@@ -499,6 +504,9 @@ final class Gateway {
         case "open_link", "copy", "save":
             if let ask = PageAsk(said) { pageAsked?(ask) }
         case "go": goTo = said["thread"] as? String
+        case "found":
+            let groups = said["groups"] as? [[String: Any]] ?? []
+            found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
         case "start_over": startOver = said["project"] as? String
         case "sign_in":
             if let profile = said["profile"] as? String, let device = said["device"] as? String {

@@ -1,5 +1,5 @@
 use crate::gateway::{
-    Gateway, Result,
+    Gateway, GatewayError, Result,
     shared::{access::Caller, api::asks_about},
 };
 use meh_link::{
@@ -9,10 +9,11 @@ use meh_link::{
         endpoint::File,
         order,
         threads::{
-            EventList, GetBlob, ListEvents, ListThreads, ListTurns, ListedThread, ReadTurn,
-            ThreadList,
+            EventList, GetBlob, GetThread, ListEvents, ListThreads, ListTurns, ListedThread,
+            ReadTurn, SearchTitles, ThreadList, ThreadsFound,
         },
     },
+    find::{titles, with_those_above},
 };
 use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn};
 use std::ops::Bound::{Excluded, Unbounded};
@@ -45,6 +46,31 @@ pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Re
     items.truncate(most);
     let next = items.last().filter(|_| has_more).map(|last| last.thread);
     Ok(ThreadList { items, next })
+}
+
+pub async fn get_thread(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetThread,
+) -> Result<ThreadsFound> {
+    let threads = gateway.with(|core| core.view().asks_for(caller.device(), asked.thread));
+    match threads.is_empty() {
+        true => Err(GatewayError::NoThread),
+        false => Ok(ThreadsFound { threads }),
+    }
+}
+
+pub async fn search_titles(
+    gateway: Gateway,
+    _: Caller,
+    asked: SearchTitles,
+) -> Result<ThreadsFound> {
+    Ok(gateway.with(|core| {
+        let view = core.view();
+        let found = titles(view.index(), &asked);
+        let threads = with_those_above(&view.index().threads, found);
+        ThreadsFound { threads }
+    }))
 }
 
 pub async fn list_turns(gateway: Gateway, caller: Caller, asked: ListTurns) -> Result<TurnPage> {
@@ -99,3 +125,6 @@ pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Resul
     let (mime, bytes) = (its.mime, its.bytes);
     Ok(File { mime, bytes })
 }
+
+#[cfg(test)]
+mod tests;

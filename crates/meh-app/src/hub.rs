@@ -131,6 +131,7 @@ pub struct Hub {
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
     pub on_screen: Option<ThreadId>,
+    open: BTreeMap<WindowId, BTreeSet<ThreadId>>,
     pub moves_to: Option<DeviceId>,
 }
 
@@ -219,6 +220,7 @@ impl Hub {
             last_used: None,
             answered_in: BTreeMap::new(),
             on_screen: None,
+            open: BTreeMap::new(),
             moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
@@ -305,6 +307,7 @@ impl Hub {
             last_used: None,
             answered_in: BTreeMap::new(),
             on_screen: None,
+            open: BTreeMap::new(),
             moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
@@ -975,6 +978,23 @@ impl Hub {
     pub fn change(&mut self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {
         self.board.change(wanted);
         cx.notify();
+    }
+
+    pub fn has_open(
+        &mut self,
+        window: WindowId,
+        threads: BTreeSet<ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        match threads.is_empty() {
+            true => drop(self.open.remove(&window)),
+            false => drop(self.open.insert(window, threads)),
+        }
+        self.board
+            .has_open(self.open.values().flatten().copied().collect());
+        if self.board.has_changed() {
+            cx.notify();
+        }
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) {

@@ -107,7 +107,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
 pub fn tick(core: &mut Core, now_ms: u64) {
     give_up_on_restarts(core, now_ms);
     look_who_is_outdated(core, now_ms);
-    core.view().show_states_at(now_ms);
+    core.view().show_whats_due(now_ms);
     members::tick(&mut core.view(), now_ms);
 }
 
@@ -165,6 +165,7 @@ pub fn app_closed(core: &mut Core, app: DeviceId) {
     if !view.devices().closes(app) {
         return;
     }
+    view.asks_no_more(app);
     let is_one_open = view.devices().has_an_app_open();
     view.work(|work| work.apps_are_open(is_one_open));
     github::plan(&mut view);

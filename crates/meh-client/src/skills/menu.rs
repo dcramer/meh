@@ -1,5 +1,5 @@
-use crate::find::score;
 use meh_link::api::SkillsThere;
+use meh_link::find::score;
 use meh_proto::skills::{Skill, being_named, short, shortest};
 use std::{cmp::Reverse, ops::Range};
 

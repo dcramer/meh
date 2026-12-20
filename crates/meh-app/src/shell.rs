@@ -1,4 +1,5 @@
 mod bounds;
+mod coming;
 mod place;
 
 use crate::{
@@ -30,6 +31,7 @@ use crate::{
     ui::{self, Holes, Spots, Weight, heading, sentence},
     zoom,
 };
+use coming::{By, Coming};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
@@ -59,7 +61,12 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -206,7 +213,8 @@ pub struct Shell {
     under: Rc<Cell<Pixels>>,
     pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
-    wanted: Option<At>,
+    wanted: Option<(At, By)>,
+    coming: Option<Coming>,
     pub shows_trouble: bool,
     left_unread: Option<ThreadId>,
     _watching: Vec<Subscription>,
@@ -368,6 +376,12 @@ impl Shell {
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
+        let its_window = window.window_handle().window_id();
+        watching.push(cx.on_release(move |shell, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                hub.has_open(its_window, BTreeSet::new(), cx);
+            });
+        }));
         let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
         watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
             shell.things_changed(window, cx);
@@ -386,6 +400,8 @@ impl Shell {
         );
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
+        let wanted = at.map(|at| (at, By::Someone));
+        let wanted = wanted.or(last.map(|at| (at, By::Itself)));
         let ticking = cx.spawn(async |shell, cx| {
             loop {
                 cx.background_executor()
@@ -441,7 +457,8 @@ impl Shell {
             under: Rc::default(),
             can_join: false,
             chips: Rc::default(),
-            wanted: at.or(last),
+            wanted,
+            coming: None,
             shows_trouble: false,
             left_unread: None,
             _watching: watching,
@@ -603,14 +620,16 @@ impl Shell {
             Status::Online => true,
             Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
         };
-        if known && self.setup.is_none() && self.at == At::Nothing {
-            let exists = |at: &At| match at {
-                At::Thread(thread) => hub.index.threads.contains_key(thread),
-                _ => true,
-            };
-            match self.wanted.take().filter(exists) {
-                Some(at) => self.go(at, window, cx),
-                None => self.new_thread(window, cx),
+        self.see_if_it_came(window, cx);
+        let is_nowhere = self.at == At::Nothing && self.coming.is_none();
+        if known && self.setup.is_none() && is_nowhere {
+            match self.wanted.take() {
+                Some((At::Thread(thread), by)) => self.waits_for(thread, by, window, cx),
+                Some((at, _)) => self.go(at, window, cx),
+                None => {}
+            }
+            if self.at == At::Nothing && self.coming.is_none() {
+                self.new_thread(window, cx);
             }
         }
         if let At::Thread(thread) = self.at
@@ -695,6 +714,7 @@ impl Shell {
         if std::mem::take(&mut self.shows_trouble) {
             cx.notify();
         }
+        self.coming = None;
         if self.at == at {
             return self.focus_main(window, cx);
         }
@@ -703,6 +723,11 @@ impl Shell {
         }
         if self.hub.read(cx).link.is_none() {
             return;
+        }
+        if let At::Thread(thread) = at
+            && !self.is_there(at, cx)
+        {
+            return self.waits_for(thread, By::Someone, window, cx);
         }
         if self.at != At::Nothing {
             self.back.push(self.at);
@@ -728,6 +753,7 @@ impl Shell {
     }
 
     fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.coming = None;
         let pages = self.pages(cx);
         let is_on = |at: &At| match at {
             At::Extension(_, id) => pages.get(*id).is_some(),
@@ -739,8 +765,15 @@ impl Shell {
             (&mut self.forward, &mut self.back)
         };
         let index = &self.hub.read(cx).index;
-        let next = std::iter::from_fn(|| from.pop()).find(|at| at.is_in(index) && is_on(at));
+        let may_be = |at: &At| at.thread().is_some() || at.is_in(index);
+        let next = std::iter::from_fn(|| from.pop()).find(|at| may_be(at) && is_on(at));
         if let Some(at) = next {
+            if let At::Thread(thread) = at
+                && !at.is_in(index)
+            {
+                from.push(at);
+                return self.waits_for(thread, By::Step { back }, window, cx);
+            }
             to.push(self.at);
             self.arrive(at, window, cx);
         }
@@ -766,7 +799,7 @@ impl Shell {
     pub fn leave_everything(&mut self, cx: &mut Context<Self>) {
         self.at = At::Nothing;
         (self.back, self.forward) = (vec![], vec![]);
-        (self.wanted, self.shows_trouble) = (None, false);
+        (self.wanted, self.coming, self.shows_trouble) = (None, None, false);
         self.page.update(cx, |page, _| page.close());
     }
 
@@ -792,6 +825,8 @@ impl Shell {
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_talking(cx);
         self.at = at;
+        self.coming = None;
+        self.tell_whats_open(window, cx);
         self.was_there = self.is_there(at, cx);
         self.left_unread = None;
         let is_new = matches!(at, At::New(_));
@@ -823,6 +858,7 @@ impl Shell {
         self.arrive_at_settings(window, cx);
         self.read_shown(cx);
         self.side_opened(window, cx);
+        self.tell_whats_open(window, cx);
         self.page_changed(window, cx);
         if self.at != at {
             return;

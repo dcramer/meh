@@ -194,6 +194,10 @@ impl Side {
         }
     }
 
+    pub fn shows_threads(&self) -> Vec<ThreadId> {
+        self.view.as_ref().map(View::threads).unwrap_or_default()
+    }
+
     fn show(&mut self, view: View) {
         if self.shown_at != self.looking {
             self.shown_at = self.looking.clone();
@@ -866,6 +870,7 @@ impl Shell {
             opening.was_here(true);
             self.side.looking = looking;
             self.side.show(view);
+            self.tell_whats_open(window, cx);
             shown_once_drawn(opening, window, cx);
         }
         self.fill_tab(window, cx);
@@ -1222,6 +1227,7 @@ impl Shell {
             }
         }
         self.side.show(view);
+        self.tell_whats_open(window, cx);
     }
 
     pub fn open_from_page(

@@ -1,9 +1,10 @@
 use crate::{
+    NONE, Named,
     pull_request::{self, Tone},
     words,
 };
 use meh_link::api::{
-    Index,
+    Index, Threads,
     notifications::{
         About, Happened, ListNotifications, Notification, NotificationPage, Notifications,
     },
@@ -66,7 +67,7 @@ pub fn unread(index: &Index, now: u64) -> Vec<Line> {
     let mut all: Vec<_> = index.notifications.unread.values().collect();
     all.sort_by_key(|is| (!is.what.needs_you(), Reverse(is.at_ms)));
     all.into_iter()
-        .filter_map(|is| line(index, is, short(is.at_ms, now)))
+        .filter_map(|is| line(Named::new(index, &NONE), is, short(is.at_ms, now)))
         .collect()
 }
 
@@ -103,8 +104,8 @@ fn state(is: &Notification) -> State {
     }
 }
 
-fn line(index: &Index, is: &Notification, when: String) -> Option<Line> {
-    let summary = &index.threads.get(&is.thread)?.summary;
+fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
+    let summary = &named.get(is.thread)?.summary;
     let is_archived = summary.archived.is_some();
     let state = state(is);
     let needs_you = is.what.needs_you();
@@ -112,7 +113,7 @@ fn line(index: &Index, is: &Notification, when: String) -> Option<Line> {
         id: is.id.clone(),
         thread: is.thread,
         title: summary.title.clone(),
-        within: crate::parent(index, is.thread).map(|(_, title)| title),
+        within: named.parent(is.thread).map(|(_, title)| title),
         what: what(&is.what, is_archived),
         words: words_of(&is.what),
         detail: match is.what {
@@ -204,6 +205,7 @@ fn short(at_ms: u64, now: u64) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct History {
     all: Vec<Notification>,
+    besides: Threads,
     is_complete: bool,
     cleared_ms: Option<u64>,
     was_cleared_after_ms: Option<u64>,
@@ -239,6 +241,7 @@ impl History {
 
     pub fn add(&mut self, page: NotificationPage) {
         self.is_complete |= page.next.is_none();
+        self.besides.extend(page.not_on_the_list);
         for is in page.items {
             self.all.retain(|own| own.id != is.id);
             self.all.push(is);
@@ -277,7 +280,7 @@ impl History {
                 true => short(is.at_ms, now),
                 false => words::clock(is.at_ms),
             };
-            let Some(mut line) = line(index, is, when) else {
+            let Some(mut line) = line(Named::new(index, &self.besides), is, when) else {
                 continue;
             };
             let is_its_newest = had.insert(is.thread);
@@ -402,6 +405,7 @@ mod tests {
         history.add(NotificationPage {
             items: vec![old.clone(), gone.clone()],
             next: Some(gone.id.clone()),
+            ..NotificationPage::default()
         });
         assert_eq!(history.wants().unwrap().after, Some(gone.id.clone()));
         history.add(NotificationPage::default());
@@ -438,6 +442,7 @@ mod tests {
         let page = NotificationPage {
             items: vec![is_read(note(old, NOW - 2 * HOUR, Happened::Finished))],
             next: Some("older".into()),
+            ..NotificationPage::default()
         };
         is_told(&mut bench, &note(asked, NOW - HOUR, asks()));
         is_told(&mut bench, &note(finished, NOW - HOUR, Happened::Finished));

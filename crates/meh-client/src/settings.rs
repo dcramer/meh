@@ -182,5 +182,9 @@ impl Queue {
 }
 
 pub fn is_an_older_gateways(error: &ClientError) -> bool {
-    matches!(error, ClientError::Refused { code, .. } if code.needs_a_newer_gateway())
+    match error {
+        ClientError::OlderGateway { .. } => true,
+        ClientError::Refused { code, .. } => code.needs_a_newer_gateway(),
+        _ => false,
+    }
 }

@@ -4,6 +4,7 @@ use crate::gateway::{
     shared::{access::Caller, api::Routes},
 };
 use meh_link::api::usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept};
+use std::collections::BTreeSet;
 
 pub fn routes() -> Routes {
     Routes::default().on(get_usage).on(get_thread_usage)
@@ -15,8 +16,17 @@ fn book(view: &View) -> Book {
 
 pub async fn get_usage(gateway: Gateway, _: Caller, asked: GetUsage) -> Result<UsageKept> {
     let book = gateway.with(|core| book(&core.view()));
+    let used = book.used(asked.since.starts())?;
+    let threads: BTreeSet<_> = used.iter().map(|used| used.thread).collect();
+    let titles = gateway.with(|core| {
+        let view = core.view();
+        let all = &view.index().threads;
+        let title = |id| Some((id, all.get(&id)?.summary.title.clone()));
+        threads.into_iter().filter_map(title).collect()
+    });
     Ok(UsageKept {
-        used: book.used(asked.since.starts())?,
+        used,
+        titles,
         devices: book.devices()?,
         readings: book.readings(asked.since.first())?,
     })

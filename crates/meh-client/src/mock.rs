@@ -21,10 +21,11 @@ use crate::{
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, TurnPage,
-        Why,
+        Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, Threads,
+        TurnPage, Why,
         devices::{GetIndex, GetLoad},
         endpoint::File,
+        family,
         notifications::{
             ClearNotifications, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -36,14 +37,15 @@ use meh_link::{
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
             ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
-            KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens,
-            ListTurns, ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
-            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SendMessage, SendPaused,
-            StartedThread, StopTask, StopThread, StopTrial,
+            GetThread, KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels,
+            ListScreens, ListTurns, ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread,
+            ReadTurn, RemoveMessage, RenameThread, RestoreThread, SearchThreads, SearchTitles,
+            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
         },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     client::{ClientError, Paired},
+    find::{titles, with_those_above},
     load::LoadReport,
     pairing::Bytes,
     search::{By, Hit, Results, Words},
@@ -347,6 +349,23 @@ impl Mock {
         match name {
             GetIndex::NAME => reply(&world.index),
             GetUsage::NAME => reply(&world.usage),
+            SearchTitles::NAME => {
+                let found = titles(&world.index, &parse(body)?);
+                let threads = with_those_above(&world.index.threads, found);
+                reply(&ThreadsFound { threads })
+            }
+            GetThread::NAME => {
+                let asked: GetThread = parse(body)?;
+                world.log(asked.thread)?;
+                let all = &world.index.threads;
+                let top = with_those_above(all, [asked.thread]).into_iter().next();
+                let mut threads = Threads::from_iter(top);
+                for id in threads.keys().copied().collect::<Vec<_>>() {
+                    let below = family(all, id).into_iter();
+                    threads.extend(below.map(|id| (id, all[&id].clone())));
+                }
+                reply(&ThreadsFound { threads })
+            }
             GetThreadUsage::NAME => {
                 let asked: GetThreadUsage = parse(body)?;
                 let mut turns = vec![];
@@ -391,7 +410,11 @@ impl Mock {
                 let next = (start + items.len() < world.history.len())
                     .then(|| items.last().map(|last| last.id.clone()))
                     .flatten();
-                reply(&NotificationPage { items, next })
+                reply(&NotificationPage {
+                    items,
+                    next,
+                    ..NotificationPage::default()
+                })
             }
             SeeNotifications::NAME => {
                 let at_ms = self.advance_clock(&mut world);
@@ -907,7 +930,13 @@ impl Fake for Mock {
             }
         }
         for (worker, hits) in by_worker {
-            let _ = tx.send(Ok(Results::Hits { worker, hits }));
+            let found = hits.iter().map(|hit| hit.thread);
+            let threads = with_those_above(&world.index.threads, found);
+            let _ = tx.send(Ok(Results::Hits {
+                worker,
+                hits,
+                threads,
+            }));
         }
         let _ = tx.send(Ok(Results::Done));
         rx

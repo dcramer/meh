@@ -1,4 +1,5 @@
 use crate::{
+    Named,
     cache::{Cache, Shelf, pack, unpack},
     project_name,
 };
@@ -101,8 +102,9 @@ pub fn heaviest(index: &Index, report: &LoadReport) -> Vec<Heavy> {
     let mut threads: Vec<_> = report.threads.iter().collect();
     threads.retain(|its| its.memory_bytes >= WORTH_SAYING);
     threads.sort_by_key(|its| Reverse(its.memory_bytes));
+    let named = Named::new(index, &report.not_on_the_list);
     let heavy = threads.into_iter().filter_map(|its| {
-        let listed = index.threads.get(&its.thread)?;
+        let listed = named.get(its.thread)?;
         let project = project_name(index, listed.project);
         Some(Heavy {
             thread: its.thread,

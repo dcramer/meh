@@ -1,5 +1,5 @@
 use super::state;
-use crate::{limits::capital, path, servers, words};
+use crate::{Named, limits::capital, servers, words};
 use meh_link::{
     api::{
         Index,
@@ -68,8 +68,9 @@ pub fn are_known(index: &Index, whose: Whose) -> bool {
 }
 
 pub fn calls(index: &Index, its: &ConnectorCalls, now: u64) -> Vec<Call> {
+    let named = Named::new(index, &its.not_on_the_list);
     let shown = its.calls.iter().filter_map(|OnADevice { call, .. }| {
-        let (_, title) = path(index, call.thread)?;
+        let title = named.get(call.thread)?.summary.title.clone();
         let why = call.error.as_deref().map(seen::on_one_line);
         Some(Call {
             thread: call.thread,

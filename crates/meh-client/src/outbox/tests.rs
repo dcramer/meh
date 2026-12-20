@@ -377,7 +377,12 @@ fn it_goes_by_itself_however_long_it_waited() {
     trial.reopen();
     let month = 30 * 24 * 60 * MINUTE;
     let (gateway, later) = (trial.gateway(), WRITTEN + month);
-    assert_eq!(trial.outbox.tidy(&trial.bench.index, gateway, later), []);
+    assert_eq!(
+        trial
+            .outbox
+            .tidy(&trial.bench.index, &BTreeSet::new(), gateway, later),
+        []
+    );
     let errand = trial.only(later);
     assert_eq!((errand.id, errand.seen()), (id, Some(4)));
 }
@@ -521,9 +526,12 @@ fn a_message_goes_with_its_thread() {
     trial.say(thread, "Go on");
     let (here, now) = (trial.gateway(), WRITTEN + MINUTE);
     let index = &mut trial.bench.index;
-    assert_eq!(trial.outbox.tidy(index, here, now), []);
+    assert_eq!(trial.outbox.tidy(index, &BTreeSet::new(), here, now), []);
     index.threads.remove(&thread);
-    assert_eq!(trial.outbox.tidy(index, here, now), [Gone::Thread]);
+    assert_eq!(
+        trial.outbox.tidy(index, &BTreeSet::new(), here, now),
+        [Gone::Thread]
+    );
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -536,9 +544,12 @@ fn a_message_on_its_way_to_a_deleted_thread_goes_once_that_fails() {
     let (here, now) = (trial.gateway(), WRITTEN + MINUTE);
     let index = &mut trial.bench.index;
     index.threads.remove(&thread);
-    assert_eq!(trial.outbox.tidy(index, here, now), []);
+    assert_eq!(trial.outbox.tidy(index, &BTreeSet::new(), here, now), []);
     trial.outbox.went(id, Outcome::Unsure, now);
-    assert_eq!(trial.outbox.tidy(index, here, now), [Gone::Thread]);
+    assert_eq!(
+        trial.outbox.tidy(index, &BTreeSet::new(), here, now),
+        [Gone::Thread]
+    );
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -550,17 +561,26 @@ fn another_gateways_message_stays_a_week_and_never_goes_here() {
     let listed = trial.bench.index.threads.remove(&thread).unwrap();
     let (other, day) = (device(8), 24 * 60 * MINUTE);
     let index = &trial.bench.index;
-    assert_eq!(trial.outbox.tidy(index, other, WRITTEN + 6 * day), []);
+    assert_eq!(
+        trial
+            .outbox
+            .tidy(index, &BTreeSet::new(), other, WRITTEN + 6 * day),
+        []
+    );
     assert!(trial.next(WRITTEN).is_empty());
 
     trial.bench.index.threads.insert(thread, listed);
     let its = &trial.bench.index;
-    let moved = trial.outbox.tidy(its, other, WRITTEN + 8 * day);
+    let moved = trial
+        .outbox
+        .tidy(its, &BTreeSet::new(), other, WRITTEN + 8 * day);
     assert_eq!(moved, [], "this gateway took the thread over");
     assert_eq!(trial.files().len(), 1);
     trial.bench.index.threads.clear();
     let index = &trial.bench.index;
-    let gone = trial.outbox.tidy(index, other, WRITTEN + 8 * day);
+    let gone = trial
+        .outbox
+        .tidy(index, &BTreeSet::new(), other, WRITTEN + 8 * day);
     assert_eq!(gone, [Gone::Thread], "it's this gateway's now");
     assert_eq!(trial.files(), [""; 0]);
 }
@@ -575,7 +595,9 @@ fn what_waits_for_another_gateway_isnt_counted_and_is_told_about_when_it_goes() 
     assert_eq!(waiting, [1, 0]);
     trial.bench.index.threads.clear();
     let later = WRITTEN + 8 * 24 * 60 * MINUTE;
-    let gone = trial.outbox.tidy(&trial.bench.index, other, later);
+    let gone = trial
+        .outbox
+        .tidy(&trial.bench.index, &BTreeSet::new(), other, later);
     assert_eq!(gone, [Gone::Gateway]);
     assert_eq!(trial.files(), [""; 0]);
 }
@@ -793,7 +815,12 @@ fn a_new_thread_you_put_away_is_put_away_if_it_did_start() {
         );
         let here = trial.gateway();
         let later = WRITTEN + 59 * MINUTE;
-        assert_eq!(trial.outbox.tidy(&trial.bench.index, here, later), []);
+        assert_eq!(
+            trial
+                .outbox
+                .tidy(&trial.bench.index, &BTreeSet::new(), here, later),
+            []
+        );
         assert_eq!(trial.files().len(), 1);
 
         let mut late = real.clone();
@@ -819,10 +846,17 @@ fn a_new_thread_you_put_away_is_forgotten_an_hour_after_it_never_came() {
         trial.bench.index.workers.get_mut(&here).unwrap().online = online;
     };
     set(&mut trial, false);
-    trial.outbox.tidy(&trial.bench.index, here, later);
+    trial
+        .outbox
+        .tidy(&trial.bench.index, &BTreeSet::new(), here, later);
     assert_eq!(trial.files().len(), 1, "its device may still have it");
     set(&mut trial, true);
-    assert_eq!(trial.outbox.tidy(&trial.bench.index, here, later), []);
+    assert_eq!(
+        trial
+            .outbox
+            .tidy(&trial.bench.index, &BTreeSet::new(), here, later),
+        []
+    );
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -871,7 +905,9 @@ fn what_arrived_isnt_written_again_when_the_gateway_moves() {
     let id = trial.say(thread, "Between us");
     trial.only(WRITTEN);
     trial.outbox.went(id, arrived(), WRITTEN);
-    trial.outbox.tidy(&trial.bench.index, device(8), WRITTEN);
+    trial
+        .outbox
+        .tidy(&trial.bench.index, &BTreeSet::new(), device(8), WRITTEN);
     assert_eq!(trial.files(), [""; 0]);
 }
 
@@ -881,7 +917,9 @@ fn what_moved_with_its_thread_is_the_new_gateways_after_a_restart() {
     let thread = trial.thread();
     trial.say(thread, "Go on");
     let other = device(8);
-    trial.outbox.tidy(&trial.bench.index, other, WRITTEN);
+    trial
+        .outbox
+        .tidy(&trial.bench.index, &BTreeSet::new(), other, WRITTEN);
     trial.reopen();
     assert_eq!(trial.outbox.waiting(other), 1);
 }
@@ -1258,7 +1296,9 @@ fn a_removal_isnt_undone_by_a_second_quit_or_a_move() {
     let id = trial.say(thread, "Delete it");
     trial.only(WRITTEN);
     trial.outbox.remove(id, WRITTEN);
-    trial.outbox.tidy(&trial.bench.index, device(8), WRITTEN);
+    trial
+        .outbox
+        .tidy(&trial.bench.index, &BTreeSet::new(), device(8), WRITTEN);
     trial.reopen();
     trial.reopen();
     let errand = trial.only(WRITTEN + MINUTE);
@@ -1323,11 +1363,16 @@ fn a_start_put_away_is_remembered_while_a_device_that_may_have_it_is_off() {
     let index = &trial.bench.index;
     assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
     let day = 24 * 60 * MINUTE;
-    trial.outbox.tidy(&trial.bench.index, here, WRITTEN + day);
-    assert_eq!(trial.files().len(), 1, "it may start once it's back");
     trial
         .outbox
-        .tidy(&trial.bench.index, here, WRITTEN + 31 * day);
+        .tidy(&trial.bench.index, &BTreeSet::new(), here, WRITTEN + day);
+    assert_eq!(trial.files().len(), 1, "it may start once it's back");
+    trial.outbox.tidy(
+        &trial.bench.index,
+        &BTreeSet::new(),
+        here,
+        WRITTEN + 31 * day,
+    );
     assert_eq!(trial.files(), [""; 0]);
 }
 

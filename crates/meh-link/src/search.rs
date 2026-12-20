@@ -1,3 +1,4 @@
+use crate::api::Threads;
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -48,15 +49,22 @@ pub struct Hit {
     pub more: Vec<Words>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "search", rename_all = "snake_case")]
 pub enum Results {
-    Hits { worker: DeviceId, hits: Vec<Hit> },
-    NoAnswer { worker: DeviceId },
+    Hits {
+        worker: DeviceId,
+        hits: Vec<Hit>,
+        #[serde(default)]
+        threads: Threads,
+    },
+    NoAnswer {
+        worker: DeviceId,
+    },
     Done,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Searched {
     pub hits: Vec<Hit>,
@@ -116,7 +124,11 @@ mod tests {
         let mut searched = Searched::default();
         for (worker, times) in [(near, [5, 1]), (far, [9, 3])] {
             let hits = times.map(|at| hit(at, at)).to_vec();
-            searched.take(Results::Hits { worker, hits });
+            searched.take(Results::Hits {
+                worker,
+                hits,
+                threads: Threads::new(),
+            });
         }
         let times: Vec<_> = searched.hits.iter().map(|hit| hit.best.at_ms).collect();
         assert_eq!(times, [9, 5, 3, 1]);

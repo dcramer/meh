@@ -33,6 +33,7 @@ use meh_proto::{
     thread::Doing,
 };
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -115,8 +116,10 @@ impl<'a> App<'a> {
         }
         if self.is_online {
             let gateway = self.link.paired().gateway;
-            self.gone
-                .extend(self.outbox.tidy(&self.index, gateway, now));
+            self.gone.extend(
+                self.outbox
+                    .tidy(&self.index, &BTreeSet::new(), gateway, now),
+            );
             for errand in self.outbox.next(&self.index, now) {
                 let (id, link) = (errand.id, self.link.clone());
                 let going = async move { (id, errand.run(link).await) };

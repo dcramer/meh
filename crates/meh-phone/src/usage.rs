@@ -14,7 +14,7 @@ pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
     profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
     let used: Vec<_> = profiles
         .iter()
-        .filter_map(|(id, _)| Some(usage::used(index, &known?.used, **id, DAYS_SHOWN, now)))
+        .filter_map(|(id, _)| Some(usage::used(index, known?, **id, DAYS_SHOWN, now)))
         .collect();
     let cards: Vec<_> = profiles
         .iter()

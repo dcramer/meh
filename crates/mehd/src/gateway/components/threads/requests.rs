@@ -95,6 +95,8 @@ pub fn routes() -> Routes {
     relays()
         .on(choose_model)
         .on(reading::list_threads)
+        .on(reading::get_thread)
+        .on(reading::search_titles)
         .on(reading::list_turns)
         .on(reading::read_turn)
         .on(reading::list_events)

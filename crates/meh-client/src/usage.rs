@@ -148,13 +148,13 @@ pub struct Heavy {
     pub tokens: u64,
 }
 
-pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: u64) -> Used {
+pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, most: u64, now: u64) -> Used {
     const HEAVIEST: usize = 3;
     let mut by_thread: BTreeMap<ThreadId, (u64, String)> = BTreeMap::new();
     let days = days(now, most).into_iter();
     let mut by_day: BTreeMap<u64, u64> = days.map(|day| (day, 0)).collect();
     let (mut all, mut counted) = (0, vec![]);
-    for its in kept.iter().filter(|its| its.profile == id) {
+    for its in kept.used.iter().filter(|its| its.profile == id) {
         let Some(day) = by_day.get_mut(&words::start_of_day(its.since_ms)) else {
             continue;
         };
@@ -169,7 +169,9 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
     let mut heaviest: Vec<_> = by_thread
         .into_iter()
         .filter_map(|(thread, (tokens, project))| {
-            let title = index.threads.get(&thread)?.summary.title.clone();
+            let listed = index.threads.get(&thread);
+            let title = listed.map(|listed| &listed.summary.title);
+            let title = title.or_else(|| kept.titles.get(&thread))?.clone();
             Some(Heavy {
                 thread,
                 title,
@@ -292,6 +294,13 @@ mod tests {
         (bench, id)
     }
 
+    fn whole(used: &[usage::Used]) -> UsageKept {
+        UsageKept {
+            used: used.to_vec(),
+            ..UsageKept::default()
+        }
+    }
+
     fn on_a_day(
         bench: &Bench,
         profile: ProfileId,
@@ -327,7 +336,7 @@ mod tests {
             on_a_day(&bench, other, a, NOW, 9_000),
             on_a_day(&bench, id, a, NOW - 7 * words::DAY_MS, 70_000),
         ];
-        let used = used(&bench.index, &kept, id, 7, NOW);
+        let used = used(&bench.index, &whole(&kept), id, 7, NOW);
         assert_eq!((used.tokens, used.billed), (620, None));
         let heavy = used.heaviest.iter();
         let heavy: Vec<_> = heavy.map(|it| (it.title.as_str(), it.tokens)).collect();
@@ -437,8 +446,27 @@ mod tests {
             plan: None,
         });
         let kept = [on_a_day(&bench, id, ThreadId::made_at(9), NOW, 5)];
-        let used = used(&bench.index, &kept, id, 7, NOW);
+        let used = used(&bench.index, &whole(&kept), id, 7, NOW);
         assert_eq!((used.tokens, used.heaviest), (5, vec![]));
+    }
+
+    #[test]
+    fn a_thread_thats_not_on_the_list_comes_with_its_title() {
+        let (bench, id) = bench(Account::Subscription {
+            email: None,
+            plan: None,
+        });
+        let old = ThreadId::made_at(9);
+        let kept = UsageKept {
+            used: vec![on_a_day(&bench, id, old, NOW, 5)],
+            titles: [(old, "Fix the login".into())].into(),
+            ..UsageKept::default()
+        };
+        let used = used(&bench.index, &kept, id, 7, NOW);
+        let heavy = used.heaviest.iter();
+        let heavy: Vec<_> = heavy.map(|it| (it.thread, it.title.as_str())).collect();
+        assert_eq!(heavy, [(old, "Fix the login")]);
+        assert_eq!(used.heaviest[0].project, "api-server");
     }
 
     #[test]
@@ -452,7 +480,7 @@ mod tests {
             on_a_day(&bench, id, thread, NOW, 1),
             on_a_day(&bench, id, thread, NOW, 1),
         ];
-        let used = used(&bench.index, &kept, id, 7, NOW);
+        let used = used(&bench.index, &whole(&kept), id, 7, NOW);
         assert_eq!(used.billed.as_deref(), Some("$2.00"));
     }
 

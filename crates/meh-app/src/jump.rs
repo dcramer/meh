@@ -14,12 +14,17 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    link::Link,
     opening::{Opening, Screen},
-    search::{Found, Is, Looking, Quoted, Typed, groups},
+    search::{Found, Is, Looking, Typed, groups},
+    settings::is_an_older_gateways,
     sidebar::Place,
 };
-use meh_link::{client::ClientError, search::Results};
-use meh_proto::id::ThreadId;
+use meh_link::{
+    api::threads::{SearchThreads, SearchTitles, ThreadsFound},
+    client::ClientError,
+    search::Results,
+};
 use std::time::Duration;
 
 pub const ALL_BEFORE_YOU_TYPE: Pixels = px(460.);
@@ -28,7 +33,7 @@ const TYPING_RESTS: Duration = Duration::from_millis(120);
 pub struct Search {
     looking: Looking,
     trouble: Option<String>,
-    _asking: Task<()>,
+    _asking: Vec<Task<()>>,
 }
 
 impl Search {
@@ -61,17 +66,39 @@ impl Shell {
             list.search = Some(Search {
                 looking,
                 trouble: read.no_project,
-                _asking: Task::ready(()),
+                _asking: vec![],
             });
             return;
         }
-        let (Some(link), Some(search)) = (link, read.search()) else {
+        let (titles, said) = (read.titles(), read.search());
+        let Some(link) = link.filter(|_| titles.is_some() || said.is_some()) else {
             return;
         };
-        let asking = cx.spawn(async move |shell, cx| {
+        if said.is_none() {
+            looking.give_up();
+        }
+        let titles = titles.map(|titles| Self::ask_titles(&link, titles, cx));
+        let said = said.map(|said| Self::ask_what_was_said(link, said, cx));
+        list.search = Some(Search {
+            looking,
+            trouble: None,
+            _asking: titles.into_iter().chain(said).collect(),
+        });
+    }
+
+    fn ask_titles(link: &Link, titles: SearchTitles, cx: &mut Context<Self>) -> Task<()> {
+        let asked = link.ask(titles);
+        cx.spawn(async move |shell, cx| {
+            let answer = asked.await;
+            let _ = shell.update(cx, |shell, cx| shell.found_titles(answer, cx));
+        })
+    }
+
+    fn ask_what_was_said(link: Link, said: SearchThreads, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
             let opening = Opening::of(Screen::Search);
-            let mut answers = opening.within(|| link.search(search));
+            let mut answers = opening.within(|| link.search(said));
             let mut failed = false;
             while let Some(results) = answers.news.recv().await {
                 failed |= results.is_err();
@@ -84,17 +111,32 @@ impl Shell {
                 true => opening.failed("refused"),
                 false => opening.shown(),
             }
-        });
-        list.search = Some(Search {
-            looking,
-            trouble: None,
-            _asking: asking,
+        })
+    }
+
+    fn found_titles(&mut self, answer: Result<ThreadsFound, ClientError>, cx: &mut Context<Self>) {
+        let is_older = answer.as_ref().is_err_and(is_an_older_gateways);
+        let trouble = answer.as_ref().err().filter(|_| !is_older);
+        let trouble = trouble.map(|error| sentence(&self.hub.read(cx).why(error)));
+        self.finds(cx, |search| match answer {
+            Ok(found) => search.looking.found_titles(found),
+            Err(_) => search.trouble = trouble.or(search.trouble.take()),
         });
     }
 
     fn found(&mut self, results: Result<Results, ClientError>, cx: &mut Context<Self>) {
         let trouble = results.as_ref().err();
         let trouble = trouble.map(|error| sentence(&self.hub.read(cx).why(error)));
+        self.finds(cx, |search| {
+            search.trouble = trouble;
+            match results {
+                Ok(results) => search.looking.take(results),
+                Err(_) => search.looking.give_up(),
+            }
+        });
+    }
+
+    fn finds(&mut self, cx: &mut Context<Self>, more: impl FnOnce(&mut Search)) {
         let mut before = self.lines(cx);
         let Some(Over::List(list)) = &mut self.over else {
             return;
@@ -102,13 +144,10 @@ impl Shell {
         let Some(search) = &mut list.search else {
             return;
         };
-        search.trouble = trouble;
-        match results {
-            Ok(results) => search.looking.take(results),
-            Err(_) => search.looking.give_up(),
-        }
+        more(search);
         let chosen = list.chosen;
-        let chosen = (chosen < before.len()).then(|| before.swap_remove(chosen));
+        let is_first = next(&before, None, 1) == Some(chosen);
+        let chosen = (!is_first && chosen < before.len()).then(|| before.swap_remove(chosen));
         let lines = self.lines(cx);
         let same = |line: &Line| chosen.as_ref().is_some_and(|chosen| chosen.is_same(line));
         let chosen = lines.iter().position(same);
@@ -116,19 +155,6 @@ impl Shell {
             list.chosen = chosen.or_else(|| next(&lines, None, 1)).unwrap_or(0);
         }
         cx.notify();
-    }
-
-    fn go_to_said(
-        &mut self,
-        thread: ThreadId,
-        said: &Quoted,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.go(At::Thread(thread), window, cx);
-        self.page.update(cx, |page, _| {
-            page.find(thread, said.seq, said.words());
-        });
     }
 
     fn go_to_found(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
@@ -208,7 +234,7 @@ impl Shell {
         match (place, its.said) {
             (Place::Thread(thread), Some(said)) => Line {
                 then: Some(then(move |shell, window, cx| {
-                    shell.go_to_said(thread, &said, window, cx);
+                    shell.go_and_find(thread, said.seq, said.words(), window, cx);
                 })),
                 ..line
             },

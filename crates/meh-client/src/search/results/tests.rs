@@ -4,8 +4,11 @@ use crate::{
     search::tests::{found, hit},
     sidebar::tests::Bench,
 };
-use meh_link::search::By;
-use meh_proto::event::Archived;
+use meh_link::{
+    api::{Threads, threads::ThreadsFound},
+    search::{By, Results},
+};
+use meh_proto::{event::Archived, id::DeviceId};
 
 const MINUTE: u64 = 60_000;
 const NOW: u64 = 1_797_300_000_000;
@@ -202,4 +205,52 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
     assert_eq!(found("graph in:web", Some(api)), [place(web)]);
     assert_eq!(found("", Some(web)), [place(web)]);
     assert_eq!(found("", None), []);
+}
+
+#[test]
+fn a_thread_thats_not_on_the_list_is_found_as_if_it_were() {
+    let mut bench = Bench::new();
+    let old = bench.thread("Fix the login", |s| {
+        (s.last_active_ms, s.archived) = (NOW - 5 * MINUTE, Some(Archived::ByHand));
+    });
+    let below = bench.thread("Review the login", |s| {
+        s.parent = Some(old);
+        s.archived = Some(Archived::WithParent);
+    });
+    bench.thread("Ship the login", |_| {});
+    let shown = |bench: &Bench, typed, looking: &Looking| {
+        groups(&bench.index, typed, looking, &Pages::default(), NOW)
+    };
+    let whole = shown(&bench, "login", &Looking::default());
+    let threads: Threads = [old, below]
+        .into_iter()
+        .filter_map(|id| bench.index.threads.remove_entry(&id))
+        .collect();
+    let own = shown(&bench, "login", &Looking::default());
+    assert_eq!(titles(&own), [("Threads", vec!["Ship the login"])]);
+
+    let mut looking = Looking::default();
+    looking.start("login");
+    looking.found_titles(ThreadsFound {
+        threads: threads.clone(),
+    });
+    assert_eq!(shown(&bench, "login", &looking), whole);
+    let Is::Thread(its) = &shown(&bench, "review", &looking)[0].found[0].is else {
+        unreachable!()
+    };
+    assert_eq!(its.within, "Fix the login");
+    assert_eq!(shown(&bench, "zebra", &looking), []);
+
+    let mut looking = Looking::default();
+    looking.start("cookie");
+    looking.take(Results::Hits {
+        worker: DeviceId::made_at(1),
+        hits: vec![hit(old, By::You, "the cookie")],
+        threads,
+    });
+    let said = shown(&bench, "cookie", &looking);
+    assert_eq!(
+        titles(&said),
+        [("In the conversation", vec!["Fix the login"])]
+    );
 }

@@ -10,6 +10,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -357,12 +358,25 @@ impl Answers {
         }
     }
 
-    pub fn tidy(&mut self, index: &Index, gateway: DeviceId, now_ms: u64) {
+    pub fn threads(&self) -> impl Iterator<Item = ThreadId> {
+        self.all.iter().map(|answer| answer.thread)
+    }
+
+    pub fn tidy(
+        &mut self,
+        index: &Index,
+        not_known: &BTreeSet<ThreadId>,
+        gateway: DeviceId,
+        now_ms: u64,
+    ) {
         let before = self.all.len();
         self.all.retain(|answer| {
             let Some(listed) = index.threads.get(&answer.thread) else {
                 let is_old = now_ms.saturating_sub(answer.at_ms) > ELSEWHERE_FOR_MS;
-                return answer.gateway != gateway && !is_old;
+                return match answer.gateway == gateway {
+                    true => not_known.contains(&answer.thread),
+                    false => !is_old,
+                };
             };
             answer.now != Now::Arrived || listed.summary.question == Some(answer.question)
         });

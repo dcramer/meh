@@ -8,6 +8,7 @@ use crate::gateway::{
 use meh_link::{
     answer::read,
     api::{order, threads::SearchThreads},
+    find::with_those_above,
     search::{Hit, Results},
 };
 use meh_proto::id::DeviceId;
@@ -31,7 +32,17 @@ pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc:
         let out = out.clone();
         let asking = async move {
             let results = match searches_on(&gateway, &by, worker, search).await {
-                Ok(hits) => Results::Hits { worker, hits },
+                Ok(hits) => {
+                    let threads = gateway.with(|core| {
+                        let found = hits.iter().map(|hit| hit.thread);
+                        with_those_above(&core.view().index().threads, found)
+                    });
+                    Results::Hits {
+                        worker,
+                        hits,
+                        threads,
+                    }
+                }
                 Err(why) => {
                     tracing::debug!("couldn't search a device: {why}");
                     Results::NoAnswer { worker }

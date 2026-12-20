@@ -88,12 +88,14 @@ PUT    /v2/projects/{project}/folders/{device} admin    UseProjectFolder
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads
+GET    /v2/search/titles                read     SearchTitles
 POST   /v2/settings                     admin    ChangeSettings
 POST   /v2/skills/check                 admin    CheckSkills
 POST   /v2/skills/update                admin    UpdateSkills
 GET    /v2/threads                      read     ListThreads
 POST   /v2/threads                      operate  StartThread
 DELETE /v2/threads/{thread}             admin    DeleteThread
+GET    /v2/threads/{thread}             read     GetThread
 POST   /v2/threads/{thread}/archive     operate  ArchiveThread
 POST   /v2/threads/{thread}/archive-and-drop admin    ArchiveAndDrop
 GET    /v2/threads/{thread}/blobs/{blob} read     GetBlob

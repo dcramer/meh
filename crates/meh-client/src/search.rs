@@ -1,9 +1,12 @@
 mod preview;
 mod results;
 
-use crate::{sidebar::Place, words};
+use crate::{Named, sidebar::Place, words};
 use meh_link::{
-    api::{Index, Listed, threads::SearchThreads},
+    api::{
+        Index, Listed, Threads,
+        threads::{SearchThreads, SearchTitles, ThreadsFound},
+    },
     search::{By, Hit, Results, Searched, Words},
 };
 use meh_proto::id::{ProjectId, ThreadId};
@@ -14,6 +17,8 @@ use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
 const FEWEST_LETTERS: usize = 2;
 const MOST: usize = 30;
+const MOST_THREADS: usize = 8;
+const MOST_IN_A_PROJECT: usize = 50;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Typed {
@@ -52,12 +57,35 @@ impl Typed {
         })
     }
 
+    fn names_things(&self) -> bool {
+        self.file.is_none() && self.no_project.is_none()
+    }
+
+    pub fn titles(&self) -> Option<SearchTitles> {
+        let is_empty = self.words.is_empty() && self.project.is_none();
+        (self.names_things() && !is_empty).then(|| SearchTitles {
+            words: self.words.clone(),
+            project: self.project,
+            limit: Some(self.most_threads()),
+        })
+    }
+
+    fn most_threads(&self) -> usize {
+        match self.words.is_empty() {
+            true => MOST_IN_A_PROJECT,
+            false => MOST_THREADS,
+        }
+    }
+
     pub fn can_list(&self, index: &Index, place: Place) -> bool {
-        if self.file.is_some() || self.no_project.is_some() {
+        if !self.names_things() {
             return false;
         }
         self.project.is_none_or(|only| match place {
-            Place::Thread(thread) => index.threads[&thread].project == only,
+            Place::Thread(thread) => {
+                let listed = index.threads.get(&thread);
+                listed.is_some_and(|listed| listed.project == only)
+            }
             Place::Project(project)
             | Place::ProjectSettings(project)
             | Place::Extension(project, _) => project == only,
@@ -80,6 +108,10 @@ pub struct Looking {
     words: String,
     shown: Searched,
     coming: Searched,
+    titles: Threads,
+    said_in: Threads,
+    coming_in: Threads,
+    besides: Threads,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,13 +180,33 @@ impl Looking {
     pub fn start(&mut self, typed: &str) {
         typed.trim().clone_into(&mut self.words);
         self.coming = Searched::default();
+        self.coming_in = Threads::new();
         self.shown.is_done = false;
     }
 
+    pub fn knows<'a>(&'a self, index: &'a Index) -> Named<'a> {
+        Named::new(index, &self.besides)
+    }
+
+    pub fn found_titles(&mut self, found: ThreadsFound) {
+        self.titles = found.threads;
+        self.has_besides();
+    }
+
+    fn has_besides(&mut self) {
+        self.besides.clone_from(&self.titles);
+        self.besides.extend(self.said_in.clone());
+    }
+
     pub fn take(&mut self, results: Results) {
+        if let Results::Hits { threads, .. } = &results {
+            self.coming_in.extend(threads.clone());
+        }
         self.coming.take(results);
         if self.coming.is_done || !self.coming.hits.is_empty() {
             self.shown.clone_from(&self.coming);
+            self.said_in.clone_from(&self.coming_in);
+            self.has_besides();
         }
     }
 
@@ -174,9 +226,9 @@ impl Looking {
         let hits = hits.filter(|hit| !listed_already.contains(&hit.thread));
         let mut said: Vec<_> = hits
             .filter_map(|hit| {
-                let listed = index.threads.get(&hit.thread)?;
+                let listed = self.knows(index).get(hit.thread)?;
                 let line = Quoted::of(index, listed, &hit.best, now);
-                let found = found_thread(index, hit.thread, listed, Some(line), now);
+                let found = found_thread(index, self, hit.thread, listed, Some(line), now);
                 Some((listed.summary.last_active_ms, found))
             })
             .collect();
@@ -229,7 +281,12 @@ pub(crate) mod tests {
         let worker = DeviceId::made_at(1);
         let mut looking = Looking::default();
         looking.start("words");
-        looking.take(Results::Hits { worker, hits });
+        let threads = Threads::new();
+        looking.take(Results::Hits {
+            worker,
+            hits,
+            threads,
+        });
         looking.take(Results::Done);
         looking
     }
@@ -238,6 +295,7 @@ pub(crate) mod tests {
         Results::Hits {
             worker: DeviceId::made_at(1),
             hits: vec![hit(ThreadId::made_at(1), By::You, line)],
+            threads: Threads::new(),
         }
     }
 
@@ -290,6 +348,21 @@ pub(crate) mod tests {
         assert!(!asks("in:api file:r"));
         assert!(asks("re"));
         assert!(asks("file:re"));
+    }
+
+    #[test]
+    fn titles_are_worth_asking_for_from_the_first_letter() {
+        let mut bench = Bench::new();
+        let api = bench.another_project("api");
+        let asks = |typed| {
+            let titles = Typed::read(&bench.index, typed).titles()?;
+            Some((titles.words, titles.project))
+        };
+        assert_eq!(asks(" r "), Some(("r".into(), None)));
+        assert_eq!(asks("in:api"), Some((String::new(), Some(api))));
+        for nothing in ["", "in:web r", "file:due.rs r"] {
+            assert_eq!(asks(nothing), None, "{nothing}");
+        }
     }
 
     #[test]

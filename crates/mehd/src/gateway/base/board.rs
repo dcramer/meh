@@ -1,7 +1,13 @@
+mod listed;
+
 use crate::now_ms;
-use meh_link::api::{Index, News, States};
-use meh_proto::id::DeviceId;
-use std::ops::Deref;
+use listed::ForApps;
+use meh_link::api::{Index, Listed, News, States, Threads};
+use meh_proto::id::{DeviceId, ThreadId};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Deref,
+};
 use tokio::sync::broadcast;
 
 const NEWS_HELD: usize = 1024;
@@ -11,6 +17,8 @@ pub type Heard = (Option<DeviceId>, News);
 pub struct Board {
     index: Index,
     news: broadcast::Sender<Heard>,
+    for_apps: ForApps,
+    asked_for: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
 }
 
 impl Board {
@@ -18,7 +26,12 @@ impl Board {
         let (news, _) = broadcast::channel(NEWS_HELD);
         let states = Some(States::of(&index, now_ms()));
         let index = Index { states, ..index };
-        Self { index, news }
+        Self {
+            for_apps: ForApps::of(&index, now_ms()),
+            index,
+            news,
+            asked_for: BTreeMap::new(),
+        }
     }
 
     pub fn show(&mut self, news: News) {
@@ -27,13 +40,73 @@ impl Board {
         states.into_iter().for_each(|state| self.tell_all(state));
     }
 
-    pub fn show_states_at(&mut self, now_ms: u64) {
+    pub fn show_whats_due(&mut self, now_ms: u64) {
         let states = self.index.states_that_changed(now_ms);
         states.into_iter().for_each(|state| self.tell_all(state));
+        let changed = self.for_apps.settle_all(&self.index, now_ms);
+        self.says_whats_listed(changed);
     }
 
     fn tell_all(&mut self, news: News) {
-        self.index.apply(news.clone());
+        match news {
+            News::Thread { thread, listed } => self.put(thread, Some(listed)),
+            News::ThreadGone { thread } => self.put(thread, None),
+            News::Notified { thread, .. } => {
+                self.index.apply(news.clone());
+                self.settle([thread]);
+                self.say(news);
+            }
+            news => {
+                self.index.apply(news.clone());
+                self.say(news);
+            }
+        }
+    }
+
+    fn put(&mut self, thread: ThreadId, listed: Option<Box<Listed>>) {
+        let was = self.index.threads.get(&thread);
+        let around = self.for_apps.is_put(thread, was, listed.as_deref());
+        let was_listed = self.for_apps.has(thread);
+        self.index.apply(match listed.clone() {
+            Some(listed) => News::Thread { thread, listed },
+            None => News::ThreadGone { thread },
+        });
+        let came = self.settle(around).contains(&thread);
+        match listed {
+            _ if came => {}
+            Some(listed) if self.for_apps.has(thread) => self.say(News::Thread { thread, listed }),
+            None if was_listed => self.say(News::ThreadGone { thread }),
+            listed => self.tell_who_asked(thread, listed),
+        }
+    }
+
+    fn settle(&mut self, around: impl IntoIterator<Item = ThreadId>) -> Vec<ThreadId> {
+        let changed = self.for_apps.settle(&self.index, around, now_ms());
+        let came = changed.came.clone();
+        self.says_whats_listed(changed);
+        came
+    }
+
+    fn says_whats_listed(&self, changed: listed::Changed) {
+        for thread in changed.came {
+            let listed = Box::new(self.index.threads[&thread].clone());
+            self.say(News::Thread { thread, listed });
+        }
+        if !changed.left.is_empty() {
+            let threads = changed.left;
+            self.say(News::LeftTheList { threads });
+        }
+    }
+
+    fn tell_who_asked(&self, thread: ThreadId, listed: Option<Box<Listed>>) {
+        let who = self.asked_for.iter();
+        for (app, _) in who.filter(|(_, its)| its.contains(&thread)) {
+            let listed = listed.clone();
+            self.tell(*app, News::NotOnTheList { thread, listed });
+        }
+    }
+
+    fn say(&self, news: News) {
         let _ = self.news.send((None, news));
     }
 
@@ -41,8 +114,35 @@ impl Board {
         let _ = self.news.send((Some(client), news));
     }
 
-    pub fn follow(&self) -> (Index, broadcast::Receiver<Heard>) {
-        (self.index.clone(), self.news.subscribe())
+    pub fn follow(&mut self) -> (Index, broadcast::Receiver<Heard>) {
+        (self.for_apps(), self.news.subscribe())
+    }
+
+    pub fn for_apps(&mut self) -> Index {
+        let all = std::mem::take(&mut self.index.threads);
+        let mut index = self.index.clone();
+        index.threads = self.for_apps.only(&all);
+        self.index.threads = all;
+        index
+    }
+
+    pub fn is_listed(&self, thread: ThreadId) -> bool {
+        self.for_apps.has(thread)
+    }
+
+    pub fn asks_for(&mut self, app: DeviceId, thread: ThreadId) -> Threads {
+        let family = self.for_apps.family(&self.index.threads, thread);
+        if self.index.apps.get(&app).is_some_and(|its| its.online) {
+            let its = self.asked_for.entry(app).or_default();
+            its.extend(&family);
+        }
+        let all = family.into_iter();
+        all.map(|id| (id, self.index.threads[&id].clone()))
+            .collect()
+    }
+
+    pub fn asks_no_more(&mut self, app: DeviceId) {
+        self.asked_for.remove(&app);
     }
 
     pub fn index_mut(&mut self) -> &mut Index {
@@ -153,9 +253,9 @@ mod tests {
         let room = |board: &Board| board.profile(profile, now).room.clone();
         assert_eq!(room(&board), Room::Out { until_ms });
         let (_, mut news) = board.follow();
-        board.show_states_at(until_ms - 1);
+        board.show_whats_due(until_ms - 1);
         assert_eq!(told(&mut news), []);
-        board.show_states_at(until_ms);
+        board.show_whats_due(until_ms);
         assert_eq!(told(&mut news).len(), 1);
         assert_eq!(room(&board), Room::Unknown);
     }

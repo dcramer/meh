@@ -63,7 +63,7 @@ mod page_types;
 
 pub use meh_link::servers;
 
-use meh_link::api::Index;
+use meh_link::api::{Index, Listed, Threads};
 use meh_proto::id::{ProjectId, ThreadId};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -81,10 +81,40 @@ pub fn path(index: &Index, thread: ThreadId) -> Option<(String, String)> {
     ))
 }
 
+static NONE: Threads = Threads::new();
+
+#[derive(Clone, Copy)]
+pub struct Named<'a> {
+    index: &'a Index,
+    besides: &'a Threads,
+}
+
+impl<'a> Named<'a> {
+    pub fn new(index: &'a Index, besides: &'a Threads) -> Self {
+        Self { index, besides }
+    }
+
+    pub fn get(self, thread: ThreadId) -> Option<&'a Listed> {
+        let listed = self.index.threads.get(&thread);
+        listed.or_else(|| self.besides.get(&thread))
+    }
+
+    pub fn all(self) -> impl Iterator<Item = (ThreadId, &'a Listed)> {
+        let besides = self.besides.iter();
+        let besides = besides.filter(move |(id, _)| !self.index.threads.contains_key(id));
+        let all = self.index.threads.iter().chain(besides);
+        all.map(|(id, listed)| (*id, listed))
+    }
+
+    pub fn parent(self, thread: ThreadId) -> Option<(ThreadId, String)> {
+        let parent = self.get(thread)?.summary.parent?;
+        let title = self.get(parent)?.summary.title.clone();
+        Some((parent, title))
+    }
+}
+
 pub fn parent(index: &Index, thread: ThreadId) -> Option<(ThreadId, String)> {
-    let parent = index.threads.get(&thread)?.summary.parent?;
-    let title = index.threads.get(&parent)?.summary.title.clone();
-    Some((parent, title))
+    Named::new(index, &NONE).parent(thread)
 }
 
 pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {

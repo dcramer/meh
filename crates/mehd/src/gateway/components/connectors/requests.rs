@@ -117,9 +117,13 @@ fn of_a_service(view: &View, connector: Whose, most: usize) -> Option<Result<Con
         let worker = view.index().threads.get(&call.thread)?.worker;
         cleaned(view, worker, call, now)
     };
-    Some(kept.map(|calls| ConnectorCalls {
-        calls: calls.into_iter().filter_map(told).collect(),
-        silent: vec![],
+    Some(kept.map(|calls| {
+        let calls: Vec<_> = calls.into_iter().filter_map(told).collect();
+        ConnectorCalls {
+            not_on_the_list: view.not_on_the_list(calls.iter().map(|its| its.call.thread)),
+            calls,
+            silent: vec![],
+        }
     }))
 }
 
@@ -180,6 +184,7 @@ pub async fn get_connector_calls(
         all.calls.sort_by_key(|its| Reverse(its.call.at_ms));
         all.calls.truncate(most);
         all.silent.sort();
+        all.not_on_the_list = view.not_on_the_list(all.calls.iter().map(|its| its.call.thread));
         all
     }))
 }
@@ -298,7 +303,7 @@ mod tests {
             order,
             &[call(others, 7), call(ThreadId::made_at(1), 6)],
         );
-        let ConnectorCalls { calls, silent } = asked.await.unwrap().unwrap();
+        let ConnectorCalls { calls, silent, .. } = asked.await.unwrap().unwrap();
         let from: Vec<_> = calls
             .iter()
             .map(|its| (its.worker, its.call.thread))
@@ -314,7 +319,7 @@ mod tests {
         let asked = ask();
         let order = is_asked(&mut one).await;
         one.answers(gateway, order, &[call(its, 3)]);
-        let ConnectorCalls { calls, silent } = asked.await.unwrap().unwrap();
+        let ConnectorCalls { calls, silent, .. } = asked.await.unwrap().unwrap();
         assert_eq!((calls.len(), silent), (1, vec![other.id]));
 
         let asked = ask();

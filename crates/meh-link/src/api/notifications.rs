@@ -1,4 +1,4 @@
-use super::endpoint::endpoint;
+use super::{Threads, endpoint::endpoint};
 use meh_proto::{event::Archived, id::ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -77,11 +77,13 @@ pub struct ListNotifications {
     pub limit: Option<usize>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationPage {
     pub items: Vec<Notification>,
     #[serde(default)]
     pub next: Option<String>,
+    #[serde(default)]
+    pub not_on_the_list: Threads,
 }
 
 endpoint!(ListNotifications: GET "/v2/notifications" (), Read => NotificationPage);

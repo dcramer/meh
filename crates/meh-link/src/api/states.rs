@@ -65,6 +65,8 @@ fn could_change_any(news: &News) -> bool {
         | News::NeedsGitHub { .. }
         | News::Thread { .. }
         | News::ThreadGone { .. }
+        | News::LeftTheList { .. }
+        | News::NotOnTheList { .. }
         | News::SignIns { .. }
         | News::Icons { .. }
         | News::ConnectorTools { .. }

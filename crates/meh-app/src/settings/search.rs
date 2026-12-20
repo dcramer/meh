@@ -4,10 +4,11 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    find::{is_many, score},
+    find::is_many,
     pleasantries::{Moment, say},
     sidebar::Page,
 };
+use meh_link::find::score;
 use std::collections::BTreeMap;
 
 pub type Searches = BTreeMap<&'static str, Entity<InputState>>;

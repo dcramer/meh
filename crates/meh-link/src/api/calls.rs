@@ -1,4 +1,4 @@
-use super::endpoint::endpoint;
+use super::{Threads, endpoint::endpoint};
 use crate::shared::Whose;
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
@@ -24,11 +24,12 @@ pub struct OnADevice {
     pub call: Call,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConnectorCalls {
     pub calls: Vec<OnADevice>,
     pub silent: Vec<DeviceId>,
+    pub not_on_the_list: Threads,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

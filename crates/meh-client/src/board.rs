@@ -1,3 +1,5 @@
+mod beside;
+
 use crate::{
     answers::{self, Answer, Answers, Found, Why, Writing},
     changes::{Change, Shown},
@@ -8,12 +10,13 @@ use crate::{
     settings::{By, Queue, Waiting, Wanted, Went, is_an_older_gateways},
     to_thread::ToThread,
 };
+use beside::Beside;
 use meh_link::{
     api::{
         Endpoint, ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
-        threads::{AnswerQuestion, ReadThread},
+        threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
     },
     client::ClientError,
     shared::State,
@@ -23,7 +26,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
@@ -31,7 +34,10 @@ use tokio::sync::{
 use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
+const ASKS_FOR_A_THREAD_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
+
+pub use beside::Brought;
 
 pub struct Board {
     pub index: Shown,
@@ -45,6 +51,7 @@ pub struct Board {
     unread_again: Vec<u64>,
     answers: Answers,
     has_changed: bool,
+    beside: Beside,
 }
 
 pub struct Happened(What);
@@ -57,6 +64,8 @@ enum What {
     AnswerWent(u64, Result<(), ClientError>),
     AnswerLooked(u64, Result<Found, ClientError>),
     Looks,
+    Came(ThreadId, Result<ThreadsFound, ClientError>),
+    AsksAgain(ThreadId),
     Notice(Notice),
 }
 
@@ -138,6 +147,7 @@ impl Board {
             unread_again: vec![],
             answers,
             has_changed: false,
+            beside: Beside::default(),
         };
         (board, happened)
     }
@@ -308,7 +318,7 @@ impl Board {
         &self.answers
     }
 
-    fn settle_answers(&mut self, link: &Link) {
+    fn settle_answers(&mut self, link: &Link, not_known: &BTreeSet<ThreadId>) {
         let now = now_ms();
         for notice in self.answers.gives_back(now) {
             let notice = self.about_an_answer(notice);
@@ -318,7 +328,7 @@ impl Board {
             return;
         }
         let (own, gateway) = (link.paired().device, link.paired().gateway);
-        self.answers.tidy(&self.index, gateway, now);
+        self.answers.tidy(&self.index, not_known, gateway, now);
         for look in self.answers.looks(gateway, own, now) {
             let (number, happens) = (look.number, self.happens.clone());
             let looking = look.run(link.clone());
@@ -414,8 +424,41 @@ impl Board {
             self.settings.is_back();
             self.answers.is_back();
         }
-        self.index.beneath(|index| index.apply(news));
+        let beside = &mut self.beside;
+        self.index.beneath(|index| beside.hears(index, news));
         self.send_what_waits();
+    }
+
+    pub fn has_open(&mut self, threads: BTreeSet<ThreadId>) {
+        if self.beside.is_open(threads) {
+            self.has_changed = true;
+            self.bring_whats_needed();
+        }
+    }
+
+    pub fn brought(&self, thread: ThreadId) -> Brought<'_> {
+        self.beside.brought(&self.index, thread)
+    }
+
+    pub fn asks_again_for(&mut self, thread: ThreadId) {
+        self.beside.tries_again(thread);
+        self.bring_whats_needed();
+    }
+
+    fn bring_whats_needed(&mut self) {
+        let waits = self.outbox.threads().chain(self.answers.threads());
+        let (waits, beside) = (waits.collect(), &mut self.beside);
+        self.index.beneath(|index| beside.needs(index, waits));
+        let Some(link) = self.link.clone().filter(|_| self.is_online) else {
+            return;
+        };
+        for thread in self.beside.asks(&self.index) {
+            let (asked, happens) = (link.ask(GetThread { thread }), self.happens.clone());
+            link.spawn(async move {
+                let came = What::Came(thread, asked.await);
+                let _ = happens.send(Happened(came));
+            });
+        }
     }
 
     pub fn is_cut_off(&mut self) {
@@ -433,6 +476,7 @@ impl Board {
 
     pub fn starts_over(&mut self) {
         self.index.start_over();
+        self.beside.start_over();
         self.settings.start_over();
         self.unread_again.clear();
     }
@@ -549,11 +593,16 @@ impl Board {
     }
 
     pub fn send_what_waits(&mut self) {
+        self.bring_whats_needed();
+        let not_known = self.beside.not_known(&self.index);
         if let Some(link) = self.link.clone().filter(|_| self.is_online) {
             let gateway = link.paired().gateway;
             let now = now_ms();
             let outbox = &mut self.outbox;
-            for gone in self.index.beneath(|index| outbox.tidy(index, gateway, now)) {
+            for gone in self
+                .index
+                .beneath(|index| outbox.tidy(index, &not_known, gateway, now))
+            {
                 let (what, why) = match gone {
                     Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
                     Gone::Project => ("Couldn't start your thread", "its project was removed"),
@@ -567,7 +616,7 @@ impl Board {
             self.send_a_setting(&link);
         }
         if let Some(link) = self.link.clone() {
-            self.settle_answers(&link);
+            self.settle_answers(&link, &not_known);
             self.look_again_soon(&link);
         }
         if let Some(error) = self.outbox.couldnt_keep() {
@@ -671,6 +720,26 @@ impl Board {
             What::AnswerLooked(number, found) => {
                 let notice = self.answers.looked(number, found, now_ms());
                 self.settled(notice)
+            }
+            What::Came(thread, answer) => {
+                let answer = answer.map(|found| found.threads);
+                let beside = &mut self.beside;
+                self.index
+                    .beneath(|index| beside.came(index, thread, answer));
+                self.has_changed = true;
+                if let Some(link) = self.link.as_ref().filter(|_| beside.has_failed(thread)) {
+                    let happens = self.happens.clone();
+                    link.spawn(async move {
+                        tokio::time::sleep(ASKS_FOR_A_THREAD_AGAIN_AFTER).await;
+                        let _ = happens.send(Happened(What::AsksAgain(thread)));
+                    });
+                }
+                self.send_what_waits();
+                vec![]
+            }
+            What::AsksAgain(thread) => {
+                self.asks_again_for(thread);
+                vec![]
             }
             What::Notice(notice) => vec![notice],
             What::Looks => {

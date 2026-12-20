@@ -25,14 +25,15 @@ use super::{
 use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
-        Hidden, Index, Lent, News, Scope, What, mcp,
+        Hidden, Index, Lent, News, Scope, Threads, What, mcp,
         members::{ReplaceDevice, SignIn},
         order,
     },
+    find::with_those_above,
     pairing::Bytes,
     shared::{self, Whose, setting::Setting},
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::broadcast::Receiver;
@@ -481,16 +482,33 @@ impl View<'_> {
         may.is_ok()
     }
 
-    pub fn follow(&self) -> (Index, Receiver<Heard>) {
+    pub fn follow(&mut self) -> (Index, Receiver<Heard>) {
         self.board.follow()
+    }
+
+    pub fn for_apps(&mut self) -> Index {
+        self.board.for_apps()
+    }
+
+    pub fn not_on_the_list(&self, named: impl IntoIterator<Item = ThreadId>) -> Threads {
+        let its = named.into_iter().filter(|id| !self.board.is_listed(*id));
+        with_those_above(&self.board.threads, its)
+    }
+
+    pub fn asks_for(&mut self, app: DeviceId, thread: ThreadId) -> Threads {
+        self.board.asks_for(app, thread)
+    }
+
+    pub fn asks_no_more(&mut self, app: DeviceId) {
+        self.board.asks_no_more(app);
     }
 
     pub fn show(&mut self, news: News) {
         self.board.show(news);
     }
 
-    pub fn show_states_at(&mut self, now_ms: u64) {
-        self.board.show_states_at(now_ms);
+    pub fn show_whats_due(&mut self, now_ms: u64) {
+        self.board.show_whats_due(now_ms);
     }
 
     pub fn links_as(&self, worker: DeviceId) -> mcp::Links {

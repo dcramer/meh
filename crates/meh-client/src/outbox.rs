@@ -752,7 +752,18 @@ impl Outbox {
         its.now.unsaved.clone()
     }
 
-    pub fn tidy(&mut self, index: &Index, gateway: DeviceId, now_ms: u64) -> Vec<Gone> {
+    pub fn threads(&self) -> impl Iterator<Item = ThreadId> {
+        let to_one = self.all.iter().filter(|unsent| unsent.starts().is_none());
+        to_one.map(Unsent::thread)
+    }
+
+    pub fn tidy(
+        &mut self,
+        index: &Index,
+        not_known: &BTreeSet<ThreadId>,
+        gateway: DeviceId,
+        now_ms: u64,
+    ) -> Vec<Gone> {
         for unsent in &mut self.all {
             let has_moved = unsent.gateway != gateway && unsent.belongs_in(index);
             if has_moved && unsent.now.arrived_ms.is_none() {
@@ -780,7 +791,11 @@ impl Outbox {
                 if never_came && !unsent.now.is_going {
                     return true;
                 }
-                let is_kept = is_here || unsent.now.is_going || unsent.now.arrived_ms.is_some();
+                let may_be_here = unsent.gateway == gateway && not_known.contains(&unsent.thread());
+                let is_kept = is_here
+                    || may_be_here
+                    || unsent.now.is_going
+                    || unsent.now.arrived_ms.is_some();
                 !is_kept && (unsent.gateway == gateway || is_old)
             })
             .collect();

@@ -152,6 +152,14 @@ impl View {
         }
     }
 
+    pub fn threads(&self) -> Vec<ThreadId> {
+        match self {
+            Self::Column { children } => children.iter().flat_map(Self::threads).collect(),
+            Self::Graph { boxes } => boxes.iter().filter_map(|it| it.thread).collect(),
+            _ => vec![],
+        }
+    }
+
     pub fn has_actions(&self) -> bool {
         let acts = |button: &Button| matches!(button.does, Does::Action(_));
         match self {

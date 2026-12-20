@@ -16,7 +16,7 @@ const TALLEST: f32 = 56.;
 impl Shell {
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
         let hub = self.hub.read(cx);
-        let kept = &hub.usage.known()?.used;
+        let kept = hub.usage.known()?;
         let now = meh_client::now_ms();
         Some(usage::used(&hub.index, kept, id, DAYS_SHOWN, now))
     }

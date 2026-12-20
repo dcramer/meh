@@ -829,6 +829,14 @@ mod tests {
     }
 
     #[test]
+    fn an_older_gateway_is_known_by_what_an_ask_says() {
+        let code = meh_link::api::ErrorCode::UnknownRequest;
+        let message = "no such request".into();
+        let error = name_an_older_gateway(ClientError::Refused { code, message }, &maximus());
+        assert!(crate::settings::is_an_older_gateways(&error), "{error}");
+    }
+
+    #[test]
     fn an_older_gateway_that_cant_do_it_is_named() {
         let said = |code| {
             let message = "no".into();

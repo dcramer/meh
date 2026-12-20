@@ -141,7 +141,7 @@ fn one_that_arrives_after_its_words_were_back_takes_them_along() {
         let thread = bench.thread("a", asks);
         let number = answers.add(says(thread, question(1), "Yes"), NOW);
         went(&mut answers, number, ClientError::Lost);
-        answers.tidy(&bench.index, gateway(), NOW);
+        answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
         assert_eq!(looks(&mut answers, NOW).len(), 1);
         let notice = answers.looked(number, Ok(Found::Nothing), NOW);
         let Some(Notice::Back(_, Why::Failed { is_certain, .. })) = notice else {
@@ -152,7 +152,7 @@ fn one_that_arrives_after_its_words_were_back_takes_them_along() {
 
         let listed = bench.index.threads.get_mut(&thread).unwrap();
         listed.summary.question = None;
-        answers.tidy(&bench.index, gateway(), NOW);
+        answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
         assert_eq!(answers.looked(number, Ok(Found::Nothing), NOW), None);
         assert_eq!(looks(&mut answers, NOW).len(), 1, "that began before");
         let notice = answers.looked(number, Ok(found), NOW);
@@ -233,11 +233,11 @@ fn one_that_arrived_is_on_its_way_until_the_list_says_so() {
     let number = answers.add(says(thread, question(1), "Yes"), NOW);
     answers.went(number, Ok(()), ToString::to_string, NOW);
     assert!(!file(&home.0).exists());
-    answers.tidy(&bench.index, gateway(), NOW);
+    answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
     assert!(answers.on_its_way(thread).is_some());
     let listed = bench.index.threads.get_mut(&thread).unwrap();
     listed.summary.question = Some(question(2));
-    answers.tidy(&bench.index, gateway(), NOW);
+    answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
     assert!(answers.on_its_way(thread).is_none());
 }
 
@@ -251,12 +251,12 @@ fn an_answer_moves_with_its_thread_and_goes_when_thats_deleted() {
     went(&mut answers, number, ClientError::Lost);
     let other = DeviceId::made_at(9);
     assert_eq!(answers.looks(other, own(), NOW).len(), 0);
-    answers.tidy(&bench.index, other, NOW);
+    answers.tidy(&bench.index, &BTreeSet::new(), other, NOW);
     assert_eq!(answers.looks(other, own(), NOW).len(), 1);
     bench.index.threads.clear();
-    answers.tidy(&bench.index, gateway(), NOW);
+    answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
     assert!(answers.is_going(question(1)), "that's another gateway");
-    answers.tidy(&bench.index, other, NOW);
+    answers.tidy(&bench.index, &BTreeSet::new(), other, NOW);
     assert!(!answers.is_going(question(1)));
 }
 

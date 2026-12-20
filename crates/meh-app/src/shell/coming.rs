@@ -1,0 +1,112 @@
+use super::{At, Shell};
+use crate::hub::Status;
+use gpui_kit::*;
+use meh_client::board::Brought;
+use meh_proto::id::ThreadId;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    Someone,
+    Step { back: bool },
+    Itself,
+}
+
+pub(super) struct Coming {
+    thread: ThreadId,
+    by: By,
+    finds: Option<(u64, Vec<String>)>,
+}
+
+impl Shell {
+    pub(super) fn waits_for(
+        &mut self,
+        thread: ThreadId,
+        by: By,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.over = None;
+        self.coming = Some(Coming {
+            thread,
+            by,
+            finds: None,
+        });
+        self.tell_whats_open(window, cx);
+        self.hub
+            .update(cx, |hub, _| hub.board.asks_again_for(thread));
+        self.see_if_it_came(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn see_if_it_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.coming.as_ref().map(|coming| coming.thread) else {
+            return;
+        };
+        let hub = self.hub.read(cx);
+        let cut_off = || format!("can't reach {}", hub.gateway_name());
+        let (is_gone, why) = match (hub.brought(thread), &hub.status) {
+            (Brought::Here, _) => return self.it_came(window, cx),
+            (Brought::NotThere, _) => (true, "it was deleted".into()),
+            (Brought::Failed(error), _) => (false, hub.why(error)),
+            (Brought::Coming, Status::Connecting | Status::Online) => return,
+            (Brought::Coming, _) => (false, cut_off()),
+        };
+        let Some(coming) = self.coming.take() else {
+            return;
+        };
+        if is_gone {
+            let is_it = |at: &At| *at == At::Thread(thread);
+            self.back.retain(|at| !is_it(at));
+            self.forward.retain(|at| !is_it(at));
+        }
+        self.tell_whats_open(window, cx);
+        match coming.by {
+            By::Step { back } if is_gone => self.step(back, window, cx),
+            By::Someone | By::Step { .. } => self.failed("Couldn't open that thread", &why, cx),
+            By::Itself => {}
+        }
+    }
+
+    fn it_came(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Coming { thread, by, finds }) = self.coming.take() else {
+            return;
+        };
+        match by {
+            By::Step { back } => self.step(back, window, cx),
+            By::Someone | By::Itself => self.go(At::Thread(thread), window, cx),
+        }
+        if let Some((seq, words)) = finds {
+            self.page
+                .update(cx, |page, _| page.find(thread, seq, words));
+        }
+    }
+
+    pub fn go_and_find(
+        &mut self,
+        thread: ThreadId,
+        seq: u64,
+        words: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go(At::Thread(thread), window, cx);
+        match &mut self.coming {
+            Some(coming) => coming.finds = Some((seq, words)),
+            None => self
+                .page
+                .update(cx, |page, _| page.find(thread, seq, words)),
+        }
+    }
+
+    pub fn tell_whats_open(&self, window: &Window, cx: &mut Context<Self>) {
+        let coming = self.coming.as_ref().map(|coming| coming.thread);
+        let last = self.back.iter().rev().find_map(|at| at.thread());
+        let open = [self.at.thread(), coming, last];
+        let drawn = self.side.shows_threads();
+        let open: BTreeSet<_> = open.into_iter().flatten().chain(drawn).collect();
+        let window = window.window_handle().window_id();
+        self.hub
+            .update(cx, |hub, cx| hub.has_open(window, open, cx));
+    }
+}

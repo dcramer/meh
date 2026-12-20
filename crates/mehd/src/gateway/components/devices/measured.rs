@@ -87,8 +87,12 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
     });
     let mut cleaned = measured.cleaned;
     cleaned.retain(|it| runs_there(&it.thread));
+    let threads: Vec<_> = threads.collect();
+    let named = threads.iter().map(|its| its.thread);
+    let named = named.chain(cleaned.iter().map(|its| its.thread));
     Ok(LoadReport {
-        threads: threads.collect(),
+        not_on_the_list: view.not_on_the_list(named),
+        threads,
         moments: view.read(|db| moments(db, worker, now_ms))?,
         load: measured.load,
         cleaned,

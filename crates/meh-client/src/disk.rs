@@ -1,5 +1,5 @@
 use crate::{
-    project_name,
+    Named, project_name,
     words::{ago, all, bytes, count, day, local, span},
 };
 use meh_link::{
@@ -127,8 +127,9 @@ pub fn biggest(index: &Index, report: &LoadReport, now_ms: u64) -> Vec<Big> {
     let mut threads: Vec<_> = report.threads.iter().collect();
     threads.retain(|its| its.taken.all_bytes() >= WORTH_SAYING);
     threads.sort_by_key(|its| Reverse(its.taken.all_bytes()));
+    let named = Named::new(index, &report.not_on_the_list);
     let big = threads.into_iter().filter_map(|its| {
-        let listed = index.threads.get(&its.thread)?;
+        let listed = named.get(its.thread)?;
         let project = project_name(index, listed.project);
         let size = bytes(its.taken.all_bytes());
         Some(Big {
@@ -196,8 +197,9 @@ pub fn cleaned_up(
         freed_on(&its, at_ms.unwrap_or(now_ms - back * DAY_MS), now_ms)
     });
     let days = days.collect();
+    let named = Named::new(index, &report.not_on_the_list);
     let newest = recent.iter().rev().filter_map(|it| {
-        let title = index.threads.get(&it.thread)?.summary.title.clone();
+        let title = named.get(it.thread)?.summary.title.clone();
         let what = it.extensions.iter().map(|id| name_of(id));
         let what: Vec<_> = std::iter::once("Worktree".to_owned()).chain(what).collect();
         let back = if it.came_back {

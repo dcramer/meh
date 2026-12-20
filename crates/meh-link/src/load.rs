@@ -1,4 +1,7 @@
-use crate::disk::{CleanUp, Taken};
+use crate::{
+    api::Threads,
+    disk::{CleanUp, Taken},
+};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -49,6 +52,7 @@ pub struct LoadReport {
     pub moments: Vec<Moment>,
     pub threads: Vec<ThreadLoad>,
     pub cleaned: Vec<CleanUp>,
+    pub not_on_the_list: Threads,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

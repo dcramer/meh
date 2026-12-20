@@ -291,7 +291,12 @@ fn page(view: &View, after: Option<&str>, limit: usize) -> Result<NotificationPa
     let has_more = items.len() > limit;
     items.truncate(limit);
     let next = items.last().filter(|_| has_more).map(|is| is.id.clone());
-    Ok(NotificationPage { items, next })
+    let not_on_the_list = view.not_on_the_list(items.iter().map(|is| is.thread));
+    Ok(NotificationPage {
+        items,
+        next,
+        not_on_the_list,
+    })
 }
 
 pub fn may_have_old(view: &mut View, now_ms: u64) -> bool {

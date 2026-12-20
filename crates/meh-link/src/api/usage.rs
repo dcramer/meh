@@ -74,6 +74,7 @@ pub struct UsageKept {
     pub used: Vec<Used>,
     pub devices: BTreeSet<DeviceId>,
     pub readings: BTreeMap<ProfileId, Vec<Reading>>,
+    pub titles: BTreeMap<ThreadId, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
