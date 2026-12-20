@@ -1399,7 +1399,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
         title: "Another".into(),
     };
     let content = vec![Block::text("one too many")];
-    let send = Command::Send {
+    let send = || Command::Send {
         seen: None,
         id: None,
         content: content.clone(),
@@ -1407,7 +1407,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
         from: Some(from.clone()),
         traceparent: None,
     };
-    bench.worker.ask(thread, send).await.unwrap();
+    bench.worker.ask(thread, send()).await.unwrap();
     let told = format!("\"Another\" wrote to it. {}", waits_for_you());
     assert_eq!(bench.told_that_it_waits().await, told);
     let log = bench.worker.after(thread, 0, 100).unwrap();
@@ -1415,18 +1415,27 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
         EventKind::UserMessage { content, from, .. } => Some((content.clone(), from.clone())),
         _ => None,
     });
-    assert_eq!(said, Some((content, Some(from))), "you can read it");
+    assert_eq!(
+        said,
+        Some((content.clone(), Some(from.clone()))),
+        "you can read it"
+    );
     assert_eq!(log.last().unwrap().kind, held());
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.mark(), Mark::Idle);
     assert!(!summary.as_stored().due && summary.unread.is_some());
     assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
+    assert!(summary.waiting_since_ms.is_some());
+    bench.worker.ask(thread, send()).await.unwrap();
+    let again = bench.worker.summary(thread).unwrap();
+    assert!(again.seq > summary.seq);
+    assert_eq!(again.waiting_since_ms, summary.waiting_since_ms);
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     assert_eq!(
         bench.fake.heard()[TURNS_ALONE + 1],
-        "send one too many+go on"
+        "send one too many+one too many+go on"
     );
     bench.use_up_turns_without_a_person(thread).await;
     assert_eq!(

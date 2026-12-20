@@ -65,7 +65,7 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
-    thread::Work,
+    thread,
     ui::{Button, Does, Icon, Row, Shown, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
@@ -122,7 +122,7 @@ pub struct Side {
     drawn_for: Option<DrawnFor>,
     pub trial: Trial,
     seen: u64,
-    working: Option<Work>,
+    working: Option<thread::Does>,
     there: Option<bool>,
     quiet: bool,
     asking: Option<Task<()>>,
@@ -571,7 +571,9 @@ impl Shell {
         let Some(listed) = self.hub.read(cx).index.threads.get(&thread) else {
             return;
         };
-        let (seq, working) = (listed.summary.seq, listed.summary.now().work());
+        let status = &listed.status;
+        let working = status.is_running.then_some(status.does);
+        let seq = listed.summary.seq;
         let was_working = std::mem::replace(&mut self.side.working, working);
         if !self.is_side_open() {
             if was_working.is_some() && was_working != working {

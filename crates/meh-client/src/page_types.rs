@@ -9,21 +9,20 @@ use crate::{
     outbox::{Item, Row},
     pull_request::{Tone, tests::every as every_pull_request, tone},
     said::{BlockRef, Place, Said, ScreenRef},
-    sidebar::{self, State},
-    subthreads,
+    sidebar, subthreads,
     tells::{Answering, AppReply, Host, Platform, Tells},
 };
 use meh_proto::{
     content::{Block, Data},
     event::{
-        Awaited, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PullRequest,
-        Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
+        Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PullRequest, Step,
+        StepKind, StepStatus, TurnEnd, Usage,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
     pr::{PrCard, Size},
+    thread::State,
 };
-use meh_testing::Pretend as _;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -205,20 +204,12 @@ fn on_page() -> Vec<OnPage> {
         summary.profile = id(1);
         summary
     };
-    let mut paused = summary("Paused");
-    paused.pretend("paused_until_ms", 1);
-    let mut waits = summary("Waits");
-    waits.waits = vec![Wait {
-        id: id(1),
-        what: Awaited::Checks,
-        text: "text".into(),
-        until_ms: 1,
-    }];
-    let mut asks = summary("Asks");
-    asks.pretend("running", true);
-    (asks.question, asks.waiting_since_ms) = (Some(id(1)), Some(1));
-    asks.pr = asked_for_changes();
-    [asks, paused, waits].iter().map(OnPage::from).collect()
+    let mut has_pr = summary("Fix the race");
+    has_pr.pr = asked_for_changes();
+    vec![
+        OnPage::new(&has_pr, None),
+        OnPage::new(&summary("Compare phones"), Some(1)),
+    ]
 }
 
 fn asked_for_changes() -> Option<PullRequest> {
@@ -259,6 +250,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
     let full = subthreads::Now {
         state: State::NeedsYou,
         is_working: false,
+        is_away: false,
         asks: Some("text".into()),
         device: Some("desk".into()),
         pr: asked_for_changes(),
@@ -266,6 +258,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
     let little = subthreads::Now {
         state: State::Working,
         is_working: true,
+        is_away: true,
         asks: None,
         device: None,
         pr: None,

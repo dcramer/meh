@@ -8,10 +8,7 @@ use crate::gateway::{
     shared::{access::is_in, devices::others_on_its_computer},
 };
 use meh_link::api::{Index, Listed, News, WorkerInfo};
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::HeldBy,
-};
+use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
 const READ: &str = "read_upto";
@@ -28,15 +25,9 @@ pub struct Said {
     knows_its_read: bool,
 }
 
-fn joined(info: Option<&WorkerInfo>, thread: ThreadId, mut listed: Listed) -> Listed {
-    listed.there = info.map(|info| info.has(thread)).unwrap_or_default();
-    let held = listed.there.held.map(|_| HeldBy::Limit);
-    listed.summary.store_held(held);
-    listed
-}
-
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
-    let mut listed = joined(index.workers.get(&listed.worker), thread, listed);
+    let info = index.workers.get(&listed.worker);
+    let mut listed = listed.on(thread, info);
     let unread = listed.summary.unread;
     let read = listing.read.get(&thread);
     let is_owed = read.is_some_and(|read| unread.is_some_and(|unread| unread <= *read));
@@ -51,7 +42,7 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
 }
 
 fn isnt_unread(listed: &mut Listed) {
-    (listed.summary.unread, listed.summary.unread_because) = (None, None);
+    listed.changes(|summary| (summary.unread, summary.unread_because) = (None, None));
 }
 
 pub fn whats_new(view: &View, thread: ThreadId, listed: Listed) -> Option<Said> {
@@ -75,12 +66,21 @@ pub fn is_listed(step: &mut Step, said: Said) -> Result<()> {
     put(step, said.thread, said.listed)
 }
 
+pub fn when_device_is(
+    index: &Index,
+    worker: DeviceId,
+    info: &WorkerInfo,
+) -> Vec<(ThreadId, Listed)> {
+    let its = index.threads.iter().filter(|(_, it)| it.worker == worker);
+    let now = its.map(|(thread, was)| (thread, was, was.clone().on(*thread, Some(info))));
+    now.filter(|(_, was, now)| now != *was)
+        .map(|(thread, _, now)| (*thread, now))
+        .collect()
+}
+
 pub fn device_is(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
-    let threads = step.index().threads.iter();
-    let its = threads.filter(|(_, listed)| listed.worker == worker);
-    let changed = its.filter(|(thread, listed)| listed.there != info.has(**thread));
-    for (thread, listed) in changed {
-        put(step, *thread, joined(Some(info), *thread, listed.clone()))?;
+    for (thread, listed) in when_device_is(step.index(), worker, info) {
+        put(step, thread, listed)?;
     }
     Ok(())
 }
@@ -90,7 +90,7 @@ pub fn join(index: &mut Index) {
         threads, workers, ..
     } = index;
     for (thread, listed) in threads {
-        *listed = joined(workers.get(&listed.worker), *thread, listed.clone());
+        *listed = listed.clone().on(*thread, workers.get(&listed.worker));
     }
 }
 
@@ -238,7 +238,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
             worker: new,
             ..index.threads[&thread].clone()
         };
-        put(step, thread, joined(info, thread, listed))?;
+        put(step, thread, listed.on(thread, info))?;
         step.change(move |state: &mut State| state.listing.copies.isnt_there(thread, new));
     }
     store::hand_over_deletions(step.tx(), old, new)?;

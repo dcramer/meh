@@ -862,7 +862,7 @@ fn write(
             params![thread.to_string(), call.id, answer, at_ms.cast_signed()],
         )?;
     }
-    inbox::note_whats_coming(db, thread, &mut summary)?;
+    inbox::note_whats_coming(db, thread, &mut summary, at_ms)?;
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
         let unread = EventKind::Unread {

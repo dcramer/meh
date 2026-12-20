@@ -70,7 +70,6 @@ const LIMIT: Change = ("limit", |it| {
 });
 const STAYS_PAUSED: Change = ("stays paused", |it| it.paused_until_ms = Some(5));
 const DUE: Change = ("due", |it| it.due = true);
-const HELD: Change = ("held", |it| it.held = Some(HeldBy::Update));
 const WAITS: Change = ("waits", |it| it.waits = a_wait());
 const PLANS: Change = ("plans", |it| it.wake_ups = a_wake_up());
 const FAILED: Change = ("failed", |it| it.failed = true);
@@ -90,7 +89,7 @@ fn with(changes: &[Change]) -> Summary {
 
 #[test]
 fn every_state_and_what_comes_before_what() {
-    use super::Later::{AfterYou, Held, Paused, Waiting, WakeUp};
+    use super::Later::{AfterYou, Paused, Waiting, WakeUp};
     use Doing::{Archived, Later, Over, Starting, Working};
     use Mark::{Done, Failed, Idle, NeedsYou, Running};
     use Need::{Answer, SignIn};
@@ -102,7 +101,6 @@ fn every_state_and_what_comes_before_what() {
             goes_on,
         }))
     };
-    let held = Later(Held(HeldBy::Update));
     let waiting = Later(Waiting { first_ms: Some(9) });
     let planned = Later(WakeUp { first_ms: Some(7) });
     let either = Later(Waiting { first_ms: Some(7) });
@@ -166,18 +164,6 @@ fn every_state_and_what_comes_before_what() {
         (&[DUE, MERGED], None, Starting, true, Running),
         (&[DUE, WAITS], None, Starting, true, Running),
         (&[DUE, ASKS], Some(Answer), Starting, true, NeedsYou),
-        (&[DUE, HELD], None, held, true, Mark::Waiting),
-        (&[HELD], None, held, true, Mark::Waiting),
-        (&[DUE, HELD, FAILED], None, held, true, Mark::Waiting),
-        (&[DUE, HELD, WAITS], None, held, true, Mark::Waiting),
-        (&[DUE, HELD, ASKS], Some(Answer), held, true, NeedsYou),
-        (&[TASK, HELD], None, held, true, Mark::Waiting),
-        (&[TASK, DUE, HELD], None, held, true, Mark::Waiting),
-        (&[TASK, DUE, HELD, WAITS], None, held, true, Mark::Waiting),
-        (&[TASK, HELD, ASKS], Some(Answer), held, true, NeedsYou),
-        (&[TASK, HELD, RUNS], None, Working(Turn), true, Running),
-        (&[HELD, RUNS], None, Working(Turn), true, Running),
-        (&[HELD, LIMIT], None, pause(true), true, Mark::Paused),
         (&[DUE, LIMIT], None, pause(true), true, Mark::Paused),
         (
             &[DUE, STAYS_PAUSED],
@@ -258,7 +244,6 @@ fn no_fields_together_say_what_cant_be() {
         LIMIT,
         STAYS_PAUSED,
         DUE,
-        HELD,
         WAITS,
         PLANS,
         FAILED,
@@ -278,18 +263,17 @@ fn no_fields_together_say_what_cant_be() {
         assert!(!(needs_you && is_over), "{names:?}: it needs you");
         assert!(!(goes_on && is_over), "{names:?}: more comes");
         assert!(goes_on || !now.is_in_a_turn() || needs_you, "{names:?}");
-        assert!(!now.is_working() || now.is_running(), "{names:?}");
         assert_eq!(needs_you, summary.mark() == Mark::NeedsYou, "{names:?}");
         if summary.archived.is_some() {
             assert_eq!(now.doing, Doing::Archived, "{names:?}");
-            assert!(!now.is_working_or_about_to(), "{names:?}");
+            assert!(!now.is_running(), "{names:?}");
         } else {
             assert_eq!(now.is_in_a_turn(), summary.running, "{names:?}");
             let has_work = summary.running || !summary.background.is_empty();
             assert_eq!(now.is_running(), has_work, "{names:?}: updates wait");
         }
         summary.unread = Some(1);
-        let is_quiet = !needs_you && !now.is_working_or_about_to();
+        let is_quiet = !needs_you && !now.is_running() && now.doing != Doing::Starting;
         assert!(!summary.is_unread() || is_quiet, "{names:?}");
         summary.pr = None;
         assert_eq!(summary.now(), now, "{names:?}: a pull request isn't work");

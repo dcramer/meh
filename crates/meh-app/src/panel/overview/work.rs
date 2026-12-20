@@ -11,13 +11,13 @@ use meh_client::{
     now_ms,
     printed::Latest,
     pull_request::Drawn,
-    sidebar::State,
     tabs::{Key, Tab, address, local_port},
     words,
 };
 use meh_proto::{
     event::PrState,
     pr::PrId,
+    thread::State,
     ui::{Button, Does},
 };
 use serde_json::{Value, json};

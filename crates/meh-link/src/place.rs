@@ -531,9 +531,7 @@ fn choose(
         index
             .threads
             .values()
-            .filter(|listed| {
-                listed.worker == worker && listed.summary.now().is_working_or_about_to()
-            })
+            .filter(|listed| listed.worker == worker && listed.status.is_busy())
             .count()
     };
     let best = left.into_iter().min_by_key(|id| {
@@ -592,7 +590,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
             });
             let ready = info.agents.profiles.iter();
             let ready = ready.filter(|its| allows(&index.state, project, **its));
-            let running = |l: &&crate::api::Listed| l.worker == id && l.summary.now().is_running();
+            let running = |l: &&crate::api::Listed| l.worker == id && l.status.is_running;
             Computer {
                 id,
                 name: index.state.devices[&id].name.clone(),

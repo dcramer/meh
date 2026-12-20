@@ -1,5 +1,6 @@
 import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { AwayView } from "./away-view.ts";
+import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type Stretch, type Subthread, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
@@ -323,7 +324,7 @@ class Fold {
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
-    this.tick(Date.now());
+    this.tick(clock());
   }
 
   tick(now: number) {
@@ -362,14 +363,14 @@ class NowLine {
     this.#helper = group?.helper ?? null;
     this.#button.disabled = !this.#steps.length || this.#isOpened;
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
-    this.tick(Date.now());
+    this.tick(clock());
   }
 
   tick(now: number) {
     if (!this.#turn) return;
     const { mood, send } = this.#context;
     const [first] = this.#steps;
-    const isTold = !!first && !this.#isOpened && !mood.trouble;
+    const isTold = !!first && !this.#isOpened && !mood.trouble && !mood.isAway;
     const began = isTold ? Math.min(...this.#steps.map((step) => step.began ?? now)) : now;
     const time = now - began >= 1000 ? spent(now - began) : "";
     if (this.#time.textContent !== time) this.#time.textContent = time;

@@ -100,8 +100,8 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         async |done| match following.news.recv().await? {
             Told::News(news) => {
                 board.hears(news);
-                let summary = &board.index.threads[&asking_thread].summary;
-                *done = summary.question.is_none() && !summary.now().is_working();
+                let status = &board.index.threads[&asking_thread].status;
+                *done = status.needs.is_none() && !status.works();
                 Some(())
             }
             _ => Some(()),
@@ -147,9 +147,11 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         async |done| match following.news.recv().await? {
             Told::News(news) => {
                 board.hears(news);
-                *done = board.index.threads.get(&new_id).is_some_and(|listed| {
-                    listed.summary.seq >= 5 && !listed.summary.now().is_working()
-                });
+                *done = board
+                    .index
+                    .threads
+                    .get(&new_id)
+                    .is_some_and(|listed| listed.summary.seq >= 5 && !listed.status.works());
                 Some(())
             }
             _ => Some(()),

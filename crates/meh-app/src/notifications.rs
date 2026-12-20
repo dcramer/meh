@@ -7,12 +7,12 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::scroll::ScrollableElement as _, *};
-use meh_client::{
-    notifications::{self, Day, History, Line},
-    sidebar::State,
-};
+use meh_client::notifications::{self, Day, History, Line};
 use meh_link::api::threads::{MarkUnread, RestoreThread};
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    thread::State,
+};
 use std::fmt;
 
 const WIDTH: Pixels = px(380.);

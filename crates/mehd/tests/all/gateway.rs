@@ -1464,8 +1464,7 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     let finished = |index: &Index| {
         all.iter().all(|id| {
             let listed = index.threads.get(id);
-            listed
-                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
         })
     };
     until(&mut news, &mut index, finished).await;
@@ -1498,8 +1497,7 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
     let finished = |index: &Index| {
         [thread, below].iter().all(|id| {
             let listed = index.threads.get(id);
-            listed
-                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
         })
     };
     until(&mut news, &mut index, finished).await;
@@ -1545,8 +1543,7 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
     let finished = |index: &Index| {
         all.iter().all(|id| {
             let listed = index.threads.get(id);
-            listed
-                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
         })
     };
     until(&mut news, &mut index, finished).await;

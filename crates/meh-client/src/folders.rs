@@ -261,8 +261,7 @@ mod tests {
             .threads
             .get_mut(&race)
             .unwrap()
-            .summary
-            .pretend("running", true);
+            .changes(|s| s.pretend("running", true));
         let asks = ask(&bench, &[]).unwrap();
         assert_eq!(asks.button, "Stop and archive");
         assert_eq!(asks.folders, None);

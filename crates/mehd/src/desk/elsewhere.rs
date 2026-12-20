@@ -5,9 +5,12 @@ use crate::{
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
-    api::{Ask, Commits, Listed, Report, Threads, ask, order},
+    api::{Ask, Commits, Listed, Report, There, Threads, ask, order},
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::Summary,
+};
 use std::time::Duration;
 use tokio::{sync::oneshot, time::Instant};
 
@@ -106,9 +109,17 @@ impl Desk {
             .map_err(say)?
             .into_iter()
             .filter(|(_, (its, _))| *its == project);
-        let listed = |(id, (project, summary))| (id, Listed::new(self.own(), project, summary));
-        all.extend(here.map(listed));
+        all.extend(here.map(|(id, (project, summary))| (id, self.listed(id, project, summary))));
         Ok(all)
+    }
+
+    pub fn listed(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {
+        let line = self.worker().room().borrow().waits_for_room();
+        let there = There {
+            held: line.and_then(|line| line.holds(thread)),
+            ..There::default()
+        };
+        Listed::new(self.own(), project, summary).with(there, false)
     }
 
     pub fn computer(&self, listed: &Listed) -> String {

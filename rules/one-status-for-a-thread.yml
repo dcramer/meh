@@ -1,0 +1,30 @@
+id: one-status-for-a-thread
+language: rust
+severity: error
+message: >-
+  The gateway says a thread's state once, in Listed::status, for the apps, the bell and the agents. Read that. If it
+  doesn't say what you need, add it to Status: "wrong if two clients answered differently" in docs/architecture.md.
+files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-desktop/src/**'
+  - 'crates/meh-link/src/place.rs'
+  - 'crates/meh-phone/src/**'
+  - 'crates/mehd/src/cli/**'
+  - 'crates/mehd/src/gateway/**'
+  - 'crates/mehd/src/tools.rs'
+  - 'crates/mehd/src/desk/waits.rs'
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        kind: field_expression
+        regex: '(^|\.)(summary|its|it|before|after)\s*\.(now|mark|pause|is_unread)$'
+    - kind: field_identifier
+      regex: '^(goes_on_at_ms|goes_on_by_itself|goes_on_when_told|your_message_goes_out_at_ms)$'
+    - kind: identifier
+      regex: '^(OnItsDevice|PausedBy)$'
+    - kind: type_identifier
+      regex: '^(OnItsDevice|PausedBy)$'
+    - pattern: Status::of($$$)

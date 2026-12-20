@@ -1,8 +1,7 @@
 use crate::{crowd::Crowd, now_ms};
 use meh_link::{
     api::{
-        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, There,
-        WorkerInfo,
+        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, WorkerInfo,
         agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
@@ -125,12 +124,7 @@ impl ThreadLog {
     }
 
     pub fn listed(&self) -> Listed {
-        Listed {
-            worker: self.worker,
-            project: self.project,
-            summary: self.summary.clone(),
-            there: There::default(),
-        }
+        Listed::new(self.worker, self.project, self.summary.clone())
     }
 }
 

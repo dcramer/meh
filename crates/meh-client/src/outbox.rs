@@ -9,7 +9,7 @@ use meh_proto::{
     event::{Event, EventKind},
     gist,
     id::{DeviceId, MessageId, ThreadId},
-    thread::{Need, Summary},
+    thread::{Needs, Status, Summary},
 };
 use serde::{Deserialize, Serialize};
 use shelf::Shelf;
@@ -237,11 +237,10 @@ pub struct Row {
     pub version: u32,
 }
 
-fn will_queue(summary: &Summary) -> bool {
-    let now = summary.now();
-    now.is_in_a_turn()
-        || summary.your_message_goes_out_at_ms().is_some()
-        || now.needs == Some(Need::SignIn)
+fn will_queue(status: &Status) -> bool {
+    status.is_in_a_turn()
+        || status.your_message_goes_out_ms.is_some()
+        || status.needs == Some(Needs::SignIn)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -319,15 +318,16 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         thread: ThreadId,
-        summary: &Summary,
+        listed: &Listed,
         content: Vec<Block>,
         now_ms: u64,
     ) -> MessageId {
-        let queued = will_queue(summary);
+        let queued = will_queue(&listed.status);
+        let seq = listed.summary.seq;
         let to = To::Thread {
             thread,
-            after: summary.seq,
-            seen: summary.seq,
+            after: seq,
+            seen: seq,
         };
         self.add(gateway, to, None, content, queued, now_ms)
     }

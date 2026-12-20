@@ -121,7 +121,7 @@ fn others_due(due: &mut Due, state: &State, index: &Index, app: Option<DeviceId>
             let Some(app) = app else { continue };
             let (why, text) = match &is.what {
                 Happened::NeedsYou { text, .. } => (Why::NeedsYou, text),
-                Happened::Failed { text } => (Why::Failed, text),
+                Happened::Failed { text } | Happened::Unread { text, .. } => (Why::Failed, text),
                 Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
             };
             due.alerts

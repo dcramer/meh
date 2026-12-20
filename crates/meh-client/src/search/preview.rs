@@ -4,7 +4,7 @@ use crate::{
     devices::is_online,
     limits::{capital, meters},
     project_name,
-    sidebar::{Page, Place, State},
+    sidebar::{Page, Place},
     skills,
     system::{System, device_icon},
     words::{age, ago},
@@ -12,6 +12,7 @@ use crate::{
 use meh_link::api::{Index, Listed};
 use meh_proto::{
     id::{DeviceId, ThreadId},
+    thread::State,
     words::when,
 };
 use std::cmp::Reverse;
@@ -167,14 +168,14 @@ fn latest(index: &Index, is_there: impl Fn(&Listed) -> bool, now: u64) -> Vec<Ne
     let threads = index.threads.iter();
     let mut threads: Vec<_> = threads
         .filter(|(_, its)| its.summary.archived.is_none() && is_there(its))
-        .map(|(id, its)| (its.summary.last_active_ms, *id, &its.summary))
+        .map(|(id, its)| (its.summary.last_active_ms, *id, its))
         .collect();
     threads.sort_unstable_by_key(|(active, id, _)| Reverse((*active, *id)));
     let latest = threads.into_iter().take(MOST_THREADS);
-    let near = latest.map(|(active, _, summary)| Near {
+    let near = latest.map(|(active, _, its)| Near {
         icon: None,
-        mark: Some((State::of(summary), State::is_working(summary))),
-        name: summary.title.clone(),
+        mark: Some((its.status.is, its.status.moves())),
+        name: its.summary.title.clone(),
         detail: age(active, now),
     });
     near.collect()

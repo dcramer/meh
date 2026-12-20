@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { WORKING } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, Platform } from "../../src/proto.ts";
 import { outlined, told } from "../from-rust.ts";
@@ -24,7 +23,7 @@ const open = (events = [...older, ...SHORT], height = 900, platform: Platform = 
   platform,
   edit: (scene) => {
     const last = WHOLE.at(-1)!.seq;
-    Object.assign(scene, { events, summary: { ...scene.summary, seq: last, ...WORKING } });
+    Object.assign(scene, { events, summary: { ...scene.summary, seq: last } });
   },
 });
 

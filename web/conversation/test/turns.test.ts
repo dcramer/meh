@@ -198,24 +198,20 @@ test("a stopped subthread is over, and one that failed stays in sight", () => {
   assert.deepEqual([after(), after("stopped"), after("failed")], [[[], 1, false], [[], 1, false], [[["t So."]], 0, false]]);
 });
 
-test("a subthread that waits for you says so until it goes on", () => {
+test("whether a subthread needs you is what the gateway says, not what it said when it ended", () => {
   const waits: EventKind = { ...end("t", "Which?"), waits_for_you: true } as EventKind;
-  const states = (...kinds: EventKind[]) => {
-    const turns = turnsOf(you("a"), started, begin("t"), ...kinds, finished);
-    const now = (state: SubthreadNow["state"]) => ({ t: { state, is_working: state === "working", asks: null, device: null, pr: null } });
-    return [{}, now("quiet"), now("working")].map((now) => {
-      turns.showSubthreads(now);
-      return turns.last!.items.flatMap((item) => (item.is === "subthreads" ? item.threads : [])).map(stateOf);
-    });
+  const says = (state: SubthreadNow["state"]) => {
+    const turns = turnsOf(you("a"), started, begin("t"), waits, finished);
+    turns.showSubthreads({ t: { state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null } });
+    return turns.last!.items.flatMap((item) => (item.is === "subthreads" ? item.threads : [])).map(stateOf);
   };
-  assert.deepEqual(states(waits), [["needs-you"], ["needs-you"], ["running"]]);
-  assert.deepEqual(states(waits, end("t")), [["finished"], ["finished"], ["running"]]);
+  assert.deepEqual((["needs_you", "quiet", "unread", "working", "later"] as const).map(says), [["needs-you"], ["finished"], ["finished"], ["running"], ["later"]]);
 });
 
 test("a subthread that's over is back in sight when it goes on or needs you", () => {
   const turns = turnsOf(you("a"), started, begin("t"), end("t"), said("m"), finished);
   const now = (state: SubthreadNow["state"]) => {
-    turns.showSubthreads({ t: { state, is_working: state === "working", asks: null, device: null, pr: null } });
+    turns.showSubthreads({ t: { state, is_working: state === "working", is_away: false, asks: null, device: null, pr: null } });
     return rows(shown(turns.last!)).length;
   };
   const states = ["quiet", "unread", "failed", "working", "later", "needs_you"] as const;

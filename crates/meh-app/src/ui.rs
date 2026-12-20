@@ -12,9 +12,9 @@ use gpui_kit::{
     },
     *,
 };
+use meh_client::pull_request::Drawn;
 pub use meh_client::words::sentence;
-use meh_client::{pull_request::Drawn, sidebar::State};
-use meh_proto::profile::Harness;
+use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

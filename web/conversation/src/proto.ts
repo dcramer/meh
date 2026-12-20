@@ -69,13 +69,6 @@ export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
 
-export type Doing =
-  | { "is": "working", "how": Work }
-  | { "is": "starting" }
-  | { "is": "later", "how": Later }
-  | { "is": "over" }
-  | { "is": "archived" };
-
 export type Event = { seq: number, at_ms: number } & EventKind;
 
 export type EventKind =
@@ -128,18 +121,9 @@ export type FileChange = { path: string, added: number, removed: number };
 
 export type Held = { "by": "away", device: string } | { "by": "limit", device: string, most: number, ahead: number };
 
-export type HeldBy = "update" | "limit";
-
 export type Host = { platform: Platform, hasPanel: boolean, hasSettings: boolean, isRounded: boolean, frames: string };
 
 export type Id = string;
-
-export type Later =
-  | "after_you"
-  | { "held": HeldBy }
-  | { "paused": Pause }
-  | { "waiting": { first_ms: number | null } }
-  | { "wake_up": { first_ms: number | null } };
 
 export type Live =
   | { "live": "text", message: Id, append: string }
@@ -158,17 +142,9 @@ export type Names = {
   models: { [key in Id]: { [key in string]: string } };
 };
 
-export type Need = "sign_in" | "answer";
-
-export type Now = { needs: Need | null, doing: Doing, failed: boolean };
-
 export type Offer = { title: string, prompt: string };
 
 export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
-
-export type Pause = { until_ms: number, why: PausedBy, goes_on: boolean };
-
-export type PausedBy = "cut_off" | "limit" | "limit_without_a_time";
 
 export type Place = { key: string, offset: number };
 
@@ -235,6 +211,7 @@ export type SubthreadEnd = "finished" | "stopped" | "failed";
 export type SubthreadNow = {
   state: SubthreadState;
   is_working: boolean;
+  is_away: boolean;
   asks: string | null;
   device: string | null;
   pr: PullRequest | null;
@@ -246,15 +223,7 @@ export type Suggestion = { id: Id, title: string, why: string, prompt: string };
 
 export type SuggestionAct = "start" | "here" | "dismiss";
 
-export type Summary = {
-  seq: number;
-  title: string;
-  profile: Id;
-  now: Now;
-  waiting_since_ms: number | null;
-  background: number;
-  pr: PullRequest | null;
-};
+export type Summary = { seq: number, title: string, profile: Id, pr: PullRequest | null, away_since_ms: number | null };
 
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
@@ -295,5 +264,3 @@ export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
 export type WaitEnd = "happened" | "too_late" | "cancelled";
 
 export type WakeUp = { id: string, text?: string, at_ms?: number };
-
-export type Work = "turn" | "held_up" | "background";

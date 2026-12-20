@@ -1,8 +1,4 @@
-use meh_proto::{
-    event::PullRequest,
-    id::ProfileId,
-    thread::{Now, Summary},
-};
+use meh_proto::{event::PullRequest, id::ProfileId, thread::Summary};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -11,22 +7,18 @@ pub struct OnPage {
     pub seq: u64,
     pub title: String,
     pub profile: ProfileId,
-    pub now: Now,
-    pub waiting_since_ms: Option<u64>,
-    pub background: usize,
     pub pr: Option<PullRequest>,
+    pub away_since_ms: Option<u64>,
 }
 
-impl From<&Summary> for OnPage {
-    fn from(summary: &Summary) -> Self {
+impl OnPage {
+    pub fn new(summary: &Summary, away_since_ms: Option<u64>) -> Self {
         Self {
             seq: summary.seq,
             title: summary.title.clone(),
             profile: summary.profile,
-            now: summary.now(),
-            waiting_since_ms: summary.waiting_since_ms,
-            background: summary.background.len(),
             pr: summary.pr.clone(),
+            away_since_ms,
         }
     }
 }

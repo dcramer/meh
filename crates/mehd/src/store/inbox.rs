@@ -10,7 +10,7 @@ use meh_proto::{
     content::Block,
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
     id::{MessageId, QuestionId, ThreadId},
-    thread::Summary,
+    thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Coming, PrNews, Seen, What, coming};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
@@ -186,15 +186,29 @@ pub fn answer(question: QuestionId) -> String {
     format!("answer:{question}")
 }
 
-pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summary) -> Result<()> {
-    summary.waits_for_you = None;
+pub fn note_whats_coming(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &mut Summary,
+    at_ms: u64,
+) -> Result<()> {
+    let why = whats_held(db, thread, summary)?;
+    summary.store_waits_for_you(why, at_ms);
+    Ok(())
+}
+
+fn whats_held(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &mut Summary,
+) -> Result<Option<WaitsForYou>> {
     let is_put_off = summary.pause().is_some() || summary.sign_in.is_some();
     if is_put_off || summary.archived.is_some() {
         summary.store_due(false);
-        return Ok(());
+        return Ok(None);
     }
     if summary.as_stored().running {
-        return Ok(());
+        return Ok(None);
     }
     let mut query = db.prepare_cached(
         "SELECT id, place, body, starts, doubtful, event FROM inbox
@@ -207,15 +221,15 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
     }
     if items.is_empty() {
         summary.store_due(false);
-        return Ok(());
+        return Ok(None);
     }
     let hold = read_local(db, thread)?.hold;
     let coming = coming(&items, hold.why(), hold.next_turn_is_free);
     summary.store_due(coming == Coming::Starts);
-    if let Coming::Held(why) = coming {
-        summary.waits_for_you = Some(why);
-    }
-    Ok(())
+    Ok(match coming {
+        Coming::Held(why) => Some(why),
+        _ => None,
+    })
 }
 
 pub fn handed(db: &Connection, thread: ThreadId) -> Result<Vec<String>> {

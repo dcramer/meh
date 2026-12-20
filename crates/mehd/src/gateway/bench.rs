@@ -395,7 +395,7 @@ impl Kept {
         let index = &core.index;
         let mut threads = index.threads.clone();
         for listed in threads.values_mut() {
-            listed.there = There::default();
+            *listed = listed.clone().with(There::default(), false);
         }
         Self {
             state: index.state.clone(),

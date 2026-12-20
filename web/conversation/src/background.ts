@@ -1,3 +1,4 @@
+import { clock } from "./clock.ts";
 import { el, icon } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { codeBlock } from "./markdown-view.ts";
@@ -35,7 +36,7 @@ export class Background {
       this.el.append(row.el);
     }
     this.el.hidden = !tasks.length;
-    this.tick(Date.now());
+    this.tick(clock());
   }
 
   hear(heard: Heard) {
@@ -80,7 +81,7 @@ class Row {
       this.#button.setAttribute("aria-expanded", "false");
     }
     if (!this.#output.hidden && (command !== heard.command || output !== heard.output)) this.#draw();
-    this.tick(Date.now());
+    this.tick(clock());
   }
 
   tick(now: number) {
@@ -99,7 +100,7 @@ class Row {
     this.#context.keep(this.#button, () => {
       this.#output.hidden = !this.#output.hidden;
       this.#button.setAttribute("aria-expanded", String(!this.#output.hidden));
-      this.tick(Date.now());
+      this.tick(clock());
       if (this.#output.hidden) return;
       this.#draw();
       opens(this.#output);

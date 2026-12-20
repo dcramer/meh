@@ -1,6 +1,14 @@
 use super::{MINUTE_MS, Row};
-use meh_link::api::notifications::{Happened, Notification};
-use meh_proto::{event::Archived, id::ThreadId, thread::Summary};
+use meh_link::api::{
+    Listed,
+    notifications::{About, Happened, Notification},
+};
+use meh_proto::{
+    event::Archived,
+    id::ThreadId,
+    thread::{Needs, Status, Went},
+};
+use meh_thread::waits_for_you;
 
 const TIME_TO_READ_MS: u64 = 5 * MINUTE_MS;
 const NEWS_FOR_MS: u64 = 24 * 60 * MINUTE_MS;
@@ -11,7 +19,21 @@ struct Newest {
     what: Happened,
 }
 
-fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
+fn needs_you(text: Option<String>, sign_in: bool) -> Happened {
+    let text = text.unwrap_or_default();
+    Happened::NeedsYou { text, sign_in }
+}
+
+fn about(status: &Status) -> About {
+    match (status.held, status.went) {
+        (Some(_), _) => About::Held,
+        (None, Went::NeedsAFix) => About::PullRequest,
+        (None, _) => About::Other,
+    }
+}
+
+fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
+    let summary = &listed.summary;
     let is = |id: String, at_ms, what| {
         Some(Newest {
             id: format!("{thread}-{id}"),
@@ -25,31 +47,42 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
         let pr = summary.pr.as_ref().map(|pr| pr.number);
         return is(format!("archived-{at}"), at, Happened::Archived { why, pr });
     }
-    let since = summary.waiting_since_ms.unwrap_or(summary.last_active_ms);
-    if let Some(text) = summary.sign_in.clone() {
-        let what = Happened::NeedsYou {
-            text,
-            sign_in: true,
+    let status = &listed.status;
+    if let Some((needs, since)) = status.needs.zip(status.needs_since_ms) {
+        let (id, text) = match needs {
+            Needs::SignIn => ("signed-out".to_owned(), summary.sign_in.clone()),
+            Needs::Answer => {
+                let question = summary.question.map(|id| format!("asked-{id}"));
+                return is(question?, since, needs_you(summary.said.clone(), false));
+            }
+            Needs::Message => {
+                let told = summary.unread_because.clone();
+                let text = told.or_else(|| status.held.map(waits_for_you));
+                ("held".to_owned(), text)
+            }
         };
-        return is(format!("signed-out-{since}"), since, what);
+        let what = needs_you(text, needs == Needs::SignIn);
+        return is(format!("{id}-{since}"), since, what);
     }
-    if let Some(question) = summary.question {
-        let what = Happened::NeedsYou {
-            text: summary.said.clone().unwrap_or_default(),
-            sign_in: false,
-        };
-        return is(format!("asked-{question}"), since, what);
-    }
-    let over = summary.unread.filter(|_| summary.is_unread())?;
-    let failed = summary.now().failed;
-    let error = summary.said.as_deref().filter(|_| failed);
+    let over = summary.unread.filter(|_| status.is_unread)?;
+    let has_failed = status.went == Went::Failed;
+    let error = summary.said.as_deref().filter(|_| has_failed);
     let why = summary.unread_because.as_deref();
     let text = why.into_iter().chain(error).collect::<Vec<_>>().join(" ");
-    let what = match failed || why.is_some() {
-        true => Happened::Failed { text },
-        false => Happened::Finished,
+    let what = match why {
+        _ if has_failed => Happened::Failed { text },
+        Some(_) => Happened::Unread {
+            text,
+            about: about(status),
+        },
+        None => Happened::Finished,
     };
     is(format!("over-{over}"), summary.last_active_ms, what)
+}
+
+#[cfg(test)]
+pub fn whats_news(thread: ThreadId, listed: &Listed) -> Option<Happened> {
+    newest(thread, listed).map(|new| new.what)
 }
 
 #[derive(Debug, PartialEq)]
@@ -69,12 +102,13 @@ pub(super) struct Around {
 
 pub(super) fn next(
     row: Option<&Row>,
-    before: Option<&Summary>,
+    before: Option<&Listed>,
     thread: ThreadId,
-    summary: &Summary,
+    listed: &Listed,
     around: Around,
 ) -> Next {
-    let Some(new) = newest(thread, summary) else {
+    let summary = &listed.summary;
+    let Some(new) = newest(thread, listed) else {
         let still_needs_you = row.is_some_and(|row| row.is.what.needs_you());
         let goes_on_unread = summary.unread.is_some() && !still_needs_you;
         let went_along =

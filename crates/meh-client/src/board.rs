@@ -421,8 +421,8 @@ impl Board {
 
     pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
-        let summary = &self.index.threads.get(&thread)?.summary;
-        let id = self.outbox.say(gateway, thread, summary, content, now_ms());
+        let listed = self.index.threads.get(&thread)?;
+        let id = self.outbox.say(gateway, thread, listed, content, now_ms());
         self.has_changed = true;
         Some(id)
     }

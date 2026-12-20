@@ -9,17 +9,17 @@ use meh_client::{
     system::{System, device_icon},
 };
 use meh_link::{api::Index, pairing::DeviceKind, shared::Where};
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, thread::State};
 use serde_json::{Value, json};
 
-pub fn state(state: sidebar::State) -> &'static str {
+pub fn state(state: State) -> &'static str {
     match state {
-        sidebar::State::NeedsYou => "needs_you",
-        sidebar::State::Failed => "failed",
-        sidebar::State::Unread => "unread",
-        sidebar::State::Working => "working",
-        sidebar::State::Later => "later",
-        sidebar::State::Quiet => "quiet",
+        State::NeedsYou => "needs_you",
+        State::Failed => "failed",
+        State::Unread => "unread",
+        State::Working => "working",
+        State::Later => "later",
+        State::Quiet => "quiet",
     }
 }
 
@@ -133,8 +133,6 @@ pub fn build(
                 .workers
                 .get(&listed.worker)
                 .is_some_and(|worker| worker.online);
-            let now = summary.now();
-            let stoppable = now.is_running() || summary.seq > 0 && now.is_working_or_about_to();
             (
                 id.to_string(),
                 json!({
@@ -152,8 +150,8 @@ pub fn build(
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
-                    "stoppable": stoppable,
-                    "goes_out_at_ms": summary.your_message_goes_out_at_ms(),
+                    "stoppable": listed.status.can_stop,
+                    "goes_out_at_ms": listed.status.your_message_goes_out_ms,
                     "pr": summary.pr.as_ref().map(Drawn::from),
                     "parent": summary.parent,
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
@@ -299,9 +297,11 @@ mod tests {
         let goes_out = |change: fn(&mut meh_proto::thread::Summary)| {
             let (mut index, id) = (Index::default(), ThreadId::made_at(1));
             let mut listed = thread(ProjectId::made_at(1), "Fix it", None, false);
-            listed.summary.pretend("paused_until_ms", 9);
-            listed.summary.pretend("auto_resume", true);
-            change(&mut listed.summary);
+            listed.changes(|summary| {
+                summary.pretend("paused_until_ms", 9);
+                summary.pretend("auto_resume", true);
+                change(summary);
+            });
             index.threads.insert(id, listed);
             let showing = sidebar::Showing::default();
             let view = build(&index, DeviceId::made_at(9), &showing, None);

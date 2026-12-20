@@ -18,7 +18,7 @@ use gpui_kit::*;
 use meh_client::{
     asks::{self, About},
     compose, connectors, extensions, folders,
-    sidebar::{self, Group, Page, Row, Section, State},
+    sidebar::{self, Group, Page, Row, Section},
     words,
 };
 use meh_link::{
@@ -28,7 +28,7 @@ use meh_link::{
     },
     concern::Concern,
 };
-use meh_proto::{extension::name_of, id::ThreadId};
+use meh_proto::{extension::name_of, id::ThreadId, thread::State};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -719,7 +719,7 @@ impl Shell {
         let online = sidebar::is_online(&hub.index, listed);
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
-        let state = State::of(&listed.summary);
+        let state = listed.status.is;
         let is_unread = listed.summary.unread.is_some();
         let reads = match state {
             _ if is_unread => Some(Line::new("Mark as read", move |shell: &mut Self, _, cx| {

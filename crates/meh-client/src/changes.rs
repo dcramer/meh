@@ -199,29 +199,29 @@ impl Real {
             ToThread::DropFolder(_) => self.changes(index, thread, |there| there.unsaved = None),
             ToThread::ReadThread(asked) => self.read(index, thread, asked.upto, at_ms),
             ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => {
-                let mut changed = self.happens(index, thread, at_ms, |summary| {
-                    archive(summary, Archived::ByHand)
+                let mut changed = self.happens(index, thread, at_ms, |listed| {
+                    archive(listed, Archived::ByHand)
                 });
                 for child in family(&index.threads, thread) {
-                    changed |= self.happens(index, child, at_ms, |summary| {
-                        archive(summary, Archived::WithParent)
+                    changed |= self.happens(index, child, at_ms, |listed| {
+                        archive(listed, Archived::WithParent)
                     });
                 }
                 changed
             }
             ToThread::RestoreThread(_) => {
-                let mut changed = self.happens(index, thread, at_ms, |summary| {
-                    restore(summary.archived.is_some())
+                let mut changed = self.happens(index, thread, at_ms, |listed| {
+                    restore(listed.summary.archived.is_some())
                 });
                 for child in family(&index.threads, thread) {
-                    changed |= self.happens(index, child, at_ms, |summary| {
-                        restore(summary.archived == Some(Archived::WithParent))
+                    changed |= self.happens(index, child, at_ms, |listed| {
+                        restore(listed.summary.archived == Some(Archived::WithParent))
                     });
                 }
                 changed
             }
-            told => self.happens(index, thread, at_ms, |summary| {
-                means(told, summary).into_iter().collect()
+            told => self.happens(index, thread, at_ms, |listed| {
+                means(told, &listed.summary).into_iter().collect()
             }),
         }
     }
@@ -249,7 +249,7 @@ impl Real {
         let below = below.filter(|(id, _)| *id != thread);
         let mut changed = false;
         for (id, upto) in below.chain([(thread, upto)]).collect::<Vec<_>>() {
-            changed |= self.happens(index, id, at_ms, |summary| read(summary, upto));
+            changed |= self.happens(index, id, at_ms, |listed| read(&listed.summary, upto));
             changed |= self.put_away_news(index, id);
         }
         changed
@@ -294,39 +294,40 @@ impl Real {
         index: &mut Index,
         thread: ThreadId,
         at_ms: u64,
-        what: impl FnOnce(&Summary) -> Vec<EventKind>,
+        what: impl FnOnce(&Listed) -> Vec<EventKind>,
     ) -> bool {
         let Some(listed) = index.threads.get_mut(&thread) else {
             return false;
         };
-        let events = what(&listed.summary);
+        let events = what(listed);
         if events.is_empty() {
             return false;
         }
         self.threads
             .entry(thread)
             .or_insert_with(|| Some(listed.clone()));
-        let summary = &mut listed.summary;
-        let seq = summary.seq;
-        for kind in events {
-            let event = Event {
-                seq: summary.seq + 1,
-                at_ms,
-                kind,
-            };
-            let _ = summary.apply(&event);
-        }
-        summary.seq = seq;
+        listed.changes(|summary| {
+            let seq = summary.seq;
+            for kind in events {
+                let event = Event {
+                    seq: summary.seq + 1,
+                    at_ms,
+                    kind,
+                };
+                let _ = summary.apply(&event);
+            }
+            summary.seq = seq;
+        });
         true
     }
 }
 
-fn archive(summary: &Summary, why: Archived) -> Vec<EventKind> {
-    if summary.archived.is_some() {
+fn archive(listed: &Listed, why: Archived) -> Vec<EventKind> {
+    if listed.summary.archived.is_some() {
         return vec![];
     }
-    let stops = summary
-        .now()
+    let stops = listed
+        .status
         .is_in_a_turn()
         .then(|| EventKind::TurnFinished {
             end: TurnEnd::Interrupted,

@@ -1,6 +1,8 @@
 mod access;
 mod agents;
 mod ages;
+#[cfg(test)]
+mod alike;
 mod base;
 #[cfg(test)]
 mod bench;

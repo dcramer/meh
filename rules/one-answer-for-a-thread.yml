@@ -2,17 +2,16 @@ id: stored-fields-stay-with-their-worker
 language: rust
 severity: error
 message: >-
-  What a thread is doing is worked out in one place. Ask Summary::now(). Only a thread's worker and its store, and the
-  gateway for what it holds back, use the fields it's worked out from.
+  What a thread is doing is worked out in one place. Ask Summary::now(). Only a thread's worker and its store use
+  the fields it's worked out from.
 ignores:
   - 'crates/meh-proto/src/thread/stored.rs'
   - 'crates/mehd/src/store.rs'
   - 'crates/mehd/src/store/**'
   - 'crates/mehd/src/worker/**'
   - 'crates/mehd/src/world/**'
-  - 'crates/mehd/src/gateway/components/threads/listing.rs'
 rule:
   any:
     - kind: identifier
     - kind: field_identifier
-  regex: '^(as_stored|store_due|store_held)$'
+  regex: '^(as_stored|store_due|store_waits_for_you)$'

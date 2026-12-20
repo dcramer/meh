@@ -20,8 +20,8 @@ export class SubthreadsView implements ItemView {
     this.#list.update(stillIn(item as ItemOf<"subthreads">));
   }
 
-  tick(now: number) {
-    this.#list.tick(now);
+  tick() {
+    this.#list.tick(Date.now());
   }
 }
 
@@ -79,10 +79,12 @@ class Row {
     const state = stateOf(this.#thread);
     const said = state === "needs-you" ? (this.#thread.now?.asks ?? this.#thread.said) : this.#thread.said;
     const worksOn = state === "needs-you" && this.#thread.now?.is_working === true;
-    const onlyLeftSomething = state === "running" && this.#thread.now?.is_working === false;
-    const drawn = `${state} ${worksOn} ${onlyLeftSomething} ${said}`;
+    const isAway = this.#thread.now?.is_away === true;
+    const onlyLeftSomething = state === "running" && !isAway && this.#thread.now?.is_working === false;
+    const drawn = `${state} ${worksOn} ${onlyLeftSomething} ${isAway} ${said}`;
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
+      this.el.classList.toggle("is-away", isAway);
       this.#mark.replaceChildren(worksOn ? dot("needs-you is-working", "Needs you, still running") : onlyLeftSomething ? icon("background") : MARKS[state]());
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));

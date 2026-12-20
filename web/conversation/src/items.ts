@@ -3,7 +3,7 @@ import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRe
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number };
-export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; waitsForYou: boolean; said: string; now: SubthreadNow | null; shownIn: string };
+export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string; now: SubthreadNow | null; shownIn: string };
 export type SubthreadState = "needs-you" | "running" | "later" | SubthreadEnd;
 export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
@@ -70,11 +70,11 @@ export function isPicture(block: Block): boolean {
 
 export const hasEnded = ({ ended }: Subthread) => ended !== null;
 
-export function stateOf({ ended, end, waitsForYou, now }: Subthread): SubthreadState {
+export function stateOf({ ended, end, now }: Subthread): SubthreadState {
   if (now?.state === "needs_you") return "needs-you";
   if (now?.state === "later") return "later";
   if (ended === null || now?.state === "working") return "running";
-  return waitsForYou ? "needs-you" : end;
+  return end;
 }
 
 export const stillIn = ({ key, threads }: ItemOf<"subthreads">) => threads.filter(({ shownIn }) => shownIn === key);

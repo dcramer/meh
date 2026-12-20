@@ -10,7 +10,6 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::sidebar::State;
 use meh_client::{
     devices::{self, Home, Shows},
     limits::capital,
@@ -22,7 +21,7 @@ use meh_link::{
     pairing::DeviceKind,
     place,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, thread::State};
 use std::cmp::Reverse;
 
 const FEW: usize = 4;

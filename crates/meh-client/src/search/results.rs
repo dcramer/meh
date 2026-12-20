@@ -2,11 +2,11 @@ use super::{Looking, Quoted, Typed};
 use crate::{
     find::score,
     project_name,
-    sidebar::{Page, Place, State},
+    sidebar::{Page, Place},
     skills, words,
 };
 use meh_link::api::{Index, Listed};
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, thread::State};
 use std::{cmp::Reverse, collections::BTreeSet};
 
 const MOST_THREADS: usize = 8;
@@ -159,7 +159,7 @@ pub(super) fn found_thread(
                 .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
             age: words::age(summary.last_active_ms, now),
             is_archived,
-            mark: (State::of(summary), State::is_working(summary)),
+            mark: (listed.status.is, listed.status.moves()),
             said,
         }),
     }

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { WORKING } from "../../dev/scenes.ts";
 import { hostForTests, teller } from "./host.ts";
 import { atRest } from "./rest.ts";
 
@@ -11,6 +10,6 @@ test("nothing ticks when nothing runs", async () => {
   await tab.run(atRest);
   assert.deepEqual(await tab.run("return waitingFor()"), []);
   assert.deepEqual(await tab.run("return document.getAnimations().map((a) => a.animationName)"), []);
-  await teller(tab, scene)({ kind: "turn_started" }, WORKING);
+  await teller(tab, scene)({ kind: "turn_started" });
   await tab.until("return /^Working for [1-9]\\d*s$/.test(document.querySelector('.turn:last-child .fold').innerText)");
 });

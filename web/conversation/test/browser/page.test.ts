@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { looks } from "../../dev/looks.ts";
-import { ANSWERED, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
+import { type Scene } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
 import { TOKEN, calls, frame, hostForTests } from "./host.ts";
@@ -45,7 +45,7 @@ test("a number shows what Enter sends, and the answer is your message when the l
   assert.doesNotMatch(await says(), /Sending/);
   await sending({ question: "q1", text: "Keep the macros on 0.8 for now" });
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq, ...ANSWERED });
+  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq });
   await tab.until("return !document.querySelector('.question')");
   assert.equal(await tab.run(text(".you:has(.asked) .words")), "Keep the macros on 0.8 for now");
   assert.equal(await tab.run(text(".you > .what > .asked")), "How should I handle it? Show all");
@@ -397,12 +397,33 @@ test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
   const words = "return document.querySelector('.turn:last-child .now-line')?.innerText ?? ''";
   const seq = scene.summary.seq;
-  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, ...OVER });
-  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, ...WORKING });
+  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1 });
+  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2 });
   await tab.run(`meh.hear({ tell: "live", live: { live: "trouble", text: "Can't reach Anthropic. Trying again." } })`);
   await tab.until(`${words}.includes("Can't reach Anthropic. Trying again.")`);
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "after", append: "Here" } })`);
   await tab.until(`${words}.includes("Trying again") === false`);
+});
+
+test("a turn on a device that went offline stands still until it's back", async () => {
+  const { tab, scene } = await host.open("running");
+  const looks = () => tab.run<{ said: string; moves: number }>(`return {
+    said: document.querySelector(".log").innerText,
+    moves: document.getAnimations().filter((one) => one.animationName === "flash" && !one.effect.target.closest(".subthreads")).length,
+  }`);
+  const goes = (away_since_ms: number | null) => tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms })} }); ${frame}`);
+  assert.ok((await looks()).moves > 0);
+  await goes(scene.events[0]!.at_ms + 3_600_000);
+  const before = await looks();
+  assert.match(before.said, /Offline\./);
+  assert.match(before.said, /Working for (59m|1h)/, "until it went offline");
+  assert.equal(before.moves, 0);
+  await tab.run(`const now = Date.now; Date.now = () => now() + 90_000; document.dispatchEvent(new Event("visibilitychange")); ${frame}`);
+  assert.deepEqual(await looks(), before);
+  await goes(null);
+  const after = await looks();
+  assert.doesNotMatch(after.said, /Offline\./);
+  assert.ok(after.moves > 0);
 });
 
 test("only apps on screen run", async () => {

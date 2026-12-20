@@ -108,15 +108,8 @@ impl WorkerInfo {
     }
 
     fn keeps_waiting(&self, thread: ThreadId) -> Option<Held> {
-        let line = self.threads.line.as_ref()?;
-        let ahead = line.threads.iter().position(|it| *it == thread)?;
-        Some(match self.is_away() {
-            true => Held::Away,
-            false => Held::Limit {
-                most: line.most,
-                ahead,
-            },
-        })
+        let held = self.threads.line.as_ref()?.holds(thread)?;
+        Some(if self.is_away() { Held::Away } else { held })
     }
 
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {

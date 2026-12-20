@@ -45,7 +45,7 @@ impl Gateway {
         let mut threads = core.index.threads.values();
         let running = threads.find(|listed| {
             let here = listed.worker == to || listed.worker == self.0.own;
-            here && listed.summary.now().is_running()
+            here && listed.status.is_running
         });
         if let Some(listed) = running {
             let at = core.device_name(listed.worker);
@@ -68,7 +68,7 @@ impl Gateway {
         core.view().beyond_doubt(app)?;
         let own = core.device_name(self.0.own);
         let mut threads = core.index.threads.values();
-        if threads.any(|listed| listed.worker == self.0.own && listed.summary.now().is_running()) {
+        if threads.any(|listed| listed.worker == self.0.own && listed.status.is_running) {
             return Err(GatewayError::Worker(
                 format!("{own} is running a thread. Wait for it to finish, or stop it").into(),
             ));

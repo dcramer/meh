@@ -7,7 +7,7 @@ use crate::{
     tells::Platform,
 };
 use meh_link::{api::agents::ModelsOf, keys::DeviceKey};
-use meh_proto::{event::BackgroundTask, id::ProfileId};
+use meh_proto::{event::BackgroundTask, id::ProfileId, thread::Summary};
 use meh_testing::Pretend as _;
 use serde_json::json;
 
@@ -116,7 +116,8 @@ impl Bench {
 
     fn lists(&mut self, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
         self.board.index.beneath(|index| {
-            change(&mut index.threads.get_mut(&thread).expect("it's there").summary);
+            let listed = index.threads.get_mut(&thread);
+            listed.expect("it's there").changes(change);
         });
         self.page.shows(&self.board);
     }
@@ -254,7 +255,7 @@ async fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
 }
 
 #[tokio::test]
-async fn a_thread_thats_about_to_start_says_so_when_only_the_list_knows() {
+async fn what_only_the_list_knows_shows_but_never_before_its_events() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |summary| summary.seq = 3);
     let mut bench = bench(threads);
@@ -262,14 +263,11 @@ async fn a_thread_thats_about_to_start_says_so_when_only_the_list_knows() {
     bench.shows(thread, vec![skips(1, 3)]);
     bench.page.shows(&bench.board);
     assert_eq!(bench.told("summary"), [] as [Value; 0], "nothing is new");
-    let has_begun = |told: &[Value]| {
-        let [told] = told else { panic!("{told:?}") };
-        told["summary"]["waiting_since_ms"] == 7
-    };
-    bench.lists(thread, |summary| summary.waiting_since_ms = Some(7));
-    assert!(has_begun(&bench.told("summary")));
+    bench.lists(thread, |summary| summary.title = "b".into());
+    let [told] = bench.told("summary").try_into().unwrap();
+    assert_eq!(told["summary"]["title"], "b");
     bench.lists(thread, |summary| {
-        (summary.seq, summary.waiting_since_ms) = (4, None);
+        (summary.seq, summary.title) = (4, "c".into());
     });
     assert_eq!(
         bench.told("summary"),
@@ -285,21 +283,21 @@ async fn an_event_the_list_doesnt_have_yet_leaves_what_only_it_knew() {
     let mut bench = bench(threads);
     bench.ready();
     bench.shows(thread, vec![skips(1, 3)]);
-    bench.lists(thread, |summary| summary.pretend("due", true));
-    let is_starting = |told: &[Value]| {
+    bench.lists(thread, |summary| summary.title = "b".into());
+    let title = |told: &[Value]| {
         let [told] = told else { panic!("{told:?}") };
-        told["summary"]["now"]["doing"]["is"] == "starting"
+        told["summary"]["title"].clone()
     };
-    assert!(is_starting(&bench.told("summary")));
+    assert_eq!(title(&bench.told("summary")), "b", "it was renamed here");
     let comes = |bench: &mut Bench, seq: u64, kind: Value| {
         let event = event(seq, kind);
         bench.comes(What::News(ThreadNews::Event { event }));
         bench.told("append")
     };
-    let renamed = json!({"kind": "renamed", "title": "b"});
-    assert!(is_starting(&comes(&mut bench, 4, renamed)));
     let started = json!({"kind": "turn_started"});
-    assert!(!is_starting(&comes(&mut bench, 5, started)));
+    assert_eq!(title(&comes(&mut bench, 4, started)), "b");
+    let renamed = json!({"kind": "renamed", "title": "c"});
+    assert_eq!(title(&comes(&mut bench, 5, renamed)), "c");
 }
 
 #[tokio::test]
@@ -426,6 +424,25 @@ async fn a_thread_that_was_here_is_shown_before_the_gateway_answers() {
     assert!(bench.page.is_shown(), "it can still be read");
     bench.comes(What::News(ThreadNews::Gone));
     assert!(!bench.page.is_shown());
+}
+
+#[tokio::test]
+async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offline() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.pretend("running", true));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    bench.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).unwrap();
+        listed.status.is_away = true;
+        let worker = listed.worker;
+        index.workers.get_mut(&worker).unwrap().gone_ms = Some(9_000);
+    });
+    bench.page.shows(&bench.board);
+    let told = bench.told("summary");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["summary"]["away_since_ms"], 9_000);
 }
 
 #[tokio::test]

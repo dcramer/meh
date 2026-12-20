@@ -34,6 +34,7 @@
 .opens, .latest, .warning, .viewer[open] { animation: arrive var(--quick) var(--curve) backwards; }
 .arrives .needs-you::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--needs-you); border-radius: 50%; opacity: 0; animation: ripple var(--slow) var(--curve); }
 :is(.icon.is-running, .is-working) { animation: flash var(--flash) ease-in-out infinite; }
+:is([data-away] :is(.icon.is-running, .is-working):not(.subthreads *), .subthreads .is-away .icon) { animation: none; }
 button, .link { transition: background-color var(--quick), color var(--quick), opacity var(--quick), text-decoration-color var(--quick), scale var(--quick) var(--curve); }
 :is(.option, .button, .icon-button, .latest):active:enabled { scale: 0.98; }
 
@@ -503,7 +504,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 @media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
   .line:has(> .mark > .is-running) { grid-template-columns: minmax(0, 1fr); }
   .line:has(> .mark > .is-running) > .mark { display: none; }
-  .line > .mark:has(> .is-running) + :is(.act, div) { width: fit-content; color: transparent; background: linear-gradient(100deg, var(--faint) 40%, var(--text) 50%, var(--faint) 60%) 0 0 / 250% 100%; background-clip: text; -webkit-background-clip: text; animation: light var(--flash) linear infinite; }
+  :root:not([data-away]) .line > .mark:has(> .is-running) + :is(.act, div) { width: fit-content; color: transparent; background: linear-gradient(100deg, var(--faint) 40%, var(--text) 50%, var(--faint) 60%) 0 0 / 250% 100%; background-clip: text; -webkit-background-clip: text; animation: light var(--flash) linear infinite; }
   .line > .mark:has(> .is-running) + .act :is(code, .took) { color: inherit; }
   .line > .mark:has(> .is-running) + .act > .is-opens { stroke: var(--quiet); }
 }

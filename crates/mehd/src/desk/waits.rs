@@ -10,7 +10,7 @@ use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, Wait},
     id::{ThreadId, WaitId},
-    thread::{Mark, Summary},
+    thread::Summary,
 };
 use meh_thread::{Fact, Other, Others, gave_up};
 use serde::Deserialize;
@@ -139,9 +139,9 @@ impl Desk {
             let other = match find(self, thread, *id).await {
                 Ok(listed) => {
                     let summary = &listed.summary;
-                    let is = format!("{id} \"{}\": {}", summary.title, state(summary));
+                    let is = format!("{id} \"{}\": {}", summary.title, state(&listed.status));
                     let other = Other::there(summary, is);
-                    let has_work = matches!(summary.mark(), Mark::Idle | Mark::Done);
+                    let has_work = listed.status.is_over();
                     if has_work && listed.worker != self.own() {
                         far.push((*id, listed));
                     }

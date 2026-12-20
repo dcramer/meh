@@ -1,4 +1,5 @@
 import { NOT_LOADED, cut, drawValue } from "./cards.ts";
+import { clock } from "./clock.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type PlacedStep, isRunning } from "./items.ts";
@@ -129,7 +130,7 @@ class StepRow {
       this.#seq = step.seq;
       this.#drawDetails();
     }
-    this.tick(Date.now());
+    this.tick(clock());
   }
 
   #drawDetails(failed = false) {

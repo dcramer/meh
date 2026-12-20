@@ -18,12 +18,9 @@ use meh_client::find::{is_many, score};
 use meh_client::link::Asked;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
-use meh_client::{
-    search::Quoted,
-    sidebar::{Place, State},
-};
+use meh_client::{search::Quoted, sidebar::Place};
 use meh_extensions::Extension;
-use meh_proto::{id::ThreadId, profile::Harness};
+use meh_proto::{id::ThreadId, profile::Harness, thread::State};
 use std::{
     cell::Cell,
     cmp::Reverse,

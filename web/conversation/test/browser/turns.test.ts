@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ANSWERED, ASKS, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
+import { type Scene } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
@@ -33,7 +33,7 @@ test("while it works you see the latest it said and what it does now, and the re
   assert.equal(await shown("I'll look at how the other limits"), false);
   assert.equal(await now(), "Writing.");
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
-  await tell(finished, OVER);
+  await tell(finished);
   assert.equal(await now(), undefined);
   assert.match(await clock(), /^Worked for 3m \d\ds$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
@@ -93,7 +93,7 @@ test("work you're in doesn't fold under you when the turn ends", async () => {
     await tell(said("n1", Array(12).fill("One more thing to know about it.").join("\n\n")));
     await first(tab);
     await tell(said("m9", "The limiter is in."));
-    await tell(finished, OVER);
+    await tell(finished);
     return tab;
   };
   const isThere = (tab: Tab) => tab.run<boolean>("return document.querySelector('.log').innerText.includes('One more thing')");
@@ -111,7 +111,7 @@ test("output you opened stays when its command ends, until you close all the wor
   await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   await tell(said("m9", "The limiter is in."));
-  await tell(finished, OVER);
+  await tell(finished);
   assert.equal(await outputs(), 1);
   await tab.run(`${unfold} ${frame} ${unfold} ${frame}`);
   assert.equal(await outputs(), 0);
@@ -190,13 +190,13 @@ test("the work before a question folds, and what comes after your answer goes un
   const tell = teller(tab, scene);
   assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0);
   assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 13m 00s$/);
-  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone" }, ANSWERED);
+  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone" });
   await tell({ kind: "step", id: "s9", action: "read", subject: "db.rs", status: "done" });
   const classes = await tab.run<string[]>("return [...document.querySelector('.turn').children].map((node) => node.className.split(' ').at(-1))");
   assert.deepEqual(classes, ["you", "fold", "arrives", "fold", "now-line"]);
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
-  await tell(finished, OVER);
+  await tell(finished);
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d Worked for .*It builds\. \d\d:\d\d 4 files \+4 −4/);
 });
 
@@ -243,6 +243,13 @@ test("a card says which subthread needs you and what it asks, until it's answere
   await change({ state: "working", is_working: false, asks: null });
   assert.deepEqual(await rows(), [windows, linux, "In the background Install on macOS mac-mini, 9m"]);
   assert.equal(await flashing(), 0, "only a command is left");
+  await change({ state: "working", is_working: false, is_away: true, asks: null });
+  assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, offline"]);
+  assert.equal(await flashing(), 0, "its device is offline");
+  await change({ state: "working", is_working: true, asks: null });
+  await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms })} }); ${frame}`);
+  assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"], "only the thread's own device is offline");
+  assert.equal(await flashing(), 1);
 });
 
 test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
@@ -626,7 +633,7 @@ test("a thread whose device is offline says so, until its turn starts", async ()
   await hold(null, "another");
   assert.equal((await shown()).isShown, false, "that's about another thread");
   await hold({ by: "away", device: "linux-02" });
-  await teller(tab, scene)({ kind: "turn_started" }, WORKING);
+  await teller(tab, scene)({ kind: "turn_started" });
   assert.equal((await shown()).isShown, false);
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /offline/i, "nothing of it stays");
 });
@@ -640,7 +647,7 @@ test("a thread in line says how many start before it, and leads to the limit", a
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["changeLimit"]);
   await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify({ ...scene.held!, most: 1, ahead: 0 })} }); ${frame}`);
   assert.equal(await said(), "linux-02 is at its limit of 1 agent This starts next. Change limit");
-  await teller(tab, scene)({ kind: "turn_started" }, WORKING);
+  await teller(tab, scene)({ kind: "turn_started" });
   assert.equal(await tab.run(`return ${line}.hidden`), true);
 });
 
@@ -870,7 +877,7 @@ test("Latest counts messages and questions, and stays above what covers the page
   for (let i = 0; i < 4; i++) await tell({ kind: "step", id: `z${i}`, action: "read", subject: `z${i}`, status: "done" });
   assert.equal(await latest(), "Latest");
   await tell({ kind: "replied", id: "y1", content: [{ type: "text", text: "One." }] });
-  await tell({ kind: "asked", id: "q", question: "Two?", choices: [], pick: null }, ASKS);
+  await tell({ kind: "asked", id: "q", question: "Two?", choices: [], pick: null });
   assert.equal(await latest(), "Latest, 1 new");
   const [button_, tray] = await tab.run<{ top: number; bottom: number }[]>("return ['.latest', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(tray!.bottom <= height - 120 && button_!.bottom <= tray!.top, JSON.stringify([button_, tray]));
@@ -920,11 +927,11 @@ test("you're still at the end when the work folds and a question comes", async (
     await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: true }); ${atRest}`);
     const tell = teller(tab, scene);
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `n${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
-    await tell({ kind: "asked", id: "q", question: "Two?", choices: ["A", "B", "C"], pick: null }, ASKS);
+    await tell({ kind: "asked", id: "q", question: "Two?", choices: ["A", "B", "C"], pick: null });
     await tab.run(atRest);
     assert.equal(await tab.run(folded), false);
     assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
-    await tell({ kind: "answered", id: "q", answer: "A", device: "phone" }, ANSWERED);
+    await tell({ kind: "answered", id: "q", answer: "A", device: "phone" });
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `o${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
     assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
   }
@@ -954,14 +961,14 @@ test("you're still at the end when the thread gets shorter just before it grows"
 test("an answer waits above the composer while the agent finishes what it's saying", async () => {
   const { tab, scene } = await host.open("question");
   const tell = teller(tab, scene);
-  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, ANSWERED);
+  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true });
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
   assert.equal(await tray(), "Keep the macros on 0.8 for now How should I handle it?");
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
   assert.equal(await tab.run("return document.querySelector('.now-line').innerText"), "Thinking.");
   await tell(said("m9", "I'd keep 0.8."));
-  await tell(finished, OVER);
+  await tell(finished);
   await tell({ kind: "delivered", messages: [], answers: ["q1"] });
   assert.equal(await tray(), "");
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d$/);
@@ -971,7 +978,7 @@ test("an answer you give while you read back takes you to it", async () => {
   const { tab, scene } = await host.open("asksInLong");
   await tab.run(back(400));
   await tab.run(`document.querySelector(".dock-line").click(); document.querySelector(".option").click(); ${atRest}`);
-  await teller(tab, scene)({ kind: "answered", id: "q1", answer: "Check them against the dev database", device: "phone" }, ANSWERED);
+  await teller(tab, scene)({ kind: "answered", id: "q1", answer: "Check them against the dev database", device: "phone" });
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
   const [answer, end] = await tab.run<number[]>("return ['.you:has(.asked)', '.scroll'].map((s) => document.querySelector(s).getBoundingClientRect().bottom)");
   assert.ok(answer! > 0 && answer! <= end!, `${answer} of ${end}`);
@@ -1099,9 +1106,9 @@ test("a screen reader hears turns end, questions and failures, and no steps", as
   assert.deepEqual(await tab.run("const log = document.querySelector('.log'); return [log.getAttribute('role'), log.getAttribute('aria-label')]"), ["log", "Conversation"]);
   await tell({ kind: "step", id: "z", action: "read", subject: "z", status: "done" });
   assert.equal(await aloud(), "");
-  await tell({ kind: "asked", id: "q", question: "Which one?", choices: [], pick: null }, ASKS);
+  await tell({ kind: "asked", id: "q", question: "Which one?", choices: [], pick: null });
   assert.equal(await aloud(), "Claude needs you. Which one?");
-  await tell({ kind: "turn_finished", outcome: "failed", error: "It broke.", usage }, OVER);
+  await tell({ kind: "turn_finished", outcome: "failed", error: "It broke.", usage });
   assert.equal(await aloud(), "The turn failed. It broke.");
 });
 

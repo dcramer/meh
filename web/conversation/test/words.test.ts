@@ -15,7 +15,7 @@ const names: Names = {
 };
 const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minutes).getTime();
 const today = at(9, 0);
-const calm = { trouble: "" };
+const calm = { trouble: "", isAway: false };
 
 const sentence = (...kinds: EventKind[]) => {
   const [group, ...more] = turnsOf(...kinds).all.flatMap((turn) => turn.items).filter((item): item is ItemOf<"steps"> => item.is === "steps");
@@ -122,10 +122,14 @@ test("a turn that's going says for how long", () => {
   assert.equal(worked(stretches(turn)[0]!, turn, 2 * MINUTE), "Working for 1m 00s");
 });
 
+test("on a device that's offline, a turn says only that", () => {
+  assert.equal(status(turnsOf(...work).last!, { ...calm, isAway: true }), "Offline.");
+});
+
 test("what it does between steps is thinking, writing, or trying again", () => {
   const turns = turnsOf(...work);
   assert.equal(status(turns.last!, calm), "Thinking.");
-  assert.equal(status(turns.last!, { trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
+  assert.equal(status(turns.last!, { ...calm, trouble: "Claude is overloaded. Trying again." }), "Claude is overloaded. Trying again.");
   turns.hear({ live: "text", message: "m", append: "It" }, MINUTE);
   assert.equal(status(turns.last!, calm), "Writing.");
 });
@@ -159,7 +163,7 @@ test("under a reply is what changed, the pull request with its checks, and subth
 });
 
 test("a subthread's time is in minutes, or seconds once it's done", () => {
-  const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, waitsForYou: false, said: "", now: null, shownIn: "" };
+  const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, said: "", now: null, shownIn: "" };
   const times = [[null, 40_000], [null, 4.5 * MINUTE], [40_000, 0], [72 * MINUTE, 0]] as const;
   assert.deepEqual(times.map(([ended, now]) => took({ ...thread, ended }, now)), ["", "4m", "40s", "1h 12m"]);
 });

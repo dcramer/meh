@@ -8,9 +8,8 @@ use crate::{
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    thread::{Doing, HeldBy, Later, Mark, PausedBy, Summary, Work},
+    thread::{Does, State, Status, Went},
 };
-use serde::Serialize;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -29,40 +28,6 @@ impl Group {
             Self::Project(project) => Some(project),
             Self::Pinned | Self::Chats => None,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadState"))]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    NeedsYou,
-    Failed,
-    Unread,
-    Working,
-    Later,
-    Quiet,
-}
-
-impl State {
-    pub fn of(summary: &Summary) -> Self {
-        match summary.mark() {
-            Mark::NeedsYou => Self::NeedsYou,
-            Mark::Running => Self::Working,
-            Mark::Paused | Mark::Waiting => Self::Later,
-            Mark::Failed if summary.is_unread() && summary.now().failed => Self::Failed,
-            _ if summary.is_unread() => Self::Unread,
-            Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
-        }
-    }
-
-    pub fn is_working(summary: &Summary) -> bool {
-        let now = summary.now();
-        matches!(now.doing, Doing::Working(Work::Turn) | Doing::Starting)
-    }
-
-    pub fn is_for_you(self) -> bool {
-        matches!(self, Self::NeedsYou | Self::Failed | Self::Unread)
     }
 }
 
@@ -165,8 +130,8 @@ pub struct Showing {
 }
 
 impl Showing {
-    fn state(&self, thread: ThreadId, summary: &Summary) -> State {
-        match State::of(summary) {
+    fn state(&self, thread: ThreadId, listed: &Listed) -> State {
+        match listed.status.is {
             State::NeedsYou => State::NeedsYou,
             _ if self.unsent.contains(&thread) => State::Failed,
             state => state,
@@ -255,9 +220,9 @@ fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
 
 fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadId]) -> Vec<Row> {
     let is_going = |id: &ThreadId| {
-        let summary = &index.threads[id].summary;
-        let state = showing.state(*id, summary);
-        let finished = state == State::Quiet && summary.mark() != Mark::Failed;
+        let listed = &index.threads[id];
+        let went_wrong = matches!(listed.status.went, Went::Failed | Went::NeedsAFix);
+        let finished = showing.state(*id, listed) == State::Quiet && !went_wrong;
         !finished || showing.open == Some(*id)
     };
     let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
@@ -266,7 +231,7 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         above.filter(|id| showing.folded_threads.contains(id))
     };
     let stays = |id: &ThreadId| {
-        let state = showing.state(*id, &index.threads[id].summary);
+        let state = showing.state(*id, &index.threads[id]);
         showing.open == Some(*id) || state.is_for_you()
     };
     let mut shown = BTreeSet::new();
@@ -310,18 +275,18 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
     let pr = summary.pr.as_ref();
-    let pr = pr.filter(|_| more_urgent_than_its_pr(index, listed).is_none());
+    let pr = pr.filter(|_| more_urgent_than_its_pr(&listed.status).is_none());
     Row {
         thread,
         title: summary.title.clone(),
-        state: showing.state(thread, summary),
-        is_working: State::is_working(summary),
+        state: showing.state(thread, listed),
+        is_working: listed.status.moves(),
         says: match showing.unsent.contains(&thread) {
             true => "message not sent",
-            false => says(summary),
+            false => says(&listed.status),
         },
         project: None,
-        detail: detail(index, listed),
+        detail: detail(listed),
         pr: pr.map(Drawn::from),
         branches_go_on: vec![],
         can_fold: false,
@@ -329,67 +294,46 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     }
 }
 
-fn says(summary: &Summary) -> &'static str {
-    let now = summary.now();
-    match summary.mark() {
-        Mark::NeedsYou if now.is_working() => "needs you, still running",
-        Mark::NeedsYou => "needs you",
-        Mark::Running => match now.doing {
-            Doing::Starting => "about to start",
-            Doing::Working(Work::Background) => "running in the background",
-            _ => "running",
-        },
-        Mark::Paused => "paused",
-        Mark::Failed if !now.failed && summary.is_unread() => "pull request needs a fix, unread",
-        Mark::Failed if !now.failed => "pull request needs a fix",
-        Mark::Failed if summary.is_unread() => "failed, unread",
-        Mark::Failed => "failed",
-        Mark::Waiting => match now.doing {
-            Doing::Later(Later::Held(HeldBy::Update)) => "waiting for an update",
-            Doing::Later(Later::Held(HeldBy::Limit)) => "waiting for another thread",
-            _ => "waiting",
-        },
-        _ if summary.is_unread() => "unread",
-        Mark::Done => "merged",
-        Mark::Idle => "",
+fn says(status: &Status) -> &'static str {
+    match (status.is, status.does, status.went) {
+        (State::NeedsYou, ..) if status.works() && !status.is_away => "needs you, still running",
+        (State::NeedsYou, ..) => "needs you",
+        _ if status.is_away => "offline",
+        (_, Does::Starting, _) => "about to start",
+        (_, Does::Background, _) => "running in the background",
+        (_, Does::Turn | Does::HeldUp, _) => "running",
+        (_, Does::InLine, _) => "waiting for another thread",
+        (_, Does::Paused | Does::CutOff, _) => "paused",
+        (_, _, Went::Failed) if status.is_unread => "failed, unread",
+        (_, _, Went::Failed) => "failed",
+        (_, Does::Waits, _) => "waiting",
+        (_, _, Went::NeedsAFix) if status.is_unread => "pull request needs a fix, unread",
+        (_, _, Went::NeedsAFix) => "pull request needs a fix",
+        _ if status.is_unread => "unread",
+        (_, _, Went::Merged) => "merged",
+        (_, _, Went::Fine) => "",
     }
 }
 
-fn detail(index: &Index, listed: &Listed) -> String {
+fn detail(listed: &Listed) -> String {
     let pr = listed.summary.pr.as_ref();
-    more_urgent_than_its_pr(index, listed)
+    more_urgent_than_its_pr(&listed.status)
         .or_else(|| pr.map(|pr| format!("#{}", pr.number)))
         .unwrap_or_default()
 }
 
-fn more_urgent_than_its_pr(index: &Index, listed: &Listed) -> Option<String> {
-    let summary = &listed.summary;
-    if summary.archived.is_some() {
-        return Some("archived".into());
+fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
+    let at = || status.goes_on_ms.map(words::clock);
+    match status.does {
+        Does::Archived => Some("archived".into()),
+        _ if status.is_away => Some("offline".into()),
+        Does::InLine => Some("queued".into()),
+        Does::Paused => Some(at().unwrap_or_else(|| "paused".into())),
+        Does::CutOff if status.goes_on_ms.is_some() => Some(String::new()),
+        Does::CutOff => Some("paused".into()),
+        Does::Waits if status.is == State::Later => Some(at().unwrap_or_default()),
+        _ => None,
     }
-    let is_held = matches!(summary.now().doing, Doing::Later(Later::Held(_)));
-    let goes_on_there = is_held || State::of(summary) == State::Working;
-    let info = index.workers.get(&listed.worker);
-    let is_restarting = info.is_some_and(|info| info.update.is_restarting);
-    if goes_on_there && !is_restarting && !is_online(index, listed) {
-        return Some("offline".into());
-    }
-    if is_held {
-        return Some("queued".into());
-    }
-    if let Some(pause) = summary.pause() {
-        let at = words::clock(pause.until_ms);
-        return Some(match pause.why {
-            _ if !pause.goes_on => "paused".into(),
-            PausedBy::CutOff => String::new(),
-            PausedBy::Limit | PausedBy::LimitWithoutATime => at,
-        });
-    }
-    if summary.mark() == Mark::Waiting {
-        let first = summary.goes_on_at_ms();
-        return Some(first.map(words::clock).unwrap_or_default());
-    }
-    None
 }
 
 pub fn is_online(index: &Index, listed: &Listed) -> bool {
@@ -400,25 +344,18 @@ pub fn is_online(index: &Index, listed: &Listed) -> bool {
 }
 
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
-    let since = |summary: &Summary| {
-        summary
-            .waiting_since_ms
-            .filter(|_| summary.now().needs.is_some())
-    };
-    let mut waiting: Vec<_> = index
-        .threads
-        .iter()
-        .filter_map(|(&id, listed)| Some((since(&listed.summary)?, id)))
+    let threads = index.threads.iter();
+    let mut waiting: Vec<_> = threads
+        .filter_map(|(&id, listed)| Some((listed.status.needs_since_ms?, id)))
         .collect();
     waiting.sort();
     waiting.into_iter().map(|(_, id)| id).collect()
 }
 
 pub fn unread(index: &Index) -> Vec<ThreadId> {
-    let is_unread = |summary: &Summary| summary.archived.is_none() && summary.is_unread();
     let threads = index.threads.iter();
     let mut unread: Vec<_> = threads
-        .filter(|(_, listed)| is_unread(&listed.summary))
+        .filter(|(_, listed)| listed.summary.archived.is_none() && listed.status.is_unread)
         .map(|(&id, listed)| (listed.summary.last_active_ms, id))
         .collect();
     unread.sort();
@@ -450,14 +387,14 @@ pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<Pro
 pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     let stops = |id: &ThreadId| {
         let listed = index.threads.get(id);
-        listed.is_some_and(|listed| listed.summary.now().is_working_or_about_to())
+        listed.is_some_and(|listed| listed.status.is_busy())
     };
     let below = family(&index.threads, thread);
     let below = below.iter().filter(|id| stops(id)).count() as u64;
     let subthreads = words::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
     let its = index.threads.get(&thread);
-    let starts = its.is_some_and(|listed| !listed.summary.now().is_running());
+    let starts = its.is_some_and(|listed| !listed.status.is_running);
     match (stops(&thread), below) {
         (false, 0) => None,
         (true, 0) if starts => Some("It's about to start.".into()),
@@ -549,13 +486,17 @@ impl Page {
 pub(crate) mod tests {
     use super::*;
     use crate::pull_request::Tone;
-    use meh_link::{api::WorkerInfo, shared::Project};
+    use meh_link::{
+        api::{Line, WorkerInfo},
+        shared::Project,
+    };
     use meh_proto::{
         event::{
             Archived, Awaited, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState,
             PullRequest, Wait, WakeUp,
         },
         id::{DeviceId, ProfileId, QuestionId, WaitId},
+        thread::Summary,
     };
     use meh_testing::Pretend as _;
 
@@ -630,6 +571,16 @@ pub(crate) mod tests {
             let id = self.thread(title, |_| {});
             self.index.threads.get_mut(&id).unwrap().project = chats;
             id
+        }
+
+        pub fn device_is(&mut self, change: impl FnOnce(&mut WorkerInfo)) {
+            let info = self.index.workers.get_mut(&self.worker).unwrap();
+            change(info);
+            for (thread, listed) in &mut self.index.threads {
+                if listed.worker == self.worker {
+                    *listed = listed.clone().on(*thread, Some(info));
+                }
+            }
         }
 
         pub fn thread(&mut self, title: &str, change: impl FnOnce(&mut Summary)) -> ThreadId {
@@ -817,7 +768,12 @@ pub(crate) mod tests {
         assert_eq!(stops(&bench), "1 subthread is running.");
 
         let mut change = |thread, change: fn(&mut Summary)| {
-            change(&mut bench.index.threads.get_mut(&thread).unwrap().summary);
+            bench
+                .index
+                .threads
+                .get_mut(&thread)
+                .unwrap()
+                .changes(change);
         };
         change(top, |s| {
             s.background = vec![BackgroundTask {
@@ -832,8 +788,7 @@ pub(crate) mod tests {
             .threads
             .get_mut(&child)
             .unwrap()
-            .summary
-            .pretend("running", true);
+            .changes(|s| s.pretend("running", true));
         assert_eq!(stops(&bench), "It's running, and so are 2 subthreads.");
     }
 
@@ -907,8 +862,8 @@ pub(crate) mod tests {
             titles(&bench),
             ["api-server", "  Top", "    Child", "      Grandchild"]
         );
-        let summary = &mut bench.index.threads.get_mut(&below).unwrap().summary;
-        summary.pretend("running", false);
+        let listed = bench.index.threads.get_mut(&below).unwrap();
+        listed.changes(|s| s.pretend("running", false));
         assert_eq!(titles(&bench), ["api-server", "  Top"]);
     }
 
@@ -958,16 +913,18 @@ pub(crate) mod tests {
             with_others(&["Top (folded)", "  Child", "    Grandchild"]),
             "not what you're reading"
         );
-        let summary = &mut bench.index.threads.get_mut(&below).unwrap().summary;
-        summary.question = Some(QuestionId::made_at(1));
+        let listed = bench.index.threads.get_mut(&below).unwrap();
+        listed.changes(|s| s.question = Some(QuestionId::made_at(1)));
         assert_eq!(
             shown(&bench, other, &[top]),
             with_others(&["Top (folded)", "  Child", "    Grandchild"]),
             "nor what needs you"
         );
         for listed in bench.index.threads.values_mut() {
-            listed.summary.pretend("running", false);
-            listed.summary.question = None;
+            listed.changes(|s| {
+                s.pretend("running", false);
+                s.question = None;
+            });
         }
         assert_eq!(
             shown(&bench, top, &[top]),
@@ -1144,7 +1101,7 @@ pub(crate) mod tests {
     fn running_on_a_lost_computer_says_so() {
         let mut bench = Bench::new();
         bench.thread("Working", |s| s.pretend("running", true));
-        bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
+        bench.device_is(|info| info.online = false);
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default())),
             ["api-server", "  Working offline",]
@@ -1239,7 +1196,7 @@ pub(crate) mod tests {
                     until_ms: 9,
                 }];
             });
-            detail(&bench.index, &bench.index.threads[&thread])
+            detail(&bench.index.threads[&thread])
         };
         assert_eq!(says(Awaited::Time), words::clock(9));
         assert_eq!(says(Awaited::Checks), "");
@@ -1295,45 +1252,12 @@ pub(crate) mod tests {
             |s| s.unread = None,
         ];
         for change in changes {
-            change(&mut bench.index.threads.get_mut(&turn).unwrap().summary);
+            bench.index.threads.get_mut(&turn).unwrap().changes(change);
             assert_eq!(
                 lines(&sections(&bench.index, &Showing::default())),
                 ["api-server", "  Newer", "  Turn", "  Older"]
             );
         }
-    }
-
-    #[test]
-    fn a_mark_says_whose_turn_it_is() {
-        let state = |change: fn(&mut Summary)| {
-            let mut summary = summary("t");
-            change(&mut summary);
-            State::of(&summary)
-        };
-        let unread = |s: &mut Summary| s.unread = Some(1);
-        assert_eq!(state(|_| {}), State::Quiet);
-        assert_eq!(state(unread), State::Unread);
-        assert_eq!(
-            state(|s| s.pretend("failed", true)),
-            State::Quiet,
-            "you know"
-        );
-        let failed = |s: &mut Summary| {
-            s.pretend("failed", true);
-            s.unread = Some(1);
-        };
-        assert_eq!(state(failed), State::Failed);
-        let goes_on = |s: &mut Summary| {
-            s.pretend("running", true);
-            s.unread = Some(1);
-        };
-        assert_eq!(state(goes_on), State::Working, "there's more to come");
-        assert_eq!(state(|s| s.pretend("paused_until_ms", 1)), State::Later);
-        assert_eq!(
-            state(|s| s.pretend("due", true)),
-            State::Working,
-            "it's starting"
-        );
     }
 
     #[test]
@@ -1348,11 +1272,7 @@ pub(crate) mod tests {
                 }];
             });
             let listed = &bench.index.threads[&thread];
-            (
-                says(&listed.summary),
-                State::of(&listed.summary),
-                detail(&bench.index, listed),
-            )
+            (says(&listed.status), listed.status.is, detail(listed))
         };
         assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
         assert_eq!(says(None), ("waiting", State::Later, String::new()));
@@ -1361,29 +1281,32 @@ pub(crate) mod tests {
     #[test]
     fn a_thread_that_cant_start_yet_waits_and_says_for_what() {
         let mut bench = Bench::new();
-        let mut shown = |held, online, is_restarting| {
-            let info = bench.index.workers.entry(bench.worker).or_default();
-            (info.online, info.update.is_restarting) = (online, is_restarting);
+        let mut shown = |online, is_restarting| {
             let thread = bench.thread("t", |s| {
                 s.pretend("due", true);
-                s.pretend("held", held);
                 s.background = vec![BackgroundTask {
                     id: "b".into(),
                     subject: "./dev test".into(),
                     since_ms: Some(1),
                 }];
             });
+            bench.device_is(|info| {
+                (info.online, info.update.is_restarting) = (online, is_restarting);
+                info.threads.line = Some(Line {
+                    most: 1,
+                    threads: vec![thread],
+                });
+            });
             let row = row(&bench.index, &Showing::default(), thread);
             assert!(!row.is_working, "nothing flashes");
-            (row.state, row.detail)
+            (row.state, row.says, row.detail)
         };
-        let later = |detail: &str| (State::Later, detail.to_owned());
-        let (update, limit) = (HeldBy::Update, HeldBy::Limit);
-        assert_eq!(shown(update, true, false), later("queued"));
-        assert_eq!(shown(update, true, true), later("queued"));
-        assert_eq!(shown(update, false, true), later("queued"));
-        assert_eq!(shown(update, false, false), later("offline"));
-        assert_eq!(shown(limit, true, false), later("queued"));
+        let queued = "waiting for another thread";
+        let later = |says, detail: &str| (State::Later, says, detail.to_owned());
+        assert_eq!(shown(true, false), later(queued, "queued"));
+        assert_eq!(shown(true, true), later(queued, "queued"));
+        assert_eq!(shown(false, true), later(queued, "queued"));
+        assert_eq!(shown(false, false), later("offline", "offline"));
     }
 
     #[test]

@@ -252,7 +252,7 @@ impl Shell {
         let profile = hub.index.state.profiles.get(&self.profile(cx)?)?;
         let elsewhere = harness::limits_seen_elsewhere(&profile.account);
         let running = matches!(self.at, At::Thread(thread)
-            if hub.index.threads.get(&thread).is_some_and(|l| l.summary.now().is_in_a_turn()));
+            if hub.index.threads.get(&thread).is_some_and(|l| l.status.is_in_a_turn()));
         if elsewhere.is_none() && !running {
             return None;
         }

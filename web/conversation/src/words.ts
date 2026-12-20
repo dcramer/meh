@@ -293,11 +293,13 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
 
 export interface Mood {
   trouble: string;
+  isAway: boolean;
 }
 
-export function status({ state, workingSince, items }: Turn, { trouble }: Mood, running?: Step): string {
+export function status({ state, workingSince, items }: Turn, { trouble, isAway }: Mood, running?: Step): string {
   if (state === "paused") return "Starting again.";
   if (workingSince === null) return "Waiting for your answer.";
+  if (isAway) return "Offline.";
   if (trouble) return trouble;
   if (running) return `${initial(VERBS[running.action][0])}.`;
   const last = items.at(-1);
@@ -388,8 +390,8 @@ export function took({ began, ended }: Subthread, now: number): string {
 }
 
 export function facts(subthread: Subthread, now: number): string {
-  const { device, pr } = subthread.now ?? {};
-  const time = stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
+  const { device, pr, is_away } = subthread.now ?? {};
+  const time = is_away ? "offline" : stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
   return [device, pr && `#${pr.number}`, time].filter(Boolean).join(", ");
 }
 

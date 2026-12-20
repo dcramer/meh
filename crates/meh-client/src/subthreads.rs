@@ -1,9 +1,8 @@
-use crate::sidebar::State;
 use meh_link::api::{Index, Listed};
 use meh_proto::{
     event::PullRequest,
     id::ThreadId,
-    thread::{Need, Summary},
+    thread::{Needs, State},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -13,6 +12,7 @@ use std::collections::BTreeMap;
 pub struct Now {
     pub state: State,
     pub is_working: bool,
+    pub is_away: bool,
     pub asks: Option<String>,
     pub device: Option<String>,
     pub pr: Option<PullRequest>,
@@ -34,9 +34,10 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .map(|(id, listed)| {
             let summary = &listed.summary;
             let now = Now {
-                state: State::of(summary),
-                is_working: State::is_working(summary),
-                asks: asks(summary),
+                state: listed.status.is,
+                is_working: listed.status.moves(),
+                is_away: listed.status.is_away,
+                asks: asks(listed),
                 device: elsewhere(listed),
                 pr: summary.pr.clone(),
             };
@@ -45,10 +46,12 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         .collect()
 }
 
-fn asks(summary: &Summary) -> Option<String> {
-    match summary.now().needs? {
-        Need::Answer => summary.said.clone(),
-        Need::SignIn => summary.sign_in.clone(),
+fn asks(listed: &Listed) -> Option<String> {
+    let summary = &listed.summary;
+    match listed.status.needs? {
+        Needs::Answer => summary.said.clone(),
+        Needs::SignIn => summary.sign_in.clone(),
+        Needs::Message => None,
     }
 }
 
@@ -109,11 +112,11 @@ mod tests {
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
-            json!({"state": "working", "is_working": true, "asks": null, "device": null, "pr": null})
+            json!({"state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "pr": null})
         );
         assert_eq!(
             told(there),
-            json!({"state": "needs_you", "is_working": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
+            json!({"state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
         assert_eq!(told(both)["asks"], "Sign in to Codex again");

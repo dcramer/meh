@@ -1,4 +1,4 @@
-import type { Block, Event, EventKind, Held, Names, Now, Pause, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Block, Event, EventKind, Held, Names, PrCard, ScreenRef, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {
@@ -116,18 +116,9 @@ const shot = (i: number): Block => {
 const file = (name: string, bytes: number): Block => ({ type: "resource_link", uri: `file:///home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/${encodeURIComponent(name)}`, name, bytes });
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
-const is = (doing: Now["doing"], needs: Now["needs"] = null, failed = false): Partial<Summary> => ({ now: { needs, doing, failed } });
-export const OVER = is({ is: "over" });
-export const WORKING = is({ is: "working", how: "turn" });
-const IN_BACKGROUND = is({ is: "working", how: "background" });
-const STARTING = is({ is: "starting" });
-const paused = (pause: Pause) => is({ is: "later", how: { paused: pause } });
-export const ANSWERED: Partial<Summary> = { ...WORKING, waiting_since_ms: null };
-export const ASKS: Partial<Summary> = { ...is({ is: "working", how: "turn" }, "answer"), waiting_since_ms: 1 };
-const asks = (doing: Now["doing"], since: number) => ({ ...is(doing, "answer"), waiting_since_ms: since });
-
 export const idle: Summary = {
-  seq: 0, title: "", profile: PROFILE, now: { needs: null, doing: { is: "over" }, failed: false }, waiting_since_ms: null, background: 0, pr: null,
+  seq: 0, title: "", profile: PROFILE, pr: null,
+  away_since_ms: null,
 };
 
 type Line = [minutesAgo: number, kind: EventKind];
@@ -194,7 +185,7 @@ export function scenes(now: number): Record<string, Scene> {
 
   return {
     suggested: scene("Fix token refresh", fixed, now),
-    offered: scene("Fix token refresh offer", [...fixed.slice(0, 2), ...fixed.slice(5), ...elsewhere], now, asks({ is: "later", how: "after_you" }, now)),
+    offered: scene("Fix token refresh offer", [...fixed.slice(0, 2), ...fixed.slice(5), ...elsewhere], now),
     settled: scene("Fix token refresh settled", [
       ...fixed, [4.5, { kind: "suggestion_over", id: "g1", end: "started", thread: "01JTHREADLEGACY0000000000" }], [4.4, { kind: "suggestion_over", id: "g3", end: "dismissed" }],
       ...elsewhere, [3, { kind: "answered", id: "q1", answer: "New thread", device: DESK }], [3, { kind: "thread_split_off", thread: "01JTHREADFOOTER0000000000", title: FOOTER }],
@@ -233,7 +224,7 @@ export function scenes(now: number): Record<string, Scene> {
       [18, { kind: "step", id: "s1", action: "edit", subject: "Cargo.toml", status: "done", files: ["Cargo.toml", "crates/api/Cargo.toml", "crates/db/Cargo.toml", "crates/jobs/Cargo.toml"].map((path) => ({ path, added: 1, removed: 1 })) }],
       [16, { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "failed", result: text("error: `DATABASE_URL` must be set, or `cargo sqlx prepare` must have been run\n  --> crates/db/src/users.rs:14:5\n\nerror: could not compile `db` (lib) due to 2 previous errors") }],
       [6, { kind: "asked", id: "q1", question: "sqlx 0.9 removes the offline mode your CI uses (`SQLX_OFFLINE` in `ci.yml`). How should I handle it?", choices: ["Generate query data with `cargo sqlx prepare` and commit it", "Keep the macros on 0.8 for now", "Stop here, I'll look at it"], pick: 0 }],
-    ], now, asks({ is: "working", how: "turn" }, now - 6 * MINUTE)),
+    ], now),
 
     answered: scene("Bump sqlx to 0.9", [
       [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
@@ -248,7 +239,7 @@ export function scenes(now: number): Record<string, Scene> {
       [3, { kind: "turn_started" }],
       [2, { kind: "agent_message", id: "a3", content: text("Generating it now, with a check in CI that it's up to date.") }],
       [1, { kind: "step", id: "s3", action: "run", subject: "cargo sqlx prepare --workspace", status: "running" }],
-    ], now, WORKING),
+    ], now),
 
     paused: scene("Settings page redesign", [
       [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
@@ -259,7 +250,7 @@ export function scenes(now: number): Record<string, Scene> {
       [59, { kind: "agent_message", id: "m2", content: text("The page is on the new components. Next are the notification settings.") }],
       [52, { kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
       [52, { kind: "turn_finished", outcome: "interrupted", usage }],
-    ], now, paused({ until_ms: half, why: "limit", goes_on: true })),
+    ], now),
 
     cutOff: scene("Settings page redesign", [
       [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
@@ -271,7 +262,7 @@ export function scenes(now: number): Record<string, Scene> {
       [57, { kind: "agent_message", id: "m2", content: text("The page is on the new components. Next are the notification settings.") }],
       [2, { kind: "step", id: "s2", action: "run", subject: "npm run e2e", status: "running" }],
       [1, { kind: "paused", window: "", until_ms: now - MINUTE, auto_resume: true, tries_again: false, cut_off: "meh" }],
-    ], now, paused({ until_ms: now - MINUTE, why: "cut_off", goes_on: true })),
+    ], now),
 
     planUsedUp: scene("Speed up the search page", [
       [70, { kind: "user_message", id: "m1", device: DESK, content: text("Search takes two seconds. Find out why and fix it.") }],
@@ -284,7 +275,7 @@ export function scenes(now: number): Record<string, Scene> {
       [22, { kind: "turn_started" }],
       [22, { kind: "paused", window: "", until_ms: now + 8 * MINUTE, auto_resume: true, tries_again: true }],
       [22, { kind: "turn_finished", outcome: "interrupted", usage }],
-    ], now, paused({ until_ms: now + 8 * MINUTE, why: "limit_without_a_time", goes_on: true })),
+    ], now),
 
     signedOut: scene("Trim the build image", [
       [22, { kind: "user_message", id: "m1", device: DESK, content: text("The build image is 2 GB. Find out what's in it and get it under 500 MB.") }],
@@ -294,7 +285,7 @@ export function scenes(now: number): Record<string, Scene> {
       [19, { kind: "agent_message", id: "m2", content: text("Most of it is the toolchain, which only the first stage needs. I'll copy just the binary into the last one.") }],
       [18, { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again", told: false }],
       [18, { kind: "turn_finished", outcome: "interrupted", usage }],
-    ], now, { ...is({ is: "later", how: "after_you" }, "sign_in"), waiting_since_ms: now - 18 * MINUTE }),
+    ], now),
 
     running: scene("Rate limiter for login", [
       [3, { kind: "user_message", id: "m1", device: DESK, content: text("Add a rate limiter to /login: 5 attempts per minute per IP.") }],
@@ -305,7 +296,7 @@ export function scenes(now: number): Record<string, Scene> {
       [1.9, { kind: "step", id: "h3", action: "search", subject: "rateLimit", status: "done", helper: "Find existing limits" }],
       [1.5, { kind: "step", id: "s1", action: "edit", subject: "src/routes/login.ts", status: "done", files: [{ path: "src/routes/login.ts", added: 24, removed: 2 }] }],
       [0.4, { kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "running" }],
-    ], now, WORKING, {
+    ], now, {}, {
       message: "live1",
       text: "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.headers.get(\"x-forwarded-for\")?.split(\",\")[0] ?? request.ip;\n```\n\nThree things to know:\n\n1. It counts per IP, not per account.\n2. A blocked request gets a 429 with `Retry-After`.\n3. Counts live in memory, so they reset on deploy.",
     }),
@@ -325,12 +316,12 @@ export function scenes(now: number): Record<string, Scene> {
       [1.2, { kind: "replied", id: "r1", content: text("Splitting it into four tabs now. Old `/settings/profile` links will redirect, so nothing breaks. A subthread is checking the phone layout.") }],
       [0.8, { kind: "step", id: "s4", action: "edit", subject: "src/Settings.tsx", status: "done", files: [{ path: "src/Settings.tsx", added: 190, removed: 136 }] }],
       [0.3, { kind: "step", id: "s5", action: "run", subject: "npm test", status: "running" }],
-    ], now, WORKING),
+    ], now),
 
     handedOut: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
       [1, { kind: "step", id: "s2", action: "run", subject: "./dev test", status: "running" }],
-    ], now, WORKING),
+    ], now),
 
     handedBack: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
@@ -353,9 +344,9 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { state: "quiet", is_working: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
-        [INSTALLS.linux]: { state: "later", is_working: false, asks: null, device: null, pr: null },
-        [INSTALLS.macos]: { state: "needs_you", is_working: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
+        [INSTALLS.windows]: { state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
+        [INSTALLS.linux]: { state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
+        [INSTALLS.macos]: { state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },
     },
 
@@ -380,7 +371,7 @@ export function scenes(now: number): Record<string, Scene> {
       [4, { kind: "thread_stopped", thread: INSTALLS.macos, title: "Install on macOS" }],
       [4, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "Stopped.", end: "stopped" }],
       [3, { kind: "user_message", id: "t2", device: null, queued: true, from: { thread: INSTALLS.linux, title: "Install on Linux" }, content: text('From the thread "Install on Linux", not the person:\n\nThe .deb installs. Do you want the tarball checked too?') }],
-    ], now, WORKING),
+    ], now),
 
     heard: scene("Fix the settings test", [
       [30, { kind: "user_message", id: "m1", device: DESK, content: text("Fix the settings test and push it.") }],
@@ -402,13 +393,13 @@ export function scenes(now: number): Record<string, Scene> {
       [6, { kind: "step", id: "s1", action: "run", subject: "docker run --rm -it debian:13", status: "done" }],
       [5, { kind: "user_message", id: "t2", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text("Leave the tarball out. Nobody downloads it.") }],
       [4, { kind: "step", id: "s2", action: "run", subject: "./scripts/package-linux.sh", status: "running" }],
-    ], now, WORKING)),
+    ], now)),
 
     longTask: tasked(scene("Install on Windows", [
       [8, { kind: "user_message", id: "t1", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text(`## Goal\n\nCheck that meh 2.5 installs on Windows.\n\n## Steps\n\n${Array.from({ length: 5 }, (_, i) => `${i + 1}. Install it the ${["first", "second", "third", "fourth", "fifth"][i]} way, and write down what Windows warns about.`).join("\n")}\n\n\`\`\`powershell\n.\\meh-setup.exe /S\nGet-Process mehd\n\`\`\`\n\nThen remove it, and see what stays behind.`) }],
       [8, { kind: "turn_started" }],
       [7, { kind: "agent_message", id: "m1", content: text("I'll start with a clean account.") }],
-    ], now, WORKING)),
+    ], now)),
 
     cutShort: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
@@ -480,18 +471,18 @@ export function scenes(now: number): Record<string, Scene> {
       ...scene("Watch things arrive", [
         [1, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9, and open a pull request when it builds.") }],
         [1, { kind: "turn_started" }],
-      ], now, WORKING),
+      ], now),
       then: [
         [{ kind: "agent_message", id: "a1", content: text("I'll start with what breaks.") }],
         [{ kind: "step", id: "s1", action: "read", subject: "Cargo.toml", status: "done" }],
         [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "running" }],
         [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "done", result: text("    Finished `dev` profile in 4.1s") }],
-        [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }, asks({ is: "working", how: "turn" }, now)],
-        [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }, ANSWERED],
+        [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }],
+        [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }],
         [{ kind: "pr_changed", pr: { ...pr, checks: "failing" }, note: "Checks failed on #482: `test (linux)`." }],
         [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
         [{ kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "Merged #482." }],
-        [{ kind: "turn_finished", outcome: "finished", usage }, OVER],
+        [{ kind: "turn_finished", outcome: "finished", usage }],
       ],
     },
 
@@ -511,7 +502,7 @@ export function scenes(now: number): Record<string, Scene> {
       [0.08, { kind: "user_message", id: "q1", device: DESK, queued: true, content: text("Also make it work on a phone.") }],
       [0.05, { kind: "user_message", id: "q2", device: null, queued: true, content: text("The **billing** thread renames “Plan” to “Subscription”. Use the new name.") }],
       [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
-    ], now, WORKING),
+    ], now),
 
     held: {
       ...scene("Fix the burst test", [
@@ -520,13 +511,13 @@ export function scenes(now: number): Record<string, Scene> {
         [30, { kind: "agent_message", id: "m2", content: text("It counts refreshes before the last one is in. Waiting for all of them fixes it.") }],
         [30, { kind: "turn_finished", outcome: "finished", usage }],
         [2, { kind: "user_message", id: "m3", device: DESK, content: text("Do that, and run it a hundred times.") }],
-      ] as Line[], now, STARTING),
+      ] as Line[], now),
       held: { by: "away", device: "linux-02" },
     },
     limited: {
       ...scene("Rename the plan", [
         [1, { kind: "user_message", id: "m1", device: DESK, content: text("Rename Plan to Subscription everywhere.") }],
-      ] as Line[], now, STARTING),
+      ] as Line[], now),
       held: { by: "limit", device: "linux-02", most: 16, ahead: 2 },
     },
     waiting: scene("Release 2.4", [
@@ -552,7 +543,7 @@ export function scenes(now: number): Record<string, Scene> {
       [8.4, { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] }],
       [8.3, { kind: "agent_message", id: "m2", content: text("It's running. I'll look at what fails when it's done.") }],
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
-    ] as Line[], now, { ...IN_BACKGROUND, background: 1 }),
+    ] as Line[], now),
 
     backgroundLong: scene("Docs for threads", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Push it, and check that the docs are live.") }],
@@ -560,7 +551,7 @@ export function scenes(now: number): Record<string, Scene> {
       [8.4, { kind: "background", tasks: [{ id: "b1", subject: DOCS_ARE_LIVE }] }],
       [8.3, { kind: "agent_message", id: "m2", content: text("It's pushed. I'll say when the page is there.") }],
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
-    ] as Line[], now, { ...IN_BACKGROUND, background: 1 }),
+    ] as Line[], now),
 
     backgroundBeside: scene("Faster test runs", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Run the whole test suite, and look at why it's slow meanwhile.") }],
@@ -570,7 +561,7 @@ export function scenes(now: number): Record<string, Scene> {
       [8.3, { kind: "agent_message", id: "m2", content: text("It's running. Meanwhile I'll look at what takes longest.") }],
       [0.6, { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }, { id: "b2", subject: "Time every test in crates/mehd, one at a time, and sort them by how long they took" }] }],
       [0.5, { kind: "step", id: "s2", action: "read", subject: "scripts/checks.mjs", status: "running" }],
-    ] as Line[], now, { ...WORKING, background: 2 }),
+    ] as Line[], now),
 
     pages: scene("Write the docs", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Let me see them.") }],
@@ -635,7 +626,7 @@ export function scenes(now: number): Record<string, Scene> {
       [8, { kind: "step", id: "s1", action: "run", subject: "bun install", status: "done", result: text("312 packages installed [4.21s]") }],
       [6, { kind: "step", id: "s2", action: "run", subject: "bun test", status: "failed", brief: { exit_code: 1 }, result: text(`Exit code 1\n${Array.from({ length: 60 }, (_, i) => `test/settings_${i}.test.ts: ok`).join("\n")}\ntest/build.test.ts: Cannot find module "sharp"`) }],
       [5, { kind: "turn_finished", outcome: "failed", error: "Claude ran out of memory and stopped. Send a message to go on.", usage }],
-    ], now, is({ is: "over" }, null, true)),
+    ], now),
 
     long: long(now),
 
@@ -657,7 +648,7 @@ export function scenes(now: number): Record<string, Scene> {
       ] }],
       [5, { kind: "note", text: "<img src=x onerror=pwned()> [x](javascript:pwned())" }],
       [4, { kind: "asked", id: "q1", question: HOSTILE_MARKDOWN, choices: ["<img src=x onerror=pwned()>", "[ok](https://example.com)"], pick: 1 }],
-    ], now, asks({ is: "working", how: "turn" }, now - 4 * MINUTE)),
+    ], now),
   };
 }
 
@@ -704,6 +695,6 @@ const MUCH = "Before I go on, here's what I found.\n\n1. The old tabs are linked
 function asking(before: Scene, question: string, choices: string[], now: number): Scene {
   const seq = before.summary.seq + 1;
   before.events.push({ seq, at_ms: now - MINUTE, kind: "asked", id: "q1", question, choices, pick: 0 });
-  Object.assign(before.summary, { seq, ...asks({ is: "later", how: "after_you" }, now - MINUTE) });
+  Object.assign(before.summary, { seq });
   return before;
 }

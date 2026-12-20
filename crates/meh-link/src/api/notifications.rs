@@ -27,6 +27,12 @@ pub enum Happened {
         #[serde(default)]
         text: String,
     },
+    Unread {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        about: About,
+    },
     Finished,
     Archived {
         why: Archived,
@@ -35,6 +41,16 @@ pub enum Happened {
     },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum About {
+    PullRequest,
+    Held,
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 impl Happened {

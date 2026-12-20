@@ -2,7 +2,7 @@ import type { Posted } from "../src/bridge.ts";
 import type { Block, Event } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
-import { ANSWERED, OVER, type Scene, WORKING, names, scenes, usage } from "./scenes.ts";
+import { type Scene, names, scenes, usage } from "./scenes.ts";
 import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
@@ -45,7 +45,6 @@ function show(name: string) {
     if (append) return page.meh.hear({ tell: "live", live: { live: "text", message: live.message, append } });
     clearInterval(timer);
     push({ kind: "agent_message", id: live.message, content: [{ type: "text", text: live.text }] });
-    Object.assign(scene.summary, OVER);
     push({ kind: "turn_finished", outcome: "finished", usage });
   }, 30);
 }
@@ -56,7 +55,6 @@ function play() {
     const next = told.shift();
     if (!next) return clearInterval(timer);
     if ("live" in next) return page.meh.hear({ tell: "live", live: next.live });
-    Object.assign(scene.summary, next.event.kind === "turn_finished" ? OVER : WORKING);
     push(next.event);
   }, slow ? 400 : 60);
 }
@@ -82,7 +80,6 @@ function received(message: Posted) {
       break;
     }
     case "answer":
-      Object.assign(scene.summary, ANSWERED);
       push({ kind: "answered", id: message.question, answer: message.text, device: Object.keys(names.devices)[1] });
       break;
     case "dontResume":
@@ -93,7 +90,6 @@ function received(message: Posted) {
       push({ kind: "turn_started" });
       break;
     case "signIn":
-      Object.assign(scene.summary, OVER, { waiting_since_ms: null });
       push({ kind: "resumed" });
       break;
     case "editMessage": {

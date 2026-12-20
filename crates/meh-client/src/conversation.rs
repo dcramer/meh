@@ -22,7 +22,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        StartThread, ThreadNews, TurnPage,
+        Index, Listed, StartThread, ThreadNews, TurnPage,
         threads::{AnswerQuestion, CallInlineApp, EventList, ListEvents, ListTurns, ReadTurn},
     },
     client::ClientError,
@@ -33,7 +33,6 @@ use meh_proto::{
     id::{BlobId, DeviceId, MessageId, QuestionId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
-    thread::Summary,
 };
 use rand::RngExt as _;
 use serde_json::Value;
@@ -50,6 +49,12 @@ fn step_at(events: EventList, seq: u64) -> Option<Step> {
         EventKind::Step(step) if event.seq == seq => Some(step),
         _ => None,
     })
+}
+
+fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
+    let gone = || index.workers.get(&listed.worker)?.gone_ms;
+    let is_away = listed.status.is_away;
+    is_away.then(|| gone().unwrap_or(listed.summary.last_active_ms))
 }
 
 #[cfg(test)]
@@ -270,7 +275,8 @@ pub struct Conversation<V> {
     kept: Option<(ThreadId, u64)>,
     starts: bool,
     started: Option<ThreadId>,
-    listed: Option<Summary>,
+    listed: Option<Listed>,
+    away_since_ms: Option<u64>,
     told: Option<OnPage>,
     opened: u64,
     comes: UnboundedSender<Came>,
@@ -323,6 +329,7 @@ impl<V: View> Conversation<V> {
             starts: false,
             started: None,
             listed: None,
+            away_since_ms: None,
             told: None,
             opened: 0,
             comes,
@@ -563,9 +570,11 @@ impl<V: View> Conversation<V> {
         match listed {
             Some(listed) if is_starting(listed) => {}
             Some(listed) => {
-                self.listed = Some(listed.summary.clone());
+                self.listed = Some(listed.clone());
+                self.away_since_ms = away_since_ms(index, listed);
                 self.goes_by_the_list();
                 self.tell_summary();
+                self.keep_at_rest();
                 self.starts_now(thread);
             }
             None if self.starts => self.waiting = Waiting::Gone,
@@ -632,8 +641,8 @@ impl<V: View> Conversation<V> {
             return;
         };
         self.change(|copy| {
-            if copy.summary.seq == listed.seq {
-                copy.summary = listed.clone();
+            if copy.summary.seq == listed.summary.seq {
+                copy.summary = listed.summary.clone();
             }
         });
         self.listed = Some(listed);
@@ -791,7 +800,7 @@ impl<V: View> Conversation<V> {
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before) = (None, None);
-        (self.listed, self.told) = (None, None);
+        (self.listed, self.away_since_ms, self.told) = (None, None, None);
         self.shown = false;
         self.waiting = Waiting::No;
         self.printed.clear();
@@ -945,8 +954,13 @@ impl<V: View> Conversation<V> {
         let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
             return;
         };
-        let now = self.read(|copy| (copy.summary.seq, copy.summary.now().is_working()));
-        let Some((seq, false)) = now else { return };
+        let is_working = |listed: &Listed| listed.status.works();
+        if self.listed.as_ref().is_none_or(is_working) {
+            return;
+        }
+        let Some(seq) = self.read(Copy::seq) else {
+            return;
+        };
         if self.kept != Some((thread, seq)) {
             self.kept = Some((thread, seq));
             self.read(|copy| self.copies.keep(thread, copy));
@@ -985,7 +999,7 @@ impl<V: View> Conversation<V> {
     }
 
     fn on_page(&self) -> Option<OnPage> {
-        self.read(|copy| OnPage::from(&copy.summary))
+        self.read(|copy| OnPage::new(&copy.summary, self.away_since_ms))
     }
 
     fn bring_older(&mut self) {

@@ -9,7 +9,8 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use meh_client::look::Theme;
-use meh_client::{devices::Shows, pleasantries::Moment, sidebar::State};
+use meh_client::{devices::Shows, pleasantries::Moment};
+use meh_proto::thread::State;
 use std::time::Instant;
 
 const MARKS: [(State, bool, &str); 7] = [

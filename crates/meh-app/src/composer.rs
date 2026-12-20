@@ -36,6 +36,7 @@ use meh_proto::{
     event::ModelChoice,
     extension::Notes,
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
+    thread::Needs,
 };
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -218,18 +219,21 @@ impl Shell {
             .profile(cx)
             .and_then(|id| index.state.profiles.get(&id))
             .map(|profile| profile.harness.short_name());
-        let summary = match self.at {
-            At::Thread(thread) => index.threads.get(&thread).map(|listed| &listed.summary),
+        let listed = match self.at {
+            At::Thread(thread) => index.threads.get(&thread),
             _ => None,
         };
+        let goes_out = listed.and_then(|listed| listed.status.your_message_goes_out_ms);
         let has_choices = self.has_choice(1, cx);
-        let words = match (summary, agent) {
+        let words = match (listed, agent) {
             (None, _) => "What should we work on?".to_owned(),
-            (Some(summary), _) if let Some(until) = summary.your_message_goes_out_at_ms() => {
+            _ if let Some(until) = goes_out => {
                 format!("Reply. It'll go out at {}", words::clock(until))
             }
             (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
-            (Some(summary), Some(agent)) if summary.question.is_some() => format!("Answer {agent}"),
+            (Some(listed), Some(agent)) if listed.status.needs == Some(Needs::Answer) => {
+                format!("Answer {agent}")
+            }
             (_, Some(agent)) => format!("Reply to {agent}"),
             _ => "Reply".to_owned(),
         };
@@ -687,9 +691,7 @@ impl Shell {
             return None;
         };
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
-        let is_known = listed.summary.seq > 0;
-        let now = listed.summary.now();
-        (now.is_running() || is_known && now.is_working_or_about_to()).then_some(thread)
+        listed.status.can_stop.then_some(thread)
     }
 
     fn is_composer_empty(&self, cx: &App) -> bool {

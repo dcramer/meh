@@ -2,7 +2,7 @@ import type { Page } from "../src/bridge.ts";
 import type { Event, Live, Summary } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
-import { type Scene, WORKING, names } from "./scenes.ts";
+import { type Scene, names } from "./scenes.ts";
 import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
@@ -68,7 +68,7 @@ async function measure(): Promise<Measured> {
   const opens: Measured["opens"] = [];
   const long: Event[] = [];
   for (const told of script(400)) if ("event" in told && told.event.kind !== "turn_finished") long.push({ seq: long.length + 1, at_ms: now - 60_000, ...told.event } as Event);
-  const going: Scene = { thread: "01JTHREADGOING000000000000", events: long, summary: { ...many(1, now).summary, seq: long.length, ...WORKING } };
+  const going: Scene = { thread: "01JTHREADGOING000000000000", events: long, summary: { ...many(1, now).summary, seq: long.length } };
   const threads: [string, Scene][] = [["50 turns", many(50, now)], ["200 turns", many(200, now)], ["800 turns", many(800, now)], ["one turn of 400 steps, still going", going]];
   for (const [what, scene] of threads) {
     const first = open(scene);
@@ -88,7 +88,7 @@ async function measure(): Promise<Measured> {
   let seq = scene.events.length;
   const tell = (told: { event: object } | { live: Live }) => {
     if ("live" in told) return page.meh.hear({ tell: "live", live: told.live });
-    const summary: Summary = { ...scene.summary, seq: ++seq, ...WORKING };
+    const summary: Summary = { ...scene.summary, seq: ++seq };
     page.meh.hear({ tell: "append", event: { seq, at_ms: Date.now(), ...told.event } as Event, summary });
   };
   const steps: Cost[] = [];

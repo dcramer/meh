@@ -34,20 +34,25 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     skills::connected(view, worker);
 }
 
-fn also_if_unsaved(core: &mut Core, news: News, save: impl FnOnce(&mut Step) -> Result<()>) {
+fn also_if_unsaved(core: &mut Core, news: Vec<News>, save: impl FnOnce(&mut Step) -> Result<()>) {
     if let Err(error) = core.save(While::ItMoves, Keep::Soon, save) {
         meh_telemetry::report!(error, "couldn't save whether a device is there");
         let mut view = core.view();
-        view.show(news);
+        news.into_iter().for_each(|one| view.show(one));
         follow::who_they_were(&mut view);
     }
 }
 
 fn worker_is(core: &mut Core, worker: DeviceId, info: WorkerInfo) {
-    let news = News::Worker {
+    let threads = threads::when_device_is(core.view().index(), worker, &info);
+    let mut news = vec![News::Worker {
         worker,
         info: Box::new(info.clone()),
-    };
+    }];
+    news.extend(threads.into_iter().map(|(thread, listed)| {
+        let listed = Box::new(listed);
+        News::Thread { thread, listed }
+    }));
     also_if_unsaved(core, news, |step| {
         threads::device_is(step, worker, &info)?;
         devices::worker_is(step, worker, info)
@@ -55,10 +60,10 @@ fn worker_is(core: &mut Core, worker: DeviceId, info: WorkerInfo) {
 }
 
 fn app_is(core: &mut Core, app: DeviceId, info: AppInfo) {
-    let news = News::App {
+    let news = vec![News::App {
         app,
         info: info.clone(),
-    };
+    }];
     also_if_unsaved(core, news, |step| devices::app_is(step, app, info));
 }
 

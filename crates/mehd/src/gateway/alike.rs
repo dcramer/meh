@@ -1,0 +1,284 @@
+use super::components::notifications;
+use crate::tools;
+use meh_client::{notifications::unread, sidebar, subthreads};
+use meh_link::{
+    api::{Index, Line, Listed, WorkerInfo, notifications::Notification},
+    shared::Project,
+};
+use meh_proto::{
+    event::{
+        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
+        PullRequest, Wait,
+    },
+    id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    thread::{Summary, WaitsForYou},
+};
+use meh_testing::Pretend as _;
+
+type Change = fn(&mut Summary);
+
+const UNREAD: Change = |it| it.unread = Some(1);
+const FAILED: Change = |it| it.pretend("failed", true);
+const RUNS: Change = |it| it.pretend("running", true);
+const DUE: Change = |it| it.pretend("due", true);
+const ASKS: Change = |it| it.question = Some(QuestionId::made_at(1));
+const SIGNED_OUT: Change = |it| it.sign_in = Some("Sign in".into());
+const STAYS_PAUSED: Change = |it| it.pretend("paused_until_ms", 1);
+const CUT_OFF: Change = |it| {
+    STAYS_PAUSED(it);
+    it.pretend("auto_resume", true);
+    it.pretend("cut_off", CutOff::Meh);
+};
+const WAITS: Change = |it| {
+    it.waits = vec![Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Checks,
+        text: "checks".into(),
+        until_ms: 1,
+    }];
+};
+const RUNS_BEHIND: Change = |it| {
+    it.background = vec![BackgroundTask {
+        id: "b".into(),
+        subject: "Run the tests".into(),
+        since_ms: None,
+    }];
+};
+const MERGED: Change = |it| has_pr(it, PrState::Merged, Checks::Passing);
+const CHECKS_FAIL: Change = |it| has_pr(it, PrState::Open, Checks::Failing);
+const GAVE_UP: Change = |it| it.unread_because = Some("Checks still fail on #482.".into());
+const OUT_OF_TURNS: Change = |it| it.waits_for_you = Some(WaitsForYou::OutOfTurns);
+const YOU_STOPPED_IT: Change = |it| it.waits_for_you = Some(WaitsForYou::YouStoppedIt);
+const NO_ROOM: Change = |it| it.waits_for_you = Some(WaitsForYou::NoRoom);
+const ARCHIVED: Change = |it| it.archived = Some(Archived::ByHand);
+
+fn has_pr(it: &mut Summary, state: PrState, checks: Checks) {
+    it.pr = Some(PullRequest {
+        number: 482,
+        url: String::new(),
+        state,
+        checks,
+        changes_requested: false,
+    });
+}
+
+fn thread(parent: Option<ThreadId>) -> Summary {
+    let kind = EventKind::Created {
+        title: "t".into(),
+        profile: ProfileId::made_at(1),
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        parent,
+    };
+    let (seq, at_ms) = (1, 0);
+    Summary::start(&Event { seq, at_ms, kind }).unwrap()
+}
+
+#[derive(Clone, Copy)]
+enum Device {
+    Here,
+    Full,
+    Gone,
+}
+
+#[derive(Debug, PartialEq)]
+struct Says {
+    sidebar: &'static str,
+    detail: String,
+    bell: String,
+    agents: &'static str,
+}
+
+fn all_say(device: Device, changes: &[Change]) -> Says {
+    let (parent, child) = (ThreadId::made_at(1), ThreadId::made_at(2));
+    let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+    let mut info = WorkerInfo {
+        online: !matches!(device, Device::Gone),
+        ..WorkerInfo::default()
+    };
+    info.threads.line = matches!(device, Device::Full).then(|| Line {
+        most: 1,
+        threads: vec![child],
+    });
+    let mut index = Index::default();
+    index.state.projects.insert(project, Project::default());
+    for (id, parent) in [(parent, None), (child, Some(parent))] {
+        let mut summary = thread(parent);
+        if id == child {
+            changes.iter().for_each(|change| change(&mut summary));
+        }
+        let listed = Listed::new(worker, project, summary).on(id, Some(&info));
+        index.threads.insert(id, listed);
+    }
+    index.workers.insert(worker, info);
+    let news = notifications::whats_news(child, &index.threads[&child]);
+    let news = news.map(|what| Notification {
+        id: String::new(),
+        thread: child,
+        at_ms: 0,
+        came_ms: 0,
+        read_ms: None,
+        what,
+    });
+    index.notifications.unread = news.into_iter().map(|is| (child, is)).collect();
+    let bell = unread(&index, 0).pop();
+
+    let showing = sidebar::Showing {
+        open: Some(child),
+        ..sidebar::Showing::default()
+    };
+    let row = sidebar::sections(&index, &showing).remove(0).rows.remove(1);
+    let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();
+    assert_eq!(
+        (on_the_page.state, on_the_page.is_working),
+        (row.state, row.is_working)
+    );
+    if let Some(bell) = &bell {
+        assert_eq!(bell.state, row.state, "{}: {}", bell.what, row.says);
+    }
+    assert_eq!(row.state.is_for_you(), bell.is_some(), "{}", row.says);
+    Says {
+        sidebar: row.says,
+        detail: row.detail,
+        bell: bell.map(|bell| bell.what).unwrap_or_default(),
+        agents: tools::state(&index.threads[&child].status),
+    }
+}
+
+#[test]
+fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
+    use Device::{Full, Gone, Here};
+    type Row<'a> = (Device, &'a [Change], [&'a str; 4]);
+    let pr = "pull request needs a fix";
+    let fix = "Pull request needs a fix";
+    let its_pr = "finished, and its pull request needs a fix";
+    let starts = "about to start";
+    let later = "waiting for something, and then it carries on";
+    let queued = "waiting for another thread";
+    let queued = [queued, "queued", "", "waiting for another thread to finish"];
+    let gone = "running when its device went offline";
+    let stays = "out of usage, until someone sends a message";
+    let behind = "running in the background";
+    let signs_in = "held until the person signs in again";
+    let used_up = "used up its turns, and waits for the person";
+    let stopped = "stopped by the person, and waits for them";
+    let table: &[Row] = &[
+        (Here, &[], ["", "", "", "finished"]),
+        (Here, &[UNREAD], ["unread", "", "Finished", "finished"]),
+        (Here, &[MERGED], ["merged", "#482", "", "merged"]),
+        (Here, &[FAILED], ["failed", "", "", "failed"]),
+        (
+            Here,
+            &[FAILED, UNREAD],
+            ["failed, unread", "", "Failed", "failed"],
+        ),
+        (Here, &[CHECKS_FAIL], [pr, "#482", "", its_pr]),
+        (
+            Here,
+            &[CHECKS_FAIL, UNREAD, GAVE_UP],
+            ["pull request needs a fix, unread", "#482", fix, its_pr],
+        ),
+        (Here, &[RUNS, MERGED], ["running", "#482", "", "running"]),
+        (
+            Here,
+            &[RUNS_BEHIND],
+            [behind, "", "", "running something in the background"],
+        ),
+        (Here, &[UNREAD, DUE], [starts, "", "", starts]),
+        (Here, &[FAILED, DUE], [starts, "", "", starts]),
+        (Here, &[WAITS, DUE], [starts, "", "", starts]),
+        (Here, &[WAITS], ["waiting", "", "", later]),
+        (Here, &[WAITS, MERGED, UNREAD], ["waiting", "", "", later]),
+        (Here, &[WAITS, FAILED], ["failed", "", "", "failed"]),
+        (
+            Here,
+            &[STAYS_PAUSED, WAITS, DUE],
+            ["paused", "paused", "", stays],
+        ),
+        (
+            Here,
+            &[CUT_OFF],
+            ["paused", "", "", "cut off, and it carries on by itself"],
+        ),
+        (Full, &[DUE], queued),
+        (Full, &[FAILED, UNREAD, DUE], queued),
+        (Full, &[RUNS_BEHIND, WAITS, DUE], queued),
+        (Gone, &[RUNS], ["offline", "offline", "", gone]),
+        (Gone, &[RUNS_BEHIND], ["offline", "offline", "", gone]),
+        (
+            Gone,
+            &[DUE],
+            [
+                "offline",
+                "offline",
+                "",
+                "about to start, once its device is back online",
+            ],
+        ),
+        (Gone, &[UNREAD], ["unread", "", "Finished", "finished"]),
+        (
+            Here,
+            &[ASKS],
+            ["needs you", "", "Needs you", "waiting for the person"],
+        ),
+        (
+            Here,
+            &[ASKS, RUNS],
+            [
+                "needs you, still running",
+                "",
+                "Needs you",
+                "waiting for the person",
+            ],
+        ),
+        (
+            Here,
+            &[SIGNED_OUT, ASKS],
+            ["needs you", "", "Needs a sign-in", signs_in],
+        ),
+        (
+            Here,
+            &[OUT_OF_TURNS],
+            ["needs you", "", "Needs you", used_up],
+        ),
+        (
+            Here,
+            &[OUT_OF_TURNS, UNREAD, FAILED],
+            ["needs you", "", "Needs you", used_up],
+        ),
+        (Here, &[YOU_STOPPED_IT], ["", "", "", stopped]),
+        (
+            Here,
+            &[NO_ROOM, UNREAD, GAVE_UP],
+            [
+                "unread",
+                "",
+                "Waits for a message",
+                "held until someone writes to it",
+            ],
+        ),
+    ];
+    for (at, (device, changes, [sidebar, detail, bell, agents])) in table.iter().enumerate() {
+        let expected = Says {
+            sidebar,
+            detail: (*detail).to_owned(),
+            bell: (*bell).to_owned(),
+            agents,
+        };
+        assert_eq!(all_say(*device, changes), expected, "row {at}");
+    }
+}
+
+#[test]
+fn an_archived_thread_is_that_and_nothing_else() {
+    let agents = |changes: &[Change]| {
+        let mut summary = thread(None);
+        changes.iter().for_each(|change| change(&mut summary));
+        let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+        tools::state(&listed.status)
+    };
+    assert_eq!(agents(&[ARCHIVED, DUE]), "archived");
+    assert_eq!(agents(&[ARCHIVED, DUE, MERGED]), "merged and archived");
+}

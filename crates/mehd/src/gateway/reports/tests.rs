@@ -12,8 +12,9 @@ use meh_link::{
 use meh_proto::{
     id::ThreadId,
     profile::{Account, Harness},
-    thread::HeldBy,
+    thread::{Does, State},
 };
+use meh_testing::Pretend as _;
 
 fn codex(of: &str) -> Profile {
     Profile {
@@ -93,6 +94,26 @@ impl Held {
             .map(drop)
     }
 
+    fn runs(&self) {
+        let mut summary = summary(ProfileId::made_at(1));
+        summary.pretend("running", true);
+        self.says(&Report::Thread {
+            thread: self.thread,
+            project: self.project,
+            summary: Box::new(summary),
+        })
+        .unwrap();
+    }
+
+    fn told_as_it_leaves(&self) -> usize {
+        let gateway = &self.bench.gateway;
+        let (_, mut news) = gateway.news();
+        gateway.unlink(self.worker.id, self.worker.link);
+        std::iter::from_fn(|| news.try_recv().ok())
+            .filter(|(_, it)| matches!(it, News::Thread { .. }))
+            .count()
+    }
+
     fn later(&self) -> WorkerInfo {
         let index = self.bench.gateway.index();
         let before = index.workers[&self.worker.id].clone();
@@ -139,8 +160,8 @@ fn what_follows_from_a_report_is_saved_with_it_or_not_at_all() {
         project.remote.as_deref(),
         Some("git@github.com:acme/api.git")
     );
-    let summary = serde_json::to_value(&index.threads[&held.thread].summary).unwrap();
-    assert_eq!(summary["held"], serde_json::json!(HeldBy::Limit));
+    let status = index.threads[&held.thread].status;
+    assert_eq!((status.is, status.does), (State::Later, Does::InLine));
 
     let once = held.bench.everything();
     held.says(&report).unwrap();
@@ -206,6 +227,7 @@ fn a_thread_that_cant_be_saved_doesnt_stop_the_others() {
 fn a_device_that_leaves_is_shown_as_gone_even_with_a_full_disk() {
     let held = Held::new();
     let (gateway, worker) = (&held.bench.gateway, &held.worker);
+    held.runs();
     let database = held.bench.refuse("INSERT ON workers");
     let (_, mut news) = gateway.news();
     gateway.unlink(worker.id, worker.link);
@@ -214,7 +236,20 @@ fn a_device_that_leaves_is_shown_as_gone_even_with_a_full_disk() {
     assert!(!its(gateway.index()).online && its(gateway.index()).gone_ms.is_some());
     let mut heard = std::iter::from_fn(|| news.try_recv().ok());
     assert!(heard.any(|(_, it)| matches!(it, News::Worker { info, .. } if !info.online)));
+    assert!(
+        heard.any(|(_, it)| matches!(it, News::Thread { listed, .. } if listed.status.is_away))
+    );
+    assert!(gateway.index().threads[&held.thread].status.is_away);
     assert!(!its(held.bench.opened_again().index()).online);
+}
+
+#[test]
+fn only_threads_that_were_going_on_are_told_again_when_their_device_leaves() {
+    let held = Held::new();
+    assert_eq!(held.told_as_it_leaves(), 0, "it's at rest");
+    let held = Held::new();
+    held.runs();
+    assert_eq!(held.told_as_it_leaves(), 1);
 }
 
 #[test]

@@ -1,15 +1,17 @@
 use crate::{
     pull_request::{self, Tone},
-    sidebar::State,
     words,
 };
 use meh_link::api::{
     Index,
-    notifications::{Happened, ListNotifications, Notification, NotificationPage, Notifications},
+    notifications::{
+        About, Happened, ListNotifications, Notification, NotificationPage, Notifications,
+    },
 };
 use meh_proto::{
     event::{Archived, PrState},
     id::ThreadId,
+    thread::State,
 };
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeSet};
@@ -141,7 +143,7 @@ fn icon(what: &Happened) -> &'static str {
     match what {
         Happened::NeedsYou { sign_in: true, .. } => "log-in",
         Happened::NeedsYou { .. } => "message-circle-question-mark",
-        Happened::Failed { .. } => "circle-alert",
+        Happened::Failed { .. } | Happened::Unread { .. } => "circle-alert",
         Happened::Finished => "circle-check",
         Happened::Archived { why, .. } => match why {
             Archived::Merged => pull_request::icon(PrState::Merged),
@@ -157,6 +159,11 @@ fn what(what: &Happened, is_archived: bool) -> String {
         Happened::NeedsYou { sign_in: true, .. } => "Needs a sign-in".into(),
         Happened::NeedsYou { .. } => "Needs you".into(),
         Happened::Failed { .. } => "Failed".into(),
+        Happened::Unread { about, .. } => match about {
+            About::PullRequest => "Pull request needs a fix".into(),
+            About::Held => "Waits for a message".into(),
+            About::Other => "Unread".into(),
+        },
         Happened::Finished => "Finished".into(),
         Happened::Archived { why, pr } => {
             let of = pr.map(|pr| format!(" #{pr}")).unwrap_or_default();
@@ -173,7 +180,10 @@ fn what(what: &Happened, is_archived: bool) -> String {
 }
 
 fn words_of(what: &Happened) -> Option<String> {
-    let (Happened::NeedsYou { text, .. } | Happened::Failed { text }) = what else {
+    let (Happened::NeedsYou { text, .. }
+    | Happened::Failed { text }
+    | Happened::Unread { text, .. }) = what
+    else {
         return None;
     };
     let text = text.trim();

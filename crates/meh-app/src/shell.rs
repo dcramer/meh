@@ -41,7 +41,7 @@ use meh_client::{
     notes,
     pleasantries::{Moment, say},
     said::{self, BlockRef},
-    sidebar::{self, Page, Showing, State},
+    sidebar::{self, Page, Showing},
     skills,
     tabs::local_port,
     to_thread::ToThread,
@@ -51,6 +51,7 @@ use meh_link::api::{Index, threads::MarkUnread};
 use meh_proto::{
     content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    thread::State,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 

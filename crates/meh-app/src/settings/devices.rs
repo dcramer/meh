@@ -282,7 +282,7 @@ impl Shell {
 
     fn running_on(&self, id: DeviceId, cx: &App) -> usize {
         let threads = self.hub.read(cx).index.threads.values();
-        let running = threads.filter(|it| it.worker == id && it.summary.now().is_running());
+        let running = threads.filter(|it| it.worker == id && it.status.is_running);
         running.count()
     }
 

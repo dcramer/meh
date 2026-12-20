@@ -981,7 +981,7 @@ impl Hub {
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
             let listed = self.board.index.threads.get(thread);
-            let needs_you = listed.is_some_and(|it| it.summary.now().needs.is_some());
+            let needs_you = listed.is_some_and(|it| it.status.needs.is_some());
             needs_you || self.board.index.notifications.unread.contains_key(thread)
         };
         let answered = self

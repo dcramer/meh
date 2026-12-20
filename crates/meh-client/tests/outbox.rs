@@ -153,11 +153,11 @@ impl<'a> App<'a> {
     }
 
     fn say_all(&mut self, thread: ThreadId, content: Vec<Block>) -> MessageId {
-        let summary = &self.index.threads[&thread].summary;
+        let listed = &self.index.threads[&thread];
         let gateway = self.link.paired().gateway;
         let id = self
             .outbox
-            .say(gateway, thread, summary, content, self.atlas.now_ms());
+            .say(gateway, thread, listed, content, self.atlas.now_ms());
         self.goes_on();
         id
     }

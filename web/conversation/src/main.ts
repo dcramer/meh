@@ -3,6 +3,7 @@ import { AppFrames } from "./app-frame.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import { Background } from "./background.ts";
 import type { Page, Posted } from "./bridge.ts";
+import { clock, stopClock } from "./clock.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
@@ -94,7 +95,7 @@ const viewer = new Viewer(send, tellClosable);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
-const mood: Mood = { trouble: "" };
+const mood: Mood = { trouble: "", isAway: false };
 const context: ViewContext = {
   send,
   frames,
@@ -253,7 +254,7 @@ let ticking: ReturnType<typeof setTimeout> | undefined;
 function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
-  const since = (last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null;
+  const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null);
   if (document.hidden || (since === null && !turns.hasRunningSubthread && !saidHeld)) return;
   ticking = setTimeout(() => {
     tick();
@@ -262,8 +263,8 @@ function keepTime() {
 }
 function tick() {
   drawHeld();
-  conversation.tick(Date.now());
-  background.tick(Date.now());
+  conversation.tick(clock());
+  background.tick(clock());
 }
 document.addEventListener("visibilitychange", () => {
   tick();
@@ -289,6 +290,7 @@ function add(events: Event[], next: Summary, news: boolean) {
     apply(event);
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
+  setAway();
   setTrouble();
 }
 
@@ -322,7 +324,13 @@ function put(events: Event[], fold: HTMLElement | null = null): boolean {
 function setTrouble(trouble = "") {
   if (mood.trouble === trouble) return;
   mood.trouble = trouble;
-  conversation.tick(Date.now());
+  conversation.tick(clock());
+}
+
+function setAway() {
+  mood.isAway = summary!.away_since_ms !== null;
+  stopClock(summary!.away_since_ms);
+  root.toggleAttribute("data-away", mood.isAway);
 }
 
 function setLook(next: Look) {
@@ -432,6 +440,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     dropWhatLanded();
     hasLanded = false;
     setTrouble();
+    setAway();
     conversation.show(turns);
     seen = turns.news;
     opening = true;
@@ -470,6 +479,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   summary({ summary: next }) {
     if (!summary) return;
     summary = next;
+    setAway();
+    tick();
     draw();
   },
   sending({ messages }) {

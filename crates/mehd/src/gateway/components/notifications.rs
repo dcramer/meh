@@ -4,6 +4,8 @@ mod ringing;
 mod store;
 
 #[cfg(test)]
+pub use news::whats_news;
+#[cfg(test)]
 pub use requests::list_notifications;
 pub use requests::routes;
 pub use ringing::{Due, due, settle};
@@ -124,7 +126,7 @@ pub fn thread_changed(
     after: &Listed,
 ) -> Result<()> {
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
-    let (before, summary) = (before.map(|before| &before.summary), &after.summary);
+    let summary = &after.summary;
     let is_put_back = state.put_back.contains(&thread);
     let around = Around {
         now_ms,
@@ -132,7 +134,7 @@ pub fn thread_changed(
         is_put_back,
         is_put_away_by_you: is_put_away_by_you(&index.threads, thread, after),
     };
-    match next(state.unread.get(&thread), before, thread, summary, around) {
+    match next(state.unread.get(&thread), before, thread, after, around) {
         Next::Stay => {}
         Next::Read => drop_or_read(step, thread)?,
         Next::Put(row) => {
@@ -153,7 +155,7 @@ pub fn thread_changed(
         }
     }
     let is_by_hand = summary.archived == Some(Archived::ByHand)
-        && before.is_none_or(|before| before.archived.is_none());
+        && before.is_none_or(|before| before.summary.archived.is_none());
     if is_by_hand {
         for below in family(&index.threads, thread) {
             drop_or_read(step, below)?;

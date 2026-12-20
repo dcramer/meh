@@ -181,21 +181,15 @@ the 42nd. `GET /v2/threads/{thread}/turns` has a page of turns at a time.
 
 ### Is it done?
 
-The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. Its `summary` knows. It's in the index, and in
-`listed` with every `thread` in the news. The first of these that fits is how it is:
+The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. The gateway says how it is in `status`, beside
+the `summary` in the index, and in `listed` with every `thread` in the news. Don't work it out from the `summary`.
 
-| In `summary` | |
+| In `status` | |
 | --- | --- |
-| `archived` | It's over |
-| `sign_in` | Someone has to sign in, in the app |
-| `question` | It asked you something. Answer it |
-| `running` | It's in a turn |
-| `paused_until_ms` | It's out of usage, or was cut off. With `auto_resume` it carries on by itself, and otherwise with your next message |
-| `held` | It waits for a free place on its device, and carries on by itself |
-| `due`, `waits` | It carries on by itself |
-| `failed` | The last turn failed, and nothing more comes |
-| `background`, `wake_ups` | It carries on by itself |
-| None of them | It's finished. If it never had a turn, it's about to begin |
+| `is` | `needs_you`, `failed`, `unread`, `working` or `later`. Without it, nothing goes on and there's nothing new |
+| `needs` | What it needs from you: an `answer`, a `sign_in` in the app, or a `message` |
+| `is_away` | Its device is offline, so it stands still until that's back |
+| `goes_on_ms` | When it carries on by itself, if that's known |
 
 ### Files
 

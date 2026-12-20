@@ -1,5 +1,5 @@
 use super::*;
-use crate::sidebar::{State, tests::Bench};
+use crate::sidebar::tests::Bench;
 use errand::why_not;
 use meh_link::api::threads::{ArchiveThread, DeleteThread, EditMessage, MarkUnread};
 use meh_link::{
@@ -15,6 +15,7 @@ use meh_proto::{
     extension::Notes,
     id::ProfileId,
     profile::{Account, Harness},
+    thread::State,
 };
 use std::fs;
 
@@ -68,10 +69,10 @@ impl Trial {
     }
 
     fn say_at(&mut self, now_ms: u64, thread: ThreadId, text: &str) -> MessageId {
-        let summary = self.bench.index.threads[&thread].summary.clone();
+        let listed = self.bench.index.threads[&thread].clone();
         let gateway = self.gateway();
         self.outbox
-            .say(gateway, thread, &summary, said(text), now_ms)
+            .say(gateway, thread, &listed, said(text), now_ms)
     }
 
     fn can_start(&mut self, profile: ProfileId) {
@@ -588,10 +589,10 @@ fn a_device_that_was_removed_keeps_nothing_it_couldnt_send() {
     trial.next(WRITTEN);
     fs::write(folder(&trial.home).join("damaged.json"), b"{").unwrap();
     let elsewhere = device(8);
-    let summary = trial.bench.index.threads[&thread].summary.clone();
+    let listed = trial.bench.index.threads[&thread].clone();
     let its = trial
         .outbox
-        .say(elsewhere, thread, &summary, said("Go on"), WRITTEN);
+        .say(elsewhere, thread, &listed, said("Go on"), WRITTEN);
 
     trial.outbox.was_refused_by(trial.gateway());
     assert_eq!(trial.files(), [format!("{its}.json")]);
@@ -889,10 +890,10 @@ fn what_follows_a_message_that_wasnt_sent_waits_for_you_too() {
     let mut trial = Trial::new();
     let (thread, other) = (trial.thread(), trial.thread());
     let first = trial.say(thread, "Look at branch one");
-    let summary = trial.bench.index.threads[&thread].summary.clone();
+    let listed = trial.bench.index.threads[&thread].clone();
     let (gateway, later) = (trial.gateway(), WRITTEN + MINUTE);
     let content = said("Now delete it");
-    let second = trial.outbox.say(gateway, thread, &summary, content, later);
+    let second = trial.outbox.say(gateway, thread, &listed, content, later);
     let elsewhere = trial.say(other, "Go on");
     let archived = Outcome::NotSent(NotSent::Archived);
     trial.outbox.went(first, archived, WRITTEN);
@@ -1069,7 +1070,7 @@ fn a_new_thread_shows_until_the_real_one_does() {
     trial.outbox.show(&mut trial.bench.index);
     let shown = &trial.bench.index.threads[&thread];
     assert_eq!(shown.summary.title, "Fix the race");
-    assert_eq!(State::of(&shown.summary), State::Working);
+    assert_eq!(shown.status.is, State::Working);
     assert!(is_starting(shown));
 
     let mut real = shown.clone();

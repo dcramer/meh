@@ -43,6 +43,14 @@ pub struct Line {
     pub threads: Vec<ThreadId>,
 }
 
+impl Line {
+    pub fn holds(&self, thread: ThreadId) -> Option<Held> {
+        let ahead = self.threads.iter().position(|it| *it == thread)?;
+        let most = self.most;
+        Some(Held::Limit { most, ahead })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadsThere {

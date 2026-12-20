@@ -530,7 +530,7 @@ impl Kept {
         };
         let likely = |listed: &Listed| {
             let summary = &listed.summary;
-            let first = summary.pinned || summary.now().needs.is_some();
+            let first = summary.pinned || listed.status.needs.is_some();
             (first, summary.last_active_ms)
         };
         let threads = index.threads.iter();
@@ -539,21 +539,24 @@ impl Kept {
             .collect();
         threads.sort_by_key(|(_, listed)| std::cmp::Reverse(likely(listed)));
         threads.truncate(self.limits.early);
-        threads.retain(|(thread, listed)| self.is_behind(**thread, &listed.summary));
+        threads.retain(|(thread, listed)| self.is_behind(**thread, listed));
         for (thread, listed) in &threads {
             self.asked.insert(**thread, listed.summary.seq);
         }
         threads.into_iter().map(|(thread, _)| *thread).collect()
     }
 
-    fn is_behind(&self, thread: ThreadId, now: &Summary) -> bool {
+    fn is_behind(&self, thread: ThreadId, now: &Listed) -> bool {
         let is_waiting = self.next.contains(&thread);
-        let was_asked = self.asked.get(&thread).is_some_and(|seq| *seq >= now.seq);
+        let was_asked = self
+            .asked
+            .get(&thread)
+            .is_some_and(|seq| *seq >= now.summary.seq);
         if self.open == Some(thread) || (was_asked && !is_waiting) {
             return false;
         }
         match self.copies.get(&thread) {
-            Some((packed, _)) => packed.seq < now.seq && !now.now().is_working(),
+            Some((packed, _)) => packed.seq < now.summary.seq && !now.status.works(),
             None => true,
         }
     }

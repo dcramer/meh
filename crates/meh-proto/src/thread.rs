@@ -1,7 +1,9 @@
 mod now;
+mod status;
 mod stored;
 
-pub use now::{Doing, HeldBy, Later, Need, Now, Pause, PausedBy, Work};
+pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
+pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
 
 use crate::{
@@ -53,6 +55,10 @@ impl WaitsForYou {
             | Self::Unknown => false,
         }
     }
+
+    pub fn is_news_to_you(self) -> bool {
+        self.needs_a_person() && self != Self::YouStoppedIt
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,8 +93,6 @@ pub struct Summary {
     pub restored: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     due: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    held: Option<HeldBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_for_you: Option<WaitsForYou>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -177,7 +181,6 @@ impl Summary {
             archived_at_ms: None,
             restored: false,
             due: false,
-            held: None,
             waits_for_you: None,
             waits: vec![],
             wake_ups: vec![],
@@ -203,6 +206,7 @@ impl Summary {
                 got: event.seq,
             });
         }
+        self.knows_since_when_its_held();
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
@@ -210,7 +214,6 @@ impl Summary {
                 self.running = true;
                 self.blocked = false;
                 self.due = false;
-                self.held = None;
                 self.failed = false;
                 self.go_on();
                 self.restored = false;
@@ -411,8 +414,18 @@ impl Summary {
         if self.question.take().is_some() {
             self.said = None;
         }
-        if self.sign_in.is_none() {
+        if self.sign_in.is_none() && !self.is_held_for_you() {
             self.waiting_since_ms = None;
+        }
+    }
+
+    fn is_held_for_you(&self) -> bool {
+        self.waits_for_you.is_some_and(WaitsForYou::is_news_to_you)
+    }
+
+    fn knows_since_when_its_held(&mut self) {
+        if self.is_held_for_you() {
+            self.waiting_since_ms.get_or_insert(self.last_active_ms);
         }
     }
 
@@ -616,25 +629,26 @@ mod tests {
             assert_eq!(log.push(asked), Mark::NeedsYou);
             log
         };
+        let works = |log: &Log| Status::of(&log.0, OnItsDevice::default()).works();
         let mut log = asked(false);
-        assert!(log.0.now().is_working());
+        assert!(works(&log));
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
-        assert!(!log.0.now().is_working(), "its turn is over");
+        assert!(!works(&log), "its turn is over");
 
         let mut log = asked(true);
-        assert!(!log.0.now().is_working() && log.0.running);
+        assert!(!works(&log) && log.0.running);
         log.push(EventKind::Answered {
             id,
             answer: "A".into(),
             device: DeviceId::made_at(1),
             queued: false,
         });
-        assert!(log.0.now().is_working());
+        assert!(works(&log));
 
         let mut log = asked(true);
         log.push(finished(TurnEnd::Finished));
         assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
-        assert!(log.0.now().is_working(), "a new turn isn't held up by it");
+        assert!(works(&log), "a new turn isn't held up by it");
     }
 
     #[test]
@@ -996,25 +1010,23 @@ mod tests {
     #[test]
     fn archiving_stops_what_runs_or_is_about_to() {
         let is_about_to_start = |log: &Log| log.0.now().doing == Doing::Starting;
+        let is_busy = |log: &Log| Status::of(&log.0, OnItsDevice::default()).is_busy();
         let mut log = Log::new();
-        assert!(!log.0.now().is_working_or_about_to());
+        assert!(!is_busy(&log));
         log.0.due = true;
-        assert!(is_about_to_start(&log) && log.0.now().is_working_or_about_to());
+        assert!(is_about_to_start(&log) && is_busy(&log));
         log.0.failed = true;
-        assert!(log.0.now().is_working_or_about_to(), "it tries again");
+        assert!(is_busy(&log), "it tries again");
         log.0.paused_until_ms = Some(1);
         assert!(!is_about_to_start(&log), "it waits for its limit");
         log.0.paused_until_ms = None;
         log.push(EventKind::TurnStarted);
-        assert!(!is_about_to_start(&log) && log.0.now().is_working_or_about_to());
+        assert!(!is_about_to_start(&log) && is_busy(&log));
         log.push(finished(TurnEnd::Interrupted));
         log.0.due = true;
         let why = Archived::ByHand;
         log.push(EventKind::Archived { why });
-        assert!(
-            !log.0.now().is_working_or_about_to(),
-            "it was archived already"
-        );
+        assert!(!is_busy(&log), "it was archived already");
     }
 
     #[test]

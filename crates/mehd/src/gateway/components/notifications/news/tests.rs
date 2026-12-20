@@ -1,14 +1,15 @@
 use super::*;
 use meh_proto::{
     event::{Checks, CutOff, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage},
-    id::{DeviceId, MessageId, ProfileId, QuestionId},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId},
+    thread::{Summary, WaitsForYou},
 };
 
 const MINUTE: u64 = MINUTE_MS;
 
 struct Bench {
     thread: ThreadId,
-    summary: Summary,
+    listed: Listed,
     row: Option<Row>,
     read: Vec<Happened>,
     around: Around,
@@ -33,7 +34,11 @@ impl Bench {
         };
         Self {
             thread: ThreadId::made_at(1),
-            summary: Summary::start(&created).unwrap(),
+            listed: Listed::new(
+                DeviceId::made_at(1),
+                ProjectId::made_at(1),
+                Summary::start(&created).unwrap(),
+            ),
             row: None,
             read: vec![],
             around: Around::default(),
@@ -46,20 +51,22 @@ impl Bench {
     }
 
     fn hears(&mut self, kind: EventKind) -> &mut Self {
-        let before = self.summary.clone();
-        self.summary.note_what_shows();
+        let before = self.listed.clone();
         let event = Event {
-            seq: before.seq + 1,
+            seq: before.summary.seq + 1,
             at_ms: self.around.now_ms,
             kind,
         };
-        self.summary.apply(&event).unwrap();
+        self.listed.changes(|summary| {
+            summary.note_what_shows();
+            summary.apply(&event).unwrap();
+        });
         self.reported(Some(&before))
     }
 
-    fn reported(&mut self, before: Option<&Summary>) -> &mut Self {
+    fn reported(&mut self, before: Option<&Listed>) -> &mut Self {
         let row = self.row.as_ref();
-        match next(row, before, self.thread, &self.summary, self.around) {
+        match next(row, before, self.thread, &self.listed, self.around) {
             Next::Stay => {}
             Next::Put(row) => self.row = Some(*row),
             Next::Read => self.read.extend(self.row.take().map(|row| row.is.what)),
@@ -106,6 +113,25 @@ fn merged() -> EventKind {
             changes_requested: false,
         },
         note: String::new(),
+    }
+}
+
+fn checks_fail() -> EventKind {
+    let EventKind::PrChanged { pr, note } = merged() else {
+        unreachable!()
+    };
+    let pr = PullRequest {
+        state: PrState::Open,
+        checks: Checks::Failing,
+        ..pr
+    };
+    EventKind::PrChanged { pr, note }
+}
+
+fn because(why: &str) -> EventKind {
+    EventKind::Unread {
+        unread: true,
+        because: Some(why.to_owned()),
     }
 }
 
@@ -214,7 +240,7 @@ fn reading_the_thread_reads_it() {
     let mut bench = Bench::new();
     bench.turn(TurnEnd::Finished).hears(read());
     assert_eq!(bench.read, [Happened::Finished]);
-    let again = bench.summary.clone();
+    let again = bench.listed.clone();
     bench.reported(Some(&again));
     assert!(bench.row.is_none());
 }
@@ -248,7 +274,7 @@ fn only_what_changed_is_news() {
     let mut bench = Bench::new();
     bench.turn(TurnEnd::Finished);
     bench.row = None;
-    let same = bench.summary.clone();
+    let same = bench.listed.clone();
     bench.reported(Some(&same));
     assert!(
         bench.row.is_none(),
@@ -283,15 +309,13 @@ fn what_you_mark_as_unread_is_there_at_once_and_never_rings() {
 }
 
 #[test]
-fn a_reason_to_look_makes_it_a_failure_with_those_words() {
+fn a_reason_to_look_comes_with_those_words_and_isnt_a_failure() {
     let mut bench = Bench::new();
-    bench.turn(TurnEnd::Finished);
-    let why = "Checks still fail on #71: ios.".to_owned();
-    bench.hears(EventKind::Unread {
-        unread: true,
-        because: Some(why.clone()),
-    });
-    assert_eq!(bench.what(), &Happened::Failed { text: why });
+    bench.turn(TurnEnd::Finished).hears(checks_fail());
+    let text = "Checks still fail on #71: ios.".to_owned();
+    bench.hears(because(&text));
+    let about = About::PullRequest;
+    assert_eq!(bench.what(), &Happened::Unread { text, about });
 }
 
 #[test]
@@ -330,16 +354,16 @@ fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
     ] {
         let mut bench = Bench::new();
         bench.hears(EventKind::TurnStarted);
-        bench.hears(EventKind::Unread {
-            unread: true,
-            because: Some(WHY.to_owned()),
-        });
+        bench.hears(because(WHY));
         assert!(bench.row.is_none(), "it still works on it");
         for kind in then.clone() {
             bench.hears(kind);
         }
-        let Happened::Failed { text } = bench.what() else {
-            panic!("{then:?}: {:?}", bench.what());
+        let has_failed = !also.is_empty();
+        let text = match bench.what() {
+            Happened::Failed { text } if has_failed => text,
+            Happened::Unread { text, .. } if !has_failed => text,
+            other => panic!("{then:?}: {other:?}"),
         };
         assert!(
             text.contains(WHY) && text.contains(also),
@@ -349,8 +373,8 @@ fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
         let id = bench.row().is.id.clone();
         bench.turn(TurnEnd::Interrupted);
         assert_eq!(bench.row().is.id, id, "{then:?}: it's still the same");
-        let why = WHY.to_owned();
-        assert_eq!(bench.what(), &Happened::Failed { text: why }, "{then:?}");
+        let (text, about) = (WHY.to_owned(), About::Other);
+        assert_eq!(bench.what(), &Happened::Unread { text, about }, "{then:?}");
         bench.hears(news()).turn(TurnEnd::Finished);
         assert_eq!(bench.what(), &Happened::Finished, "{then:?}");
     }
@@ -359,15 +383,39 @@ fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
 #[test]
 fn failing_checks_are_only_news_once_the_agent_gave_up() {
     let mut bench = Bench::new();
-    let EventKind::PrChanged { pr, note } = merged() else {
-        unreachable!()
-    };
-    let pr = PullRequest {
-        state: PrState::Open,
-        checks: Checks::Failing,
-        ..pr
-    };
-    bench.turn(TurnEnd::Finished);
-    bench.hears(EventKind::PrChanged { pr, note });
+    bench.turn(TurnEnd::Finished).hears(checks_fail());
     assert_eq!(bench.what(), &Happened::Finished);
+}
+
+#[test]
+fn a_thread_held_until_you_write_needs_you_until_you_do() {
+    let mut bench = Bench::new();
+    bench.at(MINUTE).turn(TurnEnd::Finished);
+    let hold = |bench: &mut Bench, why| {
+        let before = bench.listed.clone();
+        bench.listed.changes(|summary| {
+            summary.waits_for_you = why;
+            summary.waiting_since_ms = why.map(|_| 2 * MINUTE);
+        });
+        bench.reported(Some(&before));
+    };
+    hold(&mut bench, Some(WaitsForYou::OutOfTurns));
+    let id = bench.row().is.id.clone();
+    assert!(bench.what().needs_you() && !bench.row().rang);
+    bench.at(3 * MINUTE).hears(because("Another says hi."));
+    bench.hears(read());
+    assert_eq!(bench.row().is.id, id, "reading it isn't writing to it");
+    hold(&mut bench, None);
+    assert_eq!((bench.row.is_none(), bench.read.len()), (true, 1));
+
+    for why in [WaitsForYou::YouStoppedIt, WaitsForYou::NoRoom] {
+        let mut bench = Bench::new();
+        bench.turn(TurnEnd::Interrupted);
+        hold(&mut bench, Some(why));
+        assert!(bench.row.is_none(), "{why:?}");
+        let text = "Another says hi.".to_owned();
+        bench.hears(because(&text));
+        let about = About::Held;
+        assert_eq!(bench.what(), &Happened::Unread { text, about }, "{why:?}");
+    }
 }

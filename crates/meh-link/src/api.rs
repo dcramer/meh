@@ -66,7 +66,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
-    thread::{Summary, WaitsForYou},
+    thread::{OnItsDevice, Status, Summary, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -242,7 +242,7 @@ pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
     };
     let its = index.threads.iter().filter(|(id, listed)| {
         let summary = &listed.summary;
-        let is_below = summary.parent == Some(thread) && summary.is_unread();
+        let is_below = summary.parent == Some(thread) && listed.status.is_unread;
         let is_it = **id == thread && summary.unread.is_some();
         let is_near = **id == thread || summary.parent == Some(thread);
         is_it || is_below || (is_near && has_news(id))
@@ -266,6 +266,8 @@ pub struct Listed {
     pub summary: Summary,
     #[serde(default, skip_serializing_if = "There::is_plain")]
     pub there: There,
+    #[serde(default, skip_serializing_if = "Status::is_plain")]
+    pub status: Status,
 }
 
 impl Listed {
@@ -275,7 +277,34 @@ impl Listed {
             project,
             summary,
             there: There::default(),
+            status: Status::default(),
         }
+        .with(There::default(), false)
+    }
+
+    pub fn on(self, thread: ThreadId, info: Option<&WorkerInfo>) -> Self {
+        let there = info.map(|info| info.has(thread)).unwrap_or_default();
+        self.with(there, info.is_none_or(WorkerInfo::is_away))
+    }
+
+    pub fn with(mut self, there: There, is_away: bool) -> Self {
+        self.there = there;
+        self.says_how_it_is(is_away);
+        self
+    }
+
+    pub fn changes(&mut self, change: impl FnOnce(&mut Summary)) {
+        change(&mut self.summary);
+        self.says_how_it_is(self.status.is_away);
+    }
+
+    fn says_how_it_is(&mut self, is_away: bool) {
+        let is_in_line = self.there.held.is_some();
+        let there = OnItsDevice {
+            is_in_line,
+            is_away,
+        };
+        self.status = Status::of(&self.summary, there);
     }
 }
 
