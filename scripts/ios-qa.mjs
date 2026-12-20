@@ -30,7 +30,7 @@ function launch({ paired, look = 'dark' }) {
   asked = 0;
   simctl('ui', udid, 'appearance', look);
   try { simctl('terminate', udid, bundle); } catch {}
-  try { simctl('spawn', udid, 'defaults', 'delete', bundle, 'look'); } catch {}
+  try { simctl('spawn', udid, 'defaults', 'delete', bundle, 'theme'); } catch {}
   const home = join(homes, String(launches));
   const args = ['-MehDrive', folder, '-MehHome', home];
   if (paired) args.push('-MehPair', invitation);
@@ -88,6 +88,11 @@ const looks = (text) => ask({ do: 'look', text, within: 5 });
 const OVERLOADED = 'Deploy the docs, failed, unread, Overloaded';
 let columns = false;
 const showSidebar = () => (columns ? see('Jump to anything') : tap('Show the sidebar'));
+const choose = async (theme) => {
+  await tap('Theme');
+  await tap(theme);
+  await gone('Search themes');
+};
 const openBell = async () => {
   await showSidebar();
   const { tree } = await ask({ do: 'tree' });
@@ -225,20 +230,20 @@ async function flow() {
     await ask({ do: 'dismiss_keyboard' });
     await showSidebar();
     await tap('Settings');
-    await see('System');
+    await see('Theme');
   });
   await step('settings-light', async () => {
-    await tap('Light');
-    const chosen = await see('Light');
-    if (!chosen.traits?.includes('selected')) throw new Error('Light isn\'t chosen after tapping it');
+    await choose('Meh Light');
     await looks('light');
+    const { value } = await see('Theme');
+    if (value !== 'Meh Light') throw new Error(`The theme is ${value} after choosing Meh Light`);
   });
   await step('settings-dark', async () => {
-    await tap('Dark');
+    await choose('Meh Dark');
     await looks('dark');
   });
   await step('settings-system', async () => {
-    await tap('System');
+    await choose('System');
     await looks('dark');
   });
   await step('light-settings', async () => {

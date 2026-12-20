@@ -7,7 +7,9 @@ use crate::{
 use flate2::read::GzDecoder;
 use gpui_kit::*;
 use meh_client::words;
-use meh_desktop::licenses::{BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, TYPE};
+use meh_desktop::licenses::{
+    BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, THEMES, TYPE,
+};
 use std::sync::LazyLock;
 
 pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases";
@@ -40,6 +42,8 @@ impl Shell {
         content.extend(BUILT_ON.iter().map(|it| credit_row(it, cx)));
         content.push(section("Type", cx));
         content.extend(TYPE.iter().map(|it| credit_row(it, cx)));
+        content.push(section("Themes", cx));
+        content.extend(THEMES.iter().map(|it| credit_row(it, cx)));
         content.push(section("Models you can download", cx));
         content.extend(DOWNLOADED.iter().map(|it| credit_row(it, cx)));
         content.push(section(

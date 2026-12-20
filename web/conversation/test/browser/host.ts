@@ -1,6 +1,7 @@
 import { after, afterEach } from "node:test";
 import type { Posted } from "../../src/bridge.ts";
-import type { Event, EventKind, Platform, Summary, Tell, Theme } from "../../src/proto.ts";
+import { looks } from "../../dev/looks.ts";
+import type { Event, EventKind, Platform, Summary, Tell } from "../../src/proto.ts";
 import { appOn } from "../../dev/apps.ts";
 import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes } from "../../dev/scenes.ts";
@@ -17,7 +18,7 @@ export async function start() {
     throw error;
   });
 
-  async function open(name: string, options: { before?: string; theme?: Theme; width?: number; height?: number; platform?: Platform; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     if (options.platform === "mobile") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
@@ -37,7 +38,7 @@ export async function start() {
     const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
     scene.events = scene.events.map(inBrief);
     const app = appOn(options.platform ?? "desktop", server.frames);
-    const begins: Tell = { tell: "start", token: TOKEN, host: app, theme: options.theme ?? "dark", pace: 1, names };
+    const begins: Tell = { tell: "start", token: TOKEN, host: app, look: looks[options.theme ?? "meh_dark"], pace: 1, names };
     await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)});
       meh.hear(${JSON.stringify(begins)});
       meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(scene.card ?? null)} });

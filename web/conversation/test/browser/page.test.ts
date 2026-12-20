@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { looks } from "../../dev/looks.ts";
 import { ANSWERED, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
@@ -333,17 +334,17 @@ test("a page that isn't laid out yet doesn't say it's 0 high", async () => {
 });
 
 test("a page an agent made wears the app's theme, and changes with it", async () => {
-  const { tab } = await host.open("shownPages", { theme: "light" });
+  const { tab } = await host.open("shownPages", { theme: "meh_light" });
   const wears = "const s = getComputedStyle(document.body); return [s.color, s.fontFamily.split(',')[0], getComputedStyle(document.documentElement).colorScheme]";
   await tab.until(`return ${stageHeight} !== 240`);
-  assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 46)", "Geist", "light"]);
-  await tab.run("meh.hear({ tell: 'theme', theme: 'dark' })");
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 45)", "Geist", "light"]);
+  await tab.run(`meh.hear({ tell: 'look', look: ${JSON.stringify(looks.meh_dark)} })`);
   await tab.run(atRest);
-  assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(221, 220, 216)", "Geist", "dark"]);
 });
 
 test("a heading in a page an agent made has the page's own colour", async () => {
-  const { tab } = await host.open("shownPages", { theme: "dark" });
+  const { tab } = await host.open("shownPages", { theme: "meh_dark" });
   await tab.until(`return ${stageHeight} !== 240`);
   const heading = "document.body.style.color = 'rgb(1, 2, 3)'; const heading = document.body.appendChild(document.createElement('h3')); return getComputedStyle(heading).color";
   assert.equal(await tab.inFrame(heading), "rgb(1, 2, 3)");

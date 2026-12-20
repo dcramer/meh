@@ -114,7 +114,7 @@ const host = await start();
 try {
   for (const { name, scene, height, do: act, inset, joined = false } of SHOTS) {
     if (wanted && wanted !== name) continue;
-    for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
+    for (const [theme, width] of [["meh_dark", 1000], ["meh_light", 1000], ["meh_dark", 360], ["meh_light", 360]] as const) {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);

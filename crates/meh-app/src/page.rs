@@ -52,11 +52,8 @@ impl EventEmitter<PageEvent> for Page {}
 
 impl Page {
     pub fn new(hub: Entity<Hub>, copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
-        let background = if crate::look::look(cx).dark {
-            (0x16, 0x17, 0x19, 0xff)
-        } else {
-            (0xff, 0xff, 0xff, 0xff)
-        };
+        let [_, red, green, blue] = crate::look::look(cx).its.colours.ink.0.to_be_bytes();
+        let background = (red, green, blue, 0xff);
         let own = Own {
             host: Host {
                 platform: Platform::Desktop,

@@ -523,16 +523,8 @@ fn colour(colour: Color, look: &Look) -> Rgba {
 }
 
 fn indexed(at: u8, look: &Look) -> Rgba {
-    const DARK: [u32; 16] = [
-        0x2e3035, 0xef7b62, 0x7fc08a, 0xe0b054, 0x7fb2ee, 0xc79be0, 0x7cc4dc, 0xcfcdc8, 0x85837e,
-        0xf59a86, 0x9ad3a4, 0xf0c878, 0xa3c9f5, 0xd9b8ec, 0xa1d9ea, 0xeceae6,
-    ];
-    const LIGHT: [u32; 16] = [
-        0x1b1c1e, 0xc4412a, 0x2f7d3d, 0x8f6200, 0x1c5fa8, 0x8344a6, 0x1b7a99, 0x5e5c57, 0x73716b,
-        0xa93522, 0x256a32, 0x755000, 0x164f8d, 0x6d358c, 0x146580, 0x333438,
-    ];
     match at {
-        0..=15 => rgb(if look.dark { DARK } else { LIGHT }[at as usize]),
+        0..=15 => look.terminal[at as usize],
         16..=231 => {
             let at = u32::from(at) - 16;
             let part = |n: u32| if n == 0 { 0 } else { 55 + n * 40 };

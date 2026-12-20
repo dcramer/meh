@@ -10,6 +10,10 @@ struct MehApp: App {
 
     private static let staysAwake: TimeInterval = 20
 
+    init() {
+        Theme.keepTheChoiceOfBefore()
+    }
+
     var body: some Scene {
         WindowGroup {
             Root(shot: Shot.asked)
@@ -72,16 +76,16 @@ struct Root: View {
     let shot: Shot?
     @Environment(Gateway.self) private var gateway
     @Environment(\.colorScheme) private var system
-    @AppStorage("look") private var choice = LookChoice.system.rawValue
+    @AppStorage("theme") private var chosen = Theme.system
     @State private var host: PageHost?
     @State private var acts: Acts?
     @State private var place: Place = .nothing
     @State private var placed = false
 
+    private var theme: Theme { shot == nil ? chosen : .system }
+
     var body: some View {
-        let chosen = shot?.scheme ?? LookChoice(rawValue: choice)?.scheme
-        let scheme = chosen ?? system
-        let look = Look.of(scheme)
+        let look = Look.of(theme, shot?.scheme ?? system)
         Group {
             switch gateway.standing {
             case .starting:
@@ -98,8 +102,8 @@ struct Root: View {
         }
         .environment(\.look, look)
         .tint(look.text)
-        .preferredColorScheme(chosen)
-        .onChange(of: scheme) { gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"]) }
+        .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
+        .onChange(of: look) { tellLook(look) }
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
         .onChange(of: gateway.standing) {
@@ -119,7 +123,7 @@ struct Root: View {
             }
         }
         .task {
-            gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"])
+            tellLook(look)
             host = PageHost(gateway: gateway)
             acts = Acts(gateway: gateway)
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
@@ -128,6 +132,10 @@ struct Root: View {
             placeFirst()
             await shot?.take(when: { isReady }, saying: { state })
         }
+    }
+
+    private func tellLook(_ look: Look) {
+        gateway.tell(["ask": "theme", "theme": theme.rawValue, "dark": look.isDark])
     }
 
     private func placeFirst() {

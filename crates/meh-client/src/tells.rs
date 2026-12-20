@@ -1,6 +1,6 @@
 use crate::{
-    holds::Held, names::Names, on_page::OnPage, outbox::Item, said::BlockRef, said::Place,
-    subthreads,
+    holds::Held, look::Look, names::Names, on_page::OnPage, outbox::Item, said::BlockRef,
+    said::Place, subthreads,
 };
 use meh_proto::{
     content::Block,
@@ -8,17 +8,9 @@ use meh_proto::{
     id::{QuestionId, ThreadId},
     pr::PrCard,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum Theme {
-    Light,
-    Dark,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -65,7 +57,7 @@ pub enum Tells<'a> {
     Start {
         token: &'a str,
         host: &'a Host,
-        theme: Theme,
+        look: &'a Look,
         pace: f32,
         names: &'a Names,
     },
@@ -117,8 +109,8 @@ pub enum Tells<'a> {
         thread: ThreadId,
         held: Option<&'a Held>,
     },
-    Theme {
-        theme: Theme,
+    Look {
+        look: &'a Look,
     },
     Names {
         names: &'a Names,

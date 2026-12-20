@@ -1,0 +1,156 @@
+use super::*;
+
+fn all() -> impl Iterator<Item = (&'static str, Look)> {
+    let system = [
+        ("System at night", Look::of(Theme::System, true)),
+        ("System by day", Look::of(Theme::System, false)),
+    ];
+    let named = Theme::ALL.map(|theme| (theme.name(), Look::of(theme, true)));
+    system.into_iter().chain(named)
+}
+
+#[test]
+fn only_system_follows_the_computer() {
+    for theme in Theme::ALL {
+        let follows = Look::of(theme, true) != Look::of(theme, false);
+        assert_eq!(follows, theme == Theme::System, "{}", theme.name());
+    }
+    assert_eq!(
+        Look::of(Theme::System, true),
+        Look::of(Theme::MehDark, false)
+    );
+    assert_eq!(
+        Look::of(Theme::System, false),
+        Look::of(Theme::MehLight, true)
+    );
+}
+
+#[test]
+fn what_you_point_at_never_looks_chosen() {
+    for (name, Look { colours: its, .. }) in all() {
+        for (ground, pointed, chosen) in [
+            (its.rail, its.hover, its.pick),
+            (its.ink, its.raise_2, its.raise_3),
+        ] {
+            assert!(ground.apart(pointed) > 0.02, "{name}: you can't see it");
+            assert!(pointed.apart(chosen) > 0.02, "{name}: it looks chosen");
+            assert!(ground.apart(pointed) < ground.apart(chosen), "{name}");
+        }
+    }
+}
+
+#[test]
+fn words_can_be_read_on_every_ground() {
+    for (name, Look { colours: its, .. }) in all() {
+        let grounds = [
+            (its.rail, 4.5),
+            (its.ink, 4.5),
+            (its.panel, 4.5),
+            (its.raise, 4.5),
+            (its.raise_2, 4.5),
+            (its.pop, 4.5),
+            (its.pick, 4.),
+            (its.raise_3, 4.),
+        ];
+        for (ground, least) in grounds {
+            for words in [its.text, its.thread, its.yours, its.quiet, its.faint] {
+                let found = words.contrast(ground);
+                assert!(found >= least, "{name}: {words} on {ground} is {found}");
+            }
+        }
+        for (words, ground) in [
+            (its.added_text, its.added_row),
+            (its.removed_text, its.removed_row),
+            (its.ink, its.text),
+            (its.code, its.raise),
+        ] {
+            let found = words.contrast(ground);
+            assert!(found >= 4.5, "{name}: {words} on {ground} is {found}");
+        }
+        let apart = its.thread.contrast(its.quiet);
+        assert!(
+            apart >= 1.15,
+            "{name}: what's beside looks as loud: {apart}"
+        );
+    }
+}
+
+#[test]
+fn a_ground_can_be_told_from_what_it_is_on() {
+    for (name, Look { colours: its, .. }) in all() {
+        for (one, other, least) in [
+            (its.rail, its.ink, 1.05),
+            (its.panel, its.ink, 1.06),
+            (its.raise, its.ink, 1.1),
+            (its.raise_2, its.ink, 1.2),
+            (its.raise_2, its.panel, 1.12),
+            (its.raise_2, its.pop, 1.15),
+        ] {
+            let found = one.contrast(other);
+            assert!(found >= least, "{name}: {one} on {other} is {found}");
+        }
+    }
+}
+
+#[test]
+fn a_ring_can_be_seen_but_is_dimmer_than_the_words() {
+    for (name, Look { colours: its, .. }) in all() {
+        for ground in [its.rail, its.pick, its.raise, its.raise_3] {
+            let ring = its.ring.contrast(ground);
+            assert!(ring >= 3., "{name}: {ring} on {ground}");
+            assert!(ring < its.faint.contrast(ground), "{name}: it's as loud");
+        }
+    }
+}
+
+#[test]
+fn what_a_colour_means_can_be_seen_and_told_from_the_others() {
+    for (name, Look { colours: its, .. }) in all() {
+        let marks = [its.needs_you, its.failed, its.news];
+        for (at, mark) in marks.into_iter().enumerate() {
+            for ground in [its.ink, its.rail] {
+                let found = mark.contrast(ground);
+                assert!(found >= 3., "{name}: {mark} on {ground} is {found}");
+            }
+            for other in &marks[at + 1..] {
+                let apart = mark.apart(*other);
+                assert!(apart >= 0.09, "{name}: {mark} looks like {other}: {apart}");
+            }
+        }
+        for (one, other) in [(its.added, its.removed), (its.open, its.merged)] {
+            assert!(one.apart(other) >= 0.09, "{name}: {one} looks like {other}");
+        }
+    }
+}
+
+#[test]
+fn a_toast_can_be_read() {
+    for (name, look) in all() {
+        let its = look.other_way_round();
+        assert_eq!(its.ink, look.colours.text, "{name}");
+        for words in [its.text, its.quiet, its.failed] {
+            let found = words.contrast(its.ink);
+            assert!(found >= 4.5, "{name}: {words} on {} is {found}", its.ink);
+        }
+    }
+}
+
+#[test]
+fn a_terminal_can_be_read() {
+    for (name, look) in all() {
+        for colour in &look.terminal[1..8] {
+            let found = colour.contrast(look.colours.ink);
+            assert!(found >= 4.5, "{name}: {colour} is {found}");
+        }
+    }
+}
+
+#[test]
+fn the_moon_is_drawn_in_light_and_the_sun_in_dark() {
+    for (name, Look { moon, sun, .. }) in all() {
+        assert!(moon.ground.is_dark() && !moon.ink.is_dark(), "{name}");
+        assert!(!sun.ground.is_dark() && sun.ink.is_dark(), "{name}");
+        assert!(sun.ground.contrast(sun.ink) >= 4.5, "{name}");
+        assert!(moon.ground.contrast(moon.ink) >= 7., "{name}");
+    }
+}

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{Happened, tests::board},
+    look::Theme,
     models::tests::model,
     sidebar::tests::Bench as Threads,
     tells::Platform,
@@ -56,7 +57,7 @@ fn bench(threads: Threads) -> Bench {
 
 fn around() -> Around {
     Around {
-        theme: Theme::Dark,
+        look: Look::of(Theme::System, true),
         pace: 1.,
         workers_here: BTreeSet::new(),
     }
@@ -534,9 +535,9 @@ async fn a_page_hears_only_what_changed_around_it() {
     bench.told_all();
     bench.is_in(around());
     assert_eq!(bench.told_all(), [] as [Value; 0]);
-    let theme = Theme::Light;
-    bench.is_in(Around { theme, ..around() });
-    let light = json!({"tell": "theme", "theme": "light"});
+    let look = Look::of(Theme::System, false);
+    bench.is_in(Around { look, ..around() });
+    let light = json!({"tell": "look", "look": look});
     assert_eq!(bench.told_all(), [light]);
     let of = ProfileId::made_at(1);
     let models = ModelsOf {
@@ -547,7 +548,7 @@ async fn a_page_hears_only_what_changed_around_it() {
         .board
         .index
         .beneath(|index| index.models.insert(of, models));
-    bench.is_in(Around { theme, ..around() });
+    bench.is_in(Around { look, ..around() });
     let [names] = &bench.told_all()[..] else {
         panic!("it hears the names once");
     };

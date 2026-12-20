@@ -6,6 +6,7 @@ use crate::{
     names::{self, Named as _},
     notifications,
     panel::Permissions,
+    settings::themes,
     setup::Setup,
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
@@ -15,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::find::{is_many, score};
 use meh_client::link::Asked;
+use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::{
     search::Quoted,
@@ -80,6 +82,7 @@ pub struct Line {
     pub icon: Option<&'static str>,
     pub harness: Option<Harness>,
     pub mark: Option<(State, bool)>,
+    pub theme: Option<Theme>,
     pub title: String,
     pub detail: String,
     pub said: Option<Quoted>,
@@ -202,6 +205,7 @@ pub enum Kind {
     Models,
     Choices,
     Listeners,
+    Themes,
     Skills,
 }
 
@@ -836,6 +840,7 @@ impl Shell {
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
             Kind::Listeners => self.listener_lines(cx),
+            Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
         }
     }
@@ -1049,6 +1054,7 @@ impl Shell {
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
+            Kind::Themes => (themes::WIDTH, px(420.)),
             Kind::Skills => {
                 let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
                 let widest = self.spots.width_of("composer");
@@ -1069,7 +1075,7 @@ impl Shell {
         let typed = list.field.as_ref().map(|field| field.read(cx).value());
         let is_searching = typed.is_some_and(|typed| !typed.trim().is_empty());
         let most = match list.kind {
-            Kind::Jump => most,
+            Kind::Jump | Kind::Themes => most,
             _ if !is_searching => most,
             _ if tall => FEW_TALL_ROWS,
             _ => FEW_ROWS,
@@ -1162,9 +1168,14 @@ impl Shell {
                 .child(box_)
                 .into_any_element(),
             Kind::Jump | Kind::Keys => centred(px(80.), box_).into_any_element(),
-            Kind::Listeners => anchored()
+            Kind::Listeners | Kind::Themes => anchored()
                 .anchor(Anchor::TopRight)
-                .position(self.spots.menu("speech") + point(ui::MENU, px(0.)))
+                .position(
+                    self.spots.menu(match list.kind {
+                        Kind::Themes => "theme",
+                        _ => "speech",
+                    }) + point(ui::MENU, px(0.)),
+                )
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
@@ -1348,6 +1359,8 @@ impl Shell {
         } else if line.on {
             let icon = ui::icon("check").size(px(14.));
             Some(icon.text_color(look.quiet).into_any_element())
+        } else if line.theme.is_some() {
+            Some(Empty.into_any_element())
         } else {
             line.key.map(|key| {
                 let hint = div().text_size(px(12.)).text_color(look.beside(chosen));
@@ -1376,7 +1389,17 @@ impl Shell {
             .when(tall && !two, |row| row.min_h(px(36.)))
             .when(line.note, |row| row.py(px(5.)))
             .children(lead)
+            .when_some(line.theme, |row, theme| {
+                row.min_h(px(48.))
+                    .gap(px(12.))
+                    .when(line.on, |row| row.font_weight(FontWeight::SEMIBOLD))
+                    .child(themes::picture(theme, cx).w(px(58.)).h(px(36.)))
+            })
             .child(words)
+            .children(line.theme.map(|theme| {
+                let ground = if chosen { look.raise_3 } else { look.pop };
+                themes::dots(theme, ground, cx)
+            }))
             .when(!line.meters.is_empty(), |row| {
                 let each = line.meters.iter().map(|(window, left, old)| {
                     let number = if *old { look.faint } else { look.quiet };
@@ -1650,6 +1673,7 @@ impl Kind {
             Self::Projects => "projects",
             Self::Computers => "devices",
             Self::Profiles => "profiles",
+            Self::Themes => "themes",
             Self::Menu { of, .. } => (*of)?,
             Self::Device
             | Self::Models

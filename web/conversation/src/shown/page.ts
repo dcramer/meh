@@ -1,10 +1,8 @@
+import type { Look } from "../proto.ts";
+import { wear } from "../wear.ts";
 import { type Measured, isNewHeight } from "./height.ts";
 
 const root = document.documentElement;
-
-function wear(theme: unknown) {
-  if (theme === "light" || theme === "dark") root.dataset.theme = theme;
-}
 
 let last: Measured | null = null;
 
@@ -25,9 +23,9 @@ function measure() {
   if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height } }, "*");
 }
 
-wear(location.hash.slice(1));
+wear(root, JSON.parse(decodeURIComponent(location.hash.slice(1))) as Look);
 addEventListener("message", ({ source, data }) => {
-  if (source === parent && data?.method === "ui/notifications/host-context-changed") wear(data.params?.theme);
+  if (source === parent && data?.method === "ui/notifications/host-context-changed") wear(root, data.params.look as Look);
 });
 addEventListener("DOMContentLoaded", () => {
   const sizes = new ResizeObserver(measure);

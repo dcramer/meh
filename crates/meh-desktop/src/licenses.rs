@@ -190,6 +190,30 @@ pub const TYPE: [Credit; 2] = [
     },
 ];
 
+const fn theme(name: &'static str, by: &'static str, does: &'static str) -> Credit {
+    Credit {
+        name,
+        by,
+        does,
+        license: "MIT",
+        packages: &[],
+    }
+}
+
+pub const THEMES: [Credit; 11] = [
+    theme("GitHub", "GitHub", "GitHub Dark and Light."),
+    theme("One Dark Pro", "Binaryify", "One Dark."),
+    theme("Atom One Light", "Mahmoud Ali", "One Light."),
+    theme("Dracula", "Dracula Theme", "Dracula."),
+    theme("Tokyo Night", "Enkia", "Tokyo Night."),
+    theme("Catppuccin", "Catppuccin", "Catppuccin Mocha and Latte."),
+    theme("Gruvbox", "Pavel Pertsev, JD", "Gruvbox Dark and Light."),
+    theme("Nord", "Sven Greb", "Nord."),
+    theme("Rosé Pine", "Rosé Pine", "Rosé Pine and Rosé Pine Dawn."),
+    theme("Solarized", "Ethan Schoonover", "Solarized Dark and Light."),
+    theme("Ayu", "Ike Kurghinyan", "Ayu Dark and Light."),
+];
+
 pub const INSTALLED: [Credit; 6] = [
     Credit {
         name: "Node.js",

@@ -1,32 +1,7 @@
 import SwiftUI
 
-enum LookChoice: String, CaseIterable, Identifiable {
-    case system
-    case light
-    case dark
-
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .system: "System"
-        case .dark: "Dark"
-        case .light: "Light"
-        }
-    }
-
-    var scheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .dark: .dark
-        case .light: .light
-        }
-    }
-}
-
 struct SettingsScreen: View {
     let showSidebar: () -> Void
-    @AppStorage("look") private var choice = LookChoice.system.rawValue
     @State private var code: [String: Any]?
     @State private var making = false
     @State private var removing: DeviceInfo?
@@ -41,15 +16,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     RowGroup(title: "This app") {
-                        Panel {
-                            HStack(spacing: 16) {
-                                Text("Theme")
-                                    .font(.sans(Size.control, .medium))
-                                    .foregroundStyle(look.text)
-                                Spacer(minLength: 0)
-                                Segments(choices: LookChoice.allCases.map { ($0.rawValue, $0.name) }, chosen: $choice)
-                            }
-                        }
+                        ThemeRow()
                         SpeechRow()
                     }
                     VStack(alignment: .leading, spacing: 12) {

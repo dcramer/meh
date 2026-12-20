@@ -7,6 +7,7 @@ use crate::{
     frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
+    look::Look,
     names::Names,
     on_page::OnPage,
     opening::{Opening, Screen},
@@ -17,7 +18,7 @@ use crate::{
     sending::Sending,
     subthreads,
     tabs::Things,
-    tells::{Answering, AppReply, Host, Tells, Theme},
+    tells::{Answering, AppReply, Host, Tells},
 };
 use meh_link::{
     api::{StartThread, ThreadNews, TurnPage, for_thread},
@@ -58,13 +59,13 @@ pub struct Own {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Around {
-    pub theme: Theme,
+    pub look: Look,
     pub pace: f32,
     pub workers_here: BTreeSet<DeviceId>,
 }
 
 struct Setup {
-    theme: Theme,
+    look: Look,
     pace: f32,
     names: Names,
 }
@@ -385,12 +386,12 @@ impl<V: View> Conversation<V> {
         let own = board.link.as_ref().map(|link| link.paired().device);
         let own = own.map(|own| (own, self.own.this_device));
         let names = Names::of(&board.index, own);
-        let Around { theme, pace, .. } = around;
+        let Around { look, pace, .. } = around;
         self.workers_here = around.workers_here;
         let has_new_names = self.setup.as_ref().is_some_and(|was| was.names != names);
-        match self.setup.replace(Setup { theme, pace, names }) {
+        match self.setup.replace(Setup { look, pace, names }) {
             None => self.begin(),
-            Some(was) if was.theme != theme => self.tell(&Tells::Theme { theme }),
+            Some(was) if was.look != look => self.tell(&Tells::Look { look: &look }),
             Some(_) => {}
         }
         if let Some(Setup { names, .. }) = self.setup.as_ref().filter(|_| has_new_names) {
@@ -400,13 +401,13 @@ impl<V: View> Conversation<V> {
     }
 
     fn begin(&self) {
-        let Some(Setup { theme, pace, names }) = &self.setup else {
+        let Some(Setup { look, pace, names }) = &self.setup else {
             return;
         };
         self.tell(&Tells::Start {
             token: &self.token,
             host: &self.own.host,
-            theme: *theme,
+            look,
             pace: *pace,
             names,
         });

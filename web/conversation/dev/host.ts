@@ -1,8 +1,9 @@
 import type { Posted } from "../src/bridge.ts";
-import type { Block, Event, Theme } from "../src/proto.ts";
+import type { Block, Event } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
 import { ANSWERED, OVER, type Scene, WORKING, names, scenes, usage } from "./scenes.ts";
+import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -10,7 +11,8 @@ const page = find<HTMLIFrameElement>("page").contentWindow as Window;
 const token = crypto.randomUUID();
 const threads: Record<string, Scene> = { ...scenes(Date.now()), script: many(3, Date.now()) };
 const app = appOn("desktop", `http://meh-app.localhost:${location.port}/`);
-let theme: Theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+const themes = Object.values(looks);
+let look = matchMedia("(prefers-color-scheme: light)").matches ? looks.meh_light : looks.meh_dark;
 let scene: Scene = threads.finished!;
 let timer: ReturnType<typeof setInterval> | undefined;
 let slow = false;
@@ -130,7 +132,7 @@ function waiting(): string[] {
 
 function begin() {
   page.ipc = { postMessage: (message) => received(JSON.parse(message)) };
-  page.meh.hear({ tell: "start", token, host: app, theme, pace: 1, names });
+  page.meh.hear({ tell: "start", token, host: app, look, pace: 1, names });
   show(location.hash.slice(1) || "finished");
 }
 if (page.document.readyState === "complete" && page.meh) begin();
@@ -139,7 +141,7 @@ else page.addEventListener("load", begin);
 const picker = find<HTMLSelectElement>("scene");
 picker.append(...Object.keys(threads).map((name) => new Option(name, name, false, name === location.hash.slice(1))));
 picker.onchange = () => show((location.hash = picker.value).slice(1) || picker.value);
-find("theme").onclick = () => page.meh.hear({ tell: "theme", theme: (theme = theme === "dark" ? "light" : "dark") });
+find("theme").onclick = () => page.meh.hear({ tell: "look", look: (look = themes[(themes.indexOf(look) + 1) % themes.length]!) });
 find("slow").onclick = ({ target }) => {
   slow = !slow;
   page.document.documentElement.style.setProperty("--pace", slow ? "5" : "1");

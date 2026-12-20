@@ -1,5 +1,5 @@
 use crate::wsl::{Awake, InWsl};
-use meh_client::{compose::NEW, said::Place, speech::Listener, tabs::Tabs};
+use meh_client::{compose::NEW, look::Theme, said::Place, speech::Listener, tabs::Tabs};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
@@ -13,15 +13,6 @@ use std::{
     io,
     path::PathBuf,
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Look {
-    #[default]
-    System,
-    Dark,
-    Light,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,7 +42,10 @@ pub struct Prefs {
     pub paired: Option<Paired>,
     pub wsl: Option<InWsl>,
     pub awake: Vec<Awake>,
-    pub look: Look,
+    #[serde(deserialize_with = "Theme::if_known")]
+    pub theme: Option<Theme>,
+    #[serde(skip_serializing)]
+    look: Option<String>,
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
@@ -103,6 +97,15 @@ impl Prefs {
         self.tunnels = back.map(|tunnel| tunnel.host).collect();
     }
 
+    fn choose_the_theme_of_before(&mut self) {
+        let before = match self.look.take().as_deref() {
+            Some("dark") => Theme::MehDark,
+            Some("light") => Theme::MehLight,
+            _ => return,
+        };
+        self.theme.get_or_insert(before);
+    }
+
     fn join_drafts(&mut self) {
         let old: Vec<_> = self
             .drafts
@@ -147,6 +150,7 @@ impl Folder {
             Err(error) => return Err(error),
         };
         prefs.join_drafts();
+        prefs.choose_the_theme_of_before();
         if prefs.device.is_none() {
             prefs.device = Some(DeviceId::made_at(meh_client::now_ms()));
             self.save(&prefs)?;
@@ -184,7 +188,7 @@ mod tests {
         let first = folder.load().unwrap();
         let mut prefs = first.clone();
         prefs.drafts.insert("x".into(), "not sent".into());
-        prefs.look = Look::Light;
+        prefs.theme = Some(Theme::Dracula);
         folder.save(&prefs).unwrap();
         assert_eq!(folder.load().unwrap(), prefs);
         assert_eq!(prefs.device, first.device);
@@ -270,7 +274,12 @@ mod tests {
         let folder = folder();
         std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.file(), r#"{"look":"dark","something_new":1}"#).unwrap();
-        assert_eq!(folder.load().unwrap().look, Look::Dark);
+        assert_eq!(folder.load().unwrap().theme, Some(Theme::MehDark));
+        let newer = r#"{"look":"dark","theme":"nord"}"#;
+        std::fs::write(folder.file(), newer).unwrap();
+        assert_eq!(folder.load().unwrap().theme, Some(Theme::Nord));
+        std::fs::write(folder.file(), r#"{"theme":"from_the_future"}"#).unwrap();
+        assert_eq!(folder.load().unwrap().theme, None);
         std::fs::write(folder.file(), "not json").unwrap();
         assert!(
             folder.load().is_err(),

@@ -43,9 +43,8 @@ use meh_client::{
     sidebar::{self, Page, Showing, State},
     skills,
     tabs::local_port,
-    tells::Theme,
 };
-use meh_desktop::prefs::{self, Look};
+use meh_desktop::prefs;
 use meh_link::api::{Index, ThreadCommand};
 use meh_proto::{
     content::Block,
@@ -319,9 +318,7 @@ impl Shell {
                 shell.read_open(window, cx);
             }),
             cx.observe_window_appearance(window, |shell, _, cx| {
-                if shell.hub.read(cx).prefs.look == Look::System {
-                    crate::look::apply(Look::System, cx);
-                }
+                crate::look::apply(shell.hub.read(cx).theme(), cx);
             }),
         ];
         if role == Role::Main {
@@ -641,11 +638,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let devices = hub.index.state.devices.keys().copied();
         let around = Around {
-            theme: if look(cx).dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            },
+            look: look(cx).its,
             pace: pace(cx),
             workers_here: devices.filter(|device| hub.is_here(*device)).collect(),
         };

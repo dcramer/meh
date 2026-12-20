@@ -1,6 +1,5 @@
 use crate::{
     face::Eyes,
-    look::hex,
     relief::{EYE, Face, Tone, line_shift, mouth_line},
 };
 use gpui_kit::*;
@@ -36,15 +35,6 @@ pub const LARGE: Grain = Grain {
 pub const SMALL: Grain = Grain {
     line_gap: 2.6,
     dot_gap: 1.6,
-};
-
-pub const NIGHT: Sky = Sky {
-    ground: hex(0x191a1d),
-    ink: hex(0xeceae6),
-};
-pub const DAY: Sky = Sky {
-    ground: hex(0xf0b341),
-    ink: hex(0x1b1c1e),
 };
 
 struct Star {

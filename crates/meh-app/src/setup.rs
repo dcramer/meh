@@ -1182,16 +1182,17 @@ impl Shell {
             .children(foot)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let dialog = ui::float(dialog, "setup-dialog", &self.holes, cx);
+        let look = look(cx);
+        let shade = match look.dark {
+            true => Hsla::from(look.rail).opacity(0.6),
+            false => Hsla::from(look.text).opacity(0.25),
+        };
         let shade = div()
             .id("shade")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(if look(cx).dark {
-                0x0a0a_0c99
-            } else {
-                0x1b1c_1e40
-            }))
+            .bg(shade)
             .flex()
             .justify_center()
             .items_start()

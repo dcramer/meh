@@ -177,7 +177,7 @@ fn start(
     web::start(cx)?;
     cx.bind_keys(keys::bindings());
     let hub = hub::Hub::start(cx)?;
-    look::apply(hub.read(cx).prefs.look, cx);
+    look::apply(hub.read(cx).theme(), cx);
     let prefs = hub.read(cx).prefs.clone();
     zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);

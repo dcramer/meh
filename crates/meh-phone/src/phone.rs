@@ -20,13 +20,14 @@ use meh_client::{
     fence::Fence,
     folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
+    look::{Look, Theme},
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef},
     sidebar,
     skills::Offers,
-    tells::{Host, Platform, Theme},
+    tells::{Host, Platform},
     usage::{Asked as AskedUsage, Statistics, each_day_kept},
     words::sentence,
 };
@@ -123,6 +124,7 @@ enum Ask {
     Leaving,
     Theme {
         theme: Theme,
+        dark: bool,
     },
     Open {
         thread: ThreadId,
@@ -263,7 +265,7 @@ impl Phone {
             loads_history: false,
             in_front: false,
             covered: false,
-            theme: Theme::Dark,
+            look: Look::of(Theme::System, true),
         };
         network
             .handle()
@@ -348,9 +350,9 @@ fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
     }
 }
 
-fn around(theme: Theme) -> Around {
+fn around(look: Look) -> Around {
     Around {
-        theme,
+        look,
         pace: 1.,
         workers_here: BTreeSet::new(),
     }
@@ -380,7 +382,7 @@ struct Actor {
     loads_history: bool,
     in_front: bool,
     covered: bool,
-    theme: Theme,
+    look: Look,
 }
 
 fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
@@ -687,7 +689,7 @@ impl Actor {
         if self.shows_usage {
             self.tell(usage::said(&self.board.index, &self.usage, now_ms()));
         }
-        self.page.set_up(&self.board, around(self.theme));
+        self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
     }
 
@@ -955,8 +957,8 @@ impl Actor {
         {
             return self.pair(id, &link, &code, name_to_pair_with(name, &model));
         }
-        if let Ask::Theme { theme } = ask {
-            self.theme = theme;
+        if let Ask::Theme { theme, dark } = ask {
+            self.look = Look::of(theme, dark);
             self.dirty = true;
             return self.reply(id, Ok(Value::Null));
         }
@@ -1487,7 +1489,8 @@ mod tests {
     #[test]
     fn the_theme_can_change_before_pairing() {
         let trial = trial();
-        let said = trial.answer_to(json!({"id": 2, "ask": "theme", "theme": "light"}));
+        let said =
+            trial.answer_to(json!({"id": 2, "ask": "theme", "theme": "nord", "dark": false}));
         assert_eq!(said["ok"], Value::Null);
         assert_eq!(said["error"], Value::Null);
     }
@@ -1607,7 +1610,7 @@ mod tests {
             loads_history: false,
             in_front: false,
             covered: false,
-            theme: Theme::Dark,
+            look: Look::of(Theme::System, true),
         };
         Bench {
             actor,
@@ -1664,7 +1667,7 @@ mod tests {
         fn is_ready(&mut self) {
             self.actor
                 .page
-                .set_up(&self.actor.board, around(Theme::Dark));
+                .set_up(&self.actor.board, around(Look::of(Theme::System, true)));
             self.heard();
             let ready = json!({"ask": "page_said", "said": {"call": "ready"}});
             self.ask(ready);

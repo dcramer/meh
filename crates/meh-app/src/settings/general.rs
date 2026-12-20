@@ -8,7 +8,6 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::words;
-use meh_desktop::prefs::Look;
 use meh_link::{
     api::{devices::GetDebugReport, settings::Change},
     release::{VERSION, name_and_commit},
@@ -76,17 +75,7 @@ impl Shell {
 
     fn render_this_app(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = &self.hub.read(cx).prefs;
-        let (now, finished) = (prefs.look, !prefs.finishes_quietly);
-        let looks = [
-            (Look::System, "System"),
-            (Look::Light, "Light"),
-            (Look::Dark, "Dark"),
-        ];
-        let looks = looks.map(|(value, name)| {
-            segment(name, name, now == value, cx).on_click(cx.listener(move |shell, _, _, cx| {
-                shell.hub.update(cx, |hub, cx| hub.set_look(value, cx));
-            }))
-        });
+        let finished = !prefs.finishes_quietly;
         let when = "Notify me when a thread finishes";
         let notify =
             ui::switch("finished", when, finished, cx).on_click(cx.listener(|shell, _, _, cx| {
@@ -95,7 +84,7 @@ impl Shell {
                 });
             }));
         let rows = [
-            Row::new("Theme").control(segments(looks, cx)),
+            self.theme_row(cx),
             Row::new(when)
                 .detail("You'll always hear when one needs you.")
                 .control(notify),

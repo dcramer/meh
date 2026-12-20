@@ -1,4 +1,7 @@
-use crate::engraving::{DAY, Engraving, LARGE, LONG_RAY, NIGHT, Sky};
+use crate::{
+    engraving::{Engraving, LARGE, LONG_RAY, Sky},
+    look::look,
+};
 use gpui_kit::*;
 use meh_client::sky;
 use std::time::{Duration, Instant};
@@ -101,8 +104,13 @@ impl Face {
         self.is_day_shown
     }
 
-    pub fn sky(&self) -> Sky {
-        if self.is_day_shown { DAY } else { NIGHT }
+    pub fn sky(&self, cx: &App) -> Sky {
+        let look = look(cx);
+        if self.is_day_shown {
+            look.sun
+        } else {
+            look.moon
+        }
     }
 
     pub fn swap(&mut self, cx: &mut Context<Self>) {
@@ -164,18 +172,18 @@ impl Face {
         next.is_some()
     }
 
-    fn draw(&mut self, sky_bounds: Bounds<Pixels>) -> Vec<(Path, Rgba)> {
+    fn draw(&mut self, sky: Sky, sky_bounds: Bounds<Pixels>) -> Vec<(Path, Rgba)> {
         let (center, radius) = self.center_and_radius(sky_bounds.size);
         let center = sky_bounds.origin + center;
         let center = [center.x, center.y].map(f32::from);
         let kept = self.drawn.take().filter(|drawn| {
             let same = drawn.center == center && drawn.radius == f32::from(radius);
-            same && drawn.is_moon != self.is_day_shown
+            same && drawn.is_moon != self.is_day_shown && drawn.sky == sky
         });
         let mut drawn = kept.unwrap_or_else(|| {
             Engraving::new(
                 !self.is_day_shown,
-                self.sky(),
+                sky,
                 center,
                 radius.into(),
                 LARGE,
@@ -198,9 +206,10 @@ impl Render for Face {
         if self.move_eyes(Instant::now(), cx.reduce_motion()) {
             window.request_animation_frame();
         }
+        let sky = self.sky(cx);
         let (face, watching) = (cx.entity(), cx.entity());
         canvas(
-            move |bounds, _, cx| face.update(cx, |face, _| face.draw(bounds)),
+            move |bounds, _, cx| face.update(cx, |face, _| face.draw(sky, bounds)),
             move |_, drawn, window, _| {
                 for (path, colour) in drawn {
                     window.paint_path(path, colour);

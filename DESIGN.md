@@ -15,33 +15,33 @@ colors:
   dark:
     ink: "#191a1d"
     rail: "#0c0d0e"
-    raise: "#28292e"
-    raise-2: "#35373d"
-    pop: "#26272b"
-    line: "#3a3d43"
+    raise: "#28292c"
+    raise-2: "#36373a"
+    pop: "#26272a"
+    line: "#3c3d40"
     text: "#f1efeb"
-    quiet: "#adaba6"
+    quiet: "#acabaa"
     needs-you: "#f0b341"
     news: "#7cc4dc"
     failed: "#ef7b62"
     added: "#7fb2ee"
-    removed: "#efa06a"
-    focus: "#bfd8ea"
+    removed: "#f09855"
+    focus: "#bbdbe4"
   light:
     ink: "#ffffff"
     rail: "#ebe9e5"
     raise: "#f0eeea"
-    raise-2: "#e2dfd9"
+    raise-2: "#e1dfdb"
     pop: "#ffffff"
-    line: "#d6d3cc"
+    line: "#d5d3cf"
     text: "#1b1c1e"
-    quiet: "#585651"
+    quiet: "#555658"
     needs-you: "#b87503"
     news: "#1b7a99"
     failed: "#c4412a"
     added: "#1c5fa8"
-    removed: "#a04e0c"
-    focus: "#1b5e80"
+    removed: "#b04f06"
+    focus: "#236077"
 typography:
   name:
     fontFamily: Besley
@@ -108,15 +108,17 @@ system's own menus and keyboard are up to each app.
 
 | | Desktop | iPhone |
 | --- | --- | --- |
-| Colours | [`look.rs`](crates/meh-app/src/look.rs) | [`Look.swift`](ios/Meh/Look.swift) |
+| Colours | [`meh-client`](crates/meh-client/src/look.rs) | The same, which `./dev types` writes |
 | Type, corners, marks, buttons | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift), [`Kit.swift`](ios/Meh/Kit.swift) |
 | Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same files, in [`Icons`](ios/Meh/Assets.xcassets/Icons) |
 
 ## Colors
 
+- **A theme is nine colours,** in [`palettes.rs`](crates/meh-client/src/look/palettes.rs), and each app has its own choice. The
+  rest follows from them, so never write a colour in an app. The ones above are Meh Dark and Meh Light.
 - **Night and day** (`primary`, `secondary`) are for the site, the drawings and the icon. There, amber is a ground to draw
   on, not for links or lines.
-- **In the app, colour means something happened,** and amber only ever means that something needs you. Never decorate with
+- **In the app, colour means something happened,** and `needs-you` only ever means that something needs you. Never decorate with
   it. The main button is `text` with `ink` on it.
 - **A filled mark is for you, and an outline is the agent's.** A dot is `needs-you`, `failed` or `news`. A grey ring is work
   that goes on without you, dashed when that's later. It flashes while the agent works. No mark: nothing to do.
@@ -246,5 +248,5 @@ The site's are in [`web/site/public`](web/site/public), the desktop app's in
 [`crates/meh-app/icons`](crates/meh-app/icons), and the iPhone app's in
 [`ios/Meh/Assets.xcassets`](ios/Meh/Assets.xcassets).
 
-- Don't recolour, tilt or outline the logo, and leave some room around it.
+- Don't tilt or outline the logo, and leave some room around it. Only a theme recolours it, inside the app.
 - The agents' logos belong to their makers. Show them in one colour, and only to say which agent it is.

@@ -33,7 +33,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let size = window.viewport_size();
-        let (sky, is_day) = (face.read(cx).sky(), face.read(cx).is_day());
+        let (sky, is_day) = (face.read(cx).sky(cx), face.read(cx).is_day());
         let (center, radius) = face.read(cx).center_and_radius(size);
         let ring_radius = radius * face.read(cx).reach_in_radii() + px(5.);
         let swap = if is_day {

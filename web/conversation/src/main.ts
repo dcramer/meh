@@ -12,7 +12,7 @@ import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./computer.ts";
-import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Names, Place, PrCard, Sending, SubthreadNow, Summary, Tell, Theme } from "./proto.ts";
+import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Look, Names, Place, PrCard, Sending, SubthreadNow, Summary, Tell } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -22,6 +22,7 @@ import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName } from "./words.ts";
+import { wear } from "./wear.ts";
 
 declare global {
   interface Window {
@@ -35,7 +36,7 @@ const MINUTES_CHANGE_MS = 10_000;
 
 let token: string | null = null;
 let thread: Id | null = null;
-let theme: Theme = "dark";
+let look: Look = { isDark: true, colours: {} };
 let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "" };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
@@ -68,8 +69,8 @@ let calls = 0;
 const waiting = new Map<number, (reply: AppReply) => void>();
 
 const frames = new AppFrames({
-  get theme() {
-    return theme;
+  get look() {
+    return look;
   },
   get host() {
     return host;
@@ -322,9 +323,9 @@ function setTrouble(trouble = "") {
   conversation.tick(Date.now());
 }
 
-function setTheme(next: Theme) {
-  theme = next;
-  root.dataset.theme = next;
+function setLook(next: Look) {
+  look = next;
+  wear(root, next);
 }
 
 let toldMotion = false;
@@ -398,7 +399,7 @@ function tellDrawn(began: number) {
 const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void } = {
   start(told) {
     ({ token, host, names } = told);
-    setTheme(told.theme);
+    setLook(told.look);
     root.style.setProperty("--pace", String(told.pace));
     root.toggleAttribute("data-rounded", host.isRounded);
   },
@@ -500,8 +501,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     held = { of: id, now };
     draw();
   },
-  theme({ theme: next }) {
-    setTheme(next);
+  look({ look: next }) {
+    setLook(next);
     frames.changed();
   },
   names({ names: next }) {

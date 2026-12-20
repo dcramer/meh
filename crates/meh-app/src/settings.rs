@@ -12,6 +12,7 @@ mod projects;
 mod search;
 mod skills;
 mod speech;
+pub mod themes;
 mod trail;
 mod usage;
 

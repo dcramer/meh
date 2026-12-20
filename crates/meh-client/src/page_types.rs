@@ -1,6 +1,9 @@
+mod looks;
+
 use crate::{
     column::Column,
     holds::Held,
+    look::{Look, Theme},
     names::{Names, ProfileName},
     on_page::OnPage,
     outbox::{Item, Row},
@@ -8,7 +11,7 @@ use crate::{
     said::{BlockRef, Place, Said},
     sidebar::{self, State},
     subthreads,
-    tells::{Answering, AppReply, Host, Platform, Tells, Theme},
+    tells::{Answering, AppReply, Host, Platform, Tells},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -482,12 +485,12 @@ fn tells() -> String {
     };
     let (row, content) = (&row, &content[..]);
     let messages = &[Item { row, content }];
-    let (theme, seq) = (Theme::Dark, 1);
+    let (look, seq) = (&Look::of(Theme::System, true), 1);
     let every = [
         Tells::Start {
             token: "token",
             host,
-            theme,
+            look,
             pace: 1.,
             names,
         },
@@ -528,7 +531,7 @@ fn tells() -> String {
             thread,
             held: held.first(),
         },
-        Tells::Theme { theme },
+        Tells::Look { look },
         Tells::Names { names },
         Tells::Computer { name: Some("desk") },
         Tells::Inset {

@@ -60,7 +60,7 @@ Go through every row the change could touch.
 | With none | `--agents none` | Is there a way on? |
 | Tall | `--size 1500x1300` | Is everything stuck at the top, with nothing below? |
 | Small | `--size 700x560` | Is anything cut off or on top of something else? |
-| Light and dark | `--look light` | Can you read it all? |
+| Light and dark | `--theme meh_light`, `--theme dracula` | Can you read it all? |
 | By day and at night | `TZ=Asia/Tokyo ./dev look start`, or another place where it's that time | Does the sun fit where the moon did? |
 | Empty, full and long | first thread, several, `long` | Does it still line up? |
 | With a hundred of each | `--ready --many 100` | Can you find one without scrolling? |

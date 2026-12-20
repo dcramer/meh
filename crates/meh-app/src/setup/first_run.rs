@@ -1,5 +1,5 @@
 use crate::{
-    engraving::{NIGHT, Sky},
+    engraving::Sky,
     face::Face,
     hub::Status,
     logos,
@@ -148,7 +148,7 @@ impl Shell {
         };
         let size = window.viewport_size();
         let is_roomy = size.height >= ROOM_TO_SPARE;
-        let (look, sky) = (look(cx), face.read(cx).sky());
+        let (look, sky) = (look(cx), face.read(cx).sky(cx));
         let is_day = face.read(cx).is_day();
         let edge = || div().flex_grow(1.).flex_shrink_0().min_h(px(28.));
         let questions = div()
@@ -216,8 +216,8 @@ impl Shell {
         let is_there = self.is_welcoming() || window.viewport_size().width >= ROOM_FOR_A_FACE;
         let is_darkened = look(cx).dark && self.setup.as_ref().is_some_and(Setup::is_dialog);
         is_there.then(|| match is_darkened {
-            true => NIGHT,
-            false => face.read(cx).sky(),
+            true => look(cx).moon,
+            false => face.read(cx).sky(cx),
         })
     }
 

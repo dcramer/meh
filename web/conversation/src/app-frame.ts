@@ -1,6 +1,6 @@
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
-import type { AppReply, Block, BlockRef, Call, Host, Theme } from "./proto.ts";
+import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };
@@ -12,7 +12,7 @@ const MOST_BYTES = 1024 * 1024;
 type AppMethod = Extract<Call, { call: "app" }>["method"];
 
 export interface Around {
-  readonly theme: Theme;
+  readonly look: Look;
   readonly host: Host;
   readonly whole: boolean;
   frameUrl(ref: BlockRef): string | null;
@@ -115,7 +115,7 @@ class AppFrame {
     const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = this.#app ? url : `${url}#${this.#around.theme}`;
+    frame.src = this.#app ? url : `${url}#${encodeURIComponent(JSON.stringify(this.#around.look))}`;
     if (!this.#app && !this.#around.whole) frame.style.height = `${HEIGHT.first}px`;
     this.#frame = frame;
     this.#ready = false;
@@ -150,7 +150,8 @@ class AppFrame {
   #context() {
     const { clientWidth: width, clientHeight: height } = this.#stage;
     return {
-      theme: this.#around.theme,
+      theme: this.#around.look.isDark ? "dark" : "light",
+      ...(this.#app ? {} : { look: this.#around.look }),
       displayMode: this.#mode,
       availableDisplayModes: this.#around.host.hasPanel ? ["inline", "fullscreen"] : ["inline"],
       containerDimensions: this.#around.whole ? { width, height } : { width, maxHeight: HEIGHT.most },

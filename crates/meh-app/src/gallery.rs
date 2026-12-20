@@ -8,8 +8,8 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
+use meh_client::look::Theme;
 use meh_client::{devices::Shows, pleasantries::Moment, sidebar::State};
-use meh_desktop::prefs;
 use std::time::Instant;
 
 const MARKS: [(State, bool, &str); 7] = [
@@ -57,7 +57,7 @@ struct Gallery {
 }
 
 pub fn open(cx: &mut App) {
-    look::apply(prefs::Look::System, cx);
+    look::apply(Theme::System, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(860.), px(900.)), cx)),
         titlebar: Some(TitlebarOptions {
@@ -138,9 +138,9 @@ impl Gallery {
                 "Light or dark",
                 |_, cx| {
                     let next = if look(cx).dark {
-                        prefs::Look::Light
+                        Theme::MehLight
                     } else {
-                        prefs::Look::Dark
+                        Theme::MehDark
                     };
                     look::apply(next, cx);
                 },

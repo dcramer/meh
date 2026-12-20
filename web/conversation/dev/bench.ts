@@ -3,6 +3,7 @@ import type { Event, Live, Summary } from "../src/proto.ts";
 import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
 import { type Scene, WORKING, names } from "./scenes.ts";
+import { looks } from "./looks.ts";
 import { many, script } from "./script.ts";
 
 type Timed = Window & typeof globalThis & { meh: Page; timed: Cost; ipc?: { postMessage(message: string): void } };
@@ -123,7 +124,7 @@ function holdStill() {
 async function start() {
   page.ipc = { postMessage() {} };
   holdStill();
-  page.meh.hear({ tell: "start", token: "t", host: appOn("desktop", ""), theme: "dark", pace: 1, names });
+  page.meh.hear({ tell: "start", token: "t", host: appOn("desktop", ""), look: looks.meh_dark, pace: 1, names });
   const result = await measure().catch((error: Error) => ({ error: `${error.message}\n${error.stack}` }));
   await fetch("/measured", { method: "POST", body: JSON.stringify(result) });
 }

@@ -9,25 +9,12 @@ const text = read("DESIGN.md");
 const design = parse(text.split("---\n")[1]);
 
 test("the design's colours are the app's", () => {
-  const [, dark, light] = read("crates/meh-app/src/look.rs").split(/const (?:DARK|LIGHT): Look = Look \{/);
-  for (const [name, look] of Object.entries({ dark, light })) {
+  const looks = read("web/conversation/dev/looks.ts");
+  for (const name of ["dark", "light"]) {
+    const { colours: its } = JSON.parse(looks.match(new RegExp(`\\bmeh_${name}: (.*),\n`))[1]);
     const colours = Object.entries(design.colors[name]);
     assert.ok(colours.length > 10, name);
-    const used = colours.map(([token]) => [token, `#${look.match(new RegExp(`\\b${token.replaceAll("-", "_")}: hex\\(0x([0-9a-f]{6})\\)`))?.[1]}`]);
-    assert.deepEqual(colours, used, name);
-  }
-});
-
-test("the iPhone app's colours are the app's", () => {
-  const camel = (name) => name.replace(/_(\w)/g, (_, letter) => letter.toUpperCase());
-  const swift = read("ios/Meh/Look.swift");
-  for (const name of ["DARK", "LIGHT"]) {
-    const rust = read("crates/meh-app/src/look.rs").split(`const ${name}: Look = Look {`)[1].split("};")[0];
-    const own = swift.split(`static let ${name.toLowerCase()} = Look(`)[1].split("\n    )")[0];
-    const wanted = [...rust.matchAll(/(\w+): hex\(0x([0-9a-f]{6})\)/g)].map(([, token, hex]) => [camel(token), hex]);
-    const found = [...own.matchAll(/(\w+): Color\(hex: 0x([0-9a-f]{6})\)/g)].map(([, token, hex]) => [token, hex]);
-    assert.ok(wanted.length > 20, name);
-    assert.deepEqual(found, wanted, name);
+    assert.deepEqual(colours, colours.map(([token]) => [token, its[token.replaceAll("-", "_")]]), name);
   }
 });
 

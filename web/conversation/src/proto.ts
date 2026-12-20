@@ -152,6 +152,8 @@ export type Live =
   | { "live": "background", task: string, command: string, output: string, last_output_ms: number | null }
   | { "live": "unknown" };
 
+export type Look = { isDark: boolean, colours: Record<string, string> };
+
 export type ModelChoice = { model: string, effort?: string };
 
 export type Names = {
@@ -257,7 +259,7 @@ export type Summary = {
 };
 
 export type Tell =
-  | { "tell": "start", token: string, host: Host, theme: Theme, pace: number, names: Names }
+  | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names }
   | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending> }
   | { "tell": "only", thread: Id, at: BlockRef, block: Block }
   | { "tell": "append", event: Event, summary: Summary }
@@ -270,7 +272,7 @@ export type Tell =
   | { "tell": "pullRequest", thread: Id, card: PrCard | null }
   | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
   | { "tell": "held", thread: Id, held: Held | null }
-  | { "tell": "theme", theme: Theme }
+  | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
   | { "tell": "computer", name: string | null }
   | { "tell": "inset", bottom: number, joined: boolean }
@@ -283,8 +285,6 @@ export type Tell =
   | { "tell": "appReply", id: number, reply: AppReply };
 
 export type Tests = { passed: number, failed: number };
-
-export type Theme = "light" | "dark";
 
 export type Tone = "quiet" | "open" | "failed" | "merged";
 

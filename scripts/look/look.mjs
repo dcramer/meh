@@ -15,7 +15,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --many 100                pretend there are 100 more devices, profiles, projects and connectors.
                             They're only in the app, so nothing runs on them
   --agents claude,codex     who's signed in: any of them, antigravity too, or none
-  --look light              or dark, which it is without this
+  --theme dracula           or meh_light and others. It's meh_dark without this
   --size 1280x860           the window's size
   --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
   --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real
@@ -121,7 +121,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, ssh, signedIn, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
+function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -160,7 +160,7 @@ function furnish({ agents, look, wsl, ssh, signedIn, projects, found, connectors
   const ofCodex = Object.entries(only(connectors.IN_CODEX)).map(([name, it]) => `[mcp_servers.${name}]\n${it}\n`);
   if (ofCodex.length) put(join(home, '.codex/config.toml'), ofCodex.join('\n'));
   put(join(home, '.claude.json'), servers(connectors.FOUND, { projects: workedIn }));
-  put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
+  put(join(home, '.meh/app/app.json'), JSON.stringify({ theme, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
   if (isFound.includes('odd')) put(join(home, 'code/calc/.mcp.json'), JSON.stringify({ mcpServers: connectors.ODD }));
@@ -482,7 +482,7 @@ const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:ente
 const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
-  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };
+  const wanted = { agents: ['claude', 'codex'], theme: 'meh_dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };
   let ready = false;
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
@@ -499,12 +499,11 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--found') wanted.found = value().split(',').filter((name) => name !== 'none');
     else if (options[at] === '--browser') wanted.browser = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
-    else if (options[at] === '--look') wanted.look = value();
+    else if (options[at] === '--theme') wanted.theme = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
     else fail(`don't know ${options[at]}. ./dev look says what there is`);
   }
   if (!wanted.agents.every((name) => ['claude', 'codex', 'antigravity', 'none'].includes(name))) fail('--agents is claude, codex and antigravity, with commas between them, or none');
-  if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
   if (!wanted.projects.every((name) => /^[\w.-]+$/.test(name) && name !== 'calc')) fail('--projects is names of folders, with commas between them. calc is always there');
   if (!wanted.ssh.every((name) => /^[\w.@-]+$/.test(name))) fail('--ssh is names of devices, with commas between them');

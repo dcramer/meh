@@ -1,0 +1,111 @@
+use super::is_up_to_date;
+use crate::look::{Look, Theme};
+use std::collections::BTreeMap;
+
+const FOR_THE_PAGE: &str = "../../web/conversation/dev/looks.ts";
+const FOR_SWIFT: &str = "../../ios/Meh/Theme.swift";
+
+fn slug(theme: Theme) -> String {
+    let slug = serde_json::to_value(theme).unwrap();
+    slug.as_str().unwrap().to_owned()
+}
+
+fn every_look() -> impl Iterator<Item = (Theme, Look)> {
+    let all = Theme::ALL.into_iter().skip(1);
+    all.map(|theme| (theme, Look::of(theme, true)))
+}
+
+fn looks_for_the_page() -> String {
+    let looks: String = every_look()
+        .map(|(theme, look)| {
+            let look = serde_json::to_string(&look).unwrap();
+            format!("  {}: {look},\n", slug(theme))
+        })
+        .collect();
+    format!(
+        "import type {{ Look }} from \"../src/proto.ts\";\n\nexport const looks = {{\n{looks}}} satisfies Record<string, Look>;\n"
+    )
+}
+
+fn in_swift(name: &str) -> String {
+    let mut words = name.split('_');
+    let first = words.next().unwrap_or_default().to_owned();
+    words.fold(first, |all, word| {
+        let (start, rest) = word.split_at(1);
+        all + &start.to_uppercase() + rest
+    })
+}
+
+fn looks_for_swift() -> String {
+    let colours = |look: &Look| -> BTreeMap<String, String> {
+        let colours = serde_json::to_value(look.colours).unwrap();
+        serde_json::from_value(colours).unwrap()
+    };
+    let lines = |line: &dyn Fn(Theme) -> String| Theme::ALL.map(line).concat();
+    let cases = lines(&|theme| {
+        let slug = slug(theme);
+        format!("    case {} = \"{slug}\"\n", in_swift(&slug))
+    });
+    let names = lines(&|theme| {
+        format!(
+            "        case .{}: \"{}\"\n",
+            in_swift(&slug(theme)),
+            theme.name()
+        )
+    });
+    let fields: String = colours(&Look::of(Theme::System, true))
+        .keys()
+        .map(|name| format!("    let {}: Color\n", in_swift(name)))
+        .collect();
+    let picks: String = every_look()
+        .map(|(theme, _)| in_swift(&slug(theme)))
+        .map(|name| format!("        case .{name}: {name}\n"))
+        .collect();
+    let looks: String = every_look()
+        .map(|(theme, look)| {
+            let colours: Vec<_> = colours(&look)
+                .iter()
+                .map(|(name, colour)| {
+                    let hex = colour.trim_start_matches('#');
+                    format!("        {}: Color(hex: 0x{hex})", in_swift(name))
+                })
+                .collect();
+            format!(
+                "\n    static let {} = Look(\n        isDark: {},\n{}\n    )\n",
+                in_swift(&slug(theme)),
+                look.is_dark,
+                colours.join(",\n")
+            )
+        })
+        .collect();
+    format!(
+        "import SwiftUI
+
+enum Theme: String, CaseIterable, Identifiable, Sendable {{
+{cases}
+    var id: String {{ rawValue }}
+
+    var name: String {{
+        switch self {{
+{names}        }}
+    }}
+}}
+
+struct Look: Equatable, Sendable {{
+    let isDark: Bool
+{fields}
+    static func of(_ theme: Theme, _ system: ColorScheme) -> Look {{
+        switch theme {{
+        case .system: system == .dark ? mehDark : mehLight
+{picks}        }}
+    }}
+{looks}}}
+"
+    )
+}
+
+#[test]
+fn every_app_has_the_same_colours() {
+    is_up_to_date(FOR_THE_PAGE, &looks_for_the_page());
+    is_up_to_date(FOR_SWIFT, &looks_for_swift());
+}

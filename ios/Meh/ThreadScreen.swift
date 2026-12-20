@@ -45,7 +45,7 @@ struct ThreadScreen: View {
         .onAppear { host.setGround(look) }
         .task(id: thread) { await sayForShot() }
         .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
-        .onChange(of: look.isDark) { host.setGround(look) }
+        .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
     }
 

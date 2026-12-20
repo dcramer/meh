@@ -15,6 +15,7 @@ use meh_client::{
     devices,
     link::{Asked, Link, Network, Told},
     load::Reports,
+    look::Theme,
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
@@ -908,9 +909,13 @@ impl Hub {
         }
     }
 
-    pub fn set_look(&mut self, choice: meh_desktop::prefs::Look, cx: &mut Context<Self>) {
-        self.remember(cx, |prefs| prefs.look = choice);
-        look::apply(choice, cx);
+    pub fn theme(&self) -> Theme {
+        self.prefs.theme.unwrap_or_default()
+    }
+
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.remember(cx, |prefs| prefs.theme = Some(theme));
+        look::apply(theme, cx);
     }
 
     pub fn set_less_motion(&mut self, less: bool, cx: &mut Context<Self>) {
