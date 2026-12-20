@@ -130,7 +130,7 @@ system's own menus and keyboard are up to each app.
 ## Typography
 
 - **Besley** is for the name, a greeting and the site's headings. **Geist** is for people, **Geist Mono** for machines.
-- 22 for a page's title, 18 for a heading in a conversation and for what an agent asks, 15 for what you read, 14 for
+- 22 for a page's title, 18 for a heading in a conversation, 15 for what you read and what an agent asks, 14 for
   controls, 12 for what's beside them.
 - **In the sidebar, bold means something's there for you.** What's open has a ground, not weight.
 
