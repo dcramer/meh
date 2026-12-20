@@ -51,7 +51,7 @@ your desktop. Choose your WSL system in its first step, and it installs this che
 
 **On another device,** `./dev send atlas` builds mehd, copies it over SSH and starts it. A worker stays one, and anything
 else becomes a gateway. Add `--join` to have it join this computer's. What follows the device is a `meh` command to run
-there: `./dev send atlas setup join '<link>'`. A Mac can only build for a Mac with the same processor.
+there: `./dev send atlas setup join '<link>'`.
 
 ### A gateway of its own
 

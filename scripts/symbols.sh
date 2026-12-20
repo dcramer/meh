@@ -15,17 +15,20 @@ name=$(basename "$to")
 mkdir -p "$symbols"
 rm -rf "$symbols/$name" "$symbols/$name.dSYM"
 
-if [ "$(uname)" = Darwin ]; then
-  dsymutil -o "$symbols/$name.dSYM" "$built"
-  cp "$built" "$to"
-  strip -S "$to"
-else
-  cp "$built" "$symbols/$name"
-  case "$name" in
-    *.exe) x86_64-w64-mingw32-strip --strip-debug -o "$to" "$built" ;;
-    *)
-      LD_LIBRARY_PATH=$(rustc --print sysroot)/lib \
-        "$(rustc --print target-libdir)/../bin/rust-objcopy" --strip-debug "$built" "$to"
-      ;;
-  esac
-fi
+case "$(uname -s)-$name" in
+  *.exe)
+    cp "$built" "$symbols/$name"
+    x86_64-w64-mingw32-strip --strip-debug -o "$to" "$built"
+    ;;
+  Linux-* | *-mehd-linux-*)
+    cp "$built" "$symbols/$name"
+    libraries=$(rustc --print sysroot)/lib
+    LD_LIBRARY_PATH=$libraries DYLD_LIBRARY_PATH=$libraries \
+      "$(rustc --print target-libdir)/../bin/rust-objcopy" --strip-debug "$built" "$to"
+    ;;
+  *)
+    dsymutil -o "$symbols/$name.dSYM" "$built"
+    cp "$built" "$to"
+    strip -S "$to"
+    ;;
+esac

@@ -105,7 +105,7 @@ else
   lacks 'cargo-nextest'
   ! has cargo || get cargo install --locked cargo-nextest
 fi
-if [ -z "$web" ] || [ "$(uname -s)" != Linux ]; then
+if [ -z "$web" ]; then
   :
 elif scripts/zig.sh > /dev/null; then
   ok 'Zig, for mehd on every kind of device'

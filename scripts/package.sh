@@ -21,6 +21,10 @@ case "$name" in
   mehd-darwin-arm64) triple=aarch64-apple-darwin ;;
   *) fail "$name isn't a name mehd has in a release" ;;
 esac
+all='mehd-linux-x64 mehd-linux-arm64 mehd-darwin-x64 mehd-darwin-arm64'
+for one in $all; do
+  [ -f "$from/$one" ] || fail "the app has to carry every mehd, and there's no $from/$one"
+done
 chip=${name##*-}
 version=${MEH_VERSION:-$(scripts/version.sh)}
 export MEH_VERSION="$version"
@@ -32,10 +36,6 @@ else
   said=$("$mehd" --version) || fail "$mehd doesn't run"
   [ "${said##* }" = "$version" ] || fail "$mehd says it's $said, but this is $version"
 fi
-all=''
-for kind in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
-  [ ! -f "$from/mehd-$kind" ] || all="$all mehd-$kind"
-done
 carry() {
   for one in $all; do
     [ "$one" = "${2:-}" ] || install -m 755 "$from/$one" "$1/"

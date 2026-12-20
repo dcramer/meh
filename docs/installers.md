@@ -20,7 +20,7 @@ they see, and [releasing.md](releasing.md) how to make one.
 - **Nothing is used before its signature is checked.** `release.txt` has the checksum of every file, and one of two keys
   that are built in signs it. The notice is signed too, and one older than the last is ignored.
 - **The app carries a mehd for every kind of device,** so setting one up needs no meh.tools. Its command pins the app's
-  key. A Mac only builds one for its own kind.
+  key.
 - **Every macOS program is signed by the same Apple team,** also the mehd that updates get, since macOS remembers what
   people allowed by that. mehd is signed before the apps pack it, or its checksum would be wrong.
 - **Every build says which one it is.** `version.sh` makes the version and `meh-version` compares two. `wsl.sh` compares

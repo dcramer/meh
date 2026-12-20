@@ -36,7 +36,7 @@ exec sh -c "$1"`;
 
 const UNAME = `
 case "$1" in
-  -s) echo Linux ;;
+  -s) echo "\${HERE:-Linux}" ;;
   -m) echo x86_64 ;;
   *) echo "\${KIND:-Linux x86_64}" ;;
 esac`;
@@ -71,6 +71,9 @@ beforeEach(async () => {
     uname: UNAME,
     id: 'echo "${ID:-1000}"',
     rustup: `printf '%s\\n' ${TARGETS.join(" ")}`,
+    dsymutil: "exit 0",
+    strip: "exit 0",
+    codesign: 'for program in "$@"; do :; done\nprintf "\\n# signed as %s\\n" "$3" >> "$program"',
     rustc: `echo "${folder}/rust/lib"`,
     cargo: `[ "$1" = metadata ] && echo '{"target_directory":"${folder}/target"}' || echo "cargo $*"`,
     "cargo-zigbuild": `echo "cargo-zigbuild ${ZIGBUILD}"`,
@@ -116,15 +119,19 @@ test("a worker gets the new one and stays a worker", async () => {
 });
 
 test("a device gets the kind it needs, whatever this computer is", async () => {
-  for (const [kind, target] of [
-    ["Linux x86_64", "x86_64-unknown-linux-musl"],
-    ["Linux aarch64", "aarch64-unknown-linux-musl"],
-    ["Darwin x86_64", "x86_64-apple-darwin"],
-    ["Darwin arm64", "aarch64-apple-darwin"],
+  for (const [here, kind, target, builder] of [
+    ["Linux", "Linux x86_64", "x86_64-unknown-linux-musl", "zigbuild"],
+    ["Linux", "Linux aarch64", "aarch64-unknown-linux-musl", "zigbuild"],
+    ["Linux", "Darwin x86_64", "x86_64-apple-darwin", "zigbuild"],
+    ["Linux", "Darwin arm64", "aarch64-apple-darwin", "zigbuild"],
+    ["Darwin", "Linux x86_64", "x86_64-unknown-linux-musl", "zigbuild"],
+    ["Darwin", "Linux aarch64", "aarch64-unknown-linux-musl", "zigbuild"],
+    ["Darwin", "Darwin x86_64", "x86_64-apple-darwin", "build"],
+    ["Darwin", "Darwin arm64", "aarch64-apple-darwin", "build"],
   ]) {
-    const { ok, said } = await send(["atlas"], { KIND: kind });
+    const { ok, said } = await send(["atlas"], { HERE: here, KIND: kind });
     assert.ok(ok, said);
-    assert.match(said, new RegExp(`^cargo zigbuild --locked --release -p mehd --target ${target}$`, "m"));
+    assert.match(said, new RegExp(`^cargo ${builder} --locked --release -p mehd --target ${target}$`, "m"));
     const isSigned = (await readFile(join(there, ".local/bin/mehd"), "utf8")).endsWith("# signed as tools.meh.mehd\n");
     assert.equal(isSigned, kind.startsWith("Darwin"), kind);
   }

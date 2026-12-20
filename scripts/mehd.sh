@@ -7,18 +7,11 @@ fail() { echo "$*" >&2; exit 1; }
 
 release=''
 if [ "${1:-}" = --release ]; then release=$1; shift; fi
-[ $# -gt 0 ] || fail 'say which folder to put mehd in, and for which kinds. Without one, it is every kind this computer can build'
+[ $# -gt 0 ] || fail 'say which folder to put mehd in, and for which kinds. Without one, it is every kind'
 to=$1
 shift
 
 system=$(uname -s)
-if [ $# = 0 ]; then
-  case "$system-$(uname -m)" in
-    Linux-*) set -- linux-x64 linux-arm64 darwin-x64 darwin-arm64 ;;
-    Darwin-x86_64) set -- darwin-x64 ;;
-    Darwin-*) set -- darwin-arm64 ;;
-  esac
-fi
 
 target_of() {
   case "$1" in
@@ -30,16 +23,16 @@ target_of() {
   esac
 }
 
-kinds=$*
+kinds=${*:-linux-x64 linux-arm64 darwin-x64 darwin-arm64}
 installed=$(rustup target list --installed)
-set --
+with_xcode='' with_zig=''
 for kind in $kinds; do
-  case "$system-$kind" in
-    Darwin-linux-*) fail "mehd for $kind can be built on Linux, but not on a Mac" ;;
-  esac
   target=$(target_of "$kind")
   echo "$installed" | grep -qx "$target" || fail "run this first: rustup target add $target"
-  set -- "$@" --target "$target"
+  case "$system-$kind" in
+    Darwin-darwin-*) with_xcode="$with_xcode --target $target" ;;
+    *) with_zig="$with_zig --target $target" ;;
+  esac
 done
 
 MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
@@ -47,10 +40,12 @@ export MEH_VERSION
 . scripts/built-in.sh
 echo "building mehd $MEH_VERSION for $(echo "$kinds" | sed 's/ /, /g')"
 
-if [ "$system" = Darwin ]; then
-  cargo build --locked $release -p mehd "$@"
-else
-  scripts/rcodesign.sh > /dev/null && CARGO_ZIGBUILD_ZIG_PATH=$(scripts/zig.sh) || fail 'run ./dev setup first'
+if [ -n "$with_zig" ]; then
+  CARGO_ZIGBUILD_ZIG_PATH=$(scripts/zig.sh) || fail 'run ./dev setup first'
+  export CARGO_ZIGBUILD_ZIG_PATH
+fi
+if [ "$system" != Darwin ]; then
+  scripts/rcodesign.sh > /dev/null || fail 'run ./dev setup first'
   sum=$(cat scripts/mac-frameworks/*.tbd | sha256sum | cut -c 1-12)
   SDKROOT=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/mac-$sum
   for stub in scripts/mac-frameworks/*.tbd; do
@@ -62,9 +57,12 @@ else
     mv "$framework/$name.tbd.$$" "$framework/$name.tbd"
   done
   MACOSX_DEPLOYMENT_TARGET=12.0
-  export CARGO_ZIGBUILD_ZIG_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET
-  cargo zigbuild --locked $release -p mehd "$@"
+  export SDKROOT MACOSX_DEPLOYMENT_TARGET
 fi
+# shellcheck disable=SC2086
+[ -z "$with_xcode" ] || cargo build --locked $release -p mehd $with_xcode
+# shellcheck disable=SC2086
+[ -z "$with_zig" ] || cargo zigbuild --locked $release -p mehd $with_zig
 
 mkdir -p "$to"
 for kind in $kinds; do
