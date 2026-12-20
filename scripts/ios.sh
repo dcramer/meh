@@ -154,7 +154,7 @@ build() {
   mkdir -p "$built"
   make_project
   if ! compile; then
-    if grep -qiE 'compilation cache|\bCAS\b|llvm-cas' "$built/build.log"; then
+    if grep -qiE 'compilation cache|\bCAS\b|llvm-?cas' "$built/build.log"; then
       echo 'the compilation cache looks broken, so this deletes it and builds again'
       rm -rf "$cache"
       compile || { cat "$built/build.log" >&2; fail "the build failed. All of it is in $built/build.log"; }
