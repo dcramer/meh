@@ -28,7 +28,7 @@ impl Crowd {
         Some(Self::of(size, AFTER_ANY_REAL_ONE_MS))
     }
 
-    fn of(size: usize, now: u64) -> Self {
+    pub(crate) fn of(size: usize, now: u64) -> Self {
         let member = |_| Member {
             project: ProjectId::made_at(now),
             profile: ProfileId::made_at(now),

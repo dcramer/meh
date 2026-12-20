@@ -11,7 +11,7 @@ use std::{
 const UNREADABLE_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Clone)]
-pub struct Shelf(PathBuf);
+pub struct Shelf(Option<PathBuf>);
 
 fn is_past(file: &Path, how_long: Duration) -> bool {
     let written = fs::metadata(file).and_then(|about| about.modified());
@@ -29,16 +29,23 @@ fn forget(file: &Path) {
 
 impl Shelf {
     pub fn at(folder: PathBuf) -> Self {
-        Self(folder)
+        Self(Some(folder))
     }
 
-    fn file(&self, id: MessageId) -> PathBuf {
-        self.0.join(format!("{id}.json"))
+    pub fn memory() -> Self {
+        Self(None)
+    }
+
+    fn file(folder: &Path, id: MessageId) -> PathBuf {
+        folder.join(format!("{id}.json"))
     }
 
     pub fn read(&self) -> Vec<Unsent> {
+        let Some(folder) = &self.0 else {
+            return vec![];
+        };
         let mut all: Vec<Unsent> = vec![];
-        for entry in fs::read_dir(&self.0).into_iter().flatten().flatten() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             let file = entry.path();
             if file.extension().is_some_and(|it| it == "new") {
                 forget(&file);
@@ -46,7 +53,7 @@ impl Shelf {
             }
             let read = fs::read(&file).map(|bytes| serde_json::from_slice::<Unsent>(&bytes));
             match read {
-                Ok(Ok(unsent)) if self.file(unsent.id) == file => all.push(unsent),
+                Ok(Ok(unsent)) if Self::file(folder, unsent.id) == file => all.push(unsent),
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
                     tracing::warn!("exception.message" = %error, "couldn't read an unsent message");
@@ -64,21 +71,32 @@ impl Shelf {
     }
 
     pub fn keep(&self, unsent: &Unsent) -> io::Result<()> {
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true);
+        let Some(folder) = &self.0 else {
+            return Ok(());
+        };
+        let mut make = fs::DirBuilder::new();
+        make.recursive(true);
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        folder.create(&self.0)?;
-        replace_private(&self.file(unsent.id), &serde_json::to_vec(unsent)?)
+        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+        make.create(folder)?;
+        replace_private(&Self::file(folder, unsent.id), &serde_json::to_vec(unsent)?)
     }
 
     pub fn forget(&self, id: MessageId) {
-        forget(&self.file(id));
+        if let Some(folder) = &self.0 {
+            forget(&Self::file(folder, id));
+        }
     }
 
     pub fn forget_all_but(&self, kept: &[Unsent]) {
-        let kept: BTreeSet<_> = kept.iter().map(|unsent| self.file(unsent.id)).collect();
-        for entry in fs::read_dir(&self.0).into_iter().flatten().flatten() {
+        let Some(folder) = &self.0 else {
+            return;
+        };
+        let kept: BTreeSet<_> = kept
+            .iter()
+            .map(|unsent| Self::file(folder, unsent.id))
+            .collect();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             let file = entry.path();
             if !kept.contains(&file) {
                 forget(&file);

@@ -326,6 +326,10 @@ final class Gateway {
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, context)
         sayZone()
+        if let scenario = UserDefaults.standard.string(forKey: "MehMock"), !scenario.isEmpty {
+            let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
+            tell(["ask": "mock", "scenario": scenario, "instant": instant])
+        }
         speech.start(phone: phone, gateway: self)
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
@@ -352,11 +356,26 @@ final class Gateway {
     }
 
     func heard(link url: URL) {
-        guard url.scheme == "meh", url.host() == "pair" else { return }
+        guard url.scheme == "meh" else { return }
+        if url.host() == "demo" {
+            let name = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            enterDemo(scenario: name.isEmpty ? "typical" : name)
+            return
+        }
+        guard url.host() == "pair" else { return }
         switch standing {
         case .unpaired, .removed: invited = url.absoluteString
         default:
             trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. To pair it with another, unpair it in Settings first."
+        }
+    }
+
+    func enterDemo(scenario: String = "typical", instant: Bool = false) {
+        switch standing {
+        case .starting, .unpaired, .removed:
+            tell(["ask": "mock", "scenario": scenario, "instant": instant])
+        default:
+            trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. Unpair it in Settings first."
         }
     }
 

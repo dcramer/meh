@@ -21,6 +21,7 @@ use meh_client::{
     folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
+    mock::{Mock, Pacing, Scenario},
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
@@ -108,6 +109,12 @@ enum Ask {
         code: String,
         name: String,
         model: String,
+    },
+    Mock {
+        #[serde(default)]
+        scenario: Option<String>,
+        #[serde(default)]
+        instant: bool,
     },
     Forget,
     InFront,
@@ -343,6 +350,7 @@ impl Phone {
             drafts,
             fence: fence.clone(),
             home,
+            mock: None,
             ear: ear.clone(),
             runtime: network.handle(),
             board,
@@ -460,6 +468,7 @@ struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
     home: PathBuf,
+    mock: Option<Mock>,
     ear: Ear,
     runtime: Handle,
     board: Board,
@@ -656,6 +665,9 @@ impl Actor {
     }
 
     fn keep_drafts(&self) {
+        if self.mock.is_some() {
+            return;
+        }
         if let Err(error) = self.drafts.save(&drafts::file(&self.home)) {
             meh_telemetry::report!(error, "couldn't keep what was typed");
             let text = format!("Couldn't keep what you typed: {error}");
@@ -867,6 +879,9 @@ impl Actor {
     }
 
     fn save(&self, paired: &Paired) {
+        if self.mock.is_some() {
+            return;
+        }
         let text = serde_json::to_vec_pretty(paired).map_err(io::Error::other);
         let kept = text.and_then(|text| replace_private(&paired_file(&self.home), &text));
         if let Err(error) = kept {
@@ -875,11 +890,72 @@ impl Actor {
     }
 
     fn follow_diagnostics(&self) {
+        if self.mock.is_some() {
+            return;
+        }
         let state = &self.board.index.state;
         state.apply_to_reports();
         if let Err(error) = reporting::save(&self.home, state) {
             meh_telemetry::report!(error, "couldn't save the diagnostics setting");
         }
+    }
+
+    fn enter_mock(&mut self, id: Option<u64>, scenario: Option<String>, instant: bool) {
+        let scenario = match scenario.as_deref() {
+            Some(name) => match name.parse::<Scenario>() {
+                Ok(scenario) => scenario,
+                Err(_) => return self.reply(id, Err(format!("Unknown mock scenario: {name}"))),
+            },
+            None => Scenario::Typical,
+        };
+        let pacing = if instant {
+            Pacing::Instant
+        } else {
+            Pacing::Interactive
+        };
+        let mock = Mock::new(scenario, pacing);
+        self.news = None;
+        self.page.close();
+        self.usage.forget();
+        self.starting = Starting::default();
+        self.models = Models::default();
+        self.copies.forget();
+        self.drafts = Drafts::default();
+        self.outside.clear();
+        self.offers = Offers::default();
+        self.history = None;
+        self.loads_history = false;
+        self.board.swap_stores(Outbox::memory(), Answers::memory());
+        let link = mock.link(self.runtime.clone());
+        self.news = Some(link.follow());
+        self.board.connects(link);
+        self.mock = Some(mock);
+        self.set_standing(Standing::Connecting);
+        self.tell_drafts();
+        self.reply(id, Ok(Value::Null));
+    }
+
+    fn exit_mock(&mut self, id: Option<u64>) {
+        self.mock = None;
+        self.news = None;
+        self.page.close();
+        self.usage.forget();
+        self.starting = Starting::default();
+        self.models = Models::default();
+        self.copies.forget();
+        self.outside.clear();
+        self.offers = Offers::default();
+        self.history = None;
+        self.loads_history = false;
+        let mut outbox = Outbox::open(outbox::folder(&self.home));
+        let (drafts, _) = drafts_of(&self.home, &mut outbox);
+        self.drafts = drafts;
+        let going = Answers::open(answers::file(&self.home), now_ms());
+        self.board.swap_stores(outbox, going);
+        self.tell_drafts();
+        self.set_standing(Standing::Unpaired);
+        self.resume();
+        self.reply(id, Ok(Value::Null));
     }
 
     fn connect(&mut self, paired: Paired) {
@@ -1071,6 +1147,9 @@ impl Actor {
     }
 
     fn ask(&mut self, Asked { id, ask }: Asked) {
+        if let Ask::Mock { scenario, instant } = ask {
+            return self.enter_mock(id, scenario, instant);
+        }
         if let Ask::Pair {
             link,
             code,
@@ -1140,6 +1219,7 @@ impl Actor {
         };
         match ask {
             Ask::Pair { .. }
+            | Ask::Mock { .. }
             | Ask::InFront
             | Ask::InBack
             | Ask::FallsAsleep
@@ -1150,6 +1230,9 @@ impl Actor {
             | Ask::PageSaid { .. }
             | Ask::Draft { .. } => {}
             Ask::Forget => {
+                if self.mock.is_some() {
+                    return self.exit_mock(id);
+                }
                 let (paired, done) = (link.paired().clone(), self.done.clone());
                 let key = DeviceKey::load_or_create(&key_file(&self.home));
                 self.runtime.spawn(async move {
@@ -1957,6 +2040,7 @@ mod tests {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
             home: home.clone(),
+            mock: None,
             ear: ear.clone(),
             runtime: runtime.handle().clone(),
             board,
@@ -2839,5 +2923,26 @@ mod tests {
         assert_eq!(bench.typed(&key), Some("No"), "one at a time");
         bench.happens();
         assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));
+    }
+
+    #[test]
+    fn mock_mode_connects_in_memory_and_forgets_without_touching_disk() {
+        let mut bench = bench();
+        let kept = drafts::file(&bench.home);
+        bench.ask(json!({"ask": "mock", "scenario": "typical", "instant": true}));
+        let told = bench.actor.runtime.block_on(async {
+            let news = bench.actor.news.as_mut().expect("mock news stream");
+            meh_testing::soon(news.news.recv())
+                .await
+                .expect("initial news")
+        });
+        bench.actor.told(told);
+        assert!(bench.actor.standing == Standing::Online);
+        assert!(bench.actor.board.index.threads.len() >= 6);
+        bench.ask(json!({"ask": "draft", "key": "new", "text": "unsaved mock draft"}));
+        assert!(!kept.exists(), "mock mode never writes drafts to disk");
+        bench.ask(json!({"ask": "forget"}));
+        assert!(bench.actor.mock.is_none());
+        assert!(bench.actor.standing == Standing::Unpaired);
     }
 }

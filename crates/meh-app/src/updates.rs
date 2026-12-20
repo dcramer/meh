@@ -163,6 +163,9 @@ impl Hub {
     }
 
     pub fn give_builds(&mut self, cx: &mut Context<Self>) {
+        if self.is_mock() {
+            return;
+        }
         let is_ready = self.status == Status::Online && self.leaving.is_none();
         let Some(link) = self.link.clone().filter(|_| is_ready) else {
             return;
@@ -311,6 +314,9 @@ impl Hub {
     }
 
     pub fn follow_automatic_updates(&mut self, cx: &mut Context<Self>) {
+        if self.is_mock() {
+            return;
+        }
         let off = self.index.state.no_updates;
         let turned_on = self.prefs.no_updates && !off;
         self.remember(cx, |prefs| prefs.no_updates = off);
@@ -356,6 +362,9 @@ impl Hub {
     }
 
     pub fn update_while_quitting(&mut self) {
+        if self.is_mock() {
+            return;
+        }
         let Some(prepared) = self.updates.prepared.take() else {
             return;
         };

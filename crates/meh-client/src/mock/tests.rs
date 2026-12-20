@@ -1,0 +1,224 @@
+use super::*;
+use crate::{answers::Answers, board::Board, outbox::Outbox, usage::each_day_kept};
+use meh_link::{
+    api::{
+        devices::GetLoad,
+        notifications::ListNotifications,
+        settings::{Change, ChangeSettings, Named},
+    },
+    shared::Where,
+};
+use meh_proto::extension::Notes;
+use meh_testing::{hears, soon};
+
+#[tokio::test]
+async fn every_scenario_builds_and_streams_its_initial_state() {
+    let runtime = Handle::current();
+    for scenario in Scenario::ALL {
+        let mock = Mock::new(scenario, Pacing::Instant);
+        let link = mock.link(runtime.clone());
+        let mut following = link.follow();
+        let first = soon(following.news.recv()).await.unwrap();
+        match scenario {
+            Scenario::Offline => assert!(matches!(first, Told::Offline(_))),
+            Scenario::Error => assert!(matches!(first, Told::Refused(_))),
+            Scenario::Empty => {
+                let Told::News(News::All { index }) = first else {
+                    panic!("expected initial index for {scenario}");
+                };
+                assert!(index.threads.is_empty());
+                assert_eq!(index.state.real_projects().count(), 0);
+            }
+            Scenario::Crowd => {
+                let Told::News(News::All { index }) = first else {
+                    panic!("expected initial index for {scenario}");
+                };
+                assert!(index.state.real_projects().count() > 100);
+            }
+            Scenario::Typical | Scenario::Long => {
+                let Told::News(News::All { index }) = first else {
+                    panic!("expected initial index for {scenario}");
+                };
+                assert!(index.threads.len() >= 6);
+                assert!(!index.state.devices.is_empty());
+                assert!(!index.state.profiles.is_empty());
+                assert!(!index.prs.is_empty());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
+    let runtime = Handle::current();
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(runtime.clone());
+    let mut following = link.follow();
+    let (mut board, _happened) = Board::new(Outbox::memory(), Answers::memory());
+    board.connects(link.clone());
+
+    let Told::News(initial) = soon(following.news.recv()).await.unwrap() else {
+        panic!("expected online news");
+    };
+    board.hears(initial);
+
+    let (asking_thread, question) = board
+        .index
+        .threads
+        .iter()
+        .find_map(|(&id, listed)| listed.summary.question.map(|q| (id, q)))
+        .expect("typical scenario has a thread waiting on a question");
+
+    board.tell(asking_thread, ThreadCommand::Pin { pinned: true });
+    let mut seen_pinned = false;
+    hears(
+        &mut seen_pinned,
+        async |done| match following.news.recv().await? {
+            Told::News(news) => {
+                board.hears(news);
+                *done = board.index.threads[&asking_thread].summary.pinned;
+                Some(())
+            }
+            _ => Some(()),
+        },
+        |done| *done,
+    )
+    .await;
+
+    assert!(board.answer(
+        asking_thread,
+        question,
+        "Refresh silently and hide the banner".into(),
+        None,
+    ));
+    let mut answered = false;
+    hears(
+        &mut answered,
+        async |done| match following.news.recv().await? {
+            Told::News(news) => {
+                board.hears(news);
+                let summary = &board.index.threads[&asking_thread].summary;
+                *done = summary.question.is_none() && !summary.now().is_working();
+                Some(())
+            }
+            _ => Some(()),
+        },
+        |done| *done,
+    )
+    .await;
+
+    let project = *board
+        .index
+        .state
+        .real_projects()
+        .next()
+        .expect("a project")
+        .0;
+    let (&profile, _) = board.index.state.profiles.iter().next().expect("a profile");
+    let model = board.index.models[&profile].all[0].model.id.clone();
+    let new_id = ThreadId::made_at(mock.now());
+    let started = link
+        .start_thread(StartThread {
+            id: new_id,
+            on: Where::Anywhere,
+            project,
+            profile,
+            choice: meh_proto::event::ModelChoice {
+                model,
+                effort: None,
+            },
+            content: vec![Block::text("quick: summarize the repository")],
+            parent: None,
+            sender: None,
+            title: Some("Quick summary".into()),
+            notes: Notes::new(),
+            message: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(started, new_id);
+
+    let mut finished = false;
+    hears(
+        &mut finished,
+        async |done| match following.news.recv().await? {
+            Told::News(news) => {
+                board.hears(news);
+                *done = board.index.threads.get(&new_id).is_some_and(|listed| {
+                    listed.summary.seq >= 5 && !listed.summary.now().is_working()
+                });
+                Some(())
+            }
+            _ => Some(()),
+        },
+        |done| *done,
+    )
+    .await;
+
+    let events = link.events(new_id, 0).await.unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::AgentMessage { .. }))
+    );
+}
+
+#[tokio::test]
+async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
+    let runtime = Handle::current();
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(runtime);
+    let index = link.index().await.unwrap();
+
+    let usage = link.ask(each_day_kept(mock.now())).await.unwrap();
+    assert!(!usage.used.is_empty());
+
+    let gateway = link.paired().gateway;
+    let load = link.ask(GetLoad { device: gateway }).await.unwrap();
+    assert!(!load.moments.is_empty());
+
+    let notifications = link.ask(ListNotifications::default()).await.unwrap();
+    assert!(!notifications.items.is_empty());
+
+    let mut search = link.search(&Search {
+        words: "invoice".into(),
+        project: None,
+        file: None,
+    });
+    let mut hits = 0usize;
+    while let Some(result) = soon(search.news.recv()).await {
+        match result.unwrap() {
+            Results::Hits { hits: found, .. } => hits += found.len(),
+            Results::Done => break,
+            Results::NoAnswer { .. } => {}
+        }
+    }
+    assert!(hits >= 1);
+
+    let (&project, _) = index.state.real_projects().next().unwrap();
+    link.ask(ChangeSettings {
+        changes: vec![Change::Name {
+            of: Named::Project(project),
+            name: "renamed-project".into(),
+        }],
+    })
+    .await
+    .unwrap();
+    let updated = link.index().await.unwrap();
+    assert_eq!(updated.state.projects[&project].name, "renamed-project");
+
+    mock.go_offline("disconnected");
+    assert!(link.index().await.is_err());
+    mock.go_online();
+    assert!(link.index().await.is_ok());
+}
+
+#[test]
+fn parses_demo_links_with_optional_scenario() {
+    assert_eq!(parse_link("meh://demo"), Some(Scenario::Typical));
+    assert_eq!(parse_link("meh://demo/"), Some(Scenario::Typical));
+    assert_eq!(parse_link("meh://demo/crowd"), Some(Scenario::Crowd));
+    assert_eq!(parse_link("meh://demo/empty/"), Some(Scenario::Empty));
+    assert_eq!(parse_link("meh://demo/unknown"), None);
+    assert_eq!(parse_link("meh://pair/127.0.0.1:7433/#ABC123"), None);
+}

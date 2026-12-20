@@ -59,6 +59,11 @@ mod web;
 mod zoom;
 
 use gpui_kit::*;
+use meh_client::{
+    look::Theme,
+    mock::{Pacing, Scenario},
+    sidebar::Page,
+};
 use meh_desktop::{claim::Openings, prefs::Folder};
 
 actions!(
@@ -154,6 +159,68 @@ fn menus() -> Vec<Menu> {
     ]
 }
 
+fn parse_mock() -> Option<(hub::MockLaunch, Option<shell::At>)> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    let value = |flag: &str| {
+        args.windows(2)
+            .find_map(|pair| (pair[0] == flag).then(|| pair[1].clone()))
+    };
+    let scenario_arg = value("--scenario");
+    let link_scenario = args
+        .iter()
+        .find_map(|arg| meh_client::mock::parse_link(arg));
+    if !has("--mock") && !has("--demo") && scenario_arg.is_none() && link_scenario.is_none() {
+        return None;
+    }
+    let scenario = scenario_arg
+        .as_deref()
+        .map(|name| {
+            name.parse::<Scenario>().unwrap_or_else(|_| {
+                let all: Vec<_> = Scenario::ALL.into_iter().map(Scenario::name).collect();
+                eprintln!(
+                    "unknown --scenario {name:?}. Choose one of: {}",
+                    all.join(", ")
+                );
+                std::process::exit(2);
+            })
+        })
+        .or(link_scenario)
+        .unwrap_or_default();
+    let pacing = if has("--instant") {
+        Pacing::Instant
+    } else {
+        Pacing::Interactive
+    };
+    let theme = value("--theme")
+        .and_then(|name| serde_json::from_value::<Theme>(serde_json::Value::String(name)).ok());
+    let size = value("--size").and_then(|raw| {
+        let (w, h) = raw.split_once('x')?;
+        Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])
+    });
+    let at = value("--at").and_then(|name| match name.as_str() {
+        "notifications" => Some(shell::At::Notifications),
+        "new" => Some(shell::At::New(None)),
+        "settings" | "general" => Some(shell::At::Settings(Page::General)),
+        "devices" => Some(shell::At::Settings(Page::Devices)),
+        "profiles" => Some(shell::At::Settings(Page::Profiles)),
+        "projects" => Some(shell::At::Settings(Page::Projects)),
+        "connectors" => Some(shell::At::Settings(Page::Connectors)),
+        "skills" => Some(shell::At::Settings(Page::Skills)),
+        "extensions" => Some(shell::At::Settings(Page::Extensions)),
+        _ => None,
+    });
+    Some((
+        hub::MockLaunch {
+            scenario,
+            pacing,
+            theme,
+            size,
+        },
+        at,
+    ))
+}
+
 fn start(
     openings: Option<Openings>,
     zoom: zoom::Zoom,
@@ -178,7 +245,10 @@ fn start(
     }
     web::start(cx)?;
     cx.bind_keys(keys::bindings());
-    let hub = hub::Hub::start(cx)?;
+    let (hub, initial_at) = match parse_mock() {
+        Some((launch, at)) => (hub::Hub::start_mock(launch, cx)?, at),
+        None => (hub::Hub::start(cx)?, None),
+    };
     look::apply(hub.read(cx).theme(), cx);
     let prefs = hub.read(cx).prefs.clone();
     zoom::start(zoom, prefs.zoom, cx);
@@ -198,7 +268,9 @@ fn start(
     });
     follow_openings(openings, cx);
     #[cfg(not(target_os = "macos"))]
-    tray::start(&hub, cx);
+    if !hub.read(cx).is_mock() {
+        tray::start(&hub, cx);
+    }
     let last = hub.clone();
     cx.on_app_quit(move |cx| {
         last.update(cx, |hub, cx| {
@@ -210,7 +282,7 @@ fn start(
     })
     .detach();
     cx.set_global(shell::Launch(Some(launching)));
-    shell::Shell::open(None, cx);
+    shell::Shell::open(initial_at, cx);
     cx.activate(true);
     Ok(())
 }
@@ -236,6 +308,9 @@ fn only_one() -> Option<Option<Openings>> {
 #[cfg(not(target_os = "macos"))]
 fn only_one() -> Option<Option<Openings>> {
     use meh_desktop::claim::{Claim, claim};
+    if parse_mock().is_some() {
+        return Some(None);
+    }
     #[cfg(debug_assertions)]
     if std::env::args().any(|argument| argument == "--gallery") {
         return Some(None);
@@ -286,12 +361,13 @@ fn main() {
     if let Some(home) = std::env::home_dir() {
         let _ = std::env::set_current_dir(home);
     }
-    let telemetry = meh_telemetry::start("meh-app");
+    let is_mock = parse_mock().is_some();
+    let telemetry = (!is_mock).then(|| meh_telemetry::start("meh-app"));
     let Some(openings) = only_one() else {
         eprintln!("meh is open already. Quit it first to run this one.");
         return;
     };
-    if let Ok(prefs) = Folder::usual().load() {
+    if !is_mock && let Ok(prefs) = Folder::usual().load() {
         prefs.diagnostics.apply(prefs.install);
     }
     let launching = launching::Launching::start();

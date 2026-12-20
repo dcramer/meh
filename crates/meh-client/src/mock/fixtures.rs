@@ -1,0 +1,1231 @@
+use crate::{crowd::Crowd, now_ms};
+use meh_link::{
+    api::{
+        ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, WorkerInfo,
+        agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
+        notifications::Happened,
+        projects::ProjectsThere,
+        usage::{UsageKept, Used},
+    },
+    client::Paired,
+    keys::DeviceKey,
+    load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad},
+    pairing::{Bytes, DeviceKind},
+    shared::{Connector, Device, For, Gateway, McpServer, Profile, Project, Skills},
+};
+use meh_proto::{
+    content::{Block, Data, Size as ImageSize},
+    event::{
+        Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState,
+        PullRequest, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
+    },
+    id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    pr::{PrCard, PrId, Size as PrSize},
+    profile::{Account, Harness, Model},
+    quota::Reading,
+    skills::Picked,
+    thread::Summary,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    str::FromStr,
+};
+
+const MINUTE: u64 = 60 * 1000;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+const CHART_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240"><rect width="640" height="240" fill="#191a1d"/><g fill="none" stroke="#3c3d40"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 65 130 78 210 60 290 85 370 175 450 185 530 190 610 188" fill="none" stroke="#7cc4dc" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#acabaa"><text x="50" y="24">Latency p95 (ms)</text><text x="50" y="220">before</text><text x="560" y="220">after</text></g></svg>"##;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scenario {
+    #[default]
+    Typical,
+    Empty,
+    Offline,
+    Error,
+    Crowd,
+    Long,
+}
+
+impl Scenario {
+    pub const ALL: [Self; 6] = [
+        Self::Typical,
+        Self::Empty,
+        Self::Offline,
+        Self::Error,
+        Self::Crowd,
+        Self::Long,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Typical => "typical",
+            Self::Empty => "empty",
+            Self::Offline => "offline",
+            Self::Error => "error",
+            Self::Crowd => "crowd",
+            Self::Long => "long",
+        }
+    }
+}
+
+impl std::fmt::Display for Scenario {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct UnknownScenario;
+
+impl std::fmt::Display for UnknownScenario {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unknown mock scenario")
+    }
+}
+
+impl std::error::Error for UnknownScenario {}
+
+impl FromStr for Scenario {
+    type Err = UnknownScenario;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let lower = text.trim().to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|scenario| scenario.name() == lower)
+            .ok_or(UnknownScenario)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pacing {
+    Instant,
+    #[default]
+    Interactive,
+}
+
+pub struct ThreadLog {
+    pub worker: DeviceId,
+    pub project: ProjectId,
+    pub events: Vec<Event>,
+    pub summary: Summary,
+    pub blobs: HashMap<BlobId, (String, Vec<u8>)>,
+}
+
+impl ThreadLog {
+    pub fn push(&mut self, at_ms: u64, kind: EventKind) -> Event {
+        let seq = self.events.last().map_or(0, Event::last_seq) + 1;
+        let event = Event { seq, at_ms, kind };
+        let _ = self.summary.apply(&event);
+        self.events.push(event.clone());
+        event
+    }
+
+    pub fn listed(&self) -> Listed {
+        Listed {
+            worker: self.worker,
+            project: self.project,
+            summary: self.summary.clone(),
+        }
+    }
+}
+
+pub struct Seed {
+    pub paired: Paired,
+    pub index: Index,
+    pub threads: HashMap<ThreadId, ThreadLog>,
+    pub usage: UsageKept,
+    pub loads: HashMap<DeviceId, LoadReport>,
+    pub history: Vec<Notification>,
+    pub initial_offline: Option<String>,
+    pub initial_refused: Option<String>,
+    pub now_ms: u64,
+}
+
+pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
+    let now = now_ms();
+    let app_id = DeviceId::made_at(now.saturating_sub(10 * DAY));
+    let gateway_id = DeviceId::made_at(now.saturating_sub(9 * DAY));
+    let studio_id = DeviceId::made_at(now.saturating_sub(8 * DAY));
+    let home_id = DeviceId::made_at(now.saturating_sub(7 * DAY));
+    let gateway_key = DeviceKey::generate();
+    let paired = Paired {
+        device: app_id,
+        gateway: gateway_id,
+        gateway_key: gateway_key.public(),
+        gateway_name: "macbook".into(),
+        addresses: vec!["mock://macbook".into()],
+        certificate: Bytes(vec![0; 32]),
+    };
+
+    let mut index = Index {
+        remembers_starts: true,
+        ..Index::default()
+    };
+
+    let mut macbook = Device::new("macbook".into(), DeviceKind::Computer, gateway_key.public());
+    macbook.gateway = Some(Gateway {
+        addresses: vec!["mock://macbook".into()],
+        certificate: Bytes(vec![0; 32]),
+    });
+    index.state.devices.insert(gateway_id, macbook);
+    index.state.devices.insert(
+        app_id,
+        Device::new(
+            "This app".into(),
+            DeviceKind::App,
+            DeviceKey::generate().public(),
+        ),
+    );
+
+    let mut profiles = vec![];
+    for (at, harness) in Harness::ALL.into_iter().take(2).enumerate() {
+        let id = ProfileId::made_at(now.saturating_sub((6 - at as u64) * DAY));
+        let account = Account::Subscription {
+            email: Some(format!("dev{}@acme.example", at + 1)),
+            plan: Some("pro".into()),
+        };
+        index.state.profiles.insert(
+            id,
+            Profile {
+                name: format!("Work {}", harness.short_name()),
+                harness,
+                account,
+                group: None,
+            },
+        );
+        let models = sample_models(harness);
+        let default_choice = ModelChoice {
+            model: models[0].id.clone(),
+            effort: models[0].default_effort.clone(),
+        };
+        let offered = models
+            .into_iter()
+            .map(|model| Offered {
+                model,
+                only_on: None,
+            })
+            .collect();
+        index.models.insert(
+            id,
+            ModelsOf {
+                said_by: BTreeSet::from([gateway_id, studio_id]),
+                all: offered,
+            },
+        );
+        let limit = harness.main_limit();
+        if !limit.is_empty() {
+            index.quotas.insert(
+                id,
+                vec![
+                    Reading {
+                        limit: limit.into(),
+                        name: None,
+                        window: "5-hour".into(),
+                        used_percent: if at == 0 { 34.0 } else { 18.0 },
+                        resets_at_ms: Some(now + 2 * HOUR),
+                        as_of_ms: now.saturating_sub(3 * MINUTE),
+                    },
+                    Reading {
+                        limit: limit.into(),
+                        name: None,
+                        window: "week".into(),
+                        used_percent: if at == 0 { 52.0 } else { 27.0 },
+                        resets_at_ms: Some(now + 3 * DAY),
+                        as_of_ms: now.saturating_sub(3 * MINUTE),
+                    },
+                ],
+            );
+        }
+        profiles.push((id, harness, default_choice));
+    }
+
+    if scenario == Scenario::Empty {
+        let profile_ids: BTreeSet<_> = profiles.iter().map(|(id, _, _)| *id).collect();
+        index.workers.insert(
+            gateway_id,
+            worker_info(true, "macos", &profile_ids, &BTreeSet::new(), now),
+        );
+        index.state.settle(now);
+        return Seed {
+            paired,
+            index,
+            threads: HashMap::new(),
+            usage: UsageKept::default(),
+            loads: HashMap::new(),
+            history: vec![],
+            initial_offline: None,
+            initial_refused: None,
+            now_ms: now,
+        };
+    }
+
+    let mut studio = Device::new(
+        "studio".into(),
+        DeviceKind::Computer,
+        DeviceKey::generate().public(),
+    );
+    studio.tags.insert("build".into());
+    index.state.devices.insert(studio_id, studio);
+
+    let mut home = Device::new(
+        "home".into(),
+        DeviceKind::Computer,
+        DeviceKey::generate().public(),
+    );
+    home.group = Some("Personal".into());
+    index.state.devices.insert(home_id, home);
+
+    let calc_id = ProjectId::made_at(now.saturating_sub(5 * DAY));
+    let web_id = ProjectId::made_at(now.saturating_sub(5 * DAY - 10));
+    let api_id = ProjectId::made_at(now.saturating_sub(5 * DAY - 20));
+
+    index.state.projects.insert(
+        calc_id,
+        Project {
+            name: "calc".into(),
+            remote: Some("github.com/acme/calc".into()),
+            ..Project::default()
+        },
+    );
+    index.state.projects.insert(
+        web_id,
+        Project {
+            name: "acme-web".into(),
+            remote: Some("github.com/acme/web".into()),
+            ..Project::default()
+        },
+    );
+    index.state.projects.insert(
+        api_id,
+        Project {
+            name: "acme-api".into(),
+            remote: Some("github.com/acme/api".into()),
+            ..Project::default()
+        },
+    );
+
+    let tickets_id = ConnectorId::made_at(now.saturating_sub(4 * DAY));
+    index.state.connectors.insert(
+        tickets_id,
+        Connector {
+            name: "Linear".into(),
+            server: McpServer::Http {
+                url: "https://mcp.linear.app/mcp".into(),
+                secrets: BTreeMap::new(),
+                sign_in: true,
+            },
+            is_for: For::Every,
+        },
+    );
+    index.sign_ins.insert(
+        tickets_id,
+        ConnectorSignIn {
+            who: Some("dev@acme.example".into()),
+            is_over: false,
+            since_ms: Some(now.saturating_sub(3 * DAY)),
+            scopes: vec!["read".into(), "write".into()],
+            can_sign_out: true,
+        },
+    );
+
+    index.github = GitHub {
+        who: Some("acme-dev".into()),
+        ..GitHub::default()
+    };
+
+    index.state.skills.insert(
+        "acme/skills".into(),
+        Skills {
+            picked: Picked::All,
+            group: None,
+        },
+    );
+    index.skills.insert(
+        "acme/skills".into(),
+        KnownSkills {
+            name: "acme/skills".into(),
+            commit: "a1b2c3d".into(),
+            skills: vec![
+                KnownSkill {
+                    name: "review-pr".into(),
+                    about: "Check a pull request for regressions and missing tests".into(),
+                },
+                KnownSkill {
+                    name: "release-notes".into(),
+                    about: "Summarize commits since the last tag".into(),
+                },
+            ],
+            changed: vec![],
+            newest: "a1b2c3d".into(),
+            trouble: None,
+            checked_ms: now.saturating_sub(20 * MINUTE),
+            updated_ms: now.saturating_sub(DAY),
+        },
+    );
+
+    let all_projects = BTreeSet::from([calc_id, web_id, api_id]);
+    let profile_ids: BTreeSet<_> = profiles.iter().map(|(id, _, _)| *id).collect();
+    index.workers.insert(
+        gateway_id,
+        worker_info(true, "macos", &profile_ids, &all_projects, now),
+    );
+    index.workers.insert(
+        studio_id,
+        worker_info(true, "linux", &profile_ids, &all_projects, now),
+    );
+    index.workers.insert(
+        home_id,
+        worker_info(
+            false,
+            "linux",
+            &profile_ids,
+            &BTreeSet::from([calc_id]),
+            now,
+        ),
+    );
+
+    index.state.settle(now);
+
+    let (primary_profile, _, primary_choice) = profiles[0].clone();
+    let (second_profile, _, second_choice) = profiles[1].clone();
+
+    let mut threads = HashMap::new();
+    let mut history = vec![];
+
+    let q_thread = ThreadId::made_at(now.saturating_sub(42 * MINUTE));
+    let q_id = QuestionId::made_at(now.saturating_sub(14 * MINUTE));
+    let mut q_log = start_log(
+        gateway_id,
+        web_id,
+        "Fix the session timeout banner",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        now.saturating_sub(42 * MINUTE),
+    );
+    q_log.push(
+        now.saturating_sub(41 * MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(41 * MINUTE)),
+            content: vec![Block::text(
+                "Users see a stale timeout banner after waking their laptop. Fix it and add a regression test.",
+            )],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    q_log.push(now.saturating_sub(40 * MINUTE), EventKind::TurnStarted);
+    q_log.push(
+        now.saturating_sub(39 * MINUTE),
+        EventKind::Step(Step {
+            id: "step-read".into(),
+            kind: StepKind::Read,
+            subject: "src/auth/session.ts".into(),
+            status: StepStatus::Done,
+            files: vec![],
+            result: vec![Block::text("Read 184 lines")],
+            helper: None,
+            tool: None,
+            brief: None,
+        }),
+    );
+    q_log.push(
+        now.saturating_sub(36 * MINUTE),
+        EventKind::AgentMessage {
+            id: MessageId::made_at(now.saturating_sub(36 * MINUTE)),
+            content: vec![Block::text(
+                "I found the cause: the reconnect timer keeps the old expiry timestamp after sleep. Before I change the banner behavior, how should expired sessions recover?",
+            )],
+        },
+    );
+    q_log.push(
+        now.saturating_sub(14 * MINUTE),
+        EventKind::Asked {
+            id: q_id,
+            question: "How should an expired session recover after laptop wake?".into(),
+            choices: vec![
+                "Refresh silently and hide the banner".into(),
+                "Keep the banner until the user clicks Retry".into(),
+                "Redirect straight to sign-in".into(),
+            ],
+            pick: Some(0),
+            blocks: true,
+            offer: None,
+        },
+    );
+    index.threads.insert(q_thread, q_log.listed());
+    let q_notif = Notification {
+        id: format!("notif-{q_thread}"),
+        thread: q_thread,
+        at_ms: now.saturating_sub(14 * MINUTE),
+        came_ms: now.saturating_sub(14 * MINUTE),
+        read_ms: None,
+        what: Happened::NeedsYou {
+            text: "How should an expired session recover after laptop wake?".into(),
+            sign_in: false,
+        },
+    };
+    index.notifications.unread.insert(q_thread, q_notif.clone());
+    history.push(q_notif);
+    threads.insert(q_thread, q_log);
+
+    let work_thread = ThreadId::made_at(now.saturating_sub(18 * MINUTE));
+    let mut work_log = start_log(
+        studio_id,
+        api_id,
+        "Speed up invoice export queries",
+        second_profile,
+        second_choice.clone(),
+        None,
+        now.saturating_sub(18 * MINUTE),
+    );
+    work_log.push(
+        now.saturating_sub(17 * MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(17 * MINUTE)),
+            content: vec![Block::text(
+                "Invoice CSV exports are taking ~12s on large accounts. Profile the query and add the missing index.",
+            )],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    work_log.push(now.saturating_sub(16 * MINUTE), EventKind::TurnStarted);
+    work_log.push(
+        now.saturating_sub(15 * MINUTE),
+        EventKind::Plan {
+            items: vec![
+                PlanItem {
+                    text: "Inspect EXPLAIN output for invoice export".into(),
+                    status: PlanStatus::Done,
+                },
+                PlanItem {
+                    text: "Add composite index migration".into(),
+                    status: PlanStatus::Doing,
+                },
+                PlanItem {
+                    text: "Verify p95 latency in benchmark test".into(),
+                    status: PlanStatus::Pending,
+                },
+            ],
+        },
+    );
+    work_log.push(
+        now.saturating_sub(8 * MINUTE),
+        EventKind::Step(Step {
+            id: "step-bench".into(),
+            kind: StepKind::Run,
+            subject: "cargo test --release export_bench".into(),
+            status: StepStatus::Running,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: None,
+            brief: None,
+        }),
+    );
+    index.threads.insert(work_thread, work_log.listed());
+    threads.insert(work_thread, work_log);
+
+    let pr_thread = ThreadId::made_at(now.saturating_sub(3 * HOUR));
+    let chart_blob = BlobId::made_at(now.saturating_sub(2 * HOUR));
+    let mut pr_log = start_log(
+        gateway_id,
+        api_id,
+        "Coalesce token refresh requests",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        now.saturating_sub(3 * HOUR),
+    );
+    pr_log.blobs.insert(
+        chart_blob,
+        ("image/svg+xml".into(), CHART_SVG.as_bytes().to_vec()),
+    );
+    pr_log.push(
+        now.saturating_sub(3 * HOUR - MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(3 * HOUR - MINUTE)),
+            content: vec![Block::text(
+                "Concurrent requests all refresh the OAuth token at once. Deduplicate them in-flight and open a PR.",
+            )],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    pr_log.push(
+        now.saturating_sub(3 * HOUR - 2 * MINUTE),
+        EventKind::TurnStarted,
+    );
+    pr_log.push(
+        now.saturating_sub(2 * HOUR + 50 * MINUTE),
+        EventKind::Step(Step {
+            id: "step-edit".into(),
+            kind: StepKind::Edit,
+            subject: "src/auth/refresh.rs".into(),
+            status: StepStatus::Done,
+            files: vec![
+                FileChange {
+                    path: "src/auth/refresh.rs".into(),
+                    added: 48,
+                    removed: 19,
+                },
+                FileChange {
+                    path: "tests/auth_refresh.rs".into(),
+                    added: 64,
+                    removed: 0,
+                },
+            ],
+            result: vec![],
+            helper: None,
+            tool: None,
+            brief: None,
+        }),
+    );
+    pr_log.push(
+        now.saturating_sub(2 * HOUR + 40 * MINUTE),
+        EventKind::AgentMessage {
+            id: MessageId::made_at(now.saturating_sub(2 * HOUR + 40 * MINUTE)),
+            content: vec![
+                Block::text(
+                    "Coalesced concurrent refreshes behind a shared watch channel.\n\n| Scenario | Refresh calls | p95 latency |\n| --- | ---: | ---: |\n| Before (32 concurrent) | 32 | 190 ms |\n| After (32 concurrent) | 1 | 28 ms |",
+                ),
+                Block::Image {
+                    mime: "image/svg+xml".into(),
+                    data: Data::Blob {
+                        id: chart_blob,
+                        bytes: CHART_SVG.len() as u64,
+                        text: false,
+                    },
+                    name: Some("latency.svg".into()),
+                    size: Some(ImageSize {
+                        width: 640,
+                        height: 240,
+                    }),
+                },
+            ],
+        },
+    );
+    let pr_url = "https://github.com/acme/api/pull/482".to_owned();
+    pr_log.push(
+        now.saturating_sub(2 * HOUR + 35 * MINUTE),
+        EventKind::PrChanged {
+            pr: PullRequest {
+                number: 482,
+                url: pr_url.clone(),
+                state: PrState::Open,
+                checks: Checks::Passing,
+                changes_requested: false,
+            },
+            note: "Opened pull request #482".into(),
+        },
+    );
+    pr_log.push(
+        now.saturating_sub(2 * HOUR + 34 * MINUTE),
+        EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage {
+                input: 14_200,
+                output: 3_180,
+                cache_read: 98_400,
+                cache_write: 4_200,
+                cost_micros: Some(185_000),
+            }
+            .into(),
+        },
+    );
+    pr_log.push(
+        now.saturating_sub(2 * HOUR + 33 * MINUTE),
+        EventKind::Pinned { pinned: true },
+    );
+    if let Ok(pr_id) = PrId::new("acme/api", 482) {
+        index.prs.insert(
+            pr_id,
+            PrCard {
+                number: 482,
+                url: pr_url,
+                title: "Coalesce concurrent OAuth token refreshes".into(),
+                state: PrState::Open,
+                size: Some(PrSize {
+                    files: 2,
+                    added: 112,
+                    removed: 19,
+                }),
+                trouble: None,
+            },
+        );
+    }
+    index.threads.insert(pr_thread, pr_log.listed());
+    history.push(Notification {
+        id: format!("notif-{pr_thread}"),
+        thread: pr_thread,
+        at_ms: now.saturating_sub(2 * HOUR + 34 * MINUTE),
+        came_ms: now.saturating_sub(2 * HOUR + 34 * MINUTE),
+        read_ms: Some(now.saturating_sub(2 * HOUR)),
+        what: Happened::Finished,
+    });
+    threads.insert(pr_thread, pr_log);
+
+    let fail_thread = ThreadId::made_at(now.saturating_sub(55 * MINUTE));
+    let mut fail_log = start_log(
+        studio_id,
+        web_id,
+        "Deploy preview site to staging",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        now.saturating_sub(55 * MINUTE),
+    );
+    fail_log.push(
+        now.saturating_sub(54 * MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(54 * MINUTE)),
+            content: vec![Block::text("Build and push the staging preview bundle.")],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    fail_log.push(now.saturating_sub(53 * MINUTE), EventKind::TurnStarted);
+    fail_log.push(
+        now.saturating_sub(52 * MINUTE),
+        EventKind::Step(Step {
+            id: "step-deploy".into(),
+            kind: StepKind::Run,
+            subject: "npm run deploy:staging".into(),
+            status: StepStatus::Failed,
+            files: vec![],
+            result: vec![Block::text("Error: staging bucket returned 403 Forbidden")],
+            helper: None,
+            tool: None,
+            brief: None,
+        }),
+    );
+    fail_log.push(
+        now.saturating_sub(51 * MINUTE),
+        EventKind::TurnFinished {
+            end: TurnEnd::Failed {
+                error: "Staging deployment failed with 403 Forbidden".into(),
+            },
+            usage: Usage {
+                input: 4_800,
+                output: 620,
+                cache_read: 12_000,
+                cache_write: 0,
+                cost_micros: Some(42_000),
+            }
+            .into(),
+        },
+    );
+    index.threads.insert(fail_thread, fail_log.listed());
+    let fail_notif = Notification {
+        id: format!("notif-{fail_thread}"),
+        thread: fail_thread,
+        at_ms: now.saturating_sub(51 * MINUTE),
+        came_ms: now.saturating_sub(51 * MINUTE),
+        read_ms: None,
+        what: Happened::Failed {
+            text: "Staging deployment failed with 403 Forbidden".into(),
+        },
+    };
+    index
+        .notifications
+        .unread
+        .insert(fail_thread, fail_notif.clone());
+    history.push(fail_notif);
+    threads.insert(fail_thread, fail_log);
+
+    let parent_thread = ThreadId::made_at(now.saturating_sub(5 * HOUR));
+    let child_thread = ThreadId::made_at(now.saturating_sub(4 * HOUR + 40 * MINUTE));
+    let mut parent_log = start_log(
+        gateway_id,
+        calc_id,
+        "Add unit conversions to calc",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        now.saturating_sub(5 * HOUR),
+    );
+    parent_log.push(
+        now.saturating_sub(5 * HOUR - MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(5 * HOUR - MINUTE)),
+            content: vec![Block::text(
+                "Add temperature and length conversions, and split parser tests into a subthread.",
+            )],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    parent_log.push(
+        now.saturating_sub(5 * HOUR - 2 * MINUTE),
+        EventKind::TurnStarted,
+    );
+    parent_log.push(
+        now.saturating_sub(4 * HOUR + 40 * MINUTE),
+        EventKind::SubthreadStarted {
+            thread: child_thread,
+            title: "Parser edge-case tests".into(),
+            files: vec![],
+        },
+    );
+    parent_log.push(
+        now.saturating_sub(4 * HOUR + 25 * MINUTE),
+        EventKind::SubthreadFinished {
+            thread: child_thread,
+            title: "Parser edge-case tests".into(),
+            summary: "Added 14 parser tests covering unicode degree symbols and negative inputs."
+                .into(),
+            end: SubthreadEnd::Finished,
+            waits_for_you: false,
+        },
+    );
+    parent_log.push(
+        now.saturating_sub(4 * HOUR + 20 * MINUTE),
+        EventKind::AgentMessage {
+            id: MessageId::made_at(now.saturating_sub(4 * HOUR + 20 * MINUTE)),
+            content: vec![Block::text(
+                "Added temperature (`C`/`F`/`K`) and length (`m`/`ft`/`mi`) conversions. All 38 tests pass.",
+            )],
+        },
+    );
+    parent_log.push(
+        now.saturating_sub(4 * HOUR + 19 * MINUTE),
+        EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage {
+                input: 8_900,
+                output: 1_900,
+                cache_read: 41_000,
+                cache_write: 1_200,
+                cost_micros: Some(95_000),
+            }
+            .into(),
+        },
+    );
+    index.threads.insert(parent_thread, parent_log.listed());
+    threads.insert(parent_thread, parent_log);
+
+    let mut child_log = start_log(
+        gateway_id,
+        calc_id,
+        "Parser edge-case tests",
+        second_profile,
+        second_choice,
+        Some(parent_thread),
+        now.saturating_sub(4 * HOUR + 40 * MINUTE),
+    );
+    child_log.push(
+        now.saturating_sub(4 * HOUR + 39 * MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(4 * HOUR + 39 * MINUTE)),
+            content: vec![Block::text(
+                "Write parser tests for negative values and unicode symbols.",
+            )],
+            device: Some(gateway_id),
+            queued: false,
+            from: None,
+        },
+    );
+    child_log.push(
+        now.saturating_sub(4 * HOUR + 38 * MINUTE),
+        EventKind::TurnStarted,
+    );
+    child_log.push(
+        now.saturating_sub(4 * HOUR + 26 * MINUTE),
+        EventKind::AgentMessage {
+            id: MessageId::made_at(now.saturating_sub(4 * HOUR + 26 * MINUTE)),
+            content: vec![Block::text(
+                "Added 14 parser tests in `tests/parser.rs`. All green.",
+            )],
+        },
+    );
+    child_log.push(
+        now.saturating_sub(4 * HOUR + 25 * MINUTE),
+        EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage {
+                input: 3_200,
+                output: 840,
+                cache_read: 14_000,
+                cache_write: 0,
+                cost_micros: Some(31_000),
+            }
+            .into(),
+        },
+    );
+    index.threads.insert(child_thread, child_log.listed());
+    threads.insert(child_thread, child_log);
+
+    let offline_thread = ThreadId::made_at(now.saturating_sub(2 * DAY));
+    let mut offline_log = start_log(
+        home_id,
+        calc_id,
+        "Clean up CLI help text",
+        primary_profile,
+        primary_choice.clone(),
+        None,
+        now.saturating_sub(2 * DAY),
+    );
+    offline_log.push(
+        now.saturating_sub(2 * DAY - MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(2 * DAY - MINUTE)),
+            content: vec![Block::text("Tighten the `--help` usage descriptions.")],
+            device: Some(app_id),
+            queued: false,
+            from: None,
+        },
+    );
+    offline_log.push(
+        now.saturating_sub(2 * DAY - 2 * MINUTE),
+        EventKind::TurnStarted,
+    );
+    offline_log.push(
+        now.saturating_sub(2 * DAY - 5 * MINUTE),
+        EventKind::AgentMessage {
+            id: MessageId::made_at(now.saturating_sub(2 * DAY - 5 * MINUTE)),
+            content: vec![Block::text("Updated the CLI help output and examples.")],
+        },
+    );
+    offline_log.push(
+        now.saturating_sub(2 * DAY - 6 * MINUTE),
+        EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage {
+                input: 2_100,
+                output: 450,
+                cache_read: 8_000,
+                cache_write: 0,
+                cost_micros: Some(18_000),
+            }
+            .into(),
+        },
+    );
+    index.threads.insert(offline_thread, offline_log.listed());
+    threads.insert(offline_thread, offline_log);
+
+    if scenario == Scenario::Long {
+        let long_thread = ThreadId::made_at(now.saturating_sub(5 * MINUTE));
+        let mut long_log = start_log(
+            gateway_id,
+            web_id,
+            "Audit every layout and table edge case",
+            primary_profile,
+            primary_choice,
+            None,
+            now.saturating_sub(6 * HOUR),
+        );
+        for turn in 0..16u64 {
+            let at = now.saturating_sub((6 * HOUR).saturating_sub(turn * 15 * MINUTE));
+            long_log.push(
+                at,
+                EventKind::UserMessage {
+                    id: MessageId::made_at(at),
+                    content: vec![Block::text(format!(
+                        "Turn {}: verify responsive wrapping and scroll position stability.",
+                        turn + 1
+                    ))],
+                    device: Some(app_id),
+                    queued: false,
+                    from: None,
+                },
+            );
+            long_log.push(at + 1000, EventKind::TurnStarted);
+            for step in 0..4u64 {
+                long_log.push(
+                    at + 2000 + step * 500,
+                    EventKind::Step(Step {
+                        id: format!("long-{turn}-{step}"),
+                        kind: if step % 2 == 0 {
+                            StepKind::Read
+                        } else {
+                            StepKind::Edit
+                        },
+                        subject: format!("src/components/panel_{turn}_{step}.rs"),
+                        status: StepStatus::Done,
+                        files: if step % 2 == 1 {
+                            vec![FileChange {
+                                path: format!("src/components/panel_{turn}_{step}.rs"),
+                                added: 18,
+                                removed: 7,
+                            }]
+                        } else {
+                            vec![]
+                        },
+                        result: vec![],
+                        helper: None,
+                        tool: None,
+                        brief: None,
+                    }),
+                );
+            }
+            long_log.push(
+                at + 6000,
+                EventKind::AgentMessage {
+                    id: MessageId::made_at(at + 6000),
+                    content: vec![Block::text(format!(
+                        "Completed pass {}:\n\n```rust\nfn check_pass_{}() -> bool {{ true }}\n```\n\nAll layout assertions passed across narrow and wide viewports.",
+                        turn + 1,
+                        turn + 1
+                    ))],
+                },
+            );
+            long_log.push(
+                at + 7000,
+                EventKind::TurnFinished {
+                    end: TurnEnd::Finished,
+                    usage: Usage {
+                        input: 5_000,
+                        output: 1_200,
+                        cache_read: 20_000,
+                        cache_write: 500,
+                        cost_micros: Some(50_000),
+                    }
+                    .into(),
+                },
+            );
+        }
+        index.threads.insert(long_thread, long_log.listed());
+        threads.insert(long_thread, long_log);
+    }
+
+    if scenario == Scenario::Crowd {
+        Crowd::of(100, now.saturating_sub(DAY)).join(&mut index);
+    }
+
+    let mac_load = Load {
+        cores: 12,
+        cpu_percent: 28,
+        average: 2.4,
+        memory: Room {
+            left_bytes: 18 * (1 << 30),
+            all_bytes: 36 * (1 << 30),
+        },
+        disk: Room {
+            left_bytes: 310_000_000_000,
+            all_bytes: 1_000_000_000_000,
+        },
+        most_turns: 8,
+    };
+    let studio_load = Load {
+        cores: 16,
+        cpu_percent: 61,
+        average: 5.8,
+        memory: Room {
+            left_bytes: 24 * (1 << 30),
+            all_bytes: 64 * (1 << 30),
+        },
+        disk: Room {
+            left_bytes: 620_000_000_000,
+            all_bytes: 2_000_000_000_000,
+        },
+        most_turns: 12,
+    };
+    index.loads.insert(gateway_id, mac_load.clone());
+    index.loads.insert(studio_id, studio_load.clone());
+
+    let mut loads = HashMap::new();
+    loads.insert(
+        gateway_id,
+        sample_load_report(mac_load, &[q_thread, pr_thread], now),
+    );
+    loads.insert(
+        studio_id,
+        sample_load_report(studio_load, &[work_thread, fail_thread], now),
+    );
+
+    let usage = sample_usage(
+        &index,
+        &[
+            (q_thread, web_id, primary_profile),
+            (work_thread, api_id, second_profile),
+            (pr_thread, api_id, primary_profile),
+            (parent_thread, calc_id, primary_profile),
+        ],
+        now,
+    );
+
+    let initial_offline =
+        (scenario == Scenario::Offline).then(|| "macbook is offline (simulated)".into());
+    let initial_refused =
+        (scenario == Scenario::Error).then(|| "This device was removed from macbook".into());
+
+    Seed {
+        paired,
+        index,
+        threads,
+        usage,
+        loads,
+        history,
+        initial_offline,
+        initial_refused,
+        now_ms: now,
+    }
+}
+
+fn start_log(
+    worker: DeviceId,
+    project: ProjectId,
+    title: &str,
+    profile: ProfileId,
+    choice: ModelChoice,
+    parent: Option<ThreadId>,
+    at_ms: u64,
+) -> ThreadLog {
+    let first = Event {
+        seq: 1,
+        at_ms,
+        kind: EventKind::Created {
+            title: title.into(),
+            profile,
+            choice,
+            parent,
+        },
+    };
+    let summary = Summary::start(&first).expect("valid created event");
+    ThreadLog {
+        worker,
+        project,
+        events: vec![first],
+        summary,
+        blobs: HashMap::new(),
+    }
+}
+
+fn sample_models(harness: Harness) -> Vec<Model> {
+    let slug = harness.slug();
+    let short = harness.short_name();
+    vec![
+        Model {
+            id: format!("{slug}-pro"),
+            name: format!("{short} Pro"),
+            description: "Balanced speed and reasoning".into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            default_effort: Some("high".into()),
+            is_default: true,
+            is_older: false,
+        },
+        Model {
+            id: format!("{slug}-fast"),
+            name: format!("{short} Fast"),
+            description: "Quick answers and small edits".into(),
+            efforts: vec!["low".into(), "medium".into()],
+            default_effort: Some("medium".into()),
+            is_default: false,
+            is_older: false,
+        },
+    ]
+}
+
+fn worker_info(
+    online: bool,
+    system: &str,
+    profiles: &BTreeSet<ProfileId>,
+    projects: &BTreeSet<ProjectId>,
+    now: u64,
+) -> WorkerInfo {
+    let installed: Vec<String> = Harness::ALL
+        .into_iter()
+        .take(2)
+        .map(|harness| harness.slug().to_owned())
+        .collect();
+    let versions: BTreeMap<String, AgentVersion> = Harness::ALL
+        .into_iter()
+        .take(2)
+        .map(|harness| {
+            (
+                harness.name().to_owned(),
+                AgentVersion {
+                    version: "1.0.0".into(),
+                    next: None,
+                    is_given: true,
+                },
+            )
+        })
+        .collect();
+    WorkerInfo {
+        online,
+        gone_ms: (!online).then(|| now.saturating_sub(3 * HOUR)),
+        system: system.into(),
+        agents: AgentsThere {
+            profiles: profiles.clone(),
+            installed,
+            versions,
+            ..AgentsThere::default()
+        },
+        projects: ProjectsThere {
+            has: projects.clone(),
+            ..ProjectsThere::default()
+        },
+        ..WorkerInfo::default()
+    }
+}
+
+fn sample_load_report(load: Load, threads: &[ThreadId], now: u64) -> LoadReport {
+    let moments = (0..24u64)
+        .rev()
+        .map(|back| {
+            let at_ms = now.saturating_sub(back * MOMENT_MS);
+            let wave = ((back * 17) % 30) as u8;
+            Moment {
+                at_ms,
+                cpu_percent: load.cpu_percent.saturating_sub(15).saturating_add(wave),
+                memory_bytes: load.memory.used_bytes(),
+                threads_bytes: (threads.len() as u64) * 320 * (1 << 20),
+            }
+        })
+        .collect();
+    let threads = threads
+        .iter()
+        .enumerate()
+        .map(|(i, &thread)| ThreadLoad {
+            thread,
+            memory_bytes: (240 + i as u64 * 90) * (1 << 20),
+            disk_bytes: (85 + i as u64 * 40) * (1 << 20),
+        })
+        .collect();
+    LoadReport {
+        load,
+        moments,
+        threads,
+    }
+}
+
+fn sample_usage(
+    index: &Index,
+    entries: &[(ThreadId, ProjectId, ProfileId)],
+    now: u64,
+) -> UsageKept {
+    let mut used = vec![];
+    for day in 0..14u64 {
+        let since_ms = now.saturating_sub(day * DAY);
+        let (thread, project, profile) = entries[day as usize % entries.len()];
+        let factor = (day % 5) + 1;
+        used.push(Used {
+            since_ms,
+            thread,
+            project,
+            profile,
+            usage: Usage {
+                input: 12_000 * factor,
+                output: 3_200 * factor,
+                cache_read: 64_000 * factor,
+                cache_write: 2_400 * factor,
+                cost_micros: Some(140_000 * factor),
+            },
+        });
+    }
+    UsageKept {
+        used,
+        devices: index.workers.keys().copied().collect(),
+        readings: index.quotas.clone(),
+    }
+}

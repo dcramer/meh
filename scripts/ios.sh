@@ -41,6 +41,7 @@ usage() {
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
   --size 890x626                 the window's size in points, instead of an iPhone's. It must fit this screen
+  --mock [scenario]              use in-memory mock data (typical, empty, offline, error, crowd, long), no gateway needed
 USAGE
 }
 
@@ -477,9 +478,22 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     shift 2
     case "$look" in dark | light) ;; *) fail "the look is dark or light, not $look" ;; esac
     name=$screen-$look
+    mock=''
     count=$#
     while [ "$count" -gt 0 ]; do
       case "$1" in
+        --mock)
+          if [ "$count" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+            mock=$2
+            shift 2
+            count=$((count - 2))
+          else
+            mock=typical
+            shift 1
+            count=$((count - 1))
+          fi
+          continue
+          ;;
         --thread | --typed | --say | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
         *) fail "don't know $1. ./dev ios says what there is" ;;
       esac
@@ -496,7 +510,11 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     done
     set -- -MehShot "$screen" -MehLook "$look" "$@"
     look_at=$(node scripts/ios-look.mjs where)
-    if [ "$screen" = pair ]; then
+    if [ -n "$mock" ]; then
+      phone=$look_at/mock
+      rm -rf "$phone"
+      set -- "$@" -MehMock "$mock" -MehMockInstant YES
+    elif [ "$screen" = pair ]; then
       phone=$look_at/unpaired
       rm -rf "$phone"
     else

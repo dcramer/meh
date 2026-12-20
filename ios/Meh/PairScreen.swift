@@ -122,13 +122,19 @@ struct PairScreen: View {
 
     private func pair(_ asked: String) {
         guard !pairing else { return }
+        let trimmed = asked.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed), url.scheme == "meh", url.host() == "demo" {
+            trouble = nil
+            gateway.heard(link: url)
+            return
+        }
         gateway.invited = nil
         pairing = true
         trouble = nil
         Task {
             do {
                 try await gateway.ask([
-                    "ask": "pair", "link": asked.trimmingCharacters(in: .whitespacesAndNewlines),
+                    "ask": "pair", "link": trimmed,
                     "code": "", "name": Platform.deviceName, "model": Platform.model,
                 ])
             } catch {

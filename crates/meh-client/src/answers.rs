@@ -122,18 +122,27 @@ pub struct Writing {
 }
 
 pub struct Answers {
-    file: PathBuf,
+    file: Option<PathBuf>,
     all: Vec<Answer>,
     numbers: u64,
     is_kept: bool,
 }
 
 impl Answers {
+    pub fn memory() -> Self {
+        Self {
+            file: None,
+            all: vec![],
+            numbers: 0,
+            is_kept: true,
+        }
+    }
+
     pub fn open(file: PathBuf, now_ms: u64) -> Self {
         let kept = fs::read(&file).ok();
         let kept = kept.and_then(|bytes| serde_json::from_slice::<Vec<Answer>>(&bytes).ok());
         let mut answers = Self {
-            file,
+            file: Some(file),
             all: kept.unwrap_or_default(),
             numbers: 0,
             is_kept: true,
@@ -401,18 +410,22 @@ impl Answers {
     }
 
     fn keep(&mut self) {
+        let Some(file) = &self.file else {
+            self.is_kept = true;
+            return;
+        };
         let its = self.all.iter();
         let words: Vec<_> = its
             .filter(|answer| answer.typed.is_some() && answer.now != Now::Arrived)
             .collect();
         let kept = if words.is_empty() {
-            match fs::remove_file(&self.file) {
+            match fs::remove_file(file) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             }
         } else {
             let bytes = serde_json::to_vec(&words).map_err(std::io::Error::other);
-            bytes.and_then(|bytes| replace_private(&self.file, &bytes))
+            bytes.and_then(|bytes| replace_private(file, &bytes))
         };
         self.is_kept = kept.is_ok();
         if let Err(error) = kept {

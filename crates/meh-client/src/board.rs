@@ -416,6 +416,13 @@ impl Board {
         self.answers.forget_all();
     }
 
+    pub fn swap_stores(&mut self, outbox: Outbox, answers: Answers) {
+        (self.link, self.is_online) = (None, false);
+        self.starts_over();
+        self.outbox = outbox;
+        self.answers = answers;
+    }
+
     pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let summary = &self.index.threads.get(&thread)?.summary;
@@ -705,9 +712,7 @@ pub(crate) mod tests {
     }
 
     pub fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
-        let nowhere = std::path::PathBuf::from("/nowhere");
-        let answers = Answers::open(nowhere.join("answers.json"), now_ms());
-        let (mut board, happened) = Board::new(Outbox::open(nowhere), answers);
+        let (mut board, happened) = Board::new(Outbox::memory(), Answers::memory());
         board.index.beneath(|index| *index = bench.index);
         board.link = Some(link());
         (board, happened)

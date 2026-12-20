@@ -728,6 +728,12 @@ impl Shell {
                 self.reach(typed, window, cx)
             }
             Step::Another { code, by_hand, .. } => {
+                if let Some(scenario) = meh_client::mock::parse_link(&typed) {
+                    self.hub.update(cx, |hub, cx| hub.enter_mock(scenario, cx));
+                    self.setup = None;
+                    cx.notify();
+                    return;
+                }
                 let own = by_hand.then(|| code.clone());
                 let beside = setup.second.read(cx).value().trim().to_owned();
                 match client::read_invitation(&typed) {

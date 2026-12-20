@@ -2,11 +2,14 @@ use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use meh_proto::id::{BlobId, DeviceId, ThreadId};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -59,16 +62,42 @@ impl Key {
 }
 
 #[derive(Clone)]
-pub struct Cache {
-    folder: PathBuf,
-    jobs: Sender<Job>,
+pub struct Cache(CacheStore);
+
+#[derive(Clone)]
+enum CacheStore {
+    Disk { folder: PathBuf, jobs: Sender<Job> },
+    Memory(Arc<Mutex<Memory>>),
+}
+
+#[derive(Default)]
+struct Memory {
+    ticks: u64,
+    shelves: HashMap<&'static str, BTreeMap<Key, (u64, Vec<u8>)>>,
+}
+
+impl Memory {
+    fn tick(&mut self) -> u64 {
+        self.ticks += 1;
+        self.ticks
+    }
 }
 
 #[derive(Clone)]
-pub struct Shelf {
-    folder: PathBuf,
-    most: u64,
-    jobs: Sender<Job>,
+pub struct Shelf(ShelfStore);
+
+#[derive(Clone)]
+enum ShelfStore {
+    Disk {
+        folder: PathBuf,
+        most: u64,
+        jobs: Sender<Job>,
+    },
+    Memory {
+        name: &'static str,
+        most: u64,
+        memory: Arc<Mutex<Memory>>,
+    },
 }
 
 enum Job {
@@ -99,78 +128,189 @@ impl Cache {
         };
         let thread = std::thread::Builder::new().name("cache".into());
         thread.spawn(move || writer.work(&asked))?;
-        Ok(Self { folder, jobs })
+        Ok(Self(CacheStore::Disk { folder, jobs }))
+    }
+
+    #[must_use]
+    pub fn memory() -> Self {
+        Self(CacheStore::Memory(Arc::default()))
     }
 
     #[must_use]
     pub fn shelf(&self, name: &'static str, most: u64) -> Shelf {
-        Shelf {
-            folder: self.folder.join(name),
-            most,
-            jobs: self.jobs.clone(),
+        match &self.0 {
+            CacheStore::Disk { folder, jobs } => Shelf(ShelfStore::Disk {
+                folder: folder.join(name),
+                most,
+                jobs: jobs.clone(),
+            }),
+            CacheStore::Memory(memory) => Shelf(ShelfStore::Memory {
+                name,
+                most,
+                memory: memory.clone(),
+            }),
         }
     }
 
     pub fn clear(&self) {
-        let _ = self.jobs.send(Job::Clear);
+        match &self.0 {
+            CacheStore::Disk { jobs, .. } => {
+                let _ = jobs.send(Job::Clear);
+            }
+            CacheStore::Memory(memory) => {
+                memory
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .shelves
+                    .clear();
+            }
+        }
     }
 
     pub fn flush(&self) {
-        let (done, flushed) = mpsc::channel();
-        let _ = self.jobs.send(Job::Flush(done));
-        let _ = flushed.recv_timeout(FLUSHES_WITHIN);
+        if let CacheStore::Disk { jobs, .. } = &self.0 {
+            let (done, flushed) = mpsc::channel();
+            let _ = jobs.send(Job::Flush(done));
+            let _ = flushed.recv_timeout(FLUSHES_WITHIN);
+        }
     }
 }
 
 impl Shelf {
-    fn ask(&self, job: Job) {
-        let _ = self.jobs.send(job);
-    }
-
-    fn path(&self, key: impl Into<Key>) -> PathBuf {
-        self.folder.join(key.into().0)
-    }
-
     pub fn get(&self, key: impl Into<Key>) -> Option<Vec<u8>> {
-        let path = self.path(key);
-        let bytes = fs::read(&path).ok()?;
-        self.ask(Job::Used(path));
-        Some(bytes)
+        let key = key.into();
+        match &self.0 {
+            ShelfStore::Disk { folder, jobs, .. } => {
+                let path = folder.join(key.0);
+                let bytes = fs::read(&path).ok()?;
+                let _ = jobs.send(Job::Used(path));
+                Some(bytes)
+            }
+            ShelfStore::Memory { name, memory, .. } => {
+                let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                let tick = memory.tick();
+                let entry = memory.shelves.get_mut(name)?.get_mut(&key)?;
+                entry.0 = tick;
+                Some(entry.1.clone())
+            }
+        }
     }
 
     #[must_use]
     pub fn oldest_first(&self) -> Vec<(String, Vec<u8>)> {
-        let mut found = files(&self.folder);
-        found.sort_by_key(|file| file.used);
-        let read = |file: File| {
-            let name = file.path.file_name()?.to_str()?.to_owned();
-            Some((name, fs::read(&file.path).ok()?))
-        };
-        found.into_iter().filter_map(read).collect()
+        match &self.0 {
+            ShelfStore::Disk { folder, .. } => {
+                let mut found = files(folder);
+                found.sort_by_key(|file| file.used);
+                let read = |file: File| {
+                    let name = file.path.file_name()?.to_str()?.to_owned();
+                    Some((name, fs::read(&file.path).ok()?))
+                };
+                found.into_iter().filter_map(read).collect()
+            }
+            ShelfStore::Memory { name, memory, .. } => {
+                let memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(shelf) = memory.shelves.get(name) else {
+                    return vec![];
+                };
+                let mut entries: Vec<_> = shelf
+                    .iter()
+                    .filter_map(|(key, (used, bytes))| {
+                        let name = key.0.file_name()?.to_str()?.to_owned();
+                        Some((*used, name, bytes.clone()))
+                    })
+                    .collect();
+                entries.sort_by_key(|(used, _, _)| *used);
+                entries
+                    .into_iter()
+                    .map(|(_, name, bytes)| (name, bytes))
+                    .collect()
+            }
+        }
     }
 
     pub fn put(&self, key: impl Into<Key>, bytes: Vec<u8>) {
-        self.ask(Job::Put {
-            path: self.path(key),
-            bytes,
-            shelf: self.folder.clone(),
-            most: self.most,
-        });
+        let key = key.into();
+        match &self.0 {
+            ShelfStore::Disk { folder, most, jobs } => {
+                let _ = jobs.send(Job::Put {
+                    path: folder.join(key.0),
+                    bytes,
+                    shelf: folder.clone(),
+                    most: *most,
+                });
+            }
+            ShelfStore::Memory { name, most, memory } => {
+                let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                let tick = memory.tick();
+                let shelf = memory.shelves.entry(name).or_default();
+                shelf.insert(key, (tick, bytes));
+                let mut total: u64 = shelf.values().map(|(_, b)| b.len() as u64).sum();
+                if total > *most {
+                    let mut oldest: Vec<_> = shelf
+                        .iter()
+                        .map(|(k, (used, b))| (*used, k.clone(), b.len() as u64))
+                        .collect();
+                    oldest.sort_by_key(|(used, _, _)| *used);
+                    for (_, key, size) in oldest {
+                        if total <= *most {
+                            break;
+                        }
+                        shelf.remove(&key);
+                        total = total.saturating_sub(size);
+                    }
+                }
+            }
+        }
     }
 
     pub fn used(&self, key: impl Into<Key>) {
-        self.ask(Job::Used(self.path(key)));
+        let key = key.into();
+        match &self.0 {
+            ShelfStore::Disk { folder, jobs, .. } => {
+                let _ = jobs.send(Job::Used(folder.join(key.0)));
+            }
+            ShelfStore::Memory { name, memory, .. } => {
+                let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                let tick = memory.tick();
+                if let Some(entry) = memory.shelves.get_mut(name).and_then(|s| s.get_mut(&key)) {
+                    entry.0 = tick;
+                }
+            }
+        }
     }
 
     pub fn remove(&self, key: impl Into<Key>) {
-        self.ask(Job::Remove(self.path(key)));
+        let key = key.into();
+        match &self.0 {
+            ShelfStore::Disk { folder, jobs, .. } => {
+                let _ = jobs.send(Job::Remove(folder.join(key.0)));
+            }
+            ShelfStore::Memory { name, memory, .. } => {
+                let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(shelf) = memory.shelves.get_mut(name) {
+                    shelf.remove(&key);
+                }
+            }
+        }
     }
 
     pub fn only(&self, keys: impl IntoIterator<Item = impl Into<Key>>) {
-        self.ask(Job::Only {
-            shelf: self.folder.clone(),
-            keys: keys.into_iter().map(Into::into).collect(),
-        });
+        let keys: BTreeSet<Key> = keys.into_iter().map(Into::into).collect();
+        match &self.0 {
+            ShelfStore::Disk { folder, jobs, .. } => {
+                let _ = jobs.send(Job::Only {
+                    shelf: folder.clone(),
+                    keys,
+                });
+            }
+            ShelfStore::Memory { name, memory, .. } => {
+                let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(shelf) = memory.shelves.get_mut(name) {
+                    shelf.retain(|key, _| keys.contains(key));
+                }
+            }
+        }
     }
 }
 
@@ -427,7 +567,27 @@ pub(crate) mod tests {
         let cache = folder.cache();
         cache.shelf("things", 1000).put("one", b"1".into());
         cache.flush();
-        let about = fs::metadata(&cache.folder).unwrap();
+        let CacheStore::Disk { folder, .. } = &cache.0 else {
+            panic!("expected a disk cache");
+        };
+        let about = fs::metadata(folder).unwrap();
         assert_eq!(about.permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_memory_cache_evicts_and_clears_without_touching_disk() {
+        let cache = Cache::memory();
+        let shelf = cache.shelf("things", 4);
+        shelf.put("one", b"12".into());
+        shelf.put("two", b"34".into());
+        assert_eq!(shelf.get("one"), Some(b"12".into()));
+        shelf.put("three", b"56".into());
+        assert_eq!(shelf.get("two"), None);
+        assert_eq!(shelf.get("one"), Some(b"12".into()));
+        assert_eq!(shelf.get("three"), Some(b"56".into()));
+        shelf.only(["three"]);
+        assert_eq!(shelf.get("one"), None);
+        cache.clear();
+        assert_eq!(shelf.get("three"), None);
     }
 }

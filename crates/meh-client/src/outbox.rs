@@ -293,6 +293,15 @@ pub struct Outbox {
 }
 
 impl Outbox {
+    pub fn memory() -> Self {
+        Self {
+            all: vec![],
+            shelf: Shelf::memory(),
+            shown: BTreeMap::new(),
+            marked: BTreeSet::new(),
+        }
+    }
+
     pub fn open(folder: PathBuf) -> Self {
         let shelf = Shelf::at(folder);
         let mut all = shelf.read();

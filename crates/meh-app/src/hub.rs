@@ -16,6 +16,7 @@ use meh_client::{
     link::{Asked, Link, Network, Told},
     load::Reports,
     look::Theme,
+    mock::{Mock, Pacing, Scenario},
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
@@ -86,8 +87,16 @@ enum Said {
     ItsMine,
 }
 
+pub struct MockLaunch {
+    pub scenario: Scenario,
+    pub pacing: Pacing,
+    pub theme: Option<Theme>,
+    pub size: Option<[f32; 2]>,
+}
+
 pub struct Hub {
     folder: Folder,
+    mock: Option<Mock>,
     pub prefs: Prefs,
     pub key: DeviceKey,
     pub device: DeviceId,
@@ -177,6 +186,7 @@ impl Hub {
         let (board, mut happened) = Board::new(waiting, going);
         let hub = cx.new(|_| Self {
             folder,
+            mock: None,
             prefs,
             key,
             device,
@@ -240,6 +250,144 @@ impl Hub {
         Ok(hub)
     }
 
+    pub fn start_mock(launch: MockLaunch, cx: &mut App) -> anyhow::Result<Entity<Self>> {
+        let folder = Folder(std::path::PathBuf::new());
+        let mock = Mock::new(launch.scenario, launch.pacing);
+        let paired = mock.paired().clone();
+        let key = DeviceKey::generate();
+        let device = paired.device;
+        let mut prefs = Prefs::default();
+        prefs.device = Some(device);
+        prefs.paired = Some(paired);
+        prefs.theme = launch.theme;
+        prefs.welcomed = true;
+        if let Some([width, height]) = launch.size {
+            prefs.window.bounds = Some([0., 0., width, height]);
+        }
+        let network = Network::start()?;
+        let cache = Cache::memory();
+        let tunnels = Tunnels::new(network.handle());
+        let updates = AppUpdates::new(None);
+        let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
+        let (board, mut happened) = Board::new(Outbox::memory(), Answers::memory());
+        let link = mock.link(network.handle());
+        let mut following = link.follow();
+        let hub = cx.new(|_| Self {
+            folder,
+            mock: Some(mock),
+            prefs,
+            key,
+            device,
+            network,
+            board,
+            hearing: None,
+            copies: Copies::on_disk(COPIES, &cache),
+            usage: Statistics::on_disk(&cache),
+            loads: Reports::on_disk(&cache),
+            icons: Icons::default(),
+            packages: Packages::default(),
+            kept_index: cache.shelf("index", INDEX_BYTES),
+            keeping_index: None,
+            cache,
+            crowd: None,
+            status: Status::Connecting,
+            tunnels,
+            updates,
+            speech,
+            leaving: None,
+            starting: false,
+            start_failed: None,
+            gone_since: None,
+            hosted_here: false,
+            tried: true,
+            here: None,
+            awake_for: BTreeSet::new(),
+            answered: true,
+            following: None,
+            saving: None,
+            notified: BTreeMap::new(),
+            used: None,
+            added_here: BTreeMap::new(),
+            approving: None,
+            at_the_door: BTreeSet::new(),
+            announced: vec![],
+            last_used: None,
+            answered_in: BTreeMap::new(),
+            on_screen: None,
+            moves_to: None,
+        });
+        cx.set_global(Shared(hub.clone()));
+        hub.update(cx, |hub, cx| {
+            hub.hearing = Some(cx.spawn(async move |hub, cx| {
+                while let Some(it) = happened.recv().await {
+                    if hub.update(cx, |hub, cx| hub.happened(it, cx)).is_err() {
+                        return;
+                    }
+                }
+            }));
+            hub.board.connects(link);
+            hub.following = Some(cx.spawn(async move |hub, cx| {
+                while let Some(told) = following.news.recv().await {
+                    if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
+                        return;
+                    }
+                }
+            }));
+        });
+        Ok(hub)
+    }
+
+    pub fn is_mock(&self) -> bool {
+        self.mock.is_some()
+    }
+
+    pub fn enter_mock(&mut self, scenario: Scenario, cx: &mut Context<Self>) {
+        let mock = Mock::new(scenario, Pacing::Interactive);
+        let paired = mock.paired().clone();
+        let cache = Cache::memory();
+        self.mock = Some(mock.clone());
+        self.following = None;
+        self.saving = None;
+        self.keeping_index = None;
+        self.tunnels = Tunnels::new(self.network.handle());
+        self.updates = AppUpdates::new(None);
+        self.crowd = None;
+        self.hosted_here = false;
+        self.tried = true;
+        self.here = None;
+        self.awake_for.clear();
+        self.answered = true;
+        self.device = paired.device;
+        self.key = DeviceKey::generate();
+        let theme = self.prefs.theme;
+        let window = self.prefs.window.clone();
+        let mut prefs = Prefs::default();
+        prefs.device = Some(self.device);
+        prefs.paired = Some(paired);
+        prefs.theme = theme;
+        prefs.window = window;
+        prefs.welcomed = true;
+        self.prefs = prefs;
+        self.copies = Copies::on_disk(COPIES, &cache);
+        self.usage = Statistics::on_disk(&cache);
+        self.loads = Reports::on_disk(&cache);
+        self.kept_index = cache.shelf("index", INDEX_BYTES);
+        self.cache = cache;
+        self.board.swap_stores(Outbox::memory(), Answers::memory());
+        let link = mock.link(self.network.handle());
+        let mut following = link.follow();
+        self.board.connects(link);
+        self.status = Status::Connecting;
+        self.following = Some(cx.spawn(async move |hub, cx| {
+            while let Some(told) = following.news.recv().await {
+                if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
     pub fn runtime(&self) -> tokio::runtime::Handle {
         self.network.handle()
     }
@@ -274,6 +422,9 @@ impl Hub {
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.saving = None;
+        if self.is_mock() {
+            return;
+        }
         if let Err(error) = self.folder.save(&self.prefs) {
             cx.emit(HubEvent::Problem(Problem {
                 what: "Couldn't save this window's settings".into(),
@@ -379,6 +530,9 @@ impl Hub {
     }
 
     fn keep_wsl_awake(&mut self, cx: &mut Context<Self>) {
+        if self.is_mock() {
+            return;
+        }
         let devices = self.board.index.state.devices.iter();
         let computers = devices.filter(|(_, device)| device.kind == DeviceKind::Computer);
         let ours: BTreeSet<_> = computers.map(|(id, _)| *id).collect();
@@ -443,6 +597,9 @@ impl Hub {
     }
 
     pub fn keep_tunnels(&mut self) {
+        if self.is_mock() {
+            return;
+        }
         self.tunnels.keep(&self.prefs, self.board.link.as_ref());
     }
 
@@ -601,7 +758,7 @@ impl Hub {
     }
 
     fn keep_index_soon(&mut self, cx: &mut Context<Self>) {
-        if self.keeping_index.is_some() || self.crowd.is_some() {
+        if self.is_mock() || self.keeping_index.is_some() || self.crowd.is_some() {
             return;
         }
         self.keeping_index = Some(cx.spawn(async move |hub, cx| {
@@ -611,7 +768,7 @@ impl Hub {
     }
 
     fn keep_index(&mut self) {
-        if self.keeping_index.take().is_none() {
+        if self.is_mock() || self.keeping_index.take().is_none() {
             return;
         }
         let mut index = self.board.index.beneath(|index| index.clone());
@@ -657,6 +814,9 @@ impl Hub {
     }
 
     fn start_here(&mut self, cx: &mut Context<Self>) {
+        if self.is_mock() {
+            return;
+        }
         if !self.tried && self.hosted_here {
             self.start_gateway(cx);
         }
@@ -942,6 +1102,9 @@ impl Hub {
     }
 
     fn follow_diagnostics(&mut self, cx: &mut Context<Self>) {
+        if self.is_mock() {
+            return;
+        }
         let theirs = self.board.index.state.diagnostics.clone();
         let ours = self.prefs.diagnostics.clone();
         if theirs.share.is_some() || ours.share.is_none() {
