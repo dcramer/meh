@@ -222,7 +222,7 @@ pub fn file_name(block: &Block) -> String {
         )),
         Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
         Block::Resource { uri, mime, .. } => {
-            safe(last(uri).unwrap_or_else(|| format!("file.{}", ending(mime))))
+            safe(last(uri).unwrap_or_else(|| format!("{}.{}", name(block), ending(mime))))
         }
         Block::App { server, .. } => safe(format!("{server}.html")),
         Block::Structured { .. } => "data.json".into(),
@@ -350,6 +350,16 @@ mod tests {
         assert_eq!(file_name(&image(None)), "image.png");
         assert_eq!(file_name(&image(Some("shot"))), "shot.png");
         assert_eq!(file_name(&image(Some("../../.bashrc"))), "-..-.bashrc");
+        let page = |uri: &str| Block::Resource {
+            uri: uri.into(),
+            mime: "text/html".into(),
+            data: Data::Text(String::new()),
+        };
+        assert_eq!(
+            file_name(&page("meh://shown/A wide table")),
+            "A wide table.html"
+        );
+        assert_eq!(file_name(&page("file:///work/plan.html")), "plan.html");
     }
 
     #[test]
