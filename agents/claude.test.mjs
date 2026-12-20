@@ -19,9 +19,15 @@ const library = (name, files) => {
 };
 library('@anthropic-ai/claude-agent-sdk', './sdk.js');
 put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
-  export const getSessionInfo = async (session, { dir } = {}) => session === 'none' ? undefined : ({
-    customTitle: [session, dir, process.env.CLAUDE_CONFIG_DIR].join(' '),
-  });
+  const looks = {};
+  export const getSessionInfo = async (session, { dir } = {}) => {
+    const customTitle = [session, dir, process.env.CLAUDE_CONFIG_DIR].join(' ');
+    looks[session] = (looks[session] ?? 0) + 1;
+    process.stderr.write('looked ');
+    if (session === 'none') return undefined;
+    if (session === 'unnamed' || (session === 'late' && looks.late < 14)) return {};
+    return { customTitle };
+  };
   const said = {
     whole: ['h-1', 'h-2'],
     compacted: ['h-2'],
@@ -62,7 +68,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
       }
-      if (options.resume === 'stays') return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
+      if ([options.resume, options.model].includes('stays')) return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
       yield { type: 'result', subtype: 'success', result: JSON.stringify(options) };
     },
   });
@@ -431,36 +437,79 @@ test('what Claude Code goes on with by itself is told, also what it only kept on
   assert.deepEqual(found.at(-1), [bOnDisk, cOnDisk], 'a turn you stopped has no Stop hook');
 });
 
-async function titles(...threads) {
-  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+put('no-waits.mjs', 'globalThis.setTimeout = (then) => setImmediate(then);');
+const FOR_ONE_TOO_MANY_MS = 100;
+
+async function titles(threads, looksByTheEndOfEachTurn) {
+  const sidecar = spawn(process.execPath, ['--import', join(folder, 'no-waits.mjs'), join(folder, 'claude.mjs')], {
     env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/usual' },
-    stdio: ['pipe', 'pipe', 'inherit'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
-  for (const params of threads) {
-    sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params: { claude_code, folder: '/repo', ...params } }) + '\n');
+  let looks = 0;
+  sidecar.stderr.setEncoding('utf8').on('data', (text) => (looks += text.split(' ').length - 1));
+  const found = [];
+  const replies = new Map();
+  createInterface({ input: sidecar.stdout }).on('line', (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (method === 'title') found.push([params.run, params.title]);
+    replies.get(id)?.();
+  });
+  const ask = (method, params) => new Promise((resolve) => {
+    const id = replies.size + 1;
+    replies.set(id, resolve);
+    sidecar.stdin.write(JSON.stringify({ id, method, params }) + '\n');
+  });
+  const model = 'stays';
+  await Promise.all(threads.map((params) => ask('start', { claude_code, folder: '/repo', model, ...params })));
+  for (const byThen of looksByTheEndOfEachTurn) {
+    await Promise.all(threads.map(({ run }) => ask('send', { run, handover: 'h', content: 'Go', model })));
+    while (looks < byThen) await once(sidecar.stderr, 'data');
   }
-  const found = {};
-  let closed = 0;
-  for await (const line of createInterface({ input: sidecar.stdout })) {
-    const { method, params } = JSON.parse(line);
-    if (method === 'title') found[params.run] = params.title;
-    if (method === 'closed') closed += 1;
-    if (closed === threads.length) setTimeout(() => sidecar.stdin.end(), 100);
-  }
-  return found;
+  await new Promise((resolve) => setTimeout(resolve, FOR_ONE_TOO_MANY_MS));
+  sidecar.stdin.end();
+  await once(sidecar, 'close');
+  return { found: Object.fromEntries(found), told: found.length, looks };
 }
 
-test("a thread gets the name Claude Code gave it, from its own account's folder", async () => {
-  const found = await titles(
+test("a thread gets the name Claude Code gave it, from its own account's folder, before Claude says anything", async () => {
+  const { found, looks } = await titles([
     { run: 'one', thread: 'one', session: 's1', config_dir: '/work' },
     { run: 'two', thread: 'two', resume: 's2' },
     { run: 'three', thread: 'three', session: 's3', config_dir: '/home' },
-  );
+  ], [3, 3]);
   assert.deepEqual(found, { one: 's1 /repo /work', two: 's2 /repo /usual', three: 's3 /repo /home' });
+  assert.equal(looks, 3, 'nobody looks again for a name that was found');
+});
+
+test('a name that comes late is found, and told once', async () => {
+  const { found, told, looks } = await titles([{ run: 'one', thread: 'one', session: 'late' }], [14]);
+  assert.deepEqual([found, told, looks], [{ one: 'late /repo /usual' }, 1, 14]);
+});
+
+test('a name that never comes is looked for a few times in the first turns, and then no more', async () => {
+  const unnamed = [{ run: 'one', thread: 'one', session: 'unnamed' }];
+  assert.deepEqual(await titles(unnamed, [16]), { found: {}, told: 0, looks: 16 });
+  assert.deepEqual(await titles(unnamed, [16, 32, 48, 48, 48]), { found: {}, told: 0, looks: 48 });
+});
+
+test('nobody looks for the name of a thread that stopped', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { env: { PATH: process.env.PATH } });
+  let looks = '';
+  sidecar.stderr.setEncoding('utf8').on('data', (text) => (looks += text));
+  const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
+  const lines = createInterface({ input: sidecar.stdout });
+  sidecar.stdin.write(ask(1, 'start', { claude_code, thread: 'one', session: 's1', model: 'stays' }));
+  await once(lines, 'line');
+  sidecar.stdin.write(ask(2, 'send', { handover: 'h', content: 'Go', model: 'stays' }) + ask(3, 'stop'));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  sidecar.stdin.end();
+  await once(sidecar, 'close');
+  assert.equal(looks, '');
 });
 
 test("a thread that has a name doesn't have Claude Code make one", async () => {
-  assert.deepEqual(await titles({ run: 'one', thread: 'one', session: 's1', title: 'Mine' }), {});
+  const { found, looks } = await titles([{ run: 'one', thread: 'one', session: 's1', title: 'Mine' }], [0]);
+  assert.deepEqual([found, looks], [{}, 0]);
   assert.equal((await given({}, { title: 'Mine' })).title, 'Mine');
   assert.equal((await given({}, {})).title, undefined);
 });

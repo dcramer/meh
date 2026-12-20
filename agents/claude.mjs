@@ -343,26 +343,28 @@ function oneAtATime(read) {
   return next;
 }
 
-const LOOKS_AGAIN_MS = [1000, 3000, 10_000];
+const LOOKS_AFTER_MS = [...Array(10).fill(500), 1000, 2000, 4000, 8000, 16_000, 30_000];
+const TURNS_IT_LOOKS_IN = 3;
 
 function looksForItsTitle(params) {
   const { run, folder, session, resume } = params;
   const { CLAUDE_CONFIG_DIR: account } = environment(params);
-  let found = Boolean(params.title);
-  const look = async () => {
-    const info = await fromFolder(account, () => getSessionInfo(session ?? resume, { dir: folder })).catch(() => null);
-    if (found || !info?.customTitle) return;
-    found = true;
-    notify('title', { run, title: info.customTitle });
-  };
-  return async ({ type }) => {
-    if (found || !['assistant', 'user', 'result'].includes(type)) return;
-    await look();
-    if (type !== 'result') return;
-    for (const wait of LOOKS_AGAIN_MS) {
-      if (found) return;
+  let turnsLeft = params.title ? 0 : TURNS_IT_LOOKS_IN;
+  return async () => {
+    if (!turnsLeft) return;
+    turnsLeft -= 1;
+    const turn = turnsLeft;
+    const isOver = () => turn !== turnsLeft || !runs.has(run);
+    for (const wait of LOOKS_AFTER_MS) {
       await new Promise((resolve) => setTimeout(resolve, wait));
-      await look();
+      if (isOver()) return;
+      const info = await fromFolder(account, () => getSessionInfo(session ?? resume, { dir: folder })).catch(() => null);
+      if (isOver()) return;
+      if (info?.customTitle) {
+        turnsLeft = 0;
+        notify('title', { run, title: info.customTitle });
+        return;
+      }
     }
   };
 }
@@ -376,13 +378,11 @@ function worthSending(message) {
 
 async function pump(params, session) {
   const { run } = params;
-  const lookForItsTitle = looksForItsTitle(params);
   let error = null;
   try {
     for await (const message of session.claude) {
       if (message.type === 'result') notify('on_disk', { run, wake_ups: plannedOnDisk(params.folder) });
       if (worthSending(message)) notify('message', { run, message });
-      lookForItsTitle(message);
     }
   } catch (cause) {
     error = cause.message;
@@ -453,6 +453,7 @@ const methods = {
     const session = open(params);
     session.thread = thread;
     session.choice = { model: params.model, effort: params.effort };
+    session.lookForItsTitle = looksForItsTitle(params);
     runs.set(run, session);
     try {
       const account = await session.claude.accountInfo();
@@ -484,6 +485,7 @@ const methods = {
       parent_tool_use_id: null,
       uuid: handover,
     });
+    session.lookForItsTitle();
     return {};
   },
 
