@@ -88,16 +88,17 @@ test("a build takes the DSN and the GitHub app from this clone's git settings, u
     await copyFile(DEV, join(folder, 'dev'));
     await copyFile(resolve(import.meta.dirname, 'built-in.sh'), join(folder, 'scripts/built-in.sh'));
     for (const [name, does] of Object.entries({
-      cargo: 'echo "${MEH_SENTRY_DSN-no DSN}, ${MEH_GITHUB_APP-no app}"',
+      cargo: 'echo "${MEH_SENTRY_DSN-no DSN}, ${MEH_GITHUB_APP-no app}, ${MEH_SENTRY_APP-no Sentry}"',
       mbx: 'exit 127',
       'pkg-config': 'exit 0',
       uname: 'echo Linux',
     })) await writeFile(join(folder, 'programs', name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
-    const kept = { 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME" };
-    assert.equal(builtWith({}), 'no DSN, no app');
-    assert.equal(builtWith(kept), "https://kept@example.com/1, kept it's $HOME");
-    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), ", kept it's $HOME");
-    assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), 'https://kept@example.com/1, own app');
+    const kept = { 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME", 'meh.sentryApp': 'kept' };
+    assert.equal(builtWith({}), 'no DSN, no app, no Sentry');
+    assert.equal(builtWith(kept), "https://kept@example.com/1, kept it's $HOME, kept");
+    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), ", kept it's $HOME, kept");
+    assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), 'https://kept@example.com/1, own app, kept');
+    assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), "https://kept@example.com/1, kept it's $HOME, own");
   } finally {
     await rm(folder, { recursive: true });
   }

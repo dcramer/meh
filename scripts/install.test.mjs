@@ -174,19 +174,25 @@ test("a release says what's built in, or that nothing is", () => {
   const builtIn = (...asked) => spawnSync(join(SCRIPTS, "release.sh"), ["--built-in", ...asked], { encoding: "utf8" });
   const dsn = "https://abc@o1.ingest.us.sentry.io/2";
   const app = `Ov23.one ${"0a".repeat(20)}`;
-  for (const right of [[dsn, app], ["none", "none"], [dsn, "none"]]) {
+  const sentry = "a1b2c3";
+  for (const right of [[dsn, app, sentry], ["none", "none", "none"], [dsn, "none", sentry]]) {
     const { status, stderr } = builtIn(...right);
     assert.deepEqual([status, stderr], [0, ""]);
   }
   for (const wrong of ["", " ", "o1.ingest.us.sentry.io/2", "https://o1.ingest.us.sentry.io/2", "https://abc@o1.ingest.us.sentry.io", `${dsn}\nnone`]) {
-    const { status, stderr } = builtIn(wrong, app);
+    const { status, stderr } = builtIn(wrong, app, sentry);
     assert.equal(status, 1, wrong);
     assert.match(stderr, /MEH_SENTRY_DSN has to be/);
   }
   for (const wrong of ["", "Ov23.one", `Ov23.one ${"0a".repeat(19)}`, `${app} more`, `${app}\nnone`]) {
-    const { status, stderr } = builtIn(dsn, wrong);
+    const { status, stderr } = builtIn(dsn, wrong, sentry);
     assert.equal(status, 1, wrong);
     assert.match(stderr, /MEH_GITHUB_APP has to be/);
+  }
+  for (const wrong of ["", " ", `${sentry} its-secret`, `${sentry}\nnone`]) {
+    const { status, stderr } = builtIn(dsn, app, wrong);
+    assert.equal(status, 1, wrong);
+    assert.match(stderr, /MEH_SENTRY_APP has to be/);
   }
 });
 

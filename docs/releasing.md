@@ -46,8 +46,9 @@ counts, and can't turn reports on.
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
+| **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
 
-They're built in and in no file here, so a fork never uses ours. A release stops if one is missing. The last two can be
+They're built in and in no file here, so a fork never uses ours. A release stops if one is missing. The last three can be
 `none`. Never lose both release keys: no installed meh could update again.
 
 To make a key:
@@ -62,11 +63,12 @@ gh variable set MEH_RELEASE_KEYS --body "$(scripts/release.sh --public ~/key.pem
 right away. A device trusts the old key until it has that version, and one that misses two such changes has to be
 installed again.
 
-`./dev` builds take the DSN and the GitHub app from this clone's git settings. A variable in the terminal goes first:
+`./dev` builds take the DSN and both apps from this clone's git settings. A variable in the terminal goes first:
 
 ```bash
 git config meh.sentryDsn "$(gh variable get MEH_SENTRY_DSN)"
 git config meh.githubApp "$(gh variable get MEH_GITHUB_APP)"
+git config meh.sentryApp "$(gh variable get MEH_SENTRY_APP)"
 ```
 
 ## Signing and releasing from a Mac
@@ -81,7 +83,7 @@ print or commit it). It holds:
 
 - `MAC_CERTIFICATE` (base64 `.p12` Developer ID Application certificate) and `MAC_CERTIFICATE_PASSWORD`
 - `APPLE_KEY` (base64 or raw `.p8`), `APPLE_KEY_ID`, and `APPLE_ISSUER`
-- `MEH_SENTRY_DSN` and `MEH_GITHUB_APP` (optional `SENTRY_AUTH_TOKEN` if not already logged into Sentry)
+- `MEH_SENTRY_DSN`, `MEH_GITHUB_APP` and `MEH_SENTRY_APP` (optional `SENTRY_AUTH_TOKEN` if not already logged into Sentry)
 
 Install it once on this Mac — skipping anything already configured so existing settings and tokens are never
 overridden:
@@ -95,6 +97,7 @@ sh -eu -c '
   }
   set_if_missing meh.sentryDsn "${MEH_SENTRY_DSN:-}"
   set_if_missing meh.githubApp "${MEH_GITHUB_APP:-}"
+  set_if_missing meh.sentryApp "${MEH_SENTRY_APP:-}"
   set_if_missing meh.appleKey "${APPLE_KEY_ID:-}"
   set_if_missing meh.appleIssuer "${APPLE_ISSUER:-}"
   if [ -n "${APPLE_KEY:-}" ] && [ -n "${APPLE_KEY_ID:-}" ]; then
@@ -154,8 +157,8 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
    git config meh.appleIssuer <issuer ID>
    ```
 
-2. **Set the built-in settings and Sentry upload auth** (run `git config` above for `meh.sentryDsn` and
-   `meh.githubApp`):
+2. **Set the built-in settings and Sentry upload auth** (run `git config` above for `meh.sentryDsn`,
+   `meh.githubApp` and `meh.sentryApp`):
 
    ```sh
    npx sentry@4.8.0 auth login

@@ -31,6 +31,7 @@ jobs:
           KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           DSN: ${{ vars.MEH_SENTRY_DSN }}
           GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_KEY: ${{ secrets.APPLE_KEY }}
@@ -46,7 +47,7 @@ jobs:
             echo "::error::MEH_RELEASE_KEYS isn't right: $why"
             exit 1
           fi
-          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" 2>&1); then
+          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" "$SENTRY_APP" 2>&1); then
             echo "::error::$why"
             exit 1
           fi
@@ -91,6 +92,7 @@ jobs:
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
           MAC_SIGN: ${{ env.SIGN == 'true' && '1' || '' }}
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}

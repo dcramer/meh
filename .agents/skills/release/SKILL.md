@@ -29,7 +29,7 @@ values (`SENTRY_AUTH_TOKEN` is optional and not required in the file):
 sh -eu -c '
   sh -n ~/meh_secrets.env
   set -a && . ~/meh_secrets.env && set +a
-  for key in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER MEH_SENTRY_DSN MEH_GITHUB_APP; do
+  for key in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP; do
     eval "val=\${$key:-}"
     case "$val" in
       "" | "<"*) echo "missing or placeholder: $key" ;;
@@ -51,6 +51,7 @@ sh -eu -c '
   }
   set_if_missing meh.sentryDsn "${MEH_SENTRY_DSN:-}"
   set_if_missing meh.githubApp "${MEH_GITHUB_APP:-}"
+  set_if_missing meh.sentryApp "${MEH_SENTRY_APP:-}"
   set_if_missing meh.appleKey "${APPLE_KEY_ID:-}"
   set_if_missing meh.appleIssuer "${APPLE_ISSUER:-}"
   if [ -n "${APPLE_KEY:-}" ] && [ -n "${APPLE_KEY_ID:-}" ]; then

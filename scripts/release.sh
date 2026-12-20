@@ -24,6 +24,8 @@ built_in() {
     { echo "MEH_SENTRY_DSN has to be a DSN, or none for a meh that never reports" >&2; exit 1; }
   printf '%s' "$2" | tr '\n' ' ' | grep -qxE '[A-Za-z0-9._-]+ [0-9a-f]{40}|none' ||
     { echo "MEH_GITHUB_APP has to be a client ID and its secret, or none for a meh that can't sign in to GitHub" >&2; exit 1; }
+  printf '%s' "$3" | tr '\n' ' ' | grep -qxE '[A-Za-z0-9._-]+' ||
+    { echo "MEH_SENTRY_APP has to be a client ID, or none for a meh that can't sign in to Sentry" >&2; exit 1; }
 }
 
 notice() {
@@ -42,7 +44,7 @@ notice() {
 case "${1:-}" in
   --public) public "$2"; exit ;;
   --notice) shift; notice "$@"; exit ;;
-  --built-in) built_in "$2" "$3"; exit ;;
+  --built-in) built_in "$2" "$3" "$4"; exit ;;
   --check) check "$2" "${3:-}"; exit ;;
 esac
 

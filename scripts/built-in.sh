@@ -5,3 +5,4 @@ from_this_clone() {
 }
 from_this_clone MEH_SENTRY_DSN meh.sentryDsn
 from_this_clone MEH_GITHUB_APP meh.githubApp
+from_this_clone MEH_SENTRY_APP meh.sentryApp
