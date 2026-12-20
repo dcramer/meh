@@ -45,6 +45,7 @@ mod cleaning;
 mod editing;
 mod histories;
 mod holds;
+mod naming;
 mod news;
 mod older;
 mod once;

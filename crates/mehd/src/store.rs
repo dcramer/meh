@@ -206,6 +206,8 @@ pub struct Local {
     #[serde(default)]
     pub titled: bool,
     #[serde(default)]
+    pub names_its_branch: bool,
+    #[serde(default)]
     pub wakes: u32,
     #[serde(default)]
     pub new_task_is_settled: bool,

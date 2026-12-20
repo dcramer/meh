@@ -6,6 +6,7 @@ mod hearing;
 mod host;
 mod idle;
 mod mind;
+mod naming;
 mod network;
 mod openai;
 mod real;

@@ -17,6 +17,7 @@ const TITLE_TRIES: usize = 3;
 impl Desk {
     pub async fn follow(self) {
         let mut updates = self.worker().updates();
+        self.show_branches();
         let mut titles: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             match updates.recv().await {
@@ -34,7 +35,8 @@ impl Desk {
                     self.0.limits_due.add([summary.profile]);
                 }
                 Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Ok(Update::BranchNamed) | Err(RecvError::Lagged(_)) => self.show_branches(),
+                Ok(_) => {}
                 Err(RecvError::Closed) => return,
             }
         }

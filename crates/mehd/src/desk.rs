@@ -689,7 +689,7 @@ impl Desk {
             Update::Quota { profile, readings } => {
                 vec![Report::Quota { profile, readings }]
             }
-            Update::SignIn { .. } | Update::NeedsTitle { .. } => vec![],
+            Update::SignIn { .. } | Update::NeedsTitle { .. } | Update::BranchNamed => vec![],
             Update::WaitsForYou { thread, text } => {
                 let why = Why::Failed;
                 vec![Report::Alert { thread, why, text }]

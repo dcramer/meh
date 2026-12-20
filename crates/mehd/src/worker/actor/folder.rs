@@ -1,5 +1,5 @@
 use super::{
-    super::{Cleaned, Cleanup, OnUnsaved, Result},
+    super::{Cleaned, Cleanup, OnUnsaved, Result, Update},
     Actor,
 };
 use crate::{
@@ -316,6 +316,36 @@ impl Actor {
                 }
             })
             .map_err(Into::into)
+    }
+
+    pub(super) async fn name_branch(&mut self) {
+        let has_to_wait = self.unsaved.is_some() || self.unpacking.is_some();
+        if !self.local.names_its_branch || has_to_wait {
+            return;
+        }
+        let mut local = self.next_local();
+        local.names_its_branch = false;
+        match self.branch_for_its_title().await {
+            Ok(Some(branch)) => local.worktree.branch = branch,
+            Ok(None) => return self.keep(local),
+            Err(error) => {
+                tracing::warn!("exception.message" = %error, "couldn't name a thread's branch");
+                return self.keep(local);
+            }
+        }
+        self.keep(local);
+        let _ = self.shared.updates.send(Update::BranchNamed);
+    }
+
+    async fn branch_for_its_title(&mut self) -> Result<Option<String>> {
+        let (shared, thread) = (self.shared.clone(), self.thread);
+        let has_subthreads = shared.store.with(|store| store.has_subthreads(thread))?;
+        if self.local.removed || self.summary.parent.is_some() || has_subthreads {
+            return Ok(None);
+        }
+        let (tree, title) = (self.local.worktree.clone(), self.summary.title.clone());
+        let name = move |repo: &Path| worktree::name_branch(repo, &tree, &title);
+        Ok(meh_telemetry::blocking(move || shared.in_repo(thread, name)).await???)
     }
 
     pub(super) fn unpack(&mut self) {

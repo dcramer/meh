@@ -2,12 +2,14 @@ mod chat;
 mod first_commit;
 mod for_agents;
 mod moved;
+mod naming;
 mod off_branch;
 mod submodules;
 
 use crate::{git, passage::Passage, scratch::Scratch};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, remote::github_repository};
+use naming::{is_taken, numbered};
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
@@ -21,6 +23,7 @@ pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, Source};
 pub use moved::{can_move, has_any_of, is_free, move_to, was_moved};
+pub use naming::{name_branch, slug};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -155,26 +158,6 @@ fn is_an_answer(verb: &str, code: Option<i32>) -> bool {
     }
 }
 
-pub fn slug(title: &str) -> String {
-    let mut out = String::new();
-    for c in title.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-        if out.len() >= 40 {
-            break;
-        }
-    }
-    let out = out.trim_end_matches('-');
-    if out.is_empty() {
-        "thread".to_owned()
-    } else {
-        out.to_owned()
-    }
-}
-
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     one_at_a_time(root, || {
         one_at_a_time(repo, || add(repo, root, title, from))
@@ -191,24 +174,9 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
             &format!("{from}^{{commit}}"),
         ],
     )?;
-    let slug = slug(title);
-    for n in 1.. {
-        let name = if n == 1 {
-            slug.clone()
-        } else {
-            format!("{slug}-{n}")
-        };
+    for name in numbered(&slug(title)) {
         let (branch, path) = (format!("meh/{name}"), root.join(&name));
-        let taken = git(
-            repo,
-            [
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        );
-        if taken.is_ok() || path.exists() {
+        if path.exists() || is_taken(repo, &name)? {
             continue;
         }
         let args: [&OsStr; 7] = [
@@ -1178,14 +1146,6 @@ gpgsign = false
         .unwrap();
         git(&main, ["push", "--quiet", "origin", "main"]).unwrap();
         assert_eq!(paths(&merges), ["merges.txt"]);
-    }
-
-    #[test]
-    fn slugs_are_short_and_safe() {
-        assert_eq!(slug("Fix token refresh race!"), "fix-token-refresh-race");
-        assert_eq!(slug("--upload-pack=evil ../../x"), "upload-pack-evil-x");
-        assert_eq!(slug("日本語"), "thread");
-        assert!(slug(&"long title ".repeat(20)).len() <= 40);
     }
 
     #[test]

@@ -445,6 +445,7 @@ impl Actor {
                 self.maybe_finish_reconcile().await;
             }
             self.stop_if_full().await;
+            self.name_branch().await;
             if self.looks.is_none() {
                 break;
             }
@@ -529,6 +530,7 @@ impl Actor {
             Command::Rename(title) => {
                 let title = gist::given(&title).ok_or(WorkerError::Empty)?.to_owned();
                 let mut local = self.next_local();
+                local.names_its_branch |= !local.titled;
                 local.titled = true;
                 self.commit(Change {
                     events: vec![EventKind::Renamed { title }],
@@ -933,7 +935,7 @@ impl Actor {
             return Change::default();
         }
         let mut local = self.next_local();
-        local.titled = true;
+        (local.titled, local.names_its_branch) = (true, true);
         let is_new = title != self.summary.title;
         let renamed = is_new.then_some(EventKind::Renamed { title });
         Change {
