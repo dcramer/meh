@@ -16,10 +16,14 @@ const SETTLES_WITHIN_MS = 2_500;
 const STARTS_WITHIN_MS = 700;
 const OPENS_WITHIN_MS = 3_000;
 const STILL_FOR_MS = 300;
+const STILL_ONCE_READ_MS = 150;
+const SAYS_THE_SAME_FOR_MS = 700;
+const READS_WITHIN_MS = 3_000;
 const DRAWS_WITHIN_MS = 10_000;
 const ANSWERS_ONCE_STARTED_MS = 2_000;
 const MENU_WITHIN_MS = 1_000;
 const HOLDS_FOR_S = 0.8;
+const TAPS_FOR_S = 0.05;
 const COPIES_WITHIN_MS = 200;
 const FINGER_RESTS_AFTER_MS = 120;
 const TURNS_WITHIN_MS = 300;
@@ -321,6 +325,7 @@ const chord = (name, held = []) => {
   return [...all.map((code) => key(code, DOWN)), ...all.reverse().map((code) => key(code, UP))];
 };
 const holds = (at, seconds) => [touch(at, DOWN), message(3, double(1, seconds)), touch(at, UP)];
+const taps = (at) => holds(at, TAPS_FOR_S);
 
 const endOfField = async () => {
   const all = await elements();
@@ -343,7 +348,7 @@ const pastes = async (its) => {
   for (let holding = 0; at && holding < 3; holding += 1) {
     await does(...holds(at, HOLDS_FOR_S));
     const paste = await findsPaste();
-    if (paste) return does(touch(paste, DOWN), touch(paste, UP));
+    if (paste) return does(...taps(paste));
   }
   throw new Error("The phone's keyboard can't type all of that, and it offered no Paste there. Nothing was typed. Tap a field first, or leave out emoji and the like.");
 };
@@ -447,7 +452,7 @@ const keyed = ({ key: name, text: its, held }) => {
 };
 const goesHome = async (from, to) => {
   if (from.y - to.y > EDGE) return press("home");
-  await does(touch(from, DOWN), touch(from, UP));
+  await does(...taps(from));
 };
 
 const turns = (isWide) => {
@@ -618,6 +623,7 @@ const takesPicture = async (its) => {
 };
 
 const glimpses = async () => (await takesPicture({ quality: 0.5, scale: 0.2 })).jpeg;
+const looksClosely = async () => (await takesPicture({ quality: 0.5, scale: 1 })).jpeg;
 const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
   const from = Date.now();
   let last = before ?? (await glimpses());
@@ -634,12 +640,13 @@ const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
 };
 
 const LEGACY = whole(3, 0);
-const WITH_WEB_PAGES = whole(8, 3);
+const FROM_INSIDE = whole(8, 3);
+const READ = ["AXLabel", "AXValue", "AXUniqueId", "type", "enabled", "traits", "frame", "placeholder"].map((key) => text(7, key));
 const NOT_YET = /no frontmost application/i;
 const readsOnceItCan = async (...how) => {
   for (const by = Date.now() + DRAWS_WITHIN_MS; ; await pause(STILL_FOR_MS)) {
     try {
-      return await ask("accessibility_info", LEGACY, ...how);
+      return await ask("accessibility_info", LEGACY, ...READ, ...how);
     } catch (error) {
       if (!NOT_YET.test(error.message)) throw error;
       if (Date.now() > by) throw new Error("No app is on the phone's screen yet. Call this again, or ask for a picture.");
@@ -690,7 +697,7 @@ const partsOf = (group, views) => {
   return after
     .slice(0, end < 0 ? undefined : end)
     .filter((it) => isNamed(it) && SHOWN_IN_BARS.some((trait) => it.traits.includes(trait)))
-    .map((it) => ({ ...it, type: kindInBar(it), enabled: !it.traits.includes("NotEnabled") }));
+    .map((it) => ({ ...it, type: kindInBar(it), isInBar: true, enabled: !it.traits.includes("NotEnabled") }));
 };
 const withBars = (all, views) =>
   all.flatMap((it) => {
@@ -700,14 +707,51 @@ const withBars = (all, views) =>
     return parts.length ? parts.filter((part) => !isListed(part)) : [it];
   });
 
+const SPOKEN = ["Adjustable", "AutoCorrectCandidate", "Button", "Header", "Image", "KeyboardKey", "Link", "SearchField", "StaticText", "TextEntry", "Toggle"];
+const SCROLL_BAR = /ScrollIndicator$/;
+const KINDS_FROM_INSIDE = [
+  ["TabButton", "Tab"],
+  ["Toggle", "CheckBox"],
+  ["TextEntry", "TextField"],
+  ["SearchField", "TextField"],
+  ["Link", "Link"],
+  ["Button", "Button"],
+  ["Adjustable", "Slider"],
+  ["Header", "Heading"],
+  ["StaticText", "StaticText"],
+  ["Image", "Image"],
+];
+const kindFromInside = ({ type, traits }) => KINDS_FROM_INSIDE.find(([trait]) => traits.includes(trait))?.[1] ?? type;
+const isPartOf = (it, whole) => isMiddleIn(it.frame, whole.frame) && (!it.AXLabel || it.traits.includes("Image") || whole.AXLabel?.includes(it.AXLabel));
+const listedFromInside = (views) =>
+  views
+    .filter((it) => isNamed(it) && !it.traits.includes("WebContent") && !SCROLL_BAR.test(it.type) && SPOKEN.some((trait) => it.traits.includes(trait)))
+    .reduce((all, it) => (all.some((whole) => isPartOf(it, whole)) ? all : [...all, it]), [])
+    .map((it) => ({ ...it, type: kindFromInside(it), enabled: !it.traits.includes("NotEnabled") }));
+const isBlank = (all) => all.every(({ type, frame }) => type === "Application" && !frame.width);
+
 const CONTROLS = new Set(["Button", "CheckBox", "Link", "SearchField", "Tab", "TextField"]);
 const mayCover = (one, { label, x, y }) =>
   one.isControl && one.label && one.label !== label && x > one.left && x < one.right && y > one.top && y < one.low;
-const coverOf = async (it, all) => {
+const touched = async (at, how) => (await reads(point(2, at), ...how).catch(() => []))[0];
+const coverOf = async (it, all, how) => {
   const others = it.isControl ? all.filter((other) => mayCover(other, it)) : [];
   if (!others.length) return undefined;
-  const [hit] = await reads(point(2, it)).catch(() => []);
+  const hit = await touched(it, how);
   return others.find(({ label }) => label === hit?.AXLabel)?.label;
+};
+const inTheOpen = async (it, titleBars, how) => {
+  const bar = titleBars.find(({ x, y, width, height }) => it.x >= x && it.x <= x + width && it.y <= y + height);
+  if (!bar || it.isInBar) return it;
+  const isIt = (hit) => (hit.AXLabel ?? "") === it.label && isSameFrame(hit.frame, it.frame);
+  const isOver = (hit) => hit.traits.includes("StatusBarElement") || isMiddleIn(hit.frame, bar);
+  const hit = await touched(it, how);
+  if (!hit || isIt(hit) || !isOver(hit)) return it;
+  const top = bar.y + bar.height;
+  if (it.low <= top) return undefined;
+  const shows = { ...it, top, y: Math.round((top + it.low) / 2) };
+  const below = await touched(shows, how);
+  return below && isIt(below) ? shows : undefined;
 };
 
 const frontOf = (all) => all.find(({ type }) => type === "Application")?.AXLabel?.trim();
@@ -715,38 +759,50 @@ const isLoadingIn = (all) => frontOf(all) === "Safari" && all.some(({ AXUniqueId
 const UNANSWERED = /did not respond to an accessibility request.* is ([\w.-]+?)\.?$/s;
 const sees = async () => {
   let silent;
-  const [all, views] = await Promise.all([
-    reads(),
-    reads(WITH_WEB_PAGES).catch(({ message }) => {
+  let failed;
+  const [told, views] = await Promise.all([
+    reads().catch((error) => {
+      failed = error;
+      return [];
+    }),
+    reads(FROM_INSIDE).catch(({ message }) => {
       silent = UNANSWERED.exec(message)?.[1];
       return [];
     }),
   ]);
+  if (failed && !silent && !views.length) throw failed;
+  const how = isBlank(told) ? [FROM_INSIDE] : [];
+  const all = how.length ? listedFromInside(views) : withBars(told, views);
   const isKey = ({ traits }) => traits.includes("KeyboardKey") || traits.includes("AutoCorrectCandidate");
   const bottom = Math.min(phone.height, ...all.filter(isKey).map(({ frame }) => frame.y));
   const isTypedIn = ({ traits }) => traits.includes("IsEditing");
   const isInApp = all.some(isTypedIn);
   const isInStatusBar = ({ traits }) => traits.includes("StatusBarElement");
   const isThere = (it) => isNamed(it) && it.type !== "Application" && !isKey(it) && !isInStatusBar(it);
-  const its = [...withBars(all, views), ...inPages(views)]
+  const its = [...all, ...inPages(views)]
     .filter(isThere)
-    .map(({ AXLabel, AXValue, type, enabled, traits, frame }) => {
+    .map(({ AXLabel, AXValue, placeholder, type, enabled, traits, frame, isInBar }) => {
       const left = Math.max(0, frame.x);
       const right = Math.min(phone.width, frame.x + frame.width);
       const top = Math.max(0, frame.y);
       const low = Math.min(bottom, frame.y + frame.height);
       const isWideSwitch = traits.includes("Toggle") && !traits.includes("WebContent") && right - left > WIDEST_SWITCH;
+      const knob = isWideSwitch && views.find((it) => it.traits.includes("Toggle") && it.frame.width <= WIDEST_SWITCH && isMiddleIn(it.frame, { x: left, y: top, width: right - left, height: low - top }));
+      const isEmpty = Boolean(placeholder) && placeholder === AXValue;
       return {
         label: AXLabel ?? "",
-        value: String(AXValue ?? ""),
+        value: isEmpty ? "" : String(AXValue ?? ""),
+        placeholder: isEmpty ? placeholder : "",
         kind: type ?? "",
         isOff: enabled === false,
         isChosen: traits.includes("Selected"),
         isTyping: isTypedIn({ traits }) && !(isInApp && traits.includes("WebContent")),
         isInMenu: traits.includes("MenuItem"),
         isControl: CONTROLS.has(type),
-        x: Math.round(isWideSwitch ? right - SWITCH_FROM_RIGHT : (left + right) / 2),
-        y: Math.round((top + low) / 2),
+        x: Math.round(knob ? knob.frame.x + knob.frame.width / 2 : isWideSwitch ? right - SWITCH_FROM_RIGHT : (left + right) / 2),
+        y: Math.round(knob ? knob.frame.y + knob.frame.height / 2 : (top + low) / 2),
+        frame,
+        isInBar,
         left,
         right,
         top,
@@ -754,33 +810,56 @@ const sees = async () => {
       };
     })
     .filter(({ left, right, top, low }) => left < right && top < low);
-  const found = await Promise.all(its.map(async (it) => ({ ...it, under: await coverOf(it, its) })));
-  return { all: found, isLoading: isLoadingIn(all), silent: found.length ? undefined : silent };
+  const titleBars = views.filter(({ type }) => type === "NavigationBar").map(({ frame }) => frame);
+  const open = (await Promise.all(its.map((it) => inTheOpen(it, titleBars, how)))).filter(Boolean);
+  const found = await Promise.all(open.map(async (it) => ({ ...it, under: await coverOf(it, open, how) })));
+  return { all: found, isLoading: isLoadingIn(told), silent: found.length ? undefined : silent };
+};
+const seesOnceStill = async () => {
+  const by = Date.now() + READS_WITHIN_MS;
+  let picture = await glimpses();
+  let its = await sees();
+  let readAt = Date.now();
+  let sameSince = readAt;
+  while (Date.now() - readAt < STILL_ONCE_READ_MS) {
+    const now = await glimpses();
+    if (now.equals(picture)) continue;
+    picture = now;
+    const again = await sees();
+    readAt = Date.now();
+    if (JSON.stringify(again) !== JSON.stringify(its)) sameSince = readAt;
+    its = again;
+    if (readAt - sameSince > SAYS_THE_SAME_FOR_MS || readAt > by) break;
+  }
+  return its;
 };
 const elements = async () => (await sees()).all;
 
 const short = (its) => JSON.stringify(its.length > MOST_LETTERS ? `${its.slice(0, MOST_LETTERS)}…` : its);
-const inWords = ({ label, value, kind, isOff, isChosen, isTyping, under, x, y }) =>
-  `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isChosen ? ", chosen" : ""}${isTyping ? ", has the keyboard" : ""}${under ? `, under ${short(under)}` : ""}`;
+const inWords = ({ label, value, placeholder, kind, isOff, isChosen, isTyping, under, x, y }) =>
+  `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""}${placeholder ? ` with placeholder ${short(placeholder)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isChosen ? ", chosen" : ""}${isTyping ? ", has the keyboard" : ""}${under ? `, under ${short(under)}` : ""}`;
 
 const LOCKED = "The phone is locked. Press home to wake it, then home again to unlock it.";
 const LOADING = "The page is still loading.";
+const UNCHANGED = "The screen didn't change.";
 const saysNothing = (silent) =>
   silent
     ? `${silent} doesn't answer what's on its screen. If it's still starting, look again. If not, \`xcrun simctl terminate ${phone.id} ${silent}\` and start it again, or ask for a picture and tap by place.`
-    : "Nothing on the screen says what it is. Ask for a picture.";
+    : "Nothing on the screen says what it is. Ask for a picture and tap by place.";
 const describes = async () => {
   if (phone.isLocked) return LOCKED;
-  const { all, isLoading, silent } = await sees();
+  const { all, isLoading, silent } = await seesOnceStill();
   const more = all.length - MOST_LINES;
   const lines = all.length ? all.slice(0, MOST_LINES).map(inWords) : [saysNothing(silent)];
   return [...(isLoading ? [LOADING] : []), ...lines, ...(more > 0 ? [`And ${more} more.`] : [])].join("\n");
 };
 const acts = async (does) => {
-  const before = await glimpses();
+  const [before, small] = [await looksClosely(), await glimpses()];
   await does();
-  await settles(before);
-  return describes();
+  await settles(small);
+  const now = await describes();
+  const isSame = !phone.isLocked && before.equals(await looksClosely());
+  return isSame ? `${UNCHANGED}\n${now}` : now;
 };
 const opens = async (does) => {
   const before = await glimpses();
@@ -812,7 +891,7 @@ const opensAddress = async (url) => {
     const isAnApp = front && front !== before && front !== "Safari";
     if (isAnApp) return true;
     try {
-      return inPages(await reads(WITH_WEB_PAGES)).length > 0;
+      return inPages(await reads(FROM_INSIDE)).length > 0;
     } catch ({ message }) {
       return UNANSWERED.test(message);
     }
@@ -825,10 +904,10 @@ const opensAddress = async (url) => {
 };
 
 const finds = async (label) => {
-  const { all, silent } = await sees();
+  const { all, silent } = await seesOnceStill();
   if (!all.length) throw new Error(saysNothing(silent));
   const wanted = label.toLowerCase();
-  const named = all.map((it) => ({ ...it, name: (it.label || it.value).toLowerCase() }));
+  const named = all.map((it) => ({ ...it, name: (it.label || it.value || it.placeholder).toLowerCase() }));
   const exact = named.filter(({ name }) => name === wanted);
   const found = exact.length ? exact : named.filter(({ name }) => name.includes(wanted));
   const places = new Set(found.map(({ x, y }) => `${x},${y}`));
@@ -1066,7 +1145,7 @@ const tools = {
       const at = name === undefined ? place({ x, y }) : place(await finds(name));
       if (typeof at.x !== "number" || typeof at.y !== "number") throw new Error("Give a name, or x and y.");
       phone.touched = at;
-      const once = seconds ? holds(at, seconds) : [touch(at, DOWN), touch(at, UP)];
+      const once = seconds ? holds(at, seconds) : taps(at);
       const one = [...once, message(3, double(1, 0.05))];
       return acts(() => inTurn(() => does(...Array(times).fill(one).flat())));
     },

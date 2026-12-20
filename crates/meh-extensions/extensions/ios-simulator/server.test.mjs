@@ -139,7 +139,7 @@ const COVERED = { type: "Button", AXLabel: "Screen Time", enabled: true, frame: 
 const ELEMENTS = [
   { type: "Application", AXLabel: "Toy", frame: { x: 0, y: 0, width: 402, height: 874 } },
   ...KEYBOARD,
-  { type: "TextField", AXValue: "Email", enabled: true, traits: ["TextEntry"], frame: { x: 0, y: 100, width: 402, height: 40 } },
+  { type: "TextField", AXValue: "Email", placeholder: "Email", enabled: true, traits: ["TextEntry"], frame: { x: 0, y: 100, width: 402, height: 40 } },
   { type: "CheckBox", AXLabel: "Wifi", AXValue: "0", enabled: true, traits: ["Toggle"], frame: { x: 16, y: 150, width: 370, height: 40 } },
   { type: "Button", AXLabel: "Log in", enabled: true, frame: { x: 100, y: 200, width: 100, height: 40 } },
   { type: "TextField", AXLabel: "Name", AXValue: "Ada", enabled: true, traits: ["TextEntry", "IsEditing"], frame: { x: 100, y: 300, width: 200, height: 40 } },
@@ -174,6 +174,32 @@ const VIEWS = [
 ];
 const STOP = { type: "Button", AXLabel: "Close", AXUniqueId: "StopButton", enabled: true, frame: { x: 281, y: 806, width: 18, height: 20 } };
 const SILENT = [{ type: "Application", AXLabel: null, frame: { x: 0, y: 0, width: 0, height: 0 } }];
+const row = (AXLabel, y, ...traits) => ({ type: "Button", AXLabel, enabled: true, traits: ["Button", ...traits], frame: { x: 16, y, width: 370, height: 50 } });
+const TITLE_BAR = { x: 0, y: 62, width: 402, height: 54 };
+const BACK = { type: "Button", AXLabel: "Back", enabled: true, traits: ["Button"], frame: { x: 16, y: 62, width: 44, height: 44 } };
+const TITLE = { type: "Heading", AXLabel: "Sound", enabled: true, traits: ["Header"], frame: { x: 150, y: 74, width: 100, height: 20 } };
+const CLOCK = { ...STATUS_BAR[1], frame: { x: 0, y: 0, width: 402, height: 50 } };
+const BOLD = { type: "CheckBox", AXLabel: "Bold", AXValue: "0", enabled: true, traits: ["Button", "Toggle"], frame: { x: 16, y: 200, width: 370, height: 180 } };
+const SCROLLED = [ELEMENTS[0], BACK, TITLE, row("Behind the clock", 5), row("Behind the title", 64), row("Half behind", 80), row("Ringtone", 140), BOLD];
+const inside = (it, more) => ({ ...it, enabled: null, ...more });
+const SCROLLED_INSIDE = [
+  { type: "UIView", AXLabel: null, traits: ["Scrollable"], frame: EVERYWHERE },
+  { type: "NavigationBar", AXLabel: null, traits: ["Scrollable"], frame: TITLE_BAR },
+  inside(BACK),
+  inside(TITLE, { type: "StaticText" }),
+  ...SCROLLED.slice(3, 7).flatMap((it) => [
+    inside(it, { type: "Cell" }),
+    inside(it, { type: "StaticText", traits: ["StaticText"], frame: { ...it.frame, width: 300 } }),
+    { type: "Image", AXLabel: "chevron", traits: ["Image", "Button"], frame: { ...it.frame, x: 350, width: 10 } },
+  ]),
+  inside(BOLD, { type: "Switch" }),
+  { type: "Switch", AXLabel: null, AXValue: "0", traits: ["Button", "Toggle"], frame: { x: 305, y: 340, width: 63, height: 28 } },
+  { type: "_UIScrollViewScrollIndicator", AXLabel: "Vertical scroll bar", AXValue: "0%", traits: ["Adjustable"], frame: { x: 369, y: 116, width: 30, height: 700 } },
+];
+const ON_TOP = [CLOCK, { ...TITLE, frame: TITLE_BAR }, TITLE, BACK];
+const SLIDES_FOR_MS = 500;
+const SLIDING = [ELEMENTS[0], { ...row("General", 400), frame: { x: -118, y: 400, width: 370, height: 50 } }, row("About", 400)];
+const ARRIVED = [ELEMENTS[0], BACK, row("About", 400)];
 const NO_ANSWER = "The application with pid 7 did not respond to an accessibility request before it timed out. Pid 7 is com.example.toy.";
 
 const pretendIdb = (...args) => {
@@ -198,8 +224,21 @@ const pretendIdb = (...args) => {
   };
   const isHome = () => Date.now() > homeAt && !existsSync(join(FOLDER, "page-at"));
   const isBefore = (name) => existsSync(join(FOLDER, name)) && Date.now() < Number(readFileSync(join(FOLDER, name), "utf8"));
+  const sinceSlide = () => Date.now() - Number(readFileSync(join(FOLDER, "slides-at"), "utf8"));
+  const hasSlid = () => sinceSlide() > SLIDES_FOR_MS;
+  const looks = () => {
+    if (!existsSync(join(FOLDER, "slides-at"))) return isHome() ? "home" : "still";
+    return hasSlid() ? "arrived" : sinceSlide() > 0 ? `sliding ${sinceSlide()}` : "still";
+  };
   const isIn = ({ frame }, x, y) => x >= frame.x && x < frame.x + frame.width && y >= frame.y && y < frame.y + frame.height;
   const seen = (asked) => {
+    if (existsSync(join(FOLDER, "slides-at"))) return asked[8] === 3 ? [] : hasSlid() ? ARRIVED : SLIDING;
+    if (existsSync(join(FOLDER, "scrolled"))) {
+      const isBlank = existsSync(join(FOLDER, "blank"));
+      if (!asked[2]) return asked[8] === 3 ? SCROLLED_INSIDE : isBlank ? SILENT : SCROLLED;
+      const [x, y] = Object.values(decode(asked[2]));
+      return isBlank && asked[8] !== 3 ? [] : (ON_TOP.findLast((it) => isIn(it, x, y)) ?? SCROLLED.slice(1).find((it) => isIn(it, x, y)));
+    }
     if (asked[2]) {
       const [x, y] = Object.values(decode(asked[2]));
       const layers = existsSync(join(FOLDER, "tabs")) ? [TABBED, VIEWS] : [seen({ 8: 3 }), seen({})];
@@ -216,7 +255,7 @@ const pretendIdb = (...args) => {
     return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
   };
   const answers = {
-    screenshot: () => Buffer.concat([bytes(1, jpeg(isHome() ? "home" : "still")), bytes(4, isWide() ? size(2622, 1206) : size(1206, 2622)), double(5, 3)]),
+    screenshot: () => Buffer.concat([bytes(1, jpeg(looks())), bytes(4, isWide() ? size(2622, 1206) : size(1206, 2622)), double(5, 3)]),
     accessibility_info: (asked) => bytes(1, Buffer.from(JSON.stringify(seen(asked)))),
     hid: () => Buffer.alloc(0),
   };
@@ -254,7 +293,8 @@ const pretendIdb = (...args) => {
         } else if (method === "video_stream") notes({ [stream.isFilm ? "film" : "video"]: "off" });
       }
     });
-    stream.on("end", () => {
+    stream.on("end", async () => {
+      if (method === "accessibility_info" && existsSync(join(FOLDER, "slides-at"))) await new Promise((done) => setTimeout(done, Math.max(0, 30 - sinceSlide())));
       if (method === "accessibility_info" && isBefore("app-at")) {
         refused = { "grpc-status": "13", "grpc-message": "The%20service%20named%20no%20frontmost%20application" };
       }
@@ -361,6 +401,7 @@ const tests = () => {
       await new Promise((done) => setTimeout(done, 5));
     }
   };
+  const tap = (at) => [`down ${at}`, "wait 0.05", `up ${at}`];
   const events = () => log().flatMap(({ hid }) => hid ?? []);
   const sees = async (does) => {
     const already = events().length;
@@ -428,7 +469,7 @@ const tests = () => {
     assert.equal(
       await works("look"),
       [
-        'TextField "" = "Email" at 201,120',
+        'TextField "" with placeholder "Email" at 201,120',
         'CheckBox "Wifi" = "0" at 354,170',
         'Button "Log in" at 150,220',
         'TextField "Name" = "Ada" at 200,320, has the keyboard',
@@ -443,9 +484,9 @@ const tests = () => {
     const { content } = await call("look", { picture: true });
     assert.deepEqual([content.type, content.mimeType], ["image", "image/jpeg"]);
     const tapped = await sees(() => works("tap", { name: "log in" }));
-    await tapped("down 150,220", "up 150,220", "wait 0.05");
+    await tapped(...tap("150,220"), "wait 0.05");
     const field = await sees(() => works("tap", { name: "email" }));
-    await field("down 201,120", "up 201,120", "wait 0.05");
+    await field(...tap("201,120"), "wait 0.05");
     assert.match((await call("tap", { name: "Remove" })).text, /2 fit "Remove".*50,420.*50,520/s);
     assert.match((await call("tap", { name: "Sign up" })).text, /Nothing is called "Sign up".*Log in/s);
     assert.match((await call("tap", { x: 500, y: 1 })).text, /402 by 874/);
@@ -469,8 +510,51 @@ const tests = () => {
       ].join("\n"),
     );
     const tapped = await sees(() => works("tap", { name: "Recents" }));
-    await tapped("down 115,822", "up 115,822", "wait 0.05");
+    await tapped(...tap("115,822"), "wait 0.05");
     rmSync(join(folder, "tabs"));
+  });
+
+  const SOUND = [
+    'Button "Back" at 38,84',
+    'Heading "Sound" at 200,84',
+    'Button "Half behind" at 201,123',
+    'Button "Ringtone" at 201,165',
+    'CheckBox "Bold" = "0" at 337,354',
+  ].join("\n");
+
+  test("a row behind the title bar is left out, or tapped where it shows", async () => {
+    writeFileSync(join(folder, "scrolled"), "");
+    assert.equal(await works("look"), SOUND);
+    assert.match((await call("tap", { name: "Behind the title" })).text, /Nothing is called/);
+    const tapped = await sees(() => works("tap", { name: "Half behind" }));
+    await tapped(...tap("201,123"), "wait 0.05");
+    rmSync(join(folder, "scrolled"));
+  });
+
+  test("a switch is tapped where it is in its row", async () => {
+    writeFileSync(join(folder, "scrolled"), "");
+    const tapped = await sees(() => works("tap", { name: "Bold" }));
+    await tapped(...tap("337,354"), "wait 0.05");
+    rmSync(join(folder, "scrolled"));
+  });
+
+  test("an app that says nothing to the outside is read from the inside", async () => {
+    for (const its of ["scrolled", "blank"]) writeFileSync(join(folder, its), "");
+    assert.equal(await works("look"), SOUND);
+    const tapped = await sees(() => works("tap", { name: "Ringtone" }));
+    await tapped(...tap("201,165"), "wait 0.05");
+    for (const its of ["scrolled", "blank"]) rmSync(join(folder, its));
+  });
+
+  test("a page that slides in late is waited for", async () => {
+    writeFileSync(join(folder, "slides-at"), `${Date.now() + 1500}`);
+    assert.equal(await works("tap", { x: 201, y: 425 }), 'Button "Back" at 38,84\nButton "About" at 201,425');
+    rmSync(join(folder, "slides-at"));
+  });
+
+  test("a tap that changes nothing says so", async () => {
+    assert.match(await works("tap", { x: 200, y: 600 }), /^The screen didn't change\.\nTextField/);
+    assert.doesNotMatch(await works("look"), /didn't change/);
   });
 
   test("an app that never answers is named, without waiting for it", async () => {
@@ -528,7 +612,7 @@ const tests = () => {
     await typed("text héllo", "down key 40", "up key 40");
     const pasted = await sees(() => works("type", { text: "🎉" }));
     const hold = ["down 241,328", "wait 0.8", "up 241,328"];
-    await pasted("text 🎉", ...hold, ...hold, "down 100,270", "up 100,270");
+    await pasted("text 🎉", ...hold, ...hold, ...tap("100,270"));
     assert.deepEqual(log().findLast(({ copied }) => copied), { copied: "🎉" });
     writeFileSync(join(folder, "no-menu"), "");
     const { text, isError } = await call("type", { text: "🎉" });
@@ -663,7 +747,7 @@ const tests = () => {
       await until(() => events().at(-1) === "down 10,20");
       await works("tap", { x: 1, y: 2 });
     });
-    await both("down 10,20", "up 10,20", "down 1,2", "up 1,2", "wait 0.05");
+    await both("down 10,20", "up 10,20", ...tap("1,2"), "wait 0.05");
     mouse("up", 10, 20);
   });
 
@@ -679,7 +763,7 @@ const tests = () => {
     await home("down button 1", "up button 1");
     const tapped = await sees(() => mouse("down", 200, 870));
     mouse("up", 200, 869);
-    await tapped("down 200,870", "up 200,870");
+    await tapped(...tap("200,870"));
   });
 
   test("keys, paste and copy work as on a computer", async () => {
@@ -704,7 +788,7 @@ const tests = () => {
     const pasted = await sees(() => tell({ do: "text", text: "words" }));
     await pasted("text words");
     const lines = await sees(() => tell({ do: "text", text: "two\nlines" }));
-    await lines("down 241,328", "wait 0.8", "up 241,328", "down 100,270", "up 100,270");
+    await lines("down 241,328", "wait 0.8", "up 241,328", ...tap("100,270"));
     tell({ do: "copy", cut: false });
     await until(() => said.some(({ copied }) => copied === "selected"));
   });
