@@ -53,7 +53,7 @@ pub struct Composer {
     pub field: Entity<TextareaState>,
     placeholder: String,
     attached: Vec<Attached>,
-    pub start: Start,
+    start: Start,
     put_away: BTreeMap<String, Vec<Attached>>,
     skills: skills::Skills,
 }
@@ -111,6 +111,10 @@ impl Composer {
             put_away: BTreeMap::new(),
             skills: skills::Skills::default(),
         }
+    }
+
+    pub fn start(&self) -> &Start {
+        &self.start
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Shell>) {
@@ -186,18 +190,34 @@ impl Shell {
     ) {
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
-        self.composer.start = self.composer.start.for_project(&hub.index, project, last);
+        let start = self.composer.start.for_project(&hub.index, project, last);
         self.at = At::New(Some(project));
+        self.start_with(|its| *its = start, window, cx);
         self.remember_project(project, cx);
         self.side_opened(window, cx);
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
-        self.offer_skills(window, cx);
         cx.notify();
     }
 
-    pub fn pick_place(&mut self, on: Where, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.start.pick_place(on);
+    pub fn start_on_if_it_can(&mut self, on: Where, window: &mut Window, cx: &mut Context<Self>) {
+        let mut start = self.composer.start.clone();
+        start.pick_place(on);
+        if let At::New(Some(project)) = self.at {
+            let hub = self.hub.read(cx);
+            let last = hub.prefs.last_place.get(&project);
+            start = start.for_project(&hub.index, project, last);
+        }
+        self.start_with(|its| *its = start, window, cx);
+    }
+
+    pub fn start_with(
+        &mut self,
+        change: impl FnOnce(&mut Start),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.composer.start);
         self.offer_skills(window, cx);
         cx.notify();
     }
@@ -208,7 +228,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.composer.start.pick_profile(profile);
+        self.start_with(|start| start.pick_profile(profile), window, cx);
         let state = &self.hub.read(cx).index.state;
         let its_chats = match self.at {
             At::New(Some(project)) if state.is_for_chats(project) => state.chats_of(profile),
@@ -217,7 +237,6 @@ impl Shell {
         if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
             self.change_project(chats, window, cx);
         }
-        self.offer_skills(window, cx);
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -259,8 +278,9 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
-        if self.composer.start.complete(&hub.index, project, last) {
-            self.offer_skills(window, cx);
+        let mut start = self.composer.start.clone();
+        if start.complete(&hub.index, project, last) {
+            self.start_with(|its| *its = start, window, cx);
         }
     }
 

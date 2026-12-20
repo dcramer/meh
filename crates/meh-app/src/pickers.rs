@@ -88,7 +88,7 @@ impl Shell {
             let base = Line {
                 icon: Some(logos::place(hub, &on)),
                 title: place.name,
-                on: self.composer.start.on.as_ref() == Some(&on),
+                on: self.composer.start().on.as_ref() == Some(&on),
                 ..Line::default()
             };
             match place.refused {
@@ -96,7 +96,7 @@ impl Shell {
                 None => Line {
                     detail: place.about,
                     then: Some(then(move |shell, window, cx| {
-                        shell.pick_place(on.clone(), window, cx);
+                        shell.start_with(|start| start.pick_place(on.clone()), window, cx);
                     })),
                     ..base
                 },
@@ -132,14 +132,14 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let now = meh_client::now_ms();
-        let on = self.composer.start.on.as_ref();
+        let on = self.composer.start().on.as_ref();
         let place = match on {
             Some(Where::Computer { id }) => hub.device_name(*id),
             Some(Where::Tag { tag }) => format!("any {tag} device"),
             _ => "any device".to_owned(),
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
-        let now_on = self.composer.start.profile;
+        let now_on = self.composer.start().profile;
         let past = hub.usage.known();
         let spent = |id| past.and_then(|past| usage::spent(&hub.index, &past.used, id, now));
         let mut lines = vec![];
@@ -225,7 +225,7 @@ impl Shell {
             At::Thread(thread) => index.threads.get(&thread).map_or(vec![], |listed| {
                 agents::offered_on(index, listed.worker, profile)
             }),
-            At::New(Some(project)) => self.composer.start.offered(index, project),
+            At::New(Some(project)) => self.composer.start().offered(index, project),
             _ => vec![],
         };
         let now = meh_client::now_ms();
@@ -238,8 +238,8 @@ impl Shell {
             right: offer.aside(now),
             off: offer.room.is_out(),
             on: offer.is_chosen,
-            ..Line::new(offer.model.name.clone(), move |shell, _, cx| {
-                shell.switch_model(&offer, cx)
+            ..Line::new(offer.model.name.clone(), move |shell, window, cx| {
+                shell.switch_model(&offer, window, cx)
             })
         };
         let front = menu.front.into_iter().enumerate();
@@ -299,21 +299,21 @@ impl Shell {
         Some(notes.into_any_element())
     }
 
-    fn switch_model(&mut self, to: &Offer, cx: &mut Context<Self>) {
+    fn switch_model(&mut self, to: &Offer, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(words) = to.effort_changed() {
             self.cant(words, cx);
         }
-        self.choose_model(to.choice.clone(), cx);
+        self.choose_model(to.choice.clone(), window, cx);
     }
 
-    fn choose_model(&mut self, choice: ModelChoice, cx: &mut Context<Self>) {
+    fn choose_model(&mut self, choice: ModelChoice, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::Thread(thread) => {
                 if self.choice(cx).as_ref() != Some(&choice) {
                     self.tell(ChooseModel { thread, choice }, cx);
                 }
             }
-            At::New(_) => self.composer.start.pick_model(choice),
+            At::New(_) => self.start_with(|start| start.pick_model(choice), window, cx),
             _ => {}
         }
         cx.notify();
@@ -324,8 +324,8 @@ fn effort_line(efforts: Vec<Effort>) -> Line {
     let level = |effort: Effort| Line {
         on: effort.is_chosen,
         right: if effort.is_usual { "Default" } else { "" }.into(),
-        ..Line::new(effort.name, move |shell, _, cx| {
-            shell.choose_model(effort.choice.clone(), cx)
+        ..Line::new(effort.name, move |shell, window, cx| {
+            shell.choose_model(effort.choice.clone(), window, cx)
         })
     };
     let words = "Higher effort is more thorough, but it's slower and uses more.";

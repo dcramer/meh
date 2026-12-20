@@ -228,8 +228,7 @@ impl Shell {
         match (suiting.is_empty(), state.profiles.get(&id)) {
             (false, _) => {
                 self.go(At::New(project), window, cx);
-                self.composer.start.pick_profile(id);
-                cx.notify();
+                self.start_with(|start| start.pick_profile(id), window, cx);
             }
             (
                 true,

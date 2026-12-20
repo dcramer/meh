@@ -32,7 +32,7 @@ pub struct Making {
 
 impl Shell {
     pub fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = match self.composer.start.on {
+        let on = match self.composer.start().on {
             Some(Where::Computer { id }) => Some(id),
             _ => None,
         };

@@ -136,7 +136,7 @@ impl Shell {
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let is_online = |id: &DeviceId, hub: &Hub| hub.index.device(*id).is_online();
         let hub = self.hub.read(cx);
-        let here = match (self.at, &self.composer.start.on) {
+        let here = match (self.at, &self.composer.start().on) {
             (At::New(Some(project)), Some(on)) => place::sign_in_at(&hub.index, project, on),
             _ => self.worker(cx),
         };

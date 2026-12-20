@@ -1355,7 +1355,7 @@ impl Shell {
             return;
         }
         if matches!(self.at, At::New(_)) {
-            self.composer.start.on = Some(Where::Computer { id: worker });
+            self.start_on_if_it_can(Where::Computer { id: worker }, window, cx);
         }
     }
 }

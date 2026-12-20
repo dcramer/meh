@@ -169,18 +169,18 @@ impl Shell {
         if let Some((icon, name)) = project {
             chips.push(Chip::new("project", Lead::Icon(icon), name).opens(Kind::Projects));
         }
-        let place = match (self.at, &self.composer.start.on) {
+        let place = match (self.at, &self.composer.start().on) {
             (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),
             (At::New(_), None) => Some("Choose a device".to_owned()),
             _ => None,
         };
         if let Some(name) = place {
-            let icon = match &self.composer.start.on {
+            let icon = match &self.composer.start().on {
                 Some(on) => logos::place(hub, on),
                 None => "monitor",
             };
             let mut chip = Chip::new("where", Lead::Icon(icon), name);
-            if self.composer.start.on.is_some() {
+            if self.composer.start().on.is_some() {
                 chip.name = format!("Runs on {}", chip.words);
             }
             if shorter(Fit::IconForPlace) {

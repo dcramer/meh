@@ -129,7 +129,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let profile = index.state.profiles.get(&id)?;
-        if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start.on)
+        if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start().on)
             && !compose::is_signed_in_at(index, project, id, on)
         {
             return None;

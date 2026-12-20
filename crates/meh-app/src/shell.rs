@@ -859,7 +859,7 @@ impl Shell {
     }
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let start = &self.composer.start;
+        let start = self.composer.start();
         let picked = start.profile.filter(|_| start.picked.profile);
         let picked = picked.filter(|_| matches!(self.at, At::New(_)));
         let chats = compose::usual_chats(&self.hub.read(cx).index, picked);

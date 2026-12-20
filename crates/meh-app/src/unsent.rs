@@ -93,7 +93,7 @@ impl Shell {
             }
         }
         self.leave_unstarted(unsent.thread(), start.project, window, cx);
-        self.composer.start = again;
+        self.start_with(|start| *start = again, window, cx);
         let at = At::New(Some(start.project));
         self.put_back(at, &text.join("\n\n"), attached, window, cx);
         self.keep_now(cx);
