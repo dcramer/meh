@@ -99,7 +99,7 @@ use trying::Trials;
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
-const FOLDERS_AT_ONCE: usize = 8;
+const THREADS_AT_ONCE: usize = 8;
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -1082,7 +1082,12 @@ impl Desk {
             }
             ForThread::UnsavedFolders(unsaved) => {
                 answer(unsaved, async |_| {
-                    fine(self.unsaved_among(self.with_family(thread)).await)
+                    let its = self.with_family(thread).into_iter();
+                    let is_open = |id: &ThreadId| {
+                        let summary = self.0.worker.summary(*id);
+                        summary.is_ok_and(|summary| summary.archived.is_none())
+                    };
+                    fine(self.unsaved_among(its.filter(is_open)).await)
                 })
                 .await
             }
@@ -1193,17 +1198,32 @@ impl Desk {
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
         self.0.proxy.forget(thread);
-        for child in self.family(thread)? {
-            if self.0.worker.summary(child)?.archived.is_none() {
-                self.0.worker.archive(child, Archived::WithParent).await?;
-                self.0.proxy.forget(child);
-            }
+        let mut above = BTreeSet::from([thread]);
+        while !above.is_empty() {
+            let all = self.0.worker.all()?.into_iter();
+            let below = all.filter_map(|(id, (_, summary))| {
+                let is_below = above.contains(&summary.parent?);
+                is_below.then_some((id, summary.archived.is_none()))
+            });
+            let below: Vec<_> = below.collect();
+            let open = below.iter().filter(|(_, is_open)| *is_open);
+            let archived = self.each_of(open.map(|(id, _)| *id), |desk, child| async move {
+                desk.0.worker.archive(child, Archived::WithParent).await?;
+                desk.0.proxy.forget(child);
+                Ok::<_, WorkerError>(())
+            });
+            archived.await.into_iter().collect::<Result<(), _>>()?;
+            above = below.into_iter().map(|(id, _)| id).collect();
         }
         Ok(())
     }
 
     async fn put_away(&self, thread: ThreadId, drop_folders: &[UnsavedFolder]) -> PutAway {
-        let threads = self.with_family(thread);
+        if drop_folders.is_empty() {
+            return PutAway::default();
+        }
+        let mut threads = self.with_family(thread);
+        threads.retain(|id| drop_folders.iter().any(|agreed| agreed.thread == *id));
         let mut unsaved = vec![];
         for folder in self.unsaved_among(threads.iter().copied()).await {
             let can_go = drop_folders
@@ -1232,24 +1252,34 @@ impl Desk {
         &self,
         threads: impl IntoIterator<Item = ThreadId>,
     ) -> Vec<UnsavedFolder> {
-        let room = Arc::new(Semaphore::new(FOLDERS_AT_ONCE));
-        let mut looking = JoinSet::new();
+        let found = self.each_of(threads, |desk, thread| async move {
+            let folder = desk.0.worker.unsaved_folder(thread).await;
+            folder.unwrap_or_else(|error| {
+                tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if a thread's work is saved");
+                None
+            })
+        });
+        found.await.into_iter().flatten().collect()
+    }
+
+    async fn each_of<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
+        &self,
+        threads: impl IntoIterator<Item = ThreadId>,
+        work: impl Fn(Self, ThreadId) -> F,
+    ) -> Vec<T> {
+        let room = Arc::new(Semaphore::new(THREADS_AT_ONCE));
+        let mut working = JoinSet::new();
         for (at, thread) in threads.into_iter().enumerate() {
-            let (desk, room) = (self.clone(), room.clone());
-            let look = async move {
+            let (room, work) = (room.clone(), work(self.clone(), thread));
+            let work = async move {
                 let _room = room.acquire().await;
-                let folder = desk.0.worker.unsaved_folder(thread).await;
-                let folder = folder.unwrap_or_else(|error| {
-                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if a thread's work is saved");
-                    None
-                });
-                (at, folder)
+                (at, work.await)
             };
-            looking.spawn(look.in_current_span());
+            working.spawn(work.in_current_span());
         }
-        let mut found = looking.join_all().await;
-        found.sort_unstable_by_key(|(at, _)| *at);
-        found.into_iter().filter_map(|(_, folder)| folder).collect()
+        let mut done = working.join_all().await;
+        done.sort_unstable_by_key(|(at, _)| *at);
+        done.into_iter().map(|(_, done)| done).collect()
     }
 
     fn with_family(&self, thread: ThreadId) -> Vec<ThreadId> {

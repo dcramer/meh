@@ -1347,9 +1347,61 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
     };
     let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
     assert_eq!(put_away.unsaved, [changed(below)]);
-    assert_eq!(look().await, [changed(below)]);
+    assert_eq!(look().await, [], "it's archived, so it was looked at");
     let kept = |index: &Index| index.workers[&remote.worker].threads.unsaved == [changed(below)];
     until(&mut news, &mut index, kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archiving_passes_over_the_subthreads_that_already_are() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let top = remote.start("Fix the race").await;
+    let done = remote.start_below(Some(top), "Write tests").await;
+    let below_done = remote.start_below(Some(done), "Find old tests").await;
+    let open = remote.start_below(Some(top), "Write docs").await;
+    let all = [top, done, below_done, open];
+    let finished = |index: &Index| {
+        all.iter().all(|id| {
+            let listed = index.threads.get(id);
+            listed
+                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
+        })
+    };
+    until(&mut news, &mut index, finished).await;
+    let worker = remote.desk.worker();
+    for id in all {
+        let folder = worker.local(id).unwrap().worktree.path;
+        std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
+    }
+    worker.archive(done, Archived::ByHand).await.unwrap();
+    let before = worker.summary(done).unwrap();
+
+    let path = format!("/v1/threads/{top}");
+    let look = json!({"do": "unsaved_folders"});
+    let unsaved: Vec<UnsavedFolder> = remote.app.post(&path, &look).await.unwrap();
+    let mut looked_at: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
+    looked_at.sort_unstable();
+    let mut wanted = [top, below_done, open];
+    wanted.sort_unstable();
+    assert_eq!(looked_at, wanted);
+
+    let archive = ThreadCommand::Archive {
+        drop_folders: vec![],
+    };
+    let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
+    assert_eq!(put_away, PutAway::default());
+    let archived = |id| worker.summary(id).unwrap().archived;
+    let along = Some(Archived::WithParent);
+    assert_eq!(
+        all.map(archived),
+        [Some(Archived::ByHand), Some(Archived::ByHand), along, along]
+    );
+    assert_eq!(
+        worker.summary(done).unwrap(),
+        before,
+        "nothing was done to it"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

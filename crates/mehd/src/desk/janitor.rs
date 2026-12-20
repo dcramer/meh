@@ -236,32 +236,37 @@ impl Desk {
             }
         }
         archived.sort_unstable();
-        for (at_ms, thread, project) in &archived {
-            let (at_ms, thread) = (*at_ms, *thread);
+        let unsaved = self.unsaved_among(archived.iter().map(|it| it.1)).await;
+        let stays: BTreeSet<_> = unsaved.iter().map(|it| it.thread).collect();
+        self.set_info(|info| info.threads.unsaved = unsaved);
+        for (at_ms, thread, project) in archived {
             if !folder_can_go(at_ms, now_ms()) {
                 break;
             }
+            let on_unsaved = on_unsaved(at_ms, now_ms());
+            if on_unsaved == OnUnsaved::Keep && stays.contains(&thread) {
+                continue;
+            }
             let cleanup = state
                 .projects
-                .get(project)
+                .get(&project)
                 .and_then(|p| p.setup.cleanup.clone());
             let merged = self
                 .known_pr(thread)
                 .filter(|pr| pr.state == PrState::Merged);
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
-            let on_unsaved = on_unsaved(at_ms, now_ms());
             let cleaned = self.worker().clean(thread, cleanup, merged_at, on_unsaved);
             match cleaned.await {
-                Ok(Cleanup::Removed) => self.has_removed_the_folder_of(thread),
+                Ok(Cleanup::Removed) => {
+                    self.has_removed_the_folder_of(thread);
+                    self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
+                }
                 Ok(_) => {}
                 Err(error) => {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
                 }
             }
         }
-        let threads = archived.into_iter().map(|(_, thread, _)| thread);
-        let unsaved = self.unsaved_among(threads).await;
-        self.set_info(|info| info.threads.unsaved = unsaved);
         Ok(())
     }
 }
