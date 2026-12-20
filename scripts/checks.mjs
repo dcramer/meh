@@ -18,7 +18,7 @@ const ALSO_READ_BY = [
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
   { files: /^web\/conversation\/(src\/proto\.ts|src\/column\.css|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
-  { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/|examples\/)/, crates: ['mehd'] },
+  { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/|extensions\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
@@ -153,8 +153,8 @@ async function check(changes) {
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
-  if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/examples/browser/server.test.mjs']));
-  if (crates.has('meh-extensions')) tests.push(run('the iOS simulator extension', ['node', '--test', 'crates/meh-extensions/examples/ios-simulator/server.test.mjs']));
+  if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/extensions/browser/server.test.mjs']));
+  if (crates.has('meh-extensions')) tests.push(run('the iOS simulator extension', ['node', '--test', 'crates/meh-extensions/extensions/ios-simulator/server.test.mjs']));
   if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);

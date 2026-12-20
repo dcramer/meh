@@ -21,7 +21,7 @@ macro_rules! offered {
 macro_rules! from {
     ($folder:literal, $file:literal) => {
         include_str!(concat!(
-            "../../../../../meh-extensions/examples/",
+            "../../../../../meh-extensions/extensions/",
             $folder,
             "/",
             $file

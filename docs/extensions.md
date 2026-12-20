@@ -43,7 +43,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 
 | | |
 | --- | --- |
-| **The engine and `meh.d.ts`,** Changes and Files, the starter and the examples | `crates/meh-extensions` |
+| **The engine and `meh.d.ts`,** the extensions meh ships, the starter and the examples | `crates/meh-extensions` |
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
 | **What's offered, kept and updated** | `gateway/components/extensions/` |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |

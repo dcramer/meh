@@ -772,15 +772,16 @@ fn the_specs_server_is_the_one_our_browser_brings() {
     let its = its.filter_map(|rest| rest.split("```").next());
     let its: Vec<_> = its.filter(|it| it.contains("mcpServers")).collect();
     let [shown] = its[..] else { panic!("{its:?}") };
-    let browser = Program::read(include_str!("../examples/browser/mcp.json"));
+    let browser = Program::read(include_str!("../extensions/browser/mcp.json"));
     assert_eq!(Program::read(shown), browser);
 }
 
 #[test]
-fn every_example_and_so_all_that_the_gateway_offers_can_be_kept() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+fn all_that_meh_ships_and_every_example_can_be_kept() {
+    let all = Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |file: PathBuf| fs::read_to_string(file).ok();
-    let folders = fs::read_dir(examples).unwrap().map(|it| it.unwrap().path());
+    let folders = ["extensions", "examples"].map(|its| fs::read_dir(all.join(its)).unwrap());
+    let folders = folders.into_iter().flatten().map(|it| it.unwrap().path());
     let kept = folders.map(|folder| {
         let manifest = read(folder.join(extension::MANIFEST)).unwrap();
         let mut package = Package::new(manifest, read(folder.join(CODE)).unwrap_or_default());
@@ -796,7 +797,9 @@ fn every_example_and_so_all_that_the_gateway_offers_can_be_kept() {
         kept,
         [
             "own:browser",
+            "own:changes",
             "own:coverage",
+            "own:files",
             "own:ios-simulator",
             "own:leftovers"
         ]
