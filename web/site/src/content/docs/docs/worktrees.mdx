@@ -56,8 +56,7 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
   thread.
 - **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come
   back empty. You can choose another time, or a size limit, under **Settings > Advanced**.
-- **A finished thread's worktree goes too,** a day after anyone last worked in it, or sooner when the device's disk is low. Your next
-  message brings it back from a snapshot, without what git ignores. Choose another time or a size limit under **Advanced**.
+- **A finished thread's worktree goes too,** once nobody has used it for a while. The [janitor](/docs/janitor/) sees to that.
 
 When you archive a thread with unsaved work, the app asks first. **Delete its worktree too** is ticked. That loses
 changes that aren't committed, and what only the worktree or its submodules have. Untick it if you aren't sure.

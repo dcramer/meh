@@ -1,4 +1,4 @@
-use super::folder_can_go;
+use super::archived::folder_can_go;
 use crate::{
     desk::Desk,
     load, log_error,
@@ -164,7 +164,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desk::janitor::tests::{HOUR, a_wait, thread};
+    use crate::desk::janitor::archiving::tests::{HOUR, a_wait, thread};
     use meh_proto::{event::Archived, id::QuestionId, thread::WaitsForYou};
     use meh_testing::Pretend as _;
 

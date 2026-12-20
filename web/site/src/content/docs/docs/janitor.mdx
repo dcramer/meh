@@ -1,0 +1,45 @@
+---
+title: Janitor
+description: Agents leave a lot behind. The janitor cleans up after them, so you don't have to.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
+
+<Plate name="broom" alt="A broom sweeps up a heap of stars. A moon with a bored face is among them." />
+
+Each thread has its own worktree, and an agent fills it with build output, packages and test data. Extensions leave more, such as
+simulators. On every [worker](/docs/worker/), a janitor puts away what's no longer used.
+
+<Route
+  wanes
+  stops={[
+    { name: "At work", text: "Everything stays" },
+    { name: "Finished", text: "Left unused for a while" },
+    { name: "Put away", text: "Its worktree and simulators go", say: "Merged, or archived by you", isLong: true },
+    { name: "Archived", text: "Later, its output and pictures go too" },
+    { name: "Kept", text: "The conversation and branches" },
+  ]}
+  turns={[
+    { from: 2, to: 1, name: "You send a message", text: "The worktree comes back" },
+  ]}
+/>
+
+## What it leaves alone
+
+- **A thread that isn't done:** one that runs, waits for something or needs you.
+- **A thread you're using:** one that's pinned, or open on your screen.
+- **Work that would be lost.** What isn't committed goes in a snapshot first. Where a snapshot would miss some,
+  [the worktree stays](/docs/worktrees/#deleting-it-without-losing-work).
+
+What git ignores isn't in a snapshot, such as `.env` or a local database. Pin a thread that needs those.
+
+## When a disk fills up
+
+Then it doesn't wait. Archived threads' worktrees go first, then finished ones', least recently used first, until there's room.
+**Settings > Advanced** has the times, and a size limit if you want one.
+
+## What it did
+
+A device's page in **Settings > Devices** shows what takes up its disk, when each of the biggest threads goes, and what was
+cleaned up and why. If threads often come back, give them more time.

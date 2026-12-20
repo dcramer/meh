@@ -1,0 +1,61 @@
+use crate::{desk::Desk, worker::WorkerError};
+use meh_thread::WORKTREE_STAYS_ARCHIVED_MS;
+use std::{collections::HashSet, path::Path, time::Duration};
+
+const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
+
+impl Desk {
+    pub async fn clean_chats(&self) -> Result<(), WorkerError> {
+        let used = self.worker().look_up(|reads| reads.repos_of_chats())?;
+        let used: HashSet<_> = used.into_iter().collect();
+        let folder = self.home().chat_repositories();
+        let clean = move || {
+            remove_unused(&folder, |one| {
+                (!used.contains(one)).then_some(MAY_BE_STARTING)
+            })
+        };
+        Ok(meh_telemetry::blocking(clean).await??)
+    }
+
+    pub async fn clean_files(&self) -> Result<(), WorkerError> {
+        let files = self.home().files();
+        let there = files.clone();
+        let there = meh_telemetry::blocking(move || there.threads()).await??;
+        let (mut used, mut over) = (HashSet::new(), HashSet::new());
+        for (thread, summary, local) in self.worker().look_up(|reads| reads.these(&there))? {
+            match summary.archived.is_some() && local.removed {
+                true => over.insert(files.of(thread)),
+                false => used.insert(files.of(thread)),
+            };
+        }
+        let clean = move || {
+            remove_unused(files.folder(), |one| match over.contains(one) {
+                true => Some(Duration::from_millis(WORKTREE_STAYS_ARCHIVED_MS)),
+                false => (!used.contains(one)).then_some(MAY_BE_STARTING),
+            })
+        };
+        Ok(meh_telemetry::blocking(clean).await??)
+    }
+}
+
+fn remove_unused(
+    folder: &Path,
+    goes_after: impl Fn(&Path) -> Option<Duration>,
+) -> std::io::Result<()> {
+    let all = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        all => all?,
+    };
+    for one in all {
+        let one = one?;
+        let Some(after) = goes_after(&one.path()) else {
+            continue;
+        };
+        let made = one.metadata()?.modified()?;
+        let is_new = made.elapsed().is_ok_and(|age| age < after);
+        if !is_new {
+            std::fs::remove_dir_all(one.path())?;
+        }
+    }
+    Ok(())
+}

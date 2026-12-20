@@ -1,6 +1,29 @@
 import { ellipse, smooth } from "./tools.js";
 
 export const threads = {
+  broom: {
+    size: [720, 330],
+    paint({ body, stars, tube, lathe, line, fill }) {
+      const floor = 282;
+      line([[70, floor], [650, floor]], 1.5);
+      body("moon", 196, floor - 47, 47, { lids: 0.3, gaze: [0.06, 0.01] });
+      const [top, low] = [[[398, 168], [434, 192]], [[268, floor - 4], [392, floor + 2]]];
+      const bristle = (across, down) => {
+        const [from, to] = [0, 1].map((side) => [top, low].map((end) => end[0][side] + (end[1][side] - end[0][side]) * across));
+        const bend = Math.sin(down * Math.PI) * 13;
+        return [from[0] + (from[1] - from[0]) * down + bend, to[0] + (to[1] - to[0]) * down + bend * 0.4];
+      };
+      const strand = (across, short = 0) => Array.from({ length: 13 }, (_, i) => bristle(across, (i / 12) * (1 - short)));
+      fill([...strand(0), ...strand(1).reverse()]);
+      for (let i = 0; i <= 38; i++) line(strand(i / 38, ((i * 7) % 5) * 0.012), i % 38 === 0 ? 1.8 : 0.9 + (i / 38) * 1.1);
+      for (const down of [0.2, 0.32]) line(Array.from({ length: 9 }, (_, i) => bristle(i / 8, down)), 3);
+      tube([[428, 164], [548, 6]], 6.5, { cut: true });
+      lathe([436, 154], [409, 190], [[0, 11], [0.45, 20], [1, 24]], { tilt: 0.15 });
+      stars([118, 268, 11], [140, 246, 7], [92, 274, 6], [256, 268, 9], [246, 244, 5], [128, 222, 4], [160, 180, 5]);
+      stars([90, 80, 7], [220, 60, 5], [330, 110, 4], [610, 90, 8], [660, 190, 5], [560, 200, 4], [300, 40, 4], [500, 250, 5]);
+    },
+  },
+
   spool: {
     size: [720, 300],
     paint({ body, lathe, tube, stars, star }) {

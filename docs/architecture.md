@@ -135,6 +135,33 @@ answers and what worked around them.
 
 **Decide from what's known now, not because an event came.** One can be missed, or come while nothing can be saved.
 
+## The janitor
+
+What meh deletes on a device without being asked, so nobody has to look after their agents' leftovers.
+[The site](../web/site/src/content/docs/docs/janitor.mdx) says what people can count on. `mehd/src/desk/janitor.rs` has the list,
+`Chore`, and each worker goes round it every minute.
+
+| | Where |
+| --- | --- |
+| **When a thread's things may go** | `meh-thread/src/letting_go.rs`. The janitor and the gateway both ask it, so a device's page says what will happen |
+| **Archiving what's finished** | `janitor/archiving.rs` |
+| **Worktrees** | `janitor/archived.rs` once archived, `janitor/making_room.rs` by age, limit or a low disk |
+| **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
+| **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleaned.rs` |
+| **What something else owns,** such as skills | With its owner, which the chore calls |
+
+**To clean up something new,** add a `Chore`, and the compiler asks for the rest. It goes in `QUICK`, or in `SLOW` if it runs
+someone's script or deletes a lot. If it's a thread's and takes space, give it a `Part` too, so it's measured, shown and counts
+towards the limit. An extension [lists what it made](../web/site/src/content/docs/docs/extension-spec.mdx) and needs no code here.
+
+- **Look at what's there now.** A chore keeps no list of what to do, so a restart or a failure costs a round and nothing else.
+- **Whoever can't tell, keeps it.** An error, or not having heard from the gateway yet, is never a reason to delete.
+- **Only what can be made again goes early.** The rest goes in a snapshot first, or waits until the time for archived work is over.
+- **Whole things, least recently used first.** Half a thread's output is no use to anyone.
+- **No setting for one kind of thing.** One time and one limit cover all temporary work.
+
+Who makes something for a moment, such as an unfinished download, deletes it itself.
+
 ## The runner
 
 `mehd` runs as separate processes from the same binary so an update replaces only `mehd` without stopping or holding a turn:

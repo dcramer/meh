@@ -31,7 +31,7 @@ export default defineConfig({
           items: ["gateway", "worker", "mehd", "placement", "pairing", "moving", "updates", "security"].map(page),
         },
         { label: "Applications", items: ["desktop", "mobile"].map(page) },
-        { label: "Components", items: ["speech", "mcp", "skills", "search"].map(page) },
+        { label: "Components", items: ["janitor", "speech", "mcp", "skills", "search"].map(page) },
         { label: "Extensions", items: ["extensions", "browser", "ios-simulator", "extension-spec"].map(page) },
         { label: "Threads", items: ["new-thread", "threads", "conversation", "worktrees", "projects", "pull-requests"].map(page) },
         { label: "Agents", items: ["agents", "profiles", "agent-tools"].map(page) },
