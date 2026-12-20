@@ -3,6 +3,7 @@ mod line;
 mod live;
 mod overview;
 mod permissions;
+mod remembered;
 mod strip;
 mod trial;
 
@@ -15,6 +16,7 @@ pub use self::{
 use self::{
     extensions::{draw, glances, in_order, is_an_extension, place_of},
     line::Line,
+    remembered::Remembered,
     trial::Trial,
 };
 use crate::{
@@ -109,6 +111,7 @@ pub struct Side {
     things: Things,
     view: Option<View>,
     left: BTreeMap<String, (Value, View)>,
+    remembered: Remembered,
     trouble: Option<String>,
     looking: Value,
     clicked: Option<String>,
@@ -229,13 +232,8 @@ impl Shell {
             return;
         }
         let kept = |thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned();
-        self.side = Side {
-            thread,
-            tabs: thread.and_then(kept).unwrap_or_default(),
-            quiet: true,
-            used: std::mem::take(&mut self.side.used),
-            ..Side::default()
-        };
+        let tabs = thread.and_then(kept).unwrap_or_default();
+        self.side.go_to(thread, tabs);
         self.follow_trial(window, cx);
         if thread.is_some() {
             self.shut_those_turned_off(window, cx);
@@ -842,8 +840,11 @@ impl Shell {
             && let Some(tool) = self.side.tool()
             && let Some((looking, view)) = self.side.left.remove(&tool)
         {
+            let mut opening = Opening::of_panel(&tool, true);
+            opening.was_here(true);
             self.side.looking = looking;
             self.side.show(view);
+            shown_once_drawn(opening, window, cx);
         }
         self.fill_tab(window, cx);
         self.show_tool(self.side.looking.clone(), window, cx);
