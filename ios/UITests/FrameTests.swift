@@ -75,6 +75,54 @@ final class FrameTests: XCTestCase {
         XCTAssertEqual(phone.app.state, .runningForeground)
     }
 
+    func testATallPageOpensAndItsQuestionIsAnsweredBelowIt() {
+        let phone = Phone(paired: true)
+        phone.start("mocks")
+        let buttons = phone.app.webViews.buttons
+        let opens = buttons.matching(identifier: "Open Calculator on a phone")
+        let choice = buttons.matching(NSPredicate(format: "label CONTAINS 'The answer below'")).firstMatch
+        let close = buttons["Close"].firstMatch
+        phone.shown(choice, "the question's choices")
+        opens.element(boundBy: opens.count - 1).tap()
+        phone.shown(close, "the page its question opened")
+        phone.gone(choice, "the choices, while the page is open")
+        let words = phone.see(phone.page(saying: "The answer goes under"), "what's on the page")
+        phone.shoot("page-opened")
+        let top = words.frame.minY
+        let middle = phone.named("Conversation").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)))
+        sleep(1)
+        XCTAssertLessThan(words.frame.minY, top - 100, "the opened page didn't scroll")
+        close.tap()
+        phone.gone(close, "the page, once closed")
+
+        phone.named("Conversation").swipeDown(velocity: .slow)
+        sleep(2)
+        let cut = opens.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -100, dy: -80))
+        cut.tap()
+        phone.shown(close, "the page, tapped where it's cut")
+        buttons.matching(NSPredicate(format: "label CONTAINS 'Which one should I build'")).firstMatch.tap()
+        phone.shown(choice, "the choices, unfolded over the page")
+        phone.shoot("page-asked-about")
+        choice.tap()
+        phone.gone(close, "the page, once its question is answered")
+    }
+
+    func testAPageThatGrowsUnderADraggedSliderIsntCut() {
+        let phone = Phone(paired: true)
+        phone.start("mocks")
+        let slider = phone.see(phone.app.webViews.sliders.firstMatch, "the slider")
+        phone.see(phone.app.webViews.buttons["Open Calculator on a phone"].firstMatch, "the page after it")
+        phone.named("Conversation").swipeDown(velocity: .slow)
+        sleep(2)
+        let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        thumb.press(forDuration: 0.05, thenDragTo: thumb.withOffset(CGVector(dx: 40, dy: 0)))
+        phone.see(phone.page(saying: "Row"), "what the slider added, in a page that still works")
+        sleep(1)
+        phone.shoot("page-dragged-taller")
+        XCTAssertTrue(slider.exists, "the page was cut while a finger was on it")
+    }
+
     func testAPageWiderThanThePhoneScrollsInsideItsFrame() {
         let phone = thread(saying: "wide")
         let month = phone.see(phone.app.webViews.staticTexts["Month 4"].firstMatch, "the fourth month")

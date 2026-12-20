@@ -294,6 +294,28 @@ test("a page an agent made is as tall as what's in it, and grows with it", async
   assert.deepEqual(tab.errors, []);
 });
 
+test("a page that grows while a finger drags its slider isn't cut under it", async () => {
+  const { tab } = await host.open("asksAboutPage", { width: 390, height: 1500, platform: "mobile" });
+  await tab.isTouched();
+  await tab.until(isLaidOut);
+  await tab.run(atRest);
+  await tab.fingers(".stage", [{ x: -80, y: -8 }], [{ x: 40, y: -8 }]);
+  await tab.until(`return ${stageHeight} > 400`);
+  assert.equal(await tab.run("return document.querySelector('.cover').hidden"), true);
+});
+
+test("a page that grows by itself is cut, also once a finger scrolled past it", async () => {
+  const { tab } = await host.open("shownPages", { height: 300 });
+  await tab.isTouched();
+  await tab.until(`return ${stageHeight} !== 240`);
+  await tab.run(atRest);
+  const from = await tab.run<number>("return document.querySelector('.scroll').scrollTop");
+  await tab.fingers(".stage", [{ x: 0, y: -40 }], [{ x: 0, y: 60 }]);
+  await tab.until(`return document.querySelector('.scroll').scrollTop < ${from} - 20`);
+  await tab.inFrame("document.body.insertAdjacentHTML('beforeend', '<p>More</p>'.repeat(20))");
+  await tab.until("return !document.querySelector('.cover').hidden");
+});
+
 test("a page as tall as its frame doesn't push it taller and taller", async () => {
   const { tab } = await host.open("tallPage");
   await tab.until(`return ${stageHeight} > 240`);

@@ -5,6 +5,7 @@ import { type Measured, isNewHeight } from "./height.ts";
 const root = document.documentElement;
 
 let last: Measured | null = null;
+let isHandled = false;
 
 function measure() {
   const hasNoSizeYet = innerWidth === 0 || innerHeight === 0;
@@ -20,13 +21,15 @@ function measure() {
   if (isntLaidOutYet) return;
   const isNews = isNewHeight(last, now);
   last = now;
-  if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height, isUsed: navigator.userActivation?.hasBeenActive ?? false } }, "*");
+  if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height, isUsed: isHandled || (navigator.userActivation?.hasBeenActive ?? false) } }, "*");
 }
 
 wear(root, JSON.parse(decodeURIComponent(location.hash.slice(1))) as Look);
 addEventListener("message", ({ source, data }) => {
   if (source === parent && data?.method === "ui/notifications/host-context-changed") wear(root, data.params.look as Look);
 });
+addEventListener("pointerdown", () => (isHandled = true), true);
+addEventListener("pointercancel", () => (isHandled = false), true);
 addEventListener("DOMContentLoaded", () => {
   const sizes = new ResizeObserver(measure);
   sizes.observe(root);

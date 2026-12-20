@@ -352,7 +352,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'mocks') {
-      await tool('show', { kind: 'html', title: 'A slider', content: '<label>Sum <input type="range"></label>' });
+      await tool('show', { kind: 'html', title: 'A slider', content: `<label>Sum <input type="range" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value / 8)"></label><div id="rows"></div>` });
       const phone = '<div style="width:300px;height:460px;padding:24px;border-radius:26px;background:var(--ink)">Add two numbers</div>';
       const mocks = `<button>A</button> <button>B</button><p>The answer goes under the numbers.</p><div style="display:flex;flex-wrap:wrap;gap:16px">${phone}${phone}</div>`;
       await tool('show', { kind: 'html', title: 'Calculator on a phone', content: mocks });

@@ -804,7 +804,7 @@ export function scenes(now: number): Record<string, Scene> {
 
 const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
 
-const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4"></label>`;
+const WIDGET = `<label>Rows <input type="range" min="1" max="9" value="4" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value * 2)"></label><div id="rows"></div>`;
 
 const MOCKS = `<style>nav{display:flex;gap:4px;margin-bottom:12px}main{display:flex;flex-wrap:wrap;gap:16px}main div{width:300px;height:460px;padding:24px 18px;border-radius:26px 26px 60px 26px;background:var(--ink)}</style>
 <nav><button>A</button><button>B</button><button>C</button></nav><b>C. The page is the box</b><p>You write from the top, with no box at all.</p><main><div>Good afternoon.</div><div>Threads jump to the top when I open them on my phone.</div></main>`;
