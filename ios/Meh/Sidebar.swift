@@ -23,20 +23,46 @@ struct Found: Identifiable, Sendable {
 }
 
 struct Sidebar: View {
+    enum Form {
+        case drawer
+        case column(hide: () -> Void)
+        case beside
+        case page
+    }
+
     private static let toWords: CGFloat = 9
     private static let toIcon: CGFloat = 7
 
     let place: Place
-    let hide: (() -> Void)?
+    let form: Form
+    @Binding var isLooking: Bool
     let choose: (Place) -> Void
     @State private var looking = ""
-    @State private var isLooking = false
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var gutter: CGFloat { hide == nil ? 12 : 0 }
+    private var gutter: EdgeInsets {
+        switch form {
+        case .drawer: EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        case .column: EdgeInsets()
+        case .beside: EdgeInsets(top: 18, leading: 20, bottom: 0, trailing: 8)
+        case .page: EdgeInsets(top: isLooking ? 8 : 14, leading: 14, bottom: 0, trailing: 8)
+        }
+    }
+    private var hide: (() -> Void)? {
+        if case .column(let hide) = form { hide } else { nil }
+    }
+    private var isPage: Bool {
+        if case .page = form { true } else { false }
+    }
+    private var hasNewThread: Bool {
+        switch form {
+        case .drawer, .column: true
+        case .beside, .page: false
+        }
+    }
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
@@ -44,14 +70,11 @@ struct Sidebar: View {
         default: false
         }
     }
-    private var settingsNeedsYou: Bool {
-        gateway.profiles.contains(where: \.needsSignIn)
-    }
 
     var body: some View {
         VStack(spacing: 0) {
-            if isLooking { jump } else { head }
-            if !hasTyped {
+            if isLooking { jump } else if !isPage { head }
+            if !hasTyped, hasNewThread {
                 Line(icon: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
             }
             ScrollView {
@@ -79,9 +102,9 @@ struct Sidebar: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
-            if !isLooking {
+            if !isLooking, !isPage {
                 HStack(spacing: 2) {
-                    Line(icon: "settings", words: "Settings", isOn: isInSettings, needsYou: settingsNeedsYou) {
+                    Line(icon: "settings", words: "Settings", isOn: isInSettings, needsYou: gateway.settingsNeedYou) {
                         go(.settings)
                     }
                     Bell(isOn: place == .notifications) { go(.notifications) }
@@ -90,9 +113,10 @@ struct Sidebar: View {
                 .padding(.top, 8)
             }
         }
-        .padding(.horizontal, gutter)
+        .padding(gutter)
         .ignoresSafeArea(isLooking ? [] : .keyboard, edges: .bottom)
         .task(id: looking) { await search() }
+        .onChange(of: isLooking) { if !isLooking { stopLooking() } }
         .onAppear {
             if let typed = Shot.asked?.typed { (looking, isLooking) = (typed, true) }
         }
@@ -110,7 +134,11 @@ struct Sidebar: View {
                 }
             }
         }
-        .padding(.top, isPinned ? Size.abovePins : Size.aboveProject)
+        .padding(.top, isOnTop(section) ? 0 : isPinned ? Size.abovePins : Size.aboveProject)
+    }
+
+    private func isOnTop(_ section: SidebarSection) -> Bool {
+        !hasNewThread && !isLooking && section.id == gateway.sections.first?.id
     }
 
     private func rows(of group: FoundGroup) -> some View {

@@ -14,6 +14,7 @@ struct ThreadScreen: View {
     @Environment(Acts.self) private var acts
     @Environment(\.column) private var column
     @Environment(\.look) private var look
+    @Environment(\.hasSideButtons) private var hasSideButtons
 
     private var info: ThreadInfo? { gateway.threads[thread] }
 
@@ -21,8 +22,8 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                device: device, pr: info?.pr, showSidebar: showSidebar
-            ) { menu }
+                device: device, pr: hasSideButtons && panelIsOpen ? nil : info?.pr, showSidebar: showSidebar
+            ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {
                     PageView(host: host)

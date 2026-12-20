@@ -45,6 +45,7 @@ struct SidebarSection: Codable, Identifiable, Sendable {
 
 struct PullRequest: Codable, Hashable, Sendable {
     let number: Int
+    let url: String
     let icon: String
     let tone: Tone
     let says: String
@@ -297,6 +298,7 @@ final class Gateway {
     var drafts: [String: String] = [:]
     var attached: [String: [Attached]] = [:]
     var dragged = 0
+    var touched = 0
     var invited: String?
     var open: String?
     var goTo: String?
@@ -407,6 +409,7 @@ final class Gateway {
     }
 
     func type(_ text: String, in key: String) {
+        touched += 1
         drafts[key] = text
         unsaved[key] = text
         saving?.cancel()
@@ -627,6 +630,16 @@ final class Gateway {
     func read(_ ids: [String]) {
         tell(["ask": "read_notifications", "ids": ids])
     }
+
+    var newsName: String {
+        switch news {
+        case .needsYou: "Notifications, needs you"
+        case nil: "Notifications"
+        default: "Notifications, new"
+        }
+    }
+
+    var settingsNeedYou: Bool { profiles.contains(where: \.needsSignIn) }
 
     var needsYou: [String] {
         waiting.filter { threads[$0] != nil }

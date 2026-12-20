@@ -17,7 +17,7 @@ Match the check to what changed. Start with the fastest layer that proves the ch
 | SwiftUI layout, copy, styling, icons, themes (`ios/Meh`) | `./dev ios build`, `./dev ios look start` + `./dev ios shot <screen> dark` and `light` (plus `--size 890x626` if wide/iPad layout adapts), read the PNGs, then `./dev ios build --phone` | Full `uitest`, `qa` |
 | Platform bridge, `#if targetEnvironment(macCatalyst)` / `#if os(iOS)`, `ios/Platform`, `ios/project.yml`, FFI imports | `./dev ios build` and `./dev ios build --phone`, plus only the affected screen or test | Full `uitest`, `qa` |
 | One interactive feature (composer, skills, notifications, menus, pairing, WebKit frame, sidebar gestures) | `./dev ios uitest <Suite>/<testMethod>` (or `<Suite>`), read `target/ios-uitest/shots`, plus `./dev ios build` | Other suites, unfiltered `uitest`, `qa` |
-| iPad rotation or iPhone Duo fold/crease layout | `./dev ios uitest --on ipad LayoutTests/testAnIPadKeepsColumnsAndTheChoiceWhenItTurns` or `--on duo LayoutTests/testTheDuoSplitsAtTheCreaseAndKeepsTheDraftWhenFolded` | Full `uitest` on all devices |
+| iPad rotation or iPhone Duo fold/crease layout | `./dev ios uitest --on ipad LayoutTests/testAnIPadKeepsColumnsAndTheChoiceWhenItTurns` or `--on duo LayoutTests/testFoldingADuoKeepsYourPlaceAndWhatYouTyped` | Full `uitest` on all devices |
 | Accessibility labels, contrast, hit targets, or a new screen | `./dev ios shot` in `light` and `dark`, then `./dev ios uitest AuditTests` | Unrelated feature suites |
 | Cross-cutting shell, navigation, theming, pairing, or `ios/Meh/Gateway.swift` connection lifecycle | `./dev ios qa` (read `target/ios-qa/shots`), plus any affected `uitest` suite | Unfiltered `uitest` unless every area changed |
 | `web/conversation` shown inside iOS | `web/conversation` checks first, then `./dev ios shot thread dark` and `light` (and `FrameTests` only if `ios/Meh/PageView.swift` or frame interaction changed) | Full `uitest`, `qa` |
@@ -61,7 +61,7 @@ Pick from what each suite in `ios/UITests` actually covers:
 | `AuditTests` | Apple's accessibility audit across pair, sidebar, thread, new thread and settings (light + dark) |
 | `ComposerTests` | Keyboard dismiss on scroll, photo attach, paste image/text (touch and keys), draft survival across kill |
 | `FrameTests` | Embedded page/connector app frame, tool calls, external link prompt, wide scroll, sandbox escape (`scripts/look/escape.mjs`) |
-| `LayoutTests` | Sidebar drawer/columns, edge swipe, keyboard vs column, Jump search, iPad rotation (`--on ipad`), Duo crease & fold (`--on duo`) |
+| `LayoutTests` | Sidebar drawer/columns, edge swipe, keyboard vs column, Jump search, iPad rotation (`--on ipad`), Duo crease, fold & side buttons (`--on duo`) |
 | `NotificationTests` | Tap notification to open thread, clear once answered, answer from notification action, row swipe/context actions |
 | `PairingTests` | `meh://pair/` camera/deep-link pairing |
 | `SkillsTests` | Skill picker in both composers and looks, dismissal, long-message scroll, device switch, keyboard selection |

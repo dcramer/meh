@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-struct Seam: Equatable {
-    let from: CGFloat
-    let to: CGFloat
+enum Crease: Equatable {
+    case down(ClosedRange<CGFloat>)
+    case across(ClosedRange<CGFloat>)
 }
 
 @MainActor
@@ -45,13 +45,9 @@ enum Platform {
         #endif
     }
 
-    static func seam(in space: GeometryProxy) -> Seam? {
-        if #available(iOS 27.1, *),
-            let fold = space.reservedRegions(kind: .division).first(where: { $0.frame.height > $0.frame.width })
-        {
-            return Seam(from: fold.frame.minX, to: fold.frame.maxX)
-        }
-        return nil
+    static func crease(in space: GeometryProxy) -> Crease? {
+        guard #available(iOS 27.1, *), let fold = space.reservedRegions(kind: .division).first?.frame else { return nil }
+        return fold.height > fold.width ? .down(fold.minX...fold.maxX) : .across(fold.minY...fold.maxY)
     }
 
     static func fit(_ scene: UIWindowScene, to size: CGSize?) {

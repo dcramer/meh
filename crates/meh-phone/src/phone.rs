@@ -157,6 +157,9 @@ enum Ask {
     PageSaid {
         said: Value,
     },
+    OpenLink {
+        url: String,
+    },
     Say {
         thread: ThreadId,
         text: String,
@@ -1290,6 +1293,10 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::OpenLink { url } => {
+                self.open_link(&url);
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::Join { on } => {
                 self.page.set_inset(room_above(on), on);
                 self.reply(id, Ok(Value::Null));
@@ -1637,6 +1644,12 @@ impl Actor {
         });
     }
 
+    fn open_link(&self, url: &str) {
+        if said::opens_outside(url) {
+            self.tell(json!({"heard": "open_link", "url": url}));
+        }
+    }
+
     fn page_said(&mut self, said: Value) {
         let thread = self.page.thread();
         let wants = self.page.heard(said, &mut self.board);
@@ -1650,11 +1663,7 @@ impl Actor {
                 self.take(&thread.to_string(), &typed, is_kept);
             }
             Wants::Thread(thread) => self.go(thread),
-            Wants::Link(url) => {
-                if said::opens_outside(&url) {
-                    self.tell(json!({"heard": "open_link", "url": url}));
-                }
-            }
+            Wants::Link(url) => self.open_link(&url),
             Wants::Panel(Opens::Changes, detail) => {
                 let at = (!detail.is_empty()).then(|| json!({"change": detail}));
                 self.tell(json!({
@@ -2714,6 +2723,21 @@ mod tests {
         assert_eq!(does("copyBlock", 1), picture);
         let file = json!({"heard": "save", "name": "shot.png", "bytes": "aGk="});
         assert_eq!(does("saveBlock", 1), file);
+    }
+
+    #[test]
+    fn a_pull_request_opens_the_way_a_link_does() {
+        let mut bench = bench();
+        let mut opens = |url: &str| {
+            bench.ask(json!({"ask": "open_link", "url": url}));
+            let mut heard = bench.heard();
+            heard.retain(|said| said["heard"] == "open_link");
+            heard
+        };
+        let outside = json!({"heard": "open_link", "url": "https://x.dev/pull/482"});
+        assert_eq!(opens("https://x.dev/pull/482"), [outside]);
+        assert_eq!(opens("file:///etc/passwd"), [] as [Value; 0]);
+        assert_eq!(opens("javascript:alert(1)"), [] as [Value; 0]);
     }
 
     #[test]

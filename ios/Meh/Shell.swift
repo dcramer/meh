@@ -1,16 +1,5 @@
 import SwiftUI
 
-enum Place: Hashable {
-    case thread(String)
-    case newThread
-    case usage
-    case settings
-    case profile(String)
-    case devices
-    case notifications
-    case nothing
-}
-
 struct Layout {
     static let sidebar: ClosedRange<CGFloat> = 280...320
     static let readable: CGFloat = 320
@@ -23,10 +12,10 @@ struct Layout {
     let size: CGSize
     let reserved: EdgeInsets
     let isTyping: Bool
-    let seam: Seam?
+    let crease: Crease?
 
     var hasColumns: Bool { size.width >= Self.sidebar.lowerBound + Self.readable }
-    var canFitThreeColumns: Bool { seam == nil && size.width >= 1080 }
+    var mostSteps: Int { !hasColumns ? 1 : size.width >= 1080 ? 3 : 2 }
 
     var room: EdgeInsets {
         let beside = hasColumns ? Self.gap : 0
@@ -40,18 +29,12 @@ struct Layout {
     }
 
     var sidebarWidth: CGFloat {
-        let end = seam.map { $0.from - Self.gap }
-        return (end ?? min(max(size.width * 0.37, Self.sidebar.lowerBound), Self.sidebar.upperBound)) - room.leading
+        min(max(size.width * 0.37, Self.sidebar.lowerBound), Self.sidebar.upperBound) - room.leading
     }
-    var between: CGFloat { Self.gap + (seam.map { $0.to - $0.from + Self.gap } ?? 0) }
 
     func sheetWidth(sidebarOut: Bool, hasPanel: Bool = false) -> CGFloat {
-        if hasPanel {
-            if let seam { return max(seam.from - Self.gap - room.leading, Self.readable) }
-            let rest = size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + Self.gap : 0)
-            return max((rest - Self.gap) / 2, Self.readable)
-        }
-        return size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + between : 0)
+        let rest = size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + Self.gap : 0)
+        return hasPanel ? max((rest - Self.gap) / 2, Self.readable) : rest
     }
 }
 
@@ -59,74 +42,59 @@ extension EnvironmentValues {
     @Entry var sidebarIsBeside = false
     @Entry var isSheet = false
     @Entry var column = Column.narrow
-    @Entry var sidebarIsOver = false
+    @Entry var isCovered = false
+    @Entry var hasSideButtons = false
 }
 
 struct Shell: View {
     let host: PageHost
     let acts: Acts
-    @State var sidebarOut: Bool
-    @Binding var place: Place
+    @State var listHidden: Bool
+    @Binding var trail: Trail
     @State private var navPath = NavigationPath()
+    @State private var panelIsDeep = false
     @State private var promptedSignIn: SignInPrompt?
-    @State private var panel: OpenPanel?
     @State private var panelWide = false
-    @State private var sidebarBeforePanel: Bool?
+    @State private var isLooking = false
     @GestureState private var pulled: CGFloat = 0
     @State private var reserved: EdgeInsets?
+    @State private var barRoom: CGRect?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
-        GeometryReader { space in
-            let all = space.safeAreaInsets
-            let reserved = reserved ?? all
-            let layout = Layout(
-                size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
-                seam: Platform.seam(in: space))
-            Group {
-                if layout.hasColumns {
-                    columns(layout)
-                        .background(look.rail.ignoresSafeArea())
-                } else {
-                    drawer(width: max(space.size.width - Layout.roomBeside, 0))
-                        .environment(\.column, .within(space.size.width))
-                        .safeAreaPadding(.top, layout.room.top)
-                        .safeAreaPadding(.bottom, layout.bottom)
-                        .background(look.ink.ignoresSafeArea())
-                        .sheet(
-                            isPresented: Binding(
-                                get: { panel != nil && !layout.hasColumns },
-                                set: { if !$0 { closePanel() } }
-                            )
-                        ) {
-                            if let active = panelBinding {
-                                PanelPane(panel: active, canExpand: false, isWide: $panelWide) {
-                                    closePanel()
+        BarSide { edge in
+            GeometryReader { space in
+                let all = space.safeAreaInsets
+                let reserved = reserved ?? all
+                let layout = Layout(
+                    size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
+                    crease: Platform.crease(in: space))
+                Group {
+                    if let edge {
+                        besideButtons(layout, on: edge, keyboard: space.size.height + all.top)
+                    } else if layout.hasColumns {
+                        columns(layout)
+                            .background(look.rail.ignoresSafeArea())
+                    } else {
+                        drawer(width: max(space.size.width - Layout.roomBeside, 0))
+                            .environment(\.column, .within(space.size.width))
+                            .safeAreaPadding(.top, layout.room.top)
+                            .safeAreaPadding(.bottom, layout.bottom)
+                            .background(look.ink.ignoresSafeArea())
+                            .sheet(isPresented: hasPanel) {
+                                if trail.panel != nil {
+                                    panel(canExpand: false)
+                                        .presentationDetents([.large])
+                                        .presentationDragIndicator(.visible)
                                 }
-                                .presentationDetents([.large])
-                                .presentationDragIndicator(.visible)
                             }
-                        }
+                    }
                 }
-            }
-            .onChange(of: gateway.panelOpen) { _, incoming in
-                if let incoming {
-                    gateway.panelOpen = nil
-                    presentPanel(incoming, layout: layout)
+                .background { if layout.hasColumns { Staying(trail: $trail) } }
+                .onChange(of: isCovered(layout, onSide: edge != nil), initial: true) { _, covered in
+                    gateway.tell(["ask": "covered", "on": covered])
                 }
-            }
-            .onChange(of: layout.hasColumns) { _, hasColumns in
-                if hasColumns, panel != nil, !layout.canFitThreeColumns, sidebarOut {
-                    sidebarBeforePanel = true
-                    sidebarOut = false
-                }
-            }
-            .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
-                guard let wanted else { return }
-                Notifications.shared.wanted = nil
-                place = wanted
-                if !layout.hasColumns { slide(out: false) }
             }
         }
         .background {
@@ -136,7 +104,19 @@ struct Shell: View {
         }
         .modifier(Asking(acts: acts))
         .environment(acts)
-        .onChange(of: acts.left) { place = .newThread }
+        .onChange(of: gateway.panelOpen) { _, incoming in
+            guard let incoming else { return }
+            gateway.panelOpen = nil
+            Keyboard.dismiss()
+            panelWide = false
+            trail.open(incoming)
+        }
+        .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
+            guard let wanted else { return }
+            Notifications.shared.wanted = nil
+            go(to: wanted)
+        }
+        .onChange(of: acts.left) { trail.place = .newThread }
         .onChange(of: gateway.signInPrompt) { _, prompt in
             if let prompt {
                 gateway.signInPrompt = nil
@@ -157,155 +137,200 @@ struct Shell: View {
                 }
             }
         }
-        .animation(Motion.usual, value: sidebarOut)
-        .animation(Motion.usual, value: panel != nil)
-        .onChange(of: place) { _, now in
-            syncPlace(now)
+        .animation(Motion.usual, value: listHidden)
+        .animation(Motion.usual, value: trail.last)
+        .onChange(of: trail.place, initial: true) { _, now in
+            gateway.open = now.thread
+            if let thread = now.thread {
+                gateway.tell(["ask": "open", "thread": thread])
+            } else {
+                gateway.tell(["ask": "close"])
+            }
+            switch now {
+            case .usage: show([.usage])
+            case .profile(let id): show([.profiles, .profile(id)])
+            case .devices: show([.devices])
+            case .settings: break
+            default: show([])
+            }
         }
         .onChange(of: navPath.count) { _, count in
-            if count == 0 {
-                switch place {
-                case .usage, .profile, .devices:
-                    place = .settings
-                default:
-                    break
-                }
-            }
-        }
-        .onAppear {
-            syncPlace(place)
-        }
-    }
-
-    private var isPushed: Bool {
-        !navPath.isEmpty
-    }
-
-    private func choose(_ chosen: Place) {
-        if chosen == .settings, !navPath.isEmpty {
-            navPath = NavigationPath()
-        }
-        place = chosen
-    }
-
-    private func setNavPath(_ routes: [SettingsRoute], animated: Bool) {
-        var next = NavigationPath()
-        for route in routes {
-            next.append(route)
-        }
-        if animated {
-            navPath = next
-        } else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                navPath = next
+            guard count == 0 else { return }
+            switch trail.place {
+            case .usage, .profile, .devices: trail.place = .settings
+            default: break
             }
         }
     }
 
-    private func syncPlace(_ now: Place) {
-        switch now {
-        case .thread(let thread):
-            if !navPath.isEmpty { setNavPath([], animated: false) }
-            if panel?.thread != thread { closePanel() }
-            gateway.open = thread
-            gateway.tell(["ask": "open", "thread": thread])
-        case .usage:
-            closePanel()
-            gateway.open = nil
-            gateway.tell(["ask": "close"])
-            setNavPath([.usage], animated: false)
-        case .profile(let id):
-            closePanel()
-            gateway.open = nil
-            gateway.tell(["ask": "close"])
-            setNavPath([.profiles, .profile(id)], animated: false)
-        case .devices:
-            closePanel()
-            gateway.open = nil
-            gateway.tell(["ask": "close"])
-            setNavPath([.devices], animated: false)
-        case .settings:
-            closePanel()
-            gateway.open = nil
-            gateway.tell(["ask": "close"])
-        default:
-            if !navPath.isEmpty { setNavPath([], animated: false) }
-            closePanel()
-            gateway.open = nil
-            gateway.tell(["ask": "close"])
-        }
+    private var isPushed: Bool { !navPath.isEmpty }
+
+    private func show(_ routes: [SettingsRoute]) {
+        guard isPushed || !routes.isEmpty else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { navPath = NavigationPath(routes) }
+    }
+
+    private func isCovered(_ layout: Layout, onSide: Bool) -> Bool {
+        guard !layout.hasColumns else { return false }
+        return onSide ? trail.last != .place : trail.isAtThreads
     }
 
     private func popNav() {
-        if !navPath.isEmpty {
-            navPath.removeLast()
-        }
+        if isPushed { navPath.removeLast() }
     }
 
     private func drawer(width: CGFloat) -> some View {
-        let shown = sidebarOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
+        let isOut = trail.isAtThreads
+        let shown = isOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
         return ZStack(alignment: .leading) {
             main { slide(out: true) }
-                .environment(\.sidebarIsOver, sidebarOut)
-                .accessibilityHidden(sidebarOut)
+                .environment(\.isCovered, isOut)
+                .accessibilityHidden(isOut)
             look.deep
                 .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
                 .ignoresSafeArea()
-                .allowsHitTesting(sidebarOut)
+                .allowsHitTesting(isOut)
                 .onTapGesture { slide(out: false) }
                 .accessibilityHidden(true)
-            Sidebar(place: place, hide: nil) { chosen in
-                choose(chosen)
-                slide(out: false)
-            }
-            .frame(width: width)
-            .background(look.rail.ignoresSafeArea())
-            .offset(x: shown - width)
-            .environment(\.isOutOfSight, shown == 0)
-            .accessibilityHidden(shown == 0)
-            .simultaneousGesture(drag(width: width))
+            Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
+                .frame(width: width)
+                .background(look.rail.ignoresSafeArea())
+                .offset(x: shown - width)
+                .environment(\.isOutOfSight, shown == 0)
+                .accessibilityHidden(shown == 0)
+                .simultaneousGesture(drag(width: width))
             pullStrip(width: width)
         }
-        .onChange(of: sidebarOut, initial: true) { gateway.tell(["ask": "covered", "on": sidebarOut]) }
     }
 
-    private var panelBinding: Binding<OpenPanel>? {
-        guard panel != nil else { return nil }
-        return Binding(
-            get: { panel ?? OpenPanel(thread: "", panel: "changes") },
-            set: { panel = $0 }
-        )
+    private func panel(canExpand: Bool) -> some View {
+        PanelPane(
+            panel: Binding(
+                get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
+                set: { trail.open($0) }
+            ),
+            canExpand: canExpand, isWide: $panelWide, isDeep: $panelIsDeep
+        ) { trail.back() }
     }
 
-    private func presentPanel(_ next: OpenPanel, layout: Layout) {
+    private var hasPanel: Binding<Bool> {
+        Binding(get: { trail.panel != nil }, set: { if !$0, trail.panel != nil { trail.back() } })
+    }
+
+    private func besideButtons(_ layout: Layout, on edge: HorizontalEdge, keyboard: CGFloat) -> some View {
+        let side = SideLayout(
+            width: layout.size.width, edge: edge, isOpen: layout.hasColumns, crease: layout.crease, trail: trail,
+            listHidden: listHidden)
+        let isList = side.shown == [.threads]
+        let top = max(SideLayout.margin - layout.reserved.top, 0)
+        return ZStack(alignment: .topLeading) {
+            SidePane(step: .threads, side: side, top: top, isTyping: layout.isTyping) {
+                Sidebar(
+                    place: isList ? .nothing : trail.place, form: side.isOpen ? .beside : .page, isLooking: $isLooking,
+                    choose: go)
+            }
+            SidePane(step: .place, side: side, top: top, isTyping: layout.isTyping) {
+                main {}
+                    .environment(\.isCovered, !side.shown.contains(.place))
+            }
+            if trail.panel != nil {
+                SidePane(step: .panel, side: side, top: top, isTyping: layout.isTyping) { panel(canExpand: false) }
+            }
+            if !side.isOpen, !trail.isAtThreads { backStrip }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .environment(\.hasSideButtons, true)
+        .animation(Motion.usual, value: side)
+        .background((side.isOpen || isList ? look.rail : look.ink).ignoresSafeArea())
+        .overlay {
+            ZStack(alignment: .topLeading) {
+                BarRoom(edge: edge, width: SideButtons.slot) { barRoom = $0 }.id(edge)
+                if let barRoom {
+                    let end = min(barRoom.maxY, keyboard - SideLayout.gap)
+                    SideButtons(
+                        trail: trail, side: side, height: max(end - barRoom.minY, SideButtons.slot),
+                        isTyping: layout.isTyping, isLooking: isLooking, act: act)
+                        .offset(x: barRoom.minX, y: barRoom.minY)
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func act(_ what: SideButtons.Act) {
         Keyboard.dismiss()
-        if panel == nil && layout.hasColumns && !layout.canFitThreeColumns && sidebarOut {
-            sidebarBeforePanel = true
-            sidebarOut = false
-        }
-        panelWide = false
-        panel = next
-    }
-
-    private func closePanel() {
-        panel = nil
-        panelWide = false
-        if let wasOpen = sidebarBeforePanel {
-            sidebarBeforePanel = nil
-            sidebarOut = wasOpen
+        switch what {
+        case .back: trail.back()
+        case .list: listHidden.toggle()
+        case .look: isLooking.toggle()
+        case .changes: turnPanel("changes")
+        case .go(let place): go(to: place)
         }
     }
 
+    private func turnPanel(_ kind: String) {
+        if trail.panel != nil {
+            trail.back()
+        } else if let thread = trail.place.thread {
+            gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
+        }
+    }
+
+    private func go(to place: Place) {
+        Keyboard.dismiss()
+        isLooking = false
+        if place == .settings, isPushed { navPath = NavigationPath() }
+        trail.go(to: place)
+    }
+
+    @ViewBuilder
     private func columns(_ layout: Layout) -> some View {
+        if case .across(let crease) = layout.crease {
+            aboveAndBelow(crease, layout)
+        } else {
+            beside(layout)
+        }
+    }
+
+    private func aboveAndBelow(_ crease: ClosedRange<CGFloat>, _ layout: Layout) -> some View {
         let room = layout.room
-        let showingPanel = panelBinding != nil
-        let showSidebarCol = sidebarOut && (!showingPanel || layout.canFitThreeColumns)
-        let showMainCol = !(showingPanel && panelWide && layout.seam == nil)
+        let column = Column.within(layout.size.width - room.leading - room.trailing)
+        return VStack(spacing: 0) {
+            main {}
+                .environment(\.isSheet, true)
+                .environment(\.sidebarIsBeside, true)
+                .frame(height: max(crease.lowerBound - SideLayout.besideCrease - room.top, 0))
+                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                .padding(.top, room.top)
+                .padding(.bottom, crease.upperBound - crease.lowerBound + SideLayout.besideCrease * 2)
+            Group {
+                if trail.panel != nil {
+                    panel(canExpand: false)
+                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                } else {
+                    Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
+                }
+            }
+            .padding(.bottom, room.bottom)
+        }
+        .environment(\.column, column)
+        .padding(.leading, room.leading)
+        .padding(.trailing, room.trailing)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private func beside(_ layout: Layout) -> some View {
+        let room = layout.room
+        let shown = trail.shown(layout.mostSteps)
+        let hasPanel = shown.contains(.panel)
+        let hasList = shown.contains(.threads) && !listHidden
+        let hasMain = !(hasPanel && panelWide)
         return HStack(spacing: 0) {
-            if showSidebarCol {
-                Sidebar(place: place, hide: { slide(out: false) }) { chosen in choose(chosen) }
+            if hasList {
+                Sidebar(
+                    place: trail.place, form: .column(hide: { slide(list: false) }), isLooking: $isLooking, choose: go)
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)
@@ -313,79 +338,76 @@ struct Shell: View {
                     .ignoresSafeArea(.keyboard, edges: .bottom)
                     .transition(.move(edge: .leading))
             }
-            if showMainCol {
+            if hasMain {
                 main {
-                    if showingPanel && !layout.canFitThreeColumns {
-                        closePanel()
-                    }
-                    slide(out: true)
+                    if hasPanel, layout.mostSteps == 2 { trail.back() }
+                    slide(list: true)
                 }
                 .environment(\.isSheet, true)
-                .environment(\.sidebarIsBeside, showSidebarCol)
-                .environment(\.column, .within(layout.sheetWidth(sidebarOut: showSidebarCol, hasPanel: showingPanel)))
-                .frame(width: showingPanel && layout.seam != nil ? layout.sidebarWidth : nil)
+                .environment(\.sidebarIsBeside, hasList)
+                .environment(\.column, .within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel)))
                 .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                .padding(.leading, showSidebarCol ? layout.between : room.leading)
+                .padding(.leading, hasList ? Layout.gap : room.leading)
                 .padding(.top, room.top)
-                .padding(.trailing, showingPanel ? 0 : room.trailing)
+                .padding(.trailing, hasPanel ? 0 : room.trailing)
                 .padding(.bottom, layout.bottom)
             }
-            if let active = panelBinding {
-                PanelPane(
-                    panel: active,
-                    canExpand: layout.seam == nil,
-                    isWide: $panelWide
-                ) {
-                    closePanel()
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                .padding(.leading, showMainCol ? (layout.seam != nil ? layout.between : Layout.gap) : (showSidebarCol ? Layout.gap : room.leading))
-                .padding(.top, room.top)
-                .padding(.trailing, room.trailing)
-                .padding(.bottom, layout.bottom)
+            if hasPanel {
+                panel(canExpand: true)
+                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .padding(.leading, hasMain || hasList ? Layout.gap : room.leading)
+                    .padding(.top, room.top)
+                    .padding(.trailing, room.trailing)
+                    .padding(.bottom, layout.bottom)
             }
         }
-        .onAppear { gateway.tell(["ask": "covered", "on": false]) }
     }
 
     private func pullStrip(width: CGFloat) -> some View {
+        edgeStrip
+            .gesture(drag(width: width))
+            .allowsHitTesting(!trail.isAtThreads && !isPushed)
+    }
+
+    private var backStrip: some View {
+        edgeStrip
+            .gesture(
+                DragGesture(minimumDistance: 12).onEnded { moved in
+                    if moved.predictedEndTranslation.width > Layout.sidebar.lowerBound / 3 { act(.back) }
+                })
+            .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
+    }
+
+    private var edgeStrip: some View {
         Color.clear
             .frame(width: Layout.margin)
             .contentShape(Rectangle())
-            .gesture(drag(width: width))
-            .allowsHitTesting(!sidebarOut && !isPushed)
             .accessibilityHidden(true)
     }
 
     private func main(showSidebar: @escaping () -> Void) -> some View {
         NavigationStack(path: $navPath) {
             Group {
-                switch place {
+                switch trail.place {
                 case .thread(let thread):
                     ThreadScreen(
                         thread: thread, host: host,
                         showSidebar: showSidebar,
-                        go: { place = .thread($0) },
-                        openPanel: { kind in
-                            if panel?.thread == thread && panel?.panel == kind {
-                                closePanel()
-                            } else {
-                                gateway.panelOpen = OpenPanel(thread: thread, panel: kind)
-                            }
-                        },
-                        panelIsOpen: panel?.thread == thread
+                        go: { trail.go(to: .thread($0)) },
+                        openPanel: turnPanel,
+                        panelIsOpen: trail.panel != nil
                     )
                 case .newThread:
-                    NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
+                    NewThreadScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }
                 case .settings, .usage, .profile, .devices:
                     SettingsScreen(
                         showSidebar: showSidebar,
                         open: { navPath.append($0) }
                     )
                 case .notifications:
-                    NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
+                    NotificationsScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }
                 case .nothing:
-                    Empty(showSidebar: showSidebar) { place = .newThread }
+                    Empty(showSidebar: showSidebar) { trail.go(to: .newThread) }
                 }
             }
             .nativeStackRoot(depth: navPath.count)
@@ -421,7 +443,12 @@ struct Shell: View {
 
     private func slide(out: Bool) {
         Keyboard.dismiss()
-        sidebarOut = out
+        if out { trail.back() } else { trail.stay() }
+    }
+
+    private func slide(list isShown: Bool) {
+        Keyboard.dismiss()
+        listHidden = !isShown
     }
 
     private func drag(width: CGFloat) -> some Gesture {
@@ -429,8 +456,8 @@ struct Shell: View {
             .updating($pulled) { moved, pulled, _ in pulled = moved.translation.width }
             .onEnded { moved in
                 let far = moved.predictedEndTranslation.width
-                if sidebarOut, far < -width / 3 { slide(out: false) }
-                if !sidebarOut, far > width / 3 { slide(out: true) }
+                if trail.isAtThreads, far < -width / 3 { slide(out: false) }
+                if !trail.isAtThreads, far > width / 3 { slide(out: true) }
             }
     }
 }
@@ -444,6 +471,17 @@ struct Within: View {
             Icon(name: "corner-left-up", size: 12)
                 .foregroundStyle(look.faint)
             Text(title).lineLimit(1)
+        }
+    }
+}
+
+private struct Staying: View {
+    @Binding var trail: Trail
+    @Environment(Gateway.self) private var gateway
+
+    var body: some View {
+        Color.clear.onChange(of: gateway.touched) {
+            if trail.isAtThreads { trail.stay() }
         }
     }
 }
@@ -480,8 +518,54 @@ struct TopBar<Trailing: View>: View {
     @Environment(\.look) private var look
     @Environment(\.sidebarIsBeside) private var sidebarIsBeside
     @Environment(\.column) private var column
+    @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.isSheet) private var isSheet
 
     var body: some View {
+        if hasSideButtons { oneLine } else { bar }
+    }
+
+    private var oneLine: some View {
+        HStack(spacing: 0) {
+            if let back {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
+                    .padding(.leading, -IconButton.around)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(.heading)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
+                    if let parent {
+                        Button(action: parent.open) {
+                            Within(title: parent.title)
+                                .frame(minHeight: Size.row)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(Press())
+                        .accessibilityLabel("In \(parent.title)")
+                        .accessibilityHint("Opens \(parent.title)")
+                        .named("Back to \(parent.title)")
+                    } else if let note {
+                        Text(note).lineLimit(1)
+                    }
+                    if let device { DeviceWords(device: device).fixedSize() }
+                    if let pr { PullRequestNumber(pr: pr) }
+                }
+                .font(.note)
+                .foregroundStyle(look.quiet)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, column.margin)
+        .frame(height: Size.row)
+        .padding(.top, isSheet ? 1 : 6)
+    }
+
+    private var bar: some View {
         HStack(spacing: 0) {
             if let back {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
@@ -526,26 +610,40 @@ struct TopBar<Trailing: View>: View {
                         }
                     }
                     if let device {
-                        HStack(spacing: 5) {
-                            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
-                            Text(device.name).lineLimit(1)
-                        }
-                        .layoutPriority(1)
+                        DeviceWords(device: device).layoutPriority(1)
                     }
-                    if let pr {
-                        HStack(spacing: 5) {
-                            PullRequestIcon(pr: pr)
-                            Text("#\(String(pr.number))").monospacedDigit()
-                        }
-                        .fixedSize()
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(pr.says)
-                    }
+                    if let pr { PullRequestNumber(pr: pr) }
                 }
                 .font(.note)
                 .foregroundStyle(look.quiet)
             }
         }
+    }
+}
+
+private struct DeviceWords: View {
+    let device: TopBarDevice
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
+            Text(device.name).lineLimit(1)
+        }
+    }
+}
+
+private struct PullRequestNumber: View {
+    let pr: PullRequest
+
+    var body: some View {
+        HStack(spacing: 5) {
+            PullRequestIcon(pr: pr)
+            Text("#\(String(pr.number))").monospacedDigit()
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pr.says)
     }
 }
 

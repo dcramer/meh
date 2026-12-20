@@ -14,6 +14,7 @@ pub enum Tone {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Drawn {
     pub number: u64,
+    pub url: String,
     pub icon: &'static str,
     pub tone: Tone,
     pub says: String,
@@ -23,6 +24,7 @@ impl From<&PullRequest> for Drawn {
     fn from(pr: &PullRequest) -> Self {
         Self {
             number: pr.number,
+            url: pr.url.clone(),
             icon: icon(pr.state),
             tone: tone(pr),
             says: says(pr),
@@ -115,6 +117,14 @@ pub(crate) mod tests {
             let is_open = matches!(pr.state, PrState::Draft | PrState::Open);
             let is_wrong = pr.checks == Checks::Failing || pr.changes_requested;
             assert_eq!(tone(&pr) == Tone::Failed, is_open && is_wrong, "{pr:?}");
+        }
+    }
+
+    #[test]
+    fn it_says_where_to_open_it() {
+        for pr in every() {
+            let drawn = serde_json::to_value(Drawn::from(&pr)).unwrap();
+            assert_eq!(drawn["url"], "https://example.com/482");
         }
     }
 

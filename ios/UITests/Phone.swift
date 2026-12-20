@@ -8,23 +8,27 @@ final class Phone {
     private let patience: TimeInterval = 30
     private static var taken = 0
 
-    init(paired: Bool, look: String? = nil) {
+    init(paired: Bool, look: String? = nil, mock: String? = nil) {
         let said = ProcessInfo.processInfo.environment
         invitation = said["MEH_INVITATION"] ?? ""
         shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
         if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATION, MEH_HOMES and MEH_SHOTS") }
         let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
-        let home = paired ? homes.appendingPathComponent("paired") : homes.appendingPathComponent(UUID().uuidString)
+        let home = paired && mock == nil ? homes.appendingPathComponent("paired") : homes.appendingPathComponent(UUID().uuidString)
         app.launchArguments = ["-MehHome", home.path]
         if let look { app.launchArguments += ["-look", look] }
-        if paired { app.launchArguments += ["-MehPair", invitation] }
+        if let mock {
+            app.launchArguments += ["-MehMock", mock, "-MehMockInstant", "YES"]
+        } else if paired {
+            app.launchArguments += ["-MehPair", invitation]
+        }
         app.launch()
         if paired { see(named("Jump to anything"), "the sidebar") }
     }
 
     var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
 
-    var hasColumns: Bool { named("Hide the sidebar").exists }
+    var hasColumns: Bool { named("Hide the sidebar").exists || named("Hide the list").exists }
 
     func named(_ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: name).firstMatch
@@ -85,7 +89,7 @@ final class Phone {
     var window: CGRect { app.windows.firstMatch.frame }
 
     func swipeFromLeftEdge() {
-        let button = named("Show the sidebar")
+        let button = named(XCUIDevice.shared.hinge == nil ? "Show the sidebar" : "Threads")
         let edge = button.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 4 - button.frame.minX, dy: 120))
         edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: window.width * 0.6, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     }

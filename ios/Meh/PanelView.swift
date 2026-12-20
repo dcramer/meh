@@ -26,7 +26,7 @@ struct OpenPanel: Equatable, Sendable {
     }
 }
 
-private enum PanelIcon: String, Decodable, Sendable {
+enum PanelIcon: String, Decodable, Sendable {
     case folder
     case file
     case passed
@@ -55,7 +55,7 @@ private enum PanelIcon: String, Decodable, Sendable {
     }
 }
 
-private enum PanelDoes: Decodable, Equatable, Sendable {
+enum PanelDoes: Decodable, Equatable, Sendable {
     case action(String)
     case link(String)
 
@@ -124,7 +124,7 @@ private struct AnyDecodable: Decodable {
     }
 }
 
-private struct PanelButton: Decodable, Identifiable, Equatable, Sendable {
+struct PanelButton: Decodable, Identifiable, Equatable, Sendable {
     let label: String
     let does: PanelDoes
     let primary: Bool
@@ -142,7 +142,7 @@ private struct PanelButton: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
-private struct PanelRow: Decodable, Identifiable, Equatable, Sendable {
+struct PanelRow: Decodable, Identifiable, Equatable, Sendable {
     let icon: PanelIcon?
     let title: String
     let mono: Bool
@@ -277,6 +277,7 @@ struct PanelPane: View {
     @Binding var panel: OpenPanel
     let canExpand: Bool
     @Binding var isWide: Bool
+    @Binding var isDeep: Bool
     let close: () -> Void
 
     @State private var stack: [PanelDestination] = []
@@ -286,12 +287,20 @@ struct PanelPane: View {
         panel.inlineImage != nil || panel.inlineViewJSON != nil
     }
 
+    private var changed: String? {
+        guard let at = panel.atJSON?.data(using: .utf8),
+            let at = (try? JSONSerialization.jsonObject(with: at)) as? [String: Any]
+        else { return nil }
+        return at["change"] as? String
+    }
+
     var body: some View {
         NavigationStack(path: $stack) {
             PanelPage(
                 thread: panel.thread,
                 panelName: panel.panel,
                 atJSON: nil,
+                asked: changed,
                 inlineTitle: panel.inlineTitle,
                 inlineImage: panel.inlineImage,
                 inlineViewJSON: panel.inlineViewJSON,
@@ -316,6 +325,7 @@ struct PanelPane: View {
                     thread: panel.thread,
                     panelName: dest.panel,
                     atJSON: dest.atJSON,
+                    asked: nil,
                     inlineTitle: nil,
                     inlineImage: nil,
                     inlineViewJSON: nil,
@@ -337,11 +347,12 @@ struct PanelPane: View {
         .background(look.ink)
         .onAppear { seedStack(for: panel) }
         .onChange(of: panel) { _, next in seedStack(for: next) }
+        .onChange(of: stack.isEmpty, initial: true) { _, isEmpty in isDeep = !isEmpty }
     }
 
     private func seedStack(for target: OpenPanel) {
         let nextStack: [PanelDestination] =
-            if !isInline, let atJSON = target.atJSON, !atJSON.isEmpty {
+            if !isInline, changed == nil, let atJSON = target.atJSON, !atJSON.isEmpty {
                 [PanelDestination(panel: target.panel, atJSON: atJSON)]
             } else {
                 []
@@ -360,6 +371,7 @@ private struct PanelPage: View {
     let thread: String
     let panelName: String
     let atJSON: String?
+    let asked: String?
     let inlineTitle: String?
     let inlineImage: Data?
     let inlineViewJSON: String?
@@ -376,6 +388,8 @@ private struct PanelPage: View {
     @State private var trouble: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.isSheet) private var isSheet
 
     private var isCodeLookup: Bool {
         panelName == "changes" || panelName == "files"
@@ -388,7 +402,7 @@ private struct PanelPage: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(look.line).frame(height: 1)
+            if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
             bodyContent
         }
         .background(look.ink)
@@ -398,7 +412,7 @@ private struct PanelPage: View {
     private var header: some View {
         HStack(spacing: 4) {
             if isPushed {
-                IconButton(icon: "chevron-left", name: "Back", action: back)
+                IconButton(icon: "chevron-left", name: hasSideButtons ? "Up" : "Back", action: back)
             }
             if isCodeLookup && !isPushed && inlineImage == nil && inlineViewJSON == nil {
                 Segments(
@@ -406,8 +420,18 @@ private struct PanelPage: View {
                     chosen: Binding(
                         get: { panelName },
                         set: { switchPanel($0) }
-                    )
+                    ),
+                    hasGround: !hasSideButtons
                 )
+                .fixedSize()
+                Spacer(minLength: 8)
+                if panelName == "changes", let files = loaded?.subtitle, case .rows(let rows, _) = loaded?.view {
+                    ViewThatFits(in: .horizontal) {
+                        sum(rows, files: files)
+                        sum(rows, files: nil)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(loaded?.title ?? inlineTitle ?? panelName.capitalized)
@@ -423,15 +447,28 @@ private struct PanelPage: View {
                     }
                 }
                 .padding(.leading, isPushed ? 0 : 8)
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
             if canExpand {
-                PlainButton(words: isWide ? "Split" : "Expand") { isWide.toggle() }
+                PlainButton(words: isWide ? "Split" : "Expand") { isWide.toggle() }.fixedSize()
             }
-            IconButton(icon: "x", name: "Close panel", action: close)
+            if !hasSideButtons { IconButton(icon: "x", name: "Close panel", action: close) }
         }
         .padding(.horizontal, 10)
-        .frame(height: Size.bar)
+        .frame(height: hasSideButtons ? 42 : Size.bar)
+        .padding(.top, !hasSideButtons ? 0 : isSheet ? 8 : 14)
+    }
+
+    private func sum(_ rows: [PanelRow], files: String?) -> some View {
+        HStack(spacing: 8) {
+            if let files { Text(files) }
+            Counts(of: rows.compactMap(\.counts))
+        }
+        .font(.mono(Size.note))
+        .foregroundStyle(look.text)
+        .fixedSize()
+        .padding(.trailing, 6)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -453,6 +490,8 @@ private struct PanelPage: View {
             }
             .padding(Layout.margin)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if panelName == "changes", case .rows(let rows, let find) = loaded?.view {
+            ChangedFiles(thread: thread, rows: rows, find: find, asked: asked)
         } else if let loaded {
             PanelNodeScroll(node: loaded.view) { nextAt in
                 push(nextAt)
@@ -518,10 +557,10 @@ private struct PanelNodeScroll: View {
 
     var body: some View {
         switch node {
-        case .diff(let path, let text):
-            DiffView(path: path, text: text)
-        case .code(let path, let text, let line):
-            CodeView(path: path, text: text, targetLine: line)
+        case .diff(_, let text):
+            ScrollView { LazyVStack(spacing: 0) { DiffLines(diff: Diff(text)) }.padding(.vertical, 8) }
+        case .code(_, let text, let line):
+            CodeView(text: text, targetLine: line)
         default:
             ScrollView {
                 PanelNodeView(node: node, openAt: openAt)
@@ -576,10 +615,10 @@ private struct PanelNodeView: View {
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
         case .rows(let rows, let find):
             RowsView(rows: rows, find: find, openAt: openAt)
-        case .diff(let path, let text):
-            DiffView(path: path, text: text)
-        case .code(let path, let text, let line):
-            CodeView(path: path, text: text, targetLine: line)
+        case .diff(_, let text):
+            LazyVStack(spacing: 0) { DiffLines(diff: Diff(text)) }
+        case .code(_, let text, let line):
+            CodeLines(text: text, targetLine: line)
         case .buttons(let buttons):
             HStack(spacing: 10) {
                 ForEach(buttons) { button in
@@ -683,14 +722,7 @@ private struct RowsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let find {
-                TextField(find, text: $query, prompt: Text(find).foregroundStyle(look.quiet))
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 12)
-                    .frame(height: Size.row)
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                FilterField(words: find, typed: $query)
             }
             VStack(spacing: 2) {
                 ForEach(shown) { row in
@@ -730,21 +762,7 @@ private struct RowsView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if let counts = row.counts, counts.count == 2 {
-                    HStack(spacing: 6) {
-                        if counts[0] > 0 {
-                            Text("+\(counts[0])")
-                                .font(.mono(Size.note, .medium))
-                                .foregroundStyle(look.added)
-                        }
-                        if counts[1] > 0 {
-                            Text("-\(counts[1])")
-                                .font(.mono(Size.note, .medium))
-                                .foregroundStyle(look.removed)
-                        }
-                    }
-                    .fixedSize()
-                }
+                if let counts = row.counts { Counts(of: [counts]).font(.mono(Size.note)) }
                 if row.openJSON != nil {
                     Icon(name: "chevron-left", size: 13)
                         .foregroundStyle(look.quiet)
@@ -771,88 +789,26 @@ private struct RowsView: View {
     }
 }
 
-private struct DiffLine: Identifiable {
-    enum Kind { case hunk, added, removed, context }
-    let id: Int
-    let kind: Kind
+private struct CodeView: View {
     let text: String
-}
-
-private struct DiffView: View {
-    let path: String
-    let text: String
-    @Environment(\.look) private var look
-
-    private var lines: [DiffLine] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().compactMap { index, raw in
-            let line = String(raw)
-            if line.hasPrefix("diff --git ") || line.hasPrefix("index ")
-                || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
-            {
-                return nil
-            }
-            if line.hasPrefix("@@") {
-                return DiffLine(id: index, kind: .hunk, text: line)
-            }
-            if line.hasPrefix("+") {
-                return DiffLine(id: index, kind: .added, text: line)
-            }
-            if line.hasPrefix("-") {
-                return DiffLine(id: index, kind: .removed, text: line)
-            }
-            return DiffLine(id: index, kind: .context, text: line)
-        }
-    }
+    let targetLine: Int?
 
     var body: some View {
-        if lines.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(path).font(.code).foregroundStyle(look.text)
-                Text("No diff to show.").font(.control).foregroundStyle(look.quiet)
-                Spacer()
+        ScrollViewReader { proxy in
+            ScrollView {
+                CodeLines(text: text, targetLine: targetLine)
+                    .padding(.vertical, 8)
             }
-            .padding(Layout.margin)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines) { line in
-                        Text(line.text.isEmpty ? " " : line.text)
-                            .font(.mono(13))
-                            .foregroundStyle(foreground(line.kind))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(background(line.kind))
-                            .textSelection(.enabled)
-                    }
+            .onAppear {
+                if let targetLine {
+                    proxy.scrollTo(targetLine, anchor: .center)
                 }
-                .padding(.vertical, 8)
             }
-        }
-    }
-
-    private func foreground(_ kind: DiffLine.Kind) -> Color {
-        switch kind {
-        case .added: look.added
-        case .removed: look.removed
-        case .hunk: look.quiet
-        case .context: look.code
-        }
-    }
-
-    private func background(_ kind: DiffLine.Kind) -> Color {
-        switch kind {
-        case .added: look.addedRow
-        case .removed: look.removedRow
-        case .hunk: look.raise
-        case .context: .clear
         }
     }
 }
 
-private struct CodeView: View {
-    let path: String
+private struct CodeLines: View {
     let text: String
     let targetLine: Int?
     @Environment(\.look) private var look
@@ -864,34 +820,11 @@ private struct CodeView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines, id: \.0) { number, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text("\(number)")
-                                .font(.mono(12))
-                                .foregroundStyle(look.faint)
-                                .monospacedDigit()
-                                .frame(minWidth: 32, alignment: .trailing)
-                            Text(line.isEmpty ? " " : line)
-                                .font(.mono(13))
-                                .foregroundStyle(look.code)
-                                .textSelection(.enabled)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 1.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(targetLine == number ? look.raise2 : .clear)
-                        .id(number)
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            .onAppear {
-                if let targetLine {
-                    proxy.scrollTo(targetLine, anchor: .center)
-                }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(lines, id: \.0) { number, line in
+                CodeLine(number: number, sign: nil, text: line, colour: look.code)
+                    .background(targetLine == number ? look.raise2 : .clear)
+                    .id(number)
             }
         }
     }

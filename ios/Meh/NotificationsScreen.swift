@@ -50,7 +50,7 @@ struct Bell: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        IconButton(icon: "bell", name: name, isOn: isOn, action: action)
+        IconButton(icon: "bell", name: gateway.newsName, isOn: isOn, action: action)
             .overlay {
                 if let news = gateway.news {
                     StateMark(state: news)
@@ -60,14 +60,6 @@ struct Bell: View {
                 }
             }
     }
-
-    private var name: String {
-        switch gateway.news {
-        case .needsYou: "Notifications, needs you"
-        case nil: "Notifications"
-        default: "Notifications, new"
-        }
-    }
 }
 
 struct NotificationsScreen: View {
@@ -76,10 +68,10 @@ struct NotificationsScreen: View {
     @State private var showsAll = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
-    @Environment(\.sidebarIsOver) private var sidebarIsOver
+    @Environment(\.isCovered) private var isCovered
     @Environment(\.scenePhase) private var phase
 
-    private var newsYouSee: RowState? { sidebarIsOver || phase != .active ? nil : gateway.news }
+    private var newsYouSee: RowState? { isCovered || phase != .active ? nil : gateway.news }
 
     private var readable: [String] {
         let shown = showsAll ? gateway.history?.days.flatMap(\.lines) ?? [] : gateway.unread

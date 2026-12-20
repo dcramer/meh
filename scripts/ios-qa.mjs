@@ -87,7 +87,14 @@ const settle = () => pause(600);
 const looks = (text) => ask({ do: 'look', text, within: 5 });
 const OVERLOADED = 'Deploy the docs, failed, unread, Overloaded';
 let columns = false;
-const showSidebar = () => (columns ? see('Jump to anything') : tap('Show the sidebar'));
+const SHOW = ['Show the sidebar', 'Threads'];
+const HIDE = ['Hide the sidebar', 'Hide the list'];
+const now = async (names) => (await ask({ do: 'tree' })).tree.find((one) => names.includes(one.name))?.name;
+const showSidebar = async () => {
+  const show = columns ? undefined : await now(SHOW);
+  if (show) await tap(show);
+  await see('Jump to anything');
+};
 const choose = async (theme) => {
   await tap('Theme');
   await tap(theme);
@@ -164,29 +171,28 @@ async function flow() {
   });
   await step('bell-seen', async () => {
     await tap('Back');
-    const { tree } = await ask({ do: 'tree' });
-    if (!tree.some((one) => one.name === 'Hide the sidebar')) await tap('Show the sidebar');
+    const show = await now(SHOW);
+    if (show && !(await now(HIDE))) await tap(show);
     await see('Notifications');
   });
   await step('question', async () => {
     await tap('Fix add so the tests pass');
     await page('Should I fix');
-    columns = (await ask({ do: 'tree' })).tree.some((one) => one.name === 'Hide the sidebar');
+    columns = Boolean(await now(HIDE));
     if (!columns) {
       await gone('Jump to anything');
-      await see('Show the sidebar');
+      if (!(await now(SHOW))) throw new Error('nothing brings the list back');
     }
   });
   if (columns) {
     await step('sidebar-hidden', async () => {
-      await tap('Hide the sidebar');
+      await tap(await now(HIDE));
       await gone('Jump to anything');
-      await see('Show the sidebar');
     });
     await step('sidebar-back', async () => {
-      await tap('Show the sidebar');
+      await tap(await now(SHOW));
       await see('Jump to anything');
-      await see('Hide the sidebar');
+      if (!(await now(HIDE))) throw new Error('nothing hides the list');
     });
   }
   await step('answered', async () => {

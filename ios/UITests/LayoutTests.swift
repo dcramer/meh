@@ -7,7 +7,8 @@ final class LayoutTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testTheSidebarComesAndGoes() {
+    func testTheSidebarComesAndGoes() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a Duo has a page or a column, and buttons down the side")
         let phone = Phone(paired: true)
         phone.openThread("Explain what calc does")
         let sidebar = phone.named("Jump to anything")
@@ -35,6 +36,7 @@ final class LayoutTests: XCTestCase {
     }
 
     func testSwipingFromTheEdgePopsAPushedScreenBeforeOpeningTheSidebar() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a closed Duo sends the pushed screen back")
         let phone = Phone(paired: true)
         try XCTSkipIf(phone.hasColumns, "only a drawer competes with the left edge")
         let sidebar = phone.named("Jump to anything")
@@ -43,6 +45,7 @@ final class LayoutTests: XCTestCase {
         phone.tap("Usage")
         phone.see(phone.named("Back"), "the back button on a pushed screen")
         phone.shoot("pushed-usage")
+        sleep(2)
 
         let edge = phone.app.windows.firstMatch
             .coordinate(withNormalizedOffset: .zero)
@@ -53,7 +56,8 @@ final class LayoutTests: XCTestCase {
             withVelocity: .fast,
             thenHoldForDuration: 0
         )
-
+        sleep(2)
+        XCTAssertFalse(phone.named("Back").exists, "swiping back leaves usage")
         phone.shown(phone.named("Usage"), "settings after swiping back from usage")
         phone.shown(phone.named("Show the sidebar"), "the sidebar button on settings root")
         XCTAssertFalse(sidebar.isHittable, "swiping back pops the pushed screen instead of opening the sidebar")
@@ -106,36 +110,117 @@ final class LayoutTests: XCTestCase {
         phone.shoot("ipad-landscape")
     }
 
-    func testTheDuoSplitsAtTheCreaseAndKeepsTheDraftWhenFolded() throws {
+    func testFoldingADuoKeepsYourPlaceAndWhatYouTyped() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo folds") }
-        hinge.angle = .pi
+        hinge.angle = 0
         let phone = Phone(paired: true)
-        phone.openThread("Explain what calc does")
-        XCTAssertTrue(phone.hasColumns, "an open Duo has a sidebar column")
-        phone.shoot("duo-open")
+        let (jump, message) = (phone.named("Jump to anything"), phone.named("Message"))
+        let (list, back, threads) = (phone.named("Hide the list"), phone.named("Back"), phone.named("Threads"))
+        phone.shown(phone.row("Explain what calc does"), "the list, closed")
+        XCTAssertFalse(threads.exists, "closed, the list is all there is")
+        phone.shoot("closed-list")
 
-        hinge.angle = .pi / 2
-        phone.see(phone.named("Hide the sidebar"), "columns, half folded")
-        let crease = phone.window.midX
-        let sidebar = phone.named("Settings").frame
-        let composer = phone.see(phone.named("Message"), "the composer, half folded").frame
-        phone.shoot("duo-half")
-        XCTAssertLessThanOrEqual(sidebar.maxX, crease, "nothing of the sidebar crosses the crease")
-        XCTAssertGreaterThan(sidebar.maxX, crease - 48, "the sidebar reaches the crease, less its gap")
-        XCTAssertGreaterThan(composer.minX, crease + 16, "nothing of the thread crosses the crease")
+        hinge.angle = CGFloat.pi
+        phone.shown(list, "the list as a column, opened")
+        phone.shown(message, "the thread beside the list")
+        phone.shoot("open-list")
+        hinge.angle = CGFloat.pi / 2
+        clearOfTheCrease(phone, "the list and a thread")
+        phone.shoot("half-list")
+        hinge.angle = 0
+        phone.shown(jump, "the list again, closed")
+        XCTAssertFalse(threads.exists, "closed on the list, not on the thread")
 
-        hinge.angle = .pi
-        let message = phone.see(phone.named("Message"), "the composer")
+        phone.openThread("Add a subtract function")
         message.tap()
         message.typeText("Half a thought")
-        hinge.angle = 0
-        phone.see(phone.named("Show the sidebar"), "the phone layout, closed")
-        phone.shoot("duo-closed")
-        XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives closing")
+        phone.shoot("closed-typing")
+        for (name, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2), ("closed", CGFloat(0))] {
+            hinge.angle = angle
+            phone.shown(message, "the thread, \(name)")
+            XCTAssertEqual(message.value as? String, "Half a thought", "what you typed, \(name)")
+            XCTAssertEqual(list.exists, angle > 0, "the list, \(name)")
+        }
 
-        hinge.angle = .pi
-        phone.see(phone.named("Hide the sidebar"), "columns again, opened")
-        phone.shoot("duo-reopened")
-        XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives opening")
+        phone.tap("Changes and files")
+        phone.shown(back, "the changes, closed")
+        XCTAssertFalse(threads.exists, "closed, the changes are all there is")
+        for (name, angle) in [("open", CGFloat.pi), ("half", CGFloat.pi / 2)] {
+            hinge.angle = angle
+            phone.shown(back, "the changes, \(name)")
+            phone.shown(message, "the thread beside its changes, \(name)")
+            XCTAssertFalse(list.exists, "an open Duo shows the last two, \(name)")
+            if angle < CGFloat.pi { clearOfTheCrease(phone, "a thread and its changes") }
+        }
+        hinge.angle = 0
+        phone.shown(back, "the changes, closed again")
+        phone.tap("Back")
+        phone.shown(message, "the thread, one step back")
+        XCTAssertEqual(message.value as? String, "Half a thought", "what you typed, after its changes")
+
+        phone.tap("New thread")
+        phone.shown(phone.named("Project"), "a new thread")
+        message.tap()
+        message.typeText("Something new")
+        for angle in [CGFloat.pi, CGFloat.pi / 2, 0] {
+            hinge.angle = angle
+            phone.shown(message, "the new thread at \(angle)")
+            XCTAssertEqual(message.value as? String, "Something new", "what you typed in a new thread, at \(angle)")
+        }
+        phone.tap("Threads")
+        phone.shown(jump, "the list, one step back from a new thread")
+        phone.openThread("Explain what calc does")
+        phone.shown(threads, "a thread, closed")
+        phone.swipeFromLeftEdge()
+        phone.shown(jump, "the list, swiped back to")
+    }
+
+    func testTheSideGivesWayToTheKeyboardFromTheBottom() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has buttons down the side") }
+        hinge.angle = 0
+        let phone = Phone(paired: true, mock: "typical")
+        phone.openThread("Coalesce token refresh requests")
+        let (new, pull) = (phone.named("New thread"), phone.named("Pull request"))
+        phone.shown(new, "New thread, at the bottom")
+        phone.shown(pull, "the pull request")
+        let top = phone.named("Threads").frame
+        phone.named("Message").tap()
+        phone.shown(phone.app.keyboards.firstMatch, "the keyboard")
+        phone.gone(new, "New thread, while typing")
+        phone.gone(pull, "the pull request, while typing")
+        XCTAssertEqual(phone.named("Threads").frame, top, "the top ones never move")
+        phone.tap("More")
+        phone.see(phone.app.collectionViews.buttons["Pull request #482, open, checks pass"], "the pull request, in More")
+        phone.shoot("closed-typing-more")
+    }
+
+    func testAnOpenDuoHeldUprightKeepsItsTopBars() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo folds") }
+        hinge.angle = CGFloat.pi
+        let phone = Phone(paired: true)
+        phone.openThread("Explain what calc does")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        phone.shown(phone.named("Hide the sidebar"), "the sidebar column, upright")
+        XCTAssertFalse(phone.named("Hide the list").exists, "no buttons down the side, upright")
+        phone.shoot("open-upright")
+        hinge.angle = CGFloat.pi / 2
+        phone.gone(phone.named("Hide the sidebar"), "the column, folded across")
+        clearOfTheCrease(phone, "a thread above the list")
+        phone.shoot("half-upright")
+        hinge.angle = CGFloat.pi
+    }
+
+    private func clearOfTheCrease(_ phone: Phone, _ what: String) {
+        sleep(1)
+        let screen = phone.window
+        let crease = screen.width > screen.height
+            ? CGRect(x: screen.midX - 20, y: 0, width: 40, height: screen.height)
+            : CGRect(x: 0, y: screen.midY - 20, width: screen.width, height: 40)
+        for kind in [XCUIElement.ElementType.button, .staticText, .textView, .textField] {
+            for element in phone.app.descendants(matching: kind).allElementsBoundByIndex where element.isHittable {
+                let frame = element.frame
+                XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(crease), "\(what): \(element) is on the crease, at \(frame)")
+            }
+        }
     }
 }

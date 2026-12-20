@@ -328,6 +328,7 @@ struct Panel<Content: View>: View {
 struct Segments<Value: Hashable>: View {
     let choices: [(value: Value, name: String)]
     @Binding var chosen: Value
+    var hasGround = true
     @Environment(\.look) private var look
 
     var body: some View {
@@ -343,10 +344,11 @@ struct Segments<Value: Hashable>: View {
                     }
                     .foregroundStyle(isOn ? look.text : look.quiet)
                     .padding(.horizontal, 11)
-                    .frame(height: 40)
+                    .frame(height: hasGround ? 40 : Self.bare)
                     .background(
-                        isOn ? (look.isDark ? look.raise3 : look.ink) : .clear,
+                        isOn ? picked : .clear,
                         in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .padding(.vertical, hasGround ? 0 : (Size.row - Self.bare) / 2)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -354,8 +356,16 @@ struct Segments<Value: Hashable>: View {
                 .named(one.name)
             }
         }
-        .padding(2)
-        .background(look.isDark ? look.deep : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .padding(hasGround ? 2 : 0)
+        .background(
+            !hasGround ? .clear : look.isDark ? look.deep : look.raise2,
+            in: RoundedRectangle(cornerRadius: Rounded.card))
+    }
+
+    private static var bare: CGFloat { 32 }
+
+    private var picked: Color {
+        if !hasGround { look.raise2 } else if look.isDark { look.raise3 } else { look.ink }
     }
 }
 

@@ -10,8 +10,8 @@ On purpose. Anything else that differs is a bug.
 
 | | iPhone |
 | --- | --- |
-| **Layout** | The sidebar slides over a thread. From 600 points wide it's a column, on an iPad or a Mac too. On a folded Duo, columns split at the crease. No tab bar, no swipe between threads |
-| **The panel** | None. What opens there says that it's on your computer, and so do settings that manage something |
+| **Layout** | The sidebar slides over a thread. From 600 points wide it's a column, on an iPad or a Mac too. A Duo has its buttons down the side where iOS puts its bars. Closed, it shows the last step of threads › thread › changes, and open, the last two. Half folded, nothing sits on the crease. No tab bar, no swipe between threads |
+| **The panel** | Changes and files, on a sheet or beside the thread. A changed file unfolds in place, and long lines wrap. Settings that manage something say that it's on your computer |
 | **A typed answer while the gateway is away** | It's tried, and comes back if it failed. The app has often only just been opened |
 | **Send while you dictate** | Stops, waits for the last words and sends |
 | **An agent is working** | Light runs through the words. A small empty circle looks like something to tick |

@@ -79,7 +79,7 @@ struct Root: View {
     @AppStorage("theme") private var chosen = Theme.system
     @State private var host: PageHost?
     @State private var acts: Acts?
-    @State private var place: Place = .nothing
+    @State private var trail = Trail(isAtThreads: Shot.asked?.screen.sidebarOut ?? true)
     @State private var placed = false
 
     private var theme: Theme { shot == nil ? chosen : .system }
@@ -94,7 +94,7 @@ struct Root: View {
                 PairScreen()
             default:
                 if let host, let acts, placed {
-                    Shell(host: host, acts: acts, sidebarOut: shot?.screen.sidebarOut ?? true, place: $place)
+                    Shell(host: host, acts: acts, listHidden: !(shot?.screen.sidebarOut ?? true), trail: $trail)
                 } else {
                     look.ink.ignoresSafeArea()
                 }
@@ -112,14 +112,14 @@ struct Root: View {
         }
         .onChange(of: gateway.goTo) {
             if let thread = gateway.goTo {
-                place = .thread(thread)
+                trail.go(to: .thread(thread))
                 gateway.goTo = nil
             }
         }
         .onChange(of: gateway.startOver) {
             if let project = gateway.startOver {
                 UserDefaults.standard.set(project, forKey: "lastProject")
-                place = .newThread
+                trail.go(to: .newThread)
                 gateway.startOver = nil
             }
         }
@@ -142,27 +142,27 @@ struct Root: View {
     private func placeFirst() {
         if shot?.screen == .profile, let first = gateway.profiles.first {
             placed = true
-            place = .profile(first.id)
+            trail.place = .profile(first.id)
             return
         }
-        guard gateway.hasView, !placed || place == .nothing else { return }
+        guard gateway.hasView, !placed || trail.place == .nothing else { return }
         placed = true
         let rows = gateway.sections.flatMap(\.rows)
         let named = shot?.thread.flatMap { wanted in rows.first { $0.title.localizedCaseInsensitiveContains(wanted) } }
         let first = named?.thread ?? gateway.needsYou.first ?? rows.first?.thread
         switch shot?.screen {
-        case .new: place = .newThread
-        case .usage: place = .usage
-        case .settings: place = .settings
-        case .devices: place = .devices
-        case .profile: place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
-        case .notifications: place = .notifications
-        default: place = first.map(Place.thread) ?? .nothing
+        case .new: trail.place = .newThread
+        case .usage: trail.place = .usage
+        case .settings: trail.place = .settings
+        case .devices: trail.place = .devices
+        case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
+        case .notifications: trail.place = .notifications
+        default: trail.place = first.map(Place.thread) ?? .nothing
         }
     }
 
     private var state: String {
-        "standing \(gateway.standing), placed \(placed), page loaded \(host?.loaded == true), at \(place), waiting \(gateway.pageWaiting)"
+        "standing \(gateway.standing), placed \(placed), page loaded \(host?.loaded == true), at \(trail), waiting \(gateway.pageWaiting)"
     }
 
     private var isReady: Bool {
@@ -173,12 +173,12 @@ struct Root: View {
         case .thread, .sidebar, .jump:
             guard gateway.standing == .online, placed, host?.loaded == true else { return false }
             if shot.say != nil, !ShotMarks.answered { return false }
-            if case .thread(let thread) = place { return gateway.pageWaiting[thread] == "no" }
+            if case .thread(let thread) = trail.place { return gateway.pageWaiting[thread] == "no" }
             return true
         case .usage:
             return gateway.usage.map { !$0.asking } ?? false
         case .profile:
-            if case .profile = place { return gateway.standing == .online && placed }
+            if case .profile = trail.place { return gateway.standing == .online && placed }
             return false
         case .new, .settings, .devices, .notifications:
             return gateway.standing == .online && placed

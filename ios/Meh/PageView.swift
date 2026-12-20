@@ -74,6 +74,10 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         drag.cancelsTouchesInView = false
         drag.delegate = self
         webView.addGestureRecognizer(drag)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        webView.addGestureRecognizer(tap)
         gateway.pageAsked = { [weak self] ask in self?.does(ask) }
         NotificationCenter.default.addObserver(
             self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -101,8 +105,13 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         store.proxyConfigurations = [fence]
     }
 
+    @objc private func tapped() {
+        gateway.touched += 1
+    }
+
     @objc private func dragged(_ drag: UIPanGestureRecognizer) {
         guard drag.state == .began else { return }
+        gateway.touched += 1
         let speed = drag.velocity(in: webView)
         if abs(speed.y) > abs(speed.x) { gateway.dragged += 1 }
     }
@@ -298,5 +307,7 @@ struct PageView: UIViewRepresentable {
         host.webView
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        view.accessibilityElementsHidden = context.environment.isOutOfSight
+    }
 }
