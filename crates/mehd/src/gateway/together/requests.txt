@@ -79,6 +79,7 @@ POST   /v2/skills/check                 admin    CheckSkills
 POST   /v2/skills/update                admin    UpdateSkills
 PUT    /v2/threads/{thread}/model       operate  ChooseModel
 PUT    /v2/threads/{thread}/pinned      operate  PinThread
+GET    /v2/threads/{thread}/screens/{by}/{id} admin    FollowScreen
 GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 PUT    /v2/threads/{thread}/title       operate  RenameThread
 GET    /v2/threads/{thread}/usage       read     GetThreadUsage

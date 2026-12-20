@@ -40,7 +40,7 @@ pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{
-    Button, Choice, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight,
+    Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use threads::{Hold, Line, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};

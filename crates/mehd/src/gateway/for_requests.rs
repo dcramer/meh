@@ -1,9 +1,10 @@
 use super::{
     Core, Gateway, Result,
-    components::skills,
+    components::{skills, threads},
     shared::{access::Caller, api::Words},
     together::work,
 };
+use axum::body::Body;
 use meh_link::api::{Scope, What};
 use meh_proto::id::DeviceId;
 use serde_json::Value;
@@ -31,6 +32,10 @@ impl Gateway {
 
     pub async fn works(self) {
         work::works(self, Core::lend).await;
+    }
+
+    pub async fn hand_on_screen(&self, device: DeviceId, to: &str, body: Body) {
+        threads::hand_on(self, device, to, body).await;
     }
 
     pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {

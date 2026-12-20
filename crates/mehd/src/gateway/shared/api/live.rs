@@ -1,6 +1,7 @@
 use super::{Admitted, Routes, let_in, problem};
 use crate::gateway::{Gateway, Result, shared::access::Caller};
 use axum::{
+    body::{Body, BodyDataStream, Bytes},
     extract::{Request, State},
     http::{HeaderMap, header},
     response::{
@@ -90,6 +91,36 @@ pub fn stream(events: mpsc::Receiver<Event>) -> Response {
         .into_response()
 }
 
+struct UntilOut {
+    rest: BodyDataStream,
+    is_out: Goes,
+}
+
+impl futures_core::Stream for UntilOut {
+    type Item = std::result::Result<Bytes, axum::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.is_out.as_mut().poll(context) {
+            Poll::Ready(()) => Poll::Ready(None),
+            Poll::Pending => Pin::new(&mut self.rest).poll_next(context),
+        }
+    }
+}
+
+fn until_out(body: Body, mut session: watch::Receiver<()>) -> Response {
+    let until = UntilOut {
+        rest: body.into_data_stream(),
+        is_out: Box::pin(async move {
+            let _ = session.changed().await;
+        }),
+    };
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-cache"),
+    ];
+    (headers, Body::from_stream(until)).into_response()
+}
+
 struct Once<T>(Option<Pin<Box<T>>>);
 
 impl<T: Future<Output = String>> futures_core::Stream for Once<T> {
@@ -141,12 +172,43 @@ where
 }
 
 impl Routes {
-    pub fn live<E, T, F, A>(mut self, begins: F) -> Self
+    pub fn live<E, T, F, A>(self, begins: F) -> Self
     where
         E: Endpoint<Answer = Live<T>>,
         T: Serialize + 'static,
         F: Fn(Gateway, Caller, E, Listener<T>) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<Goes>> + Send + 'static,
+    {
+        let answers = move |gateway, caller, asked, session, headers: HeaderMap| {
+            let begins = begins.clone();
+            async move { listens((gateway, caller, asked), session, &headers, begins).await }
+        };
+        self.streams::<E, _, _>(answers)
+    }
+
+    pub fn passed_on<E, T, F, A>(self, begins: F) -> Self
+    where
+        E: Endpoint<Answer = Live<T>>,
+        T: Serialize + 'static,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<Body>> + Send + 'static,
+    {
+        let answers = move |gateway, caller, asked, session, _| {
+            let begins = begins(gateway, caller, asked);
+            async move { Ok(until_out(begins.await?, session)) }
+        };
+        self.streams::<E, _, _>(answers)
+    }
+
+    fn streams<E, F, A>(mut self, begins: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, Caller, E, watch::Receiver<()>, HeaderMap) -> A
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        A: Future<Output = Result<Response>> + Send + 'static,
     {
         const {
             assert!(
@@ -163,7 +225,7 @@ impl Routes {
                     let Admitted { caller, until_out } = let_in(&gateway, &parts, &[E::SCOPE])?;
                     let headers = parts.headers.clone();
                     let asked: E = super::read(Request::from_parts(parts, body)).await?;
-                    listens((gateway, caller, asked), until_out, &headers, begins).await
+                    begins(gateway, caller, asked, until_out, headers).await
                 };
                 began.await.unwrap_or_else(|error| problem(&error))
             }

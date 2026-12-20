@@ -1,4 +1,4 @@
-use super::{Fetched, Input, Open, PutAway, Sight, SuggestionAct, UnsavedFolder};
+use super::{Fetched, Input, Open, PutAway, SuggestionAct, UnsavedFolder};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -134,7 +134,6 @@ requests! {
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
         SeeScreens { after: u64 } => Open;
-        SeeScreen { by: String, #[serde(default)] id: String, after: u64 } => Sight;
         UseScreen { by: String, #[serde(default)] id: String, inputs: Vec<Input> } => Option<String>;
         UnsavedFolders {} => Vec<UnsavedFolder>;
         SayTried { tried: Tried } => ();
@@ -168,7 +167,6 @@ impl ForThread {
             | Self::LookInFolder(_)
             | Self::WatchFolder(_)
             | Self::SeeScreens(_)
-            | Self::SeeScreen(_)
             | Self::UseScreen(_)
             | Self::UnsavedFolders(_)
             | Self::SayTried(_) => None,

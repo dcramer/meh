@@ -187,6 +187,40 @@ const tests = () => {
     await isAt("one");
   });
 
+  test("a page is a video for who takes one, and pictures for others", async () => {
+    const id = await open("film");
+    use({ do: "unwatch" });
+    await lists((all) => all.find((it) => it.id === id)?.video);
+    const film = (from) => said.slice(from).filter((it) => it.video && it.screen === id);
+    const start = said.length;
+    use({ do: "watch", video: true });
+    const [first] = await until(() => film(start), (all) => all.length > 0);
+    assert.equal(first.whole, true);
+    assert.deepEqual([...Buffer.from(first.video, "base64").subarray(0, 4)], [0, 0, 0, 1]);
+    assert.ok(first.width > 0 && first.height > 0);
+    assert.ok(said.slice(start).every((it) => !it.picture));
+
+    const asked = said.length;
+    use({ do: "whole" });
+    await until(() => film(asked).some((it) => it.whole), Boolean);
+
+    const both = said.length;
+    use({ do: "watch" });
+    await until(() => said.slice(both).some((it) => it.picture && it.screen === id), Boolean);
+    click(15);
+    await until(() => film(both).length, (count) => count > 0);
+
+    use({ do: "unwatch", video: true });
+    click(46);
+    await titled(id, "one closed");
+    const over = said.length;
+    click(15);
+    await until(() => said.slice(over).some((it) => it.picture), Boolean);
+    assert.deepEqual(film(over), []);
+    const kinds = JSON.parse(await call("list")).map(({ url }) => url);
+    assert.ok(kinds.every((url) => !url.startsWith("chrome://version")), `${kinds}`);
+  });
+
   test("closing it ends the browser, and the next page starts one", async () => {
     await call("browser_close");
     await lists((all) => all.length === 0);

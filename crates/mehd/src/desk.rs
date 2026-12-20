@@ -37,7 +37,7 @@ use crate::{
     processes::Environment,
     proxy::{self, Proxy},
     runner::{Cloud, Runtime},
-    screens::Screens,
+    screens::{Followed, Screens},
     search_path, service,
     store::StoreError,
     terminal::Terminals,
@@ -57,12 +57,13 @@ use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
-        Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, Sight, StartThread,
-        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere,
-        What, Why, WorkerCommand, WorkerInfo,
+        Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction,
+        TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, Why,
+        WorkerCommand, WorkerInfo,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
+        screen::FollowScreen,
         tools::ConnectorTools,
     },
     build::unpack,
@@ -1066,16 +1067,6 @@ impl Desk {
                 })
                 .await
             }
-            ForThread::SeeScreen(see) => {
-                answer(see, async |see| {
-                    let screen = self.screens().of(thread, &see.by, &see.id);
-                    fine(match screen {
-                        Some(screen) => screen.see(see.after).await,
-                        None => Sight::default(),
-                    })
-                })
-                .await
-            }
             ForThread::UseScreen(used) => {
                 answer(used, async |used| {
                     let screen = self.screens().of(thread, &used.by, &used.id);
@@ -1469,6 +1460,18 @@ impl Desk {
         &self.0.screens
     }
 
+    fn show_screen(&self, asked: FollowScreen, to: String) -> Result<(), String> {
+        let screen = self.screens().of(asked.thread, &asked.by, &asked.id);
+        let screen = screen.ok_or("that closed")?;
+        let way = self.0.way.lock().unwrap().clone();
+        let way = way.ok_or("this device has no gateway")?;
+        tokio::spawn(async move {
+            let Followed { body, _sending } = screen.follow(asked.takes_video);
+            way.hand_on(&to, body).await;
+        });
+        Ok(())
+    }
+
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
         !tried.is_empty() || !self.extensions(&self.state()).is_empty()
@@ -1825,6 +1828,7 @@ impl Session {
                 desk.asked_of_thread(thread, command, device).await
             }
             What::Worker(order::Worker { command }) => desk.own_command(command).await,
+            What::ShowScreen(show) => answer_now(show, |its| desk.show_screen(its.screen, its.to)),
             What::Read(read) => answer_now(read, |its| {
                 if its.limit == 1 && !its.brief {
                     let opened = worker.opened(its.thread, its.after)?;

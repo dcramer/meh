@@ -211,6 +211,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
+        .route("/link/screens/{to}", post(screen))
         .route("/link/skills/{sum}", get(pack))
         .route(mcp::PATH, post(connector))
         .route("/link/git/{owner}/{repository}", get(carries))
@@ -419,6 +420,17 @@ async fn carry(
         body,
     };
     gateway.carry(device, errand).await
+}
+
+async fn screen(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    Path(to): Path<String>,
+    request: Request,
+) {
+    gateway
+        .hand_on_screen(worker, &to, request.into_body())
+        .await;
 }
 
 async fn pack(

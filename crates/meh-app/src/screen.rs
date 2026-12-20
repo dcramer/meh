@@ -3,18 +3,22 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 use meh_client::link::Link;
-use meh_link::api::{self, Held, Input, MouseIs, OnScreen, Picture, Sight};
+use meh_link::api::{self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen};
 use meh_proto::id::ThreadId;
-use std::{sync::Arc, time::Duration};
+use meh_video::{CantDecode, Decoder};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const LOOKS_IF_ITS_DRAWN: Duration = Duration::from_secs(5);
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 const LINE: Pixels = px(20.);
 const MOST_WAITING: usize = 200;
 
 struct Shown {
-    picture: Arc<Image>,
     image: Arc<RenderImage>,
     size: Size<Pixels>,
 }
@@ -25,7 +29,6 @@ pub struct Screen {
     pub by: String,
     pub id: String,
     name: SharedString,
-    at: u64,
     shown: Option<Shown>,
     bounds: Bounds<Pixels>,
     waiting: Vec<Input>,
@@ -33,7 +36,8 @@ pub struct Screen {
     was_drawn: bool,
     pressed: Option<MouseButton>,
     focus: FocusHandle,
-    following: Option<Task<()>>,
+    following: Option<[Task<()>; 2]>,
+    takes_video: bool,
     is_slow: bool,
     address: String,
     pub field: Option<Entity<InputState>>,
@@ -173,7 +177,6 @@ impl Screen {
             by,
             id,
             name: name.into(),
-            at: 0,
             shown: None,
             bounds: Bounds::default(),
             waiting: vec![],
@@ -182,6 +185,7 @@ impl Screen {
             pressed: None,
             focus: cx.focus_handle(),
             following: None,
+            takes_video: meh_video::IS_HERE,
             is_slow: false,
             address: String::new(),
             field: None,
@@ -199,8 +203,14 @@ impl Screen {
         self.does(Input::Press { button, choice }, cx);
     }
 
+    pub fn has_picture(&self) -> bool {
+        self.shown.is_some()
+    }
+
     pub fn picture(&self) -> Option<Arc<Image>> {
-        self.shown.as_ref().map(|shown| shown.picture.clone())
+        let image = &self.shown.as_ref()?.image;
+        let png = as_png(image).inspect_err(|why| tracing::warn!("couldn't keep a screen: {why}"));
+        Some(Arc::new(Image::from_bytes(ImageFormat::Png, png.ok()?)))
     }
 
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,46 +253,66 @@ impl Screen {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (link, thread) = (self.link.clone(), self.thread);
-        let (by, id) = (self.by.clone(), self.id.clone());
-        self.following = Some(cx.spawn_in(window, async move |screen, cx| {
-            loop {
-                let next = screen.update(cx, |screen, cx| {
-                    if std::mem::take(&mut screen.was_drawn) {
-                        cx.notify();
-                        Some(screen.at)
-                    } else {
-                        screen.following = None;
-                        None
-                    }
-                });
-                let Ok(Some(after)) = next else { return };
-                match link.see_screen(thread, by.clone(), id.clone(), after).await {
-                    Ok(Sight {
-                        at,
-                        is_open: true,
-                        picture,
-                    }) => {
-                        let Some(picture) = picture else { continue };
-                        let drawn = cx.update(|_, cx| decode(picture, cx));
-                        let Ok(drawn) = drawn else { return };
-                        let shown = drawn.await;
-                        let kept = screen.update_in(cx, |screen, window, cx| {
-                            screen.show(at, shown, window, cx);
+        let mut frames = self.link.follow_screen(FollowScreen {
+            thread: self.thread,
+            by: self.by.clone(),
+            id: self.id.clone(),
+            takes_video: self.takes_video,
+        });
+        self.was_drawn = true;
+        let shows = cx.spawn_in(window, async move |screen, cx| {
+            let video = Arc::new(Mutex::new(None));
+            while let Some(frame) = frames.next().await {
+                let is_late = frames.has_more();
+                let Ok(drawn) = cx.update(|_, cx| match frame.picture {
+                    Picture::Jpeg if is_late => Task::ready(Ok(None)),
+                    Picture::Jpeg => decode(frame, cx),
+                    Picture::H264 => decode_video(frame, video.clone(), is_late, cx),
+                }) else {
+                    return;
+                };
+                let shown = match drawn.await {
+                    Ok(Some(shown)) => shown,
+                    Ok(None) => continue,
+                    Err(why) => {
+                        tracing::warn!("a screen goes on with pictures: {why}");
+                        let _ = screen.update(cx, |screen, cx| {
+                            screen.takes_video = false;
+                            screen.following = None;
+                            cx.notify();
                         });
-                        if kept.is_err() {
-                            return;
-                        }
+                        return;
                     }
-                    _ => cx.background_executor().timer(TRIES_AGAIN_AFTER).await,
+                };
+                let kept = screen.update_in(cx, |screen, window, cx| {
+                    screen.show(shown, window, cx);
+                });
+                if kept.is_err() {
+                    return;
                 }
             }
-        }));
+        });
+        let until_its_hidden = cx.spawn(async move |screen, cx| {
+            loop {
+                cx.background_executor().timer(LOOKS_IF_ITS_DRAWN).await;
+                let was_drawn = screen.update(cx, |screen, cx| {
+                    let was_drawn = std::mem::take(&mut screen.was_drawn);
+                    if was_drawn {
+                        cx.notify();
+                    } else {
+                        screen.following = None;
+                    }
+                    was_drawn
+                });
+                if !was_drawn.unwrap_or(false) {
+                    return;
+                }
+            }
+        });
+        self.following = Some([shows, until_its_hidden]);
     }
 
-    fn show(&mut self, at: u64, shown: Option<Shown>, window: &mut Window, cx: &mut Context<Self>) {
-        self.at = at;
-        let Some(shown) = shown else { return };
+    fn show(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(before) = self.shown.replace(shown) {
             let _ = window.drop_image(before.image);
         }
@@ -399,20 +429,59 @@ impl Screen {
     }
 }
 
-fn decode(picture: Picture, cx: &App) -> Task<Option<Shown>> {
+fn decode(frame: Frame, cx: &App) -> Task<Result<Option<Shown>, CantDecode>> {
     let renderer = cx.svg_renderer();
     cx.background_spawn(async move {
-        let size = size(px(picture.width as f32), px(picture.height as f32));
-        let picture = Arc::new(Image::from_bytes(ImageFormat::Jpeg, picture.jpeg.0));
+        let size = size(px(frame.width as f32), px(frame.height as f32));
+        let picture = Image::from_bytes(ImageFormat::Jpeg, frame.bytes.0);
         let image = picture.to_image_data(renderer);
         let image = image.inspect_err(|why| tracing::warn!("couldn't draw a screen: {why}"));
-        let is_there = size.width > px(0.) && size.height > px(0.);
-        let image = image.ok().filter(|_| is_there)?;
-        Some(Shown {
-            picture,
-            image,
-            size,
-        })
+        Ok(image.ok().and_then(|image| shown(image, size)))
+    })
+}
+
+fn shown(image: Arc<RenderImage>, size: Size<Pixels>) -> Option<Shown> {
+    let is_there = size.width > px(0.) && size.height > px(0.);
+    is_there.then_some(Shown { image, size })
+}
+
+fn as_png(image: &RenderImage) -> image::ImageResult<Vec<u8>> {
+    let size = image.size(0).map(|side| side.0.cast_unsigned());
+    let mut pixels = image.as_bytes(0).unwrap_or_default().to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut png = vec![];
+    PngEncoder::new(&mut png).write_image(
+        &pixels,
+        size.width,
+        size.height,
+        ExtendedColorType::Rgba8,
+    )?;
+    Ok(png)
+}
+
+fn decode_video(
+    frame: Frame,
+    video: Arc<Mutex<Option<Decoder>>>,
+    is_late: bool,
+    cx: &App,
+) -> Task<Result<Option<Shown>, CantDecode>> {
+    cx.background_spawn(async move {
+        let mut video = video.lock().unwrap();
+        let decoded = match &mut *video {
+            Some(decoder) => decoder.decode(&frame.bytes.0),
+            None => Decoder::new().and_then(|new| video.insert(new).decode(&frame.bytes.0)),
+        };
+        let Some(pixels) = decoded?.filter(|_| !is_late) else {
+            return Ok(None);
+        };
+        let size = size(px(frame.width as f32), px(frame.height as f32));
+        let pixels = RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra);
+        Ok(pixels.and_then(|pixels| {
+            let image = RenderImage::new([image::Frame::new(pixels)]);
+            shown(Arc::new(image), size)
+        }))
     })
 }
 
@@ -517,6 +586,15 @@ mod tests {
         let wide = Bounds::new(point(px(0.), px(0.)), size(px(1480.), px(900.)));
         let shown = fitted(wide, its);
         assert_eq!((shown.origin.x, shown.size), (px(100.), its));
+    }
+
+    #[test]
+    fn a_picture_you_keep_has_the_colors_you_saw() {
+        let bgra = [[10, 20, 30, 255], [40, 50, 60, 255]].concat();
+        let pixels = RgbaImage::from_raw(2, 1, bgra).unwrap();
+        let png = as_png(&RenderImage::new([image::Frame::new(pixels)])).unwrap();
+        let kept = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(kept.as_raw()[..], [30, 20, 10, 255, 60, 50, 40, 255]);
     }
 
     #[test]

@@ -97,7 +97,6 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "look_in_folder", "look": {"look": "find", "link": "./a:4"}}),
         json!({"do": "watch_folder", "watched": [{"look": {"look": "read", "path": "a"}, "stamp": "0f"}]}),
         json!({"do": "see_screens", "after": 3}),
-        json!({"do": "see_screen", "by": "own:browser", "id": "a", "after": 3}),
         json!({"do": "use_screen", "by": "own:browser", "id": "a", "inputs": [
             {"do": "mouse", "is": "down", "x": 1.5, "y": 2.0, "button": "left", "clicks": 1, "held": {}},
             {"do": "wheel", "x": 1.0, "y": 2.0, "dx": 0.0, "dy": -3.0, "held": {}},

@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/mehd"]
+default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -55,6 +55,7 @@ meh-desktop = { path = "crates/meh-desktop" }
 meh-telemetry = { path = "crates/meh-telemetry" }
 meh-testing = { path = "crates/meh-testing" }
 meh-thread = { path = "crates/meh-thread" }
+meh-video = { path = "crates/meh-video" }
 meh-version = { path = "crates/meh-version" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

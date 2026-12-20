@@ -5695,6 +5695,7 @@ dependencies = [
  "futures-channel",
  "gpui-kit",
  "gtk",
+ "image",
  "ksni",
  "meh-client",
  "meh-desktop",
@@ -5704,6 +5705,7 @@ dependencies = [
  "meh-proto",
  "meh-telemetry",
  "meh-version",
+ "meh-video",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -5906,6 +5908,19 @@ dependencies = [
 [[package]]
 name = "meh-version"
 version = "0.1.0"
+
+[[package]]
+name = "meh-video"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "serde_json",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "mehd"
@@ -6657,6 +6672,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-media"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2-core-foundation",
+ "objc2-core-video",
+]
+
+[[package]]
 name = "objc2-core-services"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6856,6 +6882,18 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
 ]
 
 [[package]]

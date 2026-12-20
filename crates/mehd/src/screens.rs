@@ -1,6 +1,7 @@
 use crate::now_ms;
+use axum::body::{Body, Bytes as Raw};
 use meh_link::{
-    api::{Button, Input, OnScreen, Open, Picture, Sight},
+    api::{Button, Frame, Input, OnScreen, Open, Picture},
     pairing::Bytes,
 };
 use meh_proto::{
@@ -10,20 +11,24 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    convert::Infallible,
     io,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
+    pin::Pin,
     sync::{
         Arc, LazyLock, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::{mpsc, watch},
+    sync::{broadcast, mpsc, watch},
     task::JoinHandle,
+    time::timeout,
 };
 
 pub const SCREEN: &str = "MEH_SCREEN";
@@ -37,6 +42,9 @@ const LONGEST_ADDRESS: usize = 4000;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 const COPIES_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
+const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
+const SIGN: &str = ":\n\n";
+const FRAMES_BEHIND: usize = 8;
 const ENDS_WITH: &str = ".screen";
 
 static LAST: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now_ms()));
@@ -54,6 +62,14 @@ enum FromProgram {
     Picture {
         screen: String,
         picture: Bytes,
+        width: u32,
+        height: u32,
+    },
+    Video {
+        screen: String,
+        video: Bytes,
+        #[serde(default)]
+        whole: bool,
         width: u32,
         height: u32,
     },
@@ -76,6 +92,8 @@ struct About {
     address: Option<String>,
     #[serde(default)]
     buttons: Vec<Button>,
+    #[serde(default)]
+    video: bool,
 }
 
 impl About {
@@ -117,24 +135,68 @@ enum Does {
 #[derive(Debug, Serialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Ours {
-    Watch,
-    Unwatch,
+    Watch {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        video: bool,
+    },
+    Unwatch {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        video: bool,
+    },
     Next,
+    Whole,
 }
 
 #[derive(Clone, Default)]
 struct Shows {
     at: u64,
-    picture: Option<Arc<Picture>>,
+    picture: Option<Raw>,
     is_closed: bool,
 }
 
 pub struct Screen {
     id: Arc<str>,
+    gives_video: AtomicBool,
     shows: watch::Sender<Shows>,
+    video: broadcast::Sender<Moment>,
     to: mpsc::Sender<ToProgram>,
     copied: watch::Sender<String>,
-    watchers: Mutex<Watchers>,
+    of_pictures: Mutex<Watchers>,
+    of_video: Mutex<Watchers>,
+}
+
+#[derive(Clone)]
+struct Moment {
+    is_whole: bool,
+    line: Raw,
+}
+
+pub struct Followed {
+    pub body: Body,
+    pub _sending: Sending,
+}
+
+pub struct Sending(JoinHandle<()>);
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct Lines(mpsc::Receiver<Raw>);
+
+impl futures_core::Stream for Lines {
+    type Item = Result<Raw, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(context).map(|line| line.map(Ok))
+    }
+}
+
+fn line(frame: &Frame) -> Raw {
+    let frame = serde_json::to_string(frame).expect("a frame is always valid JSON");
+    format!("data: {frame}\n\n").into()
 }
 
 #[derive(Default)]
@@ -232,7 +294,8 @@ impl All {
             }
             let at = before.iter().position(|(about, _)| about.id == it.id);
             let screen = at.map(|at| before.remove(at).1);
-            let screen = screen.unwrap_or_else(|| Arc::new(Screen::new(&it.id, to.clone())));
+            let screen = screen.unwrap_or_else(|| Arc::new(Screen::new(&it, to.clone())));
+            screen.gives_video.store(it.video, Ordering::Relaxed);
             program.open.push((it.on_screen(&key.1), screen));
         }
         before.iter().for_each(|(_, closed)| closed.closes());
@@ -316,13 +379,16 @@ impl Screens {
 }
 
 impl Screen {
-    fn new(id: &str, to: mpsc::Sender<ToProgram>) -> Self {
+    fn new(about: &About, to: mpsc::Sender<ToProgram>) -> Self {
         Self {
-            id: id.into(),
+            id: about.id.as_str().into(),
+            gives_video: about.video.into(),
             shows: watch::Sender::default(),
+            video: broadcast::Sender::new(FRAMES_BEHIND),
             to,
             copied: watch::Sender::default(),
-            watchers: Mutex::default(),
+            of_pictures: Mutex::default(),
+            of_video: Mutex::default(),
         }
     }
 
@@ -340,27 +406,81 @@ impl Screen {
         sent.map_err(|_| "it's too busy to take that".to_owned())
     }
 
-    pub async fn see(self: Arc<Self>, after: u64) -> Sight {
-        let mut news = self.shows.subscribe();
-        let watching = Watching::start(self);
-        let is_new =
-            |shows: &Shows| shows.is_closed || shows.at != after && shows.picture.is_some();
-        let shows = tokio::time::timeout(ANSWERS_WITHIN, news.wait_for(is_new)).await;
-        let Ok(Ok(shows)) = shows.map(|shows| shows.map(|shows| shows.clone())) else {
-            return Sight {
-                at: after,
-                is_open: true,
-                picture: None,
+    pub fn follow(self: Arc<Self>, takes_video: bool) -> Followed {
+        let (out, lines) = mpsc::channel(1);
+        let sending = tokio::spawn(async move {
+            let mut shows = self.shows.subscribe();
+            let closes = async {
+                let _ = shows.wait_for(|shows| shows.is_closed).await.map(drop);
             };
-        };
-        if shows.is_closed {
-            return Sight::default();
+            let sends = async {
+                match takes_video && self.gives_video.load(Ordering::Relaxed) {
+                    true => self.sends_video(&out).await,
+                    false => self.sends_pictures(&out).await,
+                }
+            };
+            tokio::select! {
+                () = closes => {}
+                () = sends => {}
+            }
+        });
+        Followed {
+            body: Body::from_stream(Lines(lines)),
+            _sending: Sending(sending),
         }
-        watching.0.tell(Ours::Next);
-        Sight {
-            at: shows.at,
-            is_open: true,
-            picture: shows.picture.as_deref().cloned(),
+    }
+
+    async fn sends_pictures(self: &Arc<Self>, out: &mpsc::Sender<Raw>) {
+        let (mut news, mut at) = (self.shows.subscribe(), 0);
+        let _watching = Watching::start(self.clone(), false);
+        loop {
+            let is_new = |shows: &Shows| shows.at != at && shows.picture.is_some();
+            let next = async { news.wait_for(is_new).await.map(|shows| shows.clone()) };
+            let next = match timeout(SIGN_OF_LIFE, next).await {
+                Ok(Ok(shows)) => Some(shows),
+                Ok(Err(_)) => return,
+                Err(_) => None,
+            };
+            let picture = next.and_then(|shows| {
+                at = shows.at;
+                shows.picture
+            });
+            let is_a_picture = picture.is_some();
+            let line = picture.unwrap_or_else(|| Raw::from_static(SIGN.as_bytes()));
+            if out.send(line).await.is_err() {
+                return;
+            }
+            if is_a_picture {
+                self.tell(Ours::Next);
+            }
+        }
+    }
+
+    async fn sends_video(self: &Arc<Self>, out: &mpsc::Sender<Raw>) {
+        let mut moments = self.video.subscribe();
+        let watching = Watching::start(self.clone(), true);
+        if watching.joined {
+            self.tell(Ours::Whole);
+        }
+        let mut waits_for_whole = true;
+        loop {
+            let line = match timeout(SIGN_OF_LIFE, moments.recv()).await {
+                Ok(Ok(moment)) if waits_for_whole && !moment.is_whole => continue,
+                Ok(Ok(moment)) => {
+                    waits_for_whole = false;
+                    moment.line
+                }
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
+                    waits_for_whole = true;
+                    self.tell(Ours::Whole);
+                    continue;
+                }
+                Ok(Err(broadcast::error::RecvError::Closed)) => return,
+                Err(_) => Raw::from_static(SIGN.as_bytes()),
+            };
+            if out.send(line).await.is_err() {
+                return;
+            }
         }
     }
 
@@ -379,38 +499,58 @@ impl Screen {
     }
 }
 
-struct Watching(Arc<Screen>);
+struct Watching {
+    screen: Arc<Screen>,
+    video: bool,
+    joined: bool,
+}
+
+impl Screen {
+    fn watchers(&self, video: bool) -> MutexGuard<'_, Watchers> {
+        let watchers = match video {
+            true => &self.of_video,
+            false => &self.of_pictures,
+        };
+        watchers.lock().unwrap()
+    }
+}
 
 impl Watching {
-    fn start(screen: Arc<Screen>) -> Self {
-        let mut watchers = screen.watchers.lock().unwrap();
+    fn start(screen: Arc<Screen>, video: bool) -> Self {
+        let mut watchers = screen.watchers(video);
         watchers.now += 1;
         watchers.times += 1;
-        if !std::mem::replace(&mut watchers.told, true) {
-            screen.tell(Ours::Watch);
+        let joined = std::mem::replace(&mut watchers.told, true);
+        if !joined {
+            screen.tell(Ours::Watch { video });
         }
         drop(watchers);
-        Self(screen)
+        Self {
+            screen,
+            video,
+            joined,
+        }
     }
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        let mut watchers = self.0.watchers.lock().unwrap();
+        let video = self.video;
+        let mut watchers = self.screen.watchers(video);
         watchers.now -= 1;
         if watchers.now > 0 {
             return;
         }
-        let (screen, times) = (Arc::downgrade(&self.0), watchers.times);
+        let (screen, times) = (Arc::downgrade(&self.screen), watchers.times);
         tokio::spawn(async move {
             tokio::time::sleep(STILL_WATCHED).await;
             let Some(screen) = screen.upgrade() else {
                 return;
             };
-            let mut watchers = screen.watchers.lock().unwrap();
+            let mut watchers = screen.watchers(video);
             if watchers.times == times {
                 watchers.told = false;
-                screen.tell(Ours::Unwatch);
+                screen.tell(Ours::Unwatch { video });
             }
         });
     }
@@ -459,33 +599,53 @@ async fn read(
     to: &mpsc::Sender<ToProgram>,
 ) {
     let mut reader = BufReader::new(reader);
-    let mut line = vec![];
+    let mut told = vec![];
     loop {
-        line.clear();
+        told.clear();
         let read = (&mut reader)
             .take(LARGEST)
-            .read_until(b'\n', &mut line)
+            .read_until(b'\n', &mut told)
             .await;
-        if !matches!(read, Ok(1..)) || line.last() != Some(&b'\n') {
+        if !matches!(read, Ok(1..)) || told.last() != Some(&b'\n') {
             return;
         }
-        match serde_json::from_slice(&line) {
+        match serde_json::from_slice(&told) {
             Ok(FromProgram::Picture {
                 screen,
                 picture,
                 width,
                 height,
             }) => {
-                let picture = Picture {
-                    jpeg: picture,
+                let picture = line(&Frame {
+                    picture: Picture::Jpeg,
+                    is_whole: true,
+                    bytes: picture,
                     width,
                     height,
-                };
+                });
                 if let Some(screen) = all.of(key, &screen) {
                     screen.shows.send_modify(|shows| {
                         shows.at = next();
-                        shows.picture = Some(Arc::new(picture));
+                        shows.picture = Some(picture);
                     });
+                }
+            }
+            Ok(FromProgram::Video {
+                screen,
+                video,
+                whole: is_whole,
+                width,
+                height,
+            }) => {
+                let line = line(&Frame {
+                    picture: Picture::H264,
+                    is_whole,
+                    bytes: video,
+                    width,
+                    height,
+                });
+                if let Some(screen) = all.of(key, &screen) {
+                    let _ = screen.video.send(Moment { is_whole, line });
                 }
             }
             Ok(FromProgram::Copied { screen, copied }) => {

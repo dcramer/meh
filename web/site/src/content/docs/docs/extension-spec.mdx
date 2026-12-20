@@ -251,6 +251,7 @@ The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, on
 | --- | --- |
 | `{"open": [{"id": "a", "title": "To-dos", "icon": "globe", "about": "localhost:3000"}]}` | All it has open, each time something opens, closes or has a new title. `id` is yours, and stays the same for as long as it's open. Without an `icon`, or with one meh doesn't have, it gets the one from `plugin.json`. `about` is a few words for the overview. 32 at most |
 | `{"screen": "a", "picture": "…", "width": 1280, "height": 800}` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+| `{"screen": "a", "video": "…", "whole": true, "width": 1280, "height": 800}` | For one with `video`: a frame of H.264 as base64, with start codes and no B-frames. It's `whole` if it can be drawn without those before it, and then it has the stream's parameter sets too |
 | `{"screen": "a", "copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
 
 Each in `open` can have more:
@@ -258,6 +259,7 @@ Each in `open` can have more:
 | | |
 | --- | --- |
 | `address` | For something with an address. The panel gets a field to change it |
+| `video` | `true` if it can send video, which is smoother and needs less data. Send pictures too: an app that can't show video asks for those |
 | `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `choices`, a list of `id` and `name`, it opens a menu |
 
 What it gets has `screen` too, with the `id` of the one it's about:
@@ -266,7 +268,8 @@ What it gets has `screen` too, with the `id` of the one it's about:
 | --- | --- |
 | `{"do": "press"}` | The `button`, and the `choice` if it has those |
 | `{"do": "go"}` | `to`, an address somebody typed. A port alone arrives as `http://localhost:3000/` |
-| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks at it, or nobody does anymore. Send pictures only in between |
+| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks at it, or nobody does anymore. Send pictures only in between. With `"video": true` it's about video. Both can be watched at once |
+| `{"do": "whole"}` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
 | `{"do": "next"}` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
 | `{"do": "mouse"}` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
 | `{"do": "wheel"}` | `x`, `y`, `dx`, `dy` and `held` |

@@ -71,6 +71,7 @@ requests! {
         } => ThreadId;
         Thread { thread: ThreadId, command: ForThread };
         Worker { command: WorkerCommand };
+        ShowScreen { screen: super::screen::FollowScreen, to: String } => ();
         Read {
             thread: ThreadId,
             after: u64,

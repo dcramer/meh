@@ -1,3 +1,4 @@
+use super::screens::Asked;
 use crate::gateway::{
     Result, Step,
     base::{
@@ -29,6 +30,7 @@ struct Placed {
 pub struct State {
     placed: BTreeMap<ThreadId, Placed>,
     under_way: BTreeMap<ThreadId, usize>,
+    pub(super) screens: Asked,
 }
 
 #[derive(Default)]

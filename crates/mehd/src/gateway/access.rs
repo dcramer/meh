@@ -48,7 +48,6 @@ fn scope_of_command(command: &ForThread) -> Scope {
         | ForThread::LookInFolder(_)
         | ForThread::WatchFolder(_)
         | ForThread::SeeScreens(_)
-        | ForThread::SeeScreen(_)
         | ForThread::UseScreen(_)
         | ForThread::UnsavedFolders(_)
         | ForThread::SayTried(_) => return Scope::Admin,

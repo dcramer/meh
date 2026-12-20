@@ -106,6 +106,11 @@ const double = (field, value) => {
 const WIDE = Buffer.from("ffc0001108025c0520", "hex");
 const isWide = () => existsSync(join(FOLDER, "wide"));
 const jpeg = (text) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text), Buffer.from([0xff, 0xd9])]);
+const FILM = {
+  tall: Buffer.from("000000012764001fac131460260297be6a021a020f080426800000000128ee3cb00000000125b80040", "hex"),
+  wide: Buffer.from("000000016764001facb200a409bf780880000003008000000301078c19240000000128ee3cb00000000125b80040", "hex"),
+  more: Buffer.from("0000000121e000", "hex"),
+};
 const HOME_SCREEN = [{ type: "Button", AXLabel: "Safari", enabled: true, traits: ["LaunchIcon"], frame: { x: 100, y: 780, width: 60, height: 60 } }];
 const PASTE = { type: "StaticText", AXLabel: "Paste", enabled: true, traits: ["MenuItem"], frame: { x: 60, y: 250, width: 80, height: 40 } };
 const KEYBOARD = [
@@ -236,11 +241,16 @@ const pretendIdb = (...args) => {
           notes({ hid: event });
           happens(event);
         }
-        if (method === "video_stream" && decode(its)[1]) {
+        const starts = method === "video_stream" && decode(its)[1];
+        if (starts && !decode(starts)[3]) {
+          notes({ film: "on" });
+          for (const part of [isWide() ? FILM.wide : FILM.tall, FILM.more]) says(bytes(2, bytes(2, part)));
+          stream.isFilm = true;
+        } else if (starts) {
           notes({ video: "on" });
           const [one, two] = isWide() ? [jpeg(WIDE), jpeg(WIDE)] : [jpeg("one"), jpeg("two")];
           for (const part of [one, one, two.subarray(0, 4), two.subarray(4)]) says(bytes(2, bytes(2, part)));
-        } else if (method === "video_stream") notes({ video: "off" });
+        } else if (method === "video_stream") notes({ [stream.isFilm ? "film" : "video"]: "off" });
       }
     });
     stream.on("end", () => {
@@ -405,7 +415,7 @@ const tests = () => {
     assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*\nIts ID is ID-0/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
     const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
-    const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3" };
+    const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true };
     assert.deepEqual(seen, [{ ...its, buttons: "" }, { ...its, buttons: "home,lock,rotate,more" }]);
     assert.ok(existsSync(join(folder, "data/clean-up")));
     await works("open");
@@ -568,6 +578,34 @@ const tests = () => {
     tell({ do: "unwatch" });
     await until(() => log().some(({ video }) => video === "off"));
     assert.equal(pictures().length, 2);
+  });
+
+  test("video is only sent while somebody watches, and starts over with a whole picture", async () => {
+    const film = () => said.filter(({ video }) => video);
+    const streams = () => log().filter(({ film }) => film).map(({ film }) => film);
+    tell({ do: "watch", video: true });
+    await until(() => film().length === 2);
+    const [first, second] = film();
+    assert.deepEqual([first.whole, first.width, first.height], [true, 402, 874]);
+    assert.equal(second.whole, false);
+    assert.ok(said.findLast((it) => it.open).open[0].video);
+    tell({ do: "whole" });
+    await until(() => film().length === 4);
+    assert.equal(film()[2].whole, true);
+    await until(() => streams().filter((it) => it === "off").length === 1);
+    writeFileSync(join(folder, "wide"), "");
+    tell({ do: "whole" });
+    await until(() => film().length === 6);
+    assert.deepEqual([film()[4].width, film()[5].height], [874, 402]);
+    rmSync(join(folder, "wide"));
+    tell({ do: "whole" });
+    await until(() => film().length === 8);
+    assert.equal(film()[7].width, 402);
+    tell({ do: "unwatch", video: true });
+    await until(() => streams().filter((it) => it === "off").length === 4);
+    tell({ do: "whole" });
+    await new Promise((done) => setTimeout(done, 50));
+    assert.equal(film().length, 8);
   });
 
   test("places follow a screen that turns", async () => {

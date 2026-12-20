@@ -1,3 +1,4 @@
+use super::screens;
 use crate::gateway::{
     Gateway, GatewayError, Result,
     shared::{
@@ -23,6 +24,7 @@ pub fn routes() -> Routes {
         .on(choose_model)
         .relay::<RenameThread, _>()
         .relay::<PinThread, _>()
+        .passed_on(screens::follow)
 }
 
 pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {

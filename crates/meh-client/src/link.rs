@@ -2,8 +2,8 @@ use crate::copies::TURNS_AT_FIRST;
 use meh_link::{
     answer::Request,
     api::{
-        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, ForThread, Hidden, Index, Input,
-        MoveGateway, Moved, News, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk,
+        BecomeWorker, Endpoint, ErrorCode, Expect, Expected, ForThread, Frame, Hidden, Index,
+        Input, MoveGateway, Moved, News, Open, PutAway, SkillsThere, StartThread, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, WantSkills, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
@@ -14,6 +14,7 @@ use meh_link::{
         },
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
+        screen::FollowScreen,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
     },
@@ -36,12 +37,14 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::{AbortHandle, JoinHandle},
 };
 use tracing::{Instrument, Span, field::Empty};
 
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
+const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const FRAMES_WAITING: usize = 2;
 
 mod absence;
 mod patience;
@@ -134,6 +137,27 @@ impl<T> Future for Asked<T> {
 pub enum Since {
     Start,
     Newest(u64),
+}
+
+pub struct Frames {
+    frames: mpsc::Receiver<Frame>,
+    task: AbortHandle,
+}
+
+impl Frames {
+    pub async fn next(&mut self) -> Option<Frame> {
+        self.frames.recv().await
+    }
+
+    pub fn has_more(&self) -> bool {
+        !self.frames.is_empty()
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 pub struct Following<T> {
@@ -650,8 +674,27 @@ impl Link {
         self.ask_thread(thread, for_thread::SeeScreens { after })
     }
 
-    pub fn see_screen(&self, thread: ThreadId, by: String, id: String, after: u64) -> Asked<Sight> {
-        self.ask_thread(thread, for_thread::SeeScreen { by, id, after })
+    pub fn follow_screen(&self, asked: FollowScreen) -> Frames {
+        let (client, (out, frames)) = (self.client.clone(), mpsc::channel(FRAMES_WAITING));
+        let follow = async move {
+            loop {
+                if let Ok(mut stream) = client.follow(asked.clone()).await {
+                    while let Ok(frame) = stream.next().await {
+                        if out.send(frame).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                tokio::select! {
+                    () = out.closed() => return,
+                    () = tokio::time::sleep(SHOWS_AGAIN_AFTER) => {}
+                }
+            }
+        };
+        Frames {
+            frames,
+            task: self.runtime.spawn(follow).abort_handle(),
+        }
     }
 
     pub fn use_screen(

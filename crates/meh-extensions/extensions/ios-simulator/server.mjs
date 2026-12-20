@@ -228,7 +228,7 @@ const PRESSES = [
   },
 ];
 const tell = () => {
-  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [] }] : [];
+  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [], video: true }] : [];
   const now = JSON.stringify(open);
   if (now === shown) return;
   shown = now;
@@ -467,14 +467,11 @@ const sends = () => {
 
 const END_OF_JPEG = Buffer.from([0xff, 0xd9]);
 const START_OF_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
-const watches = (its) => {
+const pictures = (its) => {
   let waiting = Buffer.alloc(0);
   its.wantsNext = true;
   its.sent = undefined;
-  const hears = (told) => {
-    const { 2: payload } = fieldsOf(told);
-    const { 2: more } = payload ? fieldsOf(payload) : {};
-    if (!more) return;
+  return (more) => {
     waiting = Buffer.concat([waiting, more]);
     for (;;) {
       const start = waiting.indexOf(START_OF_JPEG);
@@ -483,25 +480,77 @@ const watches = (its) => {
       its.picture = waiting.subarray(start, end + 2);
       waiting = waiting.subarray(end + 2);
     }
-    if (phone === its) sends();
+    sends();
   };
-  const stream = asks(its.link, "video_stream", hears);
-  its.stream = stream;
-  stream.send(message(1, whole(2, 30), whole(3, 2), double(4, 0.7), double(5, 0.5)));
+};
+
+const START_CODE = Buffer.from([0, 0, 0, 1]);
+const SEQUENCE = 7;
+const HIGH = 100;
+const isWideIn = (sequence) => {
+  const its = sequence.filter((byte, at) => byte !== 3 || at < 2 || sequence[at - 1] || sequence[at - 2]);
+  let at = 8 * 4;
+  const bit = () => ((its[at >> 3] ?? 255) >> (7 - (at++ & 7))) & 1;
+  const number = () => {
+    let zeros = 0;
+    while (!bit()) zeros += 1;
+    let value = 1;
+    for (; zeros > 0; zeros -= 1) value = value * 2 + bit();
+    return value - 1;
+  };
+  const skips = (count) => Array.from({ length: count }, number);
+  skips(1);
+  if (its[1] >= HIGH) {
+    skips(3);
+    at += 2;
+  }
+  skips(1);
+  if (number() === 0) skips(1);
+  skips(1);
+  at += 1;
+  return number() > number();
+};
+const video = (its) => (more) => {
+  const isWhole = more.indexOf(START_CODE) === 0 && (more[4] & 31) === SEQUENCE;
+  if (isWhole) turns(isWideIn(more.subarray(4, more.indexOf(START_CODE, 4))));
+  const { id, width, height } = its;
+  show({ screen: id, video: more.toString("base64"), whole: isWhole, width, height });
+};
+
+const SHOWS = {
+  pictures: { starts: message(1, whole(2, 30), whole(3, 2), double(4, 0.7), double(5, 0.5)), reads: pictures },
+  video: { starts: message(1, double(5, 0.5)), reads: video },
+};
+const ends = (stream) => {
+  stream?.send(message(2));
+  stream?.end();
+};
+const watches = (its, kind) => {
+  const { starts, reads } = SHOWS[kind];
+  const takes = reads(its);
+  const before = its.streams[kind];
+  const stream = asks(its.link, "video_stream", (told) => {
+    const { 2: payload } = fieldsOf(told);
+    const { 2: more } = payload ? fieldsOf(payload) : {};
+    if (!more || phone !== its || its.streams[kind] !== stream) return;
+    stream.hasBegun = true;
+    takes(more);
+  });
+  its.streams[kind] = stream;
+  stream.send(starts);
+  ends(before);
   const again = async () => {
-    if (its.stream !== stream) return;
-    its.stream = undefined;
+    if (its.streams[kind] !== stream) return;
+    its.streams[kind] = undefined;
     await pause(1000);
-    if (phone === its && its.isWatched && !its.stream) watches(its);
+    if (phone === its && its.watched.has(kind) && !its.streams[kind]) watches(its, kind);
   };
   stream.answer.then(again, again);
 };
-const looksAway = (its) => {
-  const stream = its.stream;
-  its.stream = undefined;
-  if (!stream) return;
-  stream.send(message(2));
-  stream.end();
+const looksAway = (its, kind) => {
+  const stream = its.streams[kind];
+  its.streams[kind] = undefined;
+  ends(stream);
 };
 
 createInterface({ input: screen }).on("line", (told) => {
@@ -512,10 +561,16 @@ createInterface({ input: screen }).on("line", (told) => {
     return;
   }
   if (what === "watch" || what === "unwatch") {
-    phone.isWatched = what === "watch";
-    if (!phone.isReady) return;
-    if (phone.isWatched && !phone.stream) watches(phone);
-    else if (!phone.isWatched) looksAway(phone);
+    const kind = about.video ? "video" : "pictures";
+    if (what === "unwatch") {
+      phone.watched.delete(kind);
+      looksAway(phone, kind);
+    } else {
+      phone.watched.add(kind);
+      if (phone.isReady && !phone.streams[kind]) watches(phone, kind);
+    }
+  } else if (what === "whole") {
+    if (phone.streams.video?.hasBegun) watches(phone, "video");
   } else if (what === "press") {
     presses(about);
   } else if (what === "next") {
@@ -855,7 +910,7 @@ const starts = async (wanted) => {
   await closes();
   await Promise.all([fetchesIdb(), hasRoom()]);
   const id = await makes({ system, type });
-  const its = { id, name: type.name, system: `iOS ${system.version}`, wantsNext: true };
+  const its = { id, name: type.name, system: `iOS ${system.version}`, wantsNext: true, watched: new Set(), streams: {} };
   phone = its;
   tell();
   const stdio = ["ignore", "pipe", "pipe"];
@@ -881,7 +936,7 @@ const starts = async (wanted) => {
   }
   its.isReady = true;
   tell();
-  if (its.isWatched) watches(its);
+  its.watched.forEach((kind) => watches(its, kind));
   await waitsForIcons(its);
   if (phone !== its) throw new Error(WENT_OFF);
 };
@@ -1086,5 +1141,5 @@ createInterface({ input: process.stdin })
   .on("close", end);
 
 setInterval(() => {
-  if (!phone?.isWatched && !calls && !starting && Date.now() - lastUsed > IDLE_MS) end();
+  if (!phone?.watched.size && !calls && !starting && Date.now() - lastUsed > IDLE_MS) end();
 }, 30_000);

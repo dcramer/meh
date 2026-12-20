@@ -150,6 +150,20 @@ impl Way {
         }
     }
 
+    pub async fn hand_on(&self, to: &str, body: Body) {
+        match self {
+            Self::Here(gateway) => gateway.hand_on_screen(gateway.id(), to, body).await,
+            Self::There(client) => {
+                let body = reqwest::Body::wrap_stream(body.into_data_stream());
+                let path = format!("/link/screens/{to}");
+                let sent = client.carry(Method::POST, &path, HeaderMap::new(), body);
+                if let Err(error) = sent.await {
+                    tracing::warn!("exception.message" = %error, "stopped showing a screen");
+                }
+            }
+        }
+    }
+
     async fn carry(&self, errand: Errand) -> Response {
         let failed = |error: String| said(StatusCode::BAD_GATEWAY, error);
         match self {

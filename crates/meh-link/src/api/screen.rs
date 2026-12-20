@@ -1,4 +1,6 @@
+use super::endpoint::{Live, endpoint};
 use crate::pairing::Bytes;
+use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,18 +41,33 @@ pub struct Open {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Picture {
-    pub jpeg: Bytes,
-    pub width: u32,
-    pub height: u32,
+pub struct FollowScreen {
+    pub thread: ThreadId,
+    pub by: String,
+    pub id: String,
+    #[serde(default)]
+    pub takes_video: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Sight {
-    pub at: u64,
-    pub is_open: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picture: Option<Picture>,
+endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by, id), Admin => Live<Frame>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Picture {
+    #[default]
+    Jpeg,
+    H264,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frame {
+    #[serde(default)]
+    pub picture: Picture,
+    #[serde(default)]
+    pub is_whole: bool,
+    pub bytes: Bytes,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

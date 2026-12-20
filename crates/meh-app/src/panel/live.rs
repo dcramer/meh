@@ -24,7 +24,7 @@ impl Shell {
         let icons: Vec<_> = icons.collect();
         let has_picture = |screen: &Entity<_>| {
             let screen: &crate::screen::Screen = screen.read(cx);
-            screen.picture().is_some()
+            screen.has_picture()
         };
         let has_picture = self.side.screen.as_ref().is_some_and(has_picture);
         let takes = "Add a picture to your message";

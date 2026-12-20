@@ -43,6 +43,11 @@ const tools = {
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
+  film: ({ id = "a", frames }) => {
+    for (const [video, whole] of frames)
+      send({ screen: id, video: Buffer.from(video).toString("base64"), whole, width: 1280, height: 800 });
+    return "";
+  },
   works: (answer) => {
     send(answer);
     return "";
