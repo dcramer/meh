@@ -157,8 +157,8 @@ fn pace(points: Option<Points>, now_ms: u64) -> Pace {
 
 fn points(headers: &HeaderMap, status: StatusCode, now_ms: u64) -> Option<Points> {
     let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<u64>().ok();
-    let is_refused = matches!(status.as_u16(), 403 | 429);
-    if let Some(wait) = number("retry-after").filter(|_| is_refused) {
+    let may_say_no = matches!(status.as_u16(), 200 | 403 | 429);
+    if let Some(wait) = number("retry-after").filter(|_| may_say_no) {
         return Some(Points {
             left: 0,
             of: 1,
@@ -576,6 +576,7 @@ mod tests {
         let told_to_wait = reply(&[("retry-after", "60"), ("x-ratelimit-remaining", "4000")]);
         assert_eq!(at(&told_to_wait, 403, 59_999), Pace::Stopped);
         assert_eq!(at(&told_to_wait, 403, 60_000), Pace::Usual);
+        assert_eq!(at(&told_to_wait, 200, 59_999), Pace::Stopped);
         assert_eq!(at(&HeaderMap::new(), 200, 0), Pace::Usual);
     }
 }

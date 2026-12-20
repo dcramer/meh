@@ -46,6 +46,7 @@ pub(super) struct Seen {
     holds: Option<&'static str>,
     why: Option<&'static str>,
     is_open_already: bool,
+    most_at_once: Option<usize>,
 }
 
 impl Pretend {
@@ -186,6 +187,15 @@ async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> R
     if let Some(message) = why {
         let errors = json!([{"message": message, "path": ["p0"]}]);
         return Json(json!({"data": null, "errors": errors})).into_response();
+    }
+    let most = github.seen.lock().unwrap().most_at_once;
+    if most.is_some_and(|most| numbers.len() > most) {
+        let error = json!({
+            "type": "RESOURCE_LIMITS_EXCEEDED", "path": ["p1", "pullRequest", "reviewThreads"],
+            "message": "Resource limits for this query exceeded.",
+        });
+        let some = json!({"p0": {"pullRequest": {"number": numbers[0]}}});
+        return Json(json!({"data": some, "errors": [error]})).into_response();
     }
     if let Some(said) = about_opening(query, is_open_already) {
         return Json(said).into_response();
@@ -350,6 +360,51 @@ async fn one_look_is_for_all_threads_and_each_device_hears_what_changed_once() {
         "once is enough"
     );
     assert_eq!(github.asked(), [[1, 2], [1, 2], [1, 2]]);
+}
+
+#[tokio::test]
+async fn whats_too_much_for_github_is_asked_in_parts() {
+    let github = Pretend::starts().await;
+    github.set(|seen| (seen.title, seen.most_at_once) = ("it was so".into(), Some(2)));
+    let bench = github.bench();
+    has_a_project(&bench);
+    let worker = Worker::joins(&bench.gateway, 2);
+    let threads = (1..=5).map(|at| (ThreadId::made_at(at), with(at, None)));
+    lists(&bench, &worker, threads.collect());
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    for number in 1..=5 {
+        is_shown(&bench, number, "it was so").await;
+    }
+    let asked: Vec<_> = github.asked().iter().map(Vec::len).collect();
+    assert_eq!(asked, [5, 2, 3, 1, 2]);
+}
+
+#[tokio::test]
+async fn a_quiet_thread_that_does_something_is_looked_at_soon() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.title = "it was so".into());
+    let bench = github.bench();
+    has_a_project(&bench);
+    let worker = Worker::joins(&bench.gateway, 2);
+    let thread = ThreadId::made_at(1);
+    let quiet = with(1, Some(Awaited::Review));
+    lists(&bench, &worker, vec![(thread, quiet.clone())]);
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    is_shown(&bench, 1, "it was so").await;
+    let ago = 2 * 60 * 1000;
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        let pulls = &mut view.mine_mut::<State>().pulls;
+        pulls.is_quiet(&id(1));
+        pulls.looked.insert(id(1), now_ms() - ago);
+        plan(&mut view);
+    });
+    assert_eq!(github.asked().len(), 1, "nothing happens there");
+    let mut active = quiet;
+    active.last_active_ms = now_ms();
+    lists(&bench, &worker, vec![(thread, active)]);
+    let looks = async || github.asked().len();
+    meh_testing::until(looks, |looks| *looks == 2).await;
 }
 
 #[tokio::test]

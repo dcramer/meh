@@ -57,6 +57,21 @@ fn only_what_changed_is_read_and_is_news() {
 }
 
 #[test]
+fn it_knows_since_when_nothing_happened() {
+    let mut pulls = Pulls::default();
+    let mut after = |number, answer| {
+        takes(&mut pulls, number, answer);
+        pulls.changed_ms(&id(1))
+    };
+    assert_eq!(after(1, read("one")), 1000);
+    assert_eq!(after(2, Answer::Peeked("one".into())), 1000);
+    assert_eq!(after(3, read("one")), 1000, "only its mark changed");
+    let down = Answer::Failed(Trouble::Unreachable("GitHub"));
+    assert_eq!(after(4, down), 1000);
+    assert_eq!(after(5, read("two")), 5000);
+}
+
+#[test]
 fn an_old_answer_with_its_trouble_is_better_than_none() {
     let mut pulls = Pulls::default();
     let down = || Answer::Failed(Trouble::Unreachable("GitHub"));
@@ -126,6 +141,7 @@ fn whats_wanted_newer_is_met_by_a_look_that_began_after() {
 fn whats_kept_is_read_as_it_was() {
     let kept = serde_json::json!({
         "is": titled("one"), "as_of_ms": 7, "trouble": "couldn't reach GitHub", "mark": "one",
+        "changed_ms": 5,
     });
     let held: Held = serde_json::from_value(kept.clone()).unwrap();
     assert_eq!(serde_json::to_value(&held).unwrap(), kept);

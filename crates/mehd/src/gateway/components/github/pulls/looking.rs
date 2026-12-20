@@ -33,13 +33,15 @@ use std::{
     time::Duration,
 };
 
-const WAITED_FOR: Duration = Duration::from_secs(30);
-const USUAL: Duration = Duration::from_secs(60);
+const SOON: Duration = Duration::from_secs(60);
 const SLOW: Duration = Duration::from_secs(5 * 60);
+const SLOWEST: Duration = Duration::from_secs(15 * 60);
+const QUIET_FOR_LOOKS: u32 = 10;
+const TOGETHER: Duration = Duration::from_secs(30);
 const PUT_AWAY: Duration = Duration::from_secs(60 * 60);
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 const EVERY: Every = Every {
-    open: Some(USUAL),
+    open: Some(SOON),
     closed: Some(SLOW),
 };
 
@@ -49,26 +51,36 @@ pub fn key() -> Key {
     Key::new(Kind::PullRequests, "")
 }
 
-fn every(summary: &Summary, is_seen: bool, pace: Pace) -> Option<Duration> {
+fn every(summary: &Summary, quiet: Duration, is_seen: bool, pace: Pace) -> Option<Duration> {
     if !is_open(summary) || pace == Pace::Stopped {
         return None;
     }
     if summary.archived.is_some() {
         return Some(PUT_AWAY);
     }
-    Some(match pace {
-        Pace::Slow => SLOW,
-        _ if is_waited_for(summary) => WAITED_FOR,
-        _ if is_seen => USUAL,
-        _ => SLOW,
-    })
+    let is_soon = pace == Pace::Usual && (is_seen || is_waited_for(summary));
+    let (least, most) = if is_soon {
+        (SOON, SLOW)
+    } else {
+        (SLOW, SLOWEST)
+    };
+    Some((quiet / QUIET_FOR_LOOKS).clamp(least, most))
 }
 
-fn how_often(index: &Index, is_seen: bool, pace: Pace) -> HowOften {
+pub fn was_quiet(before_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(before_ms) > SOON.as_millis() as u64
+}
+
+fn how_often(index: &Index, pulls: &Pulls, is_seen: bool, pace: Pace, now_ms: u64) -> HowOften {
     let mut all = HowOften::new();
     for listed in index.threads.values() {
-        let every = every(&listed.summary, is_seen, pace);
-        let (Some(every), Some(id)) = (every, pr_of(&listed.summary)) else {
+        let summary = &listed.summary;
+        let Some(id) = pr_of(summary) else {
+            continue;
+        };
+        let since_ms = summary.last_active_ms.max(pulls.changed_ms(&id));
+        let quiet = Duration::from_millis(now_ms.saturating_sub(since_ms));
+        let Some(every) = every(summary, quiet, is_seen, pace) else {
             continue;
         };
         let soonest = all.entry(id).or_insert(every);
@@ -99,9 +111,10 @@ impl Pulls {
         if self.next_ms(how_often, now_ms).is_none_or(|at| at > now_ms) {
             return vec![];
         }
+        let together_until = now_ms + TOGETHER.as_millis() as u64;
         let soon = how_often
             .iter()
-            .filter(|(id, every)| self.due_ms(id, **every / 2, now_ms) <= now_ms);
+            .filter(|(id, every)| self.due_ms(id, **every, now_ms) <= together_until);
         soon.map(|(id, _)| id.clone()).collect()
     }
 
@@ -116,7 +129,7 @@ impl Pulls {
 
 fn next_look_ms(pulls: &Pulls, index: &Index, is_seen: bool, github: &GitHub) -> Option<u64> {
     let now = now_ms();
-    let next = |pace| pulls.next_ms(&how_often(index, is_seen, pace), now);
+    let next = |pace| pulls.next_ms(&how_often(index, pulls, is_seen, pace, now), now);
     let usual = next(Pace::Usual)?;
     let once_its_over = usual.max(github.paced_until_ms().unwrap_or_default());
     Some(match github.pace() {
@@ -162,10 +175,12 @@ async fn looks_at_whats_due(gateway: Gateway, _: String) -> Did {
     let due = gateway.with(|core| {
         let mut view = core.view();
         let is_seen = view.devices().has_an_app_open();
-        let how_often = how_often(view.index(), is_seen, view.github().pace());
+        let (now, pace) = (now_ms(), view.github().pace());
+        let pulls = &view.mine::<State>().pulls;
+        let how_often = how_often(view.index(), pulls, is_seen, pace, now);
         let pulls = &mut view.mine_mut::<State>().pulls;
         pulls.looked.retain(|id, _| how_often.contains_key(id));
-        let due = pulls.due(&how_often, now_ms());
+        let due = pulls.due(&how_often, now);
         pulls.looks_at = due.iter().cloned().collect();
         due
     });
@@ -348,13 +363,13 @@ mod tests {
         let waited_for = waits(open.clone(), Awaited::Checks);
         let paces = [Pace::Usual, Pace::Slow, Pace::Stopped];
         let of = |summary: &Summary| {
-            let each = [true, false].map(|is_seen| paces.map(|pace| every(summary, is_seen, pace)));
-            each.concat()
+            let quiet = Duration::ZERO;
+            let of = |is_seen| paces.map(|pace| every(summary, quiet, is_seen, pace));
+            [true, false].map(of).concat()
         };
-        let (usual, slow) = (Some(USUAL), Some(SLOW));
-        assert_eq!(of(&open), [usual, slow, None, slow, slow, None]);
-        let waited = Some(WAITED_FOR);
-        assert_eq!(of(&waited_for), [waited, slow, None, waited, slow, None]);
+        let (soon, slow) = (Some(SOON), Some(SLOW));
+        assert_eq!(of(&open), [soon, slow, None, slow, slow, None]);
+        assert_eq!(of(&waited_for), [soon, slow, None, soon, slow, None]);
         let put_away = Some(PUT_AWAY);
         assert_eq!(
             of(&archived),
@@ -366,39 +381,86 @@ mod tests {
     }
 
     #[test]
+    fn the_longer_nothing_happens_the_less_its_looked_at() {
+        const MINUTE: u64 = 60;
+        let open = with(1, PrState::Open);
+        let after = |minutes: u64, is_seen| {
+            let quiet = Duration::from_secs(minutes * MINUTE);
+            let every = every(&open, quiet, is_seen, Pace::Usual).unwrap();
+            every.as_secs() / MINUTE
+        };
+        assert_eq!(
+            [0, 10, 30, 50, 999].map(|at| after(at, true)),
+            [1, 1, 3, 5, 5]
+        );
+        assert_eq!(
+            [0, 50, 100, 150, 999].map(|at| after(at, false)),
+            [5, 5, 10, 15, 15]
+        );
+    }
+
+    #[test]
+    fn a_thread_at_work_makes_its_pull_request_due_soon() {
+        let now = 1_000_000_000;
+        let at = |last_active_ms| {
+            let mut summary = with(1, PrState::Open);
+            summary.last_active_ms = last_active_ms;
+            let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+            let mut index = Index::default();
+            index.threads.insert(ThreadId::made_at(1), listed);
+            how_often(&index, &Pulls::default(), true, Pace::Usual, now)
+        };
+        assert_eq!(at(1), [(id(1), SLOW)].into());
+        assert_eq!(at(now - 1), [(id(1), SOON)].into());
+    }
+
+    #[test]
     fn several_threads_of_one_are_looked_at_as_the_soonest_needs() {
         let mut index = Index::default();
-        for summary in [
-            with(1, PrState::Open),
+        let all = [
             waits(with(1, PrState::Open), Awaited::Review),
+            with(1, PrState::Open),
             with(2, PrState::Draft),
             with(3, PrState::Merged),
-        ] {
+        ];
+        for (at, summary) in (1..).zip(all) {
             let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
-            index.threads.insert(ThreadId::made_at(1), listed);
+            index.threads.insert(ThreadId::made_at(at), listed);
         }
-        let all = how_often(&index, true, Pace::Usual);
-        assert_eq!(all, [(id(1), WAITED_FOR), (id(2), USUAL)].into());
+        let all = how_often(&index, &Pulls::default(), false, Pace::Usual, 1);
+        assert_eq!(all, [(id(1), SOON), (id(2), SLOW)].into());
         assert_eq!(of_threads(&index), [1, 2, 3].map(id).into());
     }
 
     #[test]
     fn those_due_soon_are_asked_about_together() {
-        let wanted = [(id(1), USUAL), (id(2), USUAL), (id(3), PUT_AWAY)].into();
-        let looked = [(id(1), 1_000), (id(2), 21_000), (id(3), 1_000)].into();
+        let wanted = [
+            (id(1), SOON),
+            (id(2), SOON),
+            (id(3), PUT_AWAY),
+            (id(4), SOON),
+        ];
+        let wanted = wanted.into();
+        let looked = [
+            (id(1), 1_000),
+            (id(2), 31_000),
+            (id(3), 1_000),
+            (id(4), 31_001),
+        ];
+        let looked = looked.into();
         let mut pulls = Pulls::default();
         pulls.looked = looked;
-        assert_eq!(pulls.next_ms(&wanted, 30_000), Some(61_000));
+        assert_eq!(pulls.next_ms(&wanted, 40_000), Some(61_000));
         assert_eq!(pulls.due(&wanted, 60_999), []);
         assert_eq!(pulls.due(&wanted, 61_000), [id(1), id(2)]);
         assert_eq!(pulls.next_ms(&HowOften::new(), 61_000), None);
         pulls.looked.clear();
-        assert_eq!(pulls.due(&wanted, 61_000), [1, 2, 3].map(id));
+        assert_eq!(pulls.due(&wanted, 61_000), [1, 2, 3, 4].map(id));
     }
 
     #[test]
     fn a_clock_that_goes_back_doesnt_stop_it() {
-        let wanted = [(id(1), USUAL)].into();
+        let wanted = [(id(1), SOON)].into();
         let mut pulls = Pulls::default();
         pulls.looked.insert(id(1), 9_000_000);
         assert_eq!(pulls.due(&wanted, 1_000), [id(1)]);

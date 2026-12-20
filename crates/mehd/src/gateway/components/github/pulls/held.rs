@@ -13,6 +13,8 @@ pub struct Held {
     #[serde(flatten)]
     pub known: Known<PrDetail>,
     mark: String,
+    #[serde(default)]
+    changed_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +75,10 @@ impl Pulls {
         all.map(|(id, its)| (id, its.held.known.as_of_ms))
     }
 
+    pub fn changed_ms(&self, id: &PrId) -> u64 {
+        self.held.get(id).map_or(0, |its| its.held.changed_ms)
+    }
+
     pub fn known(&self, id: &PrId) -> Option<&Known<PrDetail>> {
         self.held.get(id).map(|its| &its.held.known)
     }
@@ -104,7 +110,10 @@ impl Pulls {
             let failed_since = its.filter(|_| tried > look.number);
             let failed_since = failed_since.and_then(|its| its.held.known.trouble.clone());
             let before = its.map(|its| &its.held);
-            let as_asked = |is, mark| Held {
+            let as_asked = |is: PrDetail, mark| Held {
+                changed_ms: before
+                    .filter(|before| before.known.is == is)
+                    .map_or(look.asked_ms, |before| before.changed_ms),
                 known: Known {
                     is,
                     as_of_ms: look.asked_ms,
@@ -153,6 +162,10 @@ impl Pulls {
 
 #[cfg(test)]
 impl Pulls {
+    pub fn is_quiet(&mut self, id: &PrId) {
+        self.held.get_mut(id).unwrap().held.changed_ms = 0;
+    }
+
     pub fn is_from_long_ago(&mut self, id: &PrId) {
         let its = self.held.get_mut(id).unwrap();
         its.held.known.as_of_ms = 1;

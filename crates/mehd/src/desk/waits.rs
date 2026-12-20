@@ -182,8 +182,11 @@ impl Desk {
                 return;
             };
             let still_waits = waits_for_its_pull_request(&after).next().is_some();
+            let mut waits = after.waits.iter();
+            let waits_for_checks = waits.any(|wait| wait.what == Awaited::Checks);
             let has_checks = after.pr.is_none_or(|pr| pr.checks != Checks::None);
-            if is_told && ((is_current && has_checks) || !still_waits) {
+            let is_enough = is_current && (has_checks || !waits_for_checks);
+            if is_told && (is_enough || !still_waits) {
                 return;
             }
             tokio::time::sleep(LOOK_AGAIN).await;

@@ -14,9 +14,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Write};
 
-const PEEKED_AT_ONCE: usize = 100;
+const PEEKED_AT_ONCE: usize = 20;
 const READ_AT_ONCE: usize = 20;
 const PAGES: usize = 20;
+const TOO_MUCH_AT_ONCE: &str = "RESOURCE_LIMITS_EXCEEDED";
 const IS_THERE_ALREADY: &str = "already exists";
 
 pub type Each<T> = BTreeMap<PrId, Result<T>>;
@@ -130,6 +131,25 @@ pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result
 }
 
 async fn of_each(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Each<Value>> {
+    let (mut found, mut left) = (Each::new(), vec![each]);
+    while let Some(some) = left.pop() {
+        match of_some(github, some).await? {
+            Some(all) => found.extend(all),
+            None if some.len() > 1 => {
+                let (one, other) = some.split_at(some.len() / 2);
+                left.extend([other, one]);
+            }
+            None => {
+                let each = some.iter().map(|(id, _)| (*id).clone());
+                let why = |id| refused(format!("GitHub can't say all of {id} at once"));
+                found.extend(each.map(|id| (id.clone(), Err(why(id)))));
+            }
+        }
+    }
+    Ok(found)
+}
+
+async fn of_some(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Option<Each<Value>>> {
     let mut query = "query {".to_owned();
     for (at, (id, fields)) in each.iter().enumerate() {
         let (owner, name) = (json!(id.owner()), json!(id.repository()));
@@ -142,6 +162,9 @@ async fn of_each(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Each<Value>>
     }
     query.push('}');
     let (mut said, errors) = github.ask(&query, json!({})).await?;
+    if errors.iter().any(|error| error["type"] == TOO_MUCH_AT_ONCE) {
+        return Ok(None);
+    }
     let found = each.iter().enumerate().map(|(at, (id, _))| {
         let name = format!("p{at}");
         let why = errors
@@ -161,7 +184,7 @@ async fn of_each(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Each<Value>>
         };
         ((*id).clone(), found)
     });
-    Ok(found.collect())
+    Ok(Some(found.collect()))
 }
 
 async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {

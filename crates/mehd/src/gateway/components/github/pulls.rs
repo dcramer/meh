@@ -66,7 +66,9 @@ pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Su
         let is_archived = summary.archived.is_some();
         Some((id, is_open(summary), is_archived, is_waited_for(summary)))
     };
-    if before.and_then(matters) != now.and_then(matters) {
+    let active_ms = |summary: Option<&Summary>| summary.map_or(0, |its| its.last_active_ms);
+    let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
+    if was_quiet || before.and_then(matters) != now.and_then(matters) {
         plan(view);
     }
 }
