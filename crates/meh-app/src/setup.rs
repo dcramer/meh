@@ -46,7 +46,9 @@ use meh_link::{
         agents::Presence,
         devices::{DeviceState, GetIndex},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
-        projects::{AddProject, AddProjectFrom, AddedProject, ProjectOffer, StartProject},
+        projects::{
+            AddProject, AddProjectFrom, AddedProject, ProjectOffer, StartProject, UseProjectFolder,
+        },
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -86,6 +88,12 @@ pub enum Step {
     Clones {
         worker: DeviceId,
         folders: Option<CloneFolders>,
+        moves: bool,
+    },
+    Folder {
+        project: ProjectId,
+        worker: DeviceId,
+        moves: bool,
     },
     Welcome,
     Meet,
@@ -717,10 +725,23 @@ impl Shell {
                 self.set_up_at(place, window, cx);
             }
             Step::Meet | Step::LetIn(_) | Step::Choose | Step::TooHere { .. } | Step::Bring(_) => {}
-            Step::Clones { .. } if typed.is_empty() => {}
-            Step::Clones { worker, .. } => {
-                let worker = *worker;
-                self.save_clones(worker, typed, window, cx)
+            Step::Clones { .. } | Step::Folder { .. } if typed.is_empty() => {}
+            Step::Clones { worker, moves, .. } => {
+                let (worker, moves) = (*worker, *moves);
+                self.save_clones(worker, typed, moves, window, cx)
+            }
+            Step::Folder {
+                project,
+                worker,
+                moves,
+            } => {
+                let asked = UseProjectFolder {
+                    project: *project,
+                    device: *worker,
+                    path: Some(typed),
+                    move_repo: *moves,
+                };
+                self.save_folder(asked, window, cx)
             }
             Step::Another { .. }
                 if !setup::is_only_a_code(&typed)
@@ -1215,7 +1236,16 @@ impl Shell {
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub(signing_in) => self.render_github(signing_in, cx),
             Step::Bring(_) => self.render_bring(cx),
-            Step::Clones { worker, folders } => self.render_clones(*worker, folders.as_ref(), cx),
+            Step::Clones {
+                worker,
+                folders,
+                moves,
+            } => self.render_clones(*worker, folders.as_ref(), *moves, cx),
+            Step::Folder {
+                project,
+                worker,
+                moves,
+            } => self.render_folder(*project, *worker, *moves, cx),
             Step::New(making) => self.render_new_project(making, cx),
             _ => self.render_add_profile(cx),
         };

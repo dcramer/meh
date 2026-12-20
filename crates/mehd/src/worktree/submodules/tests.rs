@@ -6,13 +6,13 @@ use super::super::{
 use super::*;
 use std::fs;
 
-struct Project {
-    repo: Repo,
+pub(in crate::worktree) struct Project {
+    pub(in crate::worktree) repo: Repo,
 }
 
-struct Thread<'a> {
+pub(in crate::worktree) struct Thread<'a> {
     project: &'a Project,
-    tree: Worktree,
+    pub(in crate::worktree) tree: Worktree,
 }
 
 fn run(dir: &Path, line: &str) {
@@ -21,7 +21,7 @@ fn run(dir: &Path, line: &str) {
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(in crate::worktree) fn new() -> Self {
         let project = Self { repo: Repo::new() };
         project.publish("inner", |_| {});
         project.publish("sub", |sub| {
@@ -60,7 +60,7 @@ impl Project {
         }
     }
 
-    fn with_submodules(&self, title: &str) -> Thread<'_> {
+    pub(in crate::worktree) fn with_submodules(&self, title: &str) -> Thread<'_> {
         let thread = self.thread(title);
         run(
             &thread.tree.path,

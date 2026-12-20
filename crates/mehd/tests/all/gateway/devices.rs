@@ -21,6 +21,7 @@ async fn a_device_says_how_it_is_and_where_it_clones_to() {
         let chooses = |folder: &str| UseCloneFolder {
             device,
             folder: Some(folder.to_owned()),
+            move_repos: false,
         };
         let why = app.ask(chooses("code")).await.unwrap_err().to_string();
         assert!(why.contains("whole path"), "{why}");
@@ -41,6 +42,7 @@ async fn a_device_says_how_it_is_and_where_it_clones_to() {
     let own = UseCloneFolder {
         device,
         folder: None,
+        move_repos: false,
     };
     assert!(
         remote

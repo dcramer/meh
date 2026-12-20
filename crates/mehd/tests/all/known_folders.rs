@@ -226,6 +226,7 @@ async fn a_missing_project_is_found_in_the_folder_for_clones() {
     let clones_to = UseCloneFolder {
         device: mac.worker,
         folder: Some("~/src".into()),
+        move_repos: false,
     };
     mac.client.ask(clones_to).await.unwrap();
     let watch = mac.watch();

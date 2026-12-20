@@ -32,7 +32,7 @@ fn next_for(thread: ThreadId) -> SendMessage {
 }
 
 impl Remote {
-    async fn goes(&self) {
+    pub(super) async fn goes(&self) {
         self.desk.set_info(|info| info.update.is_restarting = true);
         let info = async || self.net.gateway.index().workers[&self.worker].clone();
         meh_testing::until(info, |info| info.update.is_restarting).await;

@@ -667,6 +667,26 @@ impl Store {
         Ok(())
     }
 
+    pub fn repo_moved(&self, from: &Path, to: &Path) -> Result<()> {
+        self.db.execute(
+            "UPDATE threads SET local = json_set(local, '$.repo', ?2)
+             WHERE iif(json_valid(local), local ->> '$.repo' = ?1, 0)",
+            params![from.to_string_lossy(), to.to_string_lossy()],
+        )?;
+        Ok(())
+    }
+
+    pub fn worktrees_of(&self, repo: &Path) -> Result<Vec<Worktree>> {
+        let mut query = self.db.prepare(
+            "SELECT local -> '$.worktree' FROM threads
+             WHERE iif(json_valid(local), local ->> '$.repo' = ?1, 0)",
+        )?;
+        let rows = query.query_map([repo.to_string_lossy()], |row| row.get::<_, String>(0))?;
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let trees = rows.iter().map(|tree| serde_json::from_str(tree));
+        Ok(trees.collect::<serde_json::Result<_>>()?)
+    }
+
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
         let id = thread.to_string();
         let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
@@ -1128,7 +1148,10 @@ fn read_local(db: &Connection, thread: ThreadId) -> Result<Local> {
 }
 
 fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<Local> {
-    let local = ports::with_its_port(db, thread, local)?;
+    let local = Local {
+        repo: read_local(db, thread)?.repo,
+        ..ports::with_its_port(db, thread, local)?
+    };
     db.execute(
         "UPDATE threads SET local = ?2 WHERE id = ?1",
         params![thread.to_string(), serde_json::to_string(&local)?],

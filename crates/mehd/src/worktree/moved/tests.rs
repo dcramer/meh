@@ -1,0 +1,82 @@
+use super::*;
+use crate::worktree::{remove_and_save, restore, submodules::tests::Project, tests::Repo, unsaved};
+
+fn says(dir: &Path, line: &str) -> String {
+    git(dir, line.split(' ')).unwrap()
+}
+
+#[test]
+fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
+    let repo = Repo::new();
+    let (from, to) = (repo.repo(), repo.dir.join("src/repo"));
+    fs::create_dir(repo.dir.join("src")).unwrap();
+    let (live, archived) = (repo.thread("Live"), repo.thread("Archived"));
+    fs::write(live.path.join("work"), "work").unwrap();
+    fs::write(archived.path.join("work"), "work").unwrap();
+    remove_and_save(&from, &archived).unwrap();
+    says(&from, "worktree add --quiet --detach .inside");
+
+    can_move(&from, &to).unwrap();
+    move_to(&from, &to).unwrap();
+
+    assert!(!from.exists());
+    assert_eq!(says(&live.path, "status --porcelain"), "?? work");
+    let common = says(
+        &live.path,
+        "rev-parse --path-format=absolute --git-common-dir",
+    );
+    assert_eq!(Path::new(&common), to.canonicalize().unwrap().join(".git"));
+    assert_eq!(says(&to.join(".inside"), "status --porcelain"), "");
+    restore(&to, &archived).unwrap();
+    assert!(archived.path.join("work").exists());
+    says(&to, "worktree prune");
+    assert!(!says(&to, "worktree list --porcelain").contains("prunable"));
+    assert!(has_any_of(&to, &[live]).unwrap());
+    assert!(!has_any_of(&to, &[]).unwrap());
+}
+
+#[test]
+fn submodules_move_along_more_than_once() {
+    let project = Project::new();
+    let repo = project.repo.repo();
+    let thread = project.with_submodules("One");
+    says(
+        &repo,
+        "-c protocol.file.allow=always submodule --quiet update --init --recursive",
+    );
+    let mut from = repo;
+    for at in ["one", "two"] {
+        let folder = project.repo.dir.join(at).join("deeper");
+        fs::create_dir_all(&folder).unwrap();
+        let to = folder.join("repo");
+        move_to(&from, &to).unwrap();
+        for tree in [&thread.tree.path, &to] {
+            for sub in ["", "libs/sub", "libs/sub/inner"] {
+                let folder = tree.join(sub);
+                assert_eq!(says(&folder, "status --porcelain"), "");
+                let top = says(&folder, "rev-parse --show-toplevel");
+                let top = Path::new(&top).canonicalize().unwrap();
+                assert_eq!(top, folder.canonicalize().unwrap());
+            }
+        }
+        assert!(!unsaved(&thread.tree).unwrap().uncommitted);
+        from = to;
+    }
+    crate::worktree::remove(&from, &thread.tree).unwrap();
+    assert!(!thread.tree.path.exists());
+}
+
+#[test]
+fn what_cant_move_stays() {
+    let repo = Repo::new();
+    let (from, to) = (repo.repo(), repo.dir.join("new"));
+    let tree = repo.thread("One").path;
+    let why = |from: &Path, to: &Path| can_move(from, to).unwrap_err().to_string();
+    assert_eq!(why(&tree, &to), "it's a worktree of another repository");
+    assert_eq!(why(&from, &tree), "there's something at that path already");
+    assert_eq!(why(&from, &from.join("in")), "that's inside itself");
+    fs::write(from.join(".git/index.lock"), "").unwrap();
+    let why = move_to(&from, &to).unwrap_err().to_string();
+    assert!(why.contains("index.lock"), "{why}");
+    assert!(from.exists() && !to.exists());
+}

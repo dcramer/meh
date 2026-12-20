@@ -18,7 +18,7 @@ use meh_proto::{
     event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
 };
 use meh_thread::may_let_go;
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, path::Path, pin::Pin, time::Duration};
 use tokio::sync::oneshot;
 
 pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -47,8 +47,10 @@ impl Actor {
     pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
         let is_saved = self.local.removed && !self.local.forgotten;
         if is_saved && self.unpacking.is_none() && may_let_go(&self.summary, now_ms) {
-            let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
+            let (shared, thread) = (self.shared.clone(), self.thread);
+            let tree = self.local.worktree.clone();
+            let forget = move || shared.in_repo(thread, |repo| worktree::forget(repo, &tree));
+            meh_telemetry::blocking(forget).await???;
             let mut local = self.next_local();
             local.forgotten = true;
             self.commit(Change {
@@ -272,48 +274,50 @@ impl Actor {
         merged_at: Option<String>,
         on_unsaved: OnUnsaved,
     ) -> Result<Cleanup> {
-        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let (shared, thread) = (self.shared.clone(), self.thread);
+        let tree = self.local.worktree.clone();
         let (merged, dropped) = (self.is_merged(), self.is_dropped());
-        meh_telemetry::blocking(move || {
+        let remove = move |repo: &Path| {
             if dropped {
-                worktree::remove_with_unsaved(&repo, &tree)?;
+                worktree::remove_with_unsaved(repo, &tree)?;
             } else if nothing_lost(&worktree::unsaved(&tree)?, merged) {
-                worktree::remove(&repo, &tree)?;
+                worktree::remove(repo, &tree)?;
             } else if on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)? {
-                worktree::remove_and_save(&repo, &tree)?;
+                worktree::remove_and_save(repo, &tree)?;
             } else {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
             if let Some(commit) = merged_at
-                && let Err(error) = worktree::drop_branch_merged_at(&repo, &tree, &commit)
+                && let Err(error) = worktree::drop_branch_merged_at(repo, &tree, &commit)
             {
                 tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
             }
             Ok(Cleanup::Removed)
-        })
-        .await?
-        .inspect(|cleanup| {
-            if *cleanup == Cleanup::Removed {
-                let mut local = self.next_local();
-                local.removed = true;
-                self.keep(local);
-            }
-        })
-        .map_err(Into::into)
+        };
+        meh_telemetry::blocking(move || shared.in_repo(thread, remove))
+            .await??
+            .inspect(|cleanup| {
+                if *cleanup == Cleanup::Removed {
+                    let mut local = self.next_local();
+                    local.removed = true;
+                    self.keep(local);
+                }
+            })
+            .map_err(Into::into)
     }
 
     pub(super) fn unpack(&mut self) {
-        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let (shared, tree) = (self.shared.clone(), self.local.worktree.clone());
         let (thread, is_chat) = (self.thread, self.local.is_chat);
         self.unpacking = Some(Box::pin(async move {
             search_path::to_start(thread).await;
-            let unpack = move || {
+            let unpack = move |repo: &Path| {
                 if is_chat && !repo.exists() {
-                    return worktree::start_chat_over(&repo, &tree).map(Unpacked::StartedOver);
+                    return worktree::start_chat_over(repo, &tree).map(Unpacked::StartedOver);
                 }
-                worktree::restore(&repo, &tree).map(|()| Unpacked::AsItWas)
+                worktree::restore(repo, &tree).map(|()| Unpacked::AsItWas)
             };
-            Ok(meh_telemetry::blocking(unpack).await??)
+            Ok(meh_telemetry::blocking(move || shared.in_repo(thread, unpack)).await???)
         }));
     }
 
@@ -416,18 +420,19 @@ impl Actor {
                 return true;
             }
         }
-        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let (shared, tree) = (self.shared.clone(), self.local.worktree.clone());
         let (thread, port) = (self.thread, self.local.port);
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
-            if let Err(error) =
-                meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
-                    .await
-                    .map_err(|e| e.to_string())
-                    .and_then(|copied| {
-                        copied.map_err(|e| format!("couldn't copy the project's files: {e}"))
-                    })
+            let copy = move || shared.in_repo(thread, |repo| worktree::copy(repo, &tree, &files));
+            if let Err(error) = meh_telemetry::blocking(copy)
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|copied| copied.map_err(|e| e.to_string()))
+                .and_then(|copied| {
+                    copied.map_err(|e| format!("couldn't copy the project's files: {e}"))
+                })
             {
                 return (None, Err(error));
             }

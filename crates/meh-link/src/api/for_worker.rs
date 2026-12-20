@@ -15,7 +15,18 @@ requests! {
         KnownRepositories {} => Vec<FoundRepository>;
         KnownCloneFolders {} => CloneFolders;
         LookForNew { path: String } => Unstarted;
-        CloneTo { folder: Option<String> } => String;
+        CloneTo {
+            folder: Option<String>,
+            #[serde(default)]
+            move_repos: bool,
+        } => String;
+        UseFolder {
+            project: ProjectId,
+            #[serde(default)]
+            path: Option<String>,
+            #[serde(default)]
+            move_repo: bool,
+        } => String;
         Checkout { project: ProjectId, path: String } => ();
         FindAccounts {} => Vec<FoundAccount>;
         FindServers {} => Vec<FoundServer>;
@@ -64,11 +75,25 @@ impl WorkerCommand {
             Self::Checkout(Checkout { project, path }) => {
                 format!("used {path} for project {project}")
             }
-            Self::CloneTo(CloneTo { folder: Some(to) }) => {
-                format!("chose {to} for cloned repositories")
+            Self::CloneTo(CloneTo { folder, move_repos }) => {
+                let to = folder.as_deref().unwrap_or("meh's own folder");
+                match move_repos {
+                    true => format!("chose {to} for cloned repositories and moved them there"),
+                    false => format!("chose {to} for cloned repositories"),
+                }
             }
-            Self::CloneTo(CloneTo { folder: None }) => {
-                "chose meh's own folder for cloned repositories".into()
+            Self::UseFolder(UseFolder {
+                project,
+                path,
+                move_repo,
+            }) => {
+                let to = path
+                    .as_deref()
+                    .unwrap_or("the folder for cloned repositories");
+                match move_repo {
+                    true => format!("moved project {project} to {to}"),
+                    false => format!("used {to} for project {project}"),
+                }
             }
             Self::SetKey(SetKey { harness, .. }) => {
                 format!("added an API key for {}", harness.name())

@@ -102,6 +102,7 @@ mod news;
 mod notifications;
 mod once;
 mod receipts;
+mod repos;
 mod requests;
 mod restarting;
 mod search;
@@ -1123,7 +1124,13 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let device = r.worker;
     let clones_to = async |folder: &str| {
         let folder = Some(folder.to_owned());
-        r.app.ask(UseCloneFolder { device, folder }).await
+        r.app
+            .ask(UseCloneFolder {
+                device,
+                folder,
+                move_repos: false,
+            })
+            .await
     };
     let why = clones_to("code").await.unwrap_err().to_string();
     assert!(why.contains("whole path"), "{why}");

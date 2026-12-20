@@ -416,6 +416,7 @@ impl Desk {
             projects: ProjectsThere {
                 has: projects,
                 remotes,
+                folders: self.project_folders(held),
                 ..held.info.clone().projects
             },
             agents: AgentsThere {

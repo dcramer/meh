@@ -17,6 +17,17 @@ pub struct ProjectsThere {
     pub has: BTreeSet<ProjectId>,
     pub remotes: BTreeMap<ProjectId, String>,
     pub clones_to: Option<String>,
+    #[serde(rename = "project_folders", skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<ProjectId, ProjectFolder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFolder {
+    pub shown: String,
+    #[serde(default)]
+    pub is_with_clones: bool,
+    #[serde(default)]
+    pub moves_to: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +132,19 @@ impl StartProject {
         Ok(name.to_owned())
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseProjectFolder {
+    pub project: ProjectId,
+    pub device: DeviceId,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub move_repo: bool,
+}
+
+endpoint!(UseProjectFolder:
+    PUT "/v2/projects/{project}/folders/{device}" (project, device), Admin => String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveProject {

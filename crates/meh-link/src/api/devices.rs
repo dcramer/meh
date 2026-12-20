@@ -62,6 +62,8 @@ pub struct UseCloneFolder {
     pub device: DeviceId,
     #[serde(default)]
     pub folder: Option<String>,
+    #[serde(default)]
+    pub move_repos: bool,
 }
 
 endpoint!(UseCloneFolder: PUT "/v2/devices/{device}/clone-folder" (device), Admin => String);

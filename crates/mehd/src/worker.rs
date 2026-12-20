@@ -50,9 +50,9 @@ use meh_thread::{Fact, ItsPullRequest, MOST_WAITS, Others, TooLate, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, OnceLock, PoisonError, RwLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -329,9 +329,19 @@ struct Shared {
     threads: Weak<Threads>,
     letters: Notify,
     files: OnceLock<Files>,
+    repos_stay: RwLock<()>,
 }
 
 impl Shared {
+    fn in_repo<T>(&self, thread: ThreadId, work: impl FnOnce(&Path) -> T) -> Result<T> {
+        let _stays = self
+            .repos_stay
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let repo = self.store.with(|store| store.local(thread))?.repo;
+        Ok(work(&repo))
+    }
+
     fn tool_done_counted(&self, thread: ThreadId) {
         *self.tool_dones.lock().unwrap().entry(thread).or_default() += 1;
     }
@@ -471,6 +481,7 @@ impl Worker {
             threads: Arc::downgrade(&running),
             letters: Notify::new(),
             files: OnceLock::new(),
+            repos_stay: RwLock::default(),
         });
         let worker = Self {
             shared,
@@ -718,6 +729,23 @@ impl Worker {
             .shared
             .store
             .with(|store| store.move_threads(from, to))?)
+    }
+
+    pub fn repo_moves(
+        &self,
+        from: &Path,
+        to: &Path,
+        moves: impl FnOnce() -> std::result::Result<(), GitError>,
+    ) -> Result<()> {
+        let shared = &self.shared;
+        let turn = shared.repos_stay.write();
+        let _nobody_uses_it = turn.unwrap_or_else(PoisonError::into_inner);
+        moves()?;
+        Ok(shared.store.with(|store| store.repo_moved(from, to))?)
+    }
+
+    pub fn worktrees_of(&self, repo: &Path) -> Result<Vec<Worktree>> {
+        Ok(self.shared.store.with(|store| store.worktrees_of(repo))?)
     }
 
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {

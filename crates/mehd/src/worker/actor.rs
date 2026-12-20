@@ -835,8 +835,10 @@ impl Actor {
         ends.events
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
-        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-        meh_telemetry::blocking(move || worktree::discard(&repo, &tree)).await??;
+        let (shared, thread) = (self.shared.clone(), self.thread);
+        let tree = self.local.worktree.clone();
+        let discard = move || shared.in_repo(thread, |repo| worktree::discard(repo, &tree));
+        meh_telemetry::blocking(discard).await???;
         if let Some(session) = self.local.session.clone() {
             let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
             meh_telemetry::blocking(move || catalog.forget(profile, &session)).await?;

@@ -213,4 +213,4 @@ fn any<T>(all: &[T], is: impl Fn(&T) -> Result<bool>) -> Result<bool> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

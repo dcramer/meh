@@ -109,12 +109,14 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx)
             .about(from)
             .action(more);
-        vec![
+        let mut page = vec![
             head.render(),
             group([self.group_row(Grouped::Project(id), cx)]),
             self.render_worktrees(id, &project.setup, window, cx),
             self.render_connectors_of(id, window, cx),
-        ]
+        ];
+        page.extend(self.render_folders_of(id, cx));
+        page
     }
 
     fn show_project_menu(

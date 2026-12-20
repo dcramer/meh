@@ -72,8 +72,10 @@ impl DeviceRelay for UseCloneFolder {
     }
 
     fn command(&self) -> CloneTo {
-        let folder = self.folder.clone();
-        CloneTo { folder }
+        CloneTo {
+            folder: self.folder.clone(),
+            move_repos: self.move_repos,
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 mod chat;
 mod first_commit;
+mod moved;
 mod off_branch;
 mod submodules;
 
@@ -16,6 +17,7 @@ use std::{
 
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
+pub use moved::{can_move, has_any_of, is_free, move_to, was_moved};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {

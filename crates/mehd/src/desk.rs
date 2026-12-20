@@ -15,6 +15,7 @@ mod new_projects;
 mod offers;
 pub mod parcels;
 mod prs;
+mod repos;
 mod skills;
 mod tags;
 mod trying;
@@ -49,7 +50,6 @@ use crate::{
     worktree::{self, Toward},
 };
 use accounts::Place;
-use clones::Spot;
 use extensions::Here;
 use found_servers::{Found, Places};
 use guarded::Guard;
@@ -101,7 +101,6 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
-const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
@@ -131,6 +130,7 @@ struct Inner {
     limits_due: limits::Due,
     linked: Notify,
     cloning: tokio::sync::Mutex<()>,
+    repos_stay: tokio::sync::RwLock<()>,
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
@@ -235,8 +235,7 @@ impl Desk {
                 places.push(place);
             }
         }
-        let clones_to = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
-        let clones_to = clones_to.unwrap_or_else(|| home.repositories());
+        let clones_to = repos::clones_folder(&worker, &home)?;
         let here = Here::load(&worker)?;
         let info = WorkerInfo {
             system: std::env::consts::OS.to_owned(),
@@ -262,7 +261,7 @@ impl Desk {
             },
             ..WorkerInfo::default()
         };
-        let (state, checkouts) = (State::default(), worker.setting("checkouts")?);
+        let (state, checkouts) = (State::default(), repos::checkouts(&worker)?);
         let held = Mutex::new(Held {
             state,
             has_heard_the_state: false,
@@ -326,6 +325,7 @@ impl Desk {
             limits_due: limits::Due::default(),
             linked: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
+            repos_stay: tokio::sync::RwLock::default(),
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
             way: Mutex::default(),
@@ -507,7 +507,9 @@ impl Desk {
             known.remove(&id);
             if let Some(path) = held.checkouts.remove(&id) {
                 held.checkouts.entry(to).or_insert(path);
-                self.0.worker.set_setting("checkouts", &held.checkouts)?;
+                self.0
+                    .worker
+                    .set_setting(repos::CHECKOUTS, &held.checkouts)?;
             }
             moved.push(to);
         }
@@ -697,28 +699,6 @@ impl Desk {
         }
     }
 
-    fn clones_to(&self) -> Result<Option<PathBuf>, String> {
-        self.0.worker.setting(CLONES_TO).map_err(say)
-    }
-
-    async fn clone_to(&self, folder: Option<String>) -> Result<String, String> {
-        let (user, own) = (self.0.user.clone(), self.0.home.repositories());
-        let folder = folder
-            .map(|typed| clones::read(&typed, &user))
-            .transpose()?;
-        let folder = folder.filter(|folder| *folder != own);
-        if let Some(folder) = folder.clone() {
-            let (user, meh) = (user.clone(), self.0.home.0.clone());
-            meh_telemetry::blocking(move || clones::make_ready(&folder, &user, &meh))
-                .await
-                .map_err(say)??;
-        }
-        self.0.worker.set_setting(CLONES_TO, &folder).map_err(say)?;
-        let shown = clones::shown(folder.as_ref().unwrap_or(&own), &user);
-        self.set_info(|info| info.projects.clones_to = Some(shown.clone()));
-        Ok(shown)
-    }
-
     fn places_of_the_agents(&self) -> Places {
         let held = self.0.held.lock().unwrap();
         let own = held.places.iter();
@@ -731,7 +711,7 @@ impl Desk {
         Ok(KnownFolders {
             guard: Guard::of(&self.0.user),
             user: self.0.user.clone(),
-            clones: self.clones_to()?.unwrap_or_else(|| own.clone()),
+            clones: self.clones_folder()?,
             own,
             places: self.places_of_the_agents(),
         })
@@ -766,99 +746,6 @@ impl Desk {
                 }
             }
         }
-        Ok(())
-    }
-
-    async fn clone_here(&self, name: &str, remote: String) -> Result<PathBuf, String> {
-        let chosen = self.clones_to()?;
-        if let Some(folder) = chosen.as_ref().filter(|folder| !folder.is_dir()) {
-            return Err(format!(
-                "couldn't clone {name}: {} isn't there anymore. Choose another folder for cloned repos in this \
-                 device's settings",
-                clones::shown(folder, &self.0.user)
-            ));
-        }
-        let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
-        let own_name = clones::repository_name(&remote, name);
-        let passage = self
-            .passage(&self.0.user, Toward::Url(remote.clone()))
-            .await;
-        let user = self.0.user.clone();
-        let cloned = meh_telemetry::blocking(move || {
-            let spot = clones::spot(&Guard::of(&user), &folder, &own_name, &remote);
-            match spot.ok_or("every name for it is taken")? {
-                Spot::Here(path) => Ok(path),
-                Spot::Free(path) => clones::clone(&remote, &path, passage.as_ref()).map(|()| path),
-            }
-        });
-        let cloned: Result<_, String> = cloned.await.map_err(say)?;
-        cloned.map_err(|why| format!("couldn't clone {name} here: {why}"))
-    }
-
-    fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
-        let held = self.0.held.lock().unwrap();
-        let name = &held
-            .state
-            .projects
-            .get(&project)
-            .ok_or("no such project")?
-            .name;
-        match held.checkouts.get(&project) {
-            Some(path) if !path.is_dir() => {
-                Err(format!("{name} isn't at {} anymore", path.display()))
-            }
-            known => Ok(known.cloned()),
-        }
-    }
-
-    async fn checkout(&self, project: ProjectId) -> Result<PathBuf, String> {
-        if let Some(path) = self.known_checkout(project)? {
-            return Ok(path);
-        }
-        let _one_at_a_time = self.0.cloning.lock().await;
-        if let Some(path) = self.known_checkout(project)? {
-            return Ok(path);
-        }
-        let (name, remote) = {
-            let held = self.0.held.lock().unwrap();
-            let project = held.state.projects.get(&project).ok_or("no such project")?;
-            (project.name.clone(), project.remote.clone())
-        };
-        let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
-        let (desk, missing) = (self.clone(), [(project, remote.clone())]);
-        meh_telemetry::blocking(move || desk.look_for(&missing))
-            .await
-            .map_err(say)??;
-        if let Some(path) = self.known_checkout(project)? {
-            return Ok(path);
-        }
-        let path = self.clone_here(&name, remote).await?;
-        self.add_checkout(project, path)?;
-        let used = self.known_checkout(project)?;
-        used.ok_or_else(|| format!("{name} isn't on this device"))
-    }
-
-    fn set_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
-        let mut held = self.0.held.lock().unwrap();
-        held.checkouts.insert(project, path);
-        self.save_checkouts(&mut held)
-    }
-
-    fn add_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
-        let mut held = self.0.held.lock().unwrap();
-        if held.checkouts.contains_key(&project) {
-            return Ok(());
-        }
-        held.checkouts.insert(project, path);
-        self.save_checkouts(&mut held)
-    }
-
-    fn save_checkouts(&self, held: &mut Held) -> Result<(), String> {
-        self.0
-            .worker
-            .set_setting("checkouts", &held.checkouts)
-            .map_err(say)?;
-        self.match_up(held);
         Ok(())
     }
 
@@ -902,11 +789,12 @@ impl Desk {
         }
         search_path::to_start(start.id).await;
         let is_chat = project.is_for_chats;
+        let _its_repo_stays = self.0.repos_stay.read().await;
         let parent = start.parent.map(|parent| self.0.worker.local(parent));
         let repo = match &parent {
             Some(Ok(parent)) if is_chat => parent.repo.clone(),
             _ if is_chat => self.start_chat(start.id).await?,
-            _ => self.checkout(start.project).await?,
+            _ => self.repo_for(start.project, start.parent).await?,
         };
         let at = repo.clone();
         let from = match (parent, from) {
@@ -1349,12 +1237,20 @@ impl Desk {
             WorkerCommand::KnownCloneFolders(known) => {
                 answer(known, |_| self.clone_folders()).await
             }
-            WorkerCommand::CloneTo(clone) => answer(clone, |its| self.clone_to(its.folder)).await,
+            WorkerCommand::CloneTo(clone) => {
+                answer(clone, |its| self.clone_to(its.folder, its.move_repos)).await
+            }
             WorkerCommand::LookForNew(look) => {
                 answer(look, async |its| self.look_for_new(&its.path).await).await
             }
             WorkerCommand::Checkout(checkout) => {
                 answer(checkout, |its| self.use_checkout(its.project, its.path)).await
+            }
+            WorkerCommand::UseFolder(its) => {
+                answer(its, |its| {
+                    self.use_folder(its.project, its.path, its.move_repo)
+                })
+                .await
             }
             WorkerCommand::FindAccounts(find) => {
                 answer(find, async |_| fine(self.look_for_accounts().await)).await

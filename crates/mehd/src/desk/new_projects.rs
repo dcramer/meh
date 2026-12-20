@@ -215,8 +215,7 @@ impl Desk {
         let name = make.name;
         let path = match make.path {
             None => {
-                let within = self.clones_to()?;
-                let within = within.unwrap_or_else(|| self.0.home.repositories());
+                let within = self.clones_folder()?;
                 let folder = folder_name(&name);
                 meh_telemetry::blocking(move || {
                     let path = make_a_folder_called(&folder, &within)?;
