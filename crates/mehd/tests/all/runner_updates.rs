@@ -1602,7 +1602,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                     }
                     "ack" => {
                         let seq = body.get("seq").and_then(Value::as_u64).unwrap_or(0) as usize;
-                        ack_counter.store(seq, Ordering::SeqCst);
+                        ack_counter.fetch_max(seq, Ordering::SeqCst);
                         serde_json::to_value(RunnerReply::Ok).unwrap()
                     }
                     "close" => {
