@@ -57,7 +57,7 @@ impl Chats {
     }
 }
 
-fn was_made_yesterday(folder: &std::path::Path) {
+pub fn was_made_yesterday(folder: &std::path::Path) {
     let yesterday = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
     let folder = fs::File::open(folder).unwrap();
     folder.set_modified(yesterday).unwrap();

@@ -91,6 +91,10 @@ impl Desk {
             log_error("couldn't clean up old folders", self.clean_folders().await);
             log_error("couldn't clean up after chats", self.clean_chats().await);
             log_error(
+                "couldn't clean up old files",
+                self.clean_files(now_ms()).await,
+            );
+            log_error(
                 "couldn't clean up after extensions",
                 self.tidy_extensions().await,
             );
@@ -123,11 +127,16 @@ impl Desk {
     }
 
     async fn measure_folders(&self) -> Result<(), WorkerError> {
-        let mut owners = HashMap::new();
+        let (mut owners, files) = (HashMap::new(), self.home().files());
         for thread in self.worker().all()?.into_keys() {
             owners.insert(self.worker().local(thread)?.worktree.path, thread);
+            owners.insert(files.of(thread), thread);
         }
-        let folders = vec![self.home().worktrees(), self.home().chats()];
+        let folders = vec![
+            self.home().worktrees(),
+            self.home().chats(),
+            files.folder().to_owned(),
+        ];
         let sizes = meh_telemetry::blocking(move || sizes(folders, &owners)).await;
         let (all, each) = sizes.unwrap_or_default();
         self.has_measured_folders(each);
@@ -213,6 +222,17 @@ impl Desk {
         }
         let folder = self.home().chat_repositories();
         let clean = move || remove_unused(&folder, &used);
+        Ok(meh_telemetry::blocking(clean).await??)
+    }
+
+    pub async fn clean_files(&self, now_ms: u64) -> Result<(), WorkerError> {
+        let all = self.worker().all()?;
+        let stays = all
+            .iter()
+            .filter(|(_, (_, summary))| !may_let_go(summary, now_ms));
+        let files = self.home().files();
+        let used = stays.map(|(thread, _)| files.of(*thread)).collect();
+        let clean = move || remove_unused(files.folder(), &used);
         Ok(meh_telemetry::blocking(clean).await??)
     }
 

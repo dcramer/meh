@@ -250,10 +250,14 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
   assert.deepEqual(await words(".theirs .from > span, .theirs .words"), ["", "From Install on macOS", "The build isn't notarized. Is that expected?"]);
   await tab.run(`${unfold} ${frame}`);
-  assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.”", "Read Install on Windows", "Stopped Install on macOS"]);
+  assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.” meh_2.5_amd64.deb 38 MB", "Read Install on Windows", "Stopped Install on macOS"]);
   await tab.run("document.querySelector('.theirs .link').click(); document.querySelector('.turn .entry.line .link').click()");
   const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [call.detail] : []));
   assert.deepEqual(opened, ["01JTHREADINSTALLMACOS00000", "01JTHREADINSTALLLINUX00000"]);
+  assert.deepEqual((await words(".theirs .file")).map((said) => said.trim()), ["install.log 48 KB", "Screenshot of the warning macOS shows the first time it opens.png 412 KB", "meh.dmg 42 MB"]);
+  await tab.run("document.querySelector('.theirs .file').click()");
+  const last = (await calls(tab)).findLast((call) => call.call === "openPanel");
+  assert.deepEqual([last?.name, last?.detail], ["file", "/home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/install.log"]);
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
   assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
 });

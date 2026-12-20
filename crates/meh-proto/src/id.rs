@@ -96,6 +96,7 @@ ids! {
     SuggestionId,
     WaitId,
     BlobId,
+    ParcelId,
 }
 
 #[cfg(test)]

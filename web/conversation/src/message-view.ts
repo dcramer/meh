@@ -1,8 +1,9 @@
 import { drawCard } from "./cards.ts";
 import { el, icon } from "./dom.ts";
+import { drawFiles } from "./files.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, answersOf, isPicture } from "./items.ts";
+import { type Item, type ItemOf, type Placed, answersOf, isFile, isPicture } from "./items.ts";
 import { MarkdownView, copyButton, drawSaid } from "./markdown-view.ts";
 import { clock, fully } from "./time.ts";
 import { asks } from "./words.ts";
@@ -73,7 +74,9 @@ export class MessageView implements ItemView {
       this.#rest.update(pictures);
       what.append(this.#rest.el);
     }
-    for (const { block, ref } of content) if (!isPicture(block)) what.append(drawCard(block, ref, [], this.#context));
+    for (const { block, ref } of content) if (!isPicture(block) && !isFile(block)) what.append(drawCard(block, ref, [], this.#context));
+    const files = content.map(({ block }) => block).filter(isFile);
+    if (files.length) what.append(drawFiles(files, this.#context));
   }
 
   placed() {
@@ -91,7 +94,7 @@ export class MessageView implements ItemView {
     if (this.#whose !== "yours") return;
     const what = this.#what;
     what.style.width = "";
-    if (this.#rest || what.querySelector(":scope > .card, .md > :not(p)")) return;
+    if (this.#rest || what.querySelector(":scope > .card, :scope > .files, .md > :not(p)")) return;
     const range = document.createRange();
     const { left } = this.#words.getBoundingClientRect();
     const room = what.clientWidth - this.#words.clientWidth;

@@ -3241,11 +3241,13 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         EventKind::SubthreadStarted {
             thread: kid,
             title: title(),
+            files: vec![],
         },
         EventKind::ThreadTold {
             thread: kid,
             title: title(),
             message: "Hurry.".into(),
+            files: vec![],
         },
         finished_as("Kid", "Half of it."),
         finished_as("First", "All green."),

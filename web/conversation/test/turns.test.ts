@@ -241,6 +241,15 @@ test("a message from a thread names it, without the words that tell the agent so
   assert.deepEqual(queue[0]!.content, [{ type: "text", text: "Is it?\n\nYes?" }]);
 });
 
+test("files sent with a message are kept with it, also those a subthread began with", () => {
+  const file: Block = { type: "resource_link", uri: "file:///w/app.bin", name: "app.bin", bytes: 5 };
+  const from = { thread: "t", title: "T" };
+  const heard = only(items({ kind: "user_message", id: "a", device: null, from, content: [file, { type: "text", text: 'From the thread "T", not the person:\n\nTry it.' }] }), "message");
+  assert.deepEqual(heard.content.map(({ block }) => block), [file, { type: "text", text: "Try it." }]);
+  const turn = turnsOf(you("a"), started, { kind: "subthread_started", thread: "s", title: "S", files: [file] }, begin("u"), { kind: "thread_told", thread: "s", title: "S", message: "And this.", files: [file] }).last!;
+  assert.deepEqual(turn.items.flatMap((item) => (item.is === "contact" ? [[item.did, item.files]] : [])), [["gave", [file]], ["told", [file]]]);
+});
+
 test("subthreads started together are one card, and stay until the last one is done", () => {
   assert.deepEqual(rows(items(you("a"), started, begin("s"), begin("t"), step("1", "read", "a"), begin("u"))), [["s", "t"], ["u"]]);
   const one = turnsOf(you("a"), started, begin("s"), begin("t"), end("s"), said("m"), finished).last!;

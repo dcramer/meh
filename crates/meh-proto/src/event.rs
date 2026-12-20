@@ -434,6 +434,8 @@ pub enum EventKind {
     SubthreadStarted {
         thread: ThreadId,
         title: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Block>,
     },
     SubthreadFinished {
         thread: ThreadId,
@@ -449,6 +451,8 @@ pub enum EventKind {
         thread: ThreadId,
         title: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Block>,
     },
     ThreadRead {
         thread: ThreadId,

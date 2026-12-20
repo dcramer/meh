@@ -9,6 +9,7 @@ pub mod daemon;
 pub mod desk;
 mod doctor;
 pub mod door;
+mod files;
 pub mod gateway;
 pub mod git;
 pub mod harness;

@@ -1,5 +1,5 @@
 import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isFile, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -274,13 +274,15 @@ export class Turns {
         this.#endSuggestion(event.id, event.end === "started" ? event.thread : null);
         break;
       case "thread_split_off":
-        this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "" }, at);
+        this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "", files: [] }, at);
         break;
       case "subthread_started": {
         const { thread, title } = event;
         const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, waitsForYou: false, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
         this.#subthreads.set(thread, subthread);
         this.#showSubthread(subthread, this.#working(), key, at);
+        const files = (event.files ?? []).filter(isFile);
+        if (files.length) this.#say({ key: `${key} files`, is: "contact", did: "gave", thread, title, message: "", files }, at);
         break;
       }
       case "subthread_finished": {
@@ -293,14 +295,14 @@ export class Turns {
         break;
       }
       case "thread_told":
-        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message }, at);
+        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message, files: (event.files ?? []).filter(isFile) }, at);
         break;
       case "thread_read":
       case "thread_stopped": {
         const did = event.kind === "thread_read" ? "read" : "stopped";
         const last = this.last && this.#latest(this.last);
         const isAgain = last?.is === "contact" && last.did === did && last.thread === event.thread;
-        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "" }, at);
+        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "", files: [] }, at);
         break;
       }
       case "model_changed": {
@@ -773,7 +775,8 @@ export class Turns {
 function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
   if (!sender) return content;
   const known = introduction(sender);
-  return content.map((block, i) => (i === 0 && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
+  const first = content.findIndex(({ type }) => type === "text");
+  return content.map((block, i) => (i === first && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
 }
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));

@@ -374,6 +374,7 @@ mod tests {
                 uri,
                 name,
                 mime: None,
+                bytes: None,
             },
         )
     }

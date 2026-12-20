@@ -1,4 +1,7 @@
-use super::{BlobReply, ConnectorUse, ForThread, FoundAccount, Lent, StartThread, WorkerCommand};
+use super::{
+    BlobReply, ConnectorUse, ForThread, FoundAccount, Lent, StartThread, WorkerCommand,
+    parcels::Parcel,
+};
 use crate::{
     answer::{Answer, requests, sent},
     pairing::Bytes,
@@ -6,7 +9,7 @@ use crate::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ParcelId, ProjectId, ThreadId},
     known::Known,
     outline,
     pr::PrDetail,
@@ -68,8 +71,15 @@ requests! {
             from: Option<super::Commits>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             extension: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<Parcel>,
         } => ThreadId;
-        Thread { thread: ThreadId, command: ForThread };
+        Thread {
+            thread: ThreadId,
+            command: ForThread,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<Parcel>,
+        };
         Worker { command: WorkerCommand };
         ShowScreen { screen: super::screen::FollowScreen, to: String } => ();
         Read {
@@ -101,6 +111,7 @@ requests! {
         } => String;
         Search { search: search::Search } => Vec<search::Hit>;
         Commits { thread: ThreadId } => super::Commits;
+        ParcelPart { thread: ThreadId, parcel: ParcelId, file: usize, at: u64 } => Bytes;
         Finished { finished: super::Finished } => ();
         ArchiveWithParent { thread: ThreadId } => ();
     }

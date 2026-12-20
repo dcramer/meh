@@ -8,7 +8,7 @@ use super::{Result, Store, StoreError, news, read_local, read_summary};
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
-    event::{CutOff, EventKind, Offer, Sender, Wait},
+    event::{CutOff, Event, EventKind, Offer, Sender, Wait},
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
 };
@@ -540,6 +540,33 @@ impl Store {
     pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {
         let Some(id) = message else { return Ok(false) };
         Ok(self.message(thread, id)? != Known::Never)
+    }
+
+    pub fn has_link(&self, thread: ThreadId, uri: &str) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1 AND instr(body, ?2)
+             AND body ->> '$.kind' IN ('user_message', 'thread_told', 'subthread_started')
+             ORDER BY seq DESC",
+        )?;
+        let bodies = query.query_map(params![thread.to_string(), uri], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let is_it =
+            |block: &Block| matches!(block, Block::ResourceLink { uri: its, .. } if its == uri);
+        for body in bodies {
+            let event: Event = serde_json::from_str(&body?)?;
+            let files = match &event.kind {
+                EventKind::UserMessage { content, .. } => content,
+                EventKind::ThreadTold { files, .. } | EventKind::SubthreadStarted { files, .. } => {
+                    files
+                }
+                _ => continue,
+            };
+            if files.iter().any(is_it) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn says(&self, thread: ThreadId, id: MessageId, content: &[Block]) -> Result<bool> {

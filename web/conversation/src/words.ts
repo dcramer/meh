@@ -408,6 +408,15 @@ export function lastOutput(at: number | null, now: number): string {
   return now - at < 60_000 ? "Last output just now" : `Last output ${duration(now - at)} ago`;
 }
 
+export function bytes(count: number): string {
+  let [size, unit] = [count, "bytes"];
+  for (const next of ["KB", "MB", "GB", "TB"]) {
+    if (size < 1000) break;
+    [size, unit] = [size / 1000, next];
+  }
+  return `${size.toFixed(size < 10 && unit !== "bytes" ? 1 : 0)} ${unit}`;
+}
+
 export function modelName(id: string, profile: string, names: Names): string {
   const named = names.models[profile]?.[id];
   if (named) return named;

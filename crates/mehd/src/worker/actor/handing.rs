@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     adapter::new_uuid,
+    files::as_paths,
     notes::note,
     runner::{CloseOutcome, CloseWhen, NotSent},
     store::{
@@ -407,13 +408,23 @@ impl Actor {
             return Ok(along.into_iter().chain([news]).collect());
         }
         let mut content = vec![];
+        let store = &self.shared.store;
         for item in &going.said {
-            if let Body::Message { content: said, .. } = &item.body {
-                content.extend(said.iter().cloned());
+            if let Body::Message {
+                message,
+                content: said,
+                ..
+            } = &item.body
+            {
+                let mut said = said.clone();
+                store.with(|store| store.whole(self.thread, &mut said))?;
+                if let Some(files) = self.shared.files.get() {
+                    let of = message.to_string();
+                    files.save_what_no_agent_takes(self.thread, &of, &mut said)?;
+                }
+                content.extend(as_paths(said));
             }
         }
-        let store = &self.shared.store;
-        store.with(|store| store.whole(self.thread, &mut content))?;
         if going.said.iter().any(|item| self.may_be_known(item, going)) {
             along.push(MESSAGE_MAY_BE_KNOWN.to_owned());
         }

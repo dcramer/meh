@@ -1,6 +1,7 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
-    order::{Commits, Describe, Finished},
+    order::{Commits, Describe, Finished, ParcelPart},
+    parcels::Parcel,
     usage::TurnUsed,
 };
 use crate::{
@@ -23,6 +24,8 @@ pub struct KnownComputer {
     pub its: Computer,
     #[serde(default)]
     pub gone_ms: Option<u64>,
+    #[serde(default)]
+    pub takes_files: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,8 +48,18 @@ requests! {
             only: Option<ProfileId>,
         } => Vec<UsableProfile>;
         Threads { project: ProjectId } => BTreeMap<ThreadId, KnownThread>;
-        Start { start: Box<StartThread>, from: super::Commits } => DeviceId;
-        Thread { thread: ThreadId, command: ThreadCommand } => <ThreadCommand as Request>::Reply;
+        Start {
+            start: Box<StartThread>,
+            from: super::Commits,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<Parcel>,
+        } => DeviceId;
+        Thread {
+            thread: ThreadId,
+            command: ThreadCommand,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parcel: Option<Parcel>,
+        } => <ThreadCommand as Request>::Reply;
         Search { search: search::Search } => search::Searched;
         Pr { pr: PrId, at_most_ms: u64 } => Known<PrDetail>;
         OpenPr { new: Box<NewPr> } => Known<PrDetail>;
@@ -66,6 +79,7 @@ requests! {
         } => ();
         Describe;
         Commits;
+        ParcelPart;
         Finished;
     }
 }

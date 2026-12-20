@@ -98,6 +98,9 @@ pub enum Block {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mime: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional, type = "number"))]
+        bytes: Option<u64>,
     },
     Resource {
         uri: String,
@@ -149,6 +152,7 @@ impl Block {
                 uri: str(item, "uri")?,
                 name: str(item, "name")?,
                 mime: mime(item),
+                bytes: item["size"].as_u64(),
             },
             "resource" => {
                 let resource = item.get("resource")?;

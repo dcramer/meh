@@ -40,7 +40,12 @@ pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) 
         let words = words_for(index, thread, &command);
         Result::Ok((worker, words, command))
     })?;
-    let what = order::Thread { thread, command }.into();
+    let what = order::Thread {
+        thread,
+        command,
+        parcel: None,
+    }
+    .into();
     let told = gateway.ask_device(&caller, worker, words, what, CHOOSE_WAITS);
     read::<ThreadCommand>(told.await?)?;
     Ok(())

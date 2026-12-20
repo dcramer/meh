@@ -38,6 +38,8 @@ pub struct ThreadsThere {
     pub branches: BTreeMap<ThreadId, String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_once: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub takes_files: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

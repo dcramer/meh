@@ -93,6 +93,13 @@ const THREAD: Argument = text(
 )
 .required();
 
+const FILES: Argument = argument(
+    "files",
+    Kind::List,
+    "Paths of files it needs that aren't in git, such as build output. It gets the path of each, \
+     also on another device",
+);
+
 pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
 you're told not to. How it lands is up to the person and the project's instructions. If they don't \
@@ -221,6 +228,7 @@ pub const TOOLS: &[Tool] = &[
                  Defaults to this device. Check device_list first. If the profile isn't signed in \
                  there, meh asks the person, and the thread starts once they have",
             ),
+            FILES,
         ],
     },
     Tool {
@@ -240,7 +248,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "thread_send",
         about: "Send a message to a thread in this project.",
-        arguments: &[THREAD, text("message", "What to say").required()],
+        arguments: &[THREAD, text("message", "What to say").required(), FILES],
     },
     Tool {
         name: "wait",
@@ -263,7 +271,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_read",
-        about: "Read a thread's state, latest messages and changed files.",
+        about: "Read a thread's state, latest messages and changed files. If it runs on another \
+                device, its commits come here as a branch.",
         arguments: &[
             THREAD,
             argument("limit", Kind::Number, "How many messages. Default 3"),

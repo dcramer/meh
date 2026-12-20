@@ -4,13 +4,13 @@ use crate::gateway::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{Report, StartThread, ThreadCommand, What, WorkerInfo, order},
+    api::{Report, StartThread, ThreadCommand, What, WorkerInfo, order, parcels::Parcel},
     shared::{Profile, Project, Where},
 };
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, ModelChoice},
-    id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
 use meh_testing::soon;
@@ -102,6 +102,7 @@ impl Home {
             ..WorkerInfo::default()
         };
         info.threads.hears_once = !self.is_older;
+        info.threads.takes_files = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -118,7 +119,7 @@ impl Home {
 
     fn starts(&self) -> JoinHandle<Result<DeviceId>> {
         let (gateway, start) = (self.gateway.clone(), self.start.clone());
-        tokio::spawn(async move { gateway.begin(None, start, None).await })
+        tokio::spawn(async move { gateway.begin(None, start, None, None).await })
     }
 
     fn is_not_updated(&mut self) {
@@ -130,7 +131,7 @@ impl Home {
     fn tells(&self, by: Option<DeviceId>, command: ThreadCommand) -> JoinHandle<Result<Value>> {
         let (gateway, near, thread) = (self.gateway.clone(), self.near.id, self.start.id);
         tokio::spawn(async move {
-            let told = gateway.pass_to_thread(near, by, thread, command.into());
+            let told = gateway.pass_to_thread(near, by, thread, command.into(), None);
             told.await
         })
     }
@@ -207,6 +208,48 @@ async fn a_start_asked_for_again_goes_to_the_same_device_also_after_a_restart() 
     home.near.answers(&home.gateway, order, &its);
     assert_eq!(soon(again).await.unwrap().unwrap(), home.near.id);
     assert!(home.far.wasnt_asked(start_of(its)));
+}
+
+#[tokio::test]
+async fn files_only_go_to_a_device_that_takes_them() {
+    let mut home = Home::new();
+    let its = home.start.id;
+    let parcel = || {
+        let (id, from) = (ParcelId::made_at(1), ThreadId::made_at(1));
+        let files = vec![];
+        Some(Parcel { id, from, files })
+    };
+    home.is_older = true;
+    home.says_hello(&home.near, true);
+    let start = home.start.clone();
+    let refused = home.gateway.begin(None, start, None, parcel()).await;
+    assert_eq!(kind(refused), FailureKind::TooOld);
+    assert!(home.near.wasnt_asked(start_of(its)));
+
+    home.is_older = false;
+    home.says_hello(&home.near, false);
+    home.says_hello(&home.far, true);
+    let again = home.starts();
+    let order = home.far.is_asked(start_of(its)).await;
+    home.far.answers(&home.gateway, order, &its);
+    assert_eq!(soon(again).await.unwrap().unwrap(), home.far.id);
+
+    home.is_not_updated();
+    let said = ThreadCommand::Send {
+        id: None,
+        content: vec![Block::text("Look")],
+        from: None,
+        seen: None,
+    };
+    let near = home.near.id;
+    let told = home
+        .gateway
+        .pass_to_thread(near, None, its, said.into(), parcel());
+    assert_eq!(kind(told.await), FailureKind::TooOld);
+    assert!(
+        home.near
+            .wasnt_asked(|what| matches!(what, What::Thread(_)))
+    );
 }
 
 #[tokio::test]

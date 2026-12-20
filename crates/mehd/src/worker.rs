@@ -7,6 +7,7 @@ mod slots;
 use crate::{
     adapter::{Catalog, ItsSkills},
     aside::Aside,
+    files::Files,
     log_error, now_ms,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -47,7 +48,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -323,6 +324,7 @@ struct Shared {
     steps_done: AtomicU64,
     threads: Weak<Threads>,
     letters: Notify,
+    files: OnceLock<Files>,
 }
 
 impl Shared {
@@ -464,6 +466,7 @@ impl Worker {
             steps_done: AtomicU64::default(),
             threads: Arc::downgrade(&running),
             letters: Notify::new(),
+            files: OnceLock::new(),
         });
         let worker = Self {
             shared,
@@ -512,6 +515,10 @@ impl Worker {
             worker.run(thread, actor);
         }
         Ok(worker)
+    }
+
+    pub fn keep_files_in(&self, files: Files) {
+        let _ = self.shared.files.set(files);
     }
 
     pub fn set_name(&self, name: String) {
@@ -902,6 +909,11 @@ impl Worker {
     pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {
         let store = &self.shared.store;
         Ok(store.with(|store| store.knows(thread, message))?)
+    }
+
+    pub fn has_link(&self, thread: ThreadId, uri: &str) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.has_link(thread, uri))?)
     }
 
     pub async fn hear(&self, thread: ThreadId, said: Said) -> Result<()> {

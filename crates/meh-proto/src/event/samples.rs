@@ -37,6 +37,7 @@ pub fn every_block() -> Vec<Block> {
             uri: text(),
             name: text(),
             mime: Some(text()),
+            bytes: Some(1),
         },
         Block::Resource {
             uri: text(),
@@ -271,6 +272,12 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::SubthreadStarted {
             thread,
             title: text(),
+            files: vec![Block::ResourceLink {
+                uri: text(),
+                name: text(),
+                mime: None,
+                bytes: Some(1),
+            }],
         },
         EventKind::SubthreadFinished {
             thread,
@@ -283,6 +290,12 @@ pub fn every_kind() -> Vec<EventKind> {
             thread,
             title: text(),
             message: text(),
+            files: vec![Block::ResourceLink {
+                uri: text(),
+                name: text(),
+                mime: None,
+                bytes: Some(1),
+            }],
         },
         EventKind::ThreadRead {
             thread,

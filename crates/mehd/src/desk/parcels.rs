@@ -1,0 +1,240 @@
+use super::Desk;
+use crate::{
+    arriving::Incoming,
+    files::{Names, link},
+    spare::{has_room, why_not_written},
+    words::say,
+};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{
+        ForThread, ThreadCommand,
+        order::ParcelPart,
+        parcels::{Enclosed, MOST_BYTES, PART, Parcel},
+    },
+    build::sum_of,
+    pairing::Bytes,
+    problem::Problem,
+};
+use meh_proto::{
+    content::Block,
+    id::{ParcelId, ThreadId},
+};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io,
+    os::unix::fs::FileExt as _,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Default)]
+pub(super) struct Offered(HashMap<ParcelId, Offer>);
+
+#[derive(Clone)]
+struct Offer {
+    from: ThreadId,
+    files: Vec<Arc<OnOffer>>,
+}
+
+struct OnOffer {
+    path: PathBuf,
+    file: File,
+}
+
+pub struct Sending {
+    desk: Desk,
+    pub parcel: Parcel,
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.desk.offered().0.remove(&self.parcel.id);
+    }
+}
+
+pub struct Found {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+pub fn links(files: &[Found]) -> Result<Vec<Block>, String> {
+    let links = files.iter().map(|file| link(&file.path));
+    links.collect::<io::Result<_>>().map_err(say)
+}
+
+fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), String> {
+    let mut all = (vec![], vec![]);
+    for Found { name, path } in files {
+        let couldnt = |error: io::Error| format!("couldn't read {name}: {error}");
+        let file = File::open(&path).map_err(couldnt)?;
+        let size = file.metadata().map_err(couldnt)?.len();
+        let sum = sum_of(&path).map_err(couldnt)?;
+        all.0.push(Enclosed { name, size, sum });
+        all.1.push(Arc::new(OnOffer { path, file }));
+    }
+    Ok(all)
+}
+
+fn fits(files: &[Found]) -> Result<(), String> {
+    let mut size = 0_u64;
+    for Found { name, path } in files {
+        let its = path.metadata();
+        let its = its.map_err(|error| format!("couldn't read {name}: {error}"))?;
+        size = size.saturating_add(its.len());
+    }
+    let mb = |bytes: u64| bytes.div_ceil(1024 * 1024);
+    match size <= MOST_BYTES {
+        true => Ok(()),
+        false => Err(format!(
+            "that's {} MB, and at most {} MB goes to another device",
+            mb(size),
+            mb(MOST_BYTES)
+        )),
+    }
+}
+
+fn part(file: &File, at: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; PART];
+    let mut read = 0;
+    while read < PART {
+        match file.read_at(&mut bytes[read..], at + read as u64)? {
+            0 => break,
+            more => read += more,
+        }
+    }
+    bytes.truncate(read);
+    Ok(bytes)
+}
+
+impl Desk {
+    fn offered(&self) -> std::sync::MutexGuard<'_, Offered> {
+        self.0.offered.lock().unwrap()
+    }
+
+    pub fn find_files(&self, thread: ThreadId, paths: &[String]) -> Result<Vec<Found>, Problem> {
+        let tree = self.worker().local(thread).map_err(say)?.worktree.path;
+        let find = |given: &String| {
+            let path = tree.join(given);
+            let found = path.canonicalize();
+            let found = found.map_err(|_| Problem::usage(format!("there's no file {given}")))?;
+            if found.is_dir() {
+                let why = format!("{given} is a folder");
+                return Err(Problem::usage(why).hint("an archive of it"));
+            }
+            if !found.is_file() {
+                return Err(Problem::usage(format!("{given} isn't a file")));
+            }
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            Ok(Found { name, path: found })
+        };
+        paths.iter().map(find).collect()
+    }
+
+    pub async fn offer(&self, from: ThreadId, files: Vec<Found>) -> Result<Sending, String> {
+        let enclosed = meh_telemetry::blocking(move || {
+            fits(&files)?;
+            enclose(files)
+        });
+        let (enclosed, files) = enclosed.await.map_err(say)??;
+        let parcel = Parcel {
+            id: ParcelId::made_at(crate::now_ms()),
+            from,
+            files: enclosed,
+        };
+        let offer = Offer { from, files };
+        self.offered().0.insert(parcel.id, offer);
+        let desk = self.clone();
+        Ok(Sending { desk, parcel })
+    }
+
+    fn on_offer(&self, from: ThreadId, parcel: ParcelId) -> Option<Offer> {
+        let offered = self.offered().0.get(&parcel).cloned();
+        offered.filter(|offer| offer.from == from)
+    }
+
+    pub(super) async fn parcel_part(&self, its: ParcelPart) -> Result<Bytes, Failure> {
+        let offer = self.on_offer(its.thread, its.parcel);
+        let file = offer.and_then(|offer| offer.files.get(its.file).cloned());
+        let gone = || Failure::new(FailureKind::Gone, "it isn't being sent any more");
+        let file = file.ok_or_else(gone)?;
+        let read = meh_telemetry::blocking(move || part(&file.file, its.at));
+        Ok(Bytes(read.await.map_err(say)?.map_err(say)?))
+    }
+
+    pub(super) async fn receive(
+        &self,
+        thread: ThreadId,
+        parcel: &Parcel,
+    ) -> Result<Vec<Block>, String> {
+        if let Some(own) = self.on_offer(parcel.from, parcel.id) {
+            let links = own.files.iter().map(|file| link(&file.path));
+            return links.collect::<io::Result<_>>().map_err(say);
+        }
+        let (files, mut names) = (self.home().files(), Names::default());
+        let there = files.of_parcel(thread, parcel.id);
+        let picked = parcel.files.iter().map(|file| names.pick(&file.name));
+        let picked: Vec<_> = picked.collect();
+        if !there.is_dir() {
+            let not_written = |error: io::Error| why_not_written(&error);
+            let coming = files.coming().map_err(not_written)?;
+            has_room(coming.path(), parcel.size()).map_err(not_written)?;
+            for (index, (file, name)) in parcel.files.iter().zip(&picked).enumerate() {
+                let to = coming.path().join(name);
+                let fetched = self.fetch(parcel, index, file, &to);
+                let couldnt = |why| format!("couldn't get {}: {why}", file.name);
+                fetched.await.map_err(couldnt)?;
+            }
+            coming.becomes(&there).map_err(not_written)?;
+        }
+        let links = picked.iter().map(|name| link(&there.join(name)));
+        links.collect::<io::Result<_>>().map_err(say)
+    }
+
+    async fn fetch(
+        &self,
+        parcel: &Parcel,
+        index: usize,
+        file: &Enclosed,
+        to: &Path,
+    ) -> Result<(), String> {
+        let incoming = Incoming::start(to, file.size, &file.sum);
+        let mut incoming = incoming.map_err(|error| why_not_written(&error))?;
+        while !incoming.is_whole() {
+            let at = incoming.at();
+            let part = ParcelPart {
+                thread: parcel.from,
+                parcel: parcel.id,
+                file: index,
+                at,
+            };
+            let Bytes(bytes) = self.ask_until_answered(part).await.map_err(say)?;
+            let taken = meh_telemetry::blocking(move || {
+                let took = incoming.take(at, &bytes);
+                took.map(|_| incoming)
+            });
+            incoming = taken.await.map_err(say)??;
+        }
+        let finished = meh_telemetry::blocking(move || incoming.finish());
+        finished.await.map_err(say)?
+    }
+
+    pub(super) async fn with_its_files(
+        &self,
+        thread: ThreadId,
+        command: &mut ForThread,
+        parcel: &Parcel,
+    ) -> Result<(), Failure> {
+        let ForThread::ThreadCommand(ThreadCommand::Send { id, content, .. }) = command else {
+            return Err("only a message brings files".into());
+        };
+        self.worker().summary(thread)?;
+        if !self.worker().knows(thread, *id)? {
+            let links = self.receive(thread, parcel).await?;
+            content.splice(0..0, links);
+        }
+        Ok(())
+    }
+}

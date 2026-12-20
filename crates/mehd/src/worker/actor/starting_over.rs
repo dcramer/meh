@@ -259,7 +259,7 @@ impl Actor {
                 let who = format!("That task runs in its own thread, not here ({thread})");
                 record.done(seq, who, &title);
             }
-            EventKind::SubthreadStarted { thread, title } => {
+            EventKind::SubthreadStarted { thread, title, .. } => {
                 record.done(seq, format!("You started the thread {thread}"), &title);
             }
             EventKind::SubthreadFinished {
@@ -280,9 +280,11 @@ impl Actor {
                 thread,
                 title,
                 message,
+                files,
             } => {
                 let who = format!("You told the thread \"{title}\" ({thread})");
-                record.said(seq, who, &[Block::text(message)]);
+                let said: Vec<_> = files.into_iter().chain([Block::text(message)]).collect();
+                record.said(seq, who, &said);
             }
             EventKind::TurnFinished { end, .. } => match end {
                 TurnEnd::Finished => {}

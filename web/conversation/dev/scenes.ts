@@ -112,6 +112,7 @@ const shot = (i: number): Block => {
   const [width, height] = SCREENS[i]!;
   return { type: "image", mime: "image/svg+xml", data: { blob: { id: `blob-screen-${i}`, bytes: 90_000 } }, name: `settings-${i + 1}.png`, size: { width, height } };
 };
+const file = (name: string, bytes: number): Block => ({ type: "resource_link", uri: `file:///home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/${encodeURIComponent(name)}`, name, bytes });
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
 const is = (doing: Now["doing"], needs: Now["needs"] = null, failed = false): Partial<Summary> => ({ now: { needs, doing, failed } });
@@ -372,8 +373,8 @@ export function scenes(now: number): Record<string, Scene> {
     ], now),
 
     messages: scene("Release 2.5", [...handedOut,
-      [7, { kind: "thread_told", thread: INSTALLS.linux, title: "Install on Linux", message: "Use the .deb, not the tarball.\n\nIt has the updater." }],
-      [6, { kind: "user_message", id: "t1", device: null, from: { thread: INSTALLS.macos, title: "Install on macOS" }, content: text('From the thread "Install on macOS", not the person:\n\nThe build isn\'t notarized. Is that expected?') }],
+      [7, { kind: "thread_told", thread: INSTALLS.linux, title: "Install on Linux", message: "Use the .deb, not the tarball.\n\nIt has the updater.", files: [file("meh_2.5_amd64.deb", 38_400_000)] }],
+      [6, { kind: "user_message", id: "t1", device: null, from: { thread: INSTALLS.macos, title: "Install on macOS" }, content: [file("install.log", 48_200), file("Screenshot of the warning macOS shows the first time it opens.png", 412_000), file("meh.dmg", 41_900_000), ...text('From the thread "Install on macOS", not the person:\n\nThe build isn\'t notarized. Is that expected?')] }],
       [5, { kind: "thread_read", thread: INSTALLS.windows, title: "Install on Windows" }],
       [4, { kind: "thread_stopped", thread: INSTALLS.macos, title: "Install on macOS" }],
       [4, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "Stopped.", end: "stopped" }],

@@ -39,40 +39,36 @@ pub fn clear(folder: &Path) {
     }
 }
 
-pub struct Arriving {
-    build: Build,
+pub struct Incoming {
     file: std::fs::File,
-    sent: SentFile,
+    size: u64,
+    sum: String,
     at: u64,
     hash: Sha256,
 }
 
-impl Arriving {
-    pub fn start(folder: &Path, build: Build) -> io::Result<Self> {
-        std::fs::create_dir_all(folder)?;
-        let path = folder.join(format!("{SENT}{:x}", rand::random::<u64>()));
-        let file = std::fs::File::create_new(&path)?;
-        let sum = build.sum.clone();
+impl Incoming {
+    pub fn start(path: &Path, size: u64, sum: &str) -> io::Result<Self> {
         Ok(Self {
-            build,
-            file,
-            sent: SentFile { path, sum },
+            file: std::fs::File::create_new(path)?,
+            size,
+            sum: sum.to_owned(),
             at: 0,
             hash: Sha256::new(),
         })
-    }
-
-    pub fn is_for(&self, build: &Build) -> bool {
-        self.build.sum == build.sum && self.build.size == build.size
     }
 
     pub fn at(&self) -> u64 {
         self.at
     }
 
-    pub fn is_next(&self, at: u64, bytes: &[u8]) -> bool {
+    pub fn is_whole(&self) -> bool {
+        self.at == self.size
+    }
+
+    fn is_next(&self, at: u64, bytes: &[u8]) -> bool {
         let end = at.checked_add(bytes.len() as u64);
-        at == self.at && !bytes.is_empty() && end.is_some_and(|end| end <= self.build.size)
+        at == self.at && !bytes.is_empty() && end.is_some_and(|end| end <= self.size)
     }
 
     pub fn take(&mut self, at: u64, bytes: &[u8]) -> Result<bool, String> {
@@ -84,14 +80,55 @@ impl Arriving {
             .map_err(|e| why_not_written(&e))?;
         self.hash.update(bytes);
         self.at += bytes.len() as u64;
-        Ok(self.at == self.build.size)
+        Ok(self.is_whole())
+    }
+
+    pub fn finish(self) -> Result<(), String> {
+        self.file.sync_all().map_err(|e| why_not_written(&e))?;
+        match hex(self.hash) == self.sum {
+            true => Ok(()),
+            false => Err("it was damaged on the way. Send it again".to_owned()),
+        }
+    }
+}
+
+pub struct Arriving {
+    build: Build,
+    sent: SentFile,
+    incoming: Incoming,
+}
+
+impl Arriving {
+    pub fn start(folder: &Path, build: Build) -> io::Result<Self> {
+        std::fs::create_dir_all(folder)?;
+        let path = folder.join(format!("{SENT}{:x}", rand::random::<u64>()));
+        let incoming = Incoming::start(&path, build.size, &build.sum)?;
+        let sum = build.sum.clone();
+        Ok(Self {
+            build,
+            sent: SentFile { path, sum },
+            incoming,
+        })
+    }
+
+    pub fn is_for(&self, build: &Build) -> bool {
+        self.build.sum == build.sum && self.build.size == build.size
+    }
+
+    pub fn at(&self) -> u64 {
+        self.incoming.at()
+    }
+
+    pub fn is_next(&self, at: u64, bytes: &[u8]) -> bool {
+        self.incoming.is_next(at, bytes)
+    }
+
+    pub fn take(&mut self, at: u64, bytes: &[u8]) -> Result<bool, String> {
+        self.incoming.take(at, bytes)
     }
 
     pub fn finish(self) -> Result<(Build, SentFile), String> {
-        self.file.sync_all().map_err(|e| why_not_written(&e))?;
-        if hex(self.hash) != self.build.sum {
-            return Err("it was damaged on the way. Send it again".to_owned());
-        }
+        self.incoming.finish()?;
         Ok((self.build, self.sent))
     }
 }

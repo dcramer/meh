@@ -62,7 +62,12 @@ pub async fn hear(gateway: &Gateway, caller: &Caller, unheard: Vec<Unheard>) {
         } = its;
         let hears = async move {
             let command = ThreadCommand::Read { upto }.into();
-            let read = order::Thread { thread, command }.into();
+            let read = order::Thread {
+                thread,
+                command,
+                parcel: None,
+            }
+            .into();
             let asked = gateway.ask_device(&caller, device, None, read, HEARS_WITHIN);
             let _ = asked.await;
         };

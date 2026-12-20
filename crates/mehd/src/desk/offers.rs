@@ -115,7 +115,7 @@ impl Desk {
             notes: Notes::new(),
             message: None,
         };
-        let started = self.start(new, None, Some(person)).await;
+        let started = self.start(new, None, None, Some(person)).await;
         started.map(drop).map_err(say)
     }
 }

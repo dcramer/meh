@@ -63,21 +63,31 @@ impl Gateway {
                 answer_now(threads, |its| fine(self.known_threads(its.project)))
             }
             Ask::Start(start) => {
-                answer(start, async |ask::Start { start, from }| {
+                answer(start, async |its: ask::Start| {
+                    let ask::Start {
+                        start,
+                        from,
+                        parcel,
+                    } = its;
                     let did = format!("started subthread {}", start.id);
                     self.note(&self.core(), worker, &did, false);
-                    self.begin(None, *start, Some(from)).await
+                    self.begin(None, *start, Some(from), parcel).await
                 })
                 .await
             }
-            Ask::Thread(ask::Thread { thread, command }) => {
+            Ask::Thread(ask::Thread {
+                thread,
+                command,
+                parcel,
+            }) => {
                 let worker = self.worker_of(thread)?;
                 Ok(self
-                    .pass_to_thread(worker, None, thread, command.into())
+                    .pass_to_thread(worker, None, thread, command.into(), parcel)
                     .await?)
             }
             Ask::Describe(describe) => self.relay_to_thread(describe.thread, describe).await,
             Ask::Commits(commits) => self.relay_to_thread(commits.thread, commits).await,
+            Ask::ParcelPart(part) => self.relay_to_thread(part.thread, part).await,
             Ask::Finished(finished) => self.pass_on_news(finished).await,
             Ask::Search(search) => {
                 answer(search, async |its| {
@@ -179,6 +189,7 @@ impl Gateway {
         let all = place::computers(&core.index, project).into_iter();
         let known = |its: Computer| KnownComputer {
             gone_ms: gone(its.id),
+            takes_files: core.takes_files(its.id),
             its,
         };
         all.map(known).collect()

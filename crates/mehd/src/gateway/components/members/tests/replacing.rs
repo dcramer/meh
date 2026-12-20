@@ -179,7 +179,7 @@ async fn a_thread_deleted_while_the_old_one_was_off_stays_deleted() {
     assert_eq!(home.on(home.new.id), left);
     let deletes = |what: &What| {
         let delete = ThreadCommand::Delete.into();
-        matches!(what, What::Thread(order::Thread { thread, command })
+        matches!(what, What::Thread(order::Thread { thread, command, .. })
             if *thread == OURS[1] && *command == delete)
     };
     home.new.is_asked(deletes).await;

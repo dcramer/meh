@@ -6,6 +6,7 @@ use meh_link::{
     },
     search::Search,
 };
+use meh_proto::id::ParcelId;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_only_runs_threads_and_sees_its_own() {
@@ -94,7 +95,12 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             content: vec![Block::text("hello")],
             from,
         };
-        desk.ask(ask::Thread { thread, command }).await
+        desk.ask(ask::Thread {
+            thread,
+            command,
+            parcel: None,
+        })
+        .await
     };
     let start = async |parent| {
         let start = StartThread {
@@ -119,7 +125,12 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             commit: String::new(),
             bundle: Bytes(vec![]),
         };
-        desk.ask(ask::Start { start, from }).await
+        desk.ask(ask::Start {
+            start,
+            from,
+            parcel: None,
+        })
+        .await
     };
 
     assert_eq!(threads().await.unwrap().len(), 2);
@@ -138,6 +149,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let delete = ask::Thread {
         thread: two,
         command: ThreadCommand::Delete,
+        parcel: None,
     };
     let why = desk.ask(delete).await.unwrap_err().words;
     assert!(why.contains("only message or interrupt"), "{why}");
@@ -166,6 +178,14 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
     let commits = order::Commits { thread: two };
     let gone = desk.ask(commits).await.unwrap_err();
+    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+    let part = order::ParcelPart {
+        thread: two,
+        parcel: ParcelId::made_at(1),
+        file: 0,
+        at: 0,
+    };
+    let gone = desk.ask(part).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
 
     change(&remote.app, [Op::ProjectGone { id: project }]).await;

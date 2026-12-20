@@ -25,7 +25,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "note"; text: string; isDone?: boolean }
   | { is: "quiet"; text: string; isDone?: boolean }
   | { is: "yourTurn"; text: string }
-  | { is: "contact"; did: "told" | "read" | "stopped" | "started"; thread: Id; title: string; message: string }
+  | { is: "contact"; did: "told" | "gave" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
   | { is: "away"; seq: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
@@ -58,6 +58,10 @@ export interface Turn {
 export function standsAlone(block: Block): boolean {
   return block.type !== "text" && block.type !== "structured";
 }
+
+export type FileLink = Extract<Block, { type: "resource_link" }>;
+
+export const isFile = (block: Block): block is FileLink => block.type === "resource_link" && /^file:/i.test(block.uri);
 
 export function isPicture(block: Block): boolean {
   return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));

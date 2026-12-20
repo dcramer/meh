@@ -5,17 +5,17 @@ const TASK: &str = "Train it";
 const TOLD: &str = "Use the small model";
 
 #[derive(Clone, Copy, Debug)]
-enum Restarts {
+pub enum Restarts {
     Device,
     Gateway,
     Sender,
 }
 
-struct Office {
-    remote: Remote,
-    own: Desk,
+pub struct Office {
+    pub remote: Remote,
+    pub own: Desk,
     own_link: JoinHandle<()>,
-    parent: ThreadId,
+    pub parent: ThreadId,
     its_link: JoinHandle<()>,
 }
 
@@ -54,7 +54,7 @@ async fn ends(link: &mut JoinHandle<()>) {
 }
 
 impl Office {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let remote = remote().await;
         let _ = remote.ready().await;
         let gateway = remote.net.gateway.clone();
@@ -97,7 +97,7 @@ impl Office {
         office
     }
 
-    async fn links(&mut self, gateway: Gateway, loses_answers: bool) {
+    pub async fn links(&mut self, gateway: Gateway, loses_answers: bool) {
         ends(&mut self.its_link).await;
         let (desk, worker) = (self.remote.desk.clone(), self.remote.worker);
         let linked = stays_linked(gateway.clone(), desk, worker, loses_answers);
@@ -106,7 +106,7 @@ impl Office {
         meh_testing::until(is_back, |is_back| *is_back).await;
     }
 
-    fn uses(&self, tool: &'static str, with: Value) -> JoinHandle<Result<String, String>> {
+    pub fn uses(&self, tool: &'static str, with: Value) -> JoinHandle<Result<String, String>> {
         let tools = Tools::new();
         tools.connect(self.own.clone());
         let parent = self.parent;
@@ -116,7 +116,7 @@ impl Office {
         })
     }
 
-    async fn restarts(&mut self, what: Restarts) -> Desk {
+    pub async fn restarts(&mut self, what: Restarts) -> Desk {
         let there = self.remote.desk.clone();
         let gateway = self.remote.net.gateway.clone();
         let (own, key) = (gateway.id(), gateway.key().clone());
@@ -140,7 +140,7 @@ impl Office {
     }
 }
 
-fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
+pub fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
     let all = desk.worker().after(thread, 0, 1000).unwrap_or_default();
     let said = all.into_iter().filter_map(|event| match event.kind {
         EventKind::UserMessage { content, .. } => Some(format!("{content:?}")),
@@ -149,7 +149,7 @@ fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
     said.collect()
 }
 
-async fn has_heard(desk: &Desk, thread: ThreadId, times: usize) {
+pub async fn has_heard(desk: &Desk, thread: ThreadId, times: usize) {
     let heard = async || said(desk, thread).len();
     meh_testing::until(heard, |heard| *heard == times).await;
 }

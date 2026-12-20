@@ -79,7 +79,12 @@ impl<R: ThreadRelay> Relay<ToThread> for R {
 
     fn what(self) -> What {
         let (thread, command) = (self.thread(), self.command().into());
-        order::Thread { thread, command }.into()
+        order::Thread {
+            thread,
+            command,
+            parcel: None,
+        }
+        .into()
     }
 
     fn answer(said: Value) -> Result<Self::Answer> {

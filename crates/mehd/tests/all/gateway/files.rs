@@ -1,0 +1,301 @@
+use super::{
+    chats::was_made_yesterday,
+    once::{Office, Restarts, has_heard, said},
+    *,
+};
+use meh_link::api::{
+    ask,
+    parcels::{Enclosed, MOST_BYTES, PART, Parcel},
+};
+use meh_proto::{
+    content::Data,
+    folder::{Found, Look},
+    id::ParcelId,
+};
+use std::{fs, path::Path};
+
+const TASK: &str = "Look at the build";
+
+fn folder_of(desk: &Desk, thread: ThreadId) -> PathBuf {
+    desk.worker().local(thread).unwrap().worktree.path
+}
+
+fn paths_said(desk: &Desk, thread: ThreadId, nth: usize) -> Vec<PathBuf> {
+    let all = desk.worker().after(thread, 0, 1000).unwrap();
+    let mut said = all.into_iter().filter_map(|event| match event.kind {
+        EventKind::UserMessage { content, .. } => Some(content),
+        _ => None,
+    });
+    let links = said.nth(nth).unwrap().into_iter();
+    let paths = links.filter_map(|block| match block {
+        Block::ResourceLink { uri, .. } => Some(uri.strip_prefix("file://").unwrap().into()),
+        _ => None,
+    });
+    paths.collect()
+}
+
+fn received(office: &Office) -> PathBuf {
+    office.remote.desk.home().0.join("files")
+}
+
+fn count(folder: &Path) -> usize {
+    fs::read_dir(folder).map_or(0, |all| all.count())
+}
+
+async fn child_of(office: &Office, files: Value) -> ThreadId {
+    let with = json!({"prompt": TASK, "on": "gpu-01", "files": files});
+    let started = soon(office.uses("thread_start", with)).await.unwrap();
+    started.unwrap();
+    let there = office.remote.desk.worker();
+    there.all().unwrap().into_keys().next().unwrap()
+}
+
+async fn linked() -> Office {
+    let mut office = Office::new().await;
+    let gateway = office.remote.net.gateway.clone();
+    office.links(gateway, false).await;
+    office
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_git_ignores_reach_an_agent_on_another_device() {
+    let office = linked().await;
+    let own = folder_of(&office.own, office.parent);
+    let there = office.remote.desk.clone();
+    let big: Vec<u8> = (0..PART * 2 + 1).map(|at| (at % 251) as u8).collect();
+    fs::create_dir_all(own.join("out")).unwrap();
+    fs::write(own.join("app.bin"), &big).unwrap();
+    fs::write(own.join("out/app.bin"), "").unwrap();
+
+    let child = child_of(&office, json!(["app.bin"])).await;
+    settled(there.worker()).await;
+    let [app] = &paths_said(&there, child, 0)[..] else {
+        panic!("it has one file")
+    };
+    assert_eq!(fs::read(app).unwrap(), big);
+    assert!(app.starts_with(received(&office).join(child.to_string())));
+    let heard = there.worker().last_message(child).unwrap().unwrap();
+    assert!(heard.contains(&app.display().to_string()), "{heard}");
+    assert_eq!(git(&folder_of(&there, child), "status --porcelain"), "");
+
+    let both = json!([own.join("app.bin"), "out/app.bin"]);
+    let tell = json!({"thread": child, "message": "And these", "files": both});
+    let sent = soon(office.uses("thread_send", tell)).await.unwrap();
+    assert_eq!(sent.unwrap(), "Sent.");
+    let [first, second] = &paths_said(&there, child, 1)[..] else {
+        panic!("both came")
+    };
+    assert_eq!(fs::read(first).unwrap(), big);
+    assert!(fs::read(second).unwrap().is_empty() && first != second);
+    assert_eq!(count(&received(&office)), 1, "nothing is left of the way");
+    let looks = async |desk: &Desk, thread, path: &Path| {
+        let path = path.display().to_string();
+        let seen = desk.look_in_folder(thread, Look::Read { path }).await;
+        seen.unwrap().found
+    };
+    let not_text = Found::Answer(json!({"not_text": true}));
+    let too_big = Found::Answer(json!({"too_big": true}));
+    assert_eq!(
+        looks(&there, child, second).await,
+        Found::Answer(json!({"text": ""}))
+    );
+    assert_eq!(looks(&there, child, first).await, too_big);
+    let sent = own.join("app.bin").canonicalize().unwrap();
+    fs::write(&sent, [0xff]).unwrap();
+    assert_eq!(looks(&office.own, office.parent, &sent).await, not_text);
+    let beside = first.with_file_name("other");
+    fs::write(&beside, "secret").unwrap();
+    let refused = looks(&there, child, &beside).await;
+    assert!(
+        matches!(refused, Found::Failed(_)),
+        "nobody sent it: {refused:?}"
+    );
+    fs::remove_file(second).unwrap();
+    let gone = Found::Failed("that file is gone".into());
+    assert_eq!(looks(&there, child, second).await, gone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_one_device_a_file_stays_where_it_is() {
+    let office = linked().await;
+    let own = folder_of(&office.own, office.parent);
+    let app = own.join("app.bin");
+    fs::write(&app, "built").unwrap();
+    let app = app.canonicalize().unwrap();
+    let others = || {
+        let all = office.own.worker().all().unwrap().into_keys();
+        all.filter(|id| *id != office.parent).collect::<Vec<_>>()
+    };
+    let tag = Op::DeviceTag {
+        id: office.own.own(),
+        tag: "here".into(),
+        on: true,
+    };
+    office.remote.net.gateway.set(tag).unwrap();
+    let placed = json!({"prompt": TASK, "on": "here", "files": ["app.bin"]});
+    let started = soon(office.uses("thread_start", placed)).await.unwrap();
+    started.unwrap();
+    let child = others()[0];
+    assert_eq!(
+        paths_said(&office.own, child, 0),
+        std::slice::from_ref(&app)
+    );
+
+    let big = fs::File::options().write(true).open(&app).unwrap();
+    big.set_len(MOST_BYTES + 1).unwrap();
+    let tell = json!({"thread": child, "message": "Again", "files": ["app.bin"]});
+    let sent = soon(office.uses("thread_send", tell)).await.unwrap();
+    assert_eq!(sent.unwrap(), "Sent.");
+    assert_eq!(
+        paths_said(&office.own, child, 1),
+        std::slice::from_ref(&app)
+    );
+    let beside = json!({"prompt": TASK, "files": ["app.bin"]});
+    let started = soon(office.uses("thread_start", beside)).await.unwrap();
+    started.unwrap();
+    let other = others().into_iter().find(|id| *id != child).unwrap();
+    assert_eq!(paths_said(&office.own, other, 0), [app]);
+    assert!(!office.own.home().0.join("files").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_cant_go_is_said_and_nothing_is_sent() {
+    let office = linked().await;
+    let own = folder_of(&office.own, office.parent);
+    let child = child_of(&office, json!([])).await;
+    let big = fs::File::create(own.join("big")).unwrap();
+    big.set_len(MOST_BYTES + 1).unwrap();
+    fs::create_dir_all(own.join("out")).unwrap();
+    for (file, why) in [
+        ("big", "at most 256 MB goes to another device"),
+        ("out", "out is a folder"),
+        ("gone", "there's no file gone"),
+        ("/dev/null", "/dev/null isn't a file"),
+    ] {
+        let tell = json!({"thread": child, "message": "Look", "files": [file]});
+        let sent = soon(office.uses("thread_send", tell)).await.unwrap();
+        let said = sent.unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+
+    let parcel = Parcel {
+        id: ParcelId::made_at(1),
+        from: office.parent,
+        files: vec![Enclosed {
+            name: "app.bin".into(),
+            size: 1,
+            sum: String::new(),
+        }],
+    };
+    let command = ThreadCommand::Send {
+        id: None,
+        content: vec![Block::text("Look")],
+        from: Some(Sender {
+            thread: office.parent,
+            title: "Parent".into(),
+        }),
+        seen: None,
+    };
+    let sent = office.own.ask(ask::Thread {
+        thread: child,
+        command,
+        parcel: Some(parcel),
+    });
+    let why = sent.await.unwrap_err().words;
+    assert!(why.contains("it isn't being sent any more"), "{why}");
+    assert_eq!(said(&office.remote.desk, child).len(), 1);
+    assert_eq!(count(&received(&office)), 0, "and nothing is left of it");
+
+    let id = office.remote.worker;
+    change(&office.remote.app, [Op::DeviceThreads { id, on: false }]).await;
+    let is_off = async || office.remote.desk.state().devices[&id].no_threads;
+    meh_testing::until(is_off, |is_off| *is_off).await;
+    fs::write(own.join("app.bin"), "built").unwrap();
+    let tell = json!({"thread": child, "message": "Look", "files": ["app.bin"]});
+    let sent = soon(office.uses("thread_send", tell)).await.unwrap();
+    let why = sent.unwrap_err();
+    assert!(why.contains("doesn't run threads any more"), "{why}");
+    let its = received(&office).join(child.to_string());
+    assert_eq!(count(&its), 0, "what came with it is gone too");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_come_once_when_the_answer_is_lost() {
+    let mut office = linked().await;
+    let there = office.remote.desk.clone();
+    let own = folder_of(&office.own, office.parent);
+    fs::write(own.join("app.bin"), "built").unwrap();
+    let child = child_of(&office, json!([])).await;
+    let gateway = office.remote.net.gateway.clone();
+    office.links(gateway, true).await;
+
+    let tell = json!({"thread": child, "message": "Look", "files": ["app.bin"]});
+    let sending = office.uses("thread_send", tell);
+    has_heard(&there, child, 2).await;
+    assert!(!sending.is_finished());
+    office.restarts(Restarts::Gateway).await;
+    assert_eq!(soon(sending).await.unwrap().unwrap(), "Sent.");
+    assert_eq!(said(&there, child).len(), 2);
+    assert_eq!(count(&received(&office).join(child.to_string())), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn received_files_go_30_days_after_archiving() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let office = linked().await;
+    let there = office.remote.desk.clone();
+    let own = folder_of(&office.own, office.parent);
+    fs::write(own.join("app.bin"), "built").unwrap();
+    let child = child_of(&office, json!(["app.bin"])).await;
+    settled(there.worker()).await;
+    let all = received(&office);
+    let its = all.join(child.to_string());
+    let cut_off = all.join("coming-1");
+    fs::create_dir(&cut_off).unwrap();
+    let clean = async |now_ms| there.clean_files(now_ms).await.unwrap();
+
+    was_made_yesterday(&its);
+    clean(1000 * DAY).await;
+    assert!(its.exists(), "its thread isn't archived");
+    assert!(cut_off.exists(), "it may still be coming");
+    was_made_yesterday(&cut_off);
+    clean(0).await;
+    assert!(!cut_off.exists());
+
+    let worker = there.worker();
+    worker.archive(child, Archived::ByHand).await.unwrap();
+    let archived_at = worker.summary(child).unwrap().archived_at_ms.unwrap();
+    clean(archived_at + 30 * DAY - 1).await;
+    worker.pin(child, true).await.unwrap();
+    clean(archived_at + 30 * DAY).await;
+    assert!(its.exists(), "too early, and then it was pinned");
+    worker.pin(child, false).await.unwrap();
+    clean(archived_at + 30 * DAY).await;
+    assert!(!its.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_the_path_of_an_attached_pdf() {
+    let remote = remote().await;
+    remote.ready().await;
+    let pdf = Block::Resource {
+        uri: "file:///My report.pdf".into(),
+        mime: "application/pdf".into(),
+        data: Data::Base64("JVBERv8=".into()),
+    };
+    let start = StartThread {
+        content: vec![pdf.clone(), Block::text("Read this")],
+        ..remote.new_thread("Report")
+    };
+    let thread: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    let worker = remote.desk.worker();
+    settled(worker).await;
+    let heard = worker.last_message(thread).unwrap().unwrap();
+    let path = heard.lines().find(|line| line.ends_with("/My report.pdf"));
+    assert_eq!(fs::read(path.expect(&heard)).unwrap(), b"%PDF\xff");
+    assert!(heard.ends_with("Read this"), "{heard}");
+    let shown = worker.after(thread, 0, 1000).unwrap().into_iter();
+    let mut shown = shown.map(|event| event.kind);
+    let stays = |kind| matches!(kind, EventKind::UserMessage { content, .. } if content[0] == pdf);
+    assert!(shown.any(stays), "the person still sees what they attached");
+}

@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod members;
 pub mod notifications;
 pub mod order;
+pub mod parcels;
 pub mod profiles;
 pub mod projects;
 pub mod scope;

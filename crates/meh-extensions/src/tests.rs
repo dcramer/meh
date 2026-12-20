@@ -384,6 +384,13 @@ async fn files_shows_folders_first_and_what_was_edited() {
             line: None,
         }
     );
+    let at = json!({"file": "/files/app.log"});
+    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let view = drawn.unwrap().view;
+    assert!(
+        matches!(&view, View::Code { path, .. } if path == "/files/app.log"),
+        "it isn't in the worktree, so there's nothing above it: {view:?}"
+    );
     let at = json!({"file": "src/b.rs", "line": 7});
     let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
     let view = drawn.unwrap().view;

@@ -13,6 +13,7 @@ mod load;
 pub mod models;
 mod new_projects;
 mod offers;
+pub mod parcels;
 mod prs;
 mod skills;
 mod tags;
@@ -62,6 +63,7 @@ use meh_link::{
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
+        parcels::Parcel,
         screen::FollowScreen,
         tools::ConnectorTools,
     },
@@ -135,6 +137,7 @@ struct Inner {
     skills: skills::Skills,
     trials: Trials,
     here: Here,
+    offered: Mutex<parcels::Offered>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -218,6 +221,7 @@ impl Desk {
         ] {
             std::fs::create_dir_all(folder)?;
         }
+        worker.keep_files_in(home.files());
         let mut places: Vec<Place> = worker.setting("places")?;
         let can = |of: &Harness| on_device(*of).can_run_as_it_is();
         let as_it_is = Harness::ALL.into_iter().filter(can).map(|of| Place {
@@ -252,6 +256,7 @@ impl Desk {
             },
             threads: ThreadsThere {
                 hears_once: true,
+                takes_files: true,
                 ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
@@ -327,6 +332,7 @@ impl Desk {
             skills,
             trials,
             here,
+            offered: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -863,8 +869,9 @@ impl Desk {
 
     pub async fn start(
         &self,
-        start: StartThread,
+        mut start: StartThread,
         from: Option<Commits>,
+        parcel: Option<Parcel>,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, Failure> {
         let only = self.0.worker.only_start(start.id).await;
@@ -927,6 +934,10 @@ impl Desk {
             false => self.0.home.worktrees().join(worktree::slug(&project.name)),
         };
         std::fs::create_dir_all(&root).map_err(say)?;
+        if let Some(parcel) = &parcel {
+            let links = self.receive(start.id, parcel).await?;
+            start.content.splice(0..0, links);
+        }
         let new = NewThread {
             id: start.id,
             title: start.title,
@@ -1860,12 +1871,24 @@ impl Session {
                     if let Some(extension) = &its.extension {
                         desk.works_here(extension).await?;
                     }
-                    desk.start(*its.start, its.from, device).await
+                    desk.start(*its.start, its.from, its.parcel, device).await
                 }))
                 .await
             }
-            What::Thread(order::Thread { thread, command }) => {
-                desk.asked_of_thread(thread, command, device).await
+            What::Thread(order::Thread {
+                thread,
+                mut command,
+                parcel,
+            }) => {
+                let Some(parcel) = parcel else {
+                    return desk.asked_of_thread(thread, command, device).await;
+                };
+                pin!(desk.with_its_files(thread, &mut command, &parcel)).await?;
+                let answer = pin!(desk.asked_of_thread(thread, command, device)).await;
+                if answer.is_err() {
+                    desk.home().files().forget_parcel(thread, parcel.id);
+                }
+                answer
             }
             What::Worker(order::Worker { command }) => desk.own_command(command).await,
             What::ShowScreen(show) => answer_now(show, |its| desk.show_screen(its.screen, its.to)),
@@ -1896,6 +1919,7 @@ impl Session {
             }),
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
             What::Commits(commits) => answer(commits, |its| desk.commits(its.thread)).await,
+            What::ParcelPart(part) => answer(part, |its| desk.parcel_part(its)).await,
             What::Finished(finished) => {
                 pin!(answer(finished, |its| desk.take_news(its.finished))).await
             }
@@ -2023,6 +2047,7 @@ mod tests {
             let what = order::Thread {
                 thread,
                 command: command.into(),
+                parcel: None,
             };
             let order = Order {
                 id,

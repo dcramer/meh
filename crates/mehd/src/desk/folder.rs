@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use url::Url;
 
 const LARGEST: u64 = 512 * 1024;
 const EVERY: Duration = Duration::from_secs(1);
@@ -25,7 +26,12 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 impl Desk {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(say)?;
-        let found = if local.removed {
+        let found = if let Some(path) = self.linked(thread, &look)? {
+            let is_listed = matches!(look, Look::List { .. });
+            let found = meh_telemetry::blocking(move || linked_file(&path, is_listed));
+            let found = found.await.map_err(say)?;
+            found.map_or_else(Found::Failed, Found::Answer)
+        } else if local.removed {
             Found::Gone
         } else {
             let found = meh_telemetry::blocking(move || answer(&local.worktree, &look));
@@ -38,6 +44,17 @@ impl Desk {
             stamp: stamp(&found),
             found,
         })
+    }
+
+    fn linked(&self, thread: ThreadId, look: &Look) -> Result<Option<PathBuf>, String> {
+        let (Look::List { path } | Look::Read { path }) = look else {
+            return Ok(None);
+        };
+        let Ok(uri) = Url::from_file_path(path) else {
+            return Ok(None);
+        };
+        let has_it = self.worker().has_link(thread, uri.as_str()).map_err(say)?;
+        Ok(has_it.then(|| path.into()))
     }
 
     pub async fn watch_folder(
@@ -73,6 +90,16 @@ fn stamp(found: &Found) -> String {
         let _ = write!(stamp, "{byte:02x}");
         stamp
     })
+}
+
+fn linked_file(path: &Path, is_listed: bool) -> Result<Value, String> {
+    if !path.is_file() {
+        return Err("that file is gone".to_owned());
+    }
+    match is_listed {
+        true => Ok(Value::Null),
+        false => Ok(json!(file(path)?)),
+    }
 }
 
 fn answer(tree: &Worktree, look: &Look) -> Result<Value, String> {

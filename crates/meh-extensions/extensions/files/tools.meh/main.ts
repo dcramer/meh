@@ -18,6 +18,7 @@ export default extension<At>({
     const path = at?.file ?? "";
     const up = { file: above(path) };
     const entries = await thread.list(path);
+    if (!entries && path.startsWith("/")) return show(thread, path, at?.line);
     if (!entries) return ui.under(up, await show(thread, path, at?.line));
     const changed = (await thread.changes()).map((change) => change.path);
     const row = ({ name, folder }: Entry): Row<At> => {

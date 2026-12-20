@@ -55,7 +55,15 @@ impl Core {
 
     fn deletes(&mut self, on: DeviceId, thread: ThreadId) {
         let command = ThreadCommand::Delete.into();
-        let _ = self.send(on, None, order::Thread { thread, command });
+        let _ = self.send(
+            on,
+            None,
+            order::Thread {
+                thread,
+                command,
+                parcel: None,
+            },
+        );
     }
 }
 
@@ -296,7 +304,15 @@ impl Gateway {
         github::thread_changed(&mut core.view(), before, Some(&listed.summary));
         if let Some(upto) = unheard {
             let command = ThreadCommand::Read { upto }.into();
-            let _ = core.send(listed.worker, None, order::Thread { thread, command });
+            let _ = core.send(
+                listed.worker,
+                None,
+                order::Thread {
+                    thread,
+                    command,
+                    parcel: None,
+                },
+            );
         }
         together::notifications::ring(core, now_ms());
         if is && !was {

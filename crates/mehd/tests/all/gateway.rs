@@ -82,6 +82,7 @@ mod chats;
 mod devices;
 mod everything;
 mod extensions;
+mod files;
 mod github;
 mod guarded;
 mod icons;
@@ -2183,7 +2184,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     assert!(said.contains(&EventKind::ThreadTold {
         thread,
         title,
-        message
+        message,
+        files: vec![],
     }));
 
     assert!(there.worker().hold_turns());
@@ -2348,7 +2350,10 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     };
     let own = Where::Computer { id: remote.worker };
     let direct = async || {
-        let started = remote.desk.start(start(own.clone()), None, None).await;
+        let started = remote
+            .desk
+            .start(start(own.clone()), None, None, None)
+            .await;
         started.unwrap_err()
     };
 

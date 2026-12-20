@@ -21,6 +21,7 @@ use meh_link::{
     api::{
         Commits, ForThread, Listed, StartThread, ThreadCommand, WorkerCommand, agents, family,
         for_worker, order,
+        parcels::Parcel,
         threads::{ChooseModel, PinThread, RenameThread},
     },
     place,
@@ -38,6 +39,24 @@ pub(super) fn note_deleted(core: &mut Core, thread: ThreadId, on: DeviceId) -> R
     })
 }
 
+impl Core {
+    pub(super) fn takes_files(&self, worker: DeviceId) -> bool {
+        let its = self.index.workers.get(&worker);
+        its.is_some_and(|its| its.threads.takes_files)
+    }
+
+    fn may_get(&self, worker: DeviceId, parcel: Option<&Parcel>) -> Result<()> {
+        if parcel.is_none() || self.takes_files(worker) {
+            return Ok(());
+        }
+        let why = format!(
+            "{} needs an update before it can get files",
+            self.device_name(worker)
+        );
+        Err(Failure::new(FailureKind::TooOld, why).into())
+    }
+}
+
 fn didnt_start(core: &mut Core, thread: ThreadId) -> Result<()> {
     core.save(While::ItMoves, Keep::ForSure, |step| {
         threads::didnt_start(step, thread)
@@ -53,7 +72,7 @@ impl Gateway {
             false,
         );
         let id = start.id;
-        self.begin(Some(device), start, None).await?;
+        self.begin(Some(device), start, None, None).await?;
         Ok(id)
     }
 
@@ -62,6 +81,7 @@ impl Gateway {
         device: Option<DeviceId>,
         mut start: StartThread,
         from: Option<Commits>,
+        parcel: Option<Parcel>,
     ) -> Result<DeviceId> {
         let id = start.id;
         let extension = match &start.on {
@@ -71,17 +91,26 @@ impl Gateway {
         let (worker, is_new) = self.place(&start)?;
         start.on = Where::Computer { id: worker };
         start.choice = agents::resolved(&self.core().index, worker, start.profile, start.choice);
+        let may_get = self.core().may_get(worker, parcel.as_ref());
         let order = order::Start {
             start: Box::new(start),
             from,
             extension,
+            parcel,
         };
         let Relayed {
             answer,
             may_have_arrived,
-        } = self
-            .relay_once_its_back(worker, device, order, |_| true)
-            .await;
+        } = match may_get {
+            Ok(()) => {
+                self.relay_once_its_back(worker, device, order, |_| true)
+                    .await
+            }
+            Err(too_old) => Relayed {
+                answer: Err(too_old),
+                may_have_arrived: false,
+            },
+        };
         let mut core = self.core();
         let is_the_last = core.parts.threads.has_ended(id);
         let noted = match &answer {
@@ -217,7 +246,7 @@ impl Gateway {
     ) -> Result<Value> {
         let deleting = command == ThreadCommand::Delete.into();
         loop {
-            let asked = self.pass_to_thread(worker, device, thread, command.clone());
+            let asked = self.pass_to_thread(worker, device, thread, command.clone(), None);
             match asked.await {
                 Err(GatewayError::Offline(_)) if deleting => {}
                 Ok(done) if deleting => {
@@ -290,7 +319,9 @@ impl Gateway {
         device: impl Into<Option<DeviceId>>,
         thread: ThreadId,
         mut command: ForThread,
+        parcel: Option<Parcel>,
     ) -> Result<Value> {
+        self.core().may_get(worker, parcel.as_ref())?;
         let device = device.into();
         let hears_once = Self::hears_once(&self.core(), worker);
         let mut waited = None;
@@ -308,7 +339,11 @@ impl Gateway {
             }
             _ => None,
         };
-        let order = order::Thread { thread, command };
+        let order = order::Thread {
+            thread,
+            command,
+            parcel,
+        };
         let Some(message) = message else {
             return self.relay(worker, device, order).await;
         };

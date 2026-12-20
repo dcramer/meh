@@ -17,7 +17,7 @@ export type Block =
   | { "type": "text", text: string }
   | { "type": "image", mime: string, data: Data, name?: string, size?: Size }
   | { "type": "audio", mime: string, data: Data }
-  | { "type": "resource_link", uri: string, name: string, mime?: string }
+  | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
   | { "type": "resource", uri: string, mime: string, data: Data }
   | { "type": "structured", value: unknown }
   | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown };
@@ -102,9 +102,9 @@ export type EventKind =
   | { "kind": "suggested" } & Suggestion
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string }
-  | { "kind": "subthread_started", thread: Id, title: string }
+  | { "kind": "subthread_started", thread: Id, title: string, files?: Array<Block> }
   | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean }
-  | { "kind": "thread_told", thread: Id, title: string, message: string }
+  | { "kind": "thread_told", thread: Id, title: string, message: string, files?: Array<Block> }
   | { "kind": "thread_read", thread: Id, title: string }
   | { "kind": "thread_stopped", thread: Id, title: string }
   | { "kind": "model_changed", choice: ModelChoice }

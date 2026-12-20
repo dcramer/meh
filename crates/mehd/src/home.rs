@@ -1,4 +1,4 @@
-use crate::spare::Spare;
+use crate::{files::Files, spare::Spare};
 use std::{
     error::Error,
     fs::{File, TryLockError},
@@ -41,6 +41,9 @@ impl Home {
     }
     pub fn extensions(&self) -> PathBuf {
         self.0.join("extensions")
+    }
+    pub fn files(&self) -> Files {
+        Files::new(self.0.join("files"))
     }
     fn failure(&self) -> PathBuf {
         self.0.join("run/failure")

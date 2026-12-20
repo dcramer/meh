@@ -302,6 +302,20 @@ async function turn(run, words, handover) {
       await say(await told());
       return end();
     }
+    if (/came with this message/.test(words)) {
+      await say('The log says that `add` subtracts.');
+      return end();
+    }
+    if (what === 'gives') {
+      const here = folders.get(run);
+      writeFileSync(join(here, 'failures.log'), 'add(1, 2) gave -1\nadd(2, 2) gave 0\n');
+      writeFileSync(join(here, 'calc.bin'), Buffer.alloc(2_400_000));
+      const { content } = await tool('thread_start', { title: 'Find why add fails', prompt: 'Look at the log', files: ['failures.log'] });
+      const [, thread] = /" as (\S+)\./.exec(content[0].text) ?? [];
+      await tool('thread_send', { thread, message: 'This is the build that fails.', files: ['calc.bin', 'failures.log'] });
+      await say(content.map(({ text }) => text).join('\n'));
+      return end();
+    }
     if (what === 'nest') {
       await tool('thread_start', { title: 'Fix who calls add', prompt: 'Split the callers of add' });
       await tool('thread_start', { title: 'Look for other bugs', prompt: 'A slow look at the rest' });

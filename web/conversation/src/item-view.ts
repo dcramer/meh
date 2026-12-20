@@ -3,6 +3,7 @@ import type { Asks, WholeSteps } from "./asks.ts";
 import type { Block, BlockRef, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
+import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { prIcon } from "./pr-view.ts";
@@ -117,7 +118,9 @@ export class LineView implements ItemView {
         return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {
         const open = drawThread(item, send);
-        if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send)];
+        const files = item.files.length ? [drawFiles(item.files, this.#context)] : [];
+        if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send), ...files];
+        if (item.did === "gave") return ["told", "Gave ", open, ...files];
         if (item.did === "started") return ["told", "Started ", open, " in its own thread"];
         return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
       }

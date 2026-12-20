@@ -5,7 +5,10 @@ mod search;
 
 use crate::{
     adapter::Work,
-    desk::Desk,
+    desk::{
+        Desk,
+        parcels::{Found, Sending, links},
+    },
     log_error,
     mcp::Refusal,
     names::{self, Named},
@@ -69,6 +72,8 @@ struct Start {
     model: Option<String>,
     effort: Option<String>,
     on: Option<String>,
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +94,8 @@ struct Look {
 struct Send {
     thread: ThreadId,
     message: String,
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -206,13 +213,16 @@ impl Tools {
                 let Send {
                     thread: to,
                     message,
+                    files,
                 } = read(arguments)?;
                 let listed = find(desk, thread, to).await?;
+                let files = desk.find_files(thread, &files)?;
+                let shown = links(&files)?;
                 let from = Sender {
                     thread,
                     title: worker.summary(thread).map_err(say)?.title,
                 };
-                let content = vec![Block::text(introduced(&from, &message))];
+                let words = Block::text(introduced(&from, &message));
                 let id = Some(
                     call_id
                         .and_then(|id| id.parse().ok())
@@ -220,6 +230,7 @@ impl Tools {
                 );
                 let from = Some(from);
                 let why = if listed.worker == desk.own() {
+                    let content = shown.iter().cloned().chain([words]).collect();
                     let said = Said {
                         id,
                         from,
@@ -228,15 +239,17 @@ impl Tools {
                     worker.hear(to, said).await.map_err(say)?;
                     worker.summary(to).map_err(say)?.waits_for_you
                 } else {
+                    let sending = offer(desk, thread, files).await?;
                     let command = ThreadCommand::Send {
                         id,
-                        content,
+                        content: vec![words],
                         from,
                         seen: None,
                     };
                     let asked = ask::Thread {
                         thread: to,
                         command,
+                        parcel: sending.as_ref().map(|its| its.parcel.clone()),
                     };
                     let left = match desk.hears_once(to, listed.project).await {
                         true => desk.ask_until_answered(asked).await?,
@@ -250,6 +263,7 @@ impl Tools {
                     thread: to,
                     title: listed.summary.title,
                     message,
+                    files: shown,
                 };
                 log_error(
                     "couldn't note what a thread was told",
@@ -403,6 +417,7 @@ impl Tools {
                     name: title.unwrap_or(&uri).to_owned(),
                     uri,
                     mime: None,
+                    bytes: None,
                 }];
                 let by = "preview".to_owned();
                 let reply = "Opened beside the conversation.".to_owned();
@@ -732,8 +747,30 @@ fn introduced(from: &Sender, message: &str) -> String {
 }
 
 async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
-    desk.ask(ask::Thread { thread, command }).await?;
+    let parcel = None;
+    desk.ask(ask::Thread {
+        thread,
+        command,
+        parcel,
+    })
+    .await?;
     Ok(())
+}
+
+async fn offer(
+    desk: &Desk,
+    thread: ThreadId,
+    files: Vec<Found>,
+) -> problem::Result<Option<Sending>> {
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let all = known_computers(desk, thread).await?;
+    if !all.iter().any(|computer| computer.takes_files) {
+        let why = "the gateway needs an update before files can go to another device";
+        return Err(Problem::refused(why));
+    }
+    Ok(Some(desk.offer(thread, files).await?))
 }
 
 pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Failure> {
@@ -802,7 +839,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let has_any = all.iter().any(|computer| has(computer, tag));
         all.retain(|computer| has(computer, tag) || !has_any && lacks(computer));
     }
-    let line = |KnownComputer { its, gone_ms }: &KnownComputer| {
+    let line = |KnownComputer { its, gone_ms, .. }: &KnownComputer| {
         let own = if its.id == desk.own() {
             " (this one)"
         } else {
@@ -957,12 +994,14 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
             .map_err(say)?
             .map_err(say)?;
     }
+    let files = desk.find_files(parent, &start.files)?;
+    let shown = links(&files)?;
     let here = Where::Computer { id: desk.own() };
     let on = start
         .on
         .as_deref()
         .map_or_else(|| here.clone(), |on| place::named(&state, on));
-    let new = StartThread {
+    let mut new = StartThread {
         id: new_id,
         on: on.clone(),
         project: id,
@@ -985,12 +1024,15 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         .unwrap_or_else(|| gist::title(&new.content));
     let mut computer = desk.own();
     if on == here {
-        desk.start(new, None, None).await?;
+        new.content.splice(0..0, shown.iter().cloned());
+        desk.start(new, None, None, None).await?;
     } else {
         let from = desk.commits(parent).await?;
+        let sending = offer(desk, parent, files).await?;
         let ask = ask::Start {
             start: Box::new(new),
             from,
+            parcel: sending.as_ref().map(|its| its.parcel.clone()),
         };
         computer = match desk.ask_until_answered(ask).await {
             Ok(picked) => picked,
@@ -1023,6 +1065,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     let kind = EventKind::SubthreadStarted {
         thread,
         title: title.clone(),
+        files: shown,
     };
     log_error(
         "couldn't note that a subthread started",
