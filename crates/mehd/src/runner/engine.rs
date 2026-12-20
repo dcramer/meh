@@ -11,7 +11,7 @@ use super::{
     },
 };
 use crate::{
-    adapter::{Output, Work},
+    adapter::{Output, Work, title},
     door::{AgentDoor, Door, Owner},
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart},
     mcp::Refusal,
@@ -1180,7 +1180,11 @@ impl Engine {
                 Output::Session(session) => {
                     self.push_durable(&entry, DurableOutput::Session(session))
                 }
-                Output::Title(title) => self.push_durable(&entry, DurableOutput::Title(title)),
+                Output::Title(said) => {
+                    if let Some(title) = title::read(&said) {
+                        self.push_durable(&entry, DurableOutput::Title(title));
+                    }
+                }
                 Output::SignedOut => self.push_durable(&entry, DurableOutput::SignedOut),
                 Output::Heard { handover, is_saved } => {
                     self.push_durable(&entry, DurableOutput::Heard { handover, is_saved })
@@ -1743,6 +1747,32 @@ mod tests {
             self.engine.begin(1, BTreeMap::new(), BTreeMap::new());
             mehd
         }
+    }
+
+    #[tokio::test]
+    async fn whatever_an_agent_calls_a_thread_only_a_title_goes_on() {
+        let bench = Bench::new();
+        let say = bench.runs("run");
+        let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+        for said in [
+            "",
+            "  \n",
+            "\"Fix the race.\"\n",
+            &"What is this? ".repeat(9),
+        ] {
+            say.send(Output::Title(said.to_owned())).unwrap();
+        }
+        drop(say);
+        meh_testing::until(async || entry.state.lock().unwrap().ended, |ended| *ended).await;
+        let state = entry.state.lock().unwrap();
+        let went_on = state.unacked.iter().map(|numbered| &numbered.output);
+        assert_eq!(
+            went_on.collect::<Vec<_>>(),
+            [
+                &DurableOutput::Title("Fix the race".to_owned()),
+                &DurableOutput::Ended { error: None }
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]

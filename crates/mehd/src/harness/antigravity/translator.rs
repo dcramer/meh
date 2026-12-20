@@ -1,4 +1,4 @@
-use crate::adapter::{Output, title};
+use crate::adapter::Output;
 use crate::harness::{shown, within};
 use crate::rpc::RpcError;
 use crate::runner::Capabilities;
@@ -64,8 +64,7 @@ impl Translator {
             }
             Some("session_info_update") => update["title"]
                 .as_str()
-                .and_then(title::read)
-                .map(Output::Title)
+                .map(|said| Output::Title(said.to_owned()))
                 .into_iter()
                 .collect(),
             Some("usage_update") => self.finish_message(),
@@ -465,13 +464,11 @@ mod tests {
     #[test]
     fn session_info_names_the_thread() {
         let mut agent = translator();
-        let info = json!({"sessionUpdate": "session_info_update", "title": "Fix the race."});
+        let info = json!({"sessionUpdate": "session_info_update", "title": "Fix the race"});
         assert_eq!(
             agent.update(&info, NOW),
             [Output::Title("Fix the race".to_owned())]
         );
-        let blank = json!({"sessionUpdate": "session_info_update", "title": "   "});
-        assert!(agent.update(&blank, NOW).is_empty());
     }
 
     #[test]

@@ -5,7 +5,6 @@ use super::{
 use crate::{
     adapter::{
         Asks, ItsSkills, Known, NotStarted, Output, Reply, new_uuid, skills::as_it_reads_them,
-        title,
     },
     harness::LiveAgent,
     notes::noted,
@@ -476,9 +475,7 @@ async fn pump(
             }
             Note::OnDisk(jobs) => translator.lock().unwrap().finds_on_disk(&jobs),
             Note::Title(said) => {
-                if let Some(title) = title::read(&said) {
-                    let _ = outputs.send(Output::Title(title));
-                }
+                let _ = outputs.send(Output::Title(said));
             }
             Note::ToolDone => {
                 let _ = outputs.send(Output::ToolDone);
