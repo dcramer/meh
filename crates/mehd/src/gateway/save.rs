@@ -8,7 +8,9 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
-    components::{agents, connectors, extensions, github, members, projects, skills, usage},
+    components::{
+        agents, connectors, extensions, github, members, projects, skills, threads, usage,
+    },
     links::Links,
     not_redone::{self, After, NotRedone, Went},
     shared::{
@@ -42,6 +44,7 @@ pub struct Components {
     pub(super) members: members::State,
     pub(super) projects: projects::State,
     pub(super) skills: skills::State,
+    pub(super) threads: threads::State,
     pub(super) usage: usage::Book,
 }
 
@@ -117,6 +120,16 @@ impl Part for skills::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.skills
+    }
+}
+
+impl Part for threads::State {
+    fn of(all: &Components) -> &Self {
+        &all.threads
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.threads
     }
 }
 

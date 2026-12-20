@@ -390,7 +390,11 @@ impl Story {
         let device = is_from_a_person.then(|| DeviceId::made_at(1));
         let (id, content) = (MessageId::made_at(now_ms()), vec![Block::text(&word)]);
         let (worker, thread) = (&self.history.worker, self.history.thread);
-        let sent = worker.send_once(thread, Some(id), content, device).await;
+        let said = Said {
+            id: Some(id),
+            ..Said::new(content, device)
+        };
+        let sent = worker.hear(thread, said).await;
         if sent.is_ok() {
             self.told.messages.push(Message {
                 word,

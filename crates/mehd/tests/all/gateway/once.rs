@@ -1,0 +1,204 @@
+use super::*;
+use meh_link::api::{Report, What, order::Order};
+
+const TASK: &str = "Train it";
+const TOLD: &str = "Use the small model";
+
+#[derive(Clone, Copy, Debug)]
+enum Restarts {
+    Device,
+    Gateway,
+    Sender,
+}
+
+struct Office {
+    remote: Remote,
+    own: Desk,
+    own_link: JoinHandle<()>,
+    parent: ThreadId,
+    its_link: JoinHandle<()>,
+}
+
+fn is_about_a_thread(order: &Order) -> bool {
+    matches!(order.what, What::Thread(_) | What::Start(_))
+}
+
+async fn stays_linked(gateway: Gateway, desk: Desk, worker: DeviceId, loses_answers: bool) {
+    let (link, mut orders) = gateway.link(worker);
+    let (session, mut reports) = desk.open();
+    let mut lost = vec![];
+    loop {
+        tokio::select! {
+            Some(order) = orders.recv() => {
+                if loses_answers && is_about_a_thread(&order) {
+                    lost.push(order.id);
+                }
+                session.take(order).await;
+            }
+            Some(report) = reports.recv() => {
+                let is_lost = matches!(&report, Report::Answer { order, .. } if lost.contains(order));
+                if !is_lost {
+                    gateway.report(worker, link, vec![report]).unwrap();
+                }
+            }
+            else => return,
+        }
+    }
+}
+
+async fn ends(link: &mut JoinHandle<()>) {
+    link.abort();
+    while !link.is_finished() {
+        tokio::task::yield_now().await;
+    }
+}
+
+impl Office {
+    async fn new() -> Self {
+        let remote = remote().await;
+        let _ = remote.ready().await;
+        let gateway = remote.net.gateway.clone();
+        let own = remote.net.desk(gateway.id(), "own");
+        let own_link = tokio::spawn(link::stay_here(gateway.clone(), own.clone()));
+        let of_own = format!("/v1/workers/{}", own.own());
+        let its = async || gateway.index().workers.get(&own.own()).cloned();
+        meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
+        let path = remote.net.dir.join("repo").display().to_string();
+        for asked in [
+            json!({"do": "find_accounts"}),
+            json!({"do": "checkout", "project": remote.project, "path": path}),
+        ] {
+            remote.app.post::<Value>(&of_own, &asked).await.unwrap();
+        }
+        let is_ready = |its: &Option<WorkerInfo>| {
+            its.as_ref().is_some_and(|its| {
+                its.projects.has.contains(&remote.project)
+                    && its.agents.profiles.contains(&remote.profile)
+            })
+        };
+        meh_testing::until(its, is_ready).await;
+        let start = StartThread {
+            on: Where::Computer { id: own.own() },
+            ..remote.new_thread("Parent")
+        };
+        let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+        settled(own.worker()).await;
+
+        remote.link.abort();
+        let nothing = tokio::spawn(async {});
+        let mut office = Self {
+            remote,
+            own,
+            own_link,
+            parent,
+            its_link: nothing,
+        };
+        office.links(gateway, true).await;
+        office
+    }
+
+    async fn links(&mut self, gateway: Gateway, loses_answers: bool) {
+        ends(&mut self.its_link).await;
+        let (desk, worker) = (self.remote.desk.clone(), self.remote.worker);
+        let linked = stays_linked(gateway.clone(), desk, worker, loses_answers);
+        self.its_link = tokio::spawn(linked);
+        let is_back = async || gateway.index().workers[&worker].online;
+        meh_testing::until(is_back, |is_back| *is_back).await;
+    }
+
+    fn uses(&self, tool: &'static str, with: Value) -> JoinHandle<Result<String, String>> {
+        let tools = Tools::new();
+        tools.connect(self.own.clone());
+        let parent = self.parent;
+        tokio::spawn(async move {
+            let answer = tools.run(parent, tool, with).await;
+            answer.map_err(|error| error.to_string())
+        })
+    }
+
+    async fn restarts(&mut self, what: Restarts) -> Desk {
+        let there = self.remote.desk.clone();
+        let gateway = self.remote.net.gateway.clone();
+        let (own, key) = (gateway.id(), gateway.key().clone());
+        let gateway = match what {
+            Restarts::Device => {
+                ends(&mut self.its_link).await;
+                there.worker().stop().await;
+                return self.remote.comes_back();
+            }
+            Restarts::Sender => gateway,
+            Restarts::Gateway => {
+                ends(&mut self.its_link).await;
+                let folder = self.remote.net.dir.join("atlas");
+                Gateway::open_with(&folder, own, key, "atlas", nowhere()).unwrap()
+            }
+        };
+        ends(&mut self.own_link).await;
+        self.own_link = tokio::spawn(link::stay_here(gateway.clone(), self.own.clone()));
+        self.links(gateway, false).await;
+        there
+    }
+}
+
+fn said(desk: &Desk, thread: ThreadId) -> Vec<String> {
+    let all = desk.worker().after(thread, 0, 1000).unwrap_or_default();
+    let said = all.into_iter().filter_map(|event| match event.kind {
+        EventKind::UserMessage { content, .. } => Some(format!("{content:?}")),
+        _ => None,
+    });
+    said.collect()
+}
+
+async fn has_heard(desk: &Desk, thread: ThreadId, times: usize) {
+    let heard = async || said(desk, thread).len();
+    meh_testing::until(heard, |heard| *heard == times).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subthread_starts_once_whoever_restarts_before_its_answer() {
+    for restarts in [Restarts::Device, Restarts::Gateway, Restarts::Sender] {
+        let mut office = Office::new().await;
+        let there = office.remote.desk.clone();
+        let starting = office.uses("thread_start", json!({"prompt": TASK, "on": "gpu-01"}));
+        let all = async || {
+            there
+                .worker()
+                .all()
+                .unwrap()
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        meh_testing::until(all, |all| all.len() == 1).await;
+        let child = all().await[0];
+        has_heard(&there, child, 1).await;
+        assert!(!starting.is_finished(), "{restarts:?}");
+        let there = office.restarts(restarts).await;
+        let answer = soon(starting).await.unwrap().unwrap();
+        assert!(answer.starts_with("Started"), "{restarts:?}: {answer}");
+        assert_eq!(there.worker().all().unwrap().len(), 1, "{restarts:?}");
+        assert_eq!(said(&there, child).len(), 1, "{restarts:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_message_is_heard_once_whoever_restarts_before_its_answer() {
+    for restarts in [Restarts::Device, Restarts::Gateway, Restarts::Sender] {
+        let mut office = Office::new().await;
+        let there = office.remote.desk.clone();
+        let gateway = office.remote.net.gateway.clone();
+        office.links(gateway.clone(), false).await;
+        let start = office.uses("thread_start", json!({"prompt": TASK, "on": "gpu-01"}));
+        soon(start).await.unwrap().unwrap();
+        let child = *there.worker().all().unwrap().keys().next().unwrap();
+        office.links(gateway, true).await;
+
+        let tell = json!({"thread": child, "message": TOLD});
+        let sending = office.uses("thread_send", tell);
+        has_heard(&there, child, 2).await;
+        assert!(!sending.is_finished(), "{restarts:?}");
+        let there = office.restarts(restarts).await;
+        let answer = soon(sending).await.unwrap().unwrap();
+        assert!(answer.starts_with("Sent"), "{restarts:?}: {answer}");
+        assert_eq!(said(&there, child).len(), 2, "{restarts:?}");
+    }
+}

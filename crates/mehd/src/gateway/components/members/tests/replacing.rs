@@ -3,10 +3,10 @@ use super::{
     why,
 };
 use crate::gateway::{
-    GatewayError,
+    GatewayError, Keep, While,
     base::secrets::SecretId,
     bench::{Worker, summary},
-    components::agents::have_some_leftover,
+    components::{agents::have_some_leftover, threads},
     shared::access::is_for,
     store::Store,
 };
@@ -203,9 +203,16 @@ async fn a_thread_deleted_as_the_old_one_is_replaced_is_deleted_on_the_new_one()
 async fn a_thread_whose_start_wasnt_answered_goes_to_the_new_one() {
     let home = Home::whose_new_one_has(&OURS);
     let late = ThreadId::made_at(7);
-    home.gateway().core().placed.insert(late, home.old.id);
+    let old = home.old.id;
+    let placed = home.gateway().with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            threads::goes_to(step, late, old)
+        })
+    });
+    placed.unwrap();
     home.replaces().unwrap();
-    assert_eq!(home.gateway().core().placed[&late], home.new.id);
+    let goes_to = home.gateway().core().parts.threads.placed_on(late);
+    assert_eq!(goes_to.unwrap(), Some(home.new.id));
 }
 
 #[tokio::test]

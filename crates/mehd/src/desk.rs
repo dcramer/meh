@@ -43,7 +43,7 @@ use crate::{
     tools,
     update::Updates,
     words::say,
-    worker::{NewThread, Update, Worker, WorkerError},
+    worker::{NewThread, Said, Update, Worker, WorkerError},
     worktree::{self, Toward},
 };
 use accounts::Place;
@@ -57,8 +57,8 @@ use meh_link::{
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
         Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, Sight, StartThread,
-        TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder, UpdateThere, What, Why,
-        WorkerCommand, WorkerInfo,
+        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere,
+        What, Why, WorkerCommand, WorkerInfo,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -77,6 +77,7 @@ use meh_proto::{
     profile::Harness,
     thread::{Doing, Summary},
 };
+use meh_thread::TooLate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -143,10 +144,18 @@ impl Refused {
     }
 }
 
-#[derive(Default)]
 struct Asked {
     last: u64,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            last: rand::random::<u64>() >> 12,
+            waiting: HashMap::new(),
+        }
+    }
 }
 
 struct Held {
@@ -254,6 +263,10 @@ impl Desk {
             update: UpdateThere {
                 release: meh_link::release::VERSION.to_owned(),
                 ..UpdateThere::default()
+            },
+            threads: ThreadsThere {
+                hears_once: true,
+                ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
         };
@@ -515,16 +528,19 @@ impl Desk {
             "couldn't tell other devices what they missed",
             self.0.worker.try_letters_now(),
         );
+        let (answers, given) = mpsc::unbounded_channel();
         let session = Session {
             desk: self.clone(),
             out: out.clone(),
+            answers,
             watched: watched.clone(),
         };
-        let (desk, updates, extra) = (
-            self.clone(),
-            self.0.worker.updates(),
-            self.0.reports.subscribe(),
-        );
+        let desk = self.clone();
+        let from = Sources {
+            updates: self.0.worker.updates(),
+            extra: self.0.reports.subscribe(),
+            answers: given,
+        };
         let (handing_over, gateway) = (self.clone(), out.clone());
         tokio::spawn(async move {
             tokio::join!(
@@ -533,7 +549,7 @@ impl Desk {
             )
         });
         tokio::spawn(async move {
-            if let Err(error) = desk.forward(&out, &watched, updates, extra).await {
+            if let Err(error) = desk.forward(&out, &watched, from).await {
                 meh_telemetry::report!(error, "stopped reporting to a gateway");
             }
         });
@@ -544,8 +560,11 @@ impl Desk {
         &self,
         out: &mpsc::Sender<Report>,
         watched: &Mutex<HashSet<ThreadId>>,
-        mut updates: broadcast::Receiver<Update>,
-        mut extra: broadcast::Receiver<Report>,
+        Sources {
+            mut updates,
+            mut extra,
+            mut answers,
+        }: Sources,
     ) -> Result<(), String> {
         let mut say_hello = true;
         loop {
@@ -564,6 +583,27 @@ impl Desk {
                 }
             }
             let reports = tokio::select! {
+                biased;
+                () = out.closed() => return Ok(()),
+                Some(answer) = answers.recv() => {
+                    let mut reports = vec![];
+                    for _ in 0..updates.len() {
+                        match updates.try_recv() {
+                            Ok(update) => reports.extend(self.describe(update, watched)),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
+                            Err(_) => break,
+                        }
+                    }
+                    for _ in 0..extra.len() {
+                        match extra.try_recv() {
+                            Ok(report) => reports.push(report),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
+                            Err(_) => break,
+                        }
+                    }
+                    reports.push(answer);
+                    reports
+                }
                 update = updates.recv() => match update {
                     Ok(update) => self.describe(update, watched),
                     Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
@@ -574,7 +614,6 @@ impl Desk {
                     Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
-                () = out.closed() => return Ok(()),
             };
             for report in reports {
                 if out.send(report).await.is_err() {
@@ -810,7 +849,11 @@ impl Desk {
         start: StartThread,
         from: Option<Commits>,
         device: Option<DeviceId>,
-    ) -> Result<ThreadId, String> {
+    ) -> Result<ThreadId, Failure> {
+        let only = self.0.worker.only_start(start.id).await;
+        if self.0.worker.has_begun(start.id)? {
+            return Ok(start.id);
+        }
         let state = self.state();
         let project = state
             .projects
@@ -824,7 +867,7 @@ impl Desk {
         if let Some(group) = &profile.group
             && !shares(&project.group, &profile.group)
         {
-            return Err(format!("{} is only for {group} projects", profile.name));
+            return Err(format!("{} is only for {group} projects", profile.name).into());
         }
         self.may_run(project)?;
         if let Some(harness) = self.0.catalog.harness(start.profile)
@@ -853,7 +896,7 @@ impl Desk {
                     .map_err(say)?;
                 commit
             }
-            (Some(Err(error)), None) => return Err(say(error)),
+            (Some(Err(error)), None) => return Err(say(error).into()),
             (None, _) => {
                 let passage = self.passage(&at, Toward::Fetching).await;
                 meh_telemetry::blocking(move || worktree::start_point(&at, passage.as_ref()))
@@ -879,12 +922,13 @@ impl Desk {
             from,
             parent: start.parent,
             sender: start.sender,
+            message: start.message,
             content: start.content,
             device,
             setup: project.setup.clone(),
             notes: start.notes,
         };
-        let thread = self.0.worker.create(new).await.map_err(say)?;
+        let thread = self.0.worker.create_alone(new, &only).await?;
         self.show_branches();
         Ok(thread)
     }
@@ -1068,9 +1112,14 @@ impl Desk {
     ) -> Result<Option<PutAway>, Failure> {
         let worker = &self.0.worker;
         let done = match command {
-            ThreadCommand::Send { id, content, from } => {
+            ThreadCommand::Send {
+                id,
+                content,
+                from,
+                seen,
+            } => {
                 let state = self.state();
-                if !self.runs_threads(&state) {
+                if !self.runs_threads(&state) && !worker.knows(thread, id)? {
                     let name = state.devices.get(&self.0.own).map(|own| own.name.as_str());
                     let name = name.unwrap_or("this device");
                     return Err(format!(
@@ -1078,15 +1127,21 @@ impl Desk {
                     )
                     .into());
                 }
-                if device.is_some() {
-                    worker.send_once(thread, id, content, device).await
-                } else {
-                    worker.pass_on(thread, content, from).await?;
+                let said = Said {
+                    id,
+                    content,
+                    device,
+                    from,
+                    seen,
+                };
+                worker.hear(thread, said).await?;
+                if device.is_none() {
                     return Ok(Some(PutAway {
                         waits_for_you: worker.summary(thread)?.waits_for_you,
                         ..PutAway::default()
                     }));
                 }
+                Ok(())
             }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,
@@ -1602,10 +1657,17 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
     }
 }
 
+struct Sources {
+    updates: broadcast::Receiver<Update>,
+    extra: broadcast::Receiver<Report>,
+    answers: mpsc::UnboundedReceiver<Report>,
+}
+
 #[derive(Clone)]
 pub struct Session {
     desk: Desk,
     out: mpsc::Sender<Report>,
+    answers: mpsc::UnboundedSender<Report>,
     watched: Arc<Mutex<HashSet<ThreadId>>>,
 }
 
@@ -1643,7 +1705,10 @@ impl Session {
     }
 
     async fn answer(&self, order: u64, result: Answer) {
-        let _ = self.out.send(Report::Answer { order, result }).await;
+        let after_what_it_changed = Report::Answer { order, result };
+        if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed) {
+            let _ = self.out.send(answer).await;
+        }
     }
 
     async fn carry_out(&self, order: Order) -> Answer {
@@ -1772,6 +1837,12 @@ impl From<WorkerError> for Failure {
     fn from(error: WorkerError) -> Self {
         let kind = match &error {
             WorkerError::Store(StoreError::NoThread) => FailureKind::NoThread,
+            WorkerError::Deleted => FailureKind::Gone,
+            WorkerError::NoMessage => FailureKind::NoMessage,
+            WorkerError::Taken => FailureKind::Taken,
+            WorkerError::TooLate(TooLate::Archived) => FailureKind::Archived,
+            WorkerError::TooLate(TooLate::MovedOn) => FailureKind::MovedOn,
+            WorkerError::TooLate(TooLate::Asked) => FailureKind::Asked,
             _ => FailureKind::Other,
         };
         Self::new(kind, error.to_string())
@@ -1822,8 +1893,90 @@ mod tests {
     use meh_proto::{
         content::Block,
         event::{Event, ModelChoice, Usage},
-        id::{MessageId, ProfileId},
+        id::{MessageId, ProfileId, ProjectId},
     };
+
+    async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
+        let thread = ThreadId::made_at(1);
+        let new = crate::worker::NewThread {
+            id: thread,
+            title: Some("Fix race".into()),
+            project: ProjectId::made_at(1),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: folder.repository("repo"),
+            is_chat: false,
+            root: desk.0.home.0.clone(),
+            from: "HEAD".into(),
+            parent: None,
+            sender: None,
+            message: None,
+            content: vec![Block::text("Fix the race")],
+            device: None,
+            setup: Default::default(),
+            notes: Default::default(),
+        };
+        desk.worker().put_off_turns(true);
+        desk.worker().create(new).await.unwrap();
+        thread
+    }
+
+    #[tokio::test]
+    async fn a_devices_answer_comes_after_what_it_changed() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let thread = with_a_thread(&desk, &folder).await;
+        let (session, mut reports) = desk.open();
+        for id in 1..=50 {
+            let title = format!("Title {id}");
+            let command = ThreadCommand::Rename {
+                title: title.clone(),
+            };
+            let what = order::Thread {
+                thread,
+                command: command.into(),
+            };
+            let order = Order {
+                id,
+                device: None,
+                traceparent: None,
+                what: what.into(),
+            };
+            session.take(order).await;
+            let mut shown = String::new();
+            loop {
+                match meh_testing::soon(reports.recv()).await.unwrap() {
+                    Report::Thread { summary, .. } => shown = summary.title,
+                    Report::Answer { order, result } => {
+                        result.unwrap();
+                        assert_eq!((order, shown), (id, title));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_to_a_question_from_before_a_restart_answers_no_other() {
+        let folder = meh_testing::Folder::new();
+        let asks = || {
+            let desk = no_agents::desk(&folder);
+            let (reply, answer) = oneshot::channel();
+            (desk.expect(reply), answer, desk)
+        };
+        let (old, ..) = asks();
+        let (new, mut answer, desk) = asks();
+        assert_ne!(old, new);
+        desk.answered(old, Some(Ok(Value::from("for the old one"))));
+        assert!(answer.try_recv().is_err());
+        desk.answered(new, Some(Ok(Value::from("for the new one"))));
+        assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
+    }
 
     #[test]
     fn a_thread_that_starts_again_isnt_called_done() {

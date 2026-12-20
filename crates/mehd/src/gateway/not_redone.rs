@@ -70,7 +70,6 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     store::forget_deletions(step.tx(), device)?;
     is_out_for_good(step, device)?;
     step.after(move |gateway, core| {
-        core.placed.retain(|_, on| *on != device);
         for thread in gone {
             gateway.unlist(core, thread);
         }
@@ -102,8 +101,6 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
         for thread in moved {
             core.copies.isnt_there(thread, new);
         }
-        let placed = core.placed.values_mut();
-        placed.filter(|on| **on == old).for_each(|on| *on = new);
     });
     Ok(())
 }

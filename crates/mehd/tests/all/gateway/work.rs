@@ -85,6 +85,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             title: "one".into(),
         });
         let command = ThreadCommand::Send {
+            seen: None,
             id: None,
             content: vec![Block::text("hello")],
             from,
@@ -106,6 +107,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             sender: None,
             title: None,
             notes: Default::default(),
+            message: None,
         };
         let start = Box::new(start);
         let from = Commits {

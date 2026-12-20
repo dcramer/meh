@@ -1,18 +1,21 @@
 use super::{
-    Gateway, GatewayError, Keep, Result,
+    Core, Gateway, GatewayError, Keep, Result,
     components::{
         agents::{is_set_up_again, key_works, sets_up},
         github::note_click,
+        threads,
     },
+    following::PAGE,
+    restarting::Relayed,
     save::While,
     shared::{
         access::Caller,
         api::{Relay, relayed, words_for},
     },
 };
-use crate::{desk::extensions::wanted_by, log_error, now_ms};
+use crate::{desk::extensions::wanted_by, log_error, now_ms, worker::WorkerError};
 use meh_link::{
-    answer::{Failure, Request, read},
+    answer::{Failure, FailureKind, Request, read},
     api::{
         Commits, ForThread, Listed, StartThread, ThreadCommand, WorkerCommand, family, for_worker,
         order,
@@ -22,10 +25,22 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    event::Archived,
+    event::{Archived, Event, EventKind},
     id::{DeviceId, MessageId, ThreadId},
 };
 use serde_json::Value;
+
+pub(super) fn note_deleted(core: &mut Core, thread: ThreadId, on: DeviceId) -> Result<()> {
+    core.save(While::ItMoves, Keep::ForSure, |step| {
+        threads::is_deleted(step, thread, on)
+    })
+}
+
+fn didnt_start(core: &mut Core, thread: ThreadId) -> Result<()> {
+    core.save(While::ItMoves, Keep::ForSure, |step| {
+        threads::didnt_start(step, thread)
+    })
+}
 
 impl Gateway {
     pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<ThreadId> {
@@ -47,41 +62,65 @@ impl Gateway {
         from: Option<Commits>,
     ) -> Result<DeviceId> {
         let id = start.id;
-        let tag = match &start.on {
-            Where::Tag { tag } => Some(tag.clone()),
-            _ => None,
+        let extension = match &start.on {
+            Where::Tag { tag } => wanted_by(tag, &self.core().index.state),
+            Where::Anywhere | Where::Computer { .. } => None,
         };
-        let (worker, extension) = {
-            let mut core = self.core();
-            let known = core.index.threads.get(&id).map(|listed| listed.worker);
-            let worker = match known.or_else(|| core.placed.get(&id).copied()) {
-                Some(worker) => worker,
-                None => place::pick_or_wait_for_a_sign_in(
-                    &core.index,
-                    start.project,
-                    start.profile,
-                    Some(&start.choice.model),
-                    &start.on,
-                )
-                .map_err(Failure::from)?,
-            };
-            core.placed.insert(id, worker);
-            let settings = &core.index.state;
-            let extension = tag.and_then(|tag| wanted_by(&tag, settings));
-            (worker, extension)
-        };
+        let (worker, is_new) = self.place(&start)?;
         start.on = Where::Computer { id: worker };
         let order = order::Start {
             start: Box::new(start),
             from,
             extension,
         };
-        let result = self.relay_once_its_back(worker, device, order).await;
-        if let Err(GatewayError::Worker(_)) = &result {
-            self.core().placed.remove(&id);
-        }
-        read::<order::Start>(result?)?;
+        let Relayed {
+            answer,
+            may_have_arrived,
+        } = self
+            .relay_once_its_back(worker, device, order, |_| true)
+            .await;
+        let mut core = self.core();
+        let is_the_last = core.parts.threads.has_ended(id);
+        let noted = match &answer {
+            Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => {
+                note_deleted(&mut core, id, worker)
+            }
+            Err(GatewayError::Worker(_)) if is_the_last => didnt_start(&mut core, id),
+            Err(_) if is_the_last && is_new && !may_have_arrived => didnt_start(&mut core, id),
+            _ => Ok(()),
+        };
+        log_error("couldn't note that a thread didn't start", noted);
+        drop(core);
+        read::<order::Start>(answer?)?;
         Ok(worker)
+    }
+
+    fn place(&self, start: &StartThread) -> Result<(DeviceId, bool)> {
+        let mut core = self.changing()?;
+        let listed = core.index.threads.get(&start.id);
+        let placed = match listed {
+            Some(listed) => Some(listed.worker),
+            None => core.parts.threads.placed_on(start.id)?,
+        };
+        let worker = match placed {
+            Some(worker) => worker,
+            None => {
+                let picked = place::pick_or_wait_for_a_sign_in(
+                    &core.index,
+                    start.project,
+                    start.profile,
+                    Some(&start.choice.model),
+                    &start.on,
+                );
+                let worker = picked.map_err(Failure::from)?;
+                core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    threads::goes_to(step, start.id, worker)
+                })?;
+                worker
+            }
+        };
+        core.parts.threads.begins(start.id);
+        Ok((worker, placed.is_none()))
     }
 
     pub async fn command(
@@ -184,6 +223,7 @@ impl Gateway {
             match its {
                 Some(now) if now != worker => worker = now,
                 Some(_) => {
+                    note_deleted(&mut core, thread, worker)?;
                     core.store.delete_later(thread, worker)?;
                     self.unlist(&mut core, thread);
                     self.is_deleted_elsewhere_too(&mut core, thread, worker)?;
@@ -194,6 +234,41 @@ impl Gateway {
         }
     }
 
+    fn hears_once(core: &Core, worker: DeviceId) -> bool {
+        let its = core.index.workers.get(&worker);
+        its.is_some_and(|its| its.threads.hears_once)
+    }
+
+    async fn is_settled_already(
+        &self,
+        writer: DeviceId,
+        thread: ThreadId,
+        message: MessageId,
+        seen: u64,
+    ) -> Result<bool> {
+        let mut since = vec![];
+        let mut after = seen;
+        loop {
+            let page = self.events(writer, thread, after, PAGE, true).await?;
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+            since.extend(page);
+        }
+        let is_it = |event: &Event| matches!(&event.kind, EventKind::UserMessage { id, .. } if *id == message);
+        if since.iter().any(is_it) {
+            return Ok(true);
+        }
+        let open = {
+            let core = self.core();
+            let its = core.index.threads.get(&thread);
+            its.and_then(|its| its.summary.question)
+        };
+        match meh_thread::too_late(&since, writer, open) {
+            Some(why) => Err(Failure::from(WorkerError::TooLate(why)).into()),
+            None => Ok(false),
+        }
+    }
+
     pub(super) async fn pass_to_thread(
         &self,
         worker: DeviceId,
@@ -201,19 +276,39 @@ impl Gateway {
         thread: ThreadId,
         mut command: ForThread,
     ) -> Result<Value> {
-        let is_said = match &mut command {
-            ForThread::ThreadCommand(ThreadCommand::Send { id, .. }) => {
-                id.get_or_insert_with(|| MessageId::made_at(now_ms()));
-                true
-            }
-            _ => false,
-        };
         let device = device.into();
+        let hears_once = Self::hears_once(&self.core(), worker);
+        let mut waited = None;
+        let message = match &mut command {
+            ForThread::ThreadCommand(ThreadCommand::Send { id, seen, .. }) => {
+                waited = device.zip(*seen);
+                Some(*id.get_or_insert_with(|| MessageId::made_at(now_ms())))
+            }
+            ForThread::ThreadCommand(
+                ThreadCommand::Edit { message, .. } | ThreadCommand::Remove { message },
+            ) if !hears_once => {
+                let sending = self.core().sending.of(*message);
+                drop(sending.lock().await);
+                None
+            }
+            _ => None,
+        };
         let order = order::Thread { thread, command };
-        match is_said {
-            true => self.relay_once_its_back(worker, device, order).await,
-            false => self.relay(worker, device, order).await,
+        let Some(message) = message else {
+            return self.relay(worker, device, order).await;
+        };
+        let sending = self.core().sending.of(message);
+        let _alone = sending.lock().await;
+        if let Some((writer, seen)) = waited.filter(|_| !hears_once)
+            && self
+                .is_settled_already(writer, thread, message, seen)
+                .await?
+        {
+            return Ok(Value::Null);
         }
+        let is_safe_twice = move |core: &Core| device.is_some() || Self::hears_once(core, worker);
+        let sent = self.relay_once_its_back(worker, device, order, is_safe_twice);
+        sent.await.answer
     }
 
     pub async fn ask_worker<R: Request + Into<WorkerCommand>>(

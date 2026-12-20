@@ -31,6 +31,8 @@ pub struct KnownThread {
     pub listed: Listed,
     #[serde(default)]
     pub branch: Option<String>,
+    #[serde(default)]
+    pub hears_once: bool,
 }
 
 requests! {

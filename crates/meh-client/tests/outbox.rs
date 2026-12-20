@@ -111,10 +111,10 @@ impl<'a> App<'a> {
             self.said.extend(self.outbox.went(id, outcome, now));
         }
         if self.is_online {
-            let (own, gateway) = (self.link.paired().device, self.link.paired().gateway);
+            let gateway = self.link.paired().gateway;
             self.gone
                 .extend(self.outbox.tidy(&self.index, gateway, now));
-            for errand in self.outbox.next(&self.index, own, now) {
+            for errand in self.outbox.next(&self.index, now) {
                 let (id, link) = (errand.id, self.link.clone());
                 let going = async move { (id, errand.run(link).await) };
                 self.going.spawn_on(going, self.atlas.handle());
@@ -174,6 +174,7 @@ impl<'a> App<'a> {
             sender: None,
             title: None,
             notes: Notes::new(),
+            message: None,
         };
         let (thread, gateway) = (start.id, self.link.paired().gateway);
         let worker = *self.index.workers.keys().next().unwrap();
@@ -493,7 +494,7 @@ fn a_change_the_agent_was_too_quick_for_is_told_about() {
 }
 
 #[test]
-fn a_change_to_a_new_thread_that_did_start_is_for_the_message_it_has_there() {
+fn a_change_to_a_new_thread_that_did_start_is_for_its_first_message() {
     let atlas = Atlas::new();
     let mut app = App::new(&atlas);
     atlas.lose_replies();
@@ -504,15 +505,13 @@ fn a_change_to_a_new_thread_that_did_start_is_for_the_message_it_has_there() {
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
-    let first = atlas.log(thread).into_iter().find_map(|kind| match kind {
-        EventKind::UserMessage { id, .. } => Some(id),
-        _ => None,
-    });
     let [Notice::NotChanged(_, ThreadCommand::Edit { message, .. }, _)] = &app.said[..] else {
         panic!("{:?}", app.said);
     };
-    assert_eq!(Some(*message), first);
-    assert_ne!(*message, its);
+    assert_eq!(*message, its);
+    let is_first =
+        |kind: &EventKind| matches!(kind, EventKind::UserMessage { id, .. } if *id == its);
+    assert!(atlas.log(thread).iter().any(is_first));
 }
 
 #[test]
@@ -754,7 +753,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
 fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
     let atlas = Atlas::new();
     let (mut app, thread) = with_a_thread(&atlas);
-    let after = app.index.threads[&thread].summary.seq;
+    let seen = app.index.threads[&thread].summary.seq;
     let arrived = app.say(thread, "Now the tests");
     app.has_nothing_left();
     let App { link, home, .. } = app;
@@ -772,8 +771,8 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
             at_ms: now_ms(),
             to: To::Thread {
                 thread,
-                after,
-                seen: after,
+                after: seen,
+                seen,
             },
             content: vec![Block::text(text)],
             is_yours_to_send,
@@ -783,7 +782,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
     let mut driven = Driven::open_with(&atlas, link, &home, outbox);
     driven.until("only one is left", |it| {
         let rows = it.board.unsent(thread);
-        rows.iter().any(|row| row.not_sent.is_some())
+        rows.len() == 1 && rows[0].not_sent.is_some()
     });
     assert_eq!(
         atlas.told(thread),

@@ -26,6 +26,7 @@ mod tests;
 pub use errand::{Errand, Outcome};
 
 const MAY_STILL_START_FOR_MS: u64 = 60 * 60 * 1000;
+const STARTS_ARE_KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const SENT_AT_ONCE_MS: u64 = 10 * 1000;
 const SHOWN_ONCE_ARRIVED_MS: u64 = 10 * 1000;
 const ELSEWHERE_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -41,6 +42,7 @@ pub fn folder(home: &Path) -> PathBuf {
 pub enum To {
     Thread {
         thread: ThreadId,
+        #[serde(default)]
         after: u64,
         seen: u64,
     },
@@ -77,7 +79,8 @@ impl NotSent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Owed {
-    Edit,
+    #[serde(rename = "edit")]
+    WordsOfAnOlderApp,
     Remove,
     Archive,
     Delete,
@@ -95,7 +98,7 @@ struct Now {
     unsaved: Option<String>,
     is_told: bool,
     is_changed: bool,
-    may_be_there: bool,
+    had_gone_before: bool,
     cant_since_ms: Option<u64>,
 }
 
@@ -107,13 +110,19 @@ pub struct Unsent {
     pub to: To,
     pub content: Vec<Block>,
     #[serde(default)]
-    pub chosen: Option<Where>,
+    shown_on: Option<DeviceId>,
+    #[serde(default)]
+    went_to: Option<DeviceId>,
+    #[serde(default)]
+    may_be_there: bool,
+    #[serde(default)]
+    is_reworded: bool,
+    #[serde(default, rename = "is_left_over", skip_serializing)]
+    was_left_over: bool,
     #[serde(default)]
     not_sent: Option<NotSent>,
     #[serde(default)]
     owed: Option<Owed>,
-    #[serde(default)]
-    is_left_over: bool,
     #[serde(skip)]
     now: Now,
 }
@@ -136,14 +145,40 @@ impl Unsent {
     fn worker(&self, index: &Index) -> Option<DeviceId> {
         match &self.to {
             To::Thread { thread, .. } => index.threads.get(thread).map(|it| it.worker),
-            To::NewThread(start) => match start.on {
-                Where::Computer { id } => Some(id),
-                Where::Anywhere | Where::Tag { .. } => None,
-            },
+            To::NewThread(start) => {
+                let real = index.threads.get(&start.id).filter(|its| !is_starting(its));
+                real.map(|its| its.worker).or_else(|| self.shows_on())
+            }
         }
     }
 
+    fn goes_to(&self) -> Option<Where> {
+        let start = self.starts()?;
+        let named = self.went_to.map(|id| Where::Computer { id });
+        Some(named.unwrap_or_else(|| start.on.clone()))
+    }
+
+    fn shows_on(&self) -> Option<DeviceId> {
+        match self.goes_to()? {
+            Where::Computer { id } => Some(id),
+            Where::Anywhere | Where::Tag { .. } => self.shown_on,
+        }
+    }
+
+    fn may_run_on(&self, index: &Index) -> Option<Vec<DeviceId>> {
+        let start = self.starts().filter(|start| !is_there(index, start.id))?;
+        place::may(index, start.project, &self.goes_to()?).ok()
+    }
+
+    fn would_be_listed(&self, index: &Index) -> bool {
+        let may = self.may_run_on(index);
+        may.is_none_or(|may| may.iter().all(|id| index.workers[id].online))
+    }
+
     fn is_reachable(&self, index: &Index) -> bool {
+        if let Some(may) = self.may_run_on(index) {
+            return may.iter().any(|id| index.workers[id].takes_messages());
+        }
         let worker = self.worker(index).and_then(|id| index.workers.get(&id));
         worker.is_none_or(WorkerInfo::takes_messages)
     }
@@ -151,7 +186,10 @@ impl Unsent {
     fn can_be_taken(&self, index: &Index) -> bool {
         match self.starts() {
             Some(start) if !is_there(index, start.id) => {
-                place::pick(index, start.project, start.profile, None, &start.on).is_ok()
+                let on = self.goes_to();
+                on.is_some_and(|on| {
+                    place::pick(index, start.project, start.profile, None, &on).is_ok()
+                })
             }
             _ => self.is_reachable(index),
         }
@@ -167,7 +205,7 @@ impl Unsent {
     }
 
     fn is_taken_away(&self) -> bool {
-        self.owed.is_some_and(|owed| owed != Owed::Edit)
+        self.owed.is_some()
     }
 
     fn goes_at_once(&mut self) {
@@ -190,11 +228,8 @@ impl Unsent {
 
     fn listed(&self) -> Option<Listed> {
         let start = self.starts()?;
-        let Where::Computer { id } = start.on else {
-            return None;
-        };
         let goes = self.not_sent.is_none();
-        listed(start, &self.content, id, self.at_ms, goes)
+        listed(start, &self.content, self.shows_on()?, self.at_ms, goes)
     }
 }
 
@@ -262,10 +297,16 @@ impl Outbox {
         let shelf = Shelf::at(folder);
         let mut all = shelf.read();
         for unsent in &mut all {
-            unsent.now.may_be_there = match &unsent.not_sent {
-                None | Some(NotSent::Held) => true,
-                Some(NotSent::Refused(_)) => false,
-                Some(_) => unsent.starts().is_some(),
+            unsent.is_reworded |= unsent.owed == Some(Owed::WordsOfAnOlderApp);
+            unsent.owed = unsent.owed.filter(|owed| *owed != Owed::WordsOfAnOlderApp);
+            if unsent.was_left_over && unsent.not_sent.is_none() {
+                unsent.not_sent = Some(NotSent::LeftOver);
+            }
+            unsent.may_be_there |= match &unsent.not_sent {
+                None | Some(NotSent::Held | NotSent::Alone | NotSent::LeftOver) => true,
+                Some(
+                    NotSent::Archived | NotSent::Asked | NotSent::MovedOn | NotSent::Refused(_),
+                ) => false,
             };
         }
         Self {
@@ -301,9 +342,8 @@ impl Outbox {
         now_ms: u64,
     ) -> MessageId {
         let content = std::mem::take(&mut start.content);
-        let chosen = std::mem::replace(&mut start.on, Where::Computer { id: worker });
         let to = To::NewThread(Box::new(start));
-        self.add(gateway, to, Some(chosen), content, false, now_ms)
+        self.add(gateway, to, Some(worker), content, false, now_ms)
     }
 
     pub fn take_over(&mut self, before: Before) -> Result<(), String> {
@@ -313,14 +353,14 @@ impl Outbox {
             at_ms: before.at_ms,
             to: before.to,
             content: before.content,
-            chosen: None,
-            not_sent: None,
+            shown_on: None,
+            went_to: None,
+            may_be_there: true,
+            is_reworded: false,
+            was_left_over: false,
+            not_sent: before.is_yours_to_send.then_some(NotSent::LeftOver),
             owed: None,
-            is_left_over: before.is_yours_to_send,
-            now: Now {
-                may_be_there: true,
-                ..Now::default()
-            },
+            now: Now::default(),
         };
         let starts = |unsent: &Unsent| unsent.starts().map(|start| start.id);
         let is_known = |known: &Unsent| {
@@ -342,7 +382,7 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         to: To,
-        chosen: Option<Where>,
+        shown_on: Option<DeviceId>,
         content: Vec<Block>,
         queued: bool,
         now_ms: u64,
@@ -353,10 +393,13 @@ impl Outbox {
             at_ms: now_ms,
             to,
             content,
-            chosen,
+            shown_on,
+            went_to: None,
+            may_be_there: false,
+            is_reworded: false,
+            was_left_over: false,
             not_sent: None,
             owed: None,
-            is_left_over: false,
             now: Now {
                 is_new: true,
                 queued,
@@ -386,7 +429,7 @@ impl Outbox {
     }
 
     pub fn is_unsent(&self, id: MessageId) -> bool {
-        self.holds(id) && self.get(id).is_some_and(|unsent| unsent.owed.is_none())
+        self.holds(id)
     }
 
     pub fn is_kept(&self, id: MessageId) -> bool {
@@ -411,6 +454,7 @@ impl Outbox {
             return self.remove(id, now_ms);
         }
         unsent.content = content;
+        unsent.is_reworded |= unsent.may_be_there;
         unsent.now.is_changed = unsent.now.is_going;
         unsent.now.version += 1;
         keep(&shelf, unsent);
@@ -466,9 +510,10 @@ impl Outbox {
             keep(&shelf, next);
         }
         let Some(unsent) = self.find(id) else { return };
-        if unsent.now.may_be_there {
+        if unsent.may_be_there {
             (unsent.owed, unsent.not_sent) = (Some(owed), None);
-            (unsent.content, unsent.at_ms) = (vec![], now_ms);
+            (unsent.content, unsent.is_reworded) = (vec![], false);
+            unsent.at_ms = now_ms;
             unsent.goes_at_once();
             keep(&shelf, unsent);
         } else {
@@ -485,20 +530,11 @@ impl Outbox {
         let shelf = self.shelf.clone();
         let Some(unsent) = self.find(id) else { return };
         (unsent.at_ms, unsent.not_sent) = (now_ms, None);
-        unsent.is_left_over = false;
         unsent.goes_at_once();
-        let may_be_there = unsent.now.may_be_there;
-        if let To::Thread {
-            thread,
-            after,
-            seen,
-        } = &mut unsent.to
+        if let To::Thread { thread, seen, .. } = &mut unsent.to
             && let Some(listed) = index.threads.get(thread)
         {
             *seen = listed.summary.seq;
-            if !may_be_there {
-                *after = *seen;
-            }
         }
         keep(&shelf, unsent);
     }
@@ -532,7 +568,7 @@ impl Outbox {
         all.map(Unsent::thread).collect()
     }
 
-    pub fn next(&mut self, index: &Index, own: DeviceId, now_ms: u64) -> Vec<Errand> {
+    pub fn next(&mut self, index: &Index, now_ms: u64) -> Vec<Errand> {
         self.all.retain(|unsent| {
             let arrived = unsent.now.arrived_ms;
             arrived.is_none_or(|at| now_ms.saturating_sub(at) < SHOWN_ONCE_ARRIVED_MS)
@@ -561,21 +597,25 @@ impl Outbox {
             if !(is_its_turn && is_free && can_go) {
                 continue;
             }
-            unsent.now.may_be_there = true;
+            let has_to_name_it = !index.remembers_starts && unsent.went_to.is_none();
+            if has_to_name_it && unsent.shown_on.is_some() {
+                unsent.went_to = unsent.shown_on;
+                keep(&self.shelf, unsent);
+            }
+            unsent.now.had_gone_before = unsent.may_be_there;
+            unsent.may_be_there = true;
             unsent.now.is_going = true;
-            let real = index.threads.get(&unsent.thread());
-            let real = real.filter(|listed| !is_starting(listed));
+            let mut to = unsent.to.clone();
+            if let (To::NewThread(start), Some(on)) = (&mut to, unsent.goes_to()) {
+                start.on = on;
+            }
             errands.push(Errand {
                 id: unsent.id,
-                to: unsent.to.clone(),
+                to,
                 content: unsent.content.clone(),
-                own,
-                written_ms: unsent.at_ms,
-                looks_first: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
+                has_waited: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
+                is_reworded: unsent.is_reworded,
                 owed: unsent.owed,
-                is_left_over: unsent.is_left_over,
-                is_there: real.is_some(),
-                question: real.and_then(|listed| listed.summary.question),
             });
         }
         errands
@@ -603,39 +643,33 @@ impl Outbox {
                 None
             }
             Outcome::NotSent(why) => {
-                let may_still_start =
-                    unsent.starts().is_some() && !matches!(why, NotSent::Refused(_));
-                unsent.not_sent = Some(why.clone());
-                (unsent.now.is_new, unsent.now.may_be_there) = (false, may_still_start);
+                let may_be_there = unsent.now.had_gone_before;
+                (unsent.not_sent, unsent.now.is_new) = (Some(why.clone()), false);
+                unsent.may_be_there = may_be_there;
+                unsent.is_reworded &= may_be_there;
+                unsent.went_to = unsent.went_to.filter(|_| may_be_there);
                 keep(&shelf, unsent);
                 self.hold_what_follows(id, thread);
                 Some(Notice::NotSent(thread, why))
             }
-            Outcome::Arrived { as_written } => {
-                if unsent.is_taken_away() {
-                    unsent.goes_at_once();
-                } else if as_written && is_as_it_went {
+            Outcome::Arrived { not_reworded } => {
+                let is_done = !unsent.is_taken_away() && is_as_it_went;
+                if is_done {
                     unsent.now.arrived_ms = Some(now_ms);
                     shelf.forget(id);
                 } else {
-                    unsent.owed = Some(Owed::Edit);
                     unsent.goes_at_once();
-                    keep(&shelf, unsent);
                 }
                 self.let_go_what_was_held(id, thread);
-                None
+                let not_reworded = not_reworded.filter(|_| is_done);
+                not_reworded.map(|(command, why)| Notice::NotChanged(thread, command, why))
             }
             Outcome::Told { owed, refused } => {
-                if unsent.owed != Some(owed) || !is_as_it_went {
+                if unsent.owed != Some(owed) {
                     unsent.goes_at_once();
                     return None;
                 }
-                if owed == Owed::Edit {
-                    unsent.now.arrived_ms = Some(now_ms);
-                    shelf.forget(id);
-                } else {
-                    self.drop(id);
-                }
+                self.drop(id);
                 refused.map(|(command, why)| Notice::NotChanged(thread, command, why))
             }
         }
@@ -693,10 +727,12 @@ impl Outbox {
                 let is_here = unsent.belongs_in(index)
                     || (unsent.starts().is_none() && starting.contains(&unsent.thread()));
                 let is_old = now_ms.saturating_sub(unsent.at_ms) > ELSEWHERE_FOR_MS;
+                let age = now_ms.saturating_sub(unsent.at_ms);
+                let would_show = unsent.would_be_listed(index) && unsent.is_reachable(index);
                 let never_came = unsent.is_taken_away()
                     && !is_there(index, unsent.thread())
-                    && unsent.is_reachable(index)
-                    && now_ms.saturating_sub(unsent.at_ms) > MAY_STILL_START_FOR_MS;
+                    && (would_show && age > MAY_STILL_START_FOR_MS
+                        || age > STARTS_ARE_KNOWN_FOR_MS);
                 if never_came && !unsent.now.is_going {
                     return true;
                 }
@@ -767,9 +803,7 @@ impl Outbox {
                 queued: unsent.now.queued,
                 starts: unsent.starts().is_some(),
                 goes_back: unsent.starts().is_some_and(was_typed_as_new),
-                busy: unsent.now.is_going
-                    || unsent.now.arrived_ms.is_some()
-                    || unsent.owed.is_some(),
+                busy: unsent.now.is_going || unsent.now.arrived_ms.is_some(),
                 waits: who
                     .filter(|_| unsent.not_sent.is_none())
                     .map(|who| format!("Waiting for {who}")),
@@ -806,14 +840,6 @@ fn keep(shelf: &Shelf, unsent: &mut Unsent) {
 
 fn was_typed_as_new(start: &StartThread) -> bool {
     start.title.is_none() && start.notes.is_empty()
-}
-
-fn says(content: &[Block]) -> Vec<&str> {
-    let texts = content.iter().filter_map(|block| match block {
-        Block::Text { text } => Some(text.trim()),
-        _ => None,
-    });
-    texts.collect()
 }
 
 fn is_there(index: &Index, thread: ThreadId) -> bool {

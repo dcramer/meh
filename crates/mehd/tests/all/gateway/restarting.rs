@@ -34,7 +34,7 @@ impl Remote {
         self.desk.worker().stop().await;
     }
 
-    fn comes_back(&self) -> Desk {
+    pub(super) fn comes_back(&self) -> Desk {
         let desk = self.net.desk(self.worker, "gpu-01");
         let (client, linked) = (self.client.clone(), desk.clone());
         tokio::spawn(
@@ -43,7 +43,7 @@ impl Remote {
         desk
     }
 
-    fn new_thread(&self, text: &str) -> StartThread {
+    pub(super) fn new_thread(&self, text: &str) -> StartThread {
         StartThread {
             id: ThreadId::made_at(1),
             on: Where::Computer { id: self.worker },
@@ -58,6 +58,7 @@ impl Remote {
             sender: None,
             title: None,
             notes: Default::default(),
+            message: None,
         }
     }
 }

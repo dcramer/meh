@@ -476,7 +476,7 @@ impl Board {
 
     pub fn send_what_waits(&mut self) {
         if let Some(link) = self.link.clone().filter(|_| self.is_online) {
-            let (own, gateway) = (link.paired().device, link.paired().gateway);
+            let gateway = link.paired().gateway;
             let now = now_ms();
             let outbox = &mut self.outbox;
             for gone in self.index.beneath(|index| outbox.tidy(index, gateway, now)) {
@@ -487,7 +487,7 @@ impl Board {
                 };
                 self.notice(Notice::Problem(Problem::once(what, why)));
             }
-            for errand in self.outbox.next(&self.index, own, now) {
+            for errand in self.outbox.next(&self.index, now) {
                 self.send_one(errand, &link);
             }
             self.send_a_setting(&link);

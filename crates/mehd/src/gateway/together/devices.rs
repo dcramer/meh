@@ -26,6 +26,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         members: _,
         projects: _,
         skills: _,
+        threads: _,
         usage: _,
     } = view.parts();
     agents::connected(view, worker);
@@ -81,6 +82,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         members: _,
         projects: _,
         skills: _,
+        threads: _,
         usage: _,
     } = view.parts();
     connectors::show_each(&mut view);

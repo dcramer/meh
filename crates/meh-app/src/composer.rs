@@ -436,6 +436,7 @@ impl Shell {
             sender: None,
             title: None,
             notes: Notes::new(),
+            message: None,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -477,6 +478,7 @@ impl Shell {
             sender: None,
             title: Some(title),
             notes,
+            message: None,
         };
         self.launch(start, worker, window, cx);
     }

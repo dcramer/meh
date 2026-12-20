@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     now_ms, panels,
-    worker::{Update, Worker},
+    worker::{Said, Update, Worker},
 };
 use meh_link::{api::Report, shared::Setup};
 use meh_proto::{
@@ -47,8 +47,11 @@ fn is_due(worker: &Worker, thread: ThreadId) -> bool {
 async fn queue(worker: &Worker, thread: ThreadId, text: &str) -> MessageId {
     let id = MessageId::made_at(now_ms());
     let (content, person) = (vec![Block::text(text)], Some(DeviceId::made_at(1)));
-    let queued = worker.send_once(thread, Some(id), content, person).await;
-    queued.unwrap();
+    let said = Said {
+        id: Some(id),
+        ..Said::new(content, person)
+    };
+    worker.hear(thread, said).await.unwrap();
     id
 }
 

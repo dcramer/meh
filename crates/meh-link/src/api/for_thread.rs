@@ -21,6 +21,8 @@ pub enum ThreadCommand {
         content: Vec<Block>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Sender>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<u64>,
     },
     Edit {
         message: MessageId,

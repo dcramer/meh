@@ -248,6 +248,7 @@ impl Place {
             sender: None,
             title: Some(title.into()),
             notes: Notes::new(),
+            message: None,
         };
         let client = self.person();
         client.post("/v1/threads", &start).await.unwrap()

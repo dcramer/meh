@@ -4,6 +4,7 @@ use mehd::worker::{Limits, NewThread};
 
 fn new(net: &Net, n: u64, text: &str, script: Option<&str>) -> NewThread {
     NewThread {
+        message: None,
         is_chat: false,
         id: ThreadId::made_at(n),
         title: None,

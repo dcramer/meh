@@ -4,7 +4,7 @@ use crate::gateway::{
     components::{
         agents::{self, OpenAi},
         connectors::{self, icons::Web},
-        extensions, github, members, projects, skills, usage,
+        extensions, github, members, projects, skills, threads, usage,
     },
 };
 use std::path::Path;
@@ -24,6 +24,7 @@ pub fn load(
         members: members::load(tx)?,
         projects: projects::load(tx)?,
         skills: skills::load(tx, home)?,
+        threads: threads::load(tx)?,
         usage,
     })
 }
@@ -37,6 +38,7 @@ pub fn show(view: &mut View) {
         members: _,
         projects: _,
         skills: _,
+        threads: _,
         usage: _,
     } = view.parts();
     agents::show(view);

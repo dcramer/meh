@@ -5,7 +5,7 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     changes::{Change, Op, Signed, after},
-    components::{agents, connectors, extensions, github, projects, skills},
+    components::{agents, connectors, extensions, github, projects, skills, threads},
     handing::Handed,
     icons::Web,
     save::While,
@@ -159,6 +159,7 @@ impl Bench {
             members,
             projects,
             skills,
+            threads,
             usage: _,
         } = &core.parts;
         let database = Connection::open(self.database()).unwrap();
@@ -182,6 +183,7 @@ impl Bench {
             members: members.holds(),
             projects: projects.clone(),
             skills: skills.clone(),
+            threads: threads.clone(),
             handed: core.builds.handed(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
@@ -280,6 +282,7 @@ pub(super) struct Everything {
     members: (bool, BTreeMap<DeviceId, String>),
     projects: projects::State,
     skills: skills::State,
+    threads: threads::State,
     handed: BTreeMap<DeviceId, Handed>,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
@@ -297,6 +300,7 @@ struct Kept {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
     receipts: BTreeMap<DeviceId, String>,
+    starts: threads::State,
 }
 
 impl Kept {
@@ -315,6 +319,7 @@ impl Kept {
             made_on: core.parts.projects.made_on().clone(),
             brought_by: core.parts.projects.brought_by().clone(),
             receipts: core.parts.members.holds().1,
+            starts: core.parts.threads.clone(),
         }
     }
 }

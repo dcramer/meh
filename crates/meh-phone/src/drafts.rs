@@ -285,7 +285,8 @@ mod tests {
         let there = start(json!({"on": "computer", "id": DeviceId::made_at(1)}));
         let (drafts, outbox) = home.hands_over(&there);
         assert_eq!(drafts, Drafts::default());
-        assert_eq!(outbox.waiting(home.1), 1);
+        let its: ThreadId = serde_json::from_value(there["starting"]["id"].clone()).unwrap();
+        assert_eq!(outbox.not_sent(), [its].into(), "yours to send");
 
         let home = Home::new();
         let (drafts, outbox) = home.hands_over(&start(json!({"on": "anywhere"})));

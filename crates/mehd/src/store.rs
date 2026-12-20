@@ -24,11 +24,11 @@ use meh_proto::{
     brief::in_brief,
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
-    id::{BlobId, ProjectId, ThreadId},
+    id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Hold, ItsPullRequest};
+use meh_thread::{Hold, ItsPullRequest, TooLate};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
 use rusqlite::{
@@ -441,6 +441,27 @@ impl Store {
         Ok(in_brief(events.collect::<Result<_>>()?))
     }
 
+    pub fn too_late(
+        &self,
+        thread: ThreadId,
+        seen: u64,
+        writer: DeviceId,
+        open: Option<QuestionId>,
+    ) -> Result<Option<TooLate>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1 AND seq > ?2
+             AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked')
+             ORDER BY seq",
+        )?;
+        let seen = i64::try_from(seen).unwrap_or(i64::MAX);
+        let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+        let rows = query.query_map(params![thread.to_string(), seen], row)?;
+        let since: Vec<Event> = rows
+            .map(|body| Ok(serde_json::from_str(&body?)?))
+            .collect::<Result<_>>()?;
+        Ok(meh_thread::too_late(&since, writer, open))
+    }
+
     pub fn opened(&self, thread: ThreadId, after: u64) -> Result<Option<Event>> {
         if self.summary(thread)?.is_none() {
             return Err(StoreError::NoThread);
@@ -489,6 +510,18 @@ impl Store {
 
     pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
         last_of(&self.db, thread, kind)
+    }
+
+    pub fn how_it_ended(&self, thread: ThreadId, id: &str) -> Result<Option<EventKind>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1
+             AND body ->> '$.kind' IN ('answered', 'suggestion_over')
+             AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
+        )?;
+        let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+        let body = query.query_row([&thread.to_string(), id], row).optional()?;
+        let event = body.map(|body| serde_json::from_str::<Event>(&body));
+        Ok(event.transpose()?.map(|event| event.kind))
     }
 
     pub fn suggestions(&self, thread: ThreadId) -> Result<Vec<(u64, Suggestion)>> {

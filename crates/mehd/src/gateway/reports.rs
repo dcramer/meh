@@ -1,5 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result, ages, builds,
+    commands::note_deleted,
     components::{
         github,
         projects::{self, Reported},
@@ -193,6 +194,7 @@ impl Gateway {
                 core.store.deleted(thread, worker)?;
                 core.copies.isnt_there(thread, worker);
                 if owns(core, thread) {
+                    note_deleted(core, thread, worker)?;
                     self.forget(core, thread)?;
                 }
             }

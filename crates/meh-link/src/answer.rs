@@ -12,6 +12,11 @@ pub enum FailureKind {
     TooOld,
     NotARepository,
     NoModel,
+    Archived,
+    Asked,
+    MovedOn,
+    NoMessage,
+    Taken,
     #[default]
     #[serde(other)]
     Other,

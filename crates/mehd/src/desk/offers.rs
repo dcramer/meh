@@ -1,5 +1,8 @@
 use super::Desk;
-use crate::words::say;
+use crate::{
+    words::say,
+    worker::{Said, WorkerError},
+};
 use meh_link::{
     api::{StartThread, SuggestionAct},
     shared::Where,
@@ -22,6 +25,16 @@ impl Desk {
     ) -> Result<(), String> {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
+        let ended = worker.how_it_ended(thread, question).map_err(say)?;
+        if let Some(EventKind::Answered {
+            answer: before,
+            device,
+            ..
+        }) = ended
+            && (before == answer && device == person)
+        {
+            return Ok(());
+        }
         let offer = worker.open_offer(thread, question).map_err(say)?;
         let offer = offer.filter(|_| answer == Offer::NEW_THREAD);
         let started = match offer {
@@ -51,14 +64,21 @@ impl Desk {
         let person = device.unwrap_or(self.own());
         let open = worker.suggestions(thread).map_err(say)?;
         let suggestion = open.into_iter().find(|suggestion| suggestion.id == id);
-        let suggestion = suggestion.ok_or_else(|| {
-            "that suggestion was already started, dismissed or withdrawn".to_owned()
-        })?;
+        let Some(suggestion) = suggestion else {
+            let ended = worker.how_it_ended(thread, id).map_err(say)?;
+            return match ended {
+                Some(EventKind::SuggestionOver { end, .. }) if is_what_came_of(act, &end) => Ok(()),
+                _ => Err(WorkerError::NoSuggestion.to_string()),
+            };
+        };
         if act == SuggestionAct::Here {
             let text = format!("{}\n\n{}", suggestion.title, suggestion.prompt);
             let content = vec![Block::text(text)];
-            let sent = worker.send_once(thread, Some(the_same(id)?), content, Some(person));
-            sent.await.map_err(say)?;
+            let said = Said {
+                id: Some(the_same(id)?),
+                ..Said::new(content, Some(person))
+            };
+            worker.hear(thread, said).await.map_err(say)?;
         }
         let end = match act {
             SuggestionAct::Start => {
@@ -93,8 +113,18 @@ impl Desk {
             sender: None,
             title: Some(title.to_owned()),
             notes: Notes::new(),
+            message: None,
         };
-        self.start(new, None, Some(person)).await.map(drop)
+        let started = self.start(new, None, Some(person)).await;
+        started.map(drop).map_err(say)
+    }
+}
+
+fn is_what_came_of(act: SuggestionAct, end: &SuggestionEnd) -> bool {
+    match act {
+        SuggestionAct::Start => matches!(end, SuggestionEnd::Started { .. }),
+        SuggestionAct::Here => *end == SuggestionEnd::Here,
+        SuggestionAct::Dismiss => *end == SuggestionEnd::Dismissed,
     }
 }
 

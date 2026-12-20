@@ -86,9 +86,8 @@ impl Start {
         let To::NewThread(start) = &unsent.to else {
             return None;
         };
-        let on = unsent.chosen.clone().unwrap_or_else(|| start.on.clone());
         Some(Self {
-            on: Some(on),
+            on: Some(start.on.clone()),
             profile: Some(start.profile),
             model: Some(start.choice.clone()),
             picked: Picked {

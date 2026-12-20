@@ -1,5 +1,6 @@
 use super::{
-    Core, Gateway, Result, StoreError, save::Step, store, together::devices::COMES_BACK_WITHIN,
+    Core, Gateway, GatewayError, Result, StoreError, links::ORDER_LIMIT, save::Step, store,
+    together::devices::COMES_BACK_WITHIN,
 };
 use meh_link::api::{Index, Listed, News, What, WorkerInfo};
 use meh_proto::{
@@ -7,6 +8,10 @@ use meh_proto::{
     thread::HeldBy,
 };
 use serde_json::Value;
+use std::time::Duration;
+use tokio::time::Instant;
+
+const LINKS_AGAIN_WITHIN: Duration = Duration::from_secs(60);
 
 impl Core {
     fn is_restarting(&self, worker: DeviceId) -> bool {
@@ -47,30 +52,70 @@ pub(super) fn hold_whats_held(step: &mut Step, worker: DeviceId, info: &WorkerIn
     Ok(())
 }
 
+pub(super) struct Relayed {
+    pub(super) answer: Result<Value>,
+    pub(super) may_have_arrived: bool,
+}
+
 impl Gateway {
     pub(super) async fn relay_once_its_back(
         &self,
         worker: DeviceId,
         device: Option<DeviceId>,
         what: impl Into<What>,
-    ) -> Result<Value> {
+        hears_once: impl Fn(&Core) -> bool,
+    ) -> Relayed {
         let what = what.into();
+        let gives_up = Instant::now() + ORDER_LIMIT;
+        let mut may_have_arrived = false;
         loop {
-            self.comes_back(worker).await;
-            let answer = self.relay(worker, device, what.clone()).await;
-            if answer.is_ok() || !self.core().is_restarting(worker) {
-                return answer;
+            self.comes_back(COMES_BACK_WITHIN, |core| core.is_restarting(worker))
+                .await;
+            let sent = self.core().send(worker, device, what.clone());
+            if let Ok(wait) = sent {
+                may_have_arrived = true;
+                let answer = self.answer_within(worker, wait, ORDER_LIMIT).await;
+                if let Some(answer) = answer {
+                    if answer.is_err() && self.core().is_restarting(worker) {
+                        continue;
+                    }
+                    return Relayed {
+                        answer,
+                        may_have_arrived,
+                    };
+                }
+                self.comes_back(LINKS_AGAIN_WITHIN, |core| {
+                    hears_once(core)
+                        && !core.is_restarting(worker)
+                        && !core.links.contains_key(&worker)
+                })
+                .await;
+            }
+            let core = self.core();
+            let is_away = !core.is_restarting(worker) && !core.links.contains_key(&worker);
+            let may_try_again =
+                !may_have_arrived || hears_once(&core) || core.is_restarting(worker);
+            if is_away || !may_try_again || Instant::now() >= gives_up {
+                let name = core.device_name(worker);
+                let why = match may_have_arrived {
+                    true => GatewayError::TooSlow(name),
+                    false => GatewayError::Offline(name),
+                };
+                return Relayed {
+                    answer: Err(why),
+                    may_have_arrived,
+                };
             }
         }
     }
 
-    async fn comes_back(&self, worker: DeviceId) {
+    async fn comes_back(&self, within: Duration, is_away: impl Fn(&Core) -> bool) {
         let mut changes = self.core().devices.changes();
         let is_back = async {
-            while self.core().is_restarting(worker) {
+            while is_away(&self.core()) {
                 let _ = changes.changed().await;
             }
         };
-        let _ = tokio::time::timeout(COMES_BACK_WITHIN, is_back).await;
+        let _ = tokio::time::timeout(within, is_back).await;
     }
 }

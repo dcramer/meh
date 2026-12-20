@@ -165,6 +165,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         sender: None,
         title: None,
         notes: Default::default(),
+        message: None,
     };
     let refused = remote.app.post::<ThreadId>("/v1/threads", &start).await;
     let is_no_model = |refused: ClientError| match refused {

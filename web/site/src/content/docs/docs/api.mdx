@@ -47,6 +47,11 @@ know the code, go by the status.
 | `no_thread` | 404 | No such thread |
 | `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. |
 | `no_model` | 409 | The device doesn't have that model yet, or none that could take the thread does |
+| `archived` | 409 | Only for a message with `seen`: the thread was archived since |
+| `moved_on` | 409 | Only for a message with `seen`: someone else wrote in the thread since |
+| `asked` | 409 | Only for a message with `seen`: the thread asked something since |
+| `no_message` | 409 | The message you want to change never came |
+| `taken` | 409 | The agent has that message already, so it can't be changed or removed |
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
@@ -150,7 +155,7 @@ the `thread` that's new or changed and what the index says of it in `listed`. A 
 
 | `do` | With | |
 | --- | --- | --- |
-| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way |
+| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Send it again with the same `id` if you got no answer. If it waited, add `seen`, the last event you know, and it's refused if the thread moved on |
 | `answer` | `question`, `answer` | Answer what it asked |
 | `interrupt` | | Stop this turn |
 | `read` | `upto` | You've read up to that event |

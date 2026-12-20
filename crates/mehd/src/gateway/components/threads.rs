@@ -1,3 +1,9 @@
 mod requests;
+mod starts;
+#[cfg(test)]
+mod tests;
 
 pub use requests::routes;
+pub use starts::{
+    OneAtATime, State, didnt_start, forget_device, goes_to, is_deleted, load, replace_device,
+};

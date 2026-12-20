@@ -24,6 +24,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     NoModel,
+    Offline,
     Other,
 }
 
@@ -50,6 +51,7 @@ impl From<NotPlaced> for Failure {
     fn from(NotPlaced { why, words }: NotPlaced) -> Self {
         let kind = match why {
             Why::NoModel => FailureKind::NoModel,
+            Why::Offline => FailureKind::Unreachable,
             Why::Other => FailureKind::Other,
         };
         Self::new(kind, words)
@@ -482,12 +484,13 @@ fn choose(
     let signed_in = |id: &DeviceId| index.workers[id].agents.profiles.contains(&profile);
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
-        let why = if one {
+        let words = if one {
             format!("{} is offline", name(first))
         } else {
             format!("{} is online", kind(on, "No"))
         };
-        return Err(why.into());
+        let why = Why::Offline;
+        return Err(NotPlaced { why, words });
     }
     if left.iter().any(signed_in) {
         left.retain(|id| online(id) && signed_in(id));
@@ -532,13 +535,13 @@ fn choose(
             name(*id),
         )
     });
-    best.ok_or_else(|| {
-        format!(
+    best.ok_or_else(|| NotPlaced {
+        why: Why::Offline,
+        words: format!(
             "{} where {} is signed in is offline",
             kind(on, "Every"),
             shared.name
-        )
-        .into()
+        ),
     })
 }
 

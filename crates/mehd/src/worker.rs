@@ -39,7 +39,7 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Fact, ItsPullRequest, MOST_WAITS, Others, would_end};
+use meh_thread::{Fact, ItsPullRequest, MOST_WAITS, Others, TooLate, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -76,12 +76,24 @@ pub enum WorkerError {
     AlreadyAsking,
     #[error("the agent has already taken that message")]
     Taken,
+    #[error("that message never came")]
+    NoMessage,
+    #[error("{}", why_too_late(*.0))]
+    TooLate(TooLate),
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
     #[error("it isn't waiting for that anymore")]
     NoWait,
     #[error("{0}")]
     Io(#[from] std::io::Error),
+}
+
+fn why_too_late(why: TooLate) -> &'static str {
+    match why {
+        TooLate::Archived => "this thread was archived after that was written",
+        TooLate::MovedOn => "someone else has written in this thread since",
+        TooLate::Asked => "this thread has asked something since",
+    }
 }
 
 impl From<StoreError> for WorkerError {
@@ -153,10 +165,34 @@ pub struct NewThread {
     pub from: String,
     pub parent: Option<ThreadId>,
     pub sender: Option<Sender>,
+    pub message: Option<MessageId>,
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub setup: Setup,
     pub notes: Notes,
+}
+
+pub struct OnlyStart(#[expect(dead_code, reason = "held")] tokio::sync::OwnedMutexGuard<()>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub id: Option<MessageId>,
+    pub content: Vec<Block>,
+    pub device: Option<DeviceId>,
+    pub from: Option<Sender>,
+    pub seen: Option<u64>,
+}
+
+impl Said {
+    pub fn new(content: Vec<Block>, device: Option<DeviceId>) -> Self {
+        Self {
+            id: None,
+            content,
+            device,
+            from: None,
+            seen: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +213,7 @@ enum Command {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
+        seen: Option<u64>,
         traceparent: Option<String>,
     },
     Edit {
@@ -626,9 +663,28 @@ impl Worker {
         if new.content.is_empty() {
             return Err(WorkerError::Empty);
         }
+        let only = self.only_start(new.id).await;
+        self.create_alone(new, &only).await
+    }
+
+    pub async fn only_start(&self, thread: ThreadId) -> OnlyStart {
+        OnlyStart(self.shared.starts(thread).lock_owned().await)
+    }
+
+    pub fn has_begun(&self, thread: ThreadId) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| {
+            Ok::<_, StoreError>(
+                store.summary(thread)?.is_some() && store.was_told_anything(thread)?,
+            )
+        })?)
+    }
+
+    pub async fn create_alone(&self, new: NewThread, _: &OnlyStart) -> Result<ThreadId> {
+        if new.content.is_empty() {
+            return Err(WorkerError::Empty);
+        }
         let thread = new.id;
-        let start = self.shared.starts(thread);
-        let _only_one = start.lock().await;
         if self.summary(thread).is_ok() {
             let was_told = self
                 .shared
@@ -639,10 +695,11 @@ impl Worker {
                     self.record(thread, note).await?;
                 }
                 let first = Command::Send {
-                    id: None,
+                    id: new.message,
                     content: new.content,
                     device: new.device,
                     from: new.sender,
+                    seen: None,
                     traceparent: meh_telemetry::here(),
                 };
                 self.ask(thread, first).await?;
@@ -677,7 +734,7 @@ impl Worker {
             ..Local::default()
         };
         let said = EventKind::UserMessage {
-            id: MessageId::made_at(now_ms()),
+            id: new.message.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content: new.content,
             device: new.device,
             queued: false,
@@ -707,37 +764,28 @@ impl Worker {
         content: Vec<Block>,
         device: Option<DeviceId>,
     ) -> Result<()> {
-        self.send_once(thread, None, content, device).await
+        self.hear(thread, Said::new(content, device)).await
     }
 
-    pub async fn send_once(
-        &self,
-        thread: ThreadId,
-        id: Option<MessageId>,
-        content: Vec<Block>,
-        device: Option<DeviceId>,
-    ) -> Result<()> {
+    pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.knows(thread, message))?)
+    }
+
+    pub async fn hear(&self, thread: ThreadId, said: Said) -> Result<()> {
+        let Said {
+            id,
+            content,
+            device,
+            from,
+            seen,
+        } = said;
         let command = Command::Send {
             id,
             content,
             device,
-            from: None,
-            traceparent: meh_telemetry::here(),
-        };
-        self.ask(thread, command).await
-    }
-
-    pub async fn pass_on(
-        &self,
-        thread: ThreadId,
-        content: Vec<Block>,
-        from: Option<Sender>,
-    ) -> Result<()> {
-        let command = Command::Send {
-            id: None,
-            content,
-            device: None,
-            from,
+            from: from.filter(|_| device.is_none()),
+            seen,
             traceparent: meh_telemetry::here(),
         };
         self.ask(thread, command).await
@@ -807,6 +855,15 @@ impl Worker {
 
     pub async fn suggest_title(&self, thread: ThreadId, title: String) -> Result<()> {
         self.ask(thread, Command::Suggest(title)).await
+    }
+
+    pub fn how_it_ended(
+        &self,
+        thread: ThreadId,
+        id: impl std::fmt::Display,
+    ) -> Result<Option<EventKind>> {
+        let (store, id) = (&self.shared.store, id.to_string());
+        Ok(store.with(|store| store.how_it_ended(thread, &id))?)
     }
 
     pub fn pull_request(&self, thread: ThreadId) -> Result<Option<ItsPullRequest>> {

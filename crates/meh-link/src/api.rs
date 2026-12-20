@@ -57,7 +57,7 @@ use meh_proto::{
     event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     extension::Notes,
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
@@ -168,6 +168,8 @@ pub struct Index {
     pub may_answer: BTreeSet<DeviceId>,
     #[serde(default)]
     pub repositories_to_confirm: Vec<projects::RepositoryToConfirm>,
+    #[serde(default)]
+    pub remembers_starts: bool,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -618,6 +620,8 @@ pub struct StartThread {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<MessageId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1171,6 +1175,7 @@ mod tests {
         assert_eq!(
             command,
             ThreadCommand::Send {
+                seen: None,
                 id: None,
                 content,
                 from: None

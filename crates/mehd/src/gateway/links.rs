@@ -253,19 +253,26 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Result<Value> {
-        let (wait, name) = {
-            let mut core = self.core();
-            (
-                core.send(worker, device.into(), what)?,
-                core.device_name(worker),
-            )
-        };
+        let wait = self.core().send(worker, device.into(), what)?;
+        match self.answer_within(worker, wait, within).await {
+            Some(answer) => answer,
+            None => Err(GatewayError::Offline(self.core().device_name(worker))),
+        }
+    }
+
+    pub(super) async fn answer_within(
+        &self,
+        worker: DeviceId,
+        wait: oneshot::Receiver<Answer>,
+        within: Duration,
+    ) -> Option<Result<Value>> {
         match tokio::time::timeout(within, wait).await {
-            Ok(Ok(answer)) => Ok(answer?),
-            Ok(Err(_)) => Err(GatewayError::Offline(name)),
+            Ok(Ok(answer)) => Some(answer.map_err(Into::into)),
+            Ok(Err(_)) => None,
             Err(_) => {
-                self.core().links.forget_who_gave_up(worker);
-                Err(GatewayError::TooSlow(name))
+                let mut core = self.core();
+                core.links.forget_who_gave_up(worker);
+                Some(Err(GatewayError::TooSlow(core.device_name(worker))))
             }
         }
     }

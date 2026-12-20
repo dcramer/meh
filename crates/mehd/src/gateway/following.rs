@@ -9,7 +9,7 @@ use meh_proto::{
 use tokio::sync::{broadcast, mpsc};
 use tracing::{Instrument, Span, field::Empty};
 
-const PAGE: usize = 200;
+pub(super) const PAGE: usize = 200;
 const MOST_TURNS: usize = 100;
 
 pub(super) struct Watched {

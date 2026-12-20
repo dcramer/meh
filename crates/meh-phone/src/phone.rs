@@ -1360,6 +1360,7 @@ impl Actor {
             sender: None,
             title: None,
             notes: Notes::new(),
+            message: None,
         };
         let thread = start.id;
         self.starting = Starting::default();

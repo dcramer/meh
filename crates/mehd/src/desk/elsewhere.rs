@@ -4,35 +4,88 @@ use crate::{
     worktree::{self, Toward},
 };
 use meh_link::{
-    answer::{Failure, FailureKind, Request, read},
+    answer::{Answer, Failure, FailureKind, Request, read},
     api::{Ask, Commits, Listed, Report, Threads, ask, order},
 };
 use meh_proto::id::{ProjectId, ThreadId};
-use tokio::sync::oneshot;
+use std::time::Duration;
+use tokio::{sync::oneshot, time::Instant};
+
+const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
+const LOOKS_EVERY: Duration = Duration::from_millis(250);
+
+enum Unanswered {
+    NotAsked,
+    MayHaveArrived,
+}
+
+fn nobody() -> Failure {
+    let why = "meh can't reach other devices right now";
+    Failure::new(FailureKind::Unreachable, why)
+}
+
+fn may_have_arrived() -> Failure {
+    let why = "meh lost the other device before it answered. It may have done that, so look before \
+               you try again";
+    Failure::new(FailureKind::Unreachable, why)
+}
+
+fn but_may_have_arrived(why: &Failure) -> Failure {
+    let text = format!("{why}. An earlier try may have arrived, so look before you try again");
+    Failure::new(why.kind, text)
+}
 
 impl Desk {
+    pub async fn hears_once(&self, thread: ThreadId, project: ProjectId) -> bool {
+        let known = self.ask(ask::Threads { project }).await;
+        known.is_ok_and(|all| all.get(&thread).is_some_and(|its| its.hears_once))
+    }
+
     pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
-        let nobody = || {
-            let why = "meh can't reach other devices right now";
-            Failure::new(FailureKind::Unreachable, why)
-        };
-        let gateway = self.gateway().ok_or_else(nobody)?;
+        let answer = self.try_to_ask(request.into()).await;
+        read::<R>(answer.map_err(|_| nobody())??)
+    }
+
+    pub async fn ask_until_answered<R: Request + Into<Ask>>(
+        &self,
+        request: R,
+    ) -> Result<R::Reply, Failure> {
         let what = request.into();
+        let gives_up = Instant::now() + BACK_WITHIN;
+        let mut may_have_it = false;
+        loop {
+            match self.try_to_ask(what.clone()).await {
+                Ok(Err(slow)) if slow.kind == FailureKind::TimedOut => {
+                    return Err(may_have_arrived());
+                }
+                Ok(Err(lost)) if may_have_it && lost.kind == FailureKind::Unreachable => {}
+                Ok(Err(why)) if may_have_it => return Err(but_may_have_arrived(&why)),
+                Ok(answer) => return read::<R>(answer?),
+                Err(Unanswered::MayHaveArrived) => may_have_it = true,
+                Err(Unanswered::NotAsked) if !may_have_it => return Err(nobody()),
+                Err(Unanswered::NotAsked) => {}
+            }
+            if Instant::now() >= gives_up {
+                return Err(may_have_arrived());
+            }
+            tokio::time::sleep(LOOKS_EVERY).await;
+        }
+    }
+
+    async fn try_to_ask(&self, what: Ask) -> Result<Answer, Unanswered> {
+        let gateway = self.gateway().ok_or(Unanswered::NotAsked)?;
         let (reply, answer) = oneshot::channel();
         let ask = self.expect(reply);
-        let result = async {
-            gateway
-                .send(Report::Ask { ask, what })
-                .await
-                .map_err(|_| nobody())?;
-            tokio::select! {
-                answer = answer => answer.map_err(|_| nobody())?,
-                () = gateway.closed() => Err(nobody()),
-            }
+        let sent = gateway.send(Report::Ask { ask, what }).await;
+        let answer = match sent {
+            Err(_) => Err(Unanswered::NotAsked),
+            Ok(()) => tokio::select! {
+                answer = answer => answer.map_err(|_| Unanswered::MayHaveArrived),
+                () = gateway.closed() => Err(Unanswered::MayHaveArrived),
+            },
         };
-        let result = result.await;
         self.answered(ask, None);
-        read::<R>(result?)
+        answer
     }
 
     pub async fn project_threads(&self, project: ProjectId) -> Result<Threads, String> {

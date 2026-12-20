@@ -167,6 +167,7 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
     old.is_outdated(due);
     assert!(old.is_outdated(due + HOUR));
     let more = ThreadCommand::Send {
+        seen: None,
         id: None,
         content: vec![Block::text("more")],
         from: None,

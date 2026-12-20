@@ -2,7 +2,7 @@ pub mod begin;
 pub mod everything;
 mod queue;
 
-pub use queue::follow;
+pub use queue::{Known, follow};
 
 use super::{Result, Store, StoreError, news, read_local, read_summary};
 use meh_link::api::Finished;
@@ -144,6 +144,7 @@ pub enum ItemChange {
         is_doubtful: bool,
     },
     Refuse(String),
+    TakeBack(MessageId),
 }
 
 pub const GO_ON: &str = "go-on";
@@ -419,6 +420,7 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                 [&own, id],
             )?;
         }
+        ItemChange::TakeBack(id) => queue::take_back(db, thread, *id)?,
     }
     Ok(())
 }
@@ -531,14 +533,34 @@ impl Store {
         rows.map(|line| Ok(line? as u64)).collect()
     }
 
-    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
-        let its = [thread.to_string(), queue::message(id)];
-        let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
-        Ok(self.db.query_row(known, its, |row| row.get(0))?)
+    pub fn message(&self, thread: ThreadId, id: MessageId) -> Result<Known> {
+        queue::known(&self.db, thread, id)
+    }
+
+    pub fn knows(&self, thread: ThreadId, message: Option<MessageId>) -> Result<bool> {
+        let Some(id) = message else { return Ok(false) };
+        Ok(self.message(thread, id)? != Known::Never)
+    }
+
+    pub fn says(&self, thread: ThreadId, id: MessageId, content: &[Block]) -> Result<bool> {
+        let Some(mut said) = queue::said(&self.db, thread, id)? else {
+            return Ok(false);
+        };
+        self.whole(thread, &mut said)?;
+        let mut content = content.to_vec();
+        for block in said.iter_mut().chain(&mut content) {
+            if let Block::Image { size, .. } = block {
+                *size = None;
+            }
+        }
+        Ok(said == content)
     }
 
     pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
-        let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1)";
+        let known = "SELECT EXISTS (
+             SELECT 1 FROM inbox
+             WHERE thread = ?1 AND NOT (state = 'withdrawn' AND event IS NULL)
+         )";
         let its = [thread.to_string()];
         Ok(self.db.query_row(known, its, |row| row.get(0))?)
     }

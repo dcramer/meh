@@ -1032,6 +1032,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         sender: None,
         title: None,
         notes: BTreeMap::new(),
+        message: None,
     };
     let post = async |start: StartThread| remote.app.post::<ThreadId>("/v1/threads", &start).await;
     let meanwhile = async {

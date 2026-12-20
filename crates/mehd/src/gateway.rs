@@ -175,8 +175,8 @@ struct Core {
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
-    placed: HashMap<ThreadId, DeviceId>,
     copies: copies::Copies,
+    sending: components::threads::OneAtATime,
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
     asking_for_tools: connectors::tools::Asking,
@@ -250,6 +250,7 @@ impl Gateway {
         };
         let newest = changes::newest(None, settings.state());
         let index = Index {
+            remembers_starts: true,
             state: settings.state().clone(),
             newest,
             threads: store.threads()?,
@@ -300,8 +301,8 @@ impl Gateway {
             terminals: HashMap::new(),
             used: HashMap::new(),
             rows,
-            placed: HashMap::new(),
             copies: copies::Copies::default(),
+            sending: components::threads::OneAtATime::default(),
             secrets,
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),

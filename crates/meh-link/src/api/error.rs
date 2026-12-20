@@ -22,6 +22,11 @@ pub enum ErrorCode {
     Gone,
     NotARepository,
     NoModel,
+    Archived,
+    Asked,
+    MovedOn,
+    NoMessage,
+    Taken,
     Refused,
     DeviceTooOld,
     Offline,
@@ -43,6 +48,11 @@ impl ErrorCode {
             Self::AlreadySetUp
             | Self::NotARepository
             | Self::NoModel
+            | Self::Archived
+            | Self::Asked
+            | Self::MovedOn
+            | Self::NoMessage
+            | Self::Taken
             | Self::Refused
             | Self::DeviceTooOld => 409,
             Self::CodeOver | Self::Gone => 410,

@@ -1,9 +1,6 @@
-use super::{
-    errand::{Since, There},
-    *,
-};
+use super::*;
 use crate::sidebar::{State, tests::Bench};
-use errand::is_final;
+use errand::why_not;
 use meh_link::{
     api::{ErrorCode, WorkerInfo},
     client::ClientError,
@@ -13,9 +10,9 @@ use meh_link::{
 };
 use meh_proto::{
     content::Data,
-    event::{Archived, ModelChoice},
+    event::ModelChoice,
     extension::Notes,
-    id::{ProfileId, QuestionId},
+    id::ProfileId,
     profile::{Account, Harness},
 };
 use std::fs;
@@ -27,7 +24,6 @@ struct Trial {
     home: meh_testing::Folder,
     outbox: Outbox,
     bench: Bench,
-    here: DeviceId,
 }
 
 fn device(n: u64) -> DeviceId {
@@ -44,23 +40,6 @@ fn said(text: &str) -> Vec<Block> {
     vec![picture, Block::text(text)]
 }
 
-fn message(seq: u64, id: MessageId, device: Option<DeviceId>, text: &str) -> Event {
-    let content = vec![Block::text(text)];
-    let kind = EventKind::UserMessage {
-        id,
-        content,
-        device,
-        queued: false,
-        from: None,
-    };
-    event(seq, kind)
-}
-
-fn event(seq: u64, kind: EventKind) -> Event {
-    let at_ms = WRITTEN + seq;
-    Event { seq, at_ms, kind }
-}
-
 impl Trial {
     fn new() -> Self {
         let home = meh_testing::Folder::new();
@@ -68,7 +47,6 @@ impl Trial {
             outbox: Outbox::open(folder(&home)),
             home,
             bench: Bench::new(),
-            here: device(21),
         }
     }
 
@@ -99,6 +77,7 @@ impl Trial {
         let (gateway, project) = (self.gateway(), self.bench.project);
         let info = self.bench.index.workers.get_mut(&gateway).unwrap();
         (info.projects.has, info.agents.profiles) = ([project].into(), [profile].into());
+        self.bench.index.remembers_starts = true;
         let state = &mut self.bench.index.state;
         let device = Device {
             name: "atlas".into(),
@@ -142,6 +121,7 @@ impl Trial {
             sender: None,
             title: None,
             notes: Notes::new(),
+            message: None,
         };
         let (thread, gateway) = (start.id, self.gateway());
         let id = self.outbox.start(gateway, start, gateway, WRITTEN);
@@ -149,7 +129,7 @@ impl Trial {
     }
 
     fn next(&mut self, now_ms: u64) -> Vec<Errand> {
-        self.outbox.next(&self.bench.index, self.here, now_ms)
+        self.outbox.next(&self.bench.index, now_ms)
     }
 
     fn only(&mut self, now_ms: u64) -> Errand {
@@ -174,19 +154,27 @@ impl Trial {
     }
 }
 
-fn judge(errand: &Errand, events: &[Event]) -> Option<Outcome> {
-    let mut since = Since::default();
-    let there = errand.read(events, &mut since);
-    errand.judge(there, &since)
-}
-
 fn told(owed: Owed) -> Outcome {
     let refused = None;
     Outcome::Told { owed, refused }
 }
 
-fn as_written() -> Outcome {
-    Outcome::Arrived { as_written: true }
+fn arrived() -> Outcome {
+    Outcome::Arrived { not_reworded: None }
+}
+
+fn its_refusal(id: MessageId) -> (ThreadCommand, String) {
+    let content = said("Two");
+    let command = ThreadCommand::Edit {
+        message: id,
+        content,
+    };
+    (command, "the agent has already taken that message".into())
+}
+
+fn not_reworded(id: MessageId) -> Outcome {
+    let not_reworded = Some(its_refusal(id));
+    Outcome::Arrived { not_reworded }
 }
 
 fn archive() -> ThreadCommand {
@@ -205,15 +193,15 @@ fn a_message_and_its_picture_outlive_the_app_until_they_arrive() {
     trial.reopen();
     let again = trial.only(WRITTEN + MINUTE);
     assert_eq!((again.id, &again.content), (id, &said("Look at this")));
-    assert!(again.looks_first, "it may have arrived before the app quit");
-    trial.outbox.went(id, as_written(), WRITTEN);
+    assert_eq!(again.seen(), Some(4), "much may have happened since");
+    trial.outbox.went(id, arrived(), WRITTEN);
     assert_eq!(trial.files(), [""; 0]);
     trial.reopen();
     assert!(trial.next(WRITTEN).is_empty());
 }
 
 #[test]
-fn a_new_thread_outlives_the_app_on_the_device_it_was_shown_on() {
+fn a_new_thread_outlives_the_app_and_still_goes_where_they_picked() {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
     let worker = trial.gateway();
@@ -223,9 +211,9 @@ fn a_new_thread_outlives_the_app_on_the_device_it_was_shown_on() {
         panic!("{errand:?}");
     };
     assert_eq!((start.id, errand.id), (thread, id));
-    assert_eq!(start.on, Where::Computer { id: worker });
-    let chosen = trial.outbox.get(id).unwrap().chosen.clone();
-    assert_eq!(chosen, Some(Where::Anywhere), "what they picked");
+    assert_eq!(start.on, Where::Anywhere, "the gateway picks the device");
+    trial.outbox.show(&mut trial.bench.index);
+    assert_eq!(trial.bench.index.threads[&thread].worker, worker);
     assert_eq!(errand.content, said("Fix the race"));
 }
 
@@ -287,26 +275,26 @@ fn a_full_disk_doesnt_stop_it_going_and_says_so_once_if_it_waits() {
 }
 
 #[test]
-fn a_message_just_sent_goes_straight_away_and_one_that_waited_looks_first() {
+fn a_message_that_waited_says_what_was_seen_and_one_just_sent_doesnt() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go on");
-    assert!(!trial.only(WRITTEN).looks_first);
+    assert_eq!(trial.only(WRITTEN).seen(), None);
     assert!(trial.next(WRITTEN).is_empty(), "it's already going");
     trial.outbox.went(id, Outcome::Unsure, WRITTEN);
     assert!(trial.next(WRITTEN + 1000).is_empty(), "not again at once");
-    assert!(trial.only(WRITTEN + 3000).looks_first);
+    assert_eq!(trial.only(WRITTEN + 3000).seen(), Some(4));
 
     let mut trial = Trial::new();
     let thread = trial.thread();
     trial.say(thread, "Typed while the device was away");
-    assert!(trial.only(WRITTEN + MINUTE).looks_first);
+    assert_eq!(trial.only(WRITTEN + MINUTE).seen(), Some(4));
 
     let mut trial = Trial::new();
     let thread = trial.thread();
     trial.say(thread, "Typed while the gateway was away");
     trial.outbox.is_back();
-    assert!(trial.only(WRITTEN).looks_first);
+    assert_eq!(trial.only(WRITTEN).seen(), Some(4));
 }
 
 #[test]
@@ -367,54 +355,8 @@ fn messages_to_one_thread_keep_their_order() {
     trial.outbox.went(first, Outcome::Unsure, WRITTEN);
     assert!(trial.next(WRITTEN).is_empty(), "the second waits its turn");
     assert_eq!(ids(trial.next(WRITTEN + MINUTE)), [first]);
-    trial.outbox.went(first, as_written(), WRITTEN);
+    trial.outbox.went(first, arrived(), WRITTEN);
     assert_eq!(ids(trial.next(WRITTEN)), [second]);
-}
-
-#[test]
-fn it_reads_what_happened_since_before_going() {
-    let mut trial = Trial::new();
-    let question = QuestionId::made_at(5);
-    let thread = trial.bench.thread("Fix the race", |summary| {
-        (summary.seq, summary.question) = (4, Some(question));
-    });
-    let id = trial.say(thread, "Now the tests");
-    trial.reopen();
-    let errand = trial.only(WRITTEN + MINUTE);
-    let other = |seq, device| message(seq, MessageId::made_at(9), device, "Another");
-    let asked = |id| {
-        let kind = EventKind::Asked {
-            id,
-            question: "Which one?".into(),
-            choices: vec![],
-            pick: None,
-            blocks: false,
-            offer: None,
-        };
-        event(6, kind)
-    };
-    let archived = || {
-        let why = Archived::Merged;
-        event(7, EventKind::Archived { why })
-    };
-    let judge = |events: &[Event]| judge(&errand, events);
-    let no = |why| Some(Outcome::NotSent(why));
-
-    assert_eq!(judge(&[]), None);
-    assert_eq!(judge(&[other(5, None)]), None, "a thread wrote that");
-    assert_eq!(judge(&[other(5, Some(trial.here))]), None);
-    assert_eq!(judge(&[other(5, Some(device(3)))]), no(NotSent::MovedOn));
-    assert_eq!(judge(&[asked(question)]), no(NotSent::Asked));
-    assert_eq!(judge(&[asked(QuestionId::made_at(4))]), None, "answered");
-    assert_eq!(judge(&[archived()]), no(NotSent::Archived));
-    assert_eq!(judge(&[archived(), event(8, EventKind::Restored)]), None);
-
-    let here = Some(trial.here);
-    let ours = message(5, id, here, "Now the tests");
-    assert_eq!(judge(&[ours, archived()]), Some(as_written()));
-    let as_it_was = message(5, id, here, "Before it was changed");
-    let changed = Outcome::Arrived { as_written: false };
-    assert_eq!(judge(&[as_it_was]), Some(changed));
 }
 
 #[test]
@@ -427,9 +369,7 @@ fn it_goes_by_itself_however_long_it_waited() {
     let (gateway, later) = (trial.gateway(), WRITTEN + month);
     assert_eq!(trial.outbox.tidy(&trial.bench.index, gateway, later), []);
     let errand = trial.only(later);
-    assert_eq!(judge(&errand, &[]), None);
-    let ours = message(5, id, Some(trial.here), "Go on");
-    assert_eq!(judge(&errand, &[ours]), Some(as_written()));
+    assert_eq!((errand.id, errand.seen()), (id, Some(4)));
 }
 
 #[test]
@@ -440,7 +380,6 @@ fn what_an_older_version_gave_up_on_stays_yours_to_send() {
     let file = folder(&trial.home).join(format!("{id}.json"));
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     old["not_sent"] = "too_late".into();
-    old.as_object_mut().unwrap().remove("is_left_over").unwrap();
     fs::write(&file, old.to_string()).unwrap();
     trial.reopen();
     assert!(trial.next(WRITTEN + MINUTE).is_empty());
@@ -449,7 +388,7 @@ fn what_an_older_version_gave_up_on_stays_yours_to_send() {
         Some("An older version of meh didn't send it.")
     );
     trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
-    assert_eq!(judge(&trial.only(WRITTEN), &[]), None);
+    assert_eq!(trial.only(WRITTEN).id, id);
 }
 
 #[test]
@@ -470,15 +409,14 @@ fn what_was_taken_over_as_yours_goes_only_once_you_send_it() {
     };
     trial.outbox.take_over(before).unwrap();
     trial.reopen();
-    let errand = trial.only(WRITTEN);
-    let ours = message(5, id, Some(trial.here), "Go on");
-    assert_eq!(judge(&errand, &[ours]), Some(as_written()));
-    let outcome = judge(&errand, &[]).unwrap();
-    assert_eq!(outcome, Outcome::NotSent(NotSent::LeftOver));
-    trial.outbox.went(id, outcome, WRITTEN);
+    assert!(trial.next(WRITTEN + MINUTE).is_empty());
+    assert_eq!(
+        trial.row(thread).not_sent.as_deref(),
+        Some("An older version of meh didn't send it.")
+    );
     trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
     trial.reopen();
-    assert_eq!(judge(&trial.only(WRITTEN), &[]), None);
+    assert_eq!(trial.only(WRITTEN).id, id);
 }
 
 #[test]
@@ -513,20 +451,14 @@ fn what_wasnt_sent_stays_until_you_say_what_to_do() {
     trial.reopen();
     let errand = trial.only(much_later);
     assert_eq!(errand.id, id);
-    assert_eq!(
-        errand.to,
-        To::Thread {
-            thread,
-            after: 7,
-            seen: 7
-        }
-    );
+    assert_eq!(errand.seen(), Some(7));
 
     let archived = Outcome::NotSent(NotSent::Archived);
     trial.outbox.went(id, archived, much_later);
     trial.outbox.remove(id, much_later);
-    assert_eq!(trial.files(), [""; 0]);
-    assert!(trial.next(much_later + MINUTE).is_empty());
+    let removal = trial.only(much_later + MINUTE);
+    let why = "it may have gone before the quit";
+    assert_eq!(removal.owed, Some(Owed::Remove), "{why}");
 }
 
 #[test]
@@ -546,8 +478,16 @@ fn a_no_is_told_from_no_answer() {
         code,
         message: "linux-01 has no room left".into(),
     };
-    for no in [ErrorCode::Refused, ErrorCode::TooLarge] {
-        assert!(is_final(&refused(no)), "{no:?}");
+    for (code, why) in [
+        (ErrorCode::Archived, NotSent::Archived),
+        (ErrorCode::Asked, NotSent::Asked),
+        (ErrorCode::MovedOn, NotSent::MovedOn),
+    ] {
+        assert_eq!(why_not(&refused(code)), Some(why));
+    }
+    for no in [ErrorCode::Refused, ErrorCode::TooLarge, ErrorCode::Taken] {
+        let why = why_not(&refused(no)).unwrap();
+        assert_eq!(why.why(), "Linux-01 has no room left.", "{no:?}");
     }
     for unsure in [
         ErrorCode::SignedOut,
@@ -559,13 +499,9 @@ fn a_no_is_told_from_no_answer() {
         ErrorCode::Offline,
         ErrorCode::TooSlow,
     ] {
-        assert!(!is_final(&refused(unsure)), "{unsure:?}");
+        assert_eq!(Outcome::from(refused(unsure)), Outcome::Unsure);
     }
-    assert!(!is_final(&ClientError::Lost));
-    let no = || refused(ErrorCode::Refused);
-    let why = NotSent::Refused(no().to_string());
-    assert_eq!(Outcome::from(no()), Outcome::NotSent(why.clone()));
-    assert_eq!(why.why(), "Linux-01 has no room left.");
+    assert_eq!(Outcome::from(ClientError::Lost), Outcome::Unsure);
 }
 
 #[test]
@@ -663,7 +599,7 @@ fn what_arrived_isnt_the_outboxs_to_change() {
     let id = trial.say(thread, "Go on");
     trial.only(WRITTEN);
     assert!(trial.outbox.holds(id));
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     assert!(!trial.outbox.holds(id));
     assert!(trial.row(thread).busy, "it shows until the log has it");
     assert!(trial.next(WRITTEN + MINUTE).is_empty());
@@ -679,28 +615,17 @@ fn a_change_made_while_it_goes_follows_it_across_a_restart() {
         let mut trial = Trial::new();
         let thread = trial.thread();
         let id = trial.say(thread, "Delete the old tests");
-        trial.only(WRITTEN);
+        assert!(!trial.only(WRITTEN).is_reworded);
         trial.outbox.reword(id, "Keep the old tests", WRITTEN);
-        if reply_was_lost {
-            trial.reopen();
-            let again = trial.only(WRITTEN + MINUTE);
-            let first = message(6, id, Some(trial.here), "Delete the old tests");
-            let outcome = judge(&again, &[first]).unwrap();
-            assert_eq!(outcome, Outcome::Arrived { as_written: false });
-            trial.outbox.went(id, outcome, WRITTEN);
-        } else {
-            trial.outbox.went(id, as_written(), WRITTEN);
+        if !reply_was_lost {
+            trial.outbox.went(id, arrived(), WRITTEN);
         }
-        assert!(
-            trial.outbox.holds(id),
-            "a newer change has to come after it"
-        );
-        assert!(!trial.outbox.is_unsent(id));
+        assert!(trial.outbox.holds(id), "the change has to come after it");
         trial.reopen();
-        let edit = trial.only(WRITTEN + 90 * MINUTE);
-        assert_eq!(edit.owed, Some(Owed::Edit));
-        assert_eq!(edit.content, said("Keep the old tests"));
-        trial.outbox.went(id, told(Owed::Edit), WRITTEN);
+        let again = trial.only(WRITTEN + 90 * MINUTE);
+        assert!(again.is_reworded);
+        assert_eq!(again.content, said("Keep the old tests"));
+        trial.outbox.went(id, arrived(), WRITTEN);
         assert!(!trial.outbox.holds(id));
         assert_eq!(trial.files(), [""; 0]);
     }
@@ -713,18 +638,14 @@ fn a_change_made_while_the_last_one_goes_goes_too() {
     let id = trial.say(thread, "One");
     trial.only(WRITTEN);
     trial.outbox.reword(id, "Two", WRITTEN);
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
     trial.outbox.reword(id, "Three", WRITTEN);
-    let refused = Some((ThreadCommand::Unread, "it was too late".into()));
-    let owed = Owed::Edit;
-    let said_so = trial
-        .outbox
-        .went(id, Outcome::Told { owed, refused }, WRITTEN);
+    let said_so = trial.outbox.went(id, not_reworded(id), WRITTEN);
     assert_eq!(said_so, None, "the last one says it");
     assert_eq!(trial.only(WRITTEN).content, said("Three"));
     trial.outbox.remove(id, WRITTEN);
-    trial.outbox.went(id, told(Owed::Edit), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     assert_eq!(trial.only(WRITTEN).owed, Some(Owed::Remove));
 }
 
@@ -735,17 +656,61 @@ fn a_change_that_was_refused_is_told_about() {
     let id = trial.say(thread, "One");
     trial.only(WRITTEN);
     trial.outbox.reword(id, "Two", WRITTEN);
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     trial.only(WRITTEN);
-    let command = ThreadCommand::Remove { message: id };
-    let why = "the agent has already taken that message".to_owned();
-    let refused = Some((command.clone(), why.clone()));
-    let owed = Owed::Edit;
-    let said_so = trial
-        .outbox
-        .went(id, Outcome::Told { owed, refused }, WRITTEN);
+    let said_so = trial.outbox.went(id, not_reworded(id), WRITTEN);
+    let (command, why) = its_refusal(id);
     assert_eq!(said_so, Some(Notice::NotChanged(thread, command, why)));
     assert_eq!(trial.files(), [""; 0]);
+}
+
+#[test]
+fn a_change_before_it_went_is_all_that_goes() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "One");
+    trial.outbox.reword(id, "Two", WRITTEN);
+    assert!(!trial.only(WRITTEN).is_reworded);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(id, archived, WRITTEN);
+    trial.outbox.reword(id, "Three", WRITTEN);
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    assert!(!trial.only(WRITTEN).is_reworded, "that one never came");
+}
+
+#[test]
+fn what_an_older_app_left_is_still_sent() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "Keep the old tests");
+    let (_, start) = trial.start("Fix the race");
+    let change = |id: MessageId, change: &dyn Fn(&mut serde_json::Value)| {
+        let file = folder(&trial.home).join(format!("{id}.json"));
+        let mut old = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        change(&mut old);
+        fs::write(&file, old.to_string()).unwrap();
+    };
+    let gateway = trial.gateway();
+    change(id, &|old| {
+        old["owed"] = "edit".into();
+        old["to"]["thread"]["after"] = 4.into();
+        old["is_left_over"] = false.into();
+        old.as_object_mut().unwrap().remove("is_reworded").unwrap();
+    });
+    change(start, &|old| {
+        let on = &mut old["to"]["new_thread"]["on"];
+        let chosen = std::mem::replace(on, serde_json::json!(Where::Computer { id: gateway }));
+        old["chosen"] = chosen;
+        old.as_object_mut().unwrap().remove("shown_on").unwrap();
+    });
+    trial.reopen();
+    let errands = trial.next(WRITTEN + MINUTE);
+    let mut went: Vec<_> = errands
+        .iter()
+        .map(|it| (it.id, it.is_reworded, it.owed))
+        .collect();
+    went.sort_by_key(|(it, ..)| *it != id);
+    assert_eq!(went, [(id, true, None), (start, false, None)]);
 }
 
 #[test]
@@ -756,7 +721,7 @@ fn what_you_remove_is_removed_there_too_unless_it_never_went() {
     trial.outbox.remove(id, WRITTEN);
     assert_eq!(trial.files(), [""; 0]);
 
-    for outcome in [Some(as_written()), Some(Outcome::Unsure), None] {
+    for outcome in [Some(arrived()), Some(Outcome::Unsure), None] {
         let id = trial.say(thread, "Between us");
         trial.only(WRITTEN);
         trial.outbox.remove(id, WRITTEN);
@@ -880,7 +845,7 @@ fn a_new_thread_that_never_went_or_is_there_isnt_the_outboxs_to_put_away() {
 }
 
 #[test]
-fn what_you_change_in_a_thread_that_did_start_is_told_by_its_real_id() {
+fn what_you_change_in_a_thread_that_did_start_is_changed_there() {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
     let mut real = trial.outbox.all[0].listed().unwrap();
@@ -888,19 +853,9 @@ fn what_you_change_in_a_thread_that_did_start_is_told_by_its_real_id() {
     trial.bench.index.threads.insert(thread, real);
     trial.only(WRITTEN);
     trial.outbox.reword(id, "Fix the tests", WRITTEN);
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     let edit = trial.only(WRITTEN);
-    let first = MessageId::made_at(3);
-    let log = [message(2, first, Some(trial.here), "Fix the race")];
-    let there = edit.read(&log, &mut Since::default());
-    let as_written = false;
-    assert_eq!(
-        there,
-        Some(There {
-            message: first,
-            as_written
-        })
-    );
+    assert_eq!((edit.id, edit.is_reworded), (id, true));
 }
 
 #[test]
@@ -909,7 +864,7 @@ fn what_arrived_isnt_written_again_when_the_gateway_moves() {
     let thread = trial.thread();
     let id = trial.say(thread, "Between us");
     trial.only(WRITTEN);
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     trial.outbox.tidy(&trial.bench.index, device(8), WRITTEN);
     assert_eq!(trial.files(), [""; 0]);
 }
@@ -965,7 +920,7 @@ fn what_was_held_goes_once_the_one_before_it_did() {
     trial.outbox.send_now(ids[0], &trial.bench.index, WRITTEN);
     for id in ids {
         assert_eq!(trial.only(WRITTEN).id, id);
-        trial.outbox.went(id, as_written(), WRITTEN);
+        trial.outbox.went(id, arrived(), WRITTEN);
     }
     assert!(trial.outbox.not_sent().is_empty());
 }
@@ -985,7 +940,7 @@ fn what_was_held_in_another_thread_stays() {
     }
     trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
     trial.only(WRITTEN);
-    trial.outbox.went(first, as_written(), WRITTEN);
+    trial.outbox.went(first, arrived(), WRITTEN);
     assert_eq!(trial.outbox.not_sent(), [other].into());
     assert_eq!(trial.outbox.waiting(trial.gateway()), 1);
 }
@@ -1116,7 +1071,7 @@ fn a_new_thread_shows_until_the_real_one_does() {
     let mut real = shown.clone();
     real.summary.seq = 2;
     trial.only(WRITTEN);
-    trial.outbox.went(id, as_written(), WRITTEN);
+    trial.outbox.went(id, arrived(), WRITTEN);
     trial.outbox.show(&mut trial.bench.index);
     assert!(trial.bench.index.threads.contains_key(&thread));
     trial.bench.index.threads.insert(thread, real.clone());
@@ -1160,21 +1115,6 @@ fn a_new_thread_goes_away_when_you_remove_it() {
 }
 
 #[test]
-fn a_thread_that_did_start_is_known_by_its_first_message() {
-    let mut trial = Trial::new();
-    let (thread, _) = trial.start("Fix the race");
-    let mut real = trial.outbox.all[0].listed().unwrap();
-    real.summary.seq = 2;
-    trial.bench.index.threads.insert(thread, real);
-    trial.reopen();
-    let errand = trial.only(WRITTEN + 90 * MINUTE);
-    assert!(errand.is_there);
-    let first = |device| message(2, MessageId::made_at(3), device, "Fix the race");
-    let ours = judge(&errand, &[first(Some(trial.here))]);
-    assert_eq!(ours, Some(as_written()));
-}
-
-#[test]
 fn a_row_says_whom_it_waits_for() {
     let mut trial = Trial::new();
     let thread = trial.thread();
@@ -1195,7 +1135,7 @@ fn a_row_says_whom_it_waits_for() {
     assert_eq!(waits(&trial, false), None);
 }
 
-fn slow_start(outcome: Outcome) -> (Trial, ThreadId, MessageId, Listed) {
+fn slow_start() -> (Trial, ThreadId, MessageId, Listed) {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
     let mut real = trial.outbox.all[0].listed().unwrap();
@@ -1204,46 +1144,40 @@ fn slow_start(outcome: Outcome) -> (Trial, ThreadId, MessageId, Listed) {
     trial.outbox.went(id, Outcome::Unsure, WRITTEN + MINUTE);
     let late = WRITTEN + 11 * MINUTE;
     trial.only(late);
-    trial.outbox.went(id, outcome, late);
+    trial.outbox.went(id, Outcome::Unsure, late);
     (trial, thread, id, real)
 }
 
 #[test]
 fn a_new_thread_that_takes_long_to_start_still_waits() {
-    let (mut trial, thread, id, _) = slow_start(Outcome::Unsure);
+    let (mut trial, thread, id, _) = slow_start();
     assert_eq!(trial.row(thread).not_sent, None);
     let errand = trial.only(WRITTEN + 40 * MINUTE);
-    assert_eq!((errand.id, judge(&errand, &[])), (id, None));
+    assert_eq!(errand.id, id);
 }
 
 #[test]
-fn a_thread_that_started_late_has_arrived_whatever_its_log_says() {
-    for outcome in [Outcome::Unsure, Outcome::NotSent(NotSent::LeftOver)] {
-        let (mut trial, thread, id, real) = slow_start(outcome);
-        trial.bench.index.threads.insert(thread, real);
-        let later = WRITTEN + 12 * MINUTE;
-        let errand = trial.only(later);
-        assert!(trial.outbox.not_sent().is_empty());
-        let outcome = judge(&errand, &[]);
-        assert_eq!(outcome, Some(as_written()));
-        trial.outbox.went(id, outcome.unwrap(), later);
-        assert_eq!(trial.files(), [""; 0]);
-    }
+fn a_thread_that_started_late_isnt_called_unsent() {
+    let (mut trial, thread, id, real) = slow_start();
+    trial.bench.index.threads.insert(thread, real);
+    let later = WRITTEN + 12 * MINUTE;
+    assert_eq!(trial.only(later).id, id);
+    assert!(trial.outbox.not_sent().is_empty());
+    trial.outbox.went(id, arrived(), later);
+    assert_eq!(trial.files(), [""; 0]);
 }
 
 #[test]
 fn removing_a_start_that_takes_long_still_counts_if_it_starts() {
-    for outcome in [Outcome::Unsure, Outcome::NotSent(NotSent::LeftOver)] {
-        let (mut trial, thread, id, real) = slow_start(outcome);
-        trial.outbox.remove(id, WRITTEN + 11 * MINUTE);
-        trial.bench.index.threads.insert(thread, real);
-        let errand = trial.only(WRITTEN + 12 * MINUTE);
-        assert_eq!(
-            errand.owed,
-            Some(Owed::Archive),
-            "it runs although it was removed"
-        );
-    }
+    let (mut trial, thread, id, real) = slow_start();
+    trial.outbox.remove(id, WRITTEN + 11 * MINUTE);
+    trial.bench.index.threads.insert(thread, real);
+    let errand = trial.only(WRITTEN + 12 * MINUTE);
+    assert_eq!(
+        errand.owed,
+        Some(Owed::Archive),
+        "it runs although it was removed"
+    );
 }
 
 #[test]
@@ -1279,19 +1213,12 @@ fn an_edit_to_a_held_message_that_did_arrive_isnt_lost_by_send() {
         .outbox
         .send_now(second, &trial.bench.index, WRITTEN + 2000);
     let errand = trial.only(WRITTEN + 3000);
-    let own = Some(errand.own);
-    let elsewhere = Some(device(77));
-    let another = MessageId::made_at(3);
-    let mut log = vec![message(5, second, own, "Delete it")];
+    assert_eq!((errand.id, errand.is_reworded), (second, true));
     assert_eq!(
-        judge(&errand, &log),
-        Some(Outcome::Arrived { as_written: false })
+        errand.seen(),
+        Some(9),
+        "what was seen when they pressed Send"
     );
-    log[0] = message(5, another, elsewhere, "Seen before Send was pressed");
-    assert_eq!(judge(&errand, &log), None);
-    log.push(message(10, another, elsewhere, "Not seen"));
-    let moved_on = Outcome::NotSent(NotSent::MovedOn);
-    assert_eq!(judge(&errand, &log), Some(moved_on));
 }
 
 #[test]
@@ -1310,7 +1237,7 @@ fn what_was_held_isnt_blamed_on_one_that_went_or_was_removed() {
         } else {
             trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
             trial.only(WRITTEN);
-            trial.outbox.went(first, as_written(), WRITTEN);
+            trial.outbox.went(first, arrived(), WRITTEN);
             trial.next(WRITTEN + MINUTE);
         }
         let said = trial.row(thread).not_sent;
@@ -1347,4 +1274,105 @@ fn a_thread_put_away_while_offline_shows_nowhere_and_counts_nowhere() {
         []
     );
     assert!(!trial.outbox.show(&mut trial.bench.index));
+}
+
+fn no() -> Outcome {
+    Outcome::NotSent(NotSent::Refused("the disk is full".into()))
+}
+
+#[test]
+fn a_refusal_says_nothing_about_an_earlier_try_that_wasnt_answered() {
+    for quits in [false, true] {
+        let mut trial = Trial::new();
+        let thread = trial.thread();
+        let id = trial.say(thread, "Delete it");
+        trial.only(WRITTEN);
+        trial.outbox.went(id, Outcome::Unsure, WRITTEN);
+        trial.only(WRITTEN + MINUTE);
+        trial.outbox.went(id, no(), WRITTEN + MINUTE);
+        if quits {
+            trial.reopen();
+        }
+        trial.outbox.remove(id, WRITTEN + MINUTE);
+        let errand = trial.only(WRITTEN + MINUTE);
+        assert_eq!((errand.id, errand.owed), (id, Some(Owed::Remove)));
+    }
+}
+
+#[test]
+fn a_start_put_away_is_remembered_while_a_device_that_may_have_it_is_off() {
+    let mut trial = Trial::new();
+    let (thread, id) = trial.start("Fix the race");
+    let (here, off) = (trial.gateway(), device(9));
+    let index = &mut trial.bench.index;
+    let (its, info) = (
+        index.state.devices[&here].clone(),
+        index.workers[&here].clone(),
+    );
+    index.state.devices.insert(off, its);
+    index.workers.insert(off, info);
+    trial.only(WRITTEN);
+    trial.outbox.went(id, Outcome::Unsure, WRITTEN);
+    trial.bench.index.workers.get_mut(&off).unwrap().online = false;
+    let index = &trial.bench.index;
+    assert!(trial.outbox.put_away(thread, &archive(), index, WRITTEN));
+    let day = 24 * 60 * MINUTE;
+    trial.outbox.tidy(&trial.bench.index, here, WRITTEN + day);
+    assert_eq!(trial.files().len(), 1, "it may start once it's back");
+    trial
+        .outbox
+        .tidy(&trial.bench.index, here, WRITTEN + 31 * day);
+    assert_eq!(trial.files(), [""; 0]);
+}
+
+#[test]
+fn a_gateway_that_forgets_where_a_start_went_is_told_the_device() {
+    let mut trial = Trial::new();
+    let (_, id) = trial.start("Fix the race");
+    trial.bench.index.remembers_starts = false;
+    let here = trial.gateway();
+    let goes_to = |errand: Errand| match errand.to {
+        To::NewThread(start) => start.on,
+        To::Thread { .. } => panic!(),
+    };
+    let named = Where::Computer { id: here };
+    assert_eq!(goes_to(trial.only(WRITTEN)), named);
+    trial.reopen();
+    trial.bench.index.remembers_starts = true;
+    assert_eq!(
+        goes_to(trial.only(WRITTEN + MINUTE)),
+        named,
+        "it may be there"
+    );
+    let To::NewThread(start) = &trial.outbox.get(id).unwrap().to else {
+        panic!()
+    };
+    assert_eq!(start.on, Where::Anywhere, "what they picked");
+}
+
+#[test]
+fn the_version_before_can_read_what_waits() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "Go on");
+    let file = folder(&trial.home).join(format!("{id}.json"));
+    let kept: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let to = serde_json::json!({"thread": {"thread": thread, "after": 4, "seen": 4}});
+    assert_eq!(kept["to"], to);
+}
+
+#[test]
+fn what_an_older_app_left_as_yours_to_send_stays_yours() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "Go on");
+    let file = folder(&trial.home).join(format!("{id}.json"));
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    old["is_left_over"] = true.into();
+    fs::write(&file, old.to_string()).unwrap();
+    trial.reopen();
+    assert!(trial.next(WRITTEN).is_empty());
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    trial.reopen();
+    assert_eq!(trial.only(WRITTEN).id, id);
 }

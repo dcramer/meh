@@ -128,6 +128,11 @@ impl From<Failure> for Problem {
             | FailureKind::TooOld
             | FailureKind::NotARepository
             | FailureKind::NoModel
+            | FailureKind::Archived
+            | FailureKind::Asked
+            | FailureKind::MovedOn
+            | FailureKind::NoMessage
+            | FailureKind::Taken
             | FailureKind::Other => Exit::Failed,
         };
         Self::new(exit, words)

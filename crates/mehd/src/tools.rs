@@ -6,6 +6,7 @@ mod search;
 use crate::{
     adapter::Work,
     desk::Desk,
+    log_error,
     mcp::Refusal,
     names::{self, Named},
     new_thread, now_ms,
@@ -13,6 +14,7 @@ use crate::{
     runner::{HostCall, SessionSetup},
     traced,
     words::{self, say},
+    worker::Said,
     worktree,
 };
 use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, definitions};
@@ -184,25 +186,41 @@ impl Tools {
                     title: worker.summary(thread).map_err(say)?.title,
                 };
                 let content = vec![Block::text(introduced(&from, &message))];
-                let from = Some(from);
+                let (id, from) = (Some(MessageId::made_at(now_ms())), Some(from));
                 let why = if listed.worker == desk.own() {
-                    worker.pass_on(to, content, from).await.map_err(say)?;
+                    let said = Said {
+                        id,
+                        from,
+                        ..Said::new(content, None)
+                    };
+                    worker.hear(to, said).await.map_err(say)?;
                     worker.summary(to).map_err(say)?.waits_for_you
                 } else {
-                    let id = None;
-                    let command = ThreadCommand::Send { id, content, from };
-                    let left = desk.ask(ask::Thread {
+                    let command = ThreadCommand::Send {
+                        id,
+                        content,
+                        from,
+                        seen: None,
+                    };
+                    let asked = ask::Thread {
                         thread: to,
                         command,
-                    });
-                    left.await?.and_then(|left| left.waits_for_you)
+                    };
+                    let left = match desk.hears_once(to, listed.project).await {
+                        true => desk.ask_until_answered(asked).await?,
+                        false => desk.ask(asked).await?,
+                    };
+                    left.and_then(|left| left.waits_for_you)
                 };
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
                     message,
                 };
-                worker.record(thread, told).await.map_err(say)?;
+                log_error(
+                    "couldn't note what a thread was told",
+                    worker.record(thread, told).await,
+                );
                 Ok(sent(why))
             }
             "wait" => {
@@ -796,6 +814,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         }),
         title: start.title,
         notes: Notes::new(),
+        message: None,
     };
     let thread = new.id;
     let title = new
@@ -811,7 +830,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             start: Box::new(new),
             from,
         };
-        computer = match desk.ask(ask).await {
+        computer = match desk.ask_until_answered(ask).await {
             Ok(picked) => picked,
             Err(why) => {
                 let wanted = start.on.as_deref().unwrap_or_default();
@@ -823,8 +842,11 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         thread,
         title: title.clone(),
     };
-    worker.record(parent, kind).await.map_err(say)?;
-    let all = everyone(desk, parent).await?;
+    log_error(
+        "couldn't note that a subthread started",
+        worker.record(parent, kind).await,
+    );
+    let all = everyone(desk, parent).await.unwrap_or_default();
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;

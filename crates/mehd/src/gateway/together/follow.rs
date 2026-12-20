@@ -52,6 +52,7 @@ pub fn follow(view: &mut View) {
         members: _,
         projects: _,
         skills: _,
+        threads: _,
         usage: _,
     } = view.parts();
     agents::follow(view);

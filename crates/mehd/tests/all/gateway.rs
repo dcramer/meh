@@ -81,6 +81,7 @@ mod models;
 mod new_projects;
 mod news;
 mod notifications;
+mod once;
 mod receipts;
 mod requests;
 mod restarting;
@@ -732,6 +733,7 @@ impl Remote {
             sender: None,
             title: None,
             notes: Default::default(),
+            message: None,
         };
         let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
         assert_eq!(id, start.id);
@@ -749,6 +751,7 @@ impl Remote {
 
     async fn send(&self, thread: ThreadId, text: &str) -> Result<Value, ClientError> {
         let command = ThreadCommand::Send {
+            seen: None,
             id: Some(MessageId::made_at(1)),
             content: vec![Block::text(text)],
             from: None,
@@ -981,6 +984,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         sender: None,
         title: None,
         notes: Default::default(),
+        message: None,
     };
     let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
     let why = gone.unwrap_err().to_string();
@@ -1244,7 +1248,8 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     };
 
     act(0, "start").await.unwrap();
-    assert!(act(0, "start").await.is_err(), "it was started already");
+    act(0, "start").await.unwrap();
+    assert!(act(0, "here").await.is_err(), "it was started already");
     let id: ThreadId = ids[0].to_string().parse().unwrap();
     let own = worker.summary(id).unwrap();
     assert_eq!((own.title.as_str(), own.parent), ("Fix the footer", None));
@@ -1807,6 +1812,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         sender: None,
         title: Some("Parent".into()),
         notes: Default::default(),
+        message: None,
     };
     let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
     let folder = here.worker().local(parent).unwrap().worktree.path;
@@ -1980,6 +1986,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     meh_testing::until(async || told(&here, parent), is_told_again).await;
     there.worker().put_off_turns(false);
     tell(ThreadCommand::Send {
+        seen: None,
         id: None,
         content: vec![Block::text("Go on")],
         from: None,
@@ -2099,6 +2106,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         sender: None,
         title: None,
         notes: Default::default(),
+        message: None,
     };
     let refused = async |on: Where| {
         let result = remote.app.post::<ThreadId>("/v1/threads", &start(on)).await;
@@ -2125,7 +2133,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     .await;
     let why = "Codex is only for Work projects";
     assert_eq!(refused(Where::Anywhere).await, why);
-    assert_eq!(direct().await, why);
+    assert_eq!(direct().await, why.into());
 
     told(its(None), |state| {
         state.profiles.values().all(|it| it.group.is_none())
@@ -2141,7 +2149,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     .await;
     let why = "gpu-01 is only for Work projects";
     assert_eq!(refused(own.clone()).await, why);
-    assert_eq!(direct().await, why);
+    assert_eq!(direct().await, why.into());
 
     let project = Op::ProjectGroup {
         id: remote.project,
@@ -2920,6 +2928,7 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
         .post::<Value>(
             &path,
             &ThreadCommand::Send {
+                seen: None,
                 id: None,
                 content,
                 from: None,

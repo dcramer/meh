@@ -47,6 +47,8 @@ pub struct ThreadsThere {
     pub hold: Option<Hold>,
     pub line: Option<Line>,
     pub branches: BTreeMap<ThreadId, String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hears_once: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

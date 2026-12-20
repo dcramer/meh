@@ -19,7 +19,7 @@ use crate::{
     runner::{DurableOutput, EphemeralOutput, SessionOutput},
     store::{
         Change, Local, Store, StoreError,
-        inbox::{self as items, Body, GoesOn, Id, ItemChange, NewItem},
+        inbox::{self as items, Body, GoesOn, Id, ItemChange, Known, NewItem},
     },
     traced::Traced,
     worktree,
@@ -311,6 +311,11 @@ impl Actor {
             command => command,
         };
         let written = self.write_unsaved();
+        if let Command::Send { id, .. } = &command
+            && self.knows(*id)?
+        {
+            return Ok(());
+        }
         match command {
             Command::Interrupt(why) => return self.interrupt(why).await,
             Command::ToolDone | Command::Ready => return Ok(()),
@@ -322,16 +327,17 @@ impl Actor {
                 content,
                 device,
                 from,
+                seen,
                 traceparent,
-            } => self.hear(id, content, device, from, traceparent)?,
-            Command::Edit { message, content } => {
+            } => {
                 if content.is_empty() {
                     return Err(WorkerError::Empty);
                 }
-                let id = message;
-                self.log(EventKind::MessageEdited { id, content })?;
+                self.is_in_time(device, seen)?;
+                self.hear(id, content, device, from, traceparent)?;
             }
-            Command::Remove(id) => self.log(EventKind::MessageRemoved { id })?,
+            Command::Edit { message, content } => self.reword(message, content)?,
+            Command::Remove(id) => self.take_back(id)?,
             Command::Move { message, before } if before != Some(message) => {
                 let id = message;
                 self.log(EventKind::MessageMoved { id, before })?;
@@ -468,6 +474,46 @@ impl Actor {
         Ok(())
     }
 
+    fn knows(&self, id: Option<MessageId>) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.knows(self.thread, id))?)
+    }
+
+    fn is_in_time(&self, writer: Option<DeviceId>, seen: Option<u64>) -> Result<()> {
+        let Some((writer, seen)) = writer.zip(seen) else {
+            return Ok(());
+        };
+        let (store, open) = (&self.shared.store, self.summary.question);
+        let why = store.with(|store| store.too_late(self.thread, seen, writer, open))?;
+        why.map_or(Ok(()), |why| Err(WorkerError::TooLate(why)))
+    }
+
+    fn reword(&mut self, id: MessageId, content: Vec<Block>) -> Result<()> {
+        if content.is_empty() {
+            return Err(WorkerError::Empty);
+        }
+        if !self.knows(Some(id))? {
+            return Err(WorkerError::NoMessage);
+        }
+        let store = &self.shared.store;
+        if store.with(|store| store.says(self.thread, id, &content))? {
+            return Ok(());
+        }
+        self.log(EventKind::MessageEdited { id, content })
+    }
+
+    fn take_back(&mut self, id: MessageId) -> Result<()> {
+        let store = &self.shared.store;
+        match store.with(|store| store.message(self.thread, id))? {
+            Known::TakenBack => Ok(()),
+            Known::Came => self.log(EventKind::MessageRemoved { id }),
+            Known::Never => self.commit(Change {
+                items: vec![ItemChange::TakeBack(id)],
+                ..Change::default()
+            }),
+        }
+    }
+
     fn hear(
         &mut self,
         id: Option<MessageId>,
@@ -476,15 +522,6 @@ impl Actor {
         from: Option<Sender>,
         traceparent: Option<String>,
     ) -> Result<()> {
-        if content.is_empty() {
-            return Err(WorkerError::Empty);
-        }
-        let store = &self.shared.store;
-        if let Some(id) = id
-            && store.with(|store| store.has_message(self.thread, id))?
-        {
-            return Ok(());
-        }
         let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();
         let resumes = from_a_person && (needs_sign_in || self.summary.goes_on_when_told());

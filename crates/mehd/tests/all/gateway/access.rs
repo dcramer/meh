@@ -265,6 +265,7 @@ async fn a_phone_reads_starts_and_answers_threads() {
         sender: None,
         title: None,
         notes: Default::default(),
+        message: None,
     };
     let thread: ThreadId = phone.post("/v1/threads", &start).await.unwrap();
     let is_listed = async || remote.net.gateway.index().threads.contains_key(&thread);

@@ -196,6 +196,7 @@ impl Bench {
 
     pub async fn thread(&self, worker: &Worker, text: &str) -> ThreadId {
         let new = NewThread {
+            message: None,
             is_chat: false,
             id: ThreadId::made_at(1),
             title: None,

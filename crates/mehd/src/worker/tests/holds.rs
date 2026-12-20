@@ -217,7 +217,7 @@ async fn a_sender_hears_at_once_that_its_first_message_past_the_limit_waits() {
     let mut bench = Bench::new();
     let thread = bench.out_of_turns().await;
     let content = vec![Block::text("two")];
-    let sent = bench.worker.pass_on(thread, content, None);
+    let sent = bench.worker.send(thread, content, None);
     sent.await.unwrap();
     let at_once = bench.worker.summary(thread).unwrap().waits_for_you;
     assert_eq!(at_once, Some(OutOfTurns));

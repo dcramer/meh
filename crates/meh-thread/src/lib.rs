@@ -1,5 +1,6 @@
 mod facts;
 mod hold;
+mod late;
 mod letting_go;
 mod next;
 mod pull_request;
@@ -7,6 +8,7 @@ mod waits;
 
 pub use facts::{Decided, Fact, Known, decides};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
+pub use late::{TooLate, too_late};
 pub use letting_go::may_let_go;
 pub use next::{
     Account, Arrival, Coming, Item, MOST_WAKES, Next, State, Thread, Told, What, arrives, coming,

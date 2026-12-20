@@ -44,6 +44,7 @@ mod histories;
 mod holds;
 mod news;
 mod older;
+mod once;
 mod output;
 mod places;
 mod resting;
@@ -718,6 +719,7 @@ impl Bench {
 
     fn new_thread(&self, text: &str) -> NewThread {
         NewThread {
+            message: None,
             is_chat: false,
             id: ThreadId::made_at(now_ms()),
             title: None,
@@ -1136,7 +1138,11 @@ async fn a_message_sent_again_after_a_lost_reply_arrives_once() {
     let (id, person) = (MessageId::made_at(1), Some(DeviceId::made_at(1)));
     let send = |worker: Worker, id, text: &str| {
         let content = vec![Block::text(text)];
-        async move { worker.send_once(thread, id, content, person).await }
+        let said = Said {
+            id,
+            ..Said::new(content, person)
+        };
+        async move { worker.hear(thread, said).await }
     };
     send(bench.worker.clone(), Some(id), "two").await.unwrap();
     bench.started().await;
@@ -1482,6 +1488,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     };
     let content = vec![Block::text("one too many")];
     let send = Command::Send {
+        seen: None,
         id: None,
         content: content.clone(),
         device: None,
@@ -1793,7 +1800,6 @@ async fn a_queued_message_can_be_changed_or_taken_back() {
     let better = vec![Block::text("two, but better")];
     worker.edit(thread, ids[0], better).await.unwrap();
     worker.remove(thread, ids[1]).await.unwrap();
-    assert!(worker.remove(thread, ids[1]).await.is_err());
     bench.restart();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -3869,13 +3875,19 @@ async fn a_full_disk_stops_the_turn_and_nothing_said_is_lost() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    bench.tell(thread, "two").await;
+    let two = Said {
+        id: Some(MessageId::made_at(2)),
+        ..Said::new(vec![Block::text("two")], Some(DeviceId::made_at(1)))
+    };
+    bench.worker.hear(thread, two.clone()).await.unwrap();
     fill_the_disk(&bench);
     let words = long_words();
     bench.fake.say(words.clone());
     let content = vec![Block::text("three ".repeat(2000))];
     let sent = bench.worker.send(thread, content, None).await;
     assert_eq!(sent.unwrap_err().to_string(), "the disk is full");
+    let again = bench.worker.hear(thread, two).await;
+    again.expect("it came before the disk was full");
 
     make_room(&bench).await;
     assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
