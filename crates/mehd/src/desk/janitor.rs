@@ -90,10 +90,7 @@ impl Desk {
         loop {
             log_error("couldn't clean up old folders", self.clean_folders().await);
             log_error("couldn't clean up after chats", self.clean_chats().await);
-            log_error(
-                "couldn't clean up old files",
-                self.clean_files(now_ms()).await,
-            );
+            log_error("couldn't clean up old files", self.clean_files().await);
             log_error(
                 "couldn't clean up after extensions",
                 self.tidy_extensions().await,
@@ -221,18 +218,30 @@ impl Desk {
             }
         }
         let folder = self.home().chat_repositories();
-        let clean = move || remove_unused(&folder, &used);
+        let clean = move || {
+            remove_unused(&folder, |one| {
+                (!used.contains(one)).then_some(MAY_BE_STARTING)
+            })
+        };
         Ok(meh_telemetry::blocking(clean).await??)
     }
 
-    pub async fn clean_files(&self, now_ms: u64) -> Result<(), WorkerError> {
-        let all = self.worker().all()?;
-        let stays = all
-            .iter()
-            .filter(|(_, (_, summary))| !may_let_go(summary, now_ms));
+    pub async fn clean_files(&self) -> Result<(), WorkerError> {
         let files = self.home().files();
-        let used = stays.map(|(thread, _)| files.of(*thread)).collect();
-        let clean = move || remove_unused(files.folder(), &used);
+        let (mut used, mut over) = (HashSet::new(), HashSet::new());
+        for (thread, (_, summary)) in self.worker().all()? {
+            let has_no_folder = self.worker().local(thread)?.removed;
+            match summary.archived.is_some() && has_no_folder {
+                true => over.insert(files.of(thread)),
+                false => used.insert(files.of(thread)),
+            };
+        }
+        let clean = move || {
+            remove_unused(files.folder(), |one| match over.contains(one) {
+                true => Some(Duration::from_millis(KEEP_FOLDER_MS)),
+                false => (!used.contains(one)).then_some(MAY_BE_STARTING),
+            })
+        };
         Ok(meh_telemetry::blocking(clean).await??)
     }
 
@@ -291,16 +300,22 @@ impl Desk {
     }
 }
 
-fn remove_unused(folder: &Path, used: &HashSet<PathBuf>) -> std::io::Result<()> {
+fn remove_unused(
+    folder: &Path,
+    goes_after: impl Fn(&Path) -> Option<Duration>,
+) -> std::io::Result<()> {
     let all = match std::fs::read_dir(folder) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         all => all?,
     };
     for one in all {
         let one = one?;
+        let Some(after) = goes_after(&one.path()) else {
+            continue;
+        };
         let made = one.metadata()?.modified()?;
-        let is_new = made.elapsed().is_ok_and(|age| age < MAY_BE_STARTING);
-        if !is_new && !used.contains(&one.path()) {
+        let is_new = made.elapsed().is_ok_and(|age| age < after);
+        if !is_new {
             std::fs::remove_dir_all(one.path())?;
         }
     }

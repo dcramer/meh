@@ -76,6 +76,20 @@ impl Files {
         self.of(thread).join(parcel.to_string())
     }
 
+    pub fn share(&self, thread: ThreadId, with: &str, path: &Path) -> io::Result<PathBuf> {
+        if !self.0.canonicalize().is_ok_and(|all| path.starts_with(all)) {
+            return Ok(path.to_owned());
+        }
+        let from = path.parent().and_then(Path::file_name).unwrap_or_default();
+        let folder = self.of(thread).join(with).join(from);
+        let own = folder.join(path.file_name().unwrap_or_default());
+        make(&folder)?;
+        match std::fs::hard_link(path, &own) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+            _ => Ok(own),
+        }
+    }
+
     pub fn forget_parcel(&self, thread: ThreadId, parcel: ParcelId) {
         let _ = remove_dir_all(self.of_parcel(thread, parcel));
     }

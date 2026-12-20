@@ -230,7 +230,9 @@ impl Tools {
                 );
                 let from = Some(from);
                 let why = if listed.worker == desk.own() {
-                    let content = shown.iter().cloned().chain([words]).collect();
+                    let with = id.map(|id| id.to_string()).unwrap_or_default();
+                    let its = desk.share_files(to, &with, &files)?;
+                    let content = its.into_iter().chain([words]).collect();
                     let said = Said {
                         id,
                         from,
@@ -1024,7 +1026,8 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         .unwrap_or_else(|| gist::title(&new.content));
     let mut computer = desk.own();
     if on == here {
-        new.content.splice(0..0, shown.iter().cloned());
+        let its = desk.share_files(thread, &thread.to_string(), &files)?;
+        new.content.splice(0..0, its);
         desk.start(new, None, None, None).await?;
     } else {
         let from = desk.commits(parent).await?;

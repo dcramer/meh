@@ -12,7 +12,8 @@ use meh_proto::{
     folder::{Found, Look},
     id::ParcelId,
 };
-use std::{fs, path::Path};
+use mehd::worker::{Cleanup, OnUnsaved};
+use std::{fs, path::Path, time::SystemTime};
 
 const TASK: &str = "Look at the build";
 
@@ -240,38 +241,91 @@ async fn files_come_once_when_the_answer_is_lost() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn received_files_go_30_days_after_archiving() {
-    const DAY: u64 = 24 * 60 * 60 * 1000;
+async fn received_files_go_with_the_worktree() {
     let office = linked().await;
     let there = office.remote.desk.clone();
     let own = folder_of(&office.own, office.parent);
     fs::write(own.join("app.bin"), "built").unwrap();
     let child = child_of(&office, json!(["app.bin"])).await;
-    settled(there.worker()).await;
+    let worker = there.worker();
+    settled(worker).await;
     let all = received(&office);
     let its = all.join(child.to_string());
     let cut_off = all.join("coming-1");
     fs::create_dir(&cut_off).unwrap();
-    let clean = async |now_ms| there.clean_files(now_ms).await.unwrap();
+    let clean = async || there.clean_files().await.unwrap();
 
     was_made_yesterday(&its);
-    clean(1000 * DAY).await;
+    clean().await;
     assert!(its.exists(), "its thread isn't archived");
     assert!(cut_off.exists(), "it may still be coming");
     was_made_yesterday(&cut_off);
-    clean(0).await;
+    clean().await;
     assert!(!cut_off.exists());
 
-    let worker = there.worker();
+    fs::write(folder_of(&there, child).join("unsaved"), "").unwrap();
     worker.archive(child, Archived::ByHand).await.unwrap();
-    let archived_at = worker.summary(child).unwrap().archived_at_ms.unwrap();
-    clean(archived_at + 30 * DAY - 1).await;
-    worker.pin(child, true).await.unwrap();
-    clean(archived_at + 30 * DAY).await;
-    assert!(its.exists(), "too early, and then it was pinned");
-    worker.pin(child, false).await.unwrap();
-    clean(archived_at + 30 * DAY).await;
+    let kept = worker.clean(child, None, None, OnUnsaved::Keep).await;
+    assert_eq!(kept.unwrap(), Cleanup::Kept);
+    clean().await;
+    assert!(its.exists(), "its worktree is still there");
+    let removed = worker.clean(child, None, None, OnUnsaved::Save).await;
+    assert_eq!(removed.unwrap(), Cleanup::Removed);
+    let folder = fs::File::open(&its).unwrap();
+    folder.set_modified(SystemTime::now()).unwrap();
+    clean().await;
+    assert!(
+        its.exists(),
+        "a file just came, so its message is on the way"
+    );
+    was_made_yesterday(&its);
+    clean().await;
     assert!(!its.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_passed_on_stays_until_all_who_have_it_are_archived() {
+    use std::os::unix::fs::MetadataExt as _;
+    let office = linked().await;
+    let own = folder_of(&office.own, office.parent);
+    let worker = office.own.worker();
+    let files = office.own.home().0.join("files");
+    let got = files.join(office.parent.to_string()).join("one");
+    fs::create_dir_all(&got).unwrap();
+    let got = got.canonicalize().unwrap().join("app.bin");
+    fs::write(&got, "built").unwrap();
+
+    fs::write(own.join("note"), "").unwrap();
+    let with = json!({"prompt": TASK, "files": [got, "note"]});
+    let started = soon(office.uses("thread_start", with)).await.unwrap();
+    started.unwrap();
+    let all = worker.all().unwrap().into_keys();
+    let child = all.into_iter().find(|id| *id != office.parent).unwrap();
+    let tell = json!({"thread": child, "message": "Again", "files": [got]});
+    let sent = soon(office.uses("thread_send", tell)).await.unwrap();
+    assert_eq!(sent.unwrap(), "Sent.");
+    settled(worker).await;
+    let [passed_on, note] = &paths_said(&office.own, child, 0)[..] else {
+        panic!("it has both")
+    };
+    assert_eq!(*note, own.join("note").canonicalize().unwrap());
+    let its = files.join(child.to_string());
+    assert!(passed_on.starts_with(&its), "{passed_on:?}");
+    let same = |path: &Path| fs::metadata(path).unwrap().ino();
+    assert_eq!(same(passed_on), same(&got), "it takes no more space");
+
+    let archive = async |thread: ThreadId| {
+        worker.archive(thread, Archived::ByHand).await.unwrap();
+        let removed = worker.clean(thread, None, None, OnUnsaved::Save).await;
+        assert_eq!(removed.unwrap(), Cleanup::Removed);
+        was_made_yesterday(&files.join(thread.to_string()));
+        office.own.clean_files().await.unwrap();
+    };
+    archive(office.parent).await;
+    assert!(!got.exists());
+    assert_eq!(fs::read_to_string(passed_on).unwrap(), "built");
+    archive(child).await;
+    assert_eq!(count(&files), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

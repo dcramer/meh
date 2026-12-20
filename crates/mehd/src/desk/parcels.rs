@@ -150,6 +150,27 @@ impl Desk {
         Ok(Sending { desk, parcel })
     }
 
+    pub fn share_files(
+        &self,
+        thread: ThreadId,
+        with: &str,
+        files: &[Found],
+    ) -> Result<Vec<Block>, String> {
+        let paths = files.iter().map(|file| file.path.as_path());
+        self.share(thread, with, paths)
+    }
+
+    fn share<'a>(
+        &self,
+        thread: ThreadId,
+        with: &str,
+        paths: impl Iterator<Item = &'a Path>,
+    ) -> Result<Vec<Block>, String> {
+        let files = self.home().files();
+        let links = paths.map(|path| link(&files.share(thread, with, path)?));
+        links.collect::<io::Result<_>>().map_err(say)
+    }
+
     fn on_offer(&self, from: ThreadId, parcel: ParcelId) -> Option<Offer> {
         let offered = self.offered().0.get(&parcel).cloned();
         offered.filter(|offer| offer.from == from)
@@ -170,8 +191,8 @@ impl Desk {
         parcel: &Parcel,
     ) -> Result<Vec<Block>, String> {
         if let Some(own) = self.on_offer(parcel.from, parcel.id) {
-            let links = own.files.iter().map(|file| link(&file.path));
-            return links.collect::<io::Result<_>>().map_err(say);
+            let paths = own.files.iter().map(|file| file.path.as_path());
+            return self.share(thread, &parcel.id.to_string(), paths);
         }
         let (files, mut names) = (self.home().files(), Names::default());
         let there = files.of_parcel(thread, parcel.id);
