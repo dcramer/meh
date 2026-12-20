@@ -1,17 +1,22 @@
-use super::{HERE, World, turn_ends};
+use super::{
+    HERE, World,
+    news::are_over,
+    pull_requests::{failed, opened},
+    turn_ends,
+};
 use crate::{
     now_ms, panels,
-    worker::{Over, Update, Worker},
+    worker::{Update, Worker},
 };
 use meh_link::{api::Report, shared::Setup};
 use meh_proto::{
     content::Block,
-    event::{Archived, Awaited, BackgroundTask, CutOff, EventKind, TurnEnd, Wait, WaitEnd},
+    event::{Archived, Awaited, BackgroundTask, CutOff, EventKind, TurnEnd, Wait},
     id::{DeviceId, MessageId, ThreadId, WaitId},
 };
 use meh_testing::soon;
+use meh_thread::Fact;
 use serde_json::json;
-use std::collections::BTreeMap;
 use tokio::sync::broadcast::Receiver;
 
 async fn is_due_with(
@@ -99,29 +104,26 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     let thread = world.thread(HERE, "One", None).await;
     let mut updates = worker.updates();
 
-    for what in [
-        Awaited::Checks,
-        Awaited::Threads {
-            threads: vec![ThreadId::made_at(7)],
-        },
-    ] {
+    let pull_request = |pr| Fact::PullRequest(Box::new(pr));
+    worker.know(thread, pull_request(opened())).await.unwrap();
+    let far = ThreadId::made_at(7);
+    let threads = vec![far];
+    for what in [Awaited::Checks, Awaited::Threads { threads }] {
+        let id = WaitId::made_at(now_ms());
+        let fact = match what {
+            Awaited::Checks => pull_request(failed(opened())),
+            _ => are_over(&[id], &[(far, 5)]),
+        };
         let wait = Wait {
-            id: WaitId::made_at(now_ms()),
+            id,
             what,
             text: "it".into(),
             until_ms: u64::MAX,
         };
-        worker.wait(thread, wait.clone()).await.unwrap();
+        worker.wait(thread, wait).await.unwrap();
         world.ends(HERE, thread, "One").await;
         assert!(!is_due(worker, thread));
-        let over = Over {
-            id: wait.id,
-            end: WaitEnd::Happened,
-            note: "It's over.".into(),
-            detail: "It came.".into(),
-            covers: BTreeMap::new(),
-        };
-        worker.waits_over(thread, vec![over]).await.unwrap();
+        worker.know(thread, fact).await.unwrap();
         let ended = |kind: &EventKind| matches!(kind, EventKind::WaitOver { .. });
         assert!(is_due_with(&mut updates, thread, ended).await);
         let started = |kind: &EventKind| *kind == EventKind::TurnStarted;

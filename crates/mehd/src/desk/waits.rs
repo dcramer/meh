@@ -1,33 +1,31 @@
 use crate::{
     desk::Desk,
     log_error, now_ms,
-    store::inbox::Seen,
     tools::{find, state, work},
     words::say,
-    worker::{
-        Over, Update, WorkerError,
-        pull_requests::{over_checks, over_review},
-    },
+    worker::{Update, WorkerError},
 };
-use meh_link::{
-    answer::{Failure, FailureKind},
-    api::Listed,
-};
+use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
-    event::{Awaited, EventKind, Wait, WaitEnd},
+    event::{Awaited, Checks, EventKind, Wait},
     id::{ThreadId, WaitId},
-    thread::{Mark, Summary, WaitsForYou},
+    thread::{Mark, Summary},
 };
+use meh_thread::{Fact, Other, Others, gave_up};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeSet, HashMap},
     time::Duration,
 };
-use tokio::sync::broadcast::{Receiver, error::RecvError};
+use tokio::{
+    sync::broadcast::{Receiver, error::RecvError},
+    task::AbortHandle,
+};
 
 const USUAL_MINUTES: f64 = 60.0;
 const MOST_MINUTES: f64 = 24.0 * 60.0;
 const LOOK: Duration = Duration::from_secs(3);
+const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 pub struct WaitFor {
@@ -47,61 +45,25 @@ enum What {
     Time,
 }
 
-struct Outcome {
-    note: String,
-    detail: String,
-    covers: BTreeMap<ThreadId, Seen>,
+struct Looking {
+    waits: BTreeSet<WaitId>,
+    rests_since: Option<u64>,
+    task: Option<AbortHandle>,
 }
 
-impl Outcome {
-    fn new(said: String) -> Self {
-        Self {
-            note: said.clone(),
-            detail: said,
-            covers: BTreeMap::new(),
-        }
-    }
+fn waits_for_its_pull_request(summary: &Summary) -> impl Iterator<Item = WaitId> {
+    let waits = summary.waits.iter();
+    let waits = waits.filter(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
+    waits.map(|wait| wait.id)
 }
 
-type Found = BTreeMap<ThreadId, Listed>;
-
-fn settled(found: &Found, asked: &BTreeSet<ThreadId>) -> bool {
-    let goes_on = |listed: &Listed| listed.summary.goes_on_by_itself();
-    found.iter().any(|(thread, listed)| {
-        needs_you(&listed.summary) || !goes_on(listed) && asked.contains(thread)
-    }) || !found.values().any(goes_on)
-}
-
-fn needs_you(summary: &Summary) -> bool {
-    let needs_someone_to_resume_it = summary.pause().is_some() && !summary.goes_on_by_itself();
-    let needs_a_person = summary
-        .waits_for_you
-        .is_some_and(WaitsForYou::needs_a_person);
-    summary.mark() == Mark::NeedsYou || needs_someone_to_resume_it || needs_a_person
-}
-
-fn covered(found: &Found) -> BTreeMap<ThreadId, Seen> {
-    let over = found
-        .iter()
-        .filter(|(_, listed)| !listed.summary.goes_on_by_itself());
-    over.map(|(thread, Listed { summary, .. })| {
-        let (line, needs_you) = (summary.seq, needs_you(summary));
-        (*thread, Seen { line, needs_you })
-    })
-    .collect()
-}
-
-fn quoted(titles: &[&str]) -> String {
+fn quoted(titles: &[String]) -> String {
     match titles {
         [] => "nothing".to_owned(),
         [one] => format!("\"{one}\""),
         [one, two] => format!("\"{one}\" and \"{two}\""),
         [one, rest @ ..] => format!("\"{one}\" and {} other threads", rest.len()),
     }
-}
-
-fn end_your_turn(text: &str) -> String {
-    format!("Waiting for {text}. End your turn now: what happens comes as your next message.")
 }
 
 impl Desk {
@@ -122,40 +84,27 @@ impl Desk {
                 if ids.contains(&thread) {
                     return Err("a thread can't wait for itself".into());
                 }
-                let found = self.look(thread, &ids).await?;
-                let asked = self.worker().waits_for_you_too(thread).map_err(say)?;
-                if settled(&found, &asked) {
-                    return Ok(self.describe_threads(thread, &found).await);
+                let mut titles = vec![];
+                for id in &ids {
+                    titles.push(find(self, thread, *id).await?.summary.title);
                 }
-                let titles: Vec<_> = found.values().map(|l| l.summary.title.as_str()).collect();
                 (Awaited::Threads { threads: ids }, quoted(&titles))
             }
             What::Checks | What::Review => {
-                let before = self.worker().summary(thread).map_err(say)?;
-                let number = before.pr.ok_or("this thread has no pull request")?.number;
-                let pr = self.pr_at_most(thread, Duration::ZERO).await?;
-                let pr = pr.ok_or("this thread has no pull request")?.is;
-                let (awaited, text) = match wait.what {
+                let pr = self.worker().summary(thread).map_err(say)?.pr;
+                let number = pr.ok_or("this thread has no pull request")?.number;
+                match wait.what {
                     What::Checks => (Awaited::Checks, format!("checks on #{number}")),
                     _ => (Awaited::Review, format!("a review of #{number}")),
-                };
-                let waits = |waits: &[Wait]| waits.iter().any(|its| its.what == awaited);
-                let now_waits = self.worker().summary(thread).map_err(say)?.waits;
-                if waits(&before.waits) && !waits(&now_waits) {
-                    return Ok(end_your_turn(&text));
                 }
-                if wait.what == What::Checks
-                    && let Some(over) = over_checks(&pr, now, now)
-                {
-                    return Ok(over);
-                }
-                (awaited, text)
             }
             What::Time if minutes < 1.5 => (Awaited::Time, "a minute".to_owned()),
             What::Time => (Awaited::Time, format!("{} minutes", minutes.round())),
         };
         let until_ms = now + (minutes * 60_000.0) as u64;
-        let ends = end_your_turn(&text);
+        let ends = format!(
+            "Waiting for {text}. End your turn now: what happens comes as your next message."
+        );
         let wait = Wait {
             id,
             what,
@@ -166,155 +115,140 @@ impl Desk {
         Ok(ends)
     }
 
-    async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, Failure> {
-        let mut found = Found::new();
-        for thread in threads {
-            found.insert(*thread, find(self, own, *thread).await?);
-        }
-        Ok(found)
-    }
-
-    async fn deleted_of(&self, own: ThreadId, threads: &[ThreadId]) -> BTreeMap<ThreadId, Seen> {
-        let mut deleted = BTreeMap::new();
-        for thread in threads {
-            let found = find(self, own, *thread).await;
-            if found.is_err_and(|error| error.kind == FailureKind::NoThread) {
-                deleted.insert(*thread, Seen::DELETED);
-            }
-        }
-        deleted
-    }
-
-    async fn describe_threads(&self, own: ThreadId, found: &Found) -> String {
-        let mut lines = vec![];
-        for (thread, listed) in found {
-            let (title, state) = (&listed.summary.title, state(&listed.summary));
-            let mut line = format!("{thread} \"{title}\": {state}");
-            if listed.worker != self.own()
-                && matches!(listed.summary.mark(), Mark::Idle | Mark::Done)
-            {
-                line = format!("{line}. {}", work(self, own, *thread, listed).await);
-            }
-            lines.push(line);
-        }
-        lines.join("\n")
-    }
-
-    async fn outcome(&self, thread: ThreadId, wait: &Wait, now: u64) -> Option<Outcome> {
-        match &wait.what {
-            Awaited::Threads { threads } => {
-                let found = match self.look(thread, threads).await {
-                    Ok(found) => found,
-                    Err(error) if error.kind == FailureKind::NoThread => {
-                        let what = capital(&wait.text);
-                        let said = format!("{what} can't be waited for: it was deleted.");
-                        let covers = self.deleted_of(thread, threads).await;
-                        return Some(Outcome {
-                            covers,
-                            ..Outcome::new(said)
-                        });
+    async fn tell_of_others(
+        &self,
+        thread: ThreadId,
+        waits: &[&Wait],
+        others: &BTreeSet<ThreadId>,
+    ) -> Result<(), WorkerError> {
+        let (mut known, mut far) = (Others::new(), vec![]);
+        for id in others {
+            let other = match find(self, thread, *id).await {
+                Ok(listed) => {
+                    let summary = &listed.summary;
+                    let is = format!("{id} \"{}\": {}", summary.title, state(summary));
+                    let other = Other::there(summary, is);
+                    let has_work = matches!(summary.mark(), Mark::Idle | Mark::Done);
+                    if has_work && listed.worker != self.own() {
+                        far.push((*id, listed));
                     }
-                    Err(_) => return None,
-                };
-                let asked = self.worker().waits_for_you_too(thread).unwrap_or_default();
-                if !settled(&found, &asked) {
-                    return None;
+                    other
                 }
-                let titles = found.values().map(|l| l.summary.title.as_str());
-                let titles = quoted(&titles.collect::<Vec<_>>());
-                let asks = found.values().find(|listed| needs_you(&listed.summary));
-                let note = match asks {
-                    Some(listed) => format!("\"{}\" needs you.", listed.summary.title),
-                    None if found.len() == 1 => format!("{titles} is finished."),
-                    None => format!("{titles} are finished."),
-                };
-                Some(Outcome {
-                    note,
-                    detail: self.describe_threads(thread, &found).await,
-                    covers: covered(&found),
-                })
+                Err(error) if error.kind == FailureKind::NoThread => Other::Deleted,
+                Err(_) => continue,
+            };
+            known.insert(*id, other);
+        }
+        if !self.worker().would_end_a_wait(thread, &known)? {
+            return Ok(());
+        }
+        for (id, listed) in far {
+            if let Some(Other::There { is, .. }) = known.get_mut(&id) {
+                *is = format!("{is}. {}", work(self, thread, id, &listed).await);
             }
-            Awaited::Checks => {
-                let pr = self.known_pr(thread)?;
-                over_checks(&pr, wait.id.created_ms(), now).map(Outcome::new)
+        }
+        let fact = Fact::Others {
+            waits: waits.iter().map(|wait| wait.id).collect(),
+            are: known,
+        };
+        self.worker().know(thread, fact).await
+    }
+
+    async fn look_at_its_pull_request(self, thread: ThreadId) {
+        while let Ok(before) = self.worker().summary(thread) {
+            let waits: Vec<_> = waits_for_its_pull_request(&before).collect();
+            let looked = self.pr_at_most(thread, Duration::ZERO).await;
+            let looked = log_error("couldn't look at a pull request for a thread", looked);
+            let mut is_told = false;
+            if looked.is_some() || waits.is_empty() {
+                let told = self.tell_that_it_looked(thread, waits).await;
+                is_told = log_error("couldn't tell a thread that meh looked", told).is_some();
             }
-            Awaited::Review => {
-                let its = self.worker().pull_request(thread).ok()??;
-                over_review(&its.known, &its.before_review?).map(Outcome::new)
+            let Ok(after) = self.worker().summary(thread) else {
+                return;
+            };
+            let still_waits = waits_for_its_pull_request(&after).next().is_some();
+            let has_checks = after.pr.is_none_or(|pr| pr.checks != Checks::None);
+            if is_told && (has_checks || !still_waits) {
+                return;
             }
-            Awaited::Time => {
-                let said = format!("{} passed.", capital(&wait.text));
-                (now >= wait.until_ms).then(|| Outcome::new(said))
-            }
-            Awaited::Unknown => None,
+            tokio::time::sleep(LOOK_AGAIN).await;
         }
     }
 
-    async fn check_waits(&self) -> Result<Option<Duration>, WorkerError> {
-        let mut next: Option<Duration> = None;
-        for (thread, (_, summary)) in self.worker().all()? {
-            let mut over = vec![];
-            for wait in &summary.waits {
-                let now = now_ms();
-                let what = &wait.text;
-                if let Some(outcome) = self.outcome(thread, wait, now).await {
-                    over.push(Over::happened(
-                        wait,
-                        outcome.note,
-                        &outcome.detail,
-                        outcome.covers,
-                    ));
-                    continue;
-                }
-                if now >= wait.until_ms {
-                    let note = format!("Still nothing from {what}, so it stopped waiting.");
-                    let detail = format!(
-                        "You were waiting for {what}. It took longer than you allowed, so the \
-                         wait is over. Decide whether to wait again."
-                    );
-                    let (id, end) = (wait.id, WaitEnd::TooLate);
-                    over.push(Over {
-                        id,
-                        end,
-                        note,
-                        detail,
-                        covers: BTreeMap::new(),
-                    });
-                    continue;
-                }
-                let mut look = Duration::from_millis(wait.until_ms - now);
-                match &wait.what {
-                    Awaited::Threads { threads }
-                        if threads.iter().any(|t| self.worker().summary(*t).is_err()) =>
-                    {
-                        look = look.min(LOOK);
-                    }
-                    Awaited::Checks => look = look.min(Duration::from_secs(30)),
-                    _ => {}
-                }
-                next = Some(next.map_or(look, |next| next.min(look)));
-            }
-            if !over.is_empty() {
-                let ended = self.worker().waits_over(thread, over).await;
-                if log_error("couldn't end what a thread waits for", ended).is_none() {
-                    next = Some(next.map_or(LOOK, |next| next.min(LOOK)));
-                }
-            }
+    fn follow_its_pull_request(
+        &self,
+        thread: ThreadId,
+        summary: &Summary,
+        looking: &mut HashMap<ThreadId, Looking>,
+    ) -> Result<(), WorkerError> {
+        let waits: BTreeSet<_> = waits_for_its_pull_request(summary).collect();
+        let rests_since = gave_up(summary).then_some(summary.seq);
+        if waits.is_empty() && rests_since.is_none() {
+            looking.remove(&thread);
+            return Ok(());
         }
-        Ok(next)
+        let before = looking.get(&thread);
+        let is_the_same = before.is_some_and(|before| {
+            waits.is_subset(&before.waits) && rests_since == before.rests_since
+        });
+        if is_the_same {
+            return Ok(());
+        }
+        let has_to_look = !waits.is_empty() || self.worker().has_given_up_on_checks(thread)?;
+        if let Some(task) = before.and_then(|before| before.task.as_ref()) {
+            task.abort();
+        }
+        let task = has_to_look.then(|| {
+            let looks = self.clone().look_at_its_pull_request(thread);
+            tokio::spawn(looks).abort_handle()
+        });
+        looking.insert(
+            thread,
+            Looking {
+                waits,
+                rests_since,
+                task,
+            },
+        );
+        Ok(())
     }
 
-    pub async fn watch_waits(self) {
+    async fn bring_facts(
+        &self,
+        looking: &mut HashMap<ThreadId, Looking>,
+    ) -> Result<bool, WorkerError> {
+        let all = self.worker().all()?;
+        looking.retain(|thread, _| all.contains_key(thread));
+        let mut looks_again = false;
+        for (thread, (_, summary)) in &all {
+            let threads = summary.waits.iter().filter_map(|wait| match &wait.what {
+                Awaited::Threads { threads } => Some((wait, threads)),
+                _ => None,
+            });
+            let (waits, others): (Vec<_>, Vec<_>) = threads.unzip();
+            let others: BTreeSet<_> = others.into_iter().flatten().copied().collect();
+            if !others.is_empty() {
+                let told = self.tell_of_others(*thread, &waits, &others).await;
+                let told = log_error("couldn't tell a thread of others", told);
+                let are_here = others.iter().all(|other| all.contains_key(other));
+                looks_again |= told.is_none() || !are_here;
+            }
+            let followed = self.follow_its_pull_request(*thread, summary, looking);
+            looks_again |= log_error("couldn't follow a thread's pull request", followed).is_none();
+        }
+        Ok(looks_again)
+    }
+
+    pub async fn bring_facts_to_threads(self) {
         let mut updates = self.worker().updates();
+        let mut looking = HashMap::new();
         loop {
-            let next = log_error(
-                "couldn't check what threads wait for",
-                self.check_waits().await,
-            );
-            let next = next.unwrap_or(Some(LOOK));
+            let brought = self.bring_facts(&mut looking).await;
+            let looks_again = log_error("couldn't bring facts to threads", brought).unwrap_or(true);
             tokio::select! {
                 more = changed(&mut updates) => if !more { return },
-                () = tokio::time::sleep(next.unwrap_or_default()), if next.is_some() => {}
+                () = tokio::time::sleep(LOOK), if looks_again => {}
             }
         }
     }
@@ -345,12 +279,6 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
             Err(RecvError::Closed) => return false,
         }
     }
-}
-
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    let first = letters.next().map(|first| first.to_ascii_uppercase());
-    first.into_iter().chain(letters).collect()
 }
 
 #[cfg(test)]

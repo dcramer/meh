@@ -36,10 +36,7 @@ impl Item {
                 Some(offer) => offers::answered(offer, answer),
                 None => format!("The person answered your question \"{asked}\": {answer}"),
             },
-            Body::PullRequest { news, fails: false } => news.clone(),
-            Body::PullRequest { news, fails: true } => format!(
-                "{news} Fix only the failures this pull request caused, and never skip a check."
-            ),
+            Body::PullRequest(news) => news.words(),
             Body::GoOn { why, steps } => how_to_go_on(*why, steps),
             Body::Lost {
                 by,
@@ -67,7 +64,7 @@ impl Body {
     pub(super) fn for_the_person(&self) -> Option<&str> {
         match self {
             Self::WaitOver { note, .. } => Some(note),
-            Self::PullRequest { news, .. } => Some(news),
+            Self::PullRequest(news) => Some(&news.news),
             Self::Over { .. }
             | Self::WaitCancelled { .. }
             | Self::Message { .. }
@@ -85,7 +82,18 @@ impl Body {
     pub(super) fn sender(&self) -> Option<&Sender> {
         match self {
             Self::Message { from, .. } => from.as_ref(),
-            _ => None,
+            Self::Over { .. }
+            | Self::WaitOver { .. }
+            | Self::WaitCancelled { .. }
+            | Self::Answer { .. }
+            | Self::PullRequest(_)
+            | Self::GoOn { .. }
+            | Self::Lost { .. }
+            | Self::Setup { .. }
+            | Self::Emptied
+            | Self::App { .. }
+            | Self::Note { .. }
+            | Self::Past { .. } => None,
         }
     }
 }

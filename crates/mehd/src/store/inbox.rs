@@ -4,32 +4,18 @@ mod queue;
 
 pub use queue::follow;
 
-use super::{Result, Store, StoreError, news, pull_requests, read_local, read_summary};
+use super::{Result, Store, StoreError, news, read_local, read_summary};
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
-    event::{CutOff, EventKind, Offer, Sender},
+    event::{CutOff, EventKind, Offer, Sender, Wait},
     id::{MessageId, QuestionId, ThreadId},
-    pr::PrDetail,
     thread::Summary,
 };
-use meh_thread::held_by;
+use meh_thread::{PrNews, Seen, What, held_by};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Seen {
-    pub line: u64,
-    pub needs_you: bool,
-}
-
-impl Seen {
-    pub const DELETED: Self = Self {
-        line: u64::MAX,
-        needs_you: true,
-    };
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
@@ -66,10 +52,7 @@ pub enum Body {
         #[serde(default)]
         queued: bool,
     },
-    PullRequest {
-        news: String,
-        fails: bool,
-    },
+    PullRequest(PrNews),
     GoOn {
         why: GoesOn,
         #[serde(default)]
@@ -161,13 +144,6 @@ pub enum ItemChange {
         is_doubtful: bool,
     },
     Refuse(String),
-    KnowPullRequest {
-        pr: Box<PrDetail>,
-        still_fails: bool,
-    },
-    FailureIsTold {
-        commit: String,
-    },
 }
 
 pub const GO_ON: &str = "go-on";
@@ -177,7 +153,7 @@ pub const PAST: &str = "past";
 pub struct Letter {
     pub n: i64,
     pub to: ThreadId,
-    pub body: Body,
+    pub finished: Finished,
     pub tries: u32,
 }
 
@@ -435,12 +411,6 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                 [&own, id],
             )?;
         }
-        ItemChange::KnowPullRequest { pr, still_fails } => {
-            pull_requests::know(db, thread, pr, *still_fails)?;
-        }
-        ItemChange::FailureIsTold { commit } => {
-            pull_requests::failure_is_told(db, thread, commit)?;
-        }
     }
     Ok(())
 }
@@ -662,7 +632,9 @@ impl Store {
             if has_one.contains(&to) {
                 continue;
             }
-            let (Ok(thread), Ok(body)) = (to.parse(), serde_json::from_str(&body)) else {
+            let (Ok(thread), Ok(Body::Over { finished, .. })) =
+                (to.parse(), serde_json::from_str(&body))
+            else {
                 letters.unreadable.push(n);
                 continue;
             };
@@ -670,7 +642,7 @@ impl Store {
             let letter = Letter {
                 n,
                 to: thread,
-                body,
+                finished,
                 tries,
             };
             letters.next.push((letter, next_at_ms as u64));
@@ -699,20 +671,35 @@ impl Store {
 }
 
 impl Item {
+    pub fn what(&self, waits: &[Wait]) -> What {
+        match &self.body {
+            Body::Message { from_a_person, .. } => What::Message {
+                from_a_person: *from_a_person,
+            },
+            Body::Answer { .. } => What::Answer,
+            Body::Note { answers, .. } if !answers.is_empty() => What::Answer,
+            Body::Over { finished, .. } => What::Subthread {
+                is_shown: self.event.is_some(),
+                is_awaited: waits.iter().any(|wait| wait.is_for(finished.thread)),
+            },
+            Body::GoOn { .. } => What::GoOn,
+            Body::Lost { .. } => What::Lost,
+            Body::Past { .. } => What::Past,
+            Body::WaitOver { .. }
+            | Body::WaitCancelled { .. }
+            | Body::PullRequest(_)
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. } => What::News,
+        }
+    }
+
     pub fn is_message(&self) -> bool {
-        matches!(self.body, Body::Message { .. })
+        matches!(self.what(&[]), What::Message { .. })
     }
 
     pub fn goes_on(&self) -> bool {
-        matches!(self.body, Body::GoOn { .. })
-    }
-
-    pub fn is_from_a_person(&self) -> bool {
-        match self.body {
-            Body::Message { from_a_person, .. } => from_a_person,
-            Body::Note { ref answers, .. } => !answers.is_empty(),
-            Body::Answer { .. } => true,
-            _ => false,
-        }
+        self.what(&[]) == What::GoOn
     }
 }

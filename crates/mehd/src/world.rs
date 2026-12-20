@@ -14,14 +14,20 @@ use crate::{
         ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
         StartResult, StartScript, StartSession, StartedSession, local,
     },
-    store::{Store, inbox::Body},
+    store::Store,
     worker::{NewThread, Worker},
 };
-use meh_link::shared::Setup;
+use meh_link::{
+    answer::{Failure, FailureKind, written},
+    api::{Ask, Report, ask},
+    shared::Setup,
+};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    known::Known as KnownAt,
+    pr::PrDetail,
     profile::Harness,
 };
 use meh_testing::soon_or_say;
@@ -273,6 +279,45 @@ impl Runtime for Crowd {
     }
 }
 
+#[derive(Clone, Default)]
+struct GitHub(Arc<Mutex<(Option<PrDetail>, u64)>>);
+
+impl GitHub {
+    fn has(pr: PrDetail) -> Self {
+        Self(Arc::new(Mutex::new((Some(pr), 0))))
+    }
+
+    fn change(&self, pr: &PrDetail) {
+        self.0.lock().unwrap().0 = Some(pr.clone());
+    }
+
+    fn look(&self) -> Option<KnownAt<PrDetail>> {
+        let mut there = self.0.lock().unwrap();
+        there.1 += 1;
+        Some(KnownAt {
+            is: there.0.clone()?,
+            as_of_ms: there.1,
+            trouble: None,
+        })
+    }
+}
+
+async fn be_its_gateway(desk: Desk, github: GitHub) {
+    let Some(pr) = github.look() else { return };
+    let (_session, mut reports) = desk.open();
+    desk.take_prs(&pr).await.unwrap();
+    while let Some(report) = reports.recv().await {
+        let Report::Ask { ask, what } = report else {
+            continue;
+        };
+        let answer = match what {
+            Ask::Pr(_) => written::<ask::Pr>(github.look().unwrap()),
+            _ => Err(Failure::new(FailureKind::Unreachable, "not in this test")),
+        };
+        desk.answered(ask, Some(answer));
+    }
+}
+
 type News = (SubthreadEnd, bool, String);
 
 struct Stop {
@@ -286,6 +331,7 @@ struct World {
     setup: Setup,
     project: ProjectId,
     crowd: Crowd,
+    github: GitHub,
     devices: Vec<Desk>,
     stops: Arc<Mutex<Vec<Stop>>>,
     running: JoinSet<()>,
@@ -305,12 +351,9 @@ fn copy_databases(from: &[PathBuf], to: &Path) {
 async fn carry_letters(from: Desk, to: Vec<Desk>) {
     loop {
         for (letter, _) in from.worker().letters().unwrap().next {
-            let Body::Over { finished, .. } = &letter.body else {
-                continue;
-            };
             let has_it = |to: &&Desk| to.worker().summary(letter.to).is_ok();
             if let Some(to) = to.iter().find(has_it) {
-                let sent = to.worker().put_news(finished.clone(), None);
+                let sent = to.worker().put_news(letter.finished.clone(), None);
                 sent.unwrap();
             }
             from.worker().letter_arrived(&letter).unwrap();
@@ -341,6 +384,7 @@ impl World {
             setup: Setup::default(),
             project: ProjectId::made_at(1),
             crowd: Crowd::led(),
+            github: GitHub::default(),
             devices: vec![],
             stops: Arc::default(),
             running: JoinSet::new(),
@@ -358,6 +402,7 @@ impl World {
             setup: Setup::default(),
             project: self.project,
             crowd,
+            github: self.github.clone(),
             devices: vec![],
             stops: Arc::default(),
             running: JoinSet::new(),
@@ -398,13 +443,15 @@ impl World {
                 crowd,
             )
             .unwrap();
-            self.running.spawn(desk.clone().watch_waits());
+            self.running.spawn(desk.clone().bring_facts_to_threads());
             self.devices.push(desk);
         }
         for desk in &self.devices {
             let from = desk.clone();
             self.running
                 .spawn(carry_letters(from, self.devices.clone()));
+            self.running
+                .spawn(be_its_gateway(desk.clone(), self.github.clone()));
         }
     }
 

@@ -272,8 +272,8 @@ impl Daemon {
             }
         }
         let its = desk.clone();
-        keep("watching what threads wait for", move || {
-            its.clone().watch_waits()
+        keep("bringing facts to threads", move || {
+            its.clone().bring_facts_to_threads()
         });
         let its = desk.clone();
         keep("looking for programs", move || {

@@ -248,19 +248,24 @@ test('the store uses nothing of what is built on it', () => {
   );
 });
 
-test('a new reason a thread waits for you is not told in the words of another', () => {
+test('a new reason a thread waits for you, or a new kind of item, is not treated like another', () => {
   const says = (arms) => ['../tools.rs', `fn a(why: Option<WaitsForYou>) -> &str { match why { Some(WaitsForYou::Failed) => "It failed", ${arms} } }`];
+  const of = (arms) => ['store/inbox.rs', `fn a(item: &Item) -> bool { match &item.body { Body::Note { .. } => true, ${arms} } }`];
   each(
     [
       ...['_ => ""', 'Some(_) => "", None => ""', 'Some(other) => "", None => ""', 'None | Some(_) => ""', '_ if is_late => "", None => ""'].map(says),
       ['../tools.rs', 'impl WaitsForYou { fn a(self) -> bool { matches!(self, Self::YouStoppedIt | Self::OutOfTurns) } }'],
       ['../tools.rs', 'fn a(why: WaitsForYou) -> bool { matches!(why, WaitsForYou::Failed) }'],
+      ...['_ => false', 'other => is_new(other)'].map(of),
+      ['store/inbox.rs', 'impl Body { fn a(&self) -> bool { match self { Self::Emptied => true, _ => false } } }'],
+      ['store/inbox.rs', 'fn a(item: &Item) -> bool { matches!(item.body, Body::Message { .. }) }'],
     ],
-    ['each-reason-it-waits-for-you-is-named'],
+    ['each-reason-and-each-item-is-named'],
   );
   each(
     [
       says('Some(WaitsForYou::CutOff | WaitsForYou::Unknown) => "", None => ""'),
+      of('Body::Lost { .. } | Body::Emptied => false'),
       ['../tools.rs', 'fn a(mark: Mark) -> bool { matches!(mark, Mark::Failed) }'],
     ],
     [],

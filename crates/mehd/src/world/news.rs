@@ -4,21 +4,20 @@ use super::{DATABASE, HERE, MAY_REPEAT, THERE, World, database, rows, turn_ends}
 use crate::{
     now_ms,
     runner::{DurableOutput, SessionOutput},
-    store::inbox::{Body, Seen, begin::tests::what_was_there},
+    store::inbox::begin::tests::what_was_there,
     tools::Tools,
-    worker::{Over, Worker},
+    worker::Worker,
 };
 use meh_link::{api::Finished, shared::Setup};
 use meh_proto::{
     content::Block,
     event::{
-        Archived, Awaited, BackgroundTask, CutOff, EventKind, SubthreadEnd, TurnEnd, Wait, WaitEnd,
-        WakeUp,
+        Archived, Awaited, BackgroundTask, CutOff, EventKind, SubthreadEnd, TurnEnd, Wait, WakeUp,
     },
     id::{DeviceId, ThreadId, WaitId},
 };
+use meh_thread::{Fact, Other};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 struct Family {
     world: World,
@@ -85,24 +84,33 @@ fn wait_for(what: Awaited) -> Wait {
     }
 }
 
-fn over(wait: &Wait) -> Over {
-    Over {
-        id: wait.id,
-        end: WaitEnd::Happened,
-        note: "It's over.".into(),
-        detail: "It came.".into(),
-        covers: BTreeMap::new(),
+pub(super) fn are_over(waits: &[WaitId], threads: &[(ThreadId, u64)]) -> Fact {
+    let over = threads.iter().map(|&(thread, line)| {
+        let other = Other::There {
+            title: "Far".into(),
+            line,
+            goes_on: false,
+            needs_you: false,
+            is: "It came.".into(),
+        };
+        (thread, other)
+    });
+    Fact::Others {
+        waits: waits.to_vec(),
+        are: over.collect(),
     }
 }
 
 #[tokio::test]
 async fn a_subthread_that_ends_its_turn_to_wait_isnt_finished() {
     let its = Family::new().await;
-    let wait = wait_for(Awaited::Time);
-    its.worker().wait(its.child, wait.clone()).await.unwrap();
+    let far = ThreadId::made_at(7);
+    let wait = wait_for(Awaited::Threads { threads: vec![far] });
+    let id = wait.id;
+    its.worker().wait(its.child, wait).await.unwrap();
     its.ends().await;
     assert_eq!(its.told(), 0, "it goes on by itself");
-    let ended = its.worker().waits_over(its.child, vec![over(&wait)]);
+    let ended = its.worker().know(its.child, are_over(&[id], &[(far, 5)]));
     ended.await.unwrap();
     its.world.until_heard(its.child, 2).await;
     assert_eq!(its.told(), 0);
@@ -408,7 +416,8 @@ async fn a_wait_that_ends_takes_in_news_about_the_same_also_if_it_comes_later() 
     let (far, other) = (ThreadId::made_at(7), ThreadId::made_at(8));
     let threads = vec![far, other];
     let wait = wait_for(Awaited::Threads { threads });
-    its.worker().wait(its.parent, wait.clone()).await.unwrap();
+    let id = wait.id;
+    its.worker().wait(its.parent, wait).await.unwrap();
     let news = |thread, line| {
         let news = from_elsewhere(thread, its.parent, line);
         its.worker().put_news(news, None).unwrap();
@@ -416,18 +425,8 @@ async fn a_wait_that_ends_takes_in_news_about_the_same_also_if_it_comes_later() 
     news(far, Some(5));
     its.hears(1).await;
     assert_eq!(its.world.crowd.heard_by(its.parent).len(), 1, "it waits");
-    let seen = |line| Seen {
-        line,
-        needs_you: false,
-    };
-    let ended = Over {
-        covers: [(far, seen(5)), (other, seen(9))].into(),
-        ..over(&wait)
-    };
-    its.worker()
-        .waits_over(its.parent, vec![ended])
-        .await
-        .unwrap();
+    let ended = are_over(&[id], &[(far, 5), (other, 9)]);
+    its.worker().know(its.parent, ended).await.unwrap();
     its.world.until_heard(its.parent, 2).await;
     news(other, Some(9));
     its.world.ends(HERE, its.parent, "Parent").await;
@@ -455,18 +454,11 @@ async fn an_older_device_tells_again_after_a_wait_that_began_once_its_first_news
     let wait = wait_for(Awaited::Threads {
         threads: vec![far, other],
     });
-    its.worker().wait(its.parent, wait.clone()).await.unwrap();
+    let id = wait.id;
+    its.worker().wait(its.parent, wait).await.unwrap();
     its.world.ends(HERE, its.parent, "Parent").await;
-    let seen = |line| Seen {
-        line,
-        needs_you: false,
-    };
-    let ended = Over {
-        covers: [(far, seen(5)), (other, seen(9))].into(),
-        ..over(&wait)
-    };
-    let ended = its.worker().waits_over(its.parent, vec![ended]);
-    ended.await.unwrap();
+    let ended = are_over(&[id], &[(far, 5), (other, 9)]);
+    its.worker().know(its.parent, ended).await.unwrap();
     its.world.until_heard(its.parent, 3).await;
     its.world.ends(HERE, its.parent, "Parent").await;
 
@@ -589,9 +581,7 @@ async fn what_an_older_mehd_left_is_told_once() {
     ] {
         let (letter, _) = letters().remove(0);
         assert_eq!((letters().len(), letter.to), (1, far_parent));
-        let Body::Over { finished, .. } = &letter.body else {
-            panic!("{letter:?}");
-        };
+        let finished = &letter.finished;
         assert_eq!((finished.thread, finished.line), (old(thread), Some(line)));
         worker.letter_arrived(&letter).unwrap();
     }

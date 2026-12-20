@@ -28,7 +28,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::Hold;
+use meh_thread::{Hold, ItsPullRequest};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
 use rusqlite::{
@@ -201,11 +201,15 @@ pub struct Change {
     pub events: Vec<EventKind>,
     pub local: Option<Local>,
     pub items: Vec<ItemChange>,
+    pub pull_request: Option<ItsPullRequest>,
 }
 
 impl Change {
     pub fn is_empty(&self) -> bool {
-        self.events.is_empty() && self.items.is_empty() && self.local.is_none()
+        self.events.is_empty()
+            && self.items.is_empty()
+            && self.local.is_none()
+            && self.pull_request.is_none()
     }
 
     pub fn and(&mut self, next: Self) {
@@ -224,6 +228,7 @@ impl Change {
                 other => other,
             }));
         self.local = next.local.or(self.local.take());
+        self.pull_request = next.pull_request.or(self.pull_request.take());
     }
 }
 
@@ -706,6 +711,9 @@ fn write(
     for item in &change.items {
         inbox::change(db, thread, item, &lines)?;
     }
+    if let Some(its) = &change.pull_request {
+        pull_requests::know(db, thread, its)?;
+    }
     inbox::note_whats_coming(db, thread, &mut summary)?;
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
@@ -750,7 +758,6 @@ fn add(
         ledger::note(db, thread, summary, &event)?;
     }
     inbox::follow(db, thread, &event)?;
-    pull_requests::follow(db, thread, &event, summary)?;
     Ok(event)
 }
 

@@ -87,39 +87,21 @@ mod taken_over {
     use crate::store::{Store, tests::with_old_thread};
     use meh_proto::pr::PrDetail;
 
-    fn store(known: &str, before: Option<&str>) -> Store {
-        let store = Store::in_memory().unwrap();
-        let thread = with_old_thread(&store).to_string();
-        let add = "INSERT INTO pull_requests (thread, known, before_review) VALUES (?1, ?2, ?3)";
-        let row = rusqlite::params![thread, known, before];
-        store.db.execute(add, row).unwrap();
-        store
-    }
-
     #[test]
     fn what_cant_be_read_is_left_out() {
         let known: PrDetail = serde_json::from_str(PR).unwrap();
-        for (body, before, expected) in [
-            (
-                PR,
-                Some(EARLIER),
-                Some(serde_json::from_str(EARLIER).unwrap()),
-            ),
-            (PR, Some("not json"), Some(known.clone())),
-            (PR, None, None),
-        ] {
-            let store = store(body, before);
-            let thread = *store.all().unwrap().first_key_value().unwrap().0;
-            for _ in 0..2 {
-                let its = store.pull_request(thread).unwrap().unwrap();
-                assert_eq!((its.known, &its.before_review), (known.clone(), &expected));
-            }
+        for (body, expected, left) in [(PR, Some(known), 1), ("not json", None, 0)] {
+            let store = Store::in_memory().unwrap();
+            let thread = with_old_thread(&store);
+            let add =
+                "INSERT INTO pull_requests (thread, known, before_review) VALUES (?1, ?2, ?3)";
+            let row = [&thread.to_string(), body, EARLIER];
+            store.db.execute(add, row).unwrap();
+            let its = store.pull_request(thread).unwrap();
+            assert_eq!(its.map(|its| its.known), expected);
+            let count = "SELECT count(*) FROM pull_requests";
+            let count: i64 = store.db.query_row(count, [], |row| row.get(0)).unwrap();
+            assert_eq!(count, left);
         }
-        let store = store("not json", None);
-        let thread = *store.all().unwrap().first_key_value().unwrap().0;
-        assert_eq!(store.pull_request(thread).unwrap(), None);
-        let left = "SELECT count(*) FROM pull_requests";
-        let left: i64 = store.db.query_row(left, [], |row| row.get(0)).unwrap();
-        assert_eq!(left, 0);
     }
 }

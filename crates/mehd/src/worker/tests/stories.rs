@@ -499,11 +499,11 @@ impl Story {
                     return;
                 };
                 let word = format!("{}z", wait.text);
-                let over = Over {
-                    detail: format!("{word} came"),
-                    ..over(&wait)
-                };
-                let ended = worker.waits_over(thread, vec![over]).await;
+                let over = over(&[Wait {
+                    text: word.clone(),
+                    ..wait
+                }]);
+                let ended = worker.know(thread, over).await;
                 if ended.is_ok() {
                     self.told.waits.remove(0);
                     self.told.others.push(word);

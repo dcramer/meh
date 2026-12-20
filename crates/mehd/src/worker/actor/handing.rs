@@ -122,7 +122,18 @@ pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
                 ..
             } => answers.push(*question),
             Body::Note { answers: old, .. } => answers.extend(old.iter().copied()),
-            _ => {}
+            Body::Message { queued: false, .. }
+            | Body::Answer { queued: false, .. }
+            | Body::Over { .. }
+            | Body::WaitOver { .. }
+            | Body::WaitCancelled { .. }
+            | Body::PullRequest(_)
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Past { .. } => {}
         }
     }
     let has_any = !messages.is_empty() || !answers.is_empty();
@@ -417,7 +428,7 @@ impl Actor {
             Body::WaitCancelled { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
-            | Body::PullRequest { .. }
+            | Body::PullRequest(_)
             | Body::GoOn { .. }
             | Body::Lost { .. }
             | Body::Setup { .. }
@@ -434,7 +445,7 @@ impl Actor {
         let harness = self.shared.catalog.harness(self.summary.profile);
         let words = items.iter().map(|item| {
             let mut words = item.words(harness);
-            if matches!(item.body, Body::GoOn { .. }) {
+            if item.goes_on() {
                 if going.items().any(|item| item.is_doubtful) {
                     words.push_str(" You may already have had what comes with this.");
                 }

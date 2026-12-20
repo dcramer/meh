@@ -1,15 +1,17 @@
 use super::{Actor, words::news_of};
 use crate::{
+    now_ms,
     store::{
         Change,
-        inbox::{Body, Id, Item, ItemChange, NewItem, Seen},
+        inbox::{Body, Id, Item, ItemChange, NewItem},
     },
-    worker::{MOST_WAITS, Over, Result, WorkerError},
+    worker::{Result, Update, WorkerError},
 };
 use meh_proto::{
-    event::{Awaited, EventKind, SubthreadEnd, Wait, WaitEnd},
+    event::{EventKind, SubthreadEnd, Wait, WaitEnd},
     id::WaitId,
 };
+use meh_thread::{Decided, Fact, Known, News, Over, Unheard, begins, decides};
 
 impl Actor {
     pub(super) fn waiting_items(&self) -> Vec<Item> {
@@ -24,19 +26,80 @@ impl Actor {
     }
 
     pub(super) fn take_in(&mut self) {
-        let taken = self.show_whats_new();
-        self.has_missed_news = taken.is_err();
-        if let Err(error) = taken {
+        if let Err(error) = self.show_whats_new() {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't take in what happened elsewhere");
         }
     }
 
-    fn show_whats_new(&mut self) -> Result<()> {
-        let (change, _) = self.whats_new()?;
-        if change.is_empty() {
-            return Ok(());
+    pub(super) fn keeps_in_mind(&mut self, fact: Fact) {
+        match self.facts.iter_mut().find(|older| fact.replaces(older)) {
+            Some(older) => *older = fact,
+            None => self.facts.push_back(fact),
         }
-        self.commit(change)
+    }
+
+    pub(super) fn show_whats_new(&mut self) -> Result<()> {
+        let shown = self.show_each_fact();
+        self.has_missed_news = shown.is_err();
+        self.has_to_save_first = shown.as_ref().is_err_and(may_pass);
+        shown
+    }
+
+    fn show_each_fact(&mut self) -> Result<()> {
+        self.write_unsaved()?;
+        loop {
+            let fact = self.facts.front().cloned();
+            let waits = self.summary.waits.clone();
+            let shown = self.decide(&waits, vec![], fact.as_ref());
+            if !shown.as_ref().is_err_and(may_pass) {
+                self.facts.pop_front();
+            }
+            shown?;
+            if self.facts.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn decide(
+        &mut self,
+        waits: &[Wait],
+        begins: Vec<EventKind>,
+        fact: Option<&Fact>,
+    ) -> Result<()> {
+        let (mut change, still_waiting) = self.whats_new()?;
+        change.events.extend(begins);
+        let mut asks_you = None;
+        if fact.is_some() || !waits.is_empty() {
+            let store = &self.shared.store;
+            let known = Known {
+                summary: &self.summary,
+                hold: &self.local.hold,
+                waits,
+                its: store.with(|store| store.pull_request(self.thread))?,
+                unheard: still_waiting.iter().filter_map(Item::unheard).collect(),
+                now_ms: now_ms(),
+            };
+            let decided = decides(known, fact);
+            asks_you.clone_from(&decided.asks_you);
+            change.and(changes(decided));
+        }
+        let says_it_waits = self.says_it_waits(&change, &self.local.hold);
+        let asks_you = asks_you.filter(|_| says_it_waits.is_none());
+        let unread = asks_you.clone().map(|because| EventKind::Unread {
+            unread: true,
+            because: Some(because),
+        });
+        change.events.extend(unread);
+        if !change.is_empty() {
+            self.commit(change)?;
+        }
+        if let Some(text) = asks_you {
+            let thread = self.thread;
+            let alert = Update::WaitsForYou { thread, text };
+            let _ = self.shared.updates.send(alert);
+        }
+        Ok(())
     }
 
     fn whats_new(&self) -> Result<(Change, Vec<Item>)> {
@@ -85,20 +148,8 @@ impl Actor {
     }
 
     pub(super) fn wait_for(&mut self, wait: Wait) -> Result<()> {
-        let waits = self.summary.waits.iter();
-        let replaced = waits.filter(|old| old.what.is_same_as(&wait.what));
-        let replaced: Vec<_> = replaced.map(|old| old.id).collect();
-        if self.summary.waits.len() - replaced.len() >= MOST_WAITS {
-            return Err(WorkerError::TooManyWaits);
-        }
-        let over = replaced.into_iter().map(|id| {
-            let (end, note) = (WaitEnd::Cancelled, String::new());
-            EventKind::WaitOver { id, end, note }
-        });
-        self.commit(Change {
-            events: [EventKind::Waiting(wait)].into_iter().chain(over).collect(),
-            ..Change::default()
-        })
+        let (waits, events) = begins(&self.summary.waits, wait).ok_or(WorkerError::TooManyWaits)?;
+        self.decide(&waits, events, None)
     }
 
     pub(super) fn cancel_wait(&mut self, id: WaitId) -> Result<()> {
@@ -113,63 +164,89 @@ impl Actor {
         let over = EventKind::WaitOver { id, end, note };
         self.tell(vec![over], item)
     }
+}
 
-    pub(super) fn waits_are_over(&mut self, over: Vec<Over>) -> Result<()> {
-        let (mut change, mut known) = self.whats_new()?;
-        for mut over in over {
-            let wait = self.summary.waits.iter().find(|wait| wait.id == over.id);
-            let Some(wait) = wait else { continue };
-            if matches!(wait.what, Awaited::Threads { .. }) {
-                let taken = take_in_news(&mut over, &mut known);
-                change.items.push(ItemChange::Withdraw(taken));
-            }
-            change.items.push(ItemChange::Put {
-                item: NewItem {
-                    id: Id::Is(format!("wait:{}", over.id)),
-                    body: Body::WaitOver {
-                        note: over.note.clone(),
-                        detail: over.detail,
-                        covers: over.covers,
-                    },
-                    starts: true,
-                },
-                shown_by: Some(change.events.len()),
-            });
-            change.events.push(EventKind::WaitOver {
-                id: over.id,
-                end: over.end,
-                note: over.note,
-            });
-        }
-        if change.is_empty() {
-            return Ok(());
-        }
-        self.commit(change)
+impl Item {
+    pub(in crate::worker) fn unheard(&self) -> Option<Unheard> {
+        let is = match &self.body {
+            Body::PullRequest(news) => News::ItsPullRequest(news.clone()),
+            Body::Over { finished, .. } => News::Another {
+                thread: finished.thread,
+                line: finished.line,
+                needs_you: finished.waits_for_you,
+                was_stopped: finished.end == SubthreadEnd::Stopped,
+                words: news_of(finished),
+            },
+            Body::WaitOver { .. }
+            | Body::WaitCancelled { .. }
+            | Body::Message { .. }
+            | Body::Answer { .. }
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. }
+            | Body::Past { .. } => return None,
+        };
+        let id = Some(self.id.clone());
+        Some(Unheard { id, is })
     }
 }
 
-fn take_in_news(over: &mut Over, known: &mut Vec<Item>) -> Vec<String> {
-    let mut taken = vec![];
-    known.retain(|item| {
-        let Body::Over { finished, .. } = &item.body else {
-            return true;
-        };
-        let Some(seen) = over.covers.get_mut(&finished.thread) else {
-            return true;
-        };
-        if finished.line.is_some_and(|line| line > seen.line) {
-            return true;
-        }
-        taken.push(item.id.clone());
-        if *seen != Seen::DELETED || finished.end != SubthreadEnd::Stopped {
-            over.detail.push('\n');
-            over.detail.push_str(&news_of(finished));
-        }
-        if finished.waits_for_you && !seen.needs_you {
-            seen.needs_you = true;
-            over.note = format!("\"{}\" needs you.", finished.title);
-        }
-        false
+fn may_pass(error: &WorkerError) -> bool {
+    matches!(error, WorkerError::Store(error) if error.may_pass())
+}
+
+fn changes(decided: Decided) -> Change {
+    let mut change = Change {
+        events: decided.events,
+        pull_request: decided.its,
+        ..Change::default()
+    };
+    change
+        .items
+        .extend(decided.news.map(|news| ItemChange::Put {
+            item: NewItem {
+                id: Id::OfItsLine("pr"),
+                starts: news.fails,
+                body: Body::PullRequest(news),
+            },
+            shown_by: Some(0),
+        }));
+    for over in decided.over {
+        change.and(ends(over));
+    }
+    change
+}
+
+fn ends(over: Over) -> Change {
+    let Some(first) = over.waits.first() else {
+        return Change::default();
+    };
+    let item = NewItem {
+        id: Id::Is(format!("wait:{}", first.id)),
+        body: Body::WaitOver {
+            note: over.note.clone(),
+            detail: over.detail,
+            covers: over.covers,
+        },
+        starts: true,
+    };
+    let notes = std::iter::once(over.note).chain(std::iter::repeat(String::new()));
+    let events = over.waits.iter().zip(notes).map(|(wait, note)| {
+        let (id, end) = (wait.id, over.end);
+        EventKind::WaitOver { id, end, note }
     });
-    taken
+    Change {
+        events: events.collect(),
+        items: vec![
+            ItemChange::Withdraw(over.takes_in),
+            ItemChange::Put {
+                item,
+                shown_by: Some(0),
+            },
+        ],
+        ..Change::default()
+    }
 }

@@ -1,17 +1,5 @@
 use super::*;
 
-fn covering(wait: &Wait, threads: &[(ThreadId, u64)]) -> Over {
-    let seen = |line| Seen {
-        line,
-        needs_you: false,
-    };
-    let covers = threads.iter().map(|(thread, line)| (*thread, seen(*line)));
-    Over {
-        covers: covers.collect(),
-        ..over(wait)
-    }
-}
-
 #[tokio::test]
 async fn two_waits_that_end_at_once_tell_the_same_news_once() {
     let its = Family::new().await;
@@ -20,18 +8,16 @@ async fn two_waits_that_end_at_once_tell_the_same_news_once() {
     let both = wait_for(Awaited::Threads {
         threads: vec![far, other],
     });
-    for wait in [&one, &both] {
-        its.worker().wait(its.parent, wait.clone()).await.unwrap();
+    let ids = [one.id, both.id];
+    for wait in [one, both] {
+        its.worker().wait(its.parent, wait).await.unwrap();
     }
     its.worker()
         .put_news(from_elsewhere(far, its.parent, Some(5)), None)
         .unwrap();
     its.hears(1).await;
-    let ended = vec![
-        covering(&one, &[(far, 5)]),
-        covering(&both, &[(far, 5), (other, 9)]),
-    ];
-    its.worker().waits_over(its.parent, ended).await.unwrap();
+    let ended = are_over(&ids, &[(far, 5), (other, 9)]);
+    its.worker().know(its.parent, ended).await.unwrap();
     its.world.until_heard(its.parent, 2).await;
     let heard = its.world.crowd.heard_by(its.parent).pop().unwrap();
     assert_eq!(heard.matches("subthread \"Far\"").count(), 1, "{heard}");
@@ -42,12 +28,13 @@ async fn an_older_device_tells_again_after_a_wait_that_took_in_its_first_news() 
     let its = Family::new().await;
     let far = ThreadId::made_at(7);
     let wait = wait_for(Awaited::Threads { threads: vec![far] });
-    its.worker().wait(its.parent, wait.clone()).await.unwrap();
+    let id = wait.id;
+    its.worker().wait(its.parent, wait).await.unwrap();
     let news = || from_elsewhere(far, its.parent, None);
     its.worker().put_news(news(), None).unwrap();
     its.hears(1).await;
-    let ended = vec![covering(&wait, &[(far, 5)])];
-    its.worker().waits_over(its.parent, ended).await.unwrap();
+    let ended = are_over(&[id], &[(far, 5)]);
+    its.worker().know(its.parent, ended).await.unwrap();
     its.world.until_heard(its.parent, 2).await;
     its.world.ends(HERE, its.parent, "Parent").await;
 

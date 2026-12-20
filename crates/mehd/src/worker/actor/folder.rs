@@ -405,6 +405,7 @@ impl Actor {
             events: ran.into_iter().collect(),
             items: said.into_iter().collect(),
             local: Some(local),
+            ..Change::default()
         });
     }
 }

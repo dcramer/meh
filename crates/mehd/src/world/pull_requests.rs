@@ -1,10 +1,12 @@
-use super::{HERE, MAY_REPEAT, World, turn_ends};
-use crate::now_ms;
+use super::{GitHub, HERE, MAY_REPEAT, World, turn_ends};
+use crate::{now_ms, tools::Tools};
 use meh_proto::{
+    content::Block,
     event::{Awaited, EventKind, PrState, TurnEnd, Wait},
     id::{ThreadId, WaitId},
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
 };
+use serde_json::json;
 
 const MAY_HAVE_HAD_IT: &str = "You may already have had what comes with this.";
 const APPROVED: &str = "maria approved #482.";
@@ -13,7 +15,7 @@ const MERGED: &str = "#482 was merged.";
 const CONFLICTS: &str = "#482 has conflicts with its base branch.";
 const STILL_FAIL: &str = "Checks still fail on #482: test.";
 
-fn opened() -> PrDetail {
+pub(super) fn opened() -> PrDetail {
     PrDetail {
         node: String::new(),
         number: 482,
@@ -47,7 +49,7 @@ fn approved(pr: PrDetail) -> PrDetail {
     }
 }
 
-fn failed(pr: PrDetail) -> PrDetail {
+pub(super) fn failed(pr: PrDetail) -> PrDetail {
     let check = Check {
         name: "test".into(),
         state: CheckState::Failed,
@@ -67,7 +69,9 @@ struct Watched {
 
 impl Watched {
     async fn new() -> Self {
-        let world = World::new(1);
+        let mut world = World::not_started(1);
+        world.github = GitHub::has(opened());
+        world.start(&world.folder.clone(), true);
         let thread = world.thread(HERE, "One", None).await;
         world.ends(HERE, thread, "One").await;
         let its = Self {
@@ -82,7 +86,26 @@ impl Watched {
 
     async fn hears(&self, pr: &PrDetail) {
         let desk = &self.world.devices[HERE];
+        self.world.github.change(pr);
         desk.heard(self.thread, pr).await.unwrap();
+    }
+
+    async fn asks_to_wait_for(&self, what: &str) {
+        let tools = Tools::new();
+        tools.connect(self.world.devices[HERE].clone());
+        let answer = tools.run(self.thread, "wait", json!({ "for": what }));
+        let answer = [Block::text(answer.await.unwrap())];
+        self.world.crowd.hears(self.thread, "a-tool", &answer);
+    }
+
+    async fn until_told(&self, news: &str) {
+        let is_told = || self.heard().iter().any(|text| text.contains(news));
+        self.world.until("it should be told", is_told).await;
+    }
+
+    fn begins_here(self) -> Self {
+        let first_stop = self.world.stops.lock().unwrap().len() - 1;
+        Self { first_stop, ..self }
     }
 
     async fn waits(&self, what: Awaited, text: &str, ms: u64) {
@@ -291,30 +314,172 @@ async fn failed_checks_never_start_a_stopped_thread_wherever_mehd_stops() {
     .await;
 }
 
+fn says_they_still_fail(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Unread { because: Some(why), .. } if why == STILL_FAIL)
+}
+
 #[tokio::test]
 async fn you_hear_once_that_checks_still_fail_wherever_mehd_stops() {
     let its = Watched::new().await;
     its.hears(&failed(opened())).await;
     its.world.until_heard(its.thread, 2).await;
+    let its = its.begins_here();
     its.world.ends(HERE, its.thread, "One").await;
-    let from = its.world.stops.lock().unwrap().len() - 1;
-    let its = Watched {
-        first_stop: from,
-        ..its
-    };
-    let tells = async |its: &Watched| {
-        let desk = &its.world.devices[HERE];
-        desk.tell_if_checks_still_fail(its.thread).await.unwrap();
-    };
-    let says = |kind: &EventKind| matches!(kind, EventKind::Unread { because: Some(why), .. } if why == STILL_FAIL);
-    tells(&its).await;
+    let is_told = || its.times_logged(says_they_still_fail) == 1;
+    its.world.until("you should hear", is_told).await;
     its.world.crowd.say(its.thread, EventKind::note("Later."));
     its.world
         .crowd
         .say(its.thread, turn_ends(TurnEnd::Finished));
     its.at_every_stop(async |its| {
-        tells(its).await;
-        assert_eq!(its.times_logged(says), 1);
+        let is_told = || its.times_logged(says_they_still_fail) > 0;
+        its.world.until("you should hear", is_told).await;
+        its.world.settles().await;
+        assert_eq!(its.times_logged(says_they_still_fail), 1);
     })
     .await;
+}
+
+#[tokio::test]
+async fn you_hear_that_checks_still_fail_once_for_each_commit() {
+    let its = Watched::new().await;
+    its.world.crowd.is_led(false);
+    let at = |commit: &str| PrDetail {
+        head: commit.repeat(40),
+        ..opened()
+    };
+    for (turns, commit, times) in [(2, "a", 1), (3, "a", 1), (4, "b", 2)] {
+        its.hears(&at(commit)).await;
+        its.hears(&failed(at(commit))).await;
+        its.world.until_heard(its.thread, turns).await;
+        its.world.settles().await;
+        let is_told = || its.times_logged(says_they_still_fail) >= times;
+        its.world.until("you should hear", is_told).await;
+    }
+    assert_eq!(its.times_logged(says_they_still_fail), 2);
+}
+
+#[tokio::test]
+async fn a_failure_is_told_once_however_a_wait_for_checks_finds_it() {
+    let now = failed(opened());
+    for (is_heard_before, already_waits) in [(false, false), (true, false), (false, true)] {
+        let its = Watched::new().await;
+        its.world.tell(HERE, its.thread, "go on").await;
+        if already_waits {
+            its.asks_to_wait_for("checks").await;
+        }
+        let its = its.begins_here();
+        its.world.github.change(&now);
+        if is_heard_before {
+            its.hears(&now).await;
+        }
+        its.asks_to_wait_for("checks").await;
+        its.world.ends(HERE, its.thread, "One").await;
+        its.until_told(FAILED).await;
+        its.world.crowd.is_led(false);
+        its.world
+            .crowd
+            .say(its.thread, turn_ends(TurnEnd::Finished));
+        its.at_every_stop(async |its| {
+            its.hears_the_rest().await;
+            its.was_told_once(&[FAILED]);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_review_that_nobody_told_the_agent_ends_a_wait_for_one() {
+    let its = Watched::new().await;
+    its.world.tell(HERE, its.thread, "go on").await;
+    let its = its.begins_here();
+    its.hears(&approved(opened())).await;
+    its.asks_to_wait_for("review").await;
+    its.world.ends(HERE, its.thread, "One").await;
+    its.until_told(APPROVED).await;
+    its.world.ends(HERE, its.thread, "One").await;
+    its.at_every_stop(async |its| {
+        its.world.settles().await;
+        let waits = its.times_logged(|kind| matches!(kind, EventKind::Waiting(_)));
+        if waits > 0 {
+            its.until_told(APPROVED).await;
+        }
+        its.hears_the_rest().await;
+        its.was_told_once(&[APPROVED]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_merge_that_ends_two_waits_is_told_once() {
+    let its = Watched::new().await;
+    its.world.tell(HERE, its.thread, "go on").await;
+    for what in ["checks", "review"] {
+        its.asks_to_wait_for(what).await;
+    }
+    its.world.ends(HERE, its.thread, "One").await;
+    let its = its.begins_here();
+    let merged = PrDetail {
+        state: PrState::Merged,
+        ..opened()
+    };
+    its.hears(&merged).await;
+    its.until_told(MERGED).await;
+    its.world.ends(HERE, its.thread, "One").await;
+    its.at_every_stop(async |its| {
+        its.hears_the_rest().await;
+        its.was_told_once(&[MERGED]);
+        let worker = its.world.devices[HERE].worker();
+        assert_eq!(worker.summary(its.thread).unwrap().waits, []);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pull_request_that_is_over_is_not_waited_for() {
+    let merged = PrDetail {
+        state: PrState::Merged,
+        ..opened()
+    };
+    for what in ["checks", "review"] {
+        let its = Watched::new().await;
+        its.hears(&merged).await;
+        its.world.tell(HERE, its.thread, "go on").await;
+        its.asks_to_wait_for(what).await;
+        its.world.crowd.is_led(false);
+        its.world.crowd.finish(its.thread, "One");
+        its.world.settles().await;
+        let worker = its.world.devices[HERE].worker();
+        assert_eq!(worker.summary(its.thread).unwrap().waits, [], "{what}");
+    }
+}
+
+#[tokio::test]
+async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
+    let its = Watched::new().await;
+    let named = |url: &str| PrDetail {
+        node: "N1".into(),
+        url: url.into(),
+        ..opened()
+    };
+    its.hears(&named("https://github.com/acme/api/pull/482"))
+        .await;
+    let renamed = named("https://github.com/acme/backend/pull/482");
+    its.world.github.change(&failed(renamed));
+    let desk = &its.world.devices[HERE];
+    let news = its.world.github.look().unwrap();
+    desk.take_prs(&news).await.unwrap();
+    its.until_told(FAILED).await;
+}
+
+#[tokio::test]
+async fn you_dont_hear_that_checks_still_fail_on_a_thread_you_stopped() {
+    let its = Watched::new().await;
+    its.hears(&failed(opened())).await;
+    its.world.until_heard(its.thread, 2).await;
+    let worker = its.world.devices[HERE].worker();
+    worker.interrupt(its.thread).await.unwrap();
+    its.world.settles().await;
+    assert!(!worker.summary(its.thread).unwrap().now().is_running());
+    assert_eq!(its.times_logged(says_they_still_fail), 0);
 }

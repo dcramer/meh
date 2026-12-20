@@ -1872,21 +1872,13 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "it starts from the parent's commits"
     );
 
-    tokio::spawn(here.clone().watch_waits());
-    let waited = use_tool("wait", json!({"for": "threads", "threads": [child]}))
-        .await
-        .unwrap();
-    let waited = if waited.contains("End your turn now") {
-        let said = || here.worker().last_message(parent).unwrap().unwrap();
-        meh_testing::until(
-            async || said(),
-            |said| said.contains("You were waiting for \"Train it\"."),
-        )
-        .await;
-        said()
-    } else {
-        waited
-    };
+    tokio::spawn(here.clone().bring_facts_to_threads());
+    let wait = json!({"for": "threads", "threads": [child]});
+    let waits = use_tool("wait", wait.clone()).await.unwrap();
+    assert!(waits.contains("End your turn now"), "{waits}");
+    let said = async || here.worker().last_message(parent).unwrap().unwrap();
+    let was_told = |said: &String| said.contains("You were waiting for \"Train it\".");
+    let waited = meh_testing::until(said, was_told).await;
     assert!(
         waited.contains(
             "finished. It runs on gpu-01. Its commits are here as devices/gpu-01/train-it."
@@ -1967,7 +1959,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let once_more = json!({"thread": child, "message": "Once more"});
     let sent = use_tool("thread_send", once_more).await.unwrap();
     assert_eq!(sent, "Sent.");
-    let wait = json!({"for": "threads", "threads": [child]});
     let waits = use_tool("wait", wait.clone()).await.unwrap();
     assert!(waits.contains("End your turn now"), "{waits}");
     let of_child = format!("/v1/threads/{child}");
@@ -1984,11 +1975,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "Sent, but your message waits for the person. They stopped the thread, and it goes on \
          once they say so. Don't wait for an answer."
     );
-    let state = use_tool("wait", wait).await.unwrap();
-    assert!(
-        state.contains("stopped by the person, and waits for them"),
-        "{state}"
-    );
+    use_tool("wait", wait).await.unwrap();
+    let is_told_again = |told: &String| told.matches("needs you.").count() == 2;
+    meh_testing::until(async || told(&here, parent), is_told_again).await;
     there.worker().put_off_turns(false);
     tell(ThreadCommand::Send {
         id: None,
@@ -3716,9 +3705,17 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
     };
     let worker = remote.desk.worker();
     worker.wait(thread, wait.clone()).await.unwrap();
+    remote.idle_after(thread, 1).await;
+    assert_eq!(worker.summary(thread).unwrap().waits, []);
+
+    let again = Wait {
+        id: WaitId::made_at(2),
+        ..wait
+    };
+    worker.wait(thread, again).await.unwrap();
     hear("jo").await;
     assert_eq!(worker.summary(thread).unwrap().waits, []);
-    remote.idle_after(thread, 1).await;
+    remote.idle_after(thread, 2).await;
     hear("sam").await;
     assert_eq!(alerted(&mut news).await, "sam asked for changes on #482.");
 }
@@ -3728,7 +3725,7 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let remote = remote().await;
     remote.net.works();
     let (mut news, _) = remote.ready().await;
-    tokio::spawn(remote.desk.clone().follow());
+    tokio::spawn(remote.desk.clone().bring_facts_to_threads());
     let thread = remote.idle_with_a_pull_request().await;
     let (desk, worker) = (&remote.desk, remote.desk.worker());
     let still_fails = "Checks still fail on #482: test.";
@@ -3741,13 +3738,11 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     fail().await;
     assert_eq!(alerted(&mut news).await, still_fails);
     remote.idle_after(thread, 1).await;
-    desk.tell_if_checks_still_fail(thread).await.unwrap();
 
     let folder = worker.local(thread).unwrap().worktree.path;
     git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");
     fail().await;
     remote.idle_after(thread, 2).await;
-    desk.tell_if_checks_still_fail(thread).await.unwrap();
     for wakes in 3..=8 {
         fail().await;
         remote.idle_after(thread, wakes).await;

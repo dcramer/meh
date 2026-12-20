@@ -1,39 +1,11 @@
 use super::{Actor, writing::stopped};
 use crate::store::{
     Change, Local, StoreError,
-    inbox::{Body, Item, may_be_in_a_session},
+    inbox::{Item, may_be_in_a_session},
 };
-use meh_proto::thread::Summary;
-use meh_thread::{Account, Next, State, Thread, Told, What, next};
+use meh_thread::{Account, Next, State, Thread, Told, next};
 
 type Waiting = Result<Vec<Item>, StoreError>;
-
-fn what(item: &Item, summary: &Summary) -> What {
-    match &item.body {
-        Body::Message { from_a_person, .. } => What::Message {
-            from_a_person: *from_a_person,
-        },
-        Body::Answer { .. } => What::Answer,
-        Body::Note { answers, .. } if !answers.is_empty() => What::Answer,
-        Body::Over { finished, .. } => What::Subthread {
-            is_shown: item.event.is_some(),
-            is_awaited: summary
-                .waits
-                .iter()
-                .any(|wait| wait.is_for(finished.thread)),
-        },
-        Body::GoOn { .. } => What::GoOn,
-        Body::Lost { .. } => What::Lost,
-        Body::Past { .. } => What::Past,
-        Body::WaitOver { .. }
-        | Body::WaitCancelled { .. }
-        | Body::PullRequest { .. }
-        | Body::Setup { .. }
-        | Body::Emptied
-        | Body::App { .. }
-        | Body::Note { .. } => What::News,
-    }
-}
 
 impl Actor {
     pub(super) async fn do_whats_next(&mut self, between: bool) {
@@ -83,7 +55,7 @@ impl Actor {
     pub(super) fn known_as(&self, items: &[Item]) -> Vec<meh_thread::Item> {
         let items = items.iter().map(|item| meh_thread::Item {
             id: item.id.clone(),
-            what: what(item, &self.summary),
+            what: item.what(&self.summary.waits),
             starts: item.starts,
         });
         items.collect()
@@ -94,6 +66,7 @@ impl Actor {
             state: self.state(between),
             is_behind: self.is_quitting
                 || self.unsaved.is_some()
+                || self.has_to_save_first
                 || self.out_of_room
                 || self.process.has_exited()
                 || waiting.is_err(),

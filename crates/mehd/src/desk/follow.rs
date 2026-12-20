@@ -5,25 +5,13 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, TurnEnd},
+    event::{Event, EventKind},
     id::ThreadId,
-    thread::Summary,
 };
 use std::collections::HashMap;
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 const TITLE_TRIES: usize = 3;
-
-fn is_done(kind: &EventKind, summary: &Summary) -> bool {
-    match kind {
-        EventKind::TurnFinished { end, .. } => *end == TurnEnd::Finished,
-        EventKind::Background { .. } => {
-            let now = summary.now();
-            !now.is_running() && !now.failed
-        }
-        _ => false,
-    }
-}
 
 impl Desk {
     pub async fn follow(self) {
@@ -31,20 +19,6 @@ impl Desk {
         let mut titles: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             match updates.recv().await {
-                Ok(Update::Event {
-                    thread,
-                    event,
-                    summary,
-                    ..
-                }) => {
-                    if is_done(&event.kind, &summary) {
-                        let desk = self.clone();
-                        tokio::spawn(async move {
-                            let told = desk.tell_if_checks_still_fail(thread).await;
-                            log_error("couldn't say that checks still fail", told);
-                        });
-                    }
-                }
                 Ok(Update::NeedsTitle { thread }) => {
                     titles.retain(|_, writing| !writing.is_finished());
                     titles.entry(thread).or_insert_with(|| {

@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{api::Finished, shared::Setup};
 use meh_proto::event::SubthreadEnd;
-use mehd::{store::inbox::Body, worker::NewThread};
+use mehd::worker::NewThread;
 use tokio::task::AbortHandle;
 
 struct Apart {
@@ -101,10 +101,7 @@ fn news(desk: &Desk, parent: ThreadId) -> Vec<String> {
 async fn letters(desk: &Desk, are: impl Fn(&[(Finished, u32)]) -> bool) {
     let letters = async || {
         let letters = desk.worker().letters().unwrap().next.into_iter();
-        let letters = letters.filter_map(|(letter, _)| match letter.body {
-            Body::Over { finished, .. } => Some((finished, letter.tries)),
-            _ => None,
-        });
+        let letters = letters.map(|(letter, _)| (letter.finished, letter.tries));
         letters.collect::<Vec<_>>()
     };
     meh_testing::until(letters, |letters| are(letters)).await;
@@ -144,10 +141,7 @@ async fn news_waits_for_a_device_thats_off_and_comes_once_and_in_order() {
     apart.hears(&apart.there, parent, &titles).await;
     letters(&apart.here, <[_]>::is_empty).await;
 
-    let Body::Over { finished, .. } = first.body else {
-        unreachable!()
-    };
-    apart.there.take_news(finished).await.unwrap();
+    apart.there.take_news(first.finished).await.unwrap();
     apart.hears(&apart.there, parent, &titles).await;
 }
 
@@ -229,7 +223,7 @@ async fn a_wait_for_a_thread_elsewhere_outlasts_a_lost_connection() {
     let worker = apart.there.worker();
     worker.wait(parent, wait.clone()).await.unwrap();
     worker.wait(parent, a_wait_thats_over()).await.unwrap();
-    let watching = tokio::spawn(apart.there.clone().watch_waits());
+    let watching = tokio::spawn(apart.there.clone().bring_facts_to_threads());
     let waits = async || apart.there.worker().summary(parent).unwrap().waits;
     let left = meh_testing::until(waits, |waits| waits.len() < 2).await;
     assert_eq!(left, [wait]);
@@ -255,7 +249,7 @@ async fn a_wait_for_a_thread_elsewhere_outlasts_a_new_gateway() {
     let worker = apart.here.worker();
     worker.wait(parent, wait.clone()).await.unwrap();
     worker.wait(parent, a_wait_thats_over()).await.unwrap();
-    let watching = tokio::spawn(apart.here.clone().watch_waits());
+    let watching = tokio::spawn(apart.here.clone().bring_facts_to_threads());
     let waits = async || worker.summary(parent).unwrap().waits;
     let left = meh_testing::until(waits, |waits| waits.len() < 2).await;
     watching.abort();
@@ -276,8 +270,8 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
     assert!(worker.hold_turns());
     for state in [CheckState::Passed, CheckState::Failed] {
-        let pr = pull_request(state);
-        worker.pull_request_changed(thread, pr).await.unwrap();
+        let desk = &apart.there;
+        desk.heard(thread, &pull_request(state)).await.unwrap();
     }
     worker.settled().await;
     assert!(worker.summary(thread).unwrap().goes_on_by_itself());
@@ -305,7 +299,7 @@ async fn deleting_a_subthread_that_a_wait_is_for_is_told_once() {
         until_ms: u64::MAX,
     };
     worker.wait(parent, wait).await.unwrap();
-    let watching = tokio::spawn(apart.here.clone().watch_waits());
+    let watching = tokio::spawn(apart.here.clone().bring_facts_to_threads());
     worker.delete(child).await.unwrap();
     let waits = async || worker.summary(parent).unwrap().waits;
     meh_testing::until(waits, |waits| waits.is_empty()).await;

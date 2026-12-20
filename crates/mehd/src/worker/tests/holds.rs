@@ -68,7 +68,7 @@ impl Bench {
             What::AThreadsMessage => self.tell(*thread, "it came").await,
             What::AFailedCheck => self.worker.wake(*thread, "it came".into()).await.unwrap(),
             What::AnEndedWait => {
-                let ended = self.worker.waits_over(*thread, vec![over(wait)]);
+                let ended = self.worker.know(*thread, over(std::slice::from_ref(wait)));
                 ended.await.unwrap();
             }
         }

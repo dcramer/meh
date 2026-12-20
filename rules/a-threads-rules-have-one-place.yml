@@ -16,14 +16,16 @@ rule:
       - kind: use_list
       - kind: use_as_clause
 ---
-id: each-reason-it-waits-for-you-is-named
+id: each-reason-and-each-item-is-named
 language: rust
 severity: error
 message: >-
-  Match each WaitsForYou by name. A catch-all gives a new reason the words of an old one.
+  Match each WaitsForYou, and each Body of an item, by name. A catch-all treats a new one like an old one.
 utils:
-  names-a-reason:
-    regex: '\b(WaitsForYou::[A-Z]|Self::(YouStoppedIt|AThreadStoppedIt|OutOfTurns|NoRoom)\b)'
+  names-one:
+    any:
+      - regex: '\b(WaitsForYou::[A-Z]|Self::(YouStoppedIt|AThreadStoppedIt|OutOfTurns|NoRoom)\b)'
+      - regex: '\b(Body::[A-Z]|Self::(WaitOver|WaitCancelled|GoOn|Emptied|Past)\b)'
 rule:
   any:
     - kind: match_pattern
@@ -34,7 +36,7 @@ rule:
           kind: match_block
           has:
             kind: match_arm
-            has: { kind: match_pattern, matches: names-a-reason }
+            has: { kind: match_pattern, matches: names-one }
     - kind: macro_invocation
       has: { field: macro, regex: '^matches$' }
-      matches: names-a-reason
+      matches: names-one

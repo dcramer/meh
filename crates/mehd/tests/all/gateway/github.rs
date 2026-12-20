@@ -970,9 +970,8 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let wait = async || {
         let review = serde_json::from_value(json!({"for": "review"})).unwrap();
         remote.desk.begin_wait(thread, review).await.unwrap();
-        remote.desk.worker().summary(thread).unwrap().waits
     };
-    let first = wait().await;
+    wait().await;
 
     let mut reviewed = checked(Some("SUCCESS"));
     reviewed["reviews"] = json!({"totalCount": 1});
@@ -980,10 +979,9 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
         {"id": "R1", "state": "APPROVED", "body": "", "author": {"login": "maria"}},
     ]});
     github.change(482, reviewed);
-    let again = wait().await;
-    assert_eq!((first.len(), again.len()), (1, 0), "it's on its way");
+    wait().await;
 
-    let watching = tokio::spawn(remote.desk.clone().watch_waits());
+    let watching = tokio::spawn(remote.desk.clone().bring_facts_to_threads());
     remote.idle_after(thread, 1).await;
     watching.abort();
     let heard = remote.desk.worker().last_message(thread).unwrap().unwrap();

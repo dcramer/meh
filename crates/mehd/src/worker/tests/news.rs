@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::inbox::{Body, Seen};
+use crate::store::inbox::Body;
 use meh_link::api::Finished;
 use rusqlite::{Connection, params};
 
@@ -386,15 +386,11 @@ async fn news_that_comes_just_as_a_wait_ends_is_shown_too() {
          END",
     )
     .unwrap();
-    let seen = Seen {
-        line: 6,
-        needs_you: false,
+    let ended = Fact::Others {
+        waits: vec![wait.id],
+        are: [(far, other("Far", 6))].into(),
     };
-    let ended = Over {
-        covers: [(far, seen)].into(),
-        ..over(&wait)
-    };
-    bench.worker.waits_over(thread, vec![ended]).await.unwrap();
+    bench.worker.know(thread, ended).await.unwrap();
     bench.worker.shared.look_again(thread);
     bench.worker.settled().await;
     assert_eq!(bench.times(thread, is_news), 2);

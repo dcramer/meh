@@ -2,7 +2,6 @@ mod actor;
 pub mod offers;
 mod output;
 pub mod plans;
-pub mod pull_requests;
 mod slots;
 
 use crate::{
@@ -13,8 +12,7 @@ use crate::{
     store::{
         Local, Store, StoreError,
         connector_calls::Called,
-        inbox::{Body, Id, Letter, Letters, NewItem, Seen, Told},
-        pull_requests::ItsPullRequest,
+        inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
     worktree::{self, GitError},
 };
@@ -29,7 +27,7 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, PrState, Sender,
-        SuggestionEnd, Usage, Wait, WaitEnd,
+        SuggestionEnd, Usage, Wait,
     },
     extension::Notes,
     gist,
@@ -38,11 +36,10 @@ use meh_proto::{
         ThreadId, WaitId,
     },
     outline::Turn,
-    pr::PrDetail,
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use pull_requests::{is_known, untold_failure};
+use meh_thread::{Fact, ItsPullRequest, MOST_WAITS, Others, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -104,7 +101,6 @@ impl From<tokio::task::JoinError> for WorkerError {
 
 type Result<T> = std::result::Result<T, WorkerError>;
 
-const MOST_WAITS: usize = 8;
 const MOST_TURNS: &str = "most_turns";
 const NOTHING_FOR_YOU: &str = "Nothing for you.";
 
@@ -206,9 +202,8 @@ enum Command {
         events: Vec<EventKind>,
         item: NewItem,
     },
-    PullRequest(Box<PrNews>),
+    Know(Fact),
     Wait(Wait),
-    WaitsOver(Vec<Over>),
     CancelWait(WaitId),
     StopTask(String),
     DontResume,
@@ -246,36 +241,6 @@ enum Command {
     Delete,
     Quit,
     Settle,
-}
-
-enum PrNews {
-    Changed(PrDetail),
-    GaveUpOn(PrDetail),
-}
-
-pub struct Over {
-    pub id: WaitId,
-    pub end: WaitEnd,
-    pub note: String,
-    pub detail: String,
-    pub covers: BTreeMap<ThreadId, Seen>,
-}
-
-impl Over {
-    pub fn happened(
-        wait: &Wait,
-        note: String,
-        detail: &str,
-        covers: BTreeMap<ThreadId, Seen>,
-    ) -> Self {
-        Self {
-            id: wait.id,
-            end: WaitEnd::Happened,
-            note,
-            detail: format!("You were waiting for {}.\n{detail}", wait.text),
-            covers,
-        }
-    }
 }
 
 type Ask = (Command, oneshot::Sender<Result<()>>);
@@ -848,27 +813,15 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.pull_request(thread))?)
     }
 
-    pub fn knows_pull_request(&self, thread: ThreadId, pr: &PrDetail) -> Result<bool> {
+    pub async fn know(&self, thread: ThreadId, fact: Fact) -> Result<()> {
+        self.ask(thread, Command::Know(fact)).await
+    }
+
+    pub fn has_given_up_on_checks(&self, thread: ThreadId) -> Result<bool> {
+        let summary = self.summary(thread)?;
+        let hold = self.local(thread)?.hold;
         let its = self.pull_request(thread)?;
-        let known = its.as_ref().map(|its| &its.known);
-        Ok(is_known(pr, known, &self.summary(thread)?))
-    }
-
-    pub async fn pull_request_changed(&self, thread: ThreadId, pr: PrDetail) -> Result<()> {
-        let news = Box::new(PrNews::Changed(pr));
-        self.ask(thread, Command::PullRequest(news)).await
-    }
-
-    pub fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>> {
-        Ok(untold_failure(
-            self.pull_request(thread)?,
-            &self.summary(thread)?,
-        ))
-    }
-
-    pub async fn gave_up_on_checks(&self, thread: ThreadId, pr: PrDetail) -> Result<()> {
-        let news = Box::new(PrNews::GaveUpOn(pr));
-        self.ask(thread, Command::PullRequest(news)).await
+        Ok(its.is_some_and(|its| its.has_been_given_up(&summary, &hold)))
     }
 
     pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {
@@ -879,17 +832,11 @@ impl Worker {
         Ok(())
     }
 
-    pub fn waits_for_you_too(&self, parent: ThreadId) -> Result<BTreeSet<ThreadId>> {
-        let items = self.shared.store.with(|store| store.waiting(parent))?;
-        let news = items.into_iter().filter_map(|item| match item.body {
-            Body::Over { finished, .. } => Some((finished.thread, finished.waits_for_you)),
-            _ => None,
-        });
-        let newest: BTreeMap<_, _> = news.collect();
-        let asked = newest
-            .into_iter()
-            .filter(|(_, waits_for_you)| *waits_for_you);
-        Ok(asked.map(|(thread, _)| thread).collect())
+    pub fn would_end_a_wait(&self, thread: ThreadId, others: &Others) -> Result<bool> {
+        let items = self.shared.store.with(|store| store.waiting(thread))?;
+        let unheard: Vec<_> = items.iter().filter_map(Item::unheard).collect();
+        let waits = self.summary(thread)?.waits;
+        Ok(would_end(&waits, others, &unheard))
     }
 
     pub fn has_news(&self, finished: &Finished) -> Result<bool> {
@@ -922,10 +869,6 @@ impl Worker {
 
     pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {
         self.ask(thread, Command::Wait(wait)).await
-    }
-
-    pub async fn waits_over(&self, thread: ThreadId, over: Vec<Over>) -> Result<()> {
-        self.ask(thread, Command::WaitsOver(over)).await
     }
 
     pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {

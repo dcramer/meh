@@ -5,7 +5,6 @@ pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
 pub(super) mod process;
-mod pull_requests;
 mod resting;
 mod signing_in;
 pub(super) mod starting_over;
@@ -33,9 +32,10 @@ use meh_proto::{
     id::{DeviceId, MessageId, QuestionId, ThreadId},
     thread::Summary,
 };
-use meh_thread::{Arrival, State, What, arrives};
+use meh_thread::{Arrival, Fact, State, What, arrives, look_again_at};
 use process::{Next, Process};
 use std::{
+    collections::VecDeque,
     future::Future,
     pin::Pin,
     sync::{Arc, atomic::Ordering},
@@ -89,6 +89,8 @@ impl Shared {
             asking: None,
             should_have_read_it_at: None,
             has_missed_news: false,
+            has_to_save_first: false,
+            facts: VecDeque::new(),
             out_of_room: false,
             is_quitting: false,
             settling: vec![],
@@ -172,6 +174,8 @@ pub(super) struct Actor {
     asking: Option<Asking>,
     should_have_read_it_at: Option<Instant>,
     has_missed_news: bool,
+    has_to_save_first: bool,
+    facts: VecDeque<Fact>,
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
@@ -194,6 +198,7 @@ impl Actor {
                 }
             }
             let resume = self.resume_in();
+            let a_wait_ends = self.a_wait_ends_in();
             let is_behind = self.unsaved.is_some();
             tokio::select! {
                 command = commands.recv() => {
@@ -232,6 +237,7 @@ impl Actor {
                 () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
                 answer = its_answer(&mut self.asking) => self.answered(&answer),
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()),
+                () = sleep(a_wait_ends), if a_wait_ends.is_some() => self.look_soon(false),
                 () = comes(writes_at) => {
                     self.writes_at = None;
                     if self.write_unsaved().is_ok() {
@@ -282,10 +288,11 @@ impl Actor {
     fn has_more_to_do(&self) -> bool {
         let has_output = self.process.has_said_more() || self.process.has_exited();
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
-        let resumes_now = self.resume_in().is_some_and(|left| left.is_zero());
+        let is_now = |left: Option<Duration>| left.is_some_and(|left| left.is_zero());
+        let comes_now = is_now(self.resume_in()) || is_now(self.a_wait_ends_in());
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         let times = [self.rests_at, self.writes_at, self.should_have_read_it_at];
-        let has_time_come = resumes_now || times.into_iter().any(is_due);
+        let has_time_come = comes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
         let runs_beside = self.setup.is_some()
             || self.unpacking.is_some()
@@ -296,6 +303,13 @@ impl Actor {
     }
 
     async fn command(&mut self, command: Command) -> Result<()> {
+        let command = match command {
+            Command::Know(fact) => {
+                self.keeps_in_mind(fact);
+                return self.show_whats_new();
+            }
+            command => command,
+        };
         let written = self.write_unsaved();
         match command {
             Command::Interrupt(why) => return self.interrupt(why).await,
@@ -350,9 +364,7 @@ impl Actor {
                 self.commit(named)?;
             }
             Command::Tell { events, item } => self.tell(events, item)?,
-            Command::PullRequest(news) => self.hears_of_its_pull_request(*news)?,
             Command::Wait(wait) => self.wait_for(wait)?,
-            Command::WaitsOver(over) => self.waits_are_over(over)?,
             Command::CancelWait(id) => self.cancel_wait(id)?,
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
@@ -448,7 +460,7 @@ impl Actor {
             Command::LetGo(done) => {
                 let _ = done.send(self.let_go_of_some().await?);
             }
-            Command::Interrupt(_) | Command::ToolDone | Command::Ready => {}
+            Command::Know(_) | Command::Interrupt(_) | Command::ToolDone | Command::Ready => {}
             Command::Delete | Command::Quit | Command::Settle => {
                 unreachable!("handled by the loop")
             }
@@ -547,6 +559,7 @@ impl Actor {
                 shown_by: Some(0),
             }],
             local: Some(local),
+            ..Change::default()
         };
         let ids = vec![id];
         if is_native {
@@ -815,6 +828,11 @@ impl Actor {
         may_resume.then(|| Duration::from_millis(pause.until_ms.saturating_sub(now_ms())))
     }
 
+    fn a_wait_ends_in(&self) -> Option<Duration> {
+        let at = look_again_at(&self.summary.waits).filter(|_| !self.is_behind())?;
+        Some(Duration::from_millis(at.saturating_sub(now_ms())))
+    }
+
     fn why_now(&self) -> GoesOn {
         if self.summary.as_stored().tries_again {
             return GoesOn::LimitMayBeOver;
@@ -834,6 +852,7 @@ impl Actor {
             events: vec![EventKind::Resumed],
             items: goes_on.into_iter().collect(),
             local: Some(local),
+            ..Change::default()
         });
         self.look_soon(false);
     }

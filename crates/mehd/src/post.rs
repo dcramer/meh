@@ -1,10 +1,7 @@
 use crate::{
     desk::Desk,
     log_error, now_ms,
-    store::{
-        inbox::{Body, Letter},
-        news,
-    },
+    store::{inbox::Letter, news},
 };
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -70,19 +67,14 @@ impl Desk {
     }
 
     async fn send_letter(&self, letter: Letter) {
-        let sent = match letter.body.clone() {
-            Body::Over { finished, .. } => {
-                let thread = finished.thread;
-                let is_for_you = self.is_for_you(&finished).await;
-                let sent = self.ask(order::Finished { finished }).await;
-                if sent.is_ok() && is_for_you {
-                    let marked = self.worker().unread(thread).await;
-                    log_error("couldn't mark a subthread as unread", marked);
-                }
-                sent
-            }
-            _ => Ok(()),
-        };
+        let finished = letter.finished.clone();
+        let thread = finished.thread;
+        let is_for_you = self.is_for_you(&finished).await;
+        let sent = self.ask(order::Finished { finished }).await;
+        if sent.is_ok() && is_for_you {
+            let marked = self.worker().unread(thread).await;
+            log_error("couldn't mark a subthread as unread", marked);
+        }
         let noted = match sent {
             Ok(()) => self.worker().letter_arrived(&letter),
             Err(error) if error.kind == FailureKind::NoThread => {

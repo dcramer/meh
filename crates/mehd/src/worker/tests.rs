@@ -33,7 +33,7 @@ use meh_proto::{
     thread::{Doing, Mark},
 };
 use meh_testing::passes;
-use meh_thread::MOST_WAKES;
+use meh_thread::{MOST_WAKES, Other, PrNews};
 use std::{
     collections::BTreeMap, path::Path, process::Command as Process, sync::PoisonError,
     time::Duration,
@@ -657,8 +657,12 @@ impl Worker {
         news: String,
         starts: bool,
     ) -> Result<()> {
-        let fails = false;
-        let body = Body::PullRequest { news, fails };
+        let body = Body::PullRequest(PrNews {
+            news,
+            fails: false,
+            is_a_review: false,
+            is_a_result: false,
+        });
         let id = Id::Is(format!("pr:{}", MessageId::made_at(now_ms())));
         let item = NewItem { id, body, starts };
         let events = vec![];
@@ -1842,7 +1846,7 @@ async fn queued_messages_are_heard_in_the_order_you_give_them() {
 fn wait(text: &str) -> Wait {
     Wait {
         id: WaitId::made_at(now_ms()),
-        what: Awaited::Checks,
+        what: threads(&[ThreadId::made_at(1)]),
         text: text.to_owned(),
         until_ms: now_ms() + 60_000,
     }
@@ -1854,13 +1858,24 @@ fn threads(threads: &[ThreadId]) -> Awaited {
     }
 }
 
-fn over(wait: &Wait) -> Over {
-    Over {
-        id: wait.id,
-        end: WaitEnd::Happened,
-        note: format!("{} is over.", wait.text),
-        detail: format!("{} came", wait.text),
-        covers: BTreeMap::new(),
+fn other(title: &str, line: u64) -> Other {
+    Other::There {
+        title: title.to_owned(),
+        line,
+        goes_on: false,
+        needs_you: false,
+        is: format!("{title} came"),
+    }
+}
+
+fn over(waits: &[Wait]) -> Fact {
+    let others = waits.iter().flat_map(|wait| match &wait.what {
+        Awaited::Threads { threads } => threads.iter().map(|id| (*id, other(&wait.text, 1))),
+        what => panic!("{what:?}"),
+    });
+    Fact::Others {
+        waits: waits.iter().map(|wait| wait.id).collect(),
+        are: others.collect(),
     }
 }
 
@@ -1884,12 +1899,15 @@ async fn waits_that_end_together_start_one_turn() {
     let waiting = bench.worker.summary(thread).unwrap().waits;
     assert_eq!(waiting, waits, "they outlast mehd");
     bench.worker.cancel_wait(thread, waits[2].id).await.unwrap();
-    let ends = waits.iter().map(over).collect();
-    bench.worker.waits_over(thread, ends).await.unwrap();
+    bench.worker.know(thread, over(&waits)).await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard();
     assert_eq!(heard.len(), 2);
-    assert!(heard[1].contains("+a came\n\nb came\n\n"), "{heard:?}");
+    assert!(
+        heard[1]
+            .contains("+You were waiting for a.\na came\n\nYou were waiting for b.\nb came\n\n"),
+        "{heard:?}"
+    );
     assert!(heard[1].contains("wait for c anymore"), "{heard:?}");
     assert_eq!(bench.worker.summary(thread).unwrap().waits, []);
 }
@@ -1962,14 +1980,10 @@ async fn a_wait_that_ends_during_a_turn_is_heard_in_it() {
     bench.started().await;
     let wait = wait("a");
     bench.worker.wait(thread, wait.clone()).await.unwrap();
-    bench
-        .worker
-        .waits_over(thread, vec![over(&wait)])
-        .await
-        .unwrap();
+    bench.worker.know(thread, over(&[wait])).await.unwrap();
     assert_eq!(bench.fake.heard(), ["send one"]);
     bench.worker.tool_done(thread).await.unwrap();
-    let expected = "steer <meh-note>\na came\n</meh-note>";
+    let expected = "steer <meh-note>\nYou were waiting for a.\na came\n</meh-note>";
     assert_eq!(bench.fake.heard()[1..], [expected]);
     assert_eq!(bench.waiting(thread), 0);
 }

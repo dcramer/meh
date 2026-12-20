@@ -1,8 +1,4 @@
 use super::*;
-use meh_proto::{
-    event::{Awaited, Wait},
-    id::WaitId,
-};
 use std::{future::poll_fn, pin::pin, task::Poll};
 use tokio::sync::Notify;
 
@@ -242,29 +238,19 @@ async fn an_agent_whose_wait_meh_keeps_can_stop_and_hears_how_it_ended() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let id = WaitId::made_at(1);
-    let wait = Wait {
-        id,
-        what: Awaited::Time,
-        text: "the checks".into(),
-        until_ms: u64::MAX,
-    };
-    bench.worker.wait(thread, wait).await.unwrap();
+    let wait = wait("the checks");
+    bench.worker.wait(thread, wait.clone()).await.unwrap();
     bench.finish().await;
     bench.closes(1).await;
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Waiting);
 
-    let over = Over {
-        id,
-        end: WaitEnd::Happened,
-        note: "The checks passed.".into(),
-        detail: "The checks passed.".into(),
-        covers: BTreeMap::new(),
-    };
-    bench.worker.waits_over(thread, vec![over]).await.unwrap();
+    bench.worker.know(thread, over(&[wait])).await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
-    assert!(heard.starts_with("send The checks passed."), "{heard}");
+    assert!(
+        heard.starts_with("send You were waiting for the checks."),
+        "{heard}"
+    );
 }
 
 #[tokio::test]

@@ -9,11 +9,12 @@ use crate::{
 };
 use meh_link::{answer::Failure, api::ask};
 use meh_proto::{
-    id::ThreadId,
+    id::{ThreadId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
     thread::Summary,
 };
+use meh_thread::Fact;
 use std::{path::Path, time::Duration};
 
 const RECENT: Duration = Duration::from_secs(60);
@@ -127,7 +128,12 @@ impl Desk {
     pub async fn take_prs(&self, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
         let id = PrId::of_url(&pr.is.url);
         for (thread, (_, summary)) in self.worker().all()? {
-            if id.is_some() && pr_of(&summary) == id {
+            let is_it = || {
+                let its = self.worker().pull_request(thread)?;
+                let is_known = its.is_some_and(|its| its.known.is_the_same_as(&pr.is));
+                Ok::<_, WorkerError>(is_known || (id.is_some() && pr_of(&summary) == id))
+            };
+            if summary.pr.as_ref().map(|its| its.number) == Some(pr.is.number) && is_it()? {
                 self.take_pr(thread, pr).await?;
             }
         }
@@ -145,29 +151,21 @@ impl Desk {
     }
 
     pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
-        let worker = self.worker();
-        if worker.knows_pull_request(thread, pr)? {
-            return Ok(());
-        }
-        worker.pull_request_changed(thread, pr.clone()).await
+        let fact = Fact::PullRequest(Box::new(pr.clone()));
+        self.worker().know(thread, fact).await
     }
 
-    pub async fn tell_if_checks_still_fail(&self, thread: ThreadId) -> Result<(), WorkerError> {
-        let worker = self.worker();
-        let Some(pr) = worker.untold_failure(thread)? else {
+    pub(super) async fn tell_that_it_looked(
+        &self,
+        thread: ThreadId,
+        waits: Vec<WaitId>,
+    ) -> Result<(), WorkerError> {
+        let Some(its) = self.worker().pull_request(thread)? else {
             return Ok(());
         };
-        let looked = self.pr_at_most(thread, Duration::ZERO).await;
-        log_error("couldn't check a pull request after a turn", looked);
-        let now = worker.untold_failure(thread)?;
-        let Some(pr) = now.filter(|now| !now.has_new_results_since(&pr)) else {
-            return Ok(());
-        };
-        let tree = worker.local(thread)?.worktree;
-        let is_on_its_way = worktree::pushed(&tree, &pr.branch).is_some_and(|sent| sent != pr.head);
-        if is_on_its_way {
-            return Ok(());
-        }
-        worker.gave_up_on_checks(thread, pr).await
+        let tree = self.worker().local(thread)?.worktree;
+        let pushed = worktree::pushed(&tree, &its.known.branch);
+        let looked = Fact::Looked { waits, pushed };
+        self.worker().know(thread, looked).await
     }
 }
