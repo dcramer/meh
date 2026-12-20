@@ -139,7 +139,11 @@ impl Service {
     }
 
     async fn until_revoked(&self, tokens: &[&str]) {
-        let revoked = async || self.seen.lock().unwrap().revoked.clone();
+        let revoked = async || {
+            let mut revoked = self.seen.lock().unwrap().revoked.clone();
+            revoked.sort_unstable();
+            revoked
+        };
         meh_testing::until(revoked, |all| all == tokens).await;
     }
 }
