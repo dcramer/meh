@@ -591,6 +591,8 @@ const OWN_KEYS = /^(?:Tab|Arrow.*|Page.*|Home|End)$/;
 const HELD_KEYS = /^(?:Shift|Control|Alt|Meta|CapsLock)$/;
 let typing = false;
 
+document.addEventListener("keydown", ({ key }) => HELD_KEYS.test(key) || root.removeAttribute("data-pointing"), { capture: true });
+
 document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const { key, ctrlKey: ctrl, metaKey: meta, altKey: alt, shiftKey: shift } = event;
@@ -619,6 +621,7 @@ document.addEventListener(
   "pointerdown",
   () => {
     typing = false;
+    root.setAttribute("data-pointing", "");
     pointAtNothing();
     send({ call: "pressed" });
   },

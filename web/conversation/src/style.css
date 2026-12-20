@@ -14,6 +14,7 @@
   --chip: var(--raise-2);
   --control: 14px;
   --mark: 14px;
+  --outline: 2px solid var(--focus);
   --indent: 22px;
   --row: min(var(--reading), 100vw - 2 * var(--margin));
   --inset: 0px;
@@ -24,6 +25,7 @@
   --curve: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 :root[data-joined] { --gap: 0px; }
+:root[data-pointing] { --outline: none; }
 
 * { box-sizing: border-box; scrollbar-color: var(--bar) transparent; }
 :is(.code, .wide, .preview, .tray ul, .context, .options) { scrollbar-width: thin; }
@@ -53,7 +55,7 @@ body { background: var(--ink); color: var(--thread); font: 15px/1.6 var(--sans);
 body[inert] { opacity: 0.28; }
 p, h1, h2, h3, h4, h5, h6, ul, ol, pre, figure, blockquote { margin: 0; padding: 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: var(--outline); outline-offset: 2px; border-radius: 4px; }
 .scroll:focus-visible { outline: none; }
 
 :is(.output, .tray, .ask-app, .warning, .viewer-name, .still, .what > .link) { line-height: 20px; }
@@ -169,7 +171,7 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .subthread .title { padding: 0; border-radius: 6px; background: none; color: var(--text); font-weight: 600; }
 .subthread .title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .subthread .title:focus-visible { outline: none; }
-.subthread .title:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.subthread .title:focus-visible::after { outline: var(--outline); outline-offset: -2px; }
 .subthread p { grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subthread p .link { position: relative; z-index: 1; }
 .subthread p .link:focus-visible { outline-offset: -2px; }
@@ -298,7 +300,7 @@ code > .end { font-family: var(--sans); }
 .gone { display: flex; align-items: center; gap: 8px; font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .tiles { display: flex; gap: 6px; }
 .tiles.one { display: block; }
-.tile { display: block; position: relative; max-width: 100%; min-width: 0; border-radius: 8px; overflow: hidden; background: var(--raise); }
+.tile { -webkit-tap-highlight-color: transparent; display: block; position: relative; max-width: 100%; min-width: 0; border-radius: 8px; overflow: hidden; background: var(--raise); }
 .tile::after { content: ""; position: absolute; inset: 0; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: inherit; pointer-events: none; }
 .tile img { display: block; width: 100%; height: 100%; }
 .several .tile { min-width: 24px; flex: 1 1 0; height: var(--tall); }
@@ -309,10 +311,11 @@ code > .end { font-family: var(--sans); }
 .tile.unsized.there img { width: auto; height: auto; max-width: 100%; max-height: 240px; }
 .not-now { font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .tile .not-now { padding: 10px 12px; }
-button.tile:hover { opacity: 0.9; }
+@media (hover: hover) { button.tile:hover { opacity: 0.9; } }
+button.tile:active { opacity: 0.8; }
 .more-pictures { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 18px; font-weight: 600; }
 
-.viewer { position: fixed; inset: 0 0 var(--inset); width: 100%; height: auto; max-width: none; max-height: none; border: 0; padding: 0; background: var(--ink); color: var(--text); }
+.viewer { -webkit-tap-highlight-color: transparent; outline: none; position: fixed; inset: 0 0 var(--inset); width: 100%; height: auto; max-width: none; max-height: none; border: 0; padding: 0; background: var(--ink); color: var(--text); }
 .viewer[open] { display: flex; flex-direction: column; }
 .viewer::backdrop { background: var(--ink); }
 .viewer-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; margin-bottom: 16px; padding: 8px 20px; }

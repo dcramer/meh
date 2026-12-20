@@ -745,6 +745,31 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.deepEqual(await tab.run("return [document.querySelector('.viewer').open, document.activeElement === tile]"), [false, true]);
 });
 
+test("only someone using the keyboard sees what has the focus", async () => {
+  const { tab } = await host.open("gallery");
+  const isOutlined = () => tab.run<boolean>("return getComputedStyle(document.activeElement).outlineStyle !== 'none'");
+  const point = (at: string) => tab.run(`const on = document.querySelector(${JSON.stringify(at)}); on.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); on.click();`);
+  await tab.key("Shift");
+  for (const nth of [1, 2]) {
+    await point(`.several .tile:nth-child(${nth})`);
+    assert.equal(await tab.run("return document.activeElement.matches('.viewer')"), true);
+    assert.equal(await isOutlined(), false);
+    await point(".viewer [aria-label=Close]");
+    await tab.until("return document.activeElement.matches('.tile')");
+    assert.equal(await isOutlined(), false);
+  }
+  await tab.key("Shift");
+  assert.equal(await isOutlined(), false);
+  await tab.key("ArrowDown");
+  assert.equal(await isOutlined(), true);
+});
+
+test("at the last picture the keyboard still has somewhere to be", async () => {
+  const { tab } = await host.open("gallery");
+  await tab.run("document.querySelector('.several .tile').click(); const next = document.querySelector('.viewer [aria-label=\"Next image\"]'); next.focus(); while (!next.disabled) next.click();");
+  assert.equal(await tab.run("return document.activeElement.matches('.viewer')"), true);
+});
+
 test("pictures side by side are as tall as each other, and whole", async () => {
   for (const width of [1000, 390]) {
     const { tab } = await host.open("gallery", {

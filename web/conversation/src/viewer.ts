@@ -27,6 +27,7 @@ export class Viewer {
 
   constructor(send: Send, changed: () => void) {
     this.#changed = changed;
+    this.el.tabIndex = -1;
     const block = () => this.#pictures[this.#at]!.ref;
     const bar = el(
       "div",
@@ -61,6 +62,7 @@ export class Viewer {
     if (!this.el.isConnected) document.body.append(this.el);
     if (!this.open) this.el.showModal();
     this.#go(0);
+    this.el.focus();
     this.#changed();
   }
 
@@ -103,6 +105,7 @@ export class Viewer {
     this.#turn.hidden = this.#pictures.length === 1;
     this.#before.disabled = at === 0;
     this.#after.disabled = at === this.#pictures.length - 1;
+    if (!this.el.contains(document.activeElement) || document.activeElement?.matches(":disabled")) this.el.focus();
   }
 
   #whole(): number {
