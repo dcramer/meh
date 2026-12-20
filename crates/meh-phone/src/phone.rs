@@ -1185,6 +1185,28 @@ impl Actor {
         }
     }
 
+    fn leaves_its_gateway(&mut self) {
+        self.news = None;
+        self.has_synced = false;
+        self.cached_view = None;
+        self.last_cached = None;
+        self.page.close();
+        self.usage.forget();
+        self.starting = Starting::default();
+        self.models = Models::default();
+        self.looking = Looking::default();
+        self.copies.forget();
+        self.outside.clear();
+        self.offers = Offers::default();
+        self.history = None;
+        self.loads_history = false;
+        for asked in std::mem::take(&mut self.asked_while_locked) {
+            if asked.id.is_some() {
+                self.reply(asked.id, Err("This phone left its gateway".into()));
+            }
+        }
+    }
+
     fn enter_mock(&mut self, id: Option<u64>, scenario: Option<String>, instant: bool) {
         let scenario = match scenario.as_deref() {
             Some(name) => match name.parse::<Scenario>() {
@@ -1199,27 +1221,14 @@ impl Actor {
             Pacing::Interactive
         };
         let mock = Mock::new(scenario, pacing);
-        self.news = None;
-        self.page.close();
-        self.usage.forget();
-        self.starting = Starting::default();
-        self.models = Models::default();
-        self.looking = Looking::default();
-        self.copies.forget();
+        self.leaves_its_gateway();
         self.drafts = Drafts::default();
-        self.outside.clear();
-        self.offers = Offers::default();
-        self.history = None;
-        self.loads_history = false;
         self.lock = Lock::memory();
         self.board.swap_stores(Outbox::memory(), Answers::memory());
         let link = mock.link(self.runtime.clone());
         self.news = Some(link.follow());
         self.board.connects(link);
         self.mock = Some(mock);
-        self.has_synced = false;
-        self.cached_view = None;
-        self.last_cached = None;
         self.set_standing(Standing::Connecting);
         self.tell_drafts();
         self.reply(id, Ok(Value::Null));
@@ -1227,20 +1236,7 @@ impl Actor {
 
     fn exit_mock(&mut self, id: Option<u64>) {
         self.mock = None;
-        self.news = None;
-        self.has_synced = false;
-        self.cached_view = None;
-        self.last_cached = None;
-        self.page.close();
-        self.usage.forget();
-        self.starting = Starting::default();
-        self.models = Models::default();
-        self.looking = Looking::default();
-        self.copies.forget();
-        self.outside.clear();
-        self.offers = Offers::default();
-        self.history = None;
-        self.loads_history = false;
+        self.leaves_its_gateway();
         let mut outbox = Outbox::open(outbox::folder(&self.home));
         let (drafts, _) = drafts_of(&self.home, &mut outbox);
         self.drafts = drafts;
@@ -1379,11 +1375,7 @@ impl Actor {
                 }
                 self.save(&paired);
                 self.board.starts_over();
-                self.usage.forget();
-                self.starting = Starting::default();
-                self.models = Models::default();
-                self.looking = Looking::default();
-                self.copies.forget();
+                self.leaves_its_gateway();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
@@ -1415,20 +1407,9 @@ impl Actor {
                 );
             }
             Done::Forgot(id) => {
-                self.news = None;
-                self.has_synced = false;
-                self.cached_view = None;
-                self.last_cached = None;
+                self.leaves_its_gateway();
                 self.board.forgets();
-                self.usage.forget();
-                self.starting = Starting::default();
-                self.models = Models::default();
-                self.looking = Looking::default();
-                self.page.close();
-                self.copies.forget();
                 self.drafts = Drafts::default();
-                self.outside.clear();
-                self.offers = Offers::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 let _ = std::fs::remove_file(sidebar_file(&self.home));
                 self.lock.forget();
@@ -2664,6 +2645,58 @@ mod tests {
         bench.ask(json!({"ask": "unlock"}));
         bench.ask(answer);
         assert!(bench.actor.board.answers().is_going(question));
+    }
+
+    #[test]
+    fn what_waits_for_you_is_answered_if_the_phone_leaves_its_gateway_first() {
+        let (mut bench, thread, _) = locked();
+        bench.ask(json!({"ask": "open", "thread": thread}));
+        bench.ask(json!({"ask": "blob", "blob": "nothing"}));
+        assert!(bench.heard().is_empty());
+        bench.actor.finished(Done::Forgot(None));
+        let heard = bench.heard().into_iter();
+        let replies: Vec<_> = heard.filter(|said| said["heard"] == "reply").collect();
+        let left = json!("This phone left its gateway");
+        assert_eq!(replies.len(), 2);
+        assert!(replies.iter().all(|said| said["error"] == left));
+        assert!(bench.actor.asked_while_locked.is_empty());
+    }
+
+    #[test]
+    fn nothing_of_a_gateway_is_left_once_the_phone_leaves_it() {
+        let paired = |bench: &Bench| {
+            let link = bench.actor.board.link.as_ref().expect("a link");
+            Done::Paired(
+                Ok(Box::new((link.paired().clone(), DeviceKey::generate()))),
+                None,
+            )
+        };
+        let leaves: [fn(&mut Bench, Done); 4] = [
+            |bench, paired| bench.actor.finished(paired),
+            |bench, _| bench.actor.finished(Done::Forgot(None)),
+            |bench, _| bench.actor.enter_mock(None, None, true),
+            |bench, _| bench.actor.exit_mock(None),
+        ];
+        for (at, leave) in leaves.into_iter().enumerate() {
+            let mut bench = bench();
+            let _inside = bench._runtime.handle().clone();
+            let thread = bench.thread(None);
+            bench.show(thread);
+            let actor = &mut bench.actor;
+            (actor.history, actor.loads_history) = (Some(History::default()), true);
+            actor.outside.insert(QuestionId::made_at(1), 1);
+            actor.last_cached = Some("its sidebar".into());
+            let paired = paired(&bench);
+            leave(&mut bench, paired);
+            let actor = &bench.actor;
+            assert_eq!(actor.page.thread(), None, "{at}");
+            assert!(actor.history.is_none() && !actor.loads_history, "{at}");
+            assert!(
+                actor.outside.is_empty() && actor.last_cached.is_none(),
+                "{at}"
+            );
+            assert!(!actor.has_synced, "{at}");
+        }
     }
 
     #[test]
