@@ -209,8 +209,9 @@ pub(super) struct Actor {
 
 impl Actor {
     pub(super) fn attach_session(&mut self, session: AttachedSession) {
-        let is_running = self.summary.as_stored().running || (session.in_turn && !session.ended);
-        if is_running && self.slot.is_none() {
+        let was_told = !session.in_flight.is_empty() || !session.sent.is_empty();
+        let is_at_it = !session.ended && (session.in_turn || was_told);
+        if (self.summary.as_stored().running || is_at_it) && self.slot.is_none() {
             self.slot = Some(self.shared.slots.count());
         }
         let mut deliver_answer = None;
@@ -996,7 +997,7 @@ impl Actor {
                 }],
                 ..Change::default()
             });
-            return;
+            return self.look_soon(false);
         }
         if error == NotSent::Unsure {
             self.look_soon(false);

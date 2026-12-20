@@ -574,6 +574,7 @@ impl Worker {
     }
 
     pub async fn stop(&self) {
+        self.shared.slots.let_nobody_else_start();
         let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
         let mut stopping = vec![];
         for thread in threads {
@@ -587,6 +588,7 @@ impl Worker {
     }
 
     pub async fn detach(&self) {
+        self.shared.slots.let_nobody_else_start();
         let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
         let mut detaching = vec![];
         for thread in threads {

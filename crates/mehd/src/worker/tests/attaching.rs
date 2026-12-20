@@ -195,6 +195,63 @@ async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_ques
 }
 
 #[tokio::test]
+async fn one_that_was_told_and_hasnt_begun_keeps_its_place_across_a_restart() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().is_slow = true;
+    let thread = bench.thread("one").await;
+    meh_testing::until(async || bench.fake.heard(), |heard| heard.len() == 1).await;
+    bench.is_settled().await;
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
+    bench.worker.detach().await;
+
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    let (say, outputs) = mpsc::unbounded_channel();
+    let mut attached = Attached::default();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.say = Some(say);
+        script.is_slow = false;
+        let session = AttachedSession {
+            run_id: script.run_id.clone(),
+            runner_id: "runner-1".into(),
+            thread,
+            harness: Harness::ClaudeCode,
+            session: Box::new(FakeSession {
+                fake: bench.fake.clone(),
+                session: script.session.clone(),
+            }),
+            session_id: script.session.clone(),
+            program_version: None,
+            program_match: None,
+            capabilities: Capabilities::default(),
+            in_turn: false,
+            ended: false,
+            pending_question: None,
+            in_flight: vec![],
+            sent: script.unnamed.clone(),
+            last_seq: script.next_seq,
+            outputs,
+        };
+        attached.sessions.insert(thread, session);
+    }
+    let both = Arc::new(bench.fake.clone());
+    bench.worker =
+        Worker::start_with_attached(store, both.clone(), both, one_turn(), attached).unwrap();
+    bench.updates = bench.worker.updates();
+
+    let second = bench.thread("two").await;
+    bench.is_settled().await;
+    assert_eq!(bench.launches().len(), 1);
+    assert!(in_line(&bench.worker.room().borrow(), second));
+
+    bench.fake.say(EventKind::TurnStarted);
+    bench.started().await;
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+}
+
+#[tokio::test]
 async fn attach_delivers_native_answer_that_was_saved_before_restart() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;

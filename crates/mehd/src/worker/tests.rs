@@ -1326,6 +1326,21 @@ async fn a_busy_computer_runs_threads_in_turn() {
 }
 
 #[tokio::test]
+async fn a_place_given_back_as_mehd_steps_aside_or_stops_goes_to_nobody() {
+    for steps_aside in [true, false] {
+        let mut bench = Bench::new();
+        bench.worker.set_most_turns(Some(1)).unwrap();
+        bench.thread("one").await;
+        bench.started().await;
+        match steps_aside {
+            true => bench.worker.detach().await,
+            false => bench.worker.stop().await,
+        }
+        assert!(bench.worker.shared.slots.take().is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_chosen_limit_counts_right_away_and_after_a_restart() {
     let mut bench = Bench::new();
     let usual = bench.worker.most_turns();

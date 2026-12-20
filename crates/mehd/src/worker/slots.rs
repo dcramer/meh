@@ -10,6 +10,7 @@ pub struct Room {
     most: u32,
     running: u32,
     is_closed: bool,
+    is_over: bool,
     last: u64,
     line: Vec<InLine>,
 }
@@ -29,7 +30,7 @@ pub struct Place {
 
 impl Room {
     fn has_room(&self) -> bool {
-        !self.is_closed && self.running < self.most
+        !self.is_closed && !self.is_over && self.running < self.most
     }
 
     pub fn waits_for_room(&self) -> Option<Line> {
@@ -45,6 +46,7 @@ impl Slots {
             most: most.max(1),
             running: 0,
             is_closed: false,
+            is_over: false,
             last: 0,
             line: vec![],
         }))
@@ -77,6 +79,10 @@ impl Slots {
 
     pub fn open(&self) {
         self.0.send_modify(|room| room.is_closed = false);
+    }
+
+    pub fn let_nobody_else_start(&self) {
+        self.0.send_modify(|room| room.is_over = true);
     }
 
     pub fn take(&self) -> Option<Slot> {
@@ -212,6 +218,20 @@ mod tests {
         assert!(slots.take().is_none());
         slots.open();
         assert!(slots.take().is_some());
+    }
+
+    #[test]
+    fn whats_given_back_at_the_end_goes_to_nobody() {
+        let one = ThreadId::made_at(1);
+        let slots = Slots::new(1);
+        let first = slots.take();
+        let mut waits = Box::pin(slots.line_up(one).comes());
+        slots.let_nobody_else_start();
+        drop(first);
+        slots.open();
+        assert!(now(&mut waits).is_none());
+        assert!(slots.take().is_none());
+        assert_eq!(line(&slots), Some((1, vec![one])));
     }
 
     #[test]
