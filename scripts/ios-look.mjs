@@ -75,6 +75,9 @@ function furnish(mehd) {
     join(home, 'code/calc/test_calc.py'),
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' + '    def test_adds(self):\n        self.assertEqual(add(1, 2), 3)\n',
   );
+  const hasSkill = (name, about) => put(join(home, 'code/calc/.agents/skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${about}\n---\n`);
+  hasSkill('changelog', 'Writes what changed since the last release, for the people who use it.');
+  hasSkill('pr-writer', 'How this project describes its pull requests.');
   const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
   git('init');
   git('add', '.');
