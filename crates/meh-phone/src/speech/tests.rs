@@ -74,11 +74,15 @@ fn trial(has_model: bool, limits: Limits) -> Trial {
 }
 
 fn put_the_model_in(home: &Path) {
-    let models = Models::new(home);
-    let model = models.path(LISTENER);
-    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
-    let file = std::fs::File::create(&model).unwrap();
-    file.set_len(LISTENER.bytes()).unwrap();
+    pretend(&Models::new(home), LISTENER);
+}
+
+fn pretend(models: &Models, listener: Listener) {
+    for (place, bytes) in models.files(listener) {
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(place).unwrap();
+        file.set_len(bytes).unwrap();
+    }
 }
 
 fn trial_in(home: meh_testing::Folder, limits: Limits) -> Trial {
@@ -412,4 +416,79 @@ async fn an_engine_picked_before_there_was_a_list_stays_if_its_there() {
         let used_now = async || it.hear("used").await;
         until(used_now, |now| now == used).await;
     }
+}
+
+const NEURAL: &str = "Nemotron, Neural Engine | Same model, on trial.";
+
+fn neural_is(state: &str) -> Value {
+    json!({"does": "neural", "state": state, "why": "no plan", "model": "iPhone17,1"})
+}
+
+#[tokio::test]
+async fn the_neural_one_is_only_used_once_its_loaded_and_says_why_it_isnt() {
+    let mut it = trial(true, USUAL);
+    it.next_choice().await;
+    assert_eq!(
+        it.choice_after(&neural_is("on")).await,
+        [OFF, &in_use(NEMOTRON), &format!("{NEURAL} | 621 MB")]
+    );
+    pretend(&it.models, Listener::NemotronNeural);
+    let mut it = it.restarts().await;
+    it.next_choice().await;
+    it.choice_after(&neural_is("on")).await;
+    let picks = json!({"does": "pick", "engine": "nemotron_neural"});
+    let line = |line: &str| format!("Nemotron, Neural Engine | {line}");
+    for (does, last) in [
+        (picks.clone(), line("Getting ready")),
+        (neural_is("failed"), line("It couldn't be loaded.")),
+        (json!({"does": "front"}), String::new()),
+        (picks, line("Getting ready")),
+    ] {
+        if last.is_empty() {
+            it.does(&does);
+        } else {
+            assert_eq!(
+                it.choice_after(&does).await,
+                [OFF, &in_use(NEMOTRON), &last]
+            );
+        }
+    }
+    assert_eq!(
+        it.choice_after(&neural_is("here")).await,
+        [OFF, NEMOTRON, &in_use(NEURAL)]
+    );
+    assert_eq!(
+        it.choice_after(&neural_is("failed")).await,
+        [OFF, &in_use(NEMOTRON), &line("It couldn't be loaded.")],
+        "what works takes over"
+    );
+}
+
+#[tokio::test]
+async fn a_neural_one_that_took_the_app_down_isnt_loaded_again_by_itself() {
+    let mut it = trial(true, USUAL);
+    it.next_choice().await;
+    pretend(&it.models, Listener::NemotronNeural);
+    let mut it = it.restarts().await;
+    it.next_choice().await;
+    it.choice_after(&neural_is("on")).await;
+    let picks = json!({"does": "pick", "engine": "nemotron_neural"});
+    it.choice_after(&picks).await;
+    it.choice_after(&neural_is("here")).await;
+    it.does(&neural_is("loading"));
+    it.does(&json!({"does": "back"}));
+    let mut it = it.restarts().await;
+    it.next_choice().await;
+    let is_used = [OFF, NEMOTRON, &in_use(NEURAL)];
+    assert_eq!(it.choice_after(&neural_is("on")).await, is_used);
+    it.does(&neural_is("loading"));
+    let mut it = it.restarts().await;
+    it.next_choice().await;
+    let failed = "Nemotron, Neural Engine | It stopped meh while getting ready.";
+    assert_eq!(
+        it.choice_after(&neural_is("on")).await,
+        [OFF, &in_use(NEMOTRON), failed]
+    );
+    let again = it.choice_after(&picks).await;
+    assert_eq!(again[2], "Nemotron, Neural Engine | Getting ready");
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { differences, judge, topLevelFiles } from './licenses.mjs';
+import { differences, judge, swiftPackages, topLevelFiles } from './licenses.mjs';
 import { inWords, licensesToFollow, parseExpression } from './spdx.mjs';
 
 const crate = (license) => ({ name: 'left-pad', license, installed_by_meh: false });
@@ -51,6 +51,13 @@ test('the list is stale after a package comes, goes or changes its license', () 
   assert.deepEqual(differences([one, two], [two, one]), []);
   assert.deepEqual(differences([one], [one, two]), ['+ b 2.0.0, ISC']);
   assert.deepEqual(differences([one], [{ ...one, license: 'ISC' }]), ['+ a 1.0.0, ISC', '- a 1.0.0, MIT']);
+});
+
+test('takes the Swift packages from the project, and one without a known license fails', () => {
+  const project = 'packages:\n  Ear:\n    url: https://github.com/some/Ear\n    exactVersion: 1.2.3\n    traits: []\n  Eye:\n    url: https://github.com/some/Eye\n    exactVersion: 4.0.0\n';
+  const [ear, eye] = swiftPackages(project, [{ name: 'Ear', license: 'MIT', files: { LICENSE: 'a' } }]);
+  assert.deepEqual([ear.version, ear.from, judge(ear).words], ['1.2.3', 'https://github.com/some/Ear', 'MIT']);
+  assert.match(judge(eye).wrong, /doesn't say/);
 });
 
 test('finds the license at the top of an npm package, and not one further down', () => {

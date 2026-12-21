@@ -28,10 +28,17 @@ settings:
     LIBRARY_SEARCH_PATHS: $(MEH_PHONE_LIBRARY)
     OTHER_LDFLAGS: -lmeh_phone -lc++ -framework Accelerate -framework Metal -framework MetalKit
     MEH_BUNDLE: tools.meh.phone
+packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio
+    exactVersion: 0.18.7
+    traits: []
 targetTemplates:
   App:
     type: application
     platform: iOS
+    dependencies:
+      - package: FluidAudio
     sources:
       - path: Meh
       - path: Platform

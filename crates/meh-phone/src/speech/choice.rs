@@ -12,16 +12,18 @@ pub enum Pick {
     Off,
     Apple,
     Nemotron,
+    NemotronNeural,
 }
 
 impl Pick {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Apple, Self::Nemotron];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Apple, Self::Nemotron, Self::NemotronNeural];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::Apple => "Apple",
             Self::Nemotron => "Nemotron",
+            Self::NemotronNeural => Listener::NemotronNeural.name(),
         }
     }
 
@@ -30,6 +32,7 @@ impl Pick {
             Self::Off => "Takes the Talk button away.",
             Self::Apple => "Comes with iOS.",
             Self::Nemotron => "Gets more code words right.",
+            Self::NemotronNeural => Listener::NemotronNeural.about(),
         }
     }
 
@@ -37,6 +40,7 @@ impl Pick {
         match self {
             Self::Off | Self::Apple => None,
             Self::Nemotron => Some(Listener::NemotronUnified),
+            Self::NemotronNeural => Some(Listener::NemotronNeural),
         }
     }
 
@@ -49,6 +53,8 @@ impl Pick {
 pub struct Choice {
     pub uses: Option<Pick>,
     pub wants: Option<Pick>,
+    #[serde(default)]
+    pub loads_neural: bool,
 }
 
 impl Choice {
@@ -71,6 +77,7 @@ impl Choice {
 pub enum Fetch {
     Waits,
     Getting(u8),
+    Preparing,
     Failed(String),
 }
 
@@ -79,6 +86,7 @@ impl Fetch {
         match self {
             Self::Waits => "waits",
             Self::Getting(_) => "getting",
+            Self::Preparing => "preparing",
             Self::Failed(_) => "failed",
         }
     }
@@ -86,7 +94,7 @@ impl Fetch {
     pub fn percent(&self) -> Option<u8> {
         match self {
             Self::Getting(percent) => Some(*percent),
-            Self::Waits | Self::Failed(_) => None,
+            Self::Waits | Self::Preparing | Self::Failed(_) => None,
         }
     }
 
@@ -94,6 +102,7 @@ impl Fetch {
         match self {
             Self::Waits => "Waiting".into(),
             Self::Getting(percent) => format!("{percent}%"),
+            Self::Preparing => "Getting ready".into(),
             Self::Failed(_) => "Failed".into(),
         }
     }
@@ -102,6 +111,7 @@ impl Fetch {
         match self {
             Self::Waits => "Waits for Wi-Fi.".into(),
             Self::Getting(percent) => format!("Downloading, {percent}%"),
+            Self::Preparing => "Getting ready".into(),
             Self::Failed(why) => words::sentence(why),
         }
     }
@@ -128,6 +138,29 @@ impl Row {
             is_used,
             state: fetch.map(Fetch::state),
             percent: fetch.and_then(Fetch::percent),
+        }
+    }
+}
+
+pub fn has_the_neural_engine_for_it(model: &str) -> bool {
+    const A_MAC: &str = "arm64";
+    const FIRST_WITH_AN_A17_PRO: u32 = 16;
+    let phone = model.strip_prefix("iPhone");
+    let made = phone.and_then(|it| it.split(',').next()?.parse().ok());
+    model == A_MAC || made.is_some_and(|made: u32| made >= FIRST_WITH_AN_A17_PRO)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_iphone_needs_an_a17_pro_for_the_neural_engine() {
+        for model in ["iPhone16,1", "iPhone17,1", "iPhone19,4", "arm64"] {
+            assert!(has_the_neural_engine_for_it(model), "{model}");
+        }
+        for model in ["iPhone15,2", "iPhone15,4", "iPhone", "iPad16,2", ""] {
+            assert!(!has_the_neural_engine_for_it(model), "{model}");
         }
     }
 }

@@ -4,7 +4,7 @@ mod gate;
 mod write;
 
 use crate::phone::Ear;
-use choice::{Choice, Fetch, Pick, Row};
+use choice::{Choice, Fetch, Pick, Row, has_the_neural_engine_for_it};
 use engine::{Engine, Listens, Opens, Order, opens_the_model};
 use gate::Gate;
 use meh_client::speech::{Listener, Models, why_not};
@@ -53,6 +53,7 @@ enum Does {
     },
     DontGet,
     Apple(Apple),
+    Neural(Neural),
     Network {
         costs: bool,
     },
@@ -78,10 +79,20 @@ enum Apple {
     Failed { why: String },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Neural {
+    On { model: String },
+    Loading,
+    Here,
+    Failed { why: String },
+}
+
 enum News {
     Does(Does),
     Heard(u64, Heard),
     TooLong(u64),
+    Loaded(u64, Duration),
     Getting(u64, u8),
     Got(u64, Result<(), FetchError>),
 }
@@ -130,6 +141,8 @@ impl Speech {
             uses: None,
             wish: None,
             has_apple: None,
+            can_neural: false,
+            loads_neural: false,
             there: vec![],
             told: Value::Null,
             models,
@@ -181,6 +194,8 @@ struct Actor {
     uses: Option<Pick>,
     wish: Option<Wish>,
     has_apple: Option<bool>,
+    can_neural: bool,
+    loads_neural: bool,
     there: Vec<Listener>,
     told: Value,
     models: Models,
@@ -217,11 +232,18 @@ impl Actor {
 
     fn resume(&mut self) {
         self.look();
-        let Choice { uses, wants } = Choice::load(&self.file);
+        let Choice {
+            uses,
+            wants,
+            loads_neural,
+        } = Choice::load(&self.file);
         let half = || self.models.has_half(LISTENER).then_some(Pick::Nemotron);
         let wants = wants.or_else(|| half().filter(|_| uses.is_none()));
         self.uses = uses;
         self.wish = wants.map(|engine| Wish::new(engine, false));
+        if loads_neural {
+            self.fail_neural("It stopped meh while getting ready".into());
+        }
         self.settle();
         self.get();
     }
@@ -242,6 +264,10 @@ impl Actor {
                     self.stop();
                 }
             }
+            News::Loaded(number, took) => {
+                let took = took.as_millis() as u64;
+                self.say(number, json!({"loaded_ms": took}));
+            }
             News::Getting(download, percent) => {
                 if download == self.downloads {
                     self.show(Fetch::Getting(percent));
@@ -254,8 +280,10 @@ impl Actor {
                     if let Err(error) = got {
                         meh_telemetry::report!(error, "couldn't get a speech model");
                         self.show(Fetch::Failed(why_not(&error)));
+                    } else {
+                        self.settle();
+                        self.get();
                     }
-                    self.settle();
                 }
             }
         }
@@ -274,6 +302,7 @@ impl Actor {
                 self.remember();
             }
             Does::Apple(apple) => self.hear_of(apple),
+            Does::Neural(neural) => self.hear_of_neural(neural),
             Does::Network { costs } => {
                 self.network_costs = costs;
                 if costs && self.wish.as_ref().is_some_and(|it| !it.costs_are_fine) {
@@ -295,6 +324,7 @@ impl Actor {
                 self.gate.shut();
                 self.stop();
                 self.rest();
+                self.load_neural(false);
             }
             Does::Tight => self.rest(),
         }
@@ -308,16 +338,23 @@ impl Actor {
         match engine {
             Pick::Off => true,
             Pick::Apple => self.has_apple == Some(true),
-            Pick::Nemotron => self.has(engine.listener()),
+            Pick::Nemotron => self.has(engine),
+            Pick::NemotronNeural => {
+                self.can_neural && self.uses == Some(engine) && self.has(engine)
+            }
         }
     }
 
-    fn has(&self, listener: Option<Listener>) -> bool {
-        listener.is_some_and(|it| self.there.contains(&it))
+    fn has(&self, engine: Pick) -> bool {
+        engine.listener().is_some_and(|it| self.there.contains(&it))
     }
 
     fn is_offered(&self, engine: Pick) -> bool {
-        engine != Pick::Apple || self.has_apple.is_some()
+        match engine {
+            Pick::Off | Pick::Nemotron => true,
+            Pick::Apple => self.has_apple.is_some(),
+            Pick::NemotronNeural => self.can_neural,
+        }
     }
 
     fn used(&self) -> Option<Pick> {
@@ -335,6 +372,7 @@ impl Actor {
         let choice = Choice {
             uses: self.uses,
             wants: self.wish.as_ref().map(|wish| wish.engine),
+            loads_neural: self.loads_neural,
         };
         if let Err(error) = choice.save(&self.file) {
             meh_telemetry::report!(error, "couldn't remember the speech engine");
@@ -353,6 +391,9 @@ impl Actor {
         } else {
             let wish = self.wish.get_or_insert(Wish::new(engine, anyway));
             wish.costs_are_fine |= anyway;
+            if matches!(wish.fetch, Fetch::Failed(_)) {
+                wish.fetch = Fetch::Waits;
+            }
             self.get();
         }
         self.remember();
@@ -397,6 +438,44 @@ impl Actor {
         }
     }
 
+    fn hear_of_neural(&mut self, neural: Neural) {
+        let neural_is = Some(Pick::NemotronNeural);
+        let is_wanted = self.wish.as_ref().map(|wish| wish.engine) == neural_is;
+        self.load_neural(matches!(neural, Neural::Loading));
+        match neural {
+            Neural::On { model } => {
+                self.can_neural = has_the_neural_engine_for_it(&model);
+                self.get();
+            }
+            Neural::Here if is_wanted && self.has(Pick::NemotronNeural) => {
+                (self.uses, self.wish) = (neural_is, None);
+                self.remember();
+            }
+            Neural::Failed { why } if is_wanted || self.used() == neural_is => {
+                tracing::warn!(why, "couldn't load the speech model");
+                self.fail_neural("It couldn't be loaded".into());
+            }
+            Neural::Loading | Neural::Here | Neural::Failed { .. } => {}
+        }
+    }
+
+    fn fail_neural(&mut self, why: String) {
+        let neural = Pick::NemotronNeural;
+        self.uses = self.uses.filter(|engine| *engine != neural);
+        let wish = self.wish.get_or_insert(Wish::new(neural, false));
+        if wish.engine == neural {
+            wish.fetch = Fetch::Failed(why);
+        }
+        self.remember();
+    }
+
+    fn load_neural(&mut self, loads: bool) {
+        if self.loads_neural != loads {
+            self.loads_neural = loads;
+            self.remember();
+        }
+    }
+
     fn remove(&mut self) {
         self.give_up();
         self.rest();
@@ -415,9 +494,18 @@ impl Actor {
     }
 
     fn get(&mut self) {
-        let has_apple = self.has_apple.is_some();
+        let Some(engine) = self.wish.as_ref().map(|wish| wish.engine) else {
+            return;
+        };
+        let is_to_load = engine == Pick::NemotronNeural && self.has(engine);
+        if self.gets.is_some() || !self.is_offered(engine) {
+            return;
+        }
         let Some(wish) = &mut self.wish else { return };
-        if self.gets.is_some() || (wish.engine == Pick::Apple && !has_apple) {
+        if is_to_load {
+            if !matches!(wish.fetch, Fetch::Failed(_)) {
+                wish.fetch = Fetch::Preparing;
+            }
             return;
         }
         if self.network_costs && !wish.costs_are_fine {
@@ -454,7 +542,7 @@ impl Actor {
         let Some(tells) = self.tells.upgrade() else {
             return;
         };
-        if !self.has(Some(LISTENER)) {
+        if !self.has(Pick::Nemotron) {
             let why = Trouble::Engine("the model isn't here".into());
             return self.tell(number, &Heard::Failed(why));
         }
@@ -477,9 +565,11 @@ impl Actor {
                 let _ = tells.send(News::TooLong(number));
             }
         });
+        let loads = tells.clone();
         let _ = self.orders.send(Order::Listen(Listens {
             sounds,
             is_given_up: is_given_up.clone(),
+            loaded: Box::new(move |took| drop(loads.send(News::Loaded(number, took)))),
             tells: Box::new(move |heard| drop(tells.send(News::Heard(number, heard)))),
         }));
         self.talk = Some(Talk {
@@ -509,13 +599,17 @@ impl Actor {
     }
 
     fn tell(&self, number: u64, heard: &Heard) {
-        let mut said = match heard {
+        let said = match heard {
             Heard::Ready { .. } => return,
             Heard::Level(level) => json!({"level": level}),
             Heard::SoFar(text) => json!({"so_far": text}),
             Heard::Text(text) => json!({"text": text}),
             Heard::Failed(trouble) => json!({"failed": why_nothing(trouble)}),
         };
+        self.say(number, said);
+    }
+
+    fn say(&self, number: u64, mut said: Value) {
         said["heard"] = "speech".into();
         said["talk"] = number.into();
         (self.ear)(said.to_string());
@@ -537,7 +631,7 @@ impl Actor {
         let rows = Pick::ALL.into_iter().filter(|it| self.is_offered(*it));
         let rows = rows.map(|engine| {
             let is_used = used == Some(engine);
-            Row::new(engine, is_used, self.is_ready(engine), fetches(engine))
+            Row::new(engine, is_used, self.has(engine), fetches(engine))
         });
         let offers = if self.has_apple.is_some() {
             Pick::Apple
@@ -545,12 +639,15 @@ impl Actor {
             Pick::Nemotron
         };
         let gets_apple = matches!(fetches(Pick::Apple), Some(Fetch::Getting(_)));
+        let loads_neural = fetches(Pick::NemotronNeural) == Some(&Fetch::Preparing);
         json!({
             "heard": "speech_model",
             "engines": rows.collect::<Vec<_>>(),
             "used": used,
             "offers": offers,
             "gets_apple": gets_apple,
+            "loads_neural": loads_neural,
+            "neural_folder": self.models.path(Listener::NemotronNeural),
             "summary": wish.map(|it| it.fetch.in_a_word())
                 .or_else(|| used.map(|it| it.name().to_owned())),
         })

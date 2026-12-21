@@ -192,7 +192,7 @@ private struct Meter: View {
     }
 }
 
-private struct Spinner: View {
+struct Spinner: View {
     @State private var isTurned = false
     @Environment(\.look) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

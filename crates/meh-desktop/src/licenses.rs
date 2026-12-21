@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 pub enum Kind {
     Rust,
     Npm,
+    Swift,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -90,7 +91,7 @@ pub struct Credit {
     pub packages: &'static [&'static str],
 }
 
-pub const BUILT_ON: [Credit; 9] = [
+pub const BUILT_ON: [Credit; 10] = [
     Credit {
         name: "GPUI and gpui-component",
         by: "Zed Industries, Longbridge",
@@ -127,6 +128,13 @@ pub const BUILT_ON: [Credit; 9] = [
         packages: &["transcribe-cpp"],
     },
     Credit {
+        name: "FluidAudio",
+        by: "Fluid Inference",
+        does: "Speech to text on the iPhone's Neural Engine.",
+        license: "Apache-2.0, BSD",
+        packages: &["FluidAudio"],
+    },
+    Credit {
         name: "SQLite",
         by: "D. Richard Hipp and team",
         does: "Shared settings and every thread's log.",
@@ -156,7 +164,7 @@ pub const BUILT_ON: [Credit; 9] = [
     },
 ];
 
-pub const DOWNLOADED: [Credit; 2] = [
+pub const DOWNLOADED: [Credit; 3] = [
     Credit {
         name: "Parakeet Ultra",
         by: "Moondream, from NVIDIA's Parakeet v3",
@@ -168,6 +176,13 @@ pub const DOWNLOADED: [Credit; 2] = [
         name: "Nemotron Labs Unified ASR",
         by: "NVIDIA",
         does: "Speech to text, when you pick it.",
+        license: "OpenMDW-1.1",
+        packages: &[],
+    },
+    Credit {
+        name: "Nemotron Labs Unified ASR for Core ML",
+        by: "Fluid Inference, from NVIDIA's",
+        does: "Speech to text on an iPhone, when you pick it.",
         license: "OpenMDW-1.1",
         packages: &[],
     },

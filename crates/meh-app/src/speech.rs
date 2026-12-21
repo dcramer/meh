@@ -230,6 +230,6 @@ impl Speech {
 }
 
 fn there(models: &Models) -> Vec<Listener> {
-    let all = Listener::ALL.into_iter();
+    let all = Listener::ON_A_COMPUTER.into_iter();
     all.filter(|listener| models.has(*listener)).collect()
 }

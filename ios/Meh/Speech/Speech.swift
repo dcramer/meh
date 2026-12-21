@@ -12,12 +12,14 @@ final class Speech {
         case off
         case apple
         case nemotron
+        case nemotronNeural = "nemotron_neural"
     }
 
     struct Listed: Identifiable, Equatable {
         enum Fetch: Equatable {
             case waits
             case getting(Int)
+            case preparing
             case failed
         }
 
@@ -39,6 +41,7 @@ final class Speech {
                 switch said["state"] as? String {
                 case "waits": .waits
                 case "getting": .getting(said["percent"] as? Int ?? 0)
+                case "preparing": .preparing
                 case "failed": .failed
                 default: nil
                 }
@@ -61,9 +64,12 @@ final class Speech {
     struct Talk {
         let number: Int
         let draft: String
+        let engine: Engine
         let selected: Range<Int>?
         var written: Any?
-        var isOver = false
+        let began = ContinuousClock.now
+        var ended: ContinuousClock.Instant?
+        var isOver: Bool { ended != nil }
         var sends: (() -> Void)?
         var sendsOnlyWords = false
     }
@@ -80,6 +86,7 @@ final class Speech {
         return switch fetched.fetch {
         case .waits: .waits
         case .getting(let percent): .getting(percent)
+        case .preparing: .getting(100)
         case .failed: .failed(fetched.line)
         case nil: .off
         }
@@ -102,6 +109,11 @@ final class Speech {
     @ObservationIgnored private var apple: AppleModel?
     @ObservationIgnored private var getsApple: Task<Void, Never>?
     @ObservationIgnored private var wantsApple = false
+    @ObservationIgnored private var neural: NeuralModel?
+    @ObservationIgnored private var neuralFolder: URL?
+    @ObservationIgnored private var loadsNeural = false
+    @ObservationIgnored private var isNeuralLoaded = false
+    @ObservationIgnored private var isInFront = false
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var talks = 0
     @ObservationIgnored private let network = NWPathMonitor()
@@ -117,6 +129,7 @@ final class Speech {
         self.gateway = gateway
         microphone = Microphone()
         tellWhatWasPickedBefore()
+        does(["does": "neural", "state": "on", "model": Platform.model])
         Task { await findApple() }
         network.pathUpdateHandler = { [weak self] path in
             let costs = path.isExpensive || path.isConstrained
@@ -130,6 +143,7 @@ final class Speech {
         network.start(queue: .main)
         watch(UIApplication.didReceiveMemoryWarningNotification) { speech, _ in
             speech.does(["does": "tight"])
+            if speech.isNeuralLoaded { speech.neural = nil }
             Task { await SpeechModels.endRetention() }
         }
         watch(AVAudioSession.mediaServicesWereResetNotification) { speech, _ in speech.stop() }
@@ -182,7 +196,34 @@ final class Speech {
 
     private func warmUp() {
         guard used == .apple, let apple else { return }
-        Task { await apple.warmUp() }
+        Task {
+            let began = ContinuousClock.now
+            await apple.warmUp()
+            Timings.loaded(.apple, in: .now - began)
+        }
+    }
+
+    private func keepNeural(wanted: Bool) {
+        guard wanted, let neuralFolder else { return neural = nil }
+        guard isInFront, neural == nil else { return }
+        let model = NeuralModel(folder: neuralFolder)
+        neural = model
+        isNeuralLoaded = false
+        does(["does": "neural", "state": "loading"])
+        Task {
+            do {
+                try await model.load()
+                guard neural === model else { return }
+                guard isInFront else { return neural = nil }
+                isNeuralLoaded = true
+                does(["does": "neural", "state": "here"])
+            } catch {
+                guard neural === model else { return }
+                neural = nil
+                Timings.failed(.nemotronNeural, error)
+                does(["does": "neural", "state": "failed", "why": error.localizedDescription])
+            }
+        }
     }
 
     private func getApple() {
@@ -203,8 +244,10 @@ final class Speech {
     }
 
     func front() {
+        isInFront = true
         does(["does": "front"])
         warmUp()
+        keepNeural(wanted: loadsNeural)
     }
 
     func back() {
@@ -217,6 +260,8 @@ final class Speech {
         } else {
             microphone?.stop()
         }
+        isInFront = false
+        if isNeuralLoaded { neural = nil }
         does(["does": "back"])
     }
 
@@ -299,18 +344,25 @@ final class Speech {
         wantsApple = said["gets_apple"] as? Bool ?? false
         getApple()
         if used != before { warmUp() }
+        neuralFolder = (said["neural_folder"] as? String).map { URL(fileURLWithPath: $0) }
+        loadsNeural = used == .nemotronNeural || said["loads_neural"] as? Bool ?? false
+        keepNeural(wanted: loadsNeural)
     }
 
     func hear(_ said: [String: Any]) {
         guard let talk, said["talk"] as? Int == talk.number else { return }
         if let level = said["level"] as? Double {
             if !talk.isOver { levels = levels.dropFirst() + [level] }
+        } else if let took = said["loaded_ms"] as? Int {
+            Timings.loaded(.nemotron, in: .milliseconds(took))
         } else if let soFar = said["so_far"] as? String {
             write(soFar)
         } else if let text = said["text"] as? String {
+            let ended = talk.ended ?? .now
+            Timings.wrote(talk.engine, in: .now - ended, of: ended - talk.began)
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
-            if text.isEmpty { does(["does": "no_words", "listener": (used ?? .off).rawValue]) }
+            if text.isEmpty { does(["does": "no_words", "listener": talk.engine.rawValue]) }
             let hasWhatToSend = talk.sendsOnlyWords ? !text.isEmpty : gateway?.isEmpty(talk.draft) == false
             if hasWhatToSend { talk.sends?() }
         } else if let why = said["failed"] as? String {
@@ -327,7 +379,7 @@ final class Speech {
         levels = Self.silence
         let typed = gateway.drafts[draft, default: ""]
         let selected = Cursor.selected(in: typed)
-        talk = Talk(number: number, draft: draft, selected: selected)
+        talk = Talk(number: number, draft: draft, engine: used ?? .off, selected: selected)
         cursor = Spot(draft: draft, at: selected?.upperBound ?? typed.utf8.count)
         UIApplication.shared.isIdleTimerDisabled = true
         if let words = PretendTalk.says {
@@ -335,9 +387,8 @@ final class Speech {
             return
         }
         let hears: Microphone.Hears
-        if used == .apple, let apple {
-            let appleTalk = listen(with: apple, number)
-            hears = { appleTalk.pickUp($0) }
+        if let listening = listening(number) {
+            hears = { listening.pickUp($0) }
         } else {
             does(["does": "start", "talk": number])
             let hearer = Hearer(phone: phone)
@@ -352,11 +403,21 @@ final class Speech {
         }
     }
 
-    private func listen(with apple: AppleModel, _ number: Int) -> AppleTalk {
+    private func listening(_ number: Int) -> (any Listening)? {
         let tell: @Sendable ([String: any Sendable]) -> Void = { said in
             Task { @MainActor in self.hear(said.merging(["talk": number]) { $1 }) }
         }
-        let talk = AppleTalk(apple) { level in tell(["level": level]) }
+        let level: @Sendable (Double) -> Void = { level in tell(["level": level]) }
+        let talk: any Listening
+        if used == .apple, let apple {
+            talk = AppleTalk(apple, level: level)
+        } else if used == .nemotronNeural {
+            keepNeural(wanted: true)
+            guard let neural else { return nil }
+            talk = NeuralTalk(neural, level: level)
+        } else {
+            return nil
+        }
         following = talk
         Task {
             do {
@@ -380,7 +441,7 @@ final class Speech {
     @discardableResult
     private func end() -> Bool {
         guard let talk, !talk.isOver else { return false }
-        self.talk?.isOver = true
+        self.talk?.ended = .now
         isHeld = false
         UIApplication.shared.isIdleTimerDisabled = false
         return true

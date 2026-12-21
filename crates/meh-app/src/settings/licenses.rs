@@ -66,7 +66,7 @@ impl LicenseList {
         let found = LICENSES.search(&self.search.read(cx).value());
         self.rows.clear();
         let groups = [
-            ("In the app and mehd", found.in_meh),
+            ("In the apps and mehd", found.in_meh),
             ("Installed by meh", found.installed_by_meh),
         ];
         for (name, packages) in groups {

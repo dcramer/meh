@@ -40,6 +40,17 @@ const COPIED_IN = [
   },
 ].map((it) => ({ ...it, kind: 'npm', installed_by_meh: false }));
 
+const SWIFT_PACKAGES = [
+  {
+    name: 'FluidAudio',
+    license: 'Apache-2.0 AND BSD-2-Clause',
+    files: {
+      LICENSE: 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4',
+      'ThirdPartyLicenses/fastcluster-LICENSE.md': '67594dbe4a7477719c8160373e7767c2c319ef966a6042f76846a18af02cde0a',
+    },
+  },
+];
+
 const withoutColor = { ...process.env, CARGO_TERM_COLOR: 'never' };
 const cargo = (...args) =>
   execFileSync('cargo', args, {
@@ -79,8 +90,17 @@ function npmPackages({ folder, usedOnlyToBuild = [], only, installedByMeh = fals
   });
 }
 
+export function swiftPackages(project, known = SWIFT_PACKAGES) {
+  const listed = [...project.matchAll(/^  (\S+):\n    url: (https:\/\/github\.com\/\S+)\n    exactVersion: (\S+)$/gm)];
+  return listed.map(([, name, from, version]) => {
+    const { license = '', files = {} } = known.find((it) => it.name === name) ?? {};
+    return { name, version, license, kind: 'swift', installed_by_meh: false, from, files };
+  });
+}
+
 function everything() {
-  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages), ...COPIED_IN];
+  const swift = swiftPackages(readFileSync(join(root, 'ios/project.yml'), 'utf8'));
+  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages), ...COPIED_IN, ...swift];
   const once = new Map(all.map((it) => [`${it.kind} ${it.name} ${it.version}`, it]));
   const order = new Intl.Collator('en', { numeric: true });
   return [...once.values()].sort((a, b) => order.compare(a.name, b.name) || order.compare(a.version, b.version));
@@ -152,6 +172,18 @@ async function npmText({ name, resolved, integrity }) {
   return { texts: Object.keys(files).filter(isLicense).map((file) => files[file]), by };
 }
 
+async function swiftText({ name, version, from, files }) {
+  const texts = Object.entries(files).map(async ([file, sum]) => {
+    const url = `${from.replace('//github.com/', '//raw.githubusercontent.com/')}/v${version}/${file}`;
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+    const text = await answer.text();
+    if (createHash('sha256').update(text).digest('hex') !== sum) throw new Error(`${file} of ${name} has changed. Read it, then change its sum in SWIFT_PACKAGES`);
+    return text;
+  });
+  return { texts: await Promise.all(texts), by: [] };
+}
+
 async function write(all) {
   const own = cratesTexts();
   const npm = all.filter((it) => it.kind === 'npm' && !it.partOf);
@@ -160,6 +192,7 @@ async function write(all) {
     const said = await Promise.all(some.map(npmText));
     some.forEach(({ name, version }, one) => own.set(`npm ${name} ${version}`, said[one]));
   }
+  for (const it of all.filter((it) => it.kind === 'swift')) own.set(`swift ${it.name} ${it.version}`, await swiftText(it));
   const texts = {};
   const keep = (text) => {
     const id = createHash('sha256').update(text).digest('hex').slice(0, 10);
@@ -169,7 +202,7 @@ async function write(all) {
   const packages = all.map((it) => {
     const { name, version, kind, installed_by_meh, partOf } = it;
     const whole = partOf ? all.find((other) => other.kind === kind && other.name === partOf) : it;
-    const said = own.get(`${kind === 'npm' ? 'npm ' : ''}${whole.name} ${whole.version}`);
+    const said = own.get(`${kind === 'rust' ? '' : `${kind} `}${whole.name} ${whole.version}`);
     const { words, ids } = judge(it);
     const found = [...new Set(said.texts.map(withoutLayoutDifferences).filter(Boolean))].sort((a, b) => a.length - b.length);
     const listed = { name, version, license: words, kind, installed_by_meh };

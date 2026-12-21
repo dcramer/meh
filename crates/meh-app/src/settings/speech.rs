@@ -45,7 +45,7 @@ impl Shell {
     pub fn listener_lines(&self, cx: &App) -> Vec<Line> {
         let now = self.hub.read(cx).prefs.speech;
         let speech = self.speech(cx);
-        let choices = [None].into_iter().chain(Listener::ALL.map(Some));
+        let choices = [None].into_iter().chain(Listener::ON_A_COMPUTER.map(Some));
         let line = |choice: Option<Listener>| {
             let to_get = choice.filter(|listener| !speech.read(cx).has(*listener));
             Line {

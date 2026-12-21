@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub trait Hears: Send {
@@ -54,6 +54,7 @@ pub enum Order {
 pub struct Listens {
     pub sounds: Receiver<Sound>,
     pub is_given_up: Arc<AtomicBool>,
+    pub loaded: Box<dyn Fn(Duration) + Send>,
     pub tells: Box<dyn FnMut(Heard) + Send>,
 }
 
@@ -86,10 +87,13 @@ impl Engine {
 
     #[tracing::instrument(name = "listen", skip_all, fields(samples))]
     fn listen(&mut self, listens: &mut Listens) -> Option<Heard> {
-        if self.gate.is_open()
-            && let Err(why) = self.open()
-        {
-            tracing::warn!(why, "can't write along");
+        if self.gate.is_open() {
+            let (was_open, began) = (self.ear.is_some(), Instant::now());
+            match self.open() {
+                Ok(_) if !was_open => (listens.loaded)(began.elapsed()),
+                Ok(_) => {}
+                Err(why) => tracing::warn!(why, "can't write along"),
+            }
         }
         let samples = match &mut self.ear {
             Some(ear) => ear.follow(&listens.sounds, &mut listens.tells),

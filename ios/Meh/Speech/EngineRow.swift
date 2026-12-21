@@ -57,6 +57,7 @@ struct EngineRow: View {
         switch fetch {
         case .waits: PlainButton(words: "Download now") { speech.pick(engine.id, anyway: true) }
         case .getting(let percent): Ring(percent: percent, size: 24, colour: look.text, track: look.line)
+        case .preparing: Spinner()
         case .failed: PlainButton(words: "Try again") { speech.pick(engine.id) }
         }
     }
