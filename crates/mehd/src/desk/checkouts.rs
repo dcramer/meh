@@ -160,6 +160,7 @@ mod tests {
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
         git::git,
         no_agents,
+        repository::fixture::give_identity,
         runner::SignInSpec,
     };
     use meh_link::shared::{Export, ExportTo, Project};
@@ -203,6 +204,7 @@ mod tests {
             let worker = desk.worker().clone();
             let place = async || worker.local(thread).unwrap().worktree.folder().to_owned();
             let place = meh_testing::until(place, |place| place.join(".git").exists()).await;
+            give_identity(&place);
             Self {
                 _folder: folder,
                 desk,

@@ -20,3 +20,4 @@ done
 rm -rf "${all:?}/$PPID"
 mkdir "$all/$PPID"
 echo "TMPDIR=$all/$PPID" >> "$NEXTEST_ENV"
+echo "GIT_CONFIG_GLOBAL=/dev/null" >> "$NEXTEST_ENV"
