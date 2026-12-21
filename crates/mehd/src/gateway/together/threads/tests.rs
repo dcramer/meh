@@ -1,5 +1,6 @@
 mod changing;
 mod putting_away;
+mod waiting;
 
 use super::{
     begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread, remove_message,
@@ -540,7 +541,7 @@ async fn an_agents_message_isnt_sent_again_to_a_device_that_would_hear_it_twice(
     home.near.is_asked(message(id)).await;
     home.link_drops();
     let refused = soon(sending).await.unwrap().unwrap_err();
-    assert!(matches!(refused, GatewayError::TooSlow(_)), "{refused}");
+    assert!(matches!(refused, GatewayError::CutOff(_)), "{refused}");
     assert!(home.near.wasnt_asked(message(id)));
 }
 

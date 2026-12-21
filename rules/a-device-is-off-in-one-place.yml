@@ -1,0 +1,13 @@
+id: a-device-is-off-in-one-place
+language: rust
+severity: error
+message: >-
+  A device can be off before it's asked, or go off before it answers. Ask error.is_off(), which knows both, and keep what
+  someone wants of it for when it's back.
+files:
+  - 'crates/mehd/src/gateway/**'
+rule:
+  any:
+    - kind: or_pattern
+    - kind: macro_invocation
+  regex: '\b(Offline|CutOff)\([^=;{}]*\|[^=;{}]*\b(Offline|CutOff)\('

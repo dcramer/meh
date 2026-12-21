@@ -1,7 +1,7 @@
 use super::{delivering, reported};
 use crate::{
     gateway::{
-        Core, Gateway, GatewayError, Keep, Result, View, While,
+        Core, Gateway, Keep, Result, View, While,
         base::work::Did,
         components::{
             notifications,
@@ -124,7 +124,7 @@ async fn changes(
     let what = order::Thread::new(thread, changed.to.clone()).into();
     let told = tells(&gateway, &caller, device, what, CHANGES_WITHIN).await;
     gateway.with(|core| match told {
-        Err(GatewayError::Offline(_) | GatewayError::CutOff(_)) => waits(core, thread, changed),
+        Err(error) if error.is_off() => waits(core, thread, changed),
         told => {
             told?;
             did_change(core, thread, &changed)

@@ -176,13 +176,12 @@ async fn tells(gateway: &Gateway, id: DeviceId, command: impl Into<WorkerCommand
 
 fn how(error: GatewayError) -> Ended {
     match error {
-        GatewayError::Offline(_) | GatewayError::TooSlow(_) | GatewayError::CutOff(_) => {
-            Ended::CutOff
-        }
+        GatewayError::TooSlow(_) => Ended::CutOff,
         GatewayError::Worker(Failure {
             kind: FailureKind::Unreachable | FailureKind::TimedOut,
             ..
         }) => Ended::CutOff,
+        error if error.is_off() => Ended::CutOff,
         error => Ended::Refused(error.to_string()),
     }
 }

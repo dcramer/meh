@@ -64,7 +64,7 @@ async fn archives(
     })?;
     let (what, within) = archived.order(thread, folders.clone());
     let told = tells(&gateway, &caller, device, what, within).await;
-    if let Err(GatewayError::Offline(_) | GatewayError::CutOff(_)) = told {
+    if told.as_ref().is_err_and(GatewayError::is_off) {
         gateway.with(|core| wants(core, While::ItsTheGateway, vec![(thread, archived)]))?;
         return Ok(PutAway {
             unsaved: folders,
@@ -221,9 +221,7 @@ async fn restores(
     let (what, within) = open.order(thread, vec![]);
     let told = tells(gateway, caller, device, what, within).await;
     gateway.with(|core| match told {
-        Err(GatewayError::Offline(_) | GatewayError::CutOff(_))
-            if !is_below_an_archived_one(core, thread) =>
-        {
+        Err(error) if error.is_off() && !is_below_an_archived_one(core, thread) => {
             wants(core, While::ItsTheGateway, vec![(thread, open)])
         }
         told => {

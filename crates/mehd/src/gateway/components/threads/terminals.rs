@@ -87,9 +87,7 @@ impl Following {
         match asks(&self.gateway, &self.caller, device, read, READS_WITHIN).await {
             Ok(Some(chunk)) => Ok(whats_new(chunk, true, &mut self.asked.after)),
             Ok(None) | Err(GatewayError::Worker(_)) => Ok(Some(TerminalNews::Closed)),
-            Err(GatewayError::Offline(_) | GatewayError::CutOff(_)) => {
-                Ok(Some(TerminalNews::Offline))
-            }
+            Err(error) if error.is_off() => Ok(Some(TerminalNews::Offline)),
             Err(error) => Err(error),
         }
     }

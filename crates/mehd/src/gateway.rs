@@ -104,6 +104,12 @@ pub enum GatewayError {
 
 type Result<T> = std::result::Result<T, GatewayError>;
 
+impl GatewayError {
+    fn is_off(&self) -> bool {
+        matches!(self, Self::Offline(_) | Self::CutOff(_))
+    }
+}
+
 impl From<GatewayError> for Failure {
     fn from(error: GatewayError) -> Self {
         let kind = match &error {

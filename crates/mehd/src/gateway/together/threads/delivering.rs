@@ -126,7 +126,7 @@ async fn deliver(gateway: Gateway, which: String) -> Did {
                     })
                 })?;
             }
-            Err(GatewayError::Offline(_)) => {
+            Err(error) if error.is_off() => {
                 return Ok(Next::Never);
             }
             Err(error) => {

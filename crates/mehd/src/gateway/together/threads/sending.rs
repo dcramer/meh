@@ -123,7 +123,7 @@ pub async fn passes_once_its_back(
         });
         if let Some(name) = gave_up {
             let why = match may_have_arrived {
-                true => GatewayError::TooSlow(name),
+                true => GatewayError::CutOff(name),
                 false => GatewayError::Offline(name),
             };
             return Passed {
@@ -209,9 +209,11 @@ pub async fn sends(
         _ => return Err(Failure::from("a message needs an ID").into()),
     };
     let _alone = waits_its_turn(gateway, message).await;
-    if let Some((writer, seen)) = by.zip(seen).filter(|_| !hears_it_once)
-        && is_settled_already(gateway, writer, thread, message, seen).await?
-    {
+    let is_settled = match by.zip(seen).filter(|_| !hears_it_once) {
+        Some((writer, seen)) => is_settled_already(gateway, writer, thread, message, seen).await,
+        None => Ok(false),
+    };
+    if matches!(is_settled, Ok(true)) {
         return Ok(None);
     }
     let command = command.into();
@@ -225,6 +227,7 @@ pub async fn sends(
     if let Some(by) = by {
         notes(gateway, by, device, &what)?;
     }
+    is_settled?;
     let is_safe_twice = |view: &View| by.is_some() || hears_once(view, device);
     let passed = passes_once_its_back(gateway, by, device, what, within, is_safe_twice);
     Ok(read::<ThreadCommand>(passed.await.answer?)?)
@@ -243,27 +246,25 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         let hold_now = !view.is_linked(device) || has_to_wait;
         Result::Ok((device, hold_now))
     })?;
+    let command = asked.clone().command();
     if !hold_now {
-        match sends(
-            &gateway,
-            Some(&caller),
-            thread,
-            asked.clone().command(),
-            None,
-        )
-        .await
-        {
-            Ok(_) => return Ok(()),
-            Err(GatewayError::Offline(_)) => {}
-            Err(error) => return Err(error),
+        let sent = sends(&gateway, Some(&caller), thread, command.clone(), None);
+        let Err(error) = sent.await else {
+            return Ok(());
+        };
+        let may_have_it = !matches!(error, GatewayError::Offline(_));
+        let hears_once = gateway.with(|core| hears_once(&core.view(), device));
+        if !error.is_off() || (may_have_it && !hears_once) {
+            return Err(error);
         }
     }
-    let what: What = order::Thread::new(thread, asked.clone().command()).into();
+    let what: What = order::Thread::new(thread, command).into();
     gateway.with(|core| {
-        let log_words = words(core.view().index(), device, &what);
+        let device = where_it_runs(&core.view(), thread)?;
+        let words = words(core.view().index(), device, &what).filter(|_| hold_now);
         core.act(&caller, Keep::ForSure, |step| {
             threads::hold(step, thread, asked.id, asked.content, asked.seen)?;
-            log_words.into_iter().for_each(|it| step.log_anyway(it.did));
+            words.into_iter().for_each(|it| step.log_anyway(it.did));
             Ok(())
         })?;
         delivering::poke(&mut core.view(), device);
