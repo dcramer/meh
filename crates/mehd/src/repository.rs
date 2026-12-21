@@ -231,7 +231,7 @@ pub fn remote_in(config: &Path) -> Option<String> {
     Some(without_a_name(remote))
 }
 
-fn without_a_name(remote: String) -> String {
+pub fn without_a_name(remote: String) -> String {
     let Some((scheme @ ("https" | "http"), rest)) = remote.split_once("://") else {
         return remote;
     };

@@ -38,6 +38,7 @@ pub fn command() -> Command {
     for name in SAYS_ANOTHER_REPOSITORY {
         git.env_remove(name);
     }
+    git.stdin(Stdio::null());
     git
 }
 
@@ -68,7 +69,7 @@ pub fn git_within<S: AsRef<OsStr>>(
     args: impl IntoIterator<Item = S>,
     passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
-    run_within(Some(limit), through(passage), dir, args)
+    run_within(limit, through(passage), dir, args)
 }
 
 fn through(passage: Option<&Passage>) -> Command {
@@ -85,10 +86,19 @@ pub fn run<S: AsRef<OsStr>>(
     dir: &Path,
     args: impl IntoIterator<Item = S>,
 ) -> Result<Vec<u8>> {
-    run_within(None, git, dir, args)
+    run_for(None, git, dir, args)
 }
 
-fn run_within<S: AsRef<OsStr>>(
+pub fn run_within<S: AsRef<OsStr>>(
+    limit: Duration,
+    git: Command,
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Result<Vec<u8>> {
+    run_for(Some(limit), git, dir, args)
+}
+
+fn run_for<S: AsRef<OsStr>>(
     limit: Option<Duration>,
     mut git: Command,
     dir: &Path,
@@ -126,6 +136,7 @@ fn is_an_answer(verb: &str, code: Option<i32>) -> bool {
             "cat-file",
             "config",
             "diff",
+            "grep",
             "ls-files",
             "merge-base",
             "rev-parse",
@@ -156,8 +167,8 @@ fn output(git: &mut Command, limit: Option<Duration>) -> io::Result<Output> {
     let Some(limit) = limit else {
         return git.output();
     };
-    let git = git.stdin(Stdio::null()).stdout(Stdio::piped());
-    let running = git.stderr(Stdio::piped()).process_group(0).spawn()?;
+    let git = git.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let running = git.process_group(0).spawn()?;
     let group = Pid::from_child(&running);
     let (ended, ends) = mpsc::channel::<()>();
     thread::scope(|scope| {

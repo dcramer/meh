@@ -61,6 +61,21 @@ pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Workt
 }
 
 fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
+    let tree = free_spot(repo, root, title, from)?;
+    let args: [&OsStr; 7] = [
+        "worktree".as_ref(),
+        "add".as_ref(),
+        "--quiet".as_ref(),
+        "-b".as_ref(),
+        tree.branch.as_ref(),
+        tree.path.as_ref(),
+        tree.base.as_ref(),
+    ];
+    git(repo, args)?;
+    Ok(tree)
+}
+
+fn free_spot(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     let base = git(
         repo,
         [
@@ -72,20 +87,9 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     )?;
     for name in new_names(title) {
         let (branch, path) = (format!("meh/{name}"), root.join(&name));
-        if path.exists() || is_taken(repo, &name)? {
-            continue;
+        if !path.exists() && !is_taken(repo, &name)? {
+            return Ok(Worktree { path, branch, base });
         }
-        let args: [&OsStr; 7] = [
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "--quiet".as_ref(),
-            "-b".as_ref(),
-            branch.as_ref(),
-            path.as_ref(),
-            base.as_ref(),
-        ];
-        git(repo, args)?;
-        return Ok(Worktree { path, branch, base });
     }
     unreachable!("the loop only ends by returning")
 }

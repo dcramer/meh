@@ -22,7 +22,7 @@ const FULL_ACCESS: u32 = 0o700;
 pub struct Leaving(Option<PathBuf>);
 
 impl Leaving {
-    fn delete_or_leave(self) {
+    pub fn delete_or_leave(self) {
         or_leave(self.delete());
     }
 
@@ -38,13 +38,8 @@ pub fn put_away(
     is_chat: bool,
 ) -> Result<Option<Leaving>> {
     one_at_a_time(repo, || {
-        if on_unsaved != OnUnsaved::Lose {
-            let look = look(repo, tree)?;
-            let may_go = look.may_go(on_unsaved, is_chat)
-                && (look.loses_nothing(is_chat) || snapshot::save(repo, tree)?);
-            if !may_go {
-                return Ok(None);
-            }
+        if !is_saved(repo, tree, on_unsaved, is_chat)? {
+            return Ok(None);
         }
         match keep_where_it_ended(repo, tree) {
             Err(error) if on_unsaved == OnUnsaved::Lose => {
@@ -54,6 +49,20 @@ pub fn put_away(
         }
         take_out(repo, tree).map(Some)
     })
+}
+
+pub fn is_saved(
+    repo: &Path,
+    tree: &Worktree,
+    on_unsaved: OnUnsaved,
+    is_chat: bool,
+) -> Result<bool> {
+    if on_unsaved == OnUnsaved::Lose {
+        return Ok(true);
+    }
+    let look = look(repo, tree)?;
+    Ok(look.may_go(on_unsaved, is_chat)
+        && (look.loses_nothing(is_chat) || snapshot::save(repo, tree)?))
 }
 
 fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -66,13 +75,17 @@ fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
         Err(error) => return Err(error),
     };
     match ended {
-        Some(commit) => git(repo, ["update-ref", &kept(&tree.branch), &commit]).map(drop),
+        Some(commit) => keep(repo, tree, &commit),
         None => Ok(()),
     }
 }
 
-fn take_out(repo: &Path, tree: &Worktree) -> Result<Leaving> {
-    let leaving = match is_there(tree)? {
+pub fn keep(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
+    git(repo, ["update-ref", &kept(&tree.branch), commit]).map(drop)
+}
+
+pub fn move_aside(tree: &Worktree) -> Result<Leaving> {
+    Ok(Leaving(match is_there(tree)? {
         true => {
             let name = tree.path.file_name().unwrap_or_default().to_string_lossy();
             let to = format!("{LEAVING}{name}-{}", now_ms());
@@ -81,13 +94,17 @@ fn take_out(repo: &Path, tree: &Worktree) -> Result<Leaving> {
             Some(to)
         }
         false => None,
-    };
+    }))
+}
+
+fn take_out(repo: &Path, tree: &Worktree) -> Result<Leaving> {
+    let leaving = move_aside(tree)?;
     let also_if_locked = ["worktree", "remove", "--force", "--force"].map(OsStr::new);
     let args = also_if_locked.into_iter().chain([tree.path.as_ref()]);
     if let Err(error) = git(repo, args) {
         tracing::debug!("exception.message" = %error, "git didn't know a worktree that was put away");
     }
-    Ok(Leaving(leaving))
+    Ok(leaving)
 }
 
 fn delete(folder: &Path) -> io::Result<()> {
