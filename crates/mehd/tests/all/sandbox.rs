@@ -586,10 +586,11 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
     let others = files.folder().join("..");
     let seen = its.says(&format!("ls -R {}", others.display())).await;
     assert!(!seen.contains("keys.json"), "{seen}");
-    let read = its
-        .says(&format!("cat {}/*/config", stores.display()))
-        .await;
-    assert_eq!(read, "api.git", "no other project's");
+    let config = |store: &str| stores.join(store).join("config").display().to_string();
+    let own = format!("cat {}", config("api.git"));
+    assert_eq!(its.says(&own).await, "api.git");
+    let others = format!("cat {}", config("web.git"));
+    assert!(its.runs(&others).await.is_err(), "no other project's");
 }
 
 #[tokio::test(flavor = "multi_thread")]
