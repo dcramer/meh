@@ -176,9 +176,7 @@ impl Shell {
         if now.is_some() && chosen == is {
             rows.push(self.export_test_row(cx));
         }
-        let rows = rows.into_iter().enumerate();
-        let rows = rows.map(|(at, row)| if at == 0 { row } else { row.nested() });
-        section("Your threads", rows.map(|row| row.render(cx)))
+        section("Your threads", rows.into_iter().map(|row| row.render(cx)))
     }
 
     fn export_field(

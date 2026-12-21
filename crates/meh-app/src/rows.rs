@@ -30,7 +30,6 @@ pub struct Row {
     ends: Vec<AnyElement>,
     below: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
-    is_nested: bool,
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
@@ -128,11 +127,6 @@ impl Row {
 
     pub fn on_one_line(mut self) -> Self {
         self.stays_on_one_line = true;
-        self
-    }
-
-    pub fn nested(mut self) -> Self {
-        self.is_nested = true;
         self
     }
 
@@ -264,7 +258,6 @@ impl Row {
                 (false, true) => row.min_h(px(60.)),
                 (false, false) => row.min_h(px(52.)),
             })
-            .when(self.is_nested, |row| row.pl(px(32.)))
             .child(parts)
             .when(has_chevron, |row| row.child(chevron(cx)));
         match self.opens {

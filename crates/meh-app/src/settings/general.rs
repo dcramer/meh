@@ -151,7 +151,7 @@ impl Shell {
                 .control(segments(choices, cx)),
         ];
         if chosen == Reports::MyOwn {
-            rows.push(self.dsn_row(&now, window, cx).nested());
+            rows.push(self.dsn_row(&now, window, cx));
         }
         if chosen == Reports::MyOwn && now.dsn.is_some() {
             let to = Diagnostics {
@@ -163,10 +163,9 @@ impl Shell {
             rows.push(
                 Row::new("Full details")
                     .detail("Adds messages, commands, paths and names. Keys and tokens are still removed.")
-                    .control(switch)
-                    .nested(),
+                    .control(switch),
             );
-            rows.push(self.test_row(cx).nested());
+            rows.push(self.test_row(cx));
         }
         rows.push(self.debug_report_row(cx));
         section("Diagnostics", rows.into_iter().map(|row| row.render(cx)))
