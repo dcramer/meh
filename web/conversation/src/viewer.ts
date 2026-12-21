@@ -48,7 +48,7 @@ export class Viewer {
       this.#name,
       el("div", { class: "viewer-zoom" }, this.#smaller, this.#size, this.#larger),
       el("div", { class: "viewer-acts" }, copyButton(() => send({ call: "copyBlock", block: block() })), iconButton("save", "Save", () => send({ call: "saveBlock", block: block() }))),
-      iconButton("remove", "Close", () => this.close()),
+      iconButton("close", "Close", () => this.close()),
     );
     this.el.append(bar, this.#stage, this.#strip.el);
     this.#hands = new Hands(this.#stage, {

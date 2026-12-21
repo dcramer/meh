@@ -336,7 +336,7 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   await tab.run("document.querySelector('.theirs .file').click()");
   const last = (await calls(tab)).findLast((call) => call.call === "openPanel");
   assert.deepEqual([last?.name, last?.detail], ["file", "/home/mia/.meh/files/01JTHREADRELEASE/01JPARCEL/install.log"]);
-  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Send")}.click()`);
+  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
   assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
 });
 
@@ -434,7 +434,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", windowsVirtualKeyCode: 27 });
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
-  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Remove")[1].click(); ${button("Stop and send all")}.click()`);
+  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Delete")[1].click(); ${button("Stop and send all")}.click()`);
   const made = (await calls(tab)).filter((call) => call.call !== "closable" && call.call !== "queues").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
     { call: "beginEdit", message: "q1" },
@@ -577,7 +577,7 @@ test("editing a message moves nothing, and a double click only counts once", asy
   await twice("Edit");
   assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 1);
   assert.deepEqual(await tops(), before);
-  await twice("Cancel");
+  await twice("Save");
   assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
   assert.ok(!(await calls(tab)).some((call) => call.call === "removeMessage"));
 });
@@ -593,10 +593,10 @@ test("the page says when an edit begins and how it ends, and leaves the pausing 
   const edit = () => tab.run(`${button("Edit")}.click()`);
   await edit();
   await tell({ kind: "message_held", id: "q1", held: true });
-  assert.equal(await row(tab), "Send,Cancel");
+  assert.equal(await row(tab), "Save,Delete");
   await tab.key("Escape");
   await tell({ kind: "message_held", id: "q1", held: false });
-  assert.equal(await row(tab), "Stop and send all,Edit,Remove");
+  assert.equal(await row(tab), "Stop and send all,Edit,Delete");
   await edit();
   await tell({ kind: "message_held", id: "q1", held: true });
   await tell({ kind: "message_held", id: "q1", held: false });
@@ -604,7 +604,7 @@ test("the page says when an edit begins and how it ends, and leaves the pausing 
   assert.deepEqual(await edits(tab), ["beginEdit", "leaveEdit", "beginEdit", "editMessage"], "also with the same words, and also when it's sent from elsewhere");
   await settle(tab, "done");
   await tell({ kind: "message_held", id: "q1", held: true });
-  assert.equal(await row(tab), "Send,Edit,Remove Paused");
+  assert.equal(await row(tab), "Send,Edit,Delete Paused");
   await tab.run(`${button("Send")}.click()`);
   assert.equal((await edits(tab)).at(-1), "sendNow");
 });
@@ -613,7 +613,7 @@ test("new words stay on screen until they're taken, and come back when they aren
   const { tab, scene } = await host.open("queue");
   const tell = teller(tab, scene);
   const sends = async (text: string) => {
-    await tab.run(`(${field} ?? (${button("Edit")}.click(), ${field})).value = ${JSON.stringify(text)}; ${button("Send")}.click(); ${frame}`);
+    await tab.run(`(${field} ?? (${button("Edit")}.click(), ${field})).value = ${JSON.stringify(text)}; ${button("Save")}.click(); ${frame}`);
   };
   const said = () => tab.run("return document.querySelector('.tray-said')?.innerText ?? null");
   await sends("Better");
@@ -631,9 +631,20 @@ test("new words stay on screen until they're taken, and come back when they aren
   assert.equal(await tab.run(`return ${field}.value`), "Better");
 });
 
+test("a message can be deleted while it's edited, and what was typed goes with it", async () => {
+  const { tab, scene } = await host.open("queue");
+  await tab.run(`${button("Edit")}.click(); ${field}.value = "Half a thought"; ${button("Delete")}.click(); ${frame}`);
+  assert.equal(await tab.run(`return ${field}`), null);
+  assert.deepEqual((await calls(tab)).flatMap((call) => (call.call === "removeMessage" ? [call.message] : [])), ["q1"]);
+  assert.deepEqual(await edits(tab), ["beginEdit"], "it isn't put back in the queue first");
+  await teller(tab, scene)({ kind: "message_removed", id: "q1" });
+  await settle(tab, "done");
+  assert.deepEqual(await tab.run(waiting), ["The", "It"]);
+});
+
 test("new words that went with the message leave nothing behind", async () => {
   const { tab, scene } = await host.open("queue");
-  await tab.run(`${button("Edit")}.click(); ${field}.value = "Better"; ${button("Send")}.click()`);
+  await tab.run(`${button("Edit")}.click(); ${field}.value = "Better"; ${button("Save")}.click()`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   await settle(tab, "done");
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
@@ -657,13 +668,13 @@ test("what you're writing stays when the thread is loaded again", async () => {
   assert.equal(await tab.run(`return ${field}`), null);
 });
 
-test("Enter sends an edit, but starts a new line on a phone", async () => {
-  for (const [platform, sends] of [["desktop", true], ["mobile", false]] as const) {
+test("Enter saves an edit, but starts a new line on a phone", async () => {
+  for (const [platform, saves] of [["desktop", true], ["mobile", false]] as const) {
     const { tab } = await host.open("queue", { platform, width: platform === "mobile" ? 390 : 1000 });
     await tab.run(`${button("Edit")}.click()`);
     await tab.key("Enter");
-    assert.equal((await edits(tab)).includes("editMessage"), sends, platform);
-    assert.equal(await tab.run(`return ${field} === null`), sends, platform);
+    assert.equal((await edits(tab)).includes("editMessage"), saves, platform);
+    assert.equal(await tab.run(`return ${field} === null`), saves, platform);
   }
 });
 

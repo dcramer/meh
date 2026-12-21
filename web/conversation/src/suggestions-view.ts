@@ -56,7 +56,7 @@ class Row {
   #send: Send;
   #start = el("button", { class: "button", onclick: () => this.start() }, "Start thread");
   #here = el("button", { class: "button", onclick: () => this.#act("here") }, "Do it here");
-  #dismiss = iconButton("remove", "Dismiss", () => this.#act("dismiss"));
+  #dismiss = iconButton("close", "Dismiss", () => this.#act("dismiss"));
 
   constructor(one: Suggested, send: Send) {
     this.#one = one;

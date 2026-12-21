@@ -25,7 +25,7 @@ export class WholePage {
   open(block: ShownPage | Extract<Block, { type: "app" }>, ref: BlockRef) {
     if (!this.isOpen) this.#from = document.activeElement;
     this.#frames.release(this.el);
-    const close = iconButton("remove", "Close", () => this.close());
+    const close = iconButton("close", "Close", () => this.close());
     const bar = el(
       "div",
       { class: "viewer-bar" },

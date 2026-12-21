@@ -67,18 +67,18 @@ test("while the agent works, a message on its way waits in the tray and can't be
   await send(tab, message("a", "And one more thing", { queued: true }));
   assert.match(await seen(tab, ".tray"), /And one more thing/);
   assert.equal(await seen(tab, ".sending"), "");
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray li:last-child :is([title=Edit], [title=Remove])')].map((b) => b.disabled)"), [true, true]);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray li:last-child :is([title=Edit], [title=Delete])')].map((b) => b.disabled)"), [true, true]);
   await send(tab);
   assert.doesNotMatch(await seen(tab, ".tray"), /And one more thing/);
 });
 
-test("a message that waits says for whom, and can be changed or removed", async () => {
+test("a message that waits says for whom, and can be changed or deleted", async () => {
   const { tab } = await host.open("finished");
   const waiting = message("a", "Now teh tests", { busy: false, waits: "Waiting for atlas" });
   await send(tab, waiting);
   assert.equal(await seen(tab, ".sending"), "");
   assert.match(await seen(tab, ".tray"), /^Now teh tests\s+Waiting for atlas$/);
-  assert.equal(await tab.run("return [...document.querySelectorAll('.tray button')].filter((b) => !b.hidden && b.className !== 'grip').map((b) => b.title).join()"), "Edit,Remove");
+  assert.equal(await tab.run("return [...document.querySelectorAll('.tray button')].filter((b) => !b.hidden && b.className !== 'grip').map((b) => b.title).join()"), "Edit,Delete");
   await press(tab, "Edit");
   assert.deepEqual((await last(tab)).call, "beginEdit");
   await send(tab, { ...waiting, held: true });
@@ -88,7 +88,7 @@ test("a message that waits says for whom, and can be changed or removed", async 
   await send(tab, { ...waiting, content: [{ type: "text", text: "Now the tests" }] });
   await tab.run("meh.hear({ tell: 'settled', about: 'message', message: 'a', ended: 'done' })");
   assert.match(await seen(tab, ".tray"), /Now the tests/);
-  await press(tab, "Remove");
+  await press(tab, "Delete");
   const removed = await last(tab);
   assert.deepEqual([removed.call, removed.message], ["removeMessage", "a"]);
 });

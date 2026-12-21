@@ -196,7 +196,7 @@ class TrayRow {
   #now: HTMLButtonElement;
   #again: HTMLButtonElement;
   #edit: HTMLButtonElement;
-  #remove: HTMLButtonElement;
+  #delete: HTMLButtonElement;
   #field: HTMLTextAreaElement | null = null;
   #enterSends: () => boolean;
 
@@ -216,11 +216,12 @@ class TrayRow {
       if (this.#unsent?.goes_back && this.#unsent.not_sent !== null) this.#ask({ call: "takeBack", message: this.id });
       else this.#open(this.#text);
     });
-    this.#remove = iconButton("remove", "Remove", () => {
+    this.#delete = iconButton("delete", "Delete", () => {
+      if (this.isEditing) this.#close();
       this.#ask({ call: "removeMessage", message: this.id });
     });
     const { answers } = message;
-    this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#remove];
+    this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#delete];
     if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
     const words = el("div", { class: "tray-words" }, this.#said, this.#note, this.#paused);
     this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
@@ -319,7 +320,7 @@ class TrayRow {
       this.#gone();
     });
     field.before(el("p", { class: "tray-note" }, "Too late, the agent already took this one."));
-    this.#actions.replaceChildren(copy, iconButton("remove", "Close", this.#gone));
+    this.#actions.replaceChildren(copy, iconButton("close", "Close", this.#gone));
   }
 
   #ask(call: Parameters<Send>[0]) {
@@ -331,7 +332,7 @@ class TrayRow {
   #showBusy() {
     const { busy, waits } = this.#unsent ?? { busy: false, waits: null };
     this.el.classList.toggle("sending", this.#asks || (busy && !waits));
-    this.#again.disabled = this.#edit.disabled = this.#remove.disabled = this.#asks || busy;
+    this.#again.disabled = this.#edit.disabled = this.#delete.disabled = this.#asks || busy;
   }
 
   #open(text: string, begins = true) {
@@ -352,25 +353,28 @@ class TrayRow {
       event.preventDefault();
       event.stopPropagation();
     });
-    const save = iconButton("send", "Send", () => this.#done(field.value));
-    const cancel = iconButton("remove", "Cancel", () => this.cancel());
+    const save = iconButton("done", "Save", () => this.#done(field.value));
     this.#said.replaceWith(field);
     this.el.classList.add("open");
-    this.#actions.replaceChildren(save, cancel);
+    this.#actions.replaceChildren(save, this.#delete);
     fit();
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
     this.#changed();
   }
 
-  #done(text: string | null) {
-    if (!this.isEditing) return;
+  #close() {
     this.#field!.replaceWith(this.#said);
     this.el.classList.remove("open");
     this.#field = null;
     this.#actions.replaceChildren(...this.#buttons);
     this.#edit.focus();
     this.#changed();
+  }
+
+  #done(text: string | null) {
+    if (!this.isEditing) return;
+    this.#close();
     if (text === null) return this.#send({ call: "leaveEdit", message: this.id });
     this.#sent = text;
     this.#say(text);
