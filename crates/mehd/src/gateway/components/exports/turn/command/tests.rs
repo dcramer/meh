@@ -1,7 +1,7 @@
 use super::*;
 
 fn names(script: &str) -> String {
-    let all = commands_in(script).into_iter().map(|ran| ran.name);
+    let all = commands_in(script).each.into_iter().map(|ran| ran.name);
     all.collect::<Vec<_>>().join(", ")
 }
 
@@ -37,7 +37,7 @@ fn a_command_is_its_program_and_what_that_does() {
         ("git checkout-index", "git checkout-index"),
         ("sleep 30", "sleep"),
     ]);
-    assert_eq!(commands_in("./dev test")[0].program, "dev");
+    assert_eq!(commands_in("./dev test").each[0].program, "dev");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn what_cant_be_read_has_no_name_instead_of_a_wrong_one() {
         ("C:\\tools\\made.exe", ""),
     ]);
     let long = (0..100).map(|n| format!("run-{n};")).collect::<String>();
-    assert_eq!(commands_in(&long).len(), MOST);
+    assert_eq!(commands_in(&long).each.len(), MOST);
 }
 
 #[test]
@@ -191,4 +191,63 @@ fn a_hostile_script_has_no_name_and_costs_little() {
     assert_eq!(names(&format!("cargo test # {}", "x".repeat(70_000))), "");
     let wrapped = format!("{}cargo test", "sudo ".repeat(4000));
     assert_eq!(names(&wrapped), "cargo test");
+}
+
+#[test]
+fn it_counts_all_that_ran_also_the_same_one_twice() {
+    for (script, expected) in [
+        ("cargo clippy && cargo test", 2),
+        ("cargo test -p a; cargo test -p b", 2),
+        ("bash -c 'git fetch && git rebase'", 2),
+        ("cd x", 1),
+        ("", 0),
+    ] {
+        assert_eq!(commands_in(script).count, Some(expected), "{script}");
+    }
+}
+
+#[test]
+fn one_is_only_one_if_nothing_else_could_have_run() {
+    for script in [
+        "cd x && cargo test",
+        "A=1 cargo test 2>&1 | tail -50",
+        "cargo test | grep -E 'FAILED|error' | sort | tail -5",
+        "bash -lc 'cd x && timeout 60 cargo test | tail'",
+        "out=$(cargo test); echo \"$out\"",
+        "cargo test --manifest-path \"$(pwd)/Cargo.toml\"",
+        "cargo test > \"$LOG\" || echo failed",
+        "cargo test <<'EOF'\nfor f in *; do ls; done\nEOF",
+    ] {
+        assert_eq!(commands_in(script).count, Some(1), "{script}");
+    }
+    for script in [
+        "for i in 1 2 3; do cargo test; done",
+        "while true; do cargo test; done",
+        "until cargo test; do :; done",
+        "if cd x; then cargo test; fi",
+        "[ -f x ] && cargo test",
+        "cargo test | xargs cargo fmt",
+        "echo a b | xargs cargo test",
+        "cargo test | node report.js",
+        "cargo test | head -5",
+        "cargo test | grep -q FAILED",
+        "cargo test | grep --max-count=1 FAILED",
+        "cargo test $(git diff --name-only)",
+        "cargo test `git diff`",
+        "cargo test <(git diff)",
+        "cargo test &",
+        "$RUNNER && cargo test",
+        "cargo test; $RUNNER",
+        "cargo test; case x in x) ls;; esac",
+        "cargo test; function go { ls; }",
+        "go() { ls; }; cargo test",
+        "echo $(ls 'unfinished) && cargo test",
+        "cargo test && eval \"$MORE\"",
+        "bash -c \"$MORE\" && cargo test",
+        "bash <<EOF\ncargo test\ncargo fmt\nEOF",
+        "echo cargo fmt | bash",
+        "bash \"$SCRIPT\"; cargo test",
+    ] {
+        assert_eq!(commands_in(script).count, None, "{script}");
+    }
 }

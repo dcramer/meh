@@ -19,6 +19,13 @@ const PREPARES: [&str; 45] = [
     "whoami",
 ];
 
+const HIDES_WHAT_RAN: [&str; 7] = ["[", "[[", "eval", "test", "trap", "type", "which"];
+
+const ONLY_CUTS: [&str; 12] = [
+    "cat", "cut", "egrep", "fgrep", "grep", "rg", "sort", "tail", "tee", "tr", "uniq", "wc",
+];
+const STOPS_EARLY: [&str; 2] = ["--quiet", "--max-count"];
+
 type Options = &'static [&'static str];
 
 struct Wrapper {
@@ -363,27 +370,39 @@ impl Ran {
     }
 }
 
-pub(super) fn commands_in(script: &str) -> Vec<Ran> {
+#[derive(Default)]
+pub(super) struct Commands {
+    pub(super) each: Vec<Ran>,
+    pub(super) count: Option<u64>,
+}
+
+pub(super) fn commands_in(script: &str) -> Commands {
     let mut budget = Budget::for_one_script();
     let mut all = found_in(script, &mut budget);
     if budget.is_spent() {
-        return vec![];
+        return Commands::default();
     }
     if all.iter().any(|ran| !ran.prepares()) {
         all.retain(|ran| !ran.prepares());
     }
+    let is_understood = !budget.missed_something();
+    let count = is_understood.then_some(all.len() as u64);
     let mut each: Vec<Ran> = vec![];
     for ran in all {
         if each.len() < MOST && !each.contains(&ran) {
             each.push(ran);
         }
     }
-    each
+    Commands { each, count }
 }
 
 fn found_in(script: &str, budget: &mut Budget) -> Vec<Ran> {
     let found = budget.deeper(|budget| {
-        let pipes = read(script, budget).unwrap_or_default().into_iter();
+        let pipes = read(script, budget).unwrap_or_else(|| {
+            budget.misses();
+            vec![]
+        });
+        let pipes = pipes.into_iter();
         pipes.flat_map(|pipe| of_a_pipe(&pipe, budget)).collect()
     });
     found.unwrap_or_default()
@@ -391,11 +410,19 @@ fn found_in(script: &str, budget: &mut Budget) -> Vec<Ran> {
 
 fn of_a_pipe(pipe: &[Command], budget: &mut Budget) -> Vec<Ran> {
     let mut all = vec![];
-    for command in pipe {
+    let mut later = pipe.iter();
+    for command in later.by_ref() {
         let mut its = ran(&command.words, budget);
+        let hides = |ran: &Ran| HIDES_WHAT_RAN.contains(&ran.name.as_str());
+        if its.iter().any(hides) {
+            budget.misses();
+        }
+        let inside = command.inside.iter();
+        let inside: Vec<_> = inside.flat_map(|script| found_in(script, budget)).collect();
         if its.iter().all(Ran::prepares) {
-            let inside = command.inside.iter();
-            its.extend(inside.flat_map(|script| found_in(script, budget)));
+            its.extend(inside);
+        } else if inside.iter().any(|ran| !ran.prepares()) {
+            budget.misses();
         }
         let does_something = its.iter().any(|ran| !ran.prepares());
         all.append(&mut its);
@@ -403,7 +430,24 @@ fn of_a_pipe(pipe: &[Command], budget: &mut Budget) -> Vec<Ran> {
             break;
         }
     }
+    if !later.all(only_cuts) {
+        budget.misses();
+    }
     all
+}
+
+fn only_cuts(command: &Command) -> bool {
+    let Some((program, rest)) = command.words.split_first() else {
+        return false;
+    };
+    let stops_early = |word: &String| {
+        let is_short = word.starts_with('-') && !word.starts_with("--");
+        is_short && word.contains(['q', 'm']) || STOPS_EARLY.iter().any(|it| word.starts_with(it))
+    };
+    let searches = ["egrep", "fgrep", "grep", "rg"].contains(&program.as_str());
+    command.inside.is_empty()
+        && ONLY_CUTS.contains(&program.as_str())
+        && !(searches && rest.iter().any(stops_early))
 }
 
 fn ran(words: &[String], budget: &mut Budget) -> Vec<Ran> {
@@ -430,7 +474,11 @@ fn unwrapped<'a>(words: &'a [String], budget: &mut Budget) -> ControlFlow<Vec<Ra
     };
     let name = base(program);
     if !is_readable(name) {
+        budget.misses();
         return Break(vec![]);
+    }
+    if name == "xargs" {
+        budget.misses();
     }
     if name == "command" && rest.first().is_some_and(|it| it == "-v" || it == "-V") {
         return Break(vec![Ran::only("which")]);
@@ -463,18 +511,22 @@ fn in_a_shell(program: &str, rest: &[String], budget: &mut Budget) -> Vec<Ran> {
             Some(_) if OF_A_SHELL.contains(&word.as_str()) => at += 1,
             Some(flags) if flags.bytes().all(|b| b.is_ascii_lowercase()) => {
                 if flags.contains('c') {
-                    let script = rest.get(at + 1);
-                    return script
-                        .map(|script| found_in(script, budget))
-                        .unwrap_or_default();
+                    let Some(script) = rest.get(at + 1) else {
+                        break;
+                    };
+                    return found_in(script, budget);
                 }
                 at += 1;
             }
             Some(_) => break,
             None if is_readable(base(word)) => return vec![Ran::only(word)],
-            None => return vec![],
+            None => {
+                budget.misses();
+                return vec![];
+            }
         }
     }
+    budget.misses();
     vec![Ran::only(program)]
 }
 

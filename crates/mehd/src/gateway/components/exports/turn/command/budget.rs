@@ -8,6 +8,7 @@ pub(super) struct Budget {
     words: usize,
     depth: usize,
     is_spent: bool,
+    missed_something: bool,
 }
 
 impl Budget {
@@ -17,11 +18,20 @@ impl Budget {
             words: WORDS,
             depth: DEPTH,
             is_spent: false,
+            missed_something: false,
         }
     }
 
     pub(super) fn is_spent(&self) -> bool {
         self.is_spent
+    }
+
+    pub(super) fn misses(&mut self) {
+        self.missed_something = true;
+    }
+
+    pub(super) fn missed_something(&self) -> bool {
+        self.missed_something
     }
 
     pub(super) fn reads(&mut self, script: &str) -> Option<()> {

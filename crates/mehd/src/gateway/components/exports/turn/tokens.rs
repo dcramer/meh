@@ -42,10 +42,22 @@ pub(super) fn left_over(used: &TurnUsed, told: Option<&Tally>) -> Vec<(Option<St
                 .is_some()
         });
     if !is_split {
-        all = vec![(None, priced(used.usage.all).since(&told.all))];
+        let only = only_model(used).filter(|only| {
+            let mut named = told.by_model.keys();
+            named.all(|model| which([Some(*only)].into_iter(), model).is_some())
+        });
+        let only = only.map(str::to_owned);
+        all = vec![(only, priced(used.usage.all).since(&told.all))];
     }
     all.retain(|(_, usage)| usage.total() > 0 || cost_of(usage).is_some());
     all
+}
+
+pub(super) fn only_model(used: &TurnUsed) -> Option<&str> {
+    match used.by_model()[..] {
+        [(only, _)] => only,
+        _ => None,
+    }
 }
 
 pub(super) fn knows_what_each_model_cost(used: &TurnUsed) -> bool {
@@ -147,11 +159,19 @@ mod tests {
     }
 
     #[test]
+    fn the_only_model_has_what_no_response_named_a_model_for() {
+        let of = |model: &str, output| (Some(model.to_owned()), output);
+        assert_eq!(left(&[("big", 9)], &[("", 7)]), [of("big", 2)]);
+        assert_eq!(left(&[("big", 9)], &[("big", 3), ("", 4)]), [of("big", 2)]);
+    }
+
+    #[test]
     fn it_never_guesses_whose_the_rest_is() {
         let both = [("big", 100), ("small", 9)];
         for told in [("bigger", 70), ("big-fast", 70), ("small", 70), ("", 70)] {
             assert_eq!(left(&both, &[told]), [(None, 39)], "{told:?}");
         }
+        assert_eq!(left(&[("big", 9)], &[("bigger", 7)]), [(None, 2)]);
         let too_much = left(&both, &[("big", 110)]);
         assert_eq!(too_much.iter().map(|(_, it)| it).sum::<u64>(), 109);
     }

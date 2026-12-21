@@ -9,7 +9,7 @@ use super::span::{
     span_of, trace_of,
 };
 use super::vcs::repository;
-use command::commands_in;
+use command::{Commands, commands_in};
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
@@ -22,10 +22,11 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub(super) use tokens::told_by_response;
-use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, which};
+use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, only_model, which};
 use words::{arguments, message, output, parts, result, tool_call, tool_name};
 
 const MODEL: &str = "gen_ai.response.model";
+const EFFORT: &str = "gen_ai.request.reasoning.level";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct About {
@@ -243,9 +244,11 @@ impl Turn {
         let (began_ms, ended_ms) = (response.began_ms, response.ended_ms);
         let usage = response.usage.filter(|_| self.told.is_some());
         let counted_in_the_rest = knows_what_each_model_cost(&self.about.used).then_some(0.0);
+        let only = only_model(&self.about.used).filter(|_| response.helper.is_none());
+        let model = response.model.clone().or_else(|| only.map(str::to_owned));
         let tells = |span: &mut Span| {
             (span.start_ms, span.end_ms) = (began_ms, ended_ms.max(began_ms));
-            span.says_if(MODEL, response.model.clone());
+            span.says_if(MODEL, model);
             let first = response.first_chunk_ms;
             let first = first.map(|ms| Said::Amount(ms as f64 / 1000.0));
             span.says_if("gen_ai.response.time_to_first_chunk", first);
@@ -316,6 +319,7 @@ impl Turn {
             used,
             agent,
             provider,
+            project,
             user_id,
             ..
         } = &self.about;
@@ -339,6 +343,10 @@ impl Turn {
             failed: None,
             links: vec![],
         };
+        if what == "chat" {
+            span.says_if(EFFORT, used.choice.effort.clone());
+        }
+        span.says_if("meh.project", project.clone());
         span.says_if("user.id", user_id.clone());
         span
     }
@@ -460,14 +468,15 @@ impl Turn {
     fn tool_ends(&mut self, id: &str, span: &mut Span, at_ms: u64) {
         span.end_ms = at_ms;
         let script = self.scripts.remove(id).unwrap_or_default();
-        let commands = commands_in(&script);
-        let Some(first) = commands.first() else {
+        let Commands { each, count } = commands_in(&script);
+        let Some(first) = each.first() else {
             return;
         };
         span.says("process.executable.name", first.program.as_str());
         span.says("meh.command", first.name.as_str());
-        let all: Vec<_> = commands.iter().map(|ran| ran.name.as_str()).collect();
+        let all: Vec<_> = each.iter().map(|ran| ran.name.as_str()).collect();
         span.says("meh.commands", json!(all));
+        span.says_if("meh.commands.count", count);
     }
 
     fn used_meh(&mut self, kind: &EventKind, at_ms: u64) {
@@ -616,19 +625,14 @@ impl Turn {
 
     fn root_span(&mut self, error: Option<&'static str>, ended_ms: u64) -> Span {
         let About {
-            used,
-            agent,
-            project,
-            title,
-            ..
+            used, agent, title, ..
         } = self.about.clone();
         let mut span = self.span(ROOT, "invoke_agent", agent, self.first_ms);
         (span.parent, span.end_ms) = (None, ended_ms);
         span.says("gen_ai.request.model", used.choice.model);
-        span.says_if("gen_ai.request.reasoning.level", used.choice.effort);
+        span.says_if(EFFORT, used.choice.effort);
         span.says("gen_ai.agent.invocation.root", Said::Is(true));
         span.says("meh.thread.title", title);
-        span.says_if("meh.project", project);
         self.says_what_was_checked_out(&mut span);
         let parent = used.parent.as_ref().map(ThreadId::to_string);
         span.says_if("meh.thread.parent", parent);

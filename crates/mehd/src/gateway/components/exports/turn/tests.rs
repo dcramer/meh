@@ -367,6 +367,57 @@ fn what_each_model_cost_is_said_once_and_responses_leave_it_to_the_rest() {
 }
 
 #[test]
+fn a_response_without_a_model_has_the_turns_only_one_and_a_helpers_has_none() {
+    let turn = |by_model: &[(&str, Usage)]| {
+        let of = |times, helper: Option<&str>| {
+            EventKind::Responded(Response {
+                helper: helper.map(str::to_owned),
+                ..responded(times, Some(usage(1, 2)))
+            })
+        };
+        let kinds = vec![
+            (1000, EventKind::TurnStarted),
+            (1500, says("Fixed")),
+            (2000, of([1000, 2000], None)),
+            (3000, of([2000, 3000], Some("ask"))),
+            (9000, finished()),
+        ];
+        let spans = traced(Ended::Finished, by_model, kinds);
+        let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+        let its = |chat: &Span| {
+            let said = |name| says_of(chat, name).cloned();
+            (said(USAGE_OF), said(MODEL), said(COST))
+        };
+        let mut all: Vec<_> = chats.map(its).collect();
+        all.sort_by_key(|it| format!("{it:?}"));
+        all
+    };
+    let of = |usage_of: &str, model: Option<&str>, cost: Option<f64>| {
+        let cost = cost.map(Said::Amount);
+        (Some(Said::from(usage_of)), model.map(Said::from), cost)
+    };
+    let paid = Usage {
+        cost_micros: Some(1_500_000),
+        cache_read: 200,
+        cache_write: 20,
+        ..usage(5, 7)
+    };
+    let expected = [
+        of("response", None, Some(0.0)),
+        of("response", Some("sol"), Some(0.0)),
+        of("rest", Some("sol"), Some(1.5)),
+    ];
+    assert_eq!(turn(&[("sol", paid)]), expected);
+    let nobodys = [
+        of("response", None, None),
+        of("response", None, None),
+        of("rest", None, None),
+    ];
+    let both = [("sol", usage(5, 7)), ("luna", usage(5, 7))];
+    assert_eq!(turn(&both), nobodys, "it could be either");
+}
+
+#[test]
 fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt() {
     let kinds = |helpers: Option<Usage>| {
         let its_own = Response {
@@ -539,7 +590,10 @@ fn a_tool_that_ran_a_command_says_which_also_when_it_was_stopped() {
         json_of(ran, "meh.commands"),
         json!(["cargo test", "git push"])
     );
-    assert_eq!(text(looked, "meh.command"), None);
+    let count = |span| says_of(span, "meh.commands.count").cloned();
+    assert_eq!(count(ran), Some(Said::Count(2)));
+    assert_eq!(count(stopped), Some(Said::Count(1)));
+    assert_eq!((text(looked, "meh.command"), count(looked)), (None, None));
     assert_eq!(text(stopped, "meh.command"), Some("./dev test".into()));
     assert_eq!(text(stopped, "process.executable.name"), Some("dev".into()));
 }
@@ -771,13 +825,13 @@ fn a_turn_says_which_commits_it_was_between_and_where() {
 }
 
 #[test]
-fn every_span_says_whose_it_is_if_its_known() {
+fn every_span_says_whose_and_which_projects_it_is_and_each_chat_how_hard_it_thought() {
     for id in [Some("7"), None] {
         let about = About {
             used: used(Ended::Finished, &[("big", usage(5, 7))]),
             agent: "Codex",
             provider: "openai",
-            project: None,
+            project: Some("shop".into()),
             title: String::new(),
             user_id: id.map(str::to_owned),
         };
@@ -799,5 +853,14 @@ fn every_span_says_whose_it_is_if_its_known() {
         assert!(spans.len() > 4);
         let says = |span: &Span| says_of(span, "user.id") == id.map(Said::from).as_ref();
         assert!(spans.iter().all(says), "{spans:#?}");
+        let project = Said::from("shop");
+        let is_its = |span: &Span| says_of(span, "meh.project") == Some(&project);
+        assert!(spans.iter().all(is_its), "{spans:#?}");
+        let effort = Said::from("high");
+        for span in &spans {
+            let thinks = span.name.starts_with("chat") || span.parent.is_none();
+            let its = says_of(span, "gen_ai.request.reasoning.level");
+            assert_eq!(its, thinks.then_some(&effort), "{span:#?}");
+        }
     }
 }

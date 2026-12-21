@@ -398,6 +398,9 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
     tries().await.unwrap();
     let took = receiver.took();
     assert_eq!((took[0].0.as_str(), took[0].2.len()), ("/v1/traces", 2));
+    let mut all = took[0].2.iter().flat_map(|span| &span.attributes);
+    let names_a_model = all.any(|its| its.key == "gen_ai.response.model");
+    assert!(!names_a_model, "Over time would count it");
     receiver.says(Some((StatusCode::FORBIDDEN, "x")));
     assert_eq!(
         tries().await.unwrap_err(),

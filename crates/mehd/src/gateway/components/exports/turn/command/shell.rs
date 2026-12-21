@@ -3,6 +3,8 @@ use std::{iter::Peekable, str::Chars};
 
 const UNKNOWN: char = '\0';
 
+const MAY_RUN_AGAIN_OR_NOT: [&str; 7] = ["if", "elif", "while", "until", "for", "select", "coproc"];
+
 const GOES_ON: [&str; 13] = [
     "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "coproc",
 ];
@@ -48,13 +50,24 @@ pub(super) fn read(script: &str, budget: &mut Budget) -> Option<Vec<Vec<Command>
     loop {
         let token = reader.next()?;
         command.inside.append(&mut reader.inside);
+        if let Token::Word(word) = &token
+            && command.words.is_empty()
+            && !is_a_condition
+            && !is_a_list
+            && MAY_RUN_AGAIN_OR_NOT.contains(&word.as_str())
+        {
+            reader.budget.misses();
+        }
         match token {
             Token::Word(word) if is_a_condition => is_a_condition = word != "]]",
             Token::Pipe | Token::Next | Token::Opens if is_a_condition => {}
             Token::Word(_) if is_a_list => {}
             Token::Word(word) if !command.words.is_empty() => command.words.push(word),
             Token::Word(word) => match word.as_str() {
-                "case" | "function" => break,
+                "case" | "function" => {
+                    reader.budget.misses();
+                    break;
+                }
                 "for" | "select" => is_a_list = true,
                 word if GOES_ON.contains(&word) => {}
                 _ => {
@@ -115,7 +128,9 @@ impl Reader<'_> {
                 '&' => {
                     self.left.next();
                     if self.left.peek() != Some(&'>') {
-                        self.takes('&');
+                        if !self.takes('&') {
+                            self.budget.misses();
+                        }
                         return Some(Token::Next);
                     }
                 }
