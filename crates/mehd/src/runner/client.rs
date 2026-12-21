@@ -52,6 +52,7 @@ use std::{
 use tokio::{
     net::UnixStream,
     sync::{Notify, broadcast, mpsc, oneshot, watch},
+    task::JoinSet,
 };
 
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1116,6 +1117,15 @@ impl Runners {
         (!runner.conn.is_closed()).then(|| runner.clone())
     }
 
+    async fn each_does(&self, order: RunnerRequest) -> bool {
+        let runners = self.state.lock().unwrap().runners.clone();
+        all_at_once(runners.values().map(|runner| &runner.conn), &order).await;
+        for id in runners.keys() {
+            self.spawn_drain_check(id.clone());
+        }
+        !runners.is_empty()
+    }
+
     fn spawn_drain_check(&self, runner_id: String) {
         if !self.is_old(&runner_id) {
             return;
@@ -1464,28 +1474,12 @@ impl Runtime for Arc<Runners> {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
-            let runners: Vec<Arc<ConnectedRunner>> = self
-                .state
-                .lock()
-                .unwrap()
-                .runners
-                .values()
-                .cloned()
-                .collect();
-            if runners.is_empty() {
-                scripts::stop_processes(threads, program_match).await;
-                return Ok(());
-            }
-            let req = RunnerRequest::StopProcesses {
+            let order = RunnerRequest::StopProcesses {
                 threads: threads.to_vec(),
-                program_match,
+                program_match: program_match.clone(),
             };
-            for runner in runners {
-                let _ = runner
-                    .conn
-                    .request::<RunnerRequest, RunnerReply>(&req)
-                    .await;
-                self.spawn_drain_check(runner.id.clone());
+            if !self.each_does(order).await {
+                scripts::stop_processes(threads, program_match).await;
             }
             Ok(())
         })
@@ -1493,18 +1487,9 @@ impl Runtime for Arc<Runners> {
 
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
         Box::pin(async move {
-            let runners = self.state.lock().unwrap().runners.clone();
-            if runners.is_empty() {
+            let order = RunnerRequest::StopServer { thread, port };
+            if !self.each_does(order).await {
                 scripts::stop_server(thread, port).await;
-                return Ok(());
-            }
-            let req = RunnerRequest::StopServer { thread, port };
-            for runner in runners.into_values() {
-                let _ = runner
-                    .conn
-                    .request::<RunnerRequest, RunnerReply>(&req)
-                    .await;
-                self.spawn_drain_check(runner.id.clone());
             }
             Ok(())
         })
@@ -1802,23 +1787,14 @@ impl Runtime for Arc<Runners> {
 
     fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async move {
-            let runners: Vec<Arc<ConnectedRunner>> = {
+            {
                 let mut state = self.state.lock().unwrap();
                 state
                     .servers
                     .retain(|_, handle| handle.thread != Some(thread));
-                state.runners.values().cloned().collect()
-            };
-            let req = RunnerRequest::StopThreadServers { thread };
-            for runner in runners {
-                let _ = runner
-                    .conn
-                    .request::<RunnerRequest, RunnerReply>(&req)
-                    .await;
-                if self.is_runner_old(&runner.id) {
-                    self.spawn_drain_check(runner.id.clone());
-                }
             }
+            self.each_does(RunnerRequest::StopThreadServers { thread })
+                .await;
             Ok(())
         })
     }
@@ -2256,6 +2232,15 @@ fn process_alive(pid: u32) -> bool {
     rustix::process::test_kill_process(raw).is_ok()
 }
 
+async fn all_at_once(conns: impl Iterator<Item = &Connection>, order: &RunnerRequest) {
+    let mut asked = JoinSet::new();
+    for conn in conns {
+        let (conn, order) = (conn.clone(), order.clone());
+        asked.spawn(async move { conn.request::<_, RunnerReply>(&order).await });
+    }
+    asked.join_all().await;
+}
+
 async fn goes_once_empty(conn: &Connection) -> bool {
     let conn = conn.clone();
     let asked = async move { conn.request(&RunnerRequest::ShutdownIfEmpty).await };
@@ -2471,6 +2456,19 @@ mod tests {
         let did = runner.does_it_once_its_free().await;
         let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
         assert_eq!(did, order);
+    }
+
+    #[tokio::test]
+    async fn every_runner_is_asked_at_once_and_waited_for() {
+        let mut runners = [too_busy(), too_busy()];
+        let conns = runners.each_ref().map(|runner| runner.conn.clone());
+        let order = RunnerRequest::EndAllSessions;
+        let asks = tokio::spawn(async move { all_at_once(conns.iter(), &order).await });
+        for runner in runners.iter_mut().rev() {
+            assert!(!asks.is_finished());
+            runner.does_it_once_its_free().await;
+        }
+        meh_testing::soon(asks).await.unwrap();
     }
 
     #[tokio::test]
