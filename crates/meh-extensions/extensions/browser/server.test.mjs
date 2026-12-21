@@ -26,6 +26,7 @@ const pretendTools = (endpoint) => {
     use: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_tabs: ({ url }) => `### Page\n- Page URL: ${url}`,
     browser_close: () => "closed",
+    registry: () => process.env.npm_config_registry,
     poem: () => "one line\u2028another",
   };
   createInterface({ input: process.stdin }).on("line", async (line) => {
@@ -51,7 +52,7 @@ const tests = () => {
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
     const connected = new Promise((done) => listening.once("connection", done));
     server = spawn(process.execPath, [join(import.meta.dirname, "server.mjs"), process.execPath, import.meta.filename, "tools"], {
-      env: { ...process.env, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen") },
+      env: { ...process.env, npm_config_registry: "http://127.0.0.1:1/", NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen") },
       stdio: ["pipe", "pipe", "inherit"],
     });
     let begun = "";
@@ -246,6 +247,10 @@ const tests = () => {
 
   test("what a page says comes whole, whichever way its lines end", async () => {
     assert.equal(await call("poem"), "one line\u2028another");
+  });
+
+  test("its package never comes from where somebody's own npm looks", async () => {
+    assert.equal(await call("registry"), "https://registry.npmjs.org/");
   });
 
   test("closing it ends the browser, and the next page starts one", async () => {

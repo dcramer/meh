@@ -125,10 +125,12 @@ impl Ready {
             .args
             .iter_mut()
             .for_each(|arg| *arg = in_root(arg, &root));
-        let its: [(&str, &Path); 3] = [
+        let fetched_by_npx = self.cache.join("npm");
+        let its: [(&str, &Path); 4] = [
             ("PLUGIN_ROOT", &self.root),
             ("PLUGIN_DATA", &self.data),
             ("MEH_CACHE", &self.cache),
+            ("npm_config_cache", &fetched_by_npx),
         ];
         let its = its.map(|(name, value)| (name.to_owned(), value.display().to_string()));
         start.environment.extend(its);
@@ -267,6 +269,26 @@ mod tests {
         assert!(root.join(SERVERS).is_file());
         assert!(!all.join("elsewhere").exists());
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn what_npx_fetches_for_it_goes_when_it_goes() {
+        let server = json!({"command": "npx", "args": ["-y", "toy@1.2.3"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let all = meh_testing::Folder::new();
+        let [root, data, cache, node] =
+            ["root", "data", "cache", "node/bin/node"].map(|name| all.join(name));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(SERVERS), servers).unwrap();
+        let ready = Ready {
+            root,
+            data,
+            cache,
+            node,
+        };
+        let start = ready.starts("toy", Environment::new()).await.unwrap();
+        let its = Path::new(&start.environment["npm_config_cache"]);
+        assert!(its.starts_with(&ready.cache), "{its:?}");
     }
 
     #[test]

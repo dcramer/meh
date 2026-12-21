@@ -39,6 +39,13 @@ const CODES = {
 };
 const COMMANDS = { a: "selectAll", c: "copy", x: "cut", z: "undo" };
 
+const NOT_THEIR_NPM_SETTINGS = {
+  npm_config_registry: "https://registry.npmjs.org/",
+  npm_config_min_release_age: "0",
+  npm_config_ignore_scripts: "true",
+  npm_config_update_notifier: "false",
+};
+
 const WORLD = "meh";
 const FRAME_MS = 33;
 const STILL_AFTER_MS = 120;
@@ -785,7 +792,7 @@ createInterface({ input: screen }).on("line", (line) => {
 
 const tools = spawn(command, [...args, "--cdp-endpoint", at, "--output-dir", join(data, "output")], {
   stdio: ["pipe", "pipe", "inherit"],
-  env: { npm_config_fetch_retry_mintimeout: "1000", npm_config_fetch_retry_maxtimeout: "5000", ...process.env },
+  env: { npm_config_fetch_retry_mintimeout: "1000", npm_config_fetch_retry_maxtimeout: "5000", ...process.env, ...NOT_THEIR_NPM_SETTINGS },
 });
 
 const closeChrome = async () => {
