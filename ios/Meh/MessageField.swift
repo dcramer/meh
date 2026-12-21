@@ -51,6 +51,11 @@ private struct Writing: UIViewRepresentable {
         Task { writer.sayCursor(in: view) }
     }
 
+    static func dismantleUIView(_ view: WritingView, coordinator: Writer) {
+        if view.isFirstResponder { view.resignFirstResponder() }
+        if view.skills?.field === view { view.skills?.field = nil }
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: WritingView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let line = view.lineHeight.rounded(.up)
@@ -195,6 +200,11 @@ private final class WritingView: UITextView {
         let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         measured[width] = height
         return height
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow == nil, isFirstResponder { resignFirstResponder() }
+        super.willMove(toWindow: newWindow)
     }
 
     override func didMoveToWindow() {

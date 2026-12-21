@@ -21,7 +21,60 @@ enum Motion {
 @MainActor
 enum Keyboard {
     static func dismiss() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                window.endEditing(true)
+            }
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+@MainActor
+@Observable
+final class KeyboardWatch {
+    private(set) var isShown = false
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    init() {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] note in
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+                MainActor.assumeIsolated { self?.willShow(frame) }
+            },
+            center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+                MainActor.assumeIsolated { self?.willChange(frame) }
+            },
+            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isShown = false }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isShown = false }
+            },
+        ]
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func willShow(_ frame: CGRect) {
+        if frame.isEmpty || intersectsScreen(frame) { isShown = true }
+    }
+
+    private func willChange(_ frame: CGRect) {
+        if intersectsScreen(frame) { isShown = true }
+    }
+
+    private func intersectsScreen(_ frame: CGRect) -> Bool {
+        let screenHeight = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }
+            .max() ?? 0
+        return frame.height > 1 && frame.minY < screenHeight - 1
     }
 }
 

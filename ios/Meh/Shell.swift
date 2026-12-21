@@ -90,6 +90,7 @@ struct Shell: View {
     @State private var panelWide = false
     @State private var isLooking = false
     @State private var reserved: EdgeInsets?
+    @State private var keyboard = KeyboardWatch()
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -133,6 +134,7 @@ struct Shell: View {
                     gateway.tell(["ask": "covered", "on": covered])
                 }
             }
+            .ignoresSafeArea(keyboard.isShown ? [] : .keyboard, edges: .bottom)
         }
         .background {
             Color.clear

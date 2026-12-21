@@ -48,6 +48,7 @@ final class CoverAnchor: UIView {
             shown.rootView = screen
             return
         }
+        window?.endEditing(true)
         Keyboard.dismiss()
         let new = CoverWindow(windowScene: scene)
         new.windowLevel = .alert + 1
@@ -65,6 +66,8 @@ final class CoverAnchor: UIView {
         self.cover = nil
         window?.accessibilityElementsHidden = false
         window?.makeKey()
+        window?.endEditing(true)
+        window?.rootViewController?.view.setNeedsLayout()
     }
 
     @objc private func leaves(_ note: Notification) {

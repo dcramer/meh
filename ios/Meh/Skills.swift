@@ -146,10 +146,17 @@ final class SkillPicker {
         if let field, field.window != nil { field.becomeFirstResponder() } else { focusesNext = true }
     }
 
+    func cancelFocus() {
+        focusesNext = false
+    }
+
     func isThere(_ field: UITextView) {
         guard focusesNext else { return }
         focusesNext = false
-        Task { field.becomeFirstResponder() }
+        Task {
+            guard field.window != nil else { return }
+            field.becomeFirstResponder()
+        }
     }
 
     func putCursor(at bytes: Int, in text: String) {

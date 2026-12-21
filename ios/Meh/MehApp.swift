@@ -93,6 +93,7 @@ struct Root: View {
             }
         }
         .environment(\.scenePhase, gateway.lock.isUp ? .inactive : phase)
+        .background(look.ink.ignoresSafeArea())
         .background { LockCover(lock: gateway.lock, look: look) }
         .environment(\.look, look)
         .environment(choosing)

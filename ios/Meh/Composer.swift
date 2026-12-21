@@ -118,6 +118,7 @@ struct Composer: View {
     }
 
     private func talk() {
+        skills.cancelFocus()
         Keyboard.dismiss()
         way = .talking
         if speech.model == .here { speech.tap(in: draft) } else { asksForSpeech = true }
