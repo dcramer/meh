@@ -438,7 +438,11 @@ async fn skills(peer: &Peer, folder: &Path) -> Result<Vec<Skill>> {
         let text = |key: &str| skill[key].as_str().map(str::to_owned);
         let name = text("name")?;
         let about = text("description").unwrap_or_default();
-        Some(Skill { name, about })
+        Some(Skill {
+            name,
+            about,
+            is_only_here: skill["scope"] != "repo",
+        })
     };
     Ok(skills.filter(is_of_use).filter_map(read).collect())
 }

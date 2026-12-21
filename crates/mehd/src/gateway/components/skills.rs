@@ -259,12 +259,14 @@ pub fn github_changed(view: &mut View) {
     view.work(|work| all.iter().for_each(|its| work.again(&key(its))));
 }
 
-pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) {
+pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
+    brought::forget_devices(step, gone)?;
     let gone = gone.to_vec();
     step.change(move |state: &mut State| {
         state.told.retain(|device, _| !gone.contains(device));
         state.lists.forget(&gone);
     });
+    Ok(())
 }
 
 fn is_signed_in(view: &View) -> bool {

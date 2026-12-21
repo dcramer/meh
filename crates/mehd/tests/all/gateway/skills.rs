@@ -38,6 +38,7 @@ const SHIP_CHANGED: Files = &[
 ];
 
 const SHIP: &str = "acme-skills:ship";
+const NOT_COMMITTED: &str = "uncommitted:not-committed";
 const SMALL: Files = &[("skills/small/SKILL.md", "Small.")];
 
 #[derive(Default)]
@@ -339,16 +340,20 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     for by in [&remote.app, &phone] {
         let there = ask(by, &new, true).await.unwrap();
         assert!(there.is_all && !there.is_looking);
-        assert_eq!(names(there), [SHIP, "look"]);
+        assert_eq!(names(there), [SHIP, "look", NOT_COMMITTED]);
         let there = ask(by, &anywhere, true).await.unwrap();
         assert!(!there.is_all, "it may start on another device");
-        assert_eq!(names(there), [SHIP, "look"]);
+        assert_eq!(names(there), [SHIP, "look", NOT_COMMITTED]);
         let its = Whose::Thread { thread };
         let in_its_worktree = names(ask(by, &its, true).await.unwrap());
-        assert_eq!(in_its_worktree, [SHIP, "own"], "it started before");
+        assert_eq!(
+            in_its_worktree,
+            [SHIP, "own", NOT_COMMITTED],
+            "it started before"
+        );
         let its = Whose::Thread { thread: cleaned };
         let as_it_comes_back = names(ask(by, &its, true).await.unwrap());
-        assert_eq!(as_it_comes_back, [SHIP, "back", "look"]);
+        assert_eq!(as_it_comes_back, [SHIP, "back", "look", NOT_COMMITTED]);
     }
     let by_worker = ask(&remote.client, &new, false).await.unwrap_err();
     assert!(by_worker.to_string().contains("only a client can"));
@@ -360,14 +365,16 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     remote.link.abort();
     let is_off = async || !remote.net.gateway.index().workers[&remote.worker].online;
     meh_testing::until(is_off, |is_off| *is_off).await;
-    for of in [&new, &anywhere, &Whose::Thread { thread: cleaned }] {
+    for of in [&new, &Whose::Thread { thread: cleaned }] {
         let there = ask(&phone, of, true).await.unwrap();
         assert!(!there.is_all && !there.is_looking);
-        assert_eq!(names(there), ["look", SHIP], "as last known");
+        assert_eq!(names(there), ["look", NOT_COMMITTED, SHIP], "as last known");
     }
+    let there = ask(&phone, &anywhere, true).await.unwrap();
+    assert_eq!(names(there), ["look", SHIP], "what any device would have");
     change(&remote.app, [skills("acme/skills", Some(only("test")))]).await;
     let there = ask(&phone, &new, true).await.unwrap();
-    let picked_since = ["look", "acme-skills:test"];
+    let picked_since = ["look", NOT_COMMITTED, "acme-skills:test"];
     assert_eq!(names(there), picked_since);
     watching.abort();
 }
@@ -413,6 +420,7 @@ async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     };
     assert!(ask().await.is_empty(), "nobody has cloned it");
     remote.ready().await;
+    has_a_skill(&repository, "only-there");
     assert_eq!(ask().await, ["look"]);
     remote.link.abort();
     remote.is_offline().await;

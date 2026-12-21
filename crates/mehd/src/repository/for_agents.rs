@@ -60,12 +60,16 @@ impl<'a> Entry<'a> {
     }
 }
 
+pub(super) fn agents_folders() -> impl Iterator<Item = &'static str> {
+    let folder = |of| on_device(of).folder_in_a_project();
+    [SHARED]
+        .into_iter()
+        .chain(Harness::ALL.into_iter().filter_map(folder))
+}
+
 fn is_for_agents(path: &[u8]) -> bool {
-    let is_theirs = |part: &[u8]| {
-        let folder = |of| on_device(of).folder_in_a_project();
-        let mut folders = Harness::ALL.into_iter().filter_map(folder).chain([SHARED]);
-        part == SKILL || folders.any(|folder| part == folder.as_bytes())
-    };
+    let is_theirs =
+        |part: &[u8]| part == SKILL || agents_folders().any(|folder| part == folder.as_bytes());
     path.split(|byte| *byte == b'/').any(is_theirs)
 }
 

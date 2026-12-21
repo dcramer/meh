@@ -567,6 +567,7 @@ impl Mock {
                     .map(|skill| Skill {
                         name: skill.name.clone(),
                         about: skill.about.clone(),
+                        ..Skill::default()
                     })
                     .collect();
                 reply(&SkillsThere {

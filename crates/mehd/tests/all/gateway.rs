@@ -377,6 +377,7 @@ impl Catalog for Echoes {
             found.map(move |its| Skill {
                 name: format!("{from}{}", its.file_name().into_string().unwrap()),
                 about: "Looks for what could go wrong. ".repeat(100),
+                ..Skill::default()
             })
         });
         let mut named: Vec<_> = named.collect();

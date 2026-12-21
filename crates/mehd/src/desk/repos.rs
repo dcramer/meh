@@ -275,7 +275,7 @@ impl Desk {
         cloned.map_err(|why| format!("couldn't clone {name} here: {why}"))
     }
 
-    fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
+    pub(super) fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
         let held = self.0.held.lock().unwrap();
         let known = held.state.projects.get(&project).ok_or("no such project")?;
         match held.checkouts.get(&project) {

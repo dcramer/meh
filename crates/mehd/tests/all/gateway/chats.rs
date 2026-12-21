@@ -1,4 +1,8 @@
 use super::*;
+use meh_link::api::{
+    SkillsThere,
+    skills::{GetProjectSkills, On},
+};
 use mehd::{
     runner::SessionSetup as _,
     worker::{Cleanup, OnUnsaved},
@@ -50,6 +54,18 @@ impl Chats {
         tools
     }
 
+    async fn skills(&self) -> SkillsThere {
+        let of = GetProjectSkills {
+            project: self.project,
+            profile: self.remote.profile,
+            on: On(Where::Computer {
+                id: self.remote.worker,
+            }),
+            wait: true,
+        };
+        self.remote.app.ask(of).await.unwrap()
+    }
+
     async fn clean(&self, chat: ThreadId, on_unsaved: OnUnsaved) -> Cleanup {
         let cleaned = self.worker().clean(chat, None, None, on_unsaved).await;
         cleaned.unwrap()
@@ -65,6 +81,9 @@ pub fn was_made_yesterday(folder: &std::path::Path) {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_chat_has_an_empty_folder_and_a_repository_of_its_own() {
     let c = chats().await;
+    let working = tokio::spawn(c.remote.net.gateway.clone().works());
+    assert!(c.skills().await.is_all, "it says what it has anywhere");
+    working.abort();
     let (one, its) = c.start("Compare these phones").await;
     let (_, other) = c.start("Plan a trip").await;
     let all = c.remote.net.dir.join("gpu-01/chats");

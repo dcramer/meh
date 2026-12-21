@@ -376,6 +376,11 @@ fn kept(db: &Connection, its: &Those) {
             format!("{project}/{profile}"),
             json!([{"name": "look", "about": ""}]),
         ),
+        (
+            KeptKind::SkillsBrought,
+            format!("{project}/{profile}/{device}"),
+            json!([{"name": "uncommitted:mine", "about": ""}]),
+        ),
         (KeptKind::SkillsInUse, its.named("acme/skills"), json!({})),
         (KeptKind::SkillsNewest, its.named("acme/skills"), json!({})),
         (

@@ -30,7 +30,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     } = step.parts();
     agents::forget(step, devices, profiles)?;
     github::forget_devices(step, devices);
-    skills::forget_devices(step, devices);
+    skills::forget_devices(step, devices)?;
     projects::forget_devices(step, devices)?;
     usage::forget(step, profiles)?;
     for device in devices {
@@ -65,7 +65,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     agents::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);
     notifications::forget_device(step, old);
-    skills::forget_devices(step, &[old]);
+    skills::forget_devices(step, &[old])?;
     projects::replace_device(step, old, new)?;
     threads::replace_device(step, old, new)?;
     measured::forget(step, old)?;

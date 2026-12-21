@@ -60,6 +60,7 @@ mod tests {
         let skill = |name: &str| Skill {
             name: format!("acme-skills:{name}"),
             about: format!("What {name} is for."),
+            ..Skill::default()
         };
         let there = SkillsThere {
             skills: ["ship", "ship-it"].map(skill).into(),

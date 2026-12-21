@@ -68,6 +68,8 @@ pub struct Skill {
     pub name: String,
     #[serde(default)]
     pub about: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_only_here: bool,
 }
 
 const SIGNS: [char; 2] = ['/', '$'];

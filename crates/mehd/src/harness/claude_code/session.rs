@@ -590,16 +590,21 @@ fn who_asks(claude: &Path, sign_in: &SignInSpec) -> Value {
         "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()})
 }
 
-fn without_where_its_from<'a>(name: &str, about: &'a str) -> &'a str {
-    let plugin = name
-        .split_once(':')
-        .map(|(plugin, _)| format!("({plugin}) "));
-    let about = plugin
-        .and_then(|plugin| about.strip_prefix(&plugin))
-        .unwrap_or(about);
-    let scopes = [" (user)", " (project)", " (local)"];
-    let mut without = scopes.iter().filter_map(|scope| about.strip_suffix(scope));
-    without.next().unwrap_or(about)
+fn read_skill(name: &str, about: &str) -> Skill {
+    let plugin = name.split_once(':').map(|(plugin, _)| plugin);
+    let of_plugin = plugin.and_then(|plugin| about.strip_prefix(&format!("({plugin}) ")));
+    let about = of_plugin.unwrap_or(about);
+    let scopes = [(" (user)", true), (" (project)", false), (" (local)", true)];
+    let mut scoped = scopes.iter().filter_map(|(scope, is_own)| {
+        let about = about.strip_suffix(scope)?;
+        Some((about, *is_own))
+    });
+    let (about, is_own) = scoped.next().unwrap_or((about, false));
+    Skill {
+        name: name.to_owned(),
+        about: about.to_owned(),
+        is_only_here: is_own || of_plugin.is_some(),
+    }
 }
 
 fn read_skills(reply: &Value) -> Vec<Skill> {
@@ -607,10 +612,7 @@ fn read_skills(reply: &Value) -> Vec<Skill> {
     let read = |skill: &Value| {
         let name = skill["name"].as_str()?;
         let about = skill["about"].as_str().unwrap_or_default();
-        Some(Skill {
-            name: name.to_owned(),
-            about: without_where_its_from(name, about).to_owned(),
-        })
+        Some(read_skill(name, about))
     };
     listed.filter_map(read).collect()
 }
@@ -781,6 +783,21 @@ mod tests {
     use tokio::io::{
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
     };
+
+    #[test]
+    fn a_skill_says_whether_only_this_device_has_it() {
+        for (name, about, expected, is_only_here) in [
+            ("look", "Looks (project)", "Looks", false),
+            ("init", "Starts", "Starts", false),
+            ("own", "Mine (user)", "Mine", true),
+            ("here", "Mine (local)", "Mine", true),
+            ("acme:ship", "(acme) Ships", "Ships", true),
+            ("web:deploy", "Deploys (project)", "Deploys", false),
+        ] {
+            let read = read_skill(name, about);
+            assert_eq!((&*read.about, read.is_only_here), (expected, is_only_here));
+        }
+    }
 
     #[test]
     fn whatever_claude_code_already_uses_has_a_name() {

@@ -61,6 +61,7 @@ mod tests {
         let skill = Skill {
             name: name.to_owned(),
             about: String::new(),
+            ..Skill::default()
         };
         SkillsThere {
             skills: vec![skill],

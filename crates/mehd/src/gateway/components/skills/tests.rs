@@ -5,7 +5,9 @@ use crate::gateway::{
     bench::{Adds, Bench, Worker, at_once, project},
 };
 use axum::{Router, extract::State as Shared, http::Uri};
-use meh_link::api::{Scope, profiles::RemoveProfile, settings::Change, skills::CheckSkills};
+use meh_link::api::{
+    Scope, members::RemoveDevice, profiles::RemoveProfile, settings::Change, skills::CheckSkills,
+};
 use meh_proto::{
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -375,21 +377,30 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     let skill = |name: &str| meh_proto::skills::Skill {
         name: name.to_owned(),
         about: String::new(),
+        is_only_here: false,
     };
-    let (look, ship, test) = (skill("look"), skill("acme:ship"), skill("acme:test"));
-    let learns = |gateway: &Gateway| {
+    let [laptop, gpu] = [2, 3].map(|at| Worker::joins(&bench.gateway, at).id);
+    let learns = |gateway: &Gateway, device, own: &[&str]| {
         let mut core = gateway.core();
-        let found = [look.clone(), ship.clone()];
-        let learn = |step: &mut Step| brought::learn(step, by, &found, &found[1..]);
+        let mut found = vec![skill("look"), skill("acme:ship")];
+        found.extend(own.iter().map(|its| meh_proto::skills::Skill {
+            is_only_here: true,
+            ..skill(its)
+        }));
+        let learn = |step: &mut Step| brought::learn(step, by, device, &found, &found[1..2]);
         core.save(While::ItsTheGateway, Keep::Soon, learn).unwrap();
     };
-    let known = |gateway: &Gateway, given: &[&meh_proto::skills::Skill]| {
-        let given = given.iter().map(|its| (*its).clone()).collect();
+    let known = |gateway: &Gateway, device, given: &[&str]| {
+        let given = given.iter().map(|its| skill(its)).collect();
         let mut core = gateway.core();
-        core.view().mine::<State>().brought.with(by, given)
+        let view = core.view();
+        let all = view.mine::<State>().brought.with(by, device, given);
+        all.into_iter().map(|its| its.name).collect::<Vec<_>>()
     };
-    learns(&bench.gateway);
-    assert_eq!(known(&bench.gateway, &[]), [], "there's no such project");
+    let mine = "mine";
+    learns(&bench.gateway, laptop, &[mine]);
+    let none = known(&bench.gateway, Some(laptop), &[]);
+    assert!(none.is_empty(), "there's no such project");
     bench.gateway.set(project(by.project, "api")).unwrap();
     let profile = Adds::Profile {
         id: by.profile,
@@ -397,12 +408,19 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
         account: Account::key("sk-good-4f2a"),
     };
     bench.gateway.set(profile).unwrap();
-    learns(&bench.gateway);
+    learns(&bench.gateway, laptop, &[mine]);
+    learns(&bench.gateway, gpu, &["theirs"]);
 
     let again = bench.opened_again();
-    assert_eq!(known(&again, &[&test]), [look.clone(), test.clone()]);
-    assert_eq!(known(&again, &[&look]).len(), 1, "each once");
+    assert_eq!(known(&again, None, &["acme:test"]), ["look", "acme:test"]);
+    assert_eq!(known(&again, None, &["look"]), ["look"], "each once");
+    assert_eq!(known(&again, Some(laptop), &[]), ["look", mine]);
+    learns(&again, gpu, &[]);
+    assert_eq!(known(&again, Some(gpu), &[]), ["look"], "it's gone there");
+    let device = laptop;
+    again.set(RemoveDevice { device }).unwrap();
+    assert_eq!(known(&again, Some(laptop), &[]), ["look"]);
     let profile = by.profile;
     again.set(RemoveProfile { profile }).unwrap();
-    assert_eq!(known(&again, &[]), []);
+    assert!(known(&again, None, &[]).is_empty());
 }

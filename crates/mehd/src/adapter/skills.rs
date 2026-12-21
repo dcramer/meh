@@ -62,6 +62,7 @@ fn in_pack(pack: &Path) -> Option<Vec<Skill>> {
         Some(Skill {
             name: format!("{of}:{}", folder.file_name().to_str()?),
             about: about(&sheet).description,
+            ..Skill::default()
         })
     });
     Some(skills.collect())
@@ -76,6 +77,7 @@ mod tests {
         vec![Skill {
             name: "acme-skills:ship".to_owned(),
             about: String::new(),
+            ..Skill::default()
         }]
     }
 
@@ -131,6 +133,7 @@ mod tests {
         let skill = |name: &str, about: &str| Skill {
             name: name.to_owned(),
             about: about.to_owned(),
+            ..Skill::default()
         };
         let expected = [
             skill("acme-skills:ship", "To ship"),

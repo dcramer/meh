@@ -5,6 +5,7 @@ mod first_commit;
 pub mod fixture;
 mod for_agents;
 mod moved;
+mod uncommitted;
 
 use crate::{
     git::{self, GitError, Result, commit_at, git, git_with, run},
@@ -23,6 +24,7 @@ pub use fetching::fetch;
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, for_agents};
 pub use moved::{can_move, is_free, move_to, was_moved};
+pub use uncommitted::uncommitted_skills;
 
 const LINK: &str = "120000";
 pub const DEVICES: &str = "devices";

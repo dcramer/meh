@@ -474,6 +474,7 @@ impl RunnerSession for FakeSession {
         let ship = Skill {
             name: "ship".into(),
             about: String::new(),
+            ..Skill::default()
         };
         Some(Box::pin(async { Ok(vec![ship]) }))
     }

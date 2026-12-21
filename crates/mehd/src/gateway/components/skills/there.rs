@@ -118,6 +118,7 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
             .map(|skill| Skill {
                 name: format!("{}:{}", pack_name(repository), skill.name),
                 about: skill.about.clone(),
+                ..Skill::default()
             })
     });
     given.collect()
@@ -126,8 +127,9 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
 struct Asked {
     of: By,
     given: Vec<Skill>,
+    runs_on: Option<Of>,
     asks: Option<Of>,
-    is_where_it_runs: bool,
+    is_sure: bool,
 }
 
 fn can_say(index: &Index, of: Of) -> bool {
@@ -171,9 +173,12 @@ fn whose(index: &Index, of: &Whose) -> Result<Asked> {
                 project: *project,
                 profile: *profile,
             };
-            let worker = place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
-            let is_sure = matches!(on, Where::Computer { .. });
-            (by, worker.ok().map(|worker| (worker, None)), is_sure)
+            let pick = || place::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
+            let (worker, is_sure) = match on {
+                Where::Computer { id } => (Some(*id), true),
+                Where::Anywhere | Where::Tag { .. } => (pick().ok(), false),
+            };
+            (by, worker.map(|worker| (worker, None)), is_sure)
         }
     };
     let runs_on = runs_on.map(|(worker, thread)| Of {
@@ -186,18 +191,29 @@ fn whose(index: &Index, of: &Whose) -> Result<Asked> {
     Ok(Asked {
         of: by,
         given: given(index, by.project),
+        runs_on,
         asks,
-        is_where_it_runs: is_sure && asks == runs_on,
+        is_sure,
     })
 }
 
 fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     let given = &asked.given;
     let state = view.mine::<State>();
-    let list = asked.asks.and_then(|of| state.lists.of(of, given));
+    let says_it_itself = asked.asks.filter(|_| asked.asks == asked.runs_on);
+    let list = says_it_itself.and_then(|of| state.lists.of(of, given));
     let its = list.and_then(|list| list.its.clone());
-    let is_all = its.is_some() && asked.is_where_it_runs;
-    let skills = its.unwrap_or_else(|| state.brought.with(asked.of, given.clone()));
+    let is_all = its.is_some() && asked.is_sure;
+    let skills = its.unwrap_or_else(|| {
+        let index = view.index();
+        let has_no_clone = |of: &Of| {
+            let info = index.workers.get(&of.worker);
+            info.is_some_and(|info| info.online && !info.projects.has.contains(&of.project))
+        };
+        let runs_on = asked.runs_on.filter(|of| !has_no_clone(of));
+        let runs_on = runs_on.map(|of| of.worker);
+        state.brought.with(asked.of, runs_on, given.clone())
+    });
     let key = asked.asks.map(|of| of.key(given));
     SkillsThere {
         skills,
@@ -267,7 +283,7 @@ async fn ask(
         };
         gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                brought::learn(step, by, &found, &given)
+                brought::learn(step, by, of.worker, &found, &given)
             })
         })?;
     }
@@ -298,6 +314,7 @@ mod tests {
         vec![Skill {
             name: name.to_owned(),
             about: String::new(),
+            ..Skill::default()
         }]
     }
 

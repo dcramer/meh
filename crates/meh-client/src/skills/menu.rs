@@ -112,6 +112,7 @@ mod tests {
         let skill = |name: &str| Skill {
             name: name.to_owned(),
             about: String::new(),
+            ..Skill::default()
         };
         there(names.map(skill))
     }
@@ -169,6 +170,7 @@ mod tests {
         let given = [Skill {
             name: "acme-skills:ship".to_owned(),
             about: String::new(),
+            ..Skill::default()
         }];
         let given = SkillsThere {
             is_all: false,
@@ -184,6 +186,7 @@ mod tests {
         let skill = |name: &str| Skill {
             name: name.to_owned(),
             about: String::new(),
+            ..Skill::default()
         };
         let all = ["apps/web:deploy", "apps/api:deploy"].map(skill);
         let menu = Menu::read("$apps/w", 7, &there(all)).unwrap();

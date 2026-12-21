@@ -1,3 +1,6 @@
+mod uncommitted;
+
+use self::uncommitted::UNCOMMITTED;
 use super::Desk;
 use crate::{
     adapter::Looks,
@@ -85,18 +88,19 @@ impl Wanted {
         pack.put_in(&skills, |skill| self.picked.has(skill))?;
         std::fs::create_dir_all(&skills)?;
         link_all(&skills, &folder.join(".agents/skills"))?;
-        let plugin = json!({
-            "name": pack_name(&self.repository),
-            "description": format!("Skills from {}", self.repository),
-            "version": &self.sum[..12],
-        });
-        for manifest in ["plugin.json", ".claude-plugin/plugin.json"] {
-            let manifest = folder.join(manifest);
-            std::fs::create_dir_all(manifest.parent().unwrap_or(folder))?;
-            std::fs::write(manifest, plugin.to_string())?;
-        }
-        Ok(())
+        let about = format!("Skills from {}", self.repository);
+        make_a_plugin(folder, &pack_name(&self.repository), &about, &self.sum)
     }
+}
+
+fn make_a_plugin(folder: &Path, name: &str, about: &str, sum: &str) -> io::Result<()> {
+    let plugin = json!({"name": name, "description": about, "version": &sum[..12]});
+    for manifest in ["plugin.json", ".claude-plugin/plugin.json"] {
+        let manifest = folder.join(manifest);
+        std::fs::create_dir_all(manifest.parent().unwrap_or(folder))?;
+        std::fs::write(manifest, plugin.to_string())?;
+    }
+    Ok(())
 }
 
 fn link_all(from: &Path, to: &Path) -> io::Result<()> {
@@ -223,21 +227,60 @@ impl Desk {
                 ),
             }
         }
+        match self.uncommitted(project).await {
+            Ok(folder) => ready.extend(folder),
+            Err(error) => tracing::warn!(
+                "exception.message" = %error, "a thread starts without what isn't committed"
+            ),
+        }
         ready
     }
 
+    fn is_for_chats(&self, project: ProjectId) -> bool {
+        let state = self.state();
+        let its = state.projects.get(&project);
+        its.is_some_and(|project| project.is_for_chats)
+    }
+
+    fn is_only_here(&self, project: ProjectId) -> impl Fn(&Skill) -> bool {
+        let known = self.0.skills.known.lock().unwrap();
+        let picked = known.wanted.get(&project).into_iter().flatten();
+        let picked = picked.map(|its| pack_name(&its.repository));
+        let picked: BTreeSet<_> = picked.collect();
+        let copied = self.copied(project).into_iter().filter_map(|file| {
+            let skill = Path::new(&file)
+                .parent()
+                .filter(|_| file.ends_with("/SKILL.md"))?;
+            Some(skill.file_name()?.to_str()?.to_owned())
+        });
+        let copied: BTreeSet<_> = copied.collect();
+        move |skill| match skill.name.split_once(':') {
+            Some((from, _)) if picked.contains(from) => false,
+            Some((UNCOMMITTED, _)) => true,
+            _ => skill.is_only_here || copied.contains(&skill.name),
+        }
+    }
+
+    fn copied(&self, project: ProjectId) -> Vec<String> {
+        let state = self.state();
+        let its = state.projects.get(&project);
+        its.map_or(vec![], |project| project.setup.copy.clone())
+    }
+
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
-        let repo = self.find_checkout(project).await?;
-        let repo = repo.ok_or("that project isn't on this device")?;
+        let Some(repo) = self.find_checkout(project).await? else {
+            return match self.is_for_chats(project) {
+                true => self.lay_out_for_agents(|| Ok(ForAgents::default())).await,
+                false => Err("that project isn't on this device".to_owned()),
+            };
+        };
         let fetch = async {
             let passage = self.passage(&repo, Toward::Fetching).await;
             let at = repo.clone();
             meh_telemetry::blocking(move || repository::fetch(&at, passage.as_ref())).await
         };
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
-        let state = self.state();
-        let copied = state.projects.get(&project);
-        let copied = copied.map_or(vec![], |project| project.setup.copy.clone());
+        let copied = self.copied(project);
         self.lay_out_for_agents(move || match repository::would_start_at(&repo) {
             Some(start) => for_agents(repo, &start, &copied),
             None => Ok(ForAgents::default()),
@@ -297,6 +340,7 @@ impl Desk {
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+        let is_only_here = self.is_only_here(of.project);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,
@@ -315,7 +359,8 @@ impl Desk {
             .filter(|its| names.insert(its.name.clone()));
         let short = first.map(|its| Skill {
             about: shortened(&its.about),
-            ..its
+            is_only_here: is_only_here(&its),
+            name: its.name,
         });
         Ok(short.collect())
     }
