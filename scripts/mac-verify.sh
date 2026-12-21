@@ -103,9 +103,7 @@ case "${1:-}" in
     trap 'hdiutil detach -quiet "$mount" 2> /dev/null || true; rmdir "$mount" 2> /dev/null || true' EXIT
     hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$disk"
     codesign --verify --deep --strict "$mount/meh.app" 2> /dev/null || fail "meh.app in $disk failed deep codesign verification"
-    if command -v syspolicy_check > /dev/null 2>&1; then
-      syspolicy_check distribution "$mount/meh.app" > /dev/null || fail "meh.app in $disk failed syspolicy_check distribution"
-    fi
+    spctl --assess --type execute "$mount/meh.app" || fail "Gatekeeper wouldn't open meh.app in $disk"
     ;;
   *)
     fail "usage: mac-verify.sh [--ad-hoc] --binary <id> <path> | --app <meh.app> [mehd] | --dmg <disk.dmg>"

@@ -299,7 +299,7 @@ fi`,
         mkdir -p "$mount/meh.app"
       fi`,
     );
-    await writeProgram(join(bin, 'syspolicy_check'), 'exit "${MOCK_SYSPOLICY_FAIL:-0}"');
+    await writeProgram(join(bin, 'spctl'), 'exit "${MOCK_GATEKEEPER_FAIL:-0}"');
 
     const env = { PATH: `${bin}:/usr/bin:/bin` };
 
@@ -347,9 +347,9 @@ fi`,
     assert.notEqual(badStaple.status, 0);
     assert.match(badStaple.stderr, /staple/);
 
-    const badGatekeeper = run('sh', [script('mac-verify.sh'), '--dmg', disk], { ...env, MOCK_SYSPOLICY_FAIL: '1' });
+    const badGatekeeper = run('sh', [script('mac-verify.sh'), '--dmg', disk], { ...env, MOCK_GATEKEEPER_FAIL: '1' });
     assert.notEqual(badGatekeeper.status, 0);
-    assert.match(badGatekeeper.stderr, /syspolicy_check/);
+    assert.match(badGatekeeper.stderr, /Gatekeeper wouldn't open meh\.app/);
   } finally {
     await rm(folder, { recursive: true });
   }
@@ -458,7 +458,7 @@ elif [ "$1" = notarytool ] && [ "$2" = log ]; then
   echo 'APPLE_REJECTION_DETAIL: invalid signature'
 fi`,
     );
-    await writeProgram(join(bin, 'syspolicy_check'), `printf 'syspolicy_check %s\\n' "$*" >> "${logFile}"`);
+    await writeProgram(join(bin, 'spctl'), `printf 'spctl %s\\n' "$*" >> "${logFile}"`);
 
     const env = {
       PATH: `${bin}:/usr/bin:/bin`,
@@ -514,8 +514,7 @@ esac`,
     assert.match(calls, /xcrun notarytool submit .* --wait --output-format json --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/);
     assert.match(calls, /xcrun stapler staple /);
     assert.match(calls, /xcrun stapler validate /);
-    assert.doesNotMatch(calls, /syspolicy_check notary-submission /);
-    assert.match(calls, /syspolicy_check distribution /);
+    assert.match(calls, /spctl --assess --type execute .*\/meh\.app/);
 
     const rejected = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], {
       ...env,

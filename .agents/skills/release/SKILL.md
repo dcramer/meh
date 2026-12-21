@@ -150,7 +150,7 @@ sh -eu -c '
 This builds `mehd`, `meh-app`, and `meh-speech`, signs them with Hardened Runtime + secure timestamp, creates
 `target/packages/meh-mac-<chip>.dmg`, signs and notarizes the `.dmg` with the `.p8` key, staples it, and runs
 `scripts/mac-verify.sh` (`codesign --verify --deep --strict`, Developer ID & team consistency, entitlements, system
-libraries, unchanged `mehd` checksum, `xcrun stapler validate`, and `syspolicy_check`).
+libraries, unchanged `mehd` checksum, `xcrun stapler validate`, and Gatekeeper's answer).
 
 To verify an already-built DMG or standalone `mehd` binary:
 
