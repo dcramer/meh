@@ -38,8 +38,11 @@ pub fn started(_leads_a_group: Option<u32>, _environment: &Environment) {}
 #[cfg(target_os = "linux")]
 pub async fn remember_whose_is_what() {}
 
+#[cfg(target_os = "linux")]
+pub fn only_one_thread_runs_here() {}
+
 #[cfg(not(target_os = "linux"))]
-pub use mac::{only_this_one_knows_whose_something_is, started};
+pub use mac::{only_one_thread_runs_here, only_this_one_knows_whose_something_is, started};
 
 #[cfg(not(target_os = "linux"))]
 pub async fn remember_whose_is_what() {

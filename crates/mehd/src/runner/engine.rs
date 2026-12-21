@@ -918,6 +918,7 @@ impl Engine {
 
     pub fn is_the_last_in_a_room(&self) {
         self.ends_its_room.store(true, Ordering::SeqCst);
+        processes::only_one_thread_runs_here();
     }
 
     async fn would_take_others_along(&self) -> bool {

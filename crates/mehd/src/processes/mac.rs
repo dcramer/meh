@@ -3,7 +3,7 @@ use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use sysinfo::{Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
@@ -16,6 +16,7 @@ type Groups = BTreeMap<u32, Marks>;
 type Everything = BTreeMap<u32, Seen>;
 
 static GROUPS: Mutex<Groups> = Mutex::new(Groups::new());
+static THREAD_OF_THE_ROOM: OnceLock<Mutex<Option<Marks>>> = OnceLock::new();
 
 #[derive(Clone)]
 enum Tells {
@@ -34,14 +35,16 @@ struct Seen {
 }
 
 #[derive(Clone, Copy)]
-struct Own {
+struct Own<'a> {
     id: u32,
     group: u32,
+    has_orphans_of: Option<&'a Marks>,
 }
 
-impl Own {
-    fn now() -> Self {
+impl<'a> Own<'a> {
+    fn now(has_orphans_of: Option<&'a Marks>) -> Self {
         Self {
+            has_orphans_of,
             id: std::process::id(),
             group: getpgrp().as_raw_pid().cast_unsigned(),
         }
@@ -78,9 +81,23 @@ pub fn first_words(pid: &Pid) -> Vec<String> {
 
 pub fn started(leads_a_group: Option<u32>, environment: &Environment) {
     let variables = environment.iter().map(|(name, is)| format!("{name}={is}"));
-    if let Some(group) = leads_a_group {
-        GROUPS.lock().unwrap().insert(group, marks(variables));
+    let marks = marks(variables);
+    if let Some(room) = THREAD_OF_THE_ROOM.get()
+        && marks.iter().any(|mark| marked(mark).is_some())
+    {
+        *room.lock().unwrap() = Some(marks.clone());
     }
+    if let Some(group) = leads_a_group {
+        GROUPS.lock().unwrap().insert(group, marks);
+    }
+}
+
+pub fn only_one_thread_runs_here() {
+    THREAD_OF_THE_ROOM.get_or_init(Mutex::default);
+}
+
+fn thread_of_the_room() -> Option<Marks> {
+    THREAD_OF_THE_ROOM.get()?.lock().unwrap().clone()
 }
 
 pub fn remember_whose_is_what() {
@@ -106,7 +123,9 @@ pub fn under(tops: &[u32]) -> Vec<String> {
 }
 
 pub fn only_this_one_knows_whose_something_is() -> bool {
-    has_to_be_told_whose(everything(), &mut GROUPS.lock().unwrap(), Own::now())
+    let orphans = thread_of_the_room();
+    let own = Own::now(orphans.as_ref());
+    has_to_be_told_whose(everything(), &mut GROUPS.lock().unwrap(), own)
 }
 
 fn has_to_be_told_whose(mut everything: Everything, groups: &mut Groups, own: Own) -> bool {
@@ -115,7 +134,11 @@ fn has_to_be_told_whose(mut everything: Everything, groups: &mut Groups, own: Ow
     for its in everything.values_mut().filter(|its| its.parent == own.id) {
         its.parent = LAUNCHD;
     }
-    let another = Own { id: 0, group: 0 };
+    let another = Own {
+        id: 0,
+        group: 0,
+        has_orphans_of: None,
+    };
     let seen_by_another = whose_is_what(&everything, &mut Groups::new(), another);
     let thread = |marks: &Marks| marks.iter().find_map(|mark| marked(mark));
     known.iter().any(|(id, marks)| {
@@ -125,9 +148,11 @@ fn has_to_be_told_whose(mut everything: Everything, groups: &mut Groups, own: Ow
 }
 
 fn marks_of_each() -> Vec<(Pid, Marks)> {
+    let orphans = thread_of_the_room();
     let mut groups = GROUPS.lock().unwrap();
     let everything = everything();
-    let found = whose_is_what(&everything, &mut groups, Own::now()).into_iter();
+    let own = Own::now(orphans.as_ref());
+    let found = whose_is_what(&everything, &mut groups, own).into_iter();
     found
         .map(|(number, marks)| {
             let its = &everything[&number];
@@ -178,9 +203,7 @@ fn marks_of(id: u32, everything: &Everything, groups: &Groups, own: Own) -> Opti
             if marks.iter().any(|mark| marked(mark).is_some()) {
                 break;
             }
-        } else if [LAUNCHD, own.id].contains(&its.parent)
-            && let Some(marks) = groups.get(&its.group)
-        {
+        } else if let Some(marks) = left_to(its, groups, own) {
             found.get_or_insert_default().extend_from_slice(marks);
         }
         if [LAUNCHD, own.id].contains(&its.parent) {
@@ -188,6 +211,15 @@ fn marks_of(id: u32, everything: &Everything, groups: &Groups, own: Own) -> Opti
         }
     }
     found.map(Marks::from)
+}
+
+fn left_to<'a>(its: &Seen, groups: &'a Groups, own: Own<'a>) -> Option<&'a Marks> {
+    let known = groups.get(&its.group);
+    match its.parent {
+        LAUNCHD => known.or(own.has_orphans_of),
+        parent if parent == own.id => known,
+        _ => None,
+    }
 }
 
 fn ancestors(everything: &Everything, id: u32) -> impl Iterator<Item = &Seen> {
@@ -243,7 +275,11 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
 mod tests {
     use super::*;
 
-    const OWN: Own = Own { id: 10, group: 10 };
+    const OWN: Own = Own {
+        id: 10,
+        group: 10,
+        has_orphans_of: None,
+    };
     const A: &str = "MEH_THREAD=01ARZ3NDEKTSV4RRFFQ69G5FAV";
     const B: &str = "MEH_THREAD=01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
@@ -311,6 +347,27 @@ mod tests {
             seen(22, 10, 22, None),
         ]);
         assert_eq!(of_a(&whose_is_what(&now, &mut groups, OWN)), [20, 21]);
+    }
+
+    #[test]
+    fn in_a_room_what_nothing_leads_to_belongs_to_its_only_thread() {
+        let now = Everything::from([
+            seen(10, 9, 10, Some("MEH_HOME=/")),
+            seen(20, 1, 20, None),
+            seen(21, 20, 21, None),
+            seen(30, 10, 30, None),
+        ]);
+        let whose = |own| of_a(&whose_is_what(&now, &mut Groups::new(), own));
+        assert_eq!(whose(OWN), [0; 0], "on the host it could be anyone's");
+        let its = marks([A.to_owned()].into_iter());
+        let has_orphans_of = Some(&its);
+        assert_eq!(
+            whose(Own {
+                has_orphans_of,
+                ..OWN
+            }),
+            [20, 21]
+        );
     }
 
     #[test]
