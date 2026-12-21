@@ -141,8 +141,12 @@ fn an_unreachable_remote_is_an_error_and_changes_nothing() {
 #[test]
 fn branches_that_differ_only_by_case_dont_stop_a_store_on_a_mac() {
     let project = Project::new();
-    let push = ["push", "--quiet", "origin", "main:Topic", "main:topic"];
-    git(&project.repo(), push).unwrap();
+    git(&project.repo(), ["push", "--quiet", "origin", "main:Topic"]).unwrap();
+    let github = git(&project.repo(), ["remote", "get-url", "origin"]).unwrap();
+    git(Path::new(&github), ["pack-refs", "--all"]).unwrap();
+    let packed = Path::new(&github).join("packed-refs");
+    let also = format!("{} refs/heads/topic\n", head(&project.repo()));
+    fs::write(&packed, fs::read_to_string(&packed).unwrap() + &also).unwrap();
     let config = ["config", "core.ignoreCase"];
     let named = |ignores: &str| {
         git(&project.store, config.iter().chain(&[ignores])).unwrap();
@@ -150,7 +154,10 @@ fn branches_that_differ_only_by_case_dont_stop_a_store_on_a_mac() {
         let all = refs(&project.store).unwrap();
         all.into_keys().filter(|name| name.contains("opic")).count()
     };
-    assert_eq!((named("true"), named("false")), (1, 2));
+    assert_eq!(named("true"), 1);
+    if cfg!(target_os = "linux") {
+        assert_eq!(named("false"), 2, "a disk that keeps them apart has both");
+    }
 }
 
 #[test]
