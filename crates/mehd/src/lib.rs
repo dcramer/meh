@@ -55,6 +55,7 @@ pub mod service;
 mod spare;
 pub mod store;
 mod streamed;
+mod swapping;
 mod terminal;
 pub mod tools;
 mod traced;

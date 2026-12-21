@@ -9,20 +9,13 @@ use crate::{
     internet::is_usual,
     mcp::{Hidden, Refusal, Token},
     store::connector_calls,
-    streamed::{Moved, Replacing, passed_on, until},
+    streamed::Moved,
+    swapping::{Asks, RealOne, is_plain, passed_on_if_any},
     way::{ThroughDoor, said},
 };
 use axum::{
-    body::Body,
-    http::{
-        HeaderMap, HeaderName, HeaderValue, Method, StatusCode,
-        header::{
-            ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING, COOKIE, EXPECT, HOST,
-            PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, SET_COOKIE, TE, TRAILER, TRANSFER_ENCODING,
-            UPGRADE,
-        },
-    },
-    response::{IntoResponse, Response},
+    http::{HeaderValue, Method, StatusCode, header::AUTHORIZATION},
+    response::Response,
 };
 use meh_link::{
     api::{
@@ -38,57 +31,12 @@ use tokio::sync::watch;
 use url::Url;
 
 const CHANGED: &str = "that changed in meh while this ran. Run it again";
-const MEHS_OWN: &str = "meh-";
 const QUIET_FOR: Duration = Duration::from_secs(30 * 60);
-const PLAIN: &str = "identity";
-const NEVER_THERE: [HeaderName; 13] = [
-    AUTHORIZATION,
-    CONNECTION,
-    COOKIE,
-    EXPECT,
-    HOST,
-    PROXY_AUTHORIZATION,
-    TE,
-    TRAILER,
-    TRANSFER_ENCODING,
-    UPGRADE,
-    HeaderName::from_static("keep-alive"),
-    HeaderName::from_static("proxy-connection"),
-    HeaderName::from_static("traceparent"),
-];
-const NEVER_BACK: [HeaderName; 9] = [
-    CONNECTION,
-    PROXY_AUTHENTICATE,
-    SET_COOKIE,
-    TRAILER,
-    TRANSFER_ENCODING,
-    UPGRADE,
-    HeaderName::from_static("alt-svc"),
-    HeaderName::from_static("keep-alive"),
-    HeaderName::from_static("strict-transport-security"),
-];
-
 type Allowed<T> = Result<T, String>;
 
-struct Asks {
+struct Signed {
     http: reqwest::Client,
     token: Token,
-}
-
-fn without(headers: &HeaderMap, never: &[HeaderName]) -> HeaderMap {
-    let mut left = headers.clone();
-    let named = headers.get_all(CONNECTION).iter();
-    let named = named.filter_map(|value| value.to_str().ok());
-    for name in named.flat_map(|names| names.split(',')) {
-        left.remove(name.trim());
-    }
-    never.iter().for_each(|name| drop(left.remove(name)));
-    let mehs = left
-        .keys()
-        .filter(|name| name.as_str().starts_with(MEHS_OWN));
-    let mehs: Vec<_> = mehs.cloned().collect();
-    mehs.iter().for_each(|name| drop(left.remove(name)));
-    left
 }
 
 fn may(view: &View, worker: DeviceId, asked: &AskThroughDoor) -> Allowed<String> {
@@ -118,7 +66,7 @@ fn may(view: &View, worker: DeviceId, asked: &AskThroughDoor) -> Allowed<String>
     word.ok_or_else(|| format!("{host} isn't behind {command}'s sign-in"))
 }
 
-fn asks(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> Allowed<Asks> {
+fn signs(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> Allowed<Signed> {
     let word = may(view, worker, asked)?;
     let whose = Whose::Extension(asked.extension);
     let host = at.host_str().unwrap_or_default();
@@ -131,7 +79,7 @@ fn asks(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> Allo
     })?;
     let http = sign_ins::guarded(view).ok_or("meh can't reach the internet from here")?;
     let token = Token { word, value };
-    Ok(Asks { http, token })
+    Ok(Signed { http, token })
 }
 
 async fn closes(
@@ -190,10 +138,14 @@ pub async fn carry(
     }
     sign_ins::renew_if_over(&gateway, whose).await;
     let at = Url::parse(&asked.url).expect("it was just read");
-    let asks = gateway.with(|core| asks(&core.view(), worker, &asked, &at));
-    let Asks { http, token } = match asks {
-        Ok(asks) => asks,
+    let signed = gateway.with(|core| signs(&core.view(), worker, &asked, &at));
+    let Signed { http, token } = match signed {
+        Ok(signed) => signed,
         Err(why) => return no(&why),
+    };
+    let real = RealOne::new(AUTHORIZATION, &token.header(), token.as_its_sent());
+    let Some(real) = real else {
+        return no("meh can't send that sign-in");
     };
     let hidden = Hidden::new([], Some(&token));
     let keeps = |did: &Did| {
@@ -226,11 +178,17 @@ pub async fn carry(
         let named = json!({"name": what});
         Calling::begins(&named, hidden, keeps)
     });
-    let body = passed_on_if_any(body, &moved);
+    let asks = Asks {
+        method,
+        at: &at,
+        headers: &headers,
+        body: passed_on_if_any(body, &moved),
+        to_switch_to: None,
+    };
     let answer = tokio::select! {
         biased;
         why = &mut ends => return no(&why),
-        answer = sends(&http, &token, method, &at, &headers, body) => answer,
+        answer = real.sends(&http, asks) => answer,
     };
     if let Some(calling) = calling {
         calling.ends(&match &answer {
@@ -261,64 +219,12 @@ pub async fn carry(
                 format!("{host} answered in a form meh can't check"),
             )
         }
-        Ok(answer) => back(answer, &token, ends, moved),
+        Ok(answer) => {
+            let mut its = real.back(answer, ends, moved);
+            let ours = HeaderValue::from_static("1");
+            its.headers_mut().insert(FROM_THE_SERVICE, ours);
+            its
+        }
         Err(why) => said(StatusCode::BAD_GATEWAY, why),
     }
-}
-
-fn is_plain(headers: &HeaderMap) -> bool {
-    let mut all = headers.get_all(CONTENT_ENCODING).iter();
-    all.all(|it| it.as_bytes().eq_ignore_ascii_case(PLAIN.as_bytes()))
-}
-
-fn passed_on_if_any(body: Body, moved: &Moved) -> Option<reqwest::Body> {
-    let has_a_body = !axum::body::HttpBody::is_end_stream(&body);
-    has_a_body.then(|| {
-        let body = passed_on(body.into_data_stream(), Replacing::default(), moved.clone());
-        reqwest::Body::wrap_stream(body.into_data_stream())
-    })
-}
-
-async fn sends(
-    http: &reqwest::Client,
-    token: &Token,
-    method: Method,
-    at: &Url,
-    headers: &HeaderMap,
-    body: Option<reqwest::Body>,
-) -> Allowed<reqwest::Response> {
-    let mut headers = without(headers, &NEVER_THERE);
-    headers.insert(ACCEPT_ENCODING, HeaderValue::from_static(PLAIN));
-    let ask = http
-        .request(method, at.clone())
-        .headers(headers)
-        .header(AUTHORIZATION, token.header());
-    let ask = match body {
-        Some(body) => ask.body(body),
-        None => ask,
-    };
-    let host = at.host_str().unwrap_or_default();
-    ask.send().await.map_err(|error| {
-        tracing::warn!("exception.message" = %error.without_url(), "couldn't pass on what a command asked");
-        format!("couldn't reach {host}")
-    })
-}
-
-fn back(
-    answer: reqwest::Response,
-    token: &Token,
-    ends: impl Future<Output = String> + Send + 'static,
-    moved: Moved,
-) -> Response {
-    let status = answer.status();
-    let mut headers = without(answer.headers(), &NEVER_BACK);
-    let hides = Replacing::secrets(token.as_its_sent());
-    for value in headers.values_mut() {
-        if let Ok(clean) = HeaderValue::from_bytes(&hides.whole(value.as_bytes())) {
-            *value = clean;
-        }
-    }
-    headers.insert(FROM_THE_SERVICE, HeaderValue::from_static("1"));
-    let body = until(ends, passed_on(answer.bytes_stream(), hides, moved));
-    (status, headers, body).into_response()
 }

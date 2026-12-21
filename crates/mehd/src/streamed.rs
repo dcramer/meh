@@ -174,7 +174,7 @@ impl Moved {
         Self(Arc::new(Mutex::new(Instant::now())))
     }
 
-    fn again(&self) {
+    pub fn again(&self) {
         *self.0.lock().unwrap() = Instant::now();
     }
 
