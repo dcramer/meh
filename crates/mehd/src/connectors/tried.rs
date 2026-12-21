@@ -13,7 +13,7 @@ use std::{
 };
 
 const KEPT: &str = "connectors_tried";
-const STILL_NEWS_AFTER_MS: u64 = 60 * 1000;
+pub const STILL_NEWS_AFTER_MS: u64 = 60 * 1000;
 pub const LONGEST_PROBLEM: usize = 500;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -175,7 +175,7 @@ async fn page(
     at: &Url,
     room: &mut usize,
 ) -> Result<Page> {
-    sign_ins::renew_if_over(gateway, id.into()).await;
+    sign_ins::until_renewed(gateway, id.into()).await;
     let Asking { http, token } = gateway.with(|core| asking(&core.view(), id, drawn_for, at))?;
     let host = at.host_str().unwrap_or_default();
     let hidden = Hidden::new([], Some(&token));
@@ -188,6 +188,7 @@ async fn page(
         refused(format!("couldn't reach {host}"))
     })?;
     let status = answer.status();
+    sign_ins::answered(gateway, id.into(), &token.value, status);
     if !status.is_success() {
         return Ok(Page {
             status: status.as_u16(),

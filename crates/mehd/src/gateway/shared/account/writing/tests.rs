@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::bench::acme::{Acme, package};
-use meh_link::api::connectors::WayIn;
+use meh_link::api::connectors::{Act, WayIn};
 use meh_proto::id::ClickId;
 use serde_json::json;
 
@@ -100,19 +100,19 @@ async fn a_no_comes_with_what_the_service_says() {
 #[tokio::test]
 async fn a_sign_in_that_isnt_let_in_is_known_as_that() {
     let (shop, _bench) = Shop::opens().await;
-    let can_come_back = || {
-        let whose = Whose::Extension(shop.acme.id);
-        let gateway = &shop.acme.gateway;
-        gateway.with(|core| sign_ins::can_come_back(&core.view(), whose))
+    let asks_for_a_sign_in = || {
+        let its = &shop.acme.gateway.index().services[shop.acme.id.as_str()];
+        assert!(matches!(its.way_in, WayIn::SignedIn { .. }));
+        its.can.contains(&Act::SignIn)
     };
-    assert!(can_come_back());
+    assert!(!asks_for_a_sign_in());
     shop.acme.says(THINGS, 401, None, "");
     let no = shop.writes(shop.asks()).await;
     assert_eq!(no, answered(401, Value::Null));
-    assert!(!can_come_back());
-    let shown = &shop.acme.gateway.index().services[shop.acme.id.as_str()];
-    let is_over = matches!(shown.way_in, WayIn::Expired { .. });
-    assert!(is_over, "it shows at once: {:?}", shown.way_in);
+    assert!(asks_for_a_sign_in());
+    shop.acme.says(THINGS, 200, None, "{}");
+    shop.writes(shop.asks()).await.unwrap();
+    assert!(!asks_for_a_sign_in());
 }
 
 #[tokio::test]

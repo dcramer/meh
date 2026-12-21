@@ -38,7 +38,7 @@ pub mod work;
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;
 pub use connector_skills::OffSkill;
-pub use connectors::{ConnectorUse, ConnectorsThere};
+pub use connectors::{ConnectorUse, ConnectorsThere, Heard};
 pub use devices::{AppInfo, InWsl, WorkerInfo};
 pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};

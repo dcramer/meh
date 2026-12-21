@@ -21,7 +21,7 @@ use crate::{
     internet::Internet,
 };
 use meh_link::{
-    api::{News, tools::ConnectorTools},
+    api::{ConnectorsThere, Heard, News, tools::ConnectorTools},
     shared::Whose,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -51,6 +51,7 @@ pub struct State {
     services: serving::Services,
     skills: skills::Listed,
     asking: tools::Asking,
+    heard: BTreeMap<DeviceId, BTreeMap<ConnectorId, Heard>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +147,25 @@ pub fn forget(step: &mut Step) -> Result<()> {
     icons::forget(step)
 }
 
+pub fn hears(view: &mut View, worker: DeviceId, there: &mut ConnectorsThere) {
+    let mut now = std::mem::take(&mut there.heard);
+    let settings = &view.index().state;
+    now.retain(|id, _| {
+        let its = settings.connectors.get(id);
+        its.is_some_and(|its| its.server.is_on_the_device())
+    });
+    let all = &mut view.mine_mut::<State>().heard;
+    let before = all.remove(&worker).unwrap_or_default();
+    if !now.is_empty() {
+        all.insert(worker, now.clone());
+    }
+    for (id, said) in now {
+        if before.get(&id) != Some(&said) {
+            sign_ins::is_heard(view, id.into(), &said);
+        }
+    }
+}
+
 pub fn forget_device(step: &mut Step, gone: DeviceId) {
     step.change(move |state: &mut State| {
         state.found.remove(&gone);
@@ -154,6 +174,7 @@ pub fn forget_device(step: &mut Step, gone: DeviceId) {
             *worker != gone && !by.is_empty()
         });
         state.asking.forget(gone);
+        state.heard.remove(&gone);
     });
 }
 

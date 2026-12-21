@@ -255,6 +255,12 @@ fn a_connector_is_listed_once_it_stopped_and_not_before_its_first_sign_in() {
     assert!(!is(WayIn::TurnedAway, &may), "it never let you in");
     assert!(!is(expired.clone(), &[]), "there's nothing you can do");
     assert!(is(expired, &may));
+    let signed_in = WayIn::SignedIn {
+        who: None,
+        since_ms: None,
+    };
+    assert!(!is(signed_in.clone(), &[Act::SwitchAccount]));
+    assert!(is(signed_in, &may), "it's no longer let in");
 }
 
 fn others(gateway: &Gateway) -> Vec<(What, bool)> {

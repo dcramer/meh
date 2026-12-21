@@ -1,5 +1,5 @@
 use super::{
-    AT_MOST, EVERY, Error, State, are_shown, everyone, got_nothing, held, is_its,
+    AT_MOST, EVERY, Error, State, are_shown, everyone, got_nothing, hearing, held, is_its,
     service::{Services, Session},
     unsaved::{Unsaved, save},
 };
@@ -12,7 +12,6 @@ use crate::{
         },
     },
     now_ms,
-    packs::sum_of,
 };
 use meh_link::shared::Whose;
 use meh_link::{
@@ -32,19 +31,6 @@ enum Does {
 struct Renewing {
     was: Secret,
     session: Session,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Refused {
-    mark: String,
-    at_ms: u64,
-}
-
-impl Refused {
-    pub(super) fn is(&self, session: &Session) -> bool {
-        let access = session.access();
-        access.is_some_and(|access| sum_of(access.as_bytes()) == self.mark)
-    }
 }
 
 fn key(whose: Whose) -> Key {
@@ -133,12 +119,15 @@ fn does(view: &View, whose: Whose) -> Does {
     let Some((was, session)) = held else {
         return Does::Rests(Next::Never);
     };
-    let refused = view.mine::<State>().refused.get(&whose);
-    let was_refused = refused.is_some_and(|refused| refused.is(&session));
-    if !session.needs_renewing() && !was_refused {
+    if !session.needs_renewing() && !is_to_renew(view, whose, &session) {
         return Does::Rests(next(Some(&session), now));
     }
     Does::Renews(Box::new(Renewing { was, session }))
+}
+
+fn is_to_renew(view: &View, whose: Whose, session: &Session) -> bool {
+    let known = view.mine::<State>().heard.get(&whose);
+    known.is_some_and(|known| known.is_to_renew(session))
 }
 
 fn services(gateway: &Gateway) -> Services {
@@ -156,10 +145,17 @@ pub(super) async fn renews(
         let mine = view.mine_mut::<State>();
         (mine.services.clone(), mine.exchanges.begins(whose))
     });
+    let before = session.access().map(str::to_owned);
     match services.renew(whose, &mut session).await {
+        Ok(()) if session.access() == before.as_deref() => {
+            hearing::didnt_help(gateway, whose, before.as_deref());
+        }
         Ok(()) => {}
         Err(Error::Over) => session.end(),
         Err(error) => {
+            if !matches!(error, Error::Unreachable(_)) {
+                hearing::didnt_help(gateway, whose, before.as_deref());
+            }
             tracing::warn!("exception.message" = %error, "couldn't renew a sign-in");
             got_nothing(gateway, exchange, &error);
             return Err(error.into());
@@ -174,56 +170,27 @@ pub(super) async fn renews(
     Ok(session)
 }
 
-pub fn was_refused(view: &mut View, whose: Whose) {
-    let now = now_ms();
-    let held = held(view.secrets(), whose);
-    let Some(access) = held.as_ref().and_then(|(_, session)| session.access()) else {
-        return;
-    };
-    let all = &mut view.mine_mut::<State>().refused;
-    let refused = Refused {
-        mark: sum_of(access.as_bytes()),
-        at_ms: now,
-    };
-    let last = all.get(&whose).cloned();
-    if last.as_ref().is_some_and(|last| last.mark == refused.mark) {
-        return;
-    }
-    all.insert(whose, refused);
-    let rests = last.map(|last| last.at_ms + TRIES_AGAIN_AFTER.as_millis() as u64);
+pub(super) fn renews_soon(view: &mut View, whose: Whose) {
     view.work(|work| {
         work.want(job(whose), looks_after);
-        work.at(&key(whose), rests.unwrap_or_default().max(now), now);
+        work.again(&key(whose));
     });
 }
 
-pub fn wasnt_let_in(gateway: &Gateway, whose: Whose, token: &str) {
-    let is_the_one = gateway.with(|core| {
-        let mut view = core.view();
-        let now = super::token(&view.index().state, view.secrets(), whose);
-        let is_the_one = now.is_some_and(|now| now == token);
-        if is_the_one {
-            was_refused(&mut view, whose);
-        }
-        is_the_one
-    });
-    if is_the_one {
-        are_shown(gateway);
-    }
-}
-
-pub async fn renew_if_over(gateway: &Gateway, whose: Whose) {
+pub async fn until_renewed(gateway: &Gateway, whose: Whose) {
     let asking = gateway.with(|core| {
         let mut view = core.view();
         let (_, session) = held(view.secrets(), whose)?;
-        if !session.is_over() || !session.needs_renewing() {
-            return None;
-        }
         let key = key(whose);
-        Some(view.work(|work| {
-            work.want(job(whose), looks_after);
-            work.now(&key, now_ms())
-        }))
+        if session.is_over() && session.needs_renewing() {
+            return Some(view.work(|work| {
+                work.want(job(whose), looks_after);
+                work.now(&key, now_ms())
+            }));
+        }
+        let is_due = is_to_renew(&view, whose, &session);
+        view.work(|work| is_due.then(|| work.now_if_due(&key, now_ms())))
+            .flatten()
     });
     if let Some(asked) = asking {
         let _ = asked.ends().await;

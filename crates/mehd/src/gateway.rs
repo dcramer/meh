@@ -44,6 +44,7 @@ use shared::{
     devices::{self, Devices},
     github::{GitHub, Places},
     settings::Settings,
+    sign_ins,
 };
 use std::{
     collections::BTreeMap,
@@ -271,6 +272,15 @@ impl Gateway {
             github,
         });
         let gateway = Self(inner);
+        let within = Arc::downgrade(&gateway.0);
+        let listener = sign_ins::Listener::new(move |whose, said| {
+            if let Some(gateway) = within.upgrade() {
+                sign_ins::heard(&Self(gateway), whose, &said);
+            }
+        });
+        let github = listener.hears_of(shared::github::whose());
+        gateway.0.github.is_heard_by(github);
+        sign_ins::is_heard_by(&mut gateway.core().view(), listener);
         together::start::settle(&mut gateway.core());
         if !is_known {
             gateway
@@ -387,8 +397,11 @@ impl Gateway {
     }
 
     #[doc(hidden)]
-    pub fn lose_github_token(&self) {
-        self.0.github.use_token(Err(self.0.github.why_not()));
+    pub fn refuse_github_token(&self) {
+        if let Ok(token) = self.0.github.token() {
+            let status = reqwest::StatusCode::UNAUTHORIZED;
+            self.0.github.answered_with(&token, status);
+        }
     }
 
     #[doc(hidden)]

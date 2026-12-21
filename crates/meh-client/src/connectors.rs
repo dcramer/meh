@@ -214,6 +214,7 @@ fn wants_sign_in(state: &ConnectorState, account: Option<&Account>) -> Option<&'
         api::WayIn::NotSignedIn => Some("Not signed in"),
         api::WayIn::SignedOut => Some("Signed out"),
         api::WayIn::Expired { .. } => Some(EXPIRED),
+        api::WayIn::SignedIn { .. } if state.can.contains(&api::Act::SignIn) => Some(EXPIRED),
         api::WayIn::TurnedAway => Some("Needs sign-in"),
         _ => None,
     }
@@ -453,6 +454,16 @@ mod tests {
         assert!(!row.waits_for_you());
         let row = says(is(api::WayIn::Expired { who: None }));
         assert_eq!(row.wants_sign_in, Some(EXPIRED));
+        let turned_away = ConnectorState {
+            can: vec![api::Act::SignIn, api::Act::SignOut],
+            ..is(api::WayIn::SignedIn {
+                who: None,
+                since_ms: None,
+            })
+        };
+        let row = says(turned_away);
+        assert_eq!(row.wants_sign_in, Some(EXPIRED));
+        assert!(row.waits_for_you());
         let row = says(is(api::WayIn::TurnedAway));
         assert_eq!(row.wants_sign_in, Some("Needs sign-in"));
         assert_eq!(says(is(api::WayIn::Nothing)).wants_sign_in, None);

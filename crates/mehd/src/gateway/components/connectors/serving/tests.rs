@@ -14,7 +14,7 @@ use axum::{
 };
 use meh_link::api::{
     Report, WorkerInfo,
-    connectors::{GetConnector, RemoveConnector},
+    connectors::{Act, ConnectorState, GetConnector, RemoveConnector},
     settings::{Change, Grouped},
 };
 use meh_proto::id::{ConnectorId, ProfileId};
@@ -46,6 +46,8 @@ struct Seen {
     greets: usize,
     renewals: usize,
     turns_away: bool,
+    refuses: Option<&'static str>,
+    forbids: bool,
 }
 
 #[derive(Clone)]
@@ -91,6 +93,13 @@ impl Service {
             let mut seen = self.seen.lock().unwrap();
             if seen.turns_away {
                 return StatusCode::UNAUTHORIZED.into_response();
+            }
+            if method == "tools/call" && Some(&*key) == seen.refuses {
+                seen.calls.push((tool.to_owned(), key));
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            if method == "tools/call" && seen.forbids {
+                return StatusCode::FORBIDDEN.into_response();
             }
             match method {
                 "tools/call" => seen.calls.push((tool.to_owned(), key.clone())),
@@ -260,6 +269,10 @@ impl Office {
         self.asks(0, self.thread, "tools/call", call).await
     }
 
+    fn shown(&self) -> ConnectorState {
+        self.bench.gateway.index().connectors[&connector()].clone()
+    }
+
     fn told(&self) -> ConnectorUse {
         let core = self.bench.gateway.core();
         let index = &core.index;
@@ -420,7 +433,55 @@ async fn an_expired_token_is_renewed_first_and_one_that_cant_be_asks_for_a_sign_
     office.service.seen.lock().unwrap().turns_away = true;
     let refused = why(office.calls("find").await);
     assert!(refused.contains("you aren't allowed in"), "{refused}");
-    assert!(office.told().was_refused);
+    assert_eq!(office.told().problem, None, "it's about the sign-in");
+    assert!(office.shown().can.contains(&Act::SignIn));
+}
+
+#[tokio::test]
+async fn a_check_that_isnt_let_in_asks_for_a_sign_in_and_tells_of_no_other_trouble() {
+    let office = Office::with(true).await;
+    office.holds_a_session(now_ms() + HOUR_MS, Some("refresh-old"));
+    office.service.seen.lock().unwrap().turns_away = true;
+    let looked = look_again(&office.bench.gateway, connector().into());
+    assert!(looked.await.is_ok());
+    let shown = office.shown();
+    assert!(shown.can.contains(&Act::SignIn));
+    assert_eq!(shown.trouble, []);
+    assert_eq!(office.service.seen.lock().unwrap().renewals, 1);
+    office.service.seen.lock().unwrap().turns_away = false;
+    let looked = look_again(&office.bench.gateway, connector().into());
+    assert!(looked.await.is_ok());
+    assert!(!office.shown().can.contains(&Act::SignIn));
+}
+
+#[tokio::test]
+async fn a_refused_token_is_renewed_for_the_next_call_which_greets_again() {
+    let office = Office::with(true).await;
+    office.holds_a_session(now_ms() + HOUR_MS, Some("refresh-old"));
+    office.service.seen.lock().unwrap().refuses = Some("Bearer access-old");
+    let refused = why(office.calls("find").await);
+    assert!(refused.contains("you aren't allowed in"), "{refused}");
+    office.calls("find").await.unwrap();
+    let seen = office.service.seen.lock().unwrap();
+    let sent = ["Bearer access-old", "Bearer access-new"];
+    let sent = sent.map(|sent| ("find".to_owned(), sent.to_owned()));
+    assert_eq!(seen.calls, sent, "neither is sent twice");
+    assert_eq!((seen.greets, seen.renewals), (2, 1));
+    drop(seen);
+    assert!(!office.shown().can.contains(&Act::SignIn));
+}
+
+#[tokio::test]
+async fn an_account_that_may_not_do_something_isnt_asked_to_sign_in_again() {
+    let office = Office::with(true).await;
+    office.holds_a_session(now_ms() + HOUR_MS, Some("refresh-old"));
+    office.service.seen.lock().unwrap().forbids = true;
+    let refused = why(office.calls("find").await);
+    assert_eq!(refused, "it says your account isn't allowed to do that");
+    let told = office.told();
+    assert_eq!((told.problem, told.was_refused), (Some(refused), false));
+    assert!(!office.shown().can.contains(&Act::SignIn));
+    assert_eq!(office.service.seen.lock().unwrap().renewals, 0);
 }
 
 #[tokio::test]

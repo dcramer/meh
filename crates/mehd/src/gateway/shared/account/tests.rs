@@ -1,5 +1,6 @@
 use super::*;
 use crate::gateway::bench::acme::{Acme, package};
+use meh_link::api::connectors::{Act, WayIn};
 use serde_json::json;
 
 const THINGS: &str = "https://acme.dev/things";
@@ -280,4 +281,22 @@ async fn what_fails_says_how_often_it_asked_and_ends_in_time() {
     let slow = meh_testing::soon(read(&acme.gateway, asked)).await.unwrap();
     assert_eq!(slow.failed.as_deref(), Some("acme.dev took too long"));
     assert_eq!(slow.requests, 1);
+}
+
+#[tokio::test]
+async fn a_page_that_isnt_let_in_says_so_and_can_still_read_until_it_is() {
+    let (acme, _bench) = Acme::opens().await;
+    acme.signs_in().await;
+    let asks_for_a_sign_in = || {
+        let its = &acme.gateway.index().services[acme.id.as_str()];
+        assert!(matches!(its.way_in, WayIn::SignedIn { .. }));
+        its.can.contains(&Act::SignIn)
+    };
+    for (status, asks) in [(403, false), (401, true), (404, true), (200, false)] {
+        acme.says(THINGS, status, None, "{}");
+        let read = read(&acme.gateway, self::asks(&acme, THINGS))
+            .await
+            .unwrap();
+        assert_eq!((read.status, asks_for_a_sign_in()), (status, asks));
+    }
 }

@@ -704,11 +704,13 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
     assert_eq!(without.github_token().unwrap().0, "gho-3");
-    without.lose_github_token();
+    without.refuse_github_token();
     without.renew_sign_ins().await;
     let account = without.index().github.clone();
     assert!(!account.is_over, "another build can get another");
-    assert_eq!(without.github_token(), None);
+    let its = &without.index().services["github"];
+    assert!(matches!(its.way_in, connectors::WayIn::SignedIn { .. }));
+    assert_eq!(without.github_token().unwrap().0, "gho-3");
     drop(without);
 
     github.set(|how| how.live.clear());
@@ -1551,7 +1553,7 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
         assert_eq!(shown["view"]["button"], link, "{shown}");
     };
     github.set(|how| how.live.clear());
-    gateway.lose_github_token();
+    gateway.refuse_github_token();
     gateway.renew_sign_ins().await;
     let is_in = async || desk.state().accounts.values().any(|its| !its.is_over);
     meh_testing::until(is_in, |is_in| !is_in).await;

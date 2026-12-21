@@ -4,6 +4,7 @@ use crate::{
     mcp::{Refusal, Run},
     packs::as_text,
     process::Programs,
+    secrets::heard,
 };
 use meh_link::api::{ConnectorUse, order};
 use serde_json::json;
@@ -121,8 +122,13 @@ async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
         let why = Refusal::took_too_long(run.words.so_far());
         Err(didnt_work(desk, &setup.serving, why))
     });
-    looked?;
-    Ok(desk.connectors().use_of(&setup.serving))
+    if let (Ok(_), Some(id), Some(token)) = (&looked, setup.serving.connector_id(), &setup.token) {
+        desk.hears_of_a_sign_in(id)(heard(&token.value, true));
+    }
+    match looked {
+        Err(why) if !setup.serving.is_about_its_sign_in(&why) => Err(why.into()),
+        _ => Ok(desk.connectors().use_of(&setup.serving)),
+    }
 }
 
 pub async fn file_of_a_skill(

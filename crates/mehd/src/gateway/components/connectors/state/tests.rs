@@ -68,7 +68,9 @@ fn shown(there: impl Into<There>, server: McpServer) -> ConnectorState {
     let mut state = State::default();
     let mut workers = index.workers.values();
     let turns_away = workers.any(|info| info.connectors.used[&connector()].was_refused);
-    if let Some(service) = serving::of(&index.state, connector().into()).filter(|_| turns_away) {
+    let service = serving::of(&index.state, connector().into());
+    let service = service.filter(|its| turns_away && !its.signs_in());
+    if let Some(service) = service {
         state.services = serving::tests::one_that_turns_you_away(&service);
     }
     let bench = Bench::new();
@@ -82,6 +84,7 @@ fn shown(there: impl Into<There>, server: McpServer) -> ConnectorState {
         sign_ins: sign_ins
             .map(|(id, its)| ((*id).into(), its.clone()))
             .collect(),
+        turned_away: turns_away.then(|| connector().into()).into_iter().collect(),
         keys,
         signed_out: is_signed_out
             .then(|| connector().into())
@@ -117,6 +120,7 @@ fn on(mut index: Index, worker: DeviceId, its: ConnectorUse) -> Index {
         online: true,
         connectors: ConnectorsThere {
             used: [(connector(), its)].into(),
+            ..ConnectorsThere::default()
         },
         ..WorkerInfo::default()
     };
@@ -163,7 +167,7 @@ fn a_session_says_who_since_when_and_what_you_can_do() {
     assert_eq!(its.way_in, signed_in);
     let again = [Act::SignIn, Act::SignOut, header.clone()];
     assert_eq!(its.can, again, "it no longer lets you in");
-    assert_eq!(its.trouble.len(), 1);
+    assert_eq!(its.trouble, [], "signing in again is all there is to say");
 
     let is_over = true;
     let over = refuses(with_a_session(ConnectorSignIn { is_over, ..session }));
@@ -353,6 +357,7 @@ impl Office {
         let info = WorkerInfo {
             connectors: ConnectorsThere {
                 used: connectors.into(),
+                ..ConnectorsThere::default()
             },
             ..WorkerInfo::default()
         };

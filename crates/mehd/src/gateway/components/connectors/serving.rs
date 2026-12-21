@@ -44,8 +44,10 @@ use tracing::Instrument;
 const CALLS_AT_ONCE: usize = 32;
 const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
+const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
+const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
 const IS_OFF: &str = "it's turned off";
 const NO_WAY_THERE: &str = "meh can't reach the internet from here";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
@@ -79,7 +81,11 @@ impl PartialEq for Live {
     }
 }
 
-type Connected = (BTreeMap<String, String>, Arc<Client>);
+struct Connected {
+    secrets: BTreeMap<String, String>,
+    sign_in: Option<u64>,
+    client: Arc<Client>,
+}
 
 struct Service {
     over: watch::Sender<bool>,
@@ -268,7 +274,7 @@ impl<'a> Reached<'a> {
     async fn with(gateway: &Gateway, finds: Finds<'a>) -> std::result::Result<Self, Refusal> {
         let serving = gateway.with(|core| finds(&core.view()))?;
         if let Some(whose) = serving.whose() {
-            sign_ins::renew_if_over(gateway, whose).await;
+            sign_ins::until_renewed(gateway, whose).await;
         }
         gateway.with(|core| {
             let view = core.view();
@@ -304,36 +310,63 @@ impl<'a> Reached<'a> {
     }
 
     async fn client(&self) -> std::result::Result<Arc<Client>, Refusal> {
-        let (secrets, token) = &self.secrets;
         let mut held = self.service.client.lock().await;
-        if let Some((was, client)) = held.as_ref()
-            && was == secrets
-            && !client.is_closed()
+        let whose = self.serving.whose().filter(|_| self.serving.signs_in());
+        let ((secrets, token), sign_in, hears) = self.gateway.with(|core| {
+            let view = core.view();
+            let sign_in = whose.map(|whose| sign_ins::number(&view, whose));
+            let hears = whose.and_then(|whose| sign_ins::hears(&view, whose));
+            Ok::<_, Refusal>((secrets_of(&view, &self.serving)?, sign_in, hears))
+        })?;
+        if let Some(was) = held.as_ref()
+            && was.secrets == secrets
+            && was.sign_in == sign_in
+            && !was.client.is_closed()
         {
-            client.use_token(token.clone());
-            return Ok(client.clone());
+            was.client.use_token(token);
+            return Ok(was.client.clone());
         }
         *held = None;
         let McpServer::Http { url, .. } = &self.serving.server else {
             return Err(NOT_THERE.into());
         };
+        let hidden = Hidden::new(secrets.values(), token.as_ref());
         let place = Place::Web(Address {
             url: url.clone(),
             secrets: secrets.clone(),
-            token: token.clone(),
+            token,
+            hears,
             settings: self.serving.settings(),
             room: Some(self.service.room.clone()),
             through: self.through.clone(),
         });
         let era = self.known.spoke.as_ref().and_then(Spoke::still);
-        let client = Client::connect(&place, self.hidden(), era).await;
+        let client = Client::connect(&place, hidden, era).await;
         let client = Arc::new(self.heard(client)?);
+        let number = |whose| {
+            self.gateway
+                .with(|core| sign_ins::number(&core.view(), whose))
+        };
+        if whose.map(number) != sign_in {
+            return Err(ANOTHER_SIGN_IN.into());
+        }
         if era != Some(client.era()) {
             let spoke = Spoke::now(client.era());
             knows(&self.gateway, &self.serving, |its| its.spoke = Some(spoke));
         }
-        *held = Some((secrets.clone(), client.clone()));
+        *held = Some(Connected {
+            secrets,
+            sign_in,
+            client: client.clone(),
+        });
         Ok(client)
+    }
+
+    fn is_let_in(&self) {
+        let whose = self.serving.whose().filter(|_| self.serving.signs_in());
+        if let (Some(whose), (_, Some(token))) = (whose, &self.secrets) {
+            sign_ins::answered(&self.gateway, whose, &token.value, reqwest::StatusCode::OK);
+        }
     }
 
     fn hidden(&self) -> Hidden {
@@ -344,6 +377,7 @@ impl<'a> Reached<'a> {
     fn heard<T>(&self, answer: std::result::Result<T, Refusal>) -> std::result::Result<T, Refusal> {
         let works = match &answer {
             Ok(_) => Some(true),
+            Err(why) if self.serving.is_about_its_sign_in(why) => None,
             Err(why) => why.cause.says_it_works(),
         };
         if let Some(works) = works {
@@ -497,11 +531,22 @@ pub(super) async fn file_of_a_skill(
 
 pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     let finds = |view: &View| finds_for_itself(view, whose);
-    let looks = async { Reached::with(gateway, &finds).await?.look(|_| true).await };
+    let looks = async {
+        for _ in 0..MOST_LOOKS {
+            let reached = Reached::with(gateway, &finds).await?;
+            match reached.look(|_| true).await {
+                Err(why) if reached.serving.is_about_its_sign_in(&why) => {}
+                Ok(_) => {
+                    reached.is_let_in();
+                    return Ok(());
+                }
+                Err(why) => return Err(why),
+            }
+        }
+        Ok(())
+    };
     let looked = unless_its_over(gateway, &finds, looks).await;
-    looked
-        .map(drop)
-        .map_err(|why| GatewayError::Worker(why.message.into()))
+    looked.map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
 pub(super) fn runs_there(

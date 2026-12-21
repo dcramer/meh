@@ -1,4 +1,5 @@
 mod accounts;
+mod heard;
 mod users;
 
 use super::*;
@@ -15,12 +16,21 @@ use tokio::{net::TcpListener, sync::Semaphore};
 
 const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Grants {
+    #[default]
+    Another,
+    TheSame,
+    Refuses(&'static str),
+}
+
 struct Seen {
     codes: usize,
     renewals: Vec<String>,
     revoked: Vec<String>,
     lasts: u64,
     is_down: bool,
+    grants: Grants,
     cant_end: bool,
 }
 
@@ -47,6 +57,7 @@ impl Service {
                 revoked: vec![],
                 lasts: 60,
                 is_down: false,
+                grants: Grants::Another,
                 cant_end: false,
             })),
             may_answer: Arc::new(Semaphore::new(1000)),
@@ -103,6 +114,13 @@ impl Service {
         if seen.is_down {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
         }
+        let number = match seen.grants {
+            Grants::Another => number,
+            Grants::TheSame => 3,
+            Grants::Refuses(why) => {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": why})));
+            }
+        };
         let granted = json!({"access_token": format!("access-{number}"),
             "refresh_token": format!("refresh-{number}"), "expires_in": seen.lasts});
         (StatusCode::OK, Json(granted))

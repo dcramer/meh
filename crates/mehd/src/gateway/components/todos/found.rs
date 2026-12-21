@@ -104,7 +104,7 @@ fn of_profiles(index: &Index, found: &mut Found) {
 
 fn has_stopped(its: &ConnectorState) -> bool {
     let has_stopped = match its.way_in {
-        WayIn::Expired { .. } => true,
+        WayIn::Expired { .. } | WayIn::SignedIn { .. } => true,
         WayIn::TurnedAway => its.has_answered,
         _ => false,
     };

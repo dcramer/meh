@@ -10,7 +10,7 @@ use crate::gateway::{
 use axum::extract::Request;
 use meh_link::api::{
     Hidden as Kept, Scope,
-    connectors::{Act, FinishSignIn, SignOut, StartSignIn, WayIn},
+    connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
     extensions::KeepExtension,
     tools::GetConnectorTools,
 };
@@ -289,6 +289,21 @@ async fn its_token_goes_nowhere_else() {
     let is_bare =
         |(to, _, sent): &(String, String, String)| to == "eu.acme.dev/mcp" && sent.is_empty();
     assert!(asked.iter().all(is_bare), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_new_sign_in_greets_its_server_again() {
+    let shop = Shop::new().await;
+    let greets = async || {
+        shop.calls("find").await.unwrap();
+        let asked = shop.acme.asked();
+        asked.iter().any(|(_, method, _)| method == "initialize")
+    };
+    shop.signs_in().await;
+    greets().await;
+    assert!(!greets().await);
+    shop.signs_in().await;
+    assert!(greets().await);
 }
 
 #[tokio::test]

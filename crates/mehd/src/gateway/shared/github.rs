@@ -1,6 +1,7 @@
 use crate::{
     gateway::shared::trouble::{Result, Trouble},
     now_ms,
+    secrets::{Hears, heard},
 };
 use meh_link::{
     api::Hidden,
@@ -12,7 +13,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fmt::Write,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -98,6 +102,25 @@ struct Inner {
     token: Mutex<Result<Hidden>>,
     points: Mutex<Option<Points>>,
     page_points: Mutex<Option<Points>>,
+    hears: OnceLock<Hears>,
+    turns_away: AtomicBool,
+}
+
+pub struct Asks {
+    ask: RequestBuilder,
+    token: Result<Hidden>,
+}
+
+impl Asks {
+    pub fn header(self, name: &str, value: &str) -> Self {
+        let ask = self.ask.header(name, value);
+        Self { ask, ..self }
+    }
+
+    pub fn timeout(self, limit: Duration) -> Self {
+        let ask = self.ask.timeout(limit);
+        Self { ask, ..self }
+    }
 }
 
 pub fn whose() -> Whose {
@@ -134,6 +157,8 @@ impl GitHub {
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),
             page_points: Mutex::default(),
+            hears: OnceLock::new(),
+            turns_away: AtomicBool::default(),
         }))
     }
 
@@ -199,16 +224,29 @@ impl GitHub {
         renamed.insert(before.to_ascii_lowercase(), called);
     }
 
-    fn is_turned_away(&self, with: Option<&Hidden>) -> Trouble {
-        let mut token = self.0.token.lock().unwrap();
-        if token.as_ref().ok() == with {
-            *token = Err(SIGNED_OUT);
+    pub fn is_heard_by(&self, hears: Hears) {
+        let _ = self.0.hears.set(hears);
+    }
+
+    pub fn answered_with(&self, token: &Hidden, status: StatusCode) {
+        let is_let_in = status.is_success();
+        if !is_let_in && status != StatusCode::UNAUTHORIZED {
+            return;
         }
-        SIGNED_OUT
+        if self.token().as_ref() == Ok(token) {
+            self.0.turns_away.store(!is_let_in, Ordering::Relaxed);
+        }
+        if let Some(hears) = self.0.hears.get() {
+            hears(heard(&token.0, is_let_in));
+        }
     }
 
     pub fn use_token(&self, token: Result<Hidden>) {
-        *self.0.token.lock().unwrap() = token;
+        let mut now = self.0.token.lock().unwrap();
+        if *now != token {
+            self.0.turns_away.store(false, Ordering::Relaxed);
+        }
+        *now = token;
     }
 
     pub fn token(&self) -> Result<Hidden> {
@@ -223,24 +261,36 @@ impl GitHub {
         self.token().err().unwrap_or(SIGNED_OUT)
     }
 
+    fn turns_us_away(&self) -> bool {
+        self.0.turns_away.load(Ordering::Relaxed)
+    }
+
     pub fn pace(&self) -> Pace {
-        pace(*self.0.points.lock().unwrap(), now_ms())
+        match pace(*self.0.points.lock().unwrap(), now_ms()) {
+            Pace::Usual if self.turns_us_away() => Pace::Slow,
+            pace => pace,
+        }
     }
 
     pub fn paced_until_ms(&self) -> Option<u64> {
         let points = *self.0.points.lock().unwrap();
+        if self.turns_us_away() && pace(points, now_ms()) == Pace::Usual {
+            return Some(u64::MAX);
+        }
         points.map(|points| points.until_ms)
     }
 
-    pub fn rest(&self, method: Method, path: &str) -> RequestBuilder {
+    pub fn rest(&self, method: Method, path: &str) -> Asks {
         let ask = self
             .0
             .http
             .request(method, format!("{}{path}", self.0.places.api));
-        match self.token() {
-            Ok(token) => ask.bearer_auth(token.0),
+        let token = self.token();
+        let ask = match &token {
+            Ok(token) => ask.bearer_auth(&token.0),
             Err(_) => ask,
-        }
+        };
+        Asks { ask, token }
     }
 
     pub async fn releases(&self, repository: &str) -> Result<Vec<Value>> {
@@ -264,8 +314,7 @@ impl GitHub {
         serde_json::from_slice(&all).map_err(unreachable)
     }
 
-    pub async fn answered(&self, ask: RequestBuilder) -> Result<Response> {
-        let token = self.token();
+    pub async fn answered(&self, Asks { ask, token }: Asks) -> Result<Response> {
         let is_signed_in = token.is_ok();
         let is_stopped = || {
             let points = *self.0.page_points.lock().unwrap();
@@ -279,9 +328,12 @@ impl GitHub {
         if is_signed_in && let Some(points) = points(reply.headers(), status, now_ms()) {
             *self.0.page_points.lock().unwrap() = Some(points);
         }
+        if let Ok(token) = &token {
+            self.answered_with(token, status);
+        }
         match status.as_u16() {
             200 => Ok(reply),
-            401 if is_signed_in => Err(self.is_turned_away(token.as_ref().ok())),
+            401 if is_signed_in => Err(SIGNED_OUT),
             403 | 429 if !is_signed_in || is_stopped() => Err(Trouble::Limited(NAME)),
             400..500 if let Err(why) = token => Err(refused(format!(
                 "GitHub can't find that, or it's private. {why}"
@@ -308,9 +360,10 @@ impl GitHub {
         if let Some(points) = points(reply.headers(), status, now_ms()) {
             *self.0.points.lock().unwrap() = Some(points);
         }
+        self.answered_with(&token, status);
         match status.as_u16() {
             200 => {}
-            401 => return Err(self.is_turned_away(Some(&token))),
+            401 => return Err(SIGNED_OUT),
             403 | 429 if self.pace() == Pace::Stopped => return Err(Trouble::Limited(NAME)),
             _ => return Err(Trouble::Unreachable(NAME)),
         }
@@ -327,6 +380,47 @@ impl GitHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secrets::mark_of;
+    use axum::{Router, http::HeaderMap as Headers};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn a_refused_token_is_told_about_and_goes_on_being_used_more_slowly() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let lets_in = Arc::new(AtomicBool::new(false));
+        let answers = lets_in.clone();
+        let router = Router::new().fallback(async move |headers: Headers| {
+            assert_eq!(headers["authorization"], "Bearer gho-1");
+            match answers.load(Ordering::Relaxed) {
+                true => (StatusCode::OK, "{}"),
+                false => (StatusCode::UNAUTHORIZED, ""),
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let site = at.clone();
+        let github = GitHub::new(Places { site, api: at });
+        let told = Arc::new(Mutex::new(vec![]));
+        let hears = told.clone();
+        github.is_heard_by(Arc::new(move |said| {
+            hears.lock().unwrap().push((said.mark, said.is_let_in))
+        }));
+        github.use_token(Ok(Hidden("gho-1".into())));
+        for is_let_in in [false, true] {
+            lets_in.store(is_let_in, Ordering::Relaxed);
+            let asked = github.ask("query { a }", json!({})).await;
+            let read = github.answered(github.rest(Method::GET, "/a")).await;
+            assert_eq!((asked.is_ok(), read.is_ok()), (is_let_in, is_let_in));
+            let said = (mark_of("gho-1"), is_let_in);
+            assert_eq!(
+                std::mem::take(&mut *told.lock().unwrap()),
+                [said.clone(), said]
+            );
+            assert!(github.is_signed_in());
+            let pace = if is_let_in { Pace::Usual } else { Pace::Slow };
+            assert_eq!(github.pace(), pace);
+        }
+    }
 
     #[test]
     fn it_slows_down_before_points_run_out() {

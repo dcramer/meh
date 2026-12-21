@@ -1,7 +1,12 @@
 use super::{
-    Answer, Cause, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values,
+    Answer, Cause, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
+    skills::{GET, LIST},
+    values,
 };
-use crate::rpc;
+use crate::{
+    rpc,
+    secrets::{Hears, heard},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_proto::extension::name_in;
 use reqwest::{
@@ -21,6 +26,8 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
+const NOT_FOR_YOU: &str = "it says your account isn't allowed to do that";
+const WORK: [&str; 4] = ["tools/call", "resources/read", "prompts/get", GET];
 const CANT_BE_SENT: &str = "its sign-in can't be sent";
 const HOLD_A_CREDENTIAL: [&str; 6] = ["auth", "cookie", "key", "password", "secret", "token"];
 const TOO_SHORT_TO_BE_ONE: usize = 8;
@@ -88,6 +95,7 @@ pub struct Address {
     pub url: String,
     pub secrets: BTreeMap<String, String>,
     pub token: Option<Token>,
+    pub hears: Option<Hears>,
     pub settings: &'static str,
     pub room: Option<Room>,
     pub through: Option<reqwest::Client>,
@@ -110,6 +118,7 @@ pub struct Web {
     url: String,
     settings: &'static str,
     token: Mutex<Option<Token>>,
+    hears: Option<Hears>,
     session: Mutex<Option<HeaderValue>>,
     next: AtomicU64,
     lost: AtomicBool,
@@ -169,6 +178,7 @@ impl Web {
             url: address.url.clone(),
             settings: address.settings,
             token: Mutex::new(address.token.clone()),
+            hears: address.hears.clone(),
             session: Mutex::default(),
             next: AtomicU64::new(1),
             lost: AtomicBool::new(false),
@@ -190,7 +200,33 @@ impl Web {
             .map(drop)
     }
 
-    fn message(&self, headers: HeaderMap, message: &Value) -> Result<RequestBuilder, Refusal> {
+    fn tells(&self, token: &Token, is_let_in: bool) {
+        if let Some(hears) = &self.hears {
+            hears(heard(&token.value, is_let_in));
+        }
+    }
+
+    fn was_let_in(&self, token: &Token, method: &str) {
+        if WORK.contains(&method) {
+            self.tells(token, true);
+        }
+    }
+
+    fn wasnt_let_in(&self, token: &Token, method: &str) {
+        if method == LIST {
+            return;
+        }
+        if self.token.lock().unwrap().as_ref() == Some(token) {
+            self.lost.store(true, Ordering::Relaxed);
+        }
+        self.tells(token, false);
+    }
+
+    fn message(
+        &self,
+        headers: HeaderMap,
+        message: &Value,
+    ) -> Result<(RequestBuilder, Option<Token>), Refusal> {
         let mut request = self
             .http
             .post(&self.url)
@@ -198,9 +234,11 @@ impl Web {
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
-        if let Some(token) = self.token.lock().unwrap().as_ref() {
+        let token = self.token.lock().unwrap().clone();
+        if let Some(token) = &token {
             let said = HeaderValue::try_from(token.header());
             let mut said = said.map_err(|_| {
+                self.tells(token, false);
                 let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
                 Refusal::because(Cause::NotLetIn, message)
             })?;
@@ -210,34 +248,41 @@ impl Web {
         if let Some(session) = self.session.lock().unwrap().clone() {
             request = request.header(SESSION, session);
         }
-        Ok(request)
+        Ok((request, token))
     }
 
     async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
-        let response = self
-            .message(headers, &message)?
-            .send()
-            .await
-            .map_err(|error| {
-                let host = error
-                    .url()
-                    .and_then(|url| url.host_str())
-                    .unwrap_or(&self.url);
-                if error.is_connect() {
-                    return down(format!("couldn't reach {host}")).into();
-                }
-                let mut why: &dyn std::error::Error = &error;
-                while let Some(deeper) = why.source() {
-                    why = deeper;
-                }
-                Trouble::no_answer(down(why.to_string()))
-            })?;
+        let method = message["method"].as_str().unwrap_or_default();
+        let (request, token) = self.message(headers, &message)?;
+        let response = request.send().await.map_err(|error| {
+            let host = error
+                .url()
+                .and_then(|url| url.host_str())
+                .unwrap_or(&self.url);
+            if error.is_connect() {
+                return down(format!("couldn't reach {host}")).into();
+            }
+            let mut why: &dyn std::error::Error = &error;
+            while let Some(deeper) = why.source() {
+                why = deeper;
+            }
+            Trouble::no_answer(down(why.to_string()))
+        })?;
         match response.status().as_u16() {
-            200..300 => Ok(response),
+            200..300 => {
+                if let Some(token) = &token {
+                    self.was_let_in(token, method);
+                }
+                Ok(response)
+            }
+            403 if token.is_some() => Err(down(NOT_FOR_YOU).into()),
             401 | 403 => {
-                let what = match self.token.lock().unwrap().is_some() {
-                    true => "Sign in again",
-                    false => "Set its secret",
+                let what = match &token {
+                    Some(token) => {
+                        self.wasnt_let_in(token, method);
+                        "Try again, or sign in again"
+                    }
+                    None => "Set its secret",
                 };
                 let message = format!("{NOT_LET_IN}. {what} in {}", self.settings);
                 Err(Refusal::because(Cause::NotLetIn, message).into())
@@ -267,7 +312,8 @@ impl Web {
             let stop = json!({
                 "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id},
             });
-            waiting.stop = Some(self.message(headers.clone(), &stop)?.timeout(STOPPING));
+            let (stop, _) = self.message(headers.clone(), &stop)?;
+            waiting.stop = Some(stop.timeout(STOPPING));
         }
         let answer = self.ask(headers, method, params, id).await;
         waiting.stop = None;
@@ -534,6 +580,7 @@ mod tests {
             url,
             secrets: BTreeMap::new(),
             token: None,
+            hears: None,
             settings: "",
         });
         web.unwrap()
@@ -570,6 +617,7 @@ mod tests {
                 url: url.clone(),
                 secrets: BTreeMap::new(),
                 token: None,
+                hears: None,
                 settings: "",
             });
             let web = web.unwrap();

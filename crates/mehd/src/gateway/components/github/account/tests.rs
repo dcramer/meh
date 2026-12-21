@@ -4,7 +4,7 @@ use crate::gateway::{
     base::secrets::SecretId,
     bench::{Bench, allow, project},
     components::github::{
-        self, follow,
+        self,
         tests::{HOUR, Pretend, is_signed_in, shows_no_token},
     },
     http,
@@ -287,18 +287,15 @@ async fn one_that_github_ended_is_over_and_isnt_tried_again() {
 }
 
 #[tokio::test]
-async fn a_token_github_refuses_is_renewed_and_not_used_again() {
+async fn a_token_github_refuses_is_renewed_and_used_until_then() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     github.answers_nothing_yet();
-    bench.gateway.lose_github_token();
-    bench
-        .gateway
-        .set(project(ProjectId::made_at(1), "api"))
-        .unwrap();
+    bench.gateway.refuse_github_token();
     has_asked(&github, 1).await;
-    assert_eq!(token(&bench), None);
+    assert_eq!(token(&bench), has("gho-1"));
+    assert!(bench.gateway.index().github.is_signed_in());
     github.may_answer.add_permits(1);
     let renewed = async || token(&bench);
     meh_testing::until(renewed, |it| *it == has("gho-2")).await;
@@ -613,8 +610,7 @@ async fn what_it_may_do_is_known_and_stays_so_when_a_renewal_doesnt_say() {
         its.unwrap().scopes
     };
     assert_eq!(scopes(), ["repo", "workflow"]);
-    bench.gateway.lose_github_token();
-    bench.gateway.with(|core| follow(&mut core.view()));
+    bench.gateway.refuse_github_token();
     let renewed = async || token(&bench);
     meh_testing::until(renewed, |it| *it == has("gho-2")).await;
     assert_eq!(scopes(), ["repo", "workflow"]);

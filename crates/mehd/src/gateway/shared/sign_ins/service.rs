@@ -836,7 +836,7 @@ impl Services {
         match code.unwrap_or_default() {
             code if WRONG_APP.contains(&code) => match self.built_in.of(whose, made_for) {
                 Some(_) => Err(Error::WrongApp),
-                None => Err(Error::Over),
+                None => Err(refused("it no longer knows meh. Sign in again")),
             },
             code if OVER.contains(&code) => Err(Error::Over),
             _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => Err(away()),

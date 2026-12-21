@@ -3450,14 +3450,21 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     );
     assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
     tracker.seen.lock().unwrap().refuses = true;
-    let refused = "it says you aren't allowed in. Sign in again in Settings, under Connectors";
-    for _ in 0..2 {
+    let refused =
+        "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
+    let calls = async || {
         let params = json!({"name": "tracker_find", "arguments": {}});
-        let asked = desk
-            .proxy()
-            .agent(desk, threads[0], "connectors", "tools/call", params);
-        assert_eq!(asked.await.unwrap_err().message, refused);
-    }
+        let proxy = desk.proxy();
+        let asked = proxy.agent(desk, threads[0], "connectors", "tools/call", params);
+        asked.await
+    };
+    let shown = || gateway.index().connectors[&id].clone();
+    let asks_for_a_sign_in = || shown().can.contains(&connectors::Act::SignIn);
+    let refuses = async || {
+        assert_eq!(calls().await.unwrap_err().message, refused);
+        asks_for_a_sign_in()
+    };
+    meh_testing::until(refuses, |asks| *asks).await;
     let events = desk.worker().after(threads[0], 0, 100).unwrap();
     let lines = events.into_iter().filter_map(|event| match event.kind {
         EventKind::Note { text, .. } if text.contains(refused) => Some(text),
@@ -3468,13 +3475,13 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         [format!("Tracker: {refused}.")],
         "said once"
     );
-    assert!(!tried(id).await.trouble.is_empty());
-    until(&mut news, &mut index, |index| {
-        let used = index.workers.get(&remote.worker);
-        let used = used.and_then(|info| info.connectors.used.get(&id));
-        used.is_some_and(|used| used.was_refused && !used.lacks_its_program)
-    })
-    .await;
+    assert_eq!(shown().trouble, []);
+    assert_eq!(tried(id).await.trouble, []);
+    tracker.seen.lock().unwrap().refuses = false;
+    calls().await.unwrap();
+    meh_testing::until(async || asks_for_a_sign_in(), |asks| !asks).await;
+    let there = gateway.index().workers[&remote.worker].connectors.clone();
+    assert!(there.heard.is_empty(), "it's between the two of them");
 
     let missing = ConnectorId::made_at(99);
     let server = McpServer::Command {
@@ -3527,7 +3534,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         |revoked| !revoked.is_empty(),
     )
     .await;
-    assert_eq!(tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
+    let revoked = tracker.seen.lock().unwrap().revoked.clone();
+    assert_eq!(revoked, ["refresh-3"], "being refused renewed it once");
     let atlas = remote.net.dir.join("atlas");
     let left = async || files_with(&atlas, "refresh-");
     meh_testing::until(left, Vec::is_empty).await;

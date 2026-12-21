@@ -399,6 +399,16 @@ impl<G: Clone + 'static> Work<G> {
         Asking(asking)
     }
 
+    pub fn now_if_due(&mut self, key: &Key, now_ms: u64) -> Option<Asking> {
+        let slot = self.slots.get(key)?;
+        let is_held = Arc::strong_count(&self.held) > 1 || self.is_held(key.of);
+        let is_due = slot
+            .due_ms(self.is_open, now_ms)
+            .is_some_and(|at| at <= now_ms);
+        let begins = slot.run.is_some() || slot.asked.is_some() || (is_due && !is_held);
+        begins.then(|| self.now(key, now_ms))
+    }
+
     #[must_use = "it goes on by itself, and ends() waits for it"]
     pub fn once<E: Into<Failed>>(
         &mut self,

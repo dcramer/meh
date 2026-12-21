@@ -124,10 +124,15 @@ impl Setup {
                 Place::Program(start)
             }
             McpServer::Http { url, .. } => {
+                let hears = self
+                    .serving
+                    .connector_id()
+                    .map(|id| desk.hears_of_a_sign_in(id));
                 let address = mcp::Address {
                     url: url.clone(),
                     secrets: self.secrets.clone(),
                     token: self.token.clone(),
+                    hears: hears.filter(|_| self.serving.signs_in()),
                     settings: self.serving.settings(),
                     room: None,
                     through: None,
@@ -311,6 +316,12 @@ impl Proxy {
                 let told = (thread, at.name.clone());
                 self.said.lock().unwrap().remove(&told);
                 Ok(server)
+            }
+            Err(why) if why.cause == Cause::NotLetIn => {
+                let refused = Err(why.clone());
+                self.tell_if_locked_out(desk, thread, &at.name, &refused)
+                    .await;
+                Err(why)
             }
             Err(why) => Err(self.didnt_start(desk, thread, &at.name, &why).await),
         }
@@ -1173,7 +1184,7 @@ fn didnt_work(desk: &Desk, serving: &Serving, why: Refusal) -> Refusal {
     if why.cause == Cause::Ended {
         return why;
     }
-    if desk.connectors().failed(serving, &why) {
+    if !serving.is_about_its_sign_in(&why) && desk.connectors().failed(serving, &why) {
         desk.tell_connectors();
     }
     if why.printed.is_empty() {

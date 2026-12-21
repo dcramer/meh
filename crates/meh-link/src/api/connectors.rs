@@ -42,6 +42,15 @@ pub struct ConnectorUse {
 pub struct ConnectorsThere {
     #[serde(rename = "connectors")]
     pub used: BTreeMap<ConnectorId, ConnectorUse>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub heard: BTreeMap<ConnectorId, Heard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heard {
+    pub mark: String,
+    pub is_let_in: bool,
+    pub at_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

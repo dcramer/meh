@@ -1,13 +1,18 @@
 use crate::{
     harness::{AlsoTakes, one_that_takes},
+    now_ms,
+    packs::sum_of,
     runner::Cloud,
 };
-use meh_link::shared::{Connector, McpServer, Profile, Whose};
+use meh_link::{
+    api::Heard,
+    shared::{Connector, McpServer, Profile, Whose},
+};
 use meh_proto::{
     id::{ConnectorId, ProfileId},
     profile::{Account, Harness},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub const EXPORT_KEY: &str = "export/";
 
@@ -118,6 +123,20 @@ pub fn sign_in(whose: Whose) -> String {
 pub fn whose_sign_in(name: &str) -> Option<Whose> {
     let whose = name.split_once('/')?.1.parse().ok()?;
     (sign_in(whose) == name).then_some(whose)
+}
+
+pub type Hears = Arc<dyn Fn(Heard) + Send + Sync>;
+
+pub fn mark_of(token: &str) -> String {
+    sum_of(token.as_bytes())
+}
+
+pub fn heard(token: &str, is_let_in: bool) -> Heard {
+    Heard {
+        mark: mark_of(token),
+        is_let_in,
+        at_ms: now_ms(),
+    }
 }
 
 pub fn signs_in(connector: &Connector) -> bool {

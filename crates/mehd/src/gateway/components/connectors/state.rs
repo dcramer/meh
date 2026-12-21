@@ -66,6 +66,7 @@ pub(super) struct Known<'a> {
     state: &'a State,
     sign_ins: BTreeMap<Whose, ConnectorSignIn>,
     keys: ConnectorKeys,
+    turned_away: BTreeSet<Whose>,
     signed_out: BTreeSet<Whose>,
     live: BTreeSet<Whose>,
     get: BTreeMap<DeviceId, BTreeSet<ConnectorId>>,
@@ -91,6 +92,7 @@ impl<'a> Known<'a> {
         Self {
             sign_ins: sign_ins::all(view),
             keys: keys::all(view),
+            turned_away: sign_ins::turned_away(view),
             signed_out: view.mine::<sign_ins::State>().signed_out().collect(),
             live: sign_ins::may_still_be_live(view),
             index,
@@ -174,7 +176,10 @@ impl<'a> Known<'a> {
     }
 
     pub(super) fn shown(&self, whose: Whose, server: &McpServer) -> ConnectorState {
-        let was_refused = self.uses(whose).iter().any(|(_, its)| its.was_refused);
+        let was_refused = match server {
+            McpServer::Http { sign_in: true, .. } => self.turned_away.contains(&whose),
+            _ => self.uses(whose).iter().any(|(_, its)| its.was_refused),
+        };
         let way_in = self.way_in(whose, server, was_refused);
         let waits = matches!(
             way_in,

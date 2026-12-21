@@ -8,7 +8,9 @@ use axum::{
     body::Body,
     http::{HeaderName, Method},
 };
-use meh_link::api::{Report, extensions::RunsOn, members::RemoveDevice, settings::Change};
+use meh_link::api::{
+    Report, connectors::Act, extensions::RunsOn, members::RemoveDevice, settings::Change,
+};
 use meh_proto::extension::Package;
 use serde_json::{Value, json};
 
@@ -119,10 +121,6 @@ impl Runs {
 
     async fn gets(&self, url: &str) -> (u16, String) {
         self.sends(Method::GET, url, &[]).await
-    }
-
-    fn whose(&self) -> Whose {
-        Whose::Extension(self.acme.id)
     }
 
     fn loses_the_thread(&self) {
@@ -301,15 +299,14 @@ async fn a_service_that_wants_a_new_sign_in_says_so() {
     runs.acme.says(THINGS, 401, None, "invalid token");
     let why = "acme.dev doesn't accept your sign-in. Run it again, or sign in to it again in meh";
     assert_eq!(runs.gets(THINGS).await, (403, why.to_owned()));
-    let is_over = async || {
-        let gateway = &runs.acme.gateway;
-        let its = gateway.with(|core| sign_ins::of(&core.view(), runs.whose()));
-        its.unwrap().is_over
+    let asks_for_a_sign_in = || {
+        let its = &runs.acme.gateway.index().services[runs.acme.id.as_str()];
+        its.can.contains(&Act::SignIn)
     };
-    let ends = meh_testing::until(is_over, |is_over| *is_over);
-    runs.acme.while_it_works(ends).await;
-    let why = "acme.dev wants you to sign in to it again in meh";
-    assert_eq!(runs.gets(THINGS).await, (403, why.to_owned()));
+    assert!(asks_for_a_sign_in());
+    runs.acme.says(THINGS, 200, None, "all");
+    assert_eq!(runs.gets(THINGS).await, (200, "all".to_owned()));
+    assert!(!asks_for_a_sign_in());
 }
 
 #[tokio::test]

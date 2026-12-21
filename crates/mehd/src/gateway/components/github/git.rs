@@ -6,7 +6,8 @@ use crate::{
     gateway::{
         Gateway, Result,
         shared::{
-            github::GitHub,
+            github::{GitHub, whose},
+            sign_ins,
             trouble::{Result as Sent, Trouble},
         },
     },
@@ -19,6 +20,8 @@ use axum::{
 };
 use meh_proto::{id::DeviceId, remote::github_repository};
 
+const NOT_LET_IN: &str =
+    "GitHub doesn't accept your sign-in. Run it again, or sign in to it again in meh";
 const NOT_ITS_OWN: &str = "no project here has that repository";
 
 pub fn carries(gateway: &Gateway, worker: DeviceId, repository: &str) -> bool {
@@ -43,6 +46,7 @@ pub async fn carry(gateway: &Gateway, worker: DeviceId, mut errand: Errand) -> R
     let Some(github) = its(&errand) else {
         return no(NOT_ITS_OWN);
     };
+    sign_ins::until_renewed(gateway, whose()).await;
     if errand.is_a_push() {
         let Some(names) = errand.would_change().await else {
             return no(UNCLEAR);
@@ -86,9 +90,7 @@ async fn sends(github: &GitHub, errand: Errand) -> Sent<Response> {
         reply = git(github, method, &name, &path, headers, None).await?;
     }
     Ok(match reply.status() {
-        StatusCode::UNAUTHORIZED => {
-            said(StatusCode::FORBIDDEN, "GitHub wants you to sign in again")
-        }
+        StatusCode::UNAUTHORIZED => said(StatusCode::FORBIDDEN, NOT_LET_IN),
         status if status.is_redirection() => said(
             StatusCode::BAD_GATEWAY,
             "GitHub says that repository moved. Change its address in git",
@@ -112,7 +114,10 @@ async fn git(
     if let Some(body) = body {
         ask = ask.body(body);
     }
-    ask.send().await.map_err(|_| Trouble::Unreachable("GitHub"))
+    let reply = ask.send().await;
+    let reply = reply.map_err(|_| Trouble::Unreachable("GitHub"))?;
+    github.answered_with(&token, reply.status());
+    Ok(reply)
 }
 
 fn renamed(github: &GitHub, before: &str, headers: &HeaderMap, path: &str) -> Option<String> {

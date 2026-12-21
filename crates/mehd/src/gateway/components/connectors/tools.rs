@@ -181,6 +181,7 @@ mod tests {
             let info = WorkerInfo {
                 connectors: ConnectorsThere {
                     used: [(connector(), its)].into(),
+                    ..ConnectorsThere::default()
                 },
                 ..WorkerInfo::default()
             };

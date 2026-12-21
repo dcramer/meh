@@ -87,6 +87,9 @@ pub(super) fn way_in(
 ) -> WayIn {
     let is_http = matches!(connector.server, McpServer::Http { .. });
     let way = match &state.way_in {
+        api::WayIn::SignedIn { who, .. } if state.can.contains(&api::Act::SignIn) => {
+            return expired(state, account, who.as_deref());
+        }
         api::WayIn::SignedIn { who, since_ms } => {
             let way = signed_in(state, who.as_deref(), *since_ms, now);
             return match cant_sign_in(account) {
@@ -98,14 +101,7 @@ pub(super) fn way_in(
             };
         }
         api::WayIn::Expired { who } => {
-            return WayIn {
-                about: match cant_sign_in(account) {
-                    true => CANT_SIGN_IN.to_owned(),
-                    false => who.clone().unwrap_or_default(),
-                },
-                needs_you: true,
-                ..WayIn::says("Its sign-in expired", session_acts(state))
-            };
+            return expired(state, account, who.as_deref());
         }
         api::WayIn::Keys { each } => return with_keys(index, each, now),
         api::WayIn::WantsKey { name, shown_as } => {
@@ -156,6 +152,17 @@ fn session_acts(state: &ConnectorState) -> Vec<Act> {
         _ => None,
     });
     acts.collect()
+}
+
+fn expired(state: &ConnectorState, account: Option<&Account>, who: Option<&str>) -> WayIn {
+    WayIn {
+        about: match cant_sign_in(account) {
+            true => CANT_SIGN_IN.to_owned(),
+            false => who.unwrap_or_default().to_owned(),
+        },
+        needs_you: true,
+        ..WayIn::says("Its sign-in expired", session_acts(state))
+    }
 }
 
 fn signed_in(state: &ConnectorState, who: Option<&str>, since_ms: Option<u64>, now: u64) -> WayIn {
@@ -313,12 +320,12 @@ mod tests {
             who: who.clone(),
             since_ms,
         };
-        let way = shown(remote(), &can(session, &both));
-        assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
-        let way = shown(remote(), &can(api::WayIn::Expired { who }, &both));
-        assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
-        assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
-        assert!(way.needs_you && way.in_a_list.is_none());
+        for way_in in [session, api::WayIn::Expired { who }] {
+            let way = shown(remote(), &can(way_in, &both));
+            assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
+            assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
+            assert!(way.needs_you && way.in_a_list.is_none());
+        }
     }
 
     #[test]

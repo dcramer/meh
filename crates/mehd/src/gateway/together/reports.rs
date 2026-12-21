@@ -147,10 +147,11 @@ async fn asks_for_trails(gateway: Gateway, worker: DeviceId, left: Vec<ThreadId>
 fn said_of_itself(
     core: &mut Core,
     worker: DeviceId,
-    info: WorkerInfo,
+    mut info: WorkerInfo,
     brought: Brought,
     keep: Keep,
 ) -> Result<bool> {
+    connectors::hears(&mut core.view(), worker, &mut info.connectors);
     let github = core.view().github().clone();
     let hidden = |core: &mut Core| place::not_chosen(core.view().index(), worker);
     let before = hidden(core);

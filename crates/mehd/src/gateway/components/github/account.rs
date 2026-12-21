@@ -33,12 +33,9 @@ pub(super) fn is_used(view: &mut View) {
             .ok_or_else(|| why_not(view)),
     };
     let is_new = view.mine::<Mine>().in_use.as_ref() != Some(&token);
-    let has_one = token.is_ok();
     if is_new {
         view.github().use_token(token.clone());
         view.mine_mut::<Mine>().in_use = Some(token);
-    } else if has_one && !view.github().is_signed_in() {
-        sign_ins::was_refused(view, whose());
     }
 }
 

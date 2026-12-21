@@ -35,7 +35,12 @@ enum Sent {
     Lost(String),
 }
 
-async fn sends(Asking { http, token }: &Asking, at: &Url, body: String) -> Sent {
+async fn sends(
+    Asking { http, token }: &Asking,
+    at: &Url,
+    body: String,
+    says: impl Fn(StatusCode),
+) -> Sent {
     let host = at.host_str().unwrap_or_default();
     let ask = http
         .post(at.clone())
@@ -55,6 +60,7 @@ async fn sends(Asking { http, token }: &Asking, at: &Url, body: String) -> Sent 
         }
     };
     let status = answer.status();
+    says(status);
     if status.is_server_error() {
         return Sent::Lost(format!("{host} answered {}", status.as_u16()));
     }
@@ -87,14 +93,12 @@ pub async fn write(gateway: &Gateway, asked: WriteToAccount) -> Result<Written> 
         is_agreed_to(&view.index().state, &asked)?;
         view.mine_mut::<State>().takes_its_place(&asked)
     })?;
-    sign_ins::renew_if_over(gateway, whose).await;
+    sign_ins::until_renewed(gateway, whose).await;
     let asking = gateway.with(|core| may_write(&core.view(), &asked, &at))?;
     let token = &asking.token;
-    let sent = timeout(LONGEST, sends(&asking, &at, body)).await;
+    let says = |status| sign_ins::answered(gateway, whose, &token.value, status);
+    let sent = timeout(LONGEST, sends(&asking, &at, body, says)).await;
     let sent = sent.unwrap_or_else(|_| Sent::Lost(format!("{host} took too long")));
-    if matches!(sent, Sent::Answered(StatusCode::UNAUTHORIZED, _)) {
-        sign_ins::wasnt_let_in(gateway, whose, &token.value);
-    }
     let sent = match (
         sent,
         gateway.with(|core| may_write(&core.view(), &asked, &at)),

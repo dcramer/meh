@@ -1,5 +1,6 @@
 mod built_in;
 mod ending;
+mod hearing;
 mod kinds;
 mod moved;
 mod place;
@@ -42,7 +43,6 @@ use meh_proto::{
     id::DeviceId,
 };
 use place::Place;
-use renewing::Refused;
 use service::{Attempt, Ended, Services, Session};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,8 +52,9 @@ use tokio::time::timeout;
 use unsaved::Unsaved;
 
 pub use built_in::{App, BuiltIn, WithASecret};
+pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, number, turned_away};
 pub use moved::githubs_own_is_its_extensions;
-pub use renewing::{renew_if_over, renew_now, was_refused, wasnt_let_in};
+pub use renewing::{renew_now, until_renewed};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
 
@@ -83,7 +84,8 @@ pub struct State {
     sign_outs: BTreeMap<Whose, u64>,
     exchanges: still_open::Exchanges,
     unsaved: unsaved::All,
-    refused: BTreeMap<Whose, Refused>,
+    heard: BTreeMap<Whose, hearing::Known>,
+    listener: Option<Listener>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -263,13 +265,7 @@ pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Optio
 
 pub fn can_come_back(view: &View, whose: Whose) -> bool {
     let held = held(view.secrets(), whose);
-    let mine = view.mine::<State>();
-    held.is_some_and(|(_, session)| {
-        let refused = mine.refused.get(&whose);
-        let was_refused = refused.is_some_and(|refused| refused.is(&session));
-        let works = !session.is_over() && !was_refused;
-        works || session.can_be_renewed()
-    })
+    held.is_some_and(|(_, session)| !session.is_over() || session.can_be_renewed())
 }
 
 pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
@@ -333,6 +329,7 @@ fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
         };
         if is_over {
             step.secrets().remove(&id);
+            hearing::starts_over(step, whose);
             has_no_account(step, whose)?;
         }
     }
@@ -543,6 +540,7 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
     step.secrets()
         .set(&id, session.kept(), Some(Given::ByYou))?;
     is_signed_out(step, whose, None)?;
+    hearing::starts_over(step, whose);
     step.log(what);
     Ok(())
 }
@@ -615,6 +613,7 @@ fn signs_out(step: &mut Step, whose: Whose) -> Result<Option<EndingId>> {
     let was_out = step.mine::<State>().is_signed_out(whose);
     let is_new = has_a_sign_in(step.settings(), whose) && !was_out;
     let ending = step.secrets().remove(&SecretId::SignIn { whose });
+    hearing::starts_over(step, whose);
     has_no_account(step, whose)?;
     if is_new {
         let now = step.now_ms();

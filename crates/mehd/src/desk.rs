@@ -55,7 +55,9 @@ use crate::{
     repository::{self, Toward},
     runner::{Cloud, Runtime, ServerInventory},
     screens::Followed,
-    search_path, service,
+    search_path,
+    secrets::Hears,
+    service,
     store::{StoreError, ends_a_turn},
     tools,
     update::Updates,
@@ -74,10 +76,10 @@ use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject, Lent, Order,
-        ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk,
-        ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, WorkerCommand, WorkerInfo,
-        below,
+        CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository,
+        KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
+        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere,
+        What, WorkerCommand, WorkerInfo, below,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -1660,7 +1662,19 @@ impl Desk {
 
     pub fn tell_connectors(&self) {
         let used = self.0.connectors.used(&self.all_on_this_device());
-        self.set_info(|info| info.connectors.used = used);
+        let heard = self.0.connectors.heard();
+        self.set_info(|info| info.connectors = ConnectorsThere { used, heard });
+    }
+
+    pub fn hears_of_a_sign_in(&self, connector: ConnectorId) -> Hears {
+        let desk = Arc::downgrade(&self.0);
+        Arc::new(move |said| {
+            if let Some(desk) = desk.upgrade().map(Desk)
+                && desk.connectors().hears(connector, said)
+            {
+                desk.tell_connectors();
+            }
+        })
     }
 
     fn describe_what_was_saved(&self) {

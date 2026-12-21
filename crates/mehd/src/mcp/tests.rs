@@ -134,6 +134,7 @@ impl Site {
 
     async fn connect(&self, known: Option<Era>) -> Result<Client, Refusal> {
         let place = Place::Web(Address {
+            hears: None,
             room: None,
             through: None,
             url: self.url.clone(),
@@ -716,6 +717,7 @@ async fn an_address_is_hung_up_on_and_an_older_one_is_told_too() {
 async fn a_sign_in_that_cant_be_sent_is_an_error_and_not_left_out() {
     let site = Site::that_speaks(Speaking::Old).await;
     let place = Place::Web(Address {
+        hears: None,
         room: None,
         through: None,
         url: site.url.clone(),
@@ -746,6 +748,7 @@ fn only_what_lets_you_in_is_taken_out_of_what_a_service_answers() {
     ];
     let secrets = secrets.map(|(name, value)| (name.to_owned(), value.to_owned()));
     let place = Place::Web(Address {
+        hears: None,
         room: None,
         through: None,
         url: "https://mcp.acme.dev".to_owned(),

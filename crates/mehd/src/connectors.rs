@@ -4,14 +4,14 @@ pub mod tried;
 
 use crate::{
     log_error,
-    mcp::{BEARER, Era, Hidden, Listed, Refusal, Token, skills::Served},
+    mcp::{BEARER, Cause, Era, Hidden, Listed, Refusal, Token, skills::Served},
     now_ms,
     secrets::{connector_secret, server_secrets, sign_in},
     worker::Worker,
 };
 use described::Described;
 use meh_link::{
-    api::{ConnectorUse, tools::ConnectorTools},
+    api::{ConnectorUse, Heard, tools::ConnectorTools},
     servers::plain_name,
     shared::{Connector, McpServer, State, Whose},
 };
@@ -26,9 +26,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, OnceLock},
 };
-use tried::AllTried;
+use tried::{AllTried, STILL_NEWS_AFTER_MS};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const STILL_LET_IN_AFTER_MS: u64 = STILL_NEWS_AFTER_MS / 2;
 const BYTES_IN_A_TOKEN: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -206,6 +207,10 @@ impl Serving {
         self.is_remote() || server_secrets(&self.server).is_empty()
     }
 
+    pub fn is_about_its_sign_in(&self, why: &Refusal) -> bool {
+        self.signs_in() && why.cause == Cause::NotLetIn
+    }
+
     pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
         let (name, settings) = (&self.name, self.settings());
         let mut secrets = BTreeMap::new();
@@ -347,6 +352,7 @@ pub struct Connectors {
     kept: Mutex<Kept>,
     describing: Mutex<()>,
     tried: AllTried,
+    heard: Mutex<BTreeMap<(ConnectorId, bool), Heard>>,
 }
 
 impl Connectors {
@@ -359,6 +365,7 @@ impl Connectors {
             worker,
             kept: Mutex::new(kept),
             describing: Mutex::default(),
+            heard: Mutex::default(),
         }
     }
 
@@ -450,6 +457,34 @@ impl Connectors {
         learned
     }
 
+    pub fn hears(&self, id: ConnectorId, said: Heard) -> bool {
+        let mut all = self.heard.lock().unwrap();
+        let kind = (id, said.is_let_in);
+        let is_news_after = match said.is_let_in {
+            true => STILL_LET_IN_AFTER_MS,
+            false => STILL_NEWS_AFTER_MS,
+        };
+        let is_known = all.get(&kind).is_some_and(|before| {
+            let since = said.at_ms.saturating_sub(before.at_ms);
+            before.mark == said.mark && since < is_news_after
+        });
+        if !is_known {
+            all.insert(kind, said);
+        }
+        !is_known
+    }
+
+    pub fn heard(&self) -> BTreeMap<ConnectorId, Heard> {
+        let all = self.heard.lock().unwrap();
+        let mut last: BTreeMap<ConnectorId, Heard> = BTreeMap::new();
+        for ((id, _), said) in all.iter() {
+            if last.get(id).is_none_or(|its| its.at_ms <= said.at_ms) {
+                last.insert(*id, said.clone());
+            }
+        }
+        last
+    }
+
     pub fn worked(&self, serving: &Serving) -> bool {
         self.tried.worked(serving)
     }
@@ -470,6 +505,10 @@ impl Connectors {
             self.save(&kept);
         }
         drop(kept);
+        let ids = there.iter().filter_map(Serving::connector_id);
+        let ids: BTreeSet<_> = ids.collect();
+        let mut heard = self.heard.lock().unwrap();
+        heard.retain(|(id, _), _| ids.contains(id));
         self.tried.keep_only(&keys);
     }
 
@@ -568,6 +607,32 @@ mod tests {
         assert_eq!(connectors.era(&serving), Some(Era::Stateless));
         connectors.keep_only(&[]);
         assert!(connectors.kept.lock().unwrap().spoke.is_empty());
+    }
+
+    #[test]
+    fn a_token_is_news_when_it_stops_or_starts_working_and_now_and_then_after_that() {
+        let connectors = Connectors::new(worker());
+        let id = ConnectorId::made_at(1);
+        let hears = |mark: &str, is_let_in, at_ms| {
+            let mark = mark.to_owned();
+            let said = Heard {
+                mark,
+                is_let_in,
+                at_ms,
+            };
+            connectors.hears(id, said)
+        };
+        assert!(hears("a", true, DAY_MS));
+        assert!(!hears("a", true, DAY_MS + 1));
+        assert!(hears("a", false, DAY_MS + 2));
+        assert!(!hears("a", true, DAY_MS + 3), "it does one, then the other");
+        assert!(!hears("a", false, DAY_MS + 4));
+        assert!(hears("b", false, DAY_MS + 5));
+        let again = DAY_MS + STILL_LET_IN_AFTER_MS;
+        assert!(hears("a", true, again));
+        assert_eq!(connectors.heard()[&id].at_ms, again);
+        assert!(hears("b", false, DAY_MS + 5 + STILL_NEWS_AFTER_MS));
+        assert!(!connectors.heard()[&id].is_let_in);
     }
 
     #[tokio::test]
