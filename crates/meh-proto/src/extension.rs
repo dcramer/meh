@@ -174,6 +174,12 @@ impl Needs {
         }
     }
 
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+        }
+    }
+
     pub fn fits(self, system: &str) -> bool {
         match self {
             Self::Mac => system == "macos",

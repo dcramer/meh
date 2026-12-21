@@ -7,7 +7,7 @@ use meh_link::{
         },
         settings::Change,
     },
-    place::could_be_picked_by_tag,
+    place::{self, could_be_picked_by_tag},
 };
 use meh_proto::{
     extension::{ExtensionId, Fix, Needs, ours_in},
@@ -106,11 +106,30 @@ fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {
     ours_in(&kept.manifest).ok()?.needs
 }
 
+fn is_every(runs_on: &RunsOn, needs: Option<Needs>) -> bool {
+    match runs_on {
+        RunsOn::Every => true,
+        RunsOn::Tag { tag } => needs.is_some_and(|needs| needs.tag() == tag),
+        RunsOn::Only { .. } => false,
+    }
+}
+
+fn tags_to_pick(index: &Index, needs: Option<Needs>) -> BTreeSet<String> {
+    let Some(needs) = needs else {
+        return all_tags(index);
+    };
+    let could_run = index.workers.iter();
+    let could_run = could_run.filter(|(_, info)| needs.fits(&info.system));
+    could_run
+        .flat_map(|(id, _)| place::tags(index, *id))
+        .collect()
+}
+
 fn words_for(runs_on: &RunsOn, needs: Option<Needs>) -> String {
     match runs_on {
-        RunsOn::Every => needs.map_or("Every device", Needs::every).to_owned(),
-        RunsOn::Tag { tag } => format!("Tagged {tag}"),
         RunsOn::Only { .. } => "Only these".to_owned(),
+        RunsOn::Tag { tag } if !is_every(runs_on, needs) => format!("Tagged {tag}"),
+        RunsOn::Tag { .. } | RunsOn::Every => needs.map_or("Every device", Needs::every).to_owned(),
     }
 }
 
@@ -163,14 +182,16 @@ impl Where {
                 runs_on,
             },
         };
-        let mut tags = all_tags(index);
+        let mut tags = tags_to_pick(index, needs);
         if let RunsOn::Tag { tag } = &now {
             tags.insert(tag.clone());
         }
         let tags = tags.into_iter().filter(|tag| could_be_picked_by_tag(tag));
-        let tags = tags.map(|tag| Choice {
-            words: tag.clone(),
-            ..choice(RunsOn::Tag { tag })
+        let tags = tags.map(|tag| (tag.clone(), RunsOn::Tag { tag }));
+        let tags = tags.filter(|(_, runs_on)| !is_every(runs_on, needs));
+        let tags = tags.map(|(words, runs_on)| Choice {
+            words,
+            ..choice(runs_on)
         });
         let only = Choice {
             words: "Only these".to_owned(),
@@ -205,7 +226,10 @@ impl Where {
         Some(Self {
             words: words_for(&now, needs),
             runs_on: now.clone(),
-            every: choice(RunsOn::Every),
+            every: Choice {
+                is_on: is_every(&now, needs),
+                ..choice(RunsOn::Every)
+            },
             tags: tags.collect(),
             only,
             devices,

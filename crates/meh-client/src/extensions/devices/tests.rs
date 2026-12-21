@@ -169,6 +169,31 @@ fn one_for_a_mac_has_a_box_only_where_it_could_run() {
 }
 
 #[test]
+fn every_mac_and_those_tagged_mac_are_one_choice() {
+    let ours = json!({"api": 1, "checks": true, "needs": "mac"});
+    let devices = [
+        ("atlas", "linux", Works::Unknown),
+        ("mini", "macos", Works::Ready),
+    ];
+    let mut bench = Bench::of(ours, &devices);
+    for (name, tags) in [("atlas", ["linux", "gpu"]), ("mini", ["mac", "arm64"])] {
+        let device = bench.device(name);
+        let info = bench.index.workers.get_mut(&device).unwrap();
+        info.tags = tags.map(str::to_owned).into();
+    }
+    let offered = |bench: &Bench| {
+        let its = Where::of(&bench.index, Bench::id()).unwrap();
+        let tags = its.tags.into_iter().map(|its| its.words);
+        (its.words, its.every.is_on, tags.collect::<Vec<_>>())
+    };
+    let every = ("Every Mac".to_owned(), true, vec!["arm64".to_owned()]);
+    assert_eq!(offered(&bench), every);
+    bench.runs_on(RunsOn::Tag { tag: "mac".into() });
+    assert_eq!(offered(&bench), every, "picked before it was one");
+    assert_eq!(bench.list(), "Every Mac");
+}
+
+#[test]
 fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
     let is = |works: Works| {
         let bench = Bench::new(&[("atlas", "linux", works)]);
