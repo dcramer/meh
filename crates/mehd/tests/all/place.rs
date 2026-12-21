@@ -462,6 +462,24 @@ impl Place {
         let [socket, key] = starts.next_back().unwrap();
         [("MEH_SOCKET", socket), ("MEH_KEY", key)]
     }
+
+    pub fn has_its_own_mehd(&self) -> PathBuf {
+        let mehd = self.folder.join("bin/mehd");
+        std::fs::remove_file(&mehd).unwrap();
+        let mut strip = Command::new("strip");
+        let strip = strip.arg("-o").arg(&mehd).arg(env!("CARGO_BIN_EXE_mehd"));
+        assert!(strip.status().unwrap().success());
+        mehd
+    }
+
+    pub fn has_a_newer_mehd_built(&self) -> Vec<u8> {
+        let built = self.folder.join("built");
+        std::fs::copy(self.has_its_own_mehd(), &built).unwrap();
+        let mut file = std::fs::File::options().append(true).open(&built).unwrap();
+        file.write_all(b"newer").unwrap();
+        std::fs::read(&built).unwrap()
+    }
+
     pub fn stop_runners(&self) {
         let run_dir = self.folder.join("home/.meh/run");
         let mut sockets = vec![];

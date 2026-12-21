@@ -140,12 +140,7 @@ async fn one_on_trial_that_cant_start_lets_go_of_its_databases_and_goes_back() {
     let mut place = Place::with_a_gateway().await.with_a_project().await;
     place.stop();
     let home = place.folder.join("home/.meh");
-    let mehd = place.folder.join("bin/mehd");
-    let program = std::fs::read(&mehd).unwrap();
-    std::fs::remove_file(&mehd).unwrap();
-    std::fs::write(&mehd, program).unwrap();
-    let runs = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(&mehd, runs.clone()).unwrap();
+    place.has_its_own_mehd();
 
     let said = place.command("mehd --version", &[]).output().unwrap();
     let said = String::from_utf8(said.stdout).unwrap();
@@ -161,7 +156,7 @@ async fn one_on_trial_that_cant_start_lets_go_of_its_databases_and_goes_back() {
     let previous = home.join("updates/previous");
     let says_so = "#!/bin/sh\necho \"$$ $MEH_GOES_BACK\" > \"$MEH_HOME/ran\"\n";
     std::fs::write(&previous, says_so).unwrap();
-    std::fs::set_permissions(&previous, runs).unwrap();
+    std::fs::set_permissions(&previous, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let port = ("127.0.0.1", place.port.number);
     let _takes_its_port = std::net::TcpListener::bind(port).unwrap();

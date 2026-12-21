@@ -67,7 +67,7 @@ MEH_APP_HOME=/tmp/meh-app cargo run -p meh-app
 
 - **`output file … is not writeable`** means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.
 - **A Rust test over 3 minutes** is stopped and named. `.config/nextest.toml` has the limits.
-- **What tests leave behind** is in `/tmp/meh-tests-<user>/` for an hour or more.
+- **What tests leave behind** is in `/dev/shm/meh-tests-<user>/` for an hour or more, or in `/tmp` on a Mac.
 - **Nothing in a trace for what you need?** Add a span or a log line, and leave it in.
 - **A Rust type that the page or the iPhone app uses changed?** `./dev types` writes theirs.
 - **More than about 600 lines of tests** go in `worker/tests.rs`.

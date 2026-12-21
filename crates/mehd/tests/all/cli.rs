@@ -522,47 +522,11 @@ async fn only_a_person_at_a_terminal_is_asked() {
 }
 
 #[cfg(target_os = "linux")]
-async fn with_a_newer_one() -> (Place, Vec<u8>) {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     let mut place = Place::with_a_gateway().await;
     place.stop();
-    let mehd = place.folder.join("bin/mehd");
-    let built = place.folder.join("built");
-    std::fs::remove_file(&mehd).unwrap();
-    let stripped = std::process::Command::new("strip")
-        .arg("-o")
-        .args([&mehd, &PathBuf::from(env!("CARGO_BIN_EXE_mehd"))])
-        .status();
-    assert!(stripped.unwrap().success());
-    let mut newer = std::fs::read(&mehd).unwrap();
-    newer.extend_from_slice(b"newer");
-    std::fs::write(&built, &newer).unwrap();
-    std::fs::set_permissions(&built, std::fs::Permissions::from_mode(0o755)).unwrap();
-    place.start();
-    let is_up = |said: &Said| said.out.contains("Listening");
-    place.until("meh status", is_up).await;
-    (place, newer)
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
-    let (place, newer) = with_a_newer_one().await;
-    let none = place.run("meh update --from bin/node");
-    assert_eq!(none.code, 1);
-    assert!(none.problem.contains("can't be used"), "{}", none.problem);
-
-    let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
-    place.until("meh update --from built --json", sent).await;
-    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
-    place.until("meh update --from built", runs_it).await;
-    assert_eq!(std::fs::read(place.folder.join("bin/mehd")).unwrap(), newer);
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread")]
-async fn an_update_collects_what_ended_and_nobody_waited_for() {
-    let (mut place, _) = with_a_newer_one().await;
-    place.stop();
+    let newer = place.has_a_newer_mehd_built();
     let mehd = place.folder.join("bin/mehd");
     let starts = place.folder.join("bin/leaves-one");
     let script = format!("#!/bin/sh\ntrue &\nexec '{}'\n", mehd.display());
@@ -571,35 +535,25 @@ async fn an_update_collects_what_ended_and_nobody_waited_for() {
     let running = place.command("leaves-one", &[]).spawn().unwrap();
     let pid = running.id();
     place.running = Some(running);
+    let is_up = |said: &Said| said.out.contains("Listening");
+    place.until("meh status", is_up).await;
 
-    let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
-    place.until("meh update --from built --json", sent).await;
-    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
-    place.until("meh update --from built", runs_it).await;
-    assert_eq!(
-        crate::runner_updates::zombie_children_of(pid),
-        Vec::<String>::new()
-    );
-}
+    let none = place.run("meh update --from bin/node");
+    assert_eq!(none.code, 1);
+    assert!(none.problem.contains("can't be used"), "{}", none.problem);
 
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread")]
-async fn one_that_cant_be_put_in_place_leaves_the_old_one_running() {
-    let (place, newer) = with_a_newer_one().await;
-    let mehd = place.folder.join("bin/mehd");
     let updates = place.folder.join("home/.meh/updates");
     let in_its_way = updates.join("previous");
     std::fs::create_dir_all(&in_its_way).unwrap();
-    let pid = || std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid")).unwrap();
-    let (running, own) = (pid(), std::fs::read(&mehd).unwrap());
-
+    let own = std::fs::read(&mehd).unwrap();
     place.run("meh update --from built");
     let why = "Update failed: the old one couldn't be replaced: ";
     let failed = |said: &Said| said.out.contains(why);
     let said = place.until("meh update --check", failed).await;
     assert!(said.out.contains("again within a day"), "{}", said.out);
-    assert_eq!(pid(), running, "it never stopped");
-    assert_eq!(std::fs::read(&mehd).unwrap(), own);
+    let still = std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid"));
+    assert_eq!(still.unwrap().trim(), pid.to_string(), "it never stopped");
+    assert!(std::fs::read(&mehd).unwrap() == own);
     assert!(!mehd.with_extension("new").exists());
     assert!(!updates.join("trial.json").exists());
 
@@ -607,5 +561,7 @@ async fn one_that_cant_be_put_in_place_leaves_the_old_one_running() {
     place.done("meh update");
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
-    assert_eq!(std::fs::read(&mehd).unwrap(), newer);
+    assert!(std::fs::read(&mehd).unwrap() == newer);
+    let nobody_waited_for = crate::runner_updates::zombie_children_of(pid);
+    assert_eq!(nobody_waited_for, Vec::<String>::new());
 }

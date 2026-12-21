@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const SCRIPT = join(import.meta.dirname, 'room-for-tests.sh');
-const ALL = `${realpathSync('/tmp')}/meh-tests-${process.getuid()}`;
+const ALL = `${realpathSync(process.platform === 'linux' ? '/dev/shm' : '/tmp')}/meh-tests-${process.getuid()}`;
 
 function roomOf(pid, minutesOld = 0) {
   const room = join(ALL, String(pid));

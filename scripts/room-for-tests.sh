@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 
-all="$(cd /tmp && pwd -P)/meh-tests-$(id -u)"
+case "$(uname -s)" in
+  Linux) holds=/dev/shm ;;
+  *) holds=/tmp ;;
+esac
+all="$(cd "$holds" && pwd -P)/meh-tests-$(id -u)"
 mkdir -p -m 700 "$all"
 [ -O "$all" ] || exit 1
 [ ! -L "$all" ] || exit 1

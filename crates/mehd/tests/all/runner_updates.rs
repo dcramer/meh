@@ -794,19 +794,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     let mut place = Place::with_a_gateway().await;
     place.stop();
 
-    let mehd = place.folder.join("bin/mehd");
-    let built = place.folder.join("built");
-    std::fs::remove_file(&mehd).unwrap();
-    let stripped = Command::new("strip")
-        .arg("-o")
-        .args([&mehd, &PathBuf::from(env!("CARGO_BIN_EXE_mehd"))])
-        .status()
-        .unwrap();
-    assert!(stripped.success());
-    let mut newer = std::fs::read(&mehd).unwrap();
-    newer.extend_from_slice(b"newer");
-    std::fs::write(&built, &newer).unwrap();
-    std::fs::set_permissions(&built, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let newer = place.has_a_newer_mehd_built();
 
     let bin_node = place.folder.join("bin/node");
     std::fs::remove_file(&bin_node).unwrap();
@@ -885,7 +873,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     place.until("meh update --from built --json", sent).await;
     let runs_it = |said: &Said| said.out.ends_with(" already.\n");
     place.until("meh update --from built", runs_it).await;
-    assert_eq!(std::fs::read(&mehd).unwrap(), newer);
+    assert!(std::fs::read(place.folder.join("bin/mehd")).unwrap() == newer);
 
     assert_eq!(
         find_runner_socket(&run_dir).as_deref(),

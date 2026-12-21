@@ -77,8 +77,8 @@ fn write(path: &Path, size: u64) -> std::io::Result<File> {
     let mut file = File::create(path)?;
     let mut noise = vec![0; PROBE];
     let mut left = size;
+    rand::rng().fill_bytes(&mut noise);
     while left > 0 {
-        rand::rng().fill_bytes(&mut noise);
         let next = left.min(PROBE as u64);
         file.write_all(&noise[..next as usize])?;
         left -= next;
