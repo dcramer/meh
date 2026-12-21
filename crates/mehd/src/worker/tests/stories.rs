@@ -4,7 +4,6 @@ use crate::store::StoreError;
 use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use std::collections::BTreeSet;
 
-const AT_COMMIT: u64 = 12;
 const LENGTH: usize = 14;
 const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, move, ask, \
                      ask natively, answer, answer, check, note, wait, wait, end, end, app, app, \
@@ -833,9 +832,51 @@ once_went_wrong! {
     once_went_wrong_20 => "send, eager, send, archive",
 }
 
+async fn play_seed(seed: u64) {
+    let (steps, fault) = (steps_of(seed), fault_of(seed));
+    if let Err(why) = plays(&steps, seed, fault).await {
+        let (few, why) = shortest(steps.clone(), seed, fault, why).await;
+        panic!(
+            "seed {seed}, {steps:?} with {fault:?}\n{why}\nThe shortest: {few:?}\nAgain: \
+             STORIES={seed} {AGAIN}"
+        );
+    }
+}
+
+macro_rules! no_story_at_commit {
+    ($($name:ident => $seed:literal,)*) => {
+        $(
+            #[tokio::test(start_paused = true)]
+            async fn $name() {
+                if std::env::var_os("STORIES").is_some() {
+                    return;
+                }
+                play_seed($seed).await;
+            }
+        )*
+    };
+}
+
+no_story_at_commit! {
+    no_story_seed_01 => 1,
+    no_story_seed_02 => 2,
+    no_story_seed_03 => 3,
+    no_story_seed_04 => 4,
+    no_story_seed_05 => 5,
+    no_story_seed_06 => 6,
+    no_story_seed_07 => 7,
+    no_story_seed_08 => 8,
+    no_story_seed_09 => 9,
+    no_story_seed_10 => 10,
+    no_story_seed_11 => 11,
+    no_story_seed_12 => 12,
+}
+
 #[tokio::test(start_paused = true)]
 async fn no_story_loses_repeats_or_reorders_what_an_agent_is_told_wherever_mehd_stops() {
-    let asked = std::env::var("STORIES").unwrap_or_else(|_| format!("1-{AT_COMMIT}"));
+    let Ok(asked) = std::env::var("STORIES") else {
+        return;
+    };
     if asked.starts_with(|c: char| c.is_ascii_alphabetic()) {
         let played = plays_as_written(&asked).await;
         return played.unwrap_or_else(|why| panic!("{why}"));
@@ -843,13 +884,6 @@ async fn no_story_loses_repeats_or_reorders_what_an_agent_is_told_wherever_mehd_
     let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
     let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
     for seed in first..=last {
-        let (steps, fault) = (steps_of(seed), fault_of(seed));
-        if let Err(why) = plays(&steps, seed, fault).await {
-            let (few, why) = shortest(steps.clone(), seed, fault, why).await;
-            panic!(
-                "seed {seed}, {steps:?} with {fault:?}\n{why}\nThe shortest: {few:?}\nAgain: \
-                 STORIES={seed} {AGAIN}"
-            );
-        }
+        play_seed(seed).await;
     }
 }
