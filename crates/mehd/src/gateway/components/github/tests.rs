@@ -16,7 +16,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_core::Stream;
 use meh_link::api::{Report, What, WorkerInfo, projects::RemoveProject};
 use meh_proto::{
-    event::{Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
+    event::{Archived, Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
     pr::{NewPr, PrId},
     thread::{Summary, Went},
@@ -631,6 +631,33 @@ async fn a_full_disk_costs_no_news_and_what_nobody_uses_is_forgotten() {
     meh_testing::until(title, Option::is_none).await;
     assert_eq!(bench.opened_again().index().prs.get(&id(1)), None);
     assert_eq!(github.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn a_pull_request_is_forgotten_once_no_app_lists_a_thread_that_names_it() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    has_a_project(&bench);
+    let worker = Worker::joins(&bench.gateway, 2);
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    get(&bench.gateway, &id(1), Duration::ZERO).await.unwrap();
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        view.mine_mut::<State>().pulls.is_from_long_ago(&id(1));
+    });
+    let mut put_away = with(1, None);
+    (put_away.archived, put_away.archived_at_ms) = (Some(Archived::ByHand), Some(1));
+    put_away.parent = Some(ThreadId::made_at(9));
+    let all = [put_away, with(2, None)];
+    let threads = (1..).map(ThreadId::made_at).zip(all).collect();
+    lists(&bench, &worker, threads);
+    let kept = |gateway: &Gateway| {
+        let index = gateway.index();
+        [1, 2].map(|number| index.prs.contains_key(&id(number)))
+    };
+    let shown = async || kept(&bench.gateway);
+    meh_testing::until(shown, |shown| *shown == [false, true]).await;
+    assert_eq!(kept(&bench.opened_again()), [false, true]);
 }
 
 #[test]

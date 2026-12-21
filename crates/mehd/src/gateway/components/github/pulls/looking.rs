@@ -80,10 +80,21 @@ pub fn was_quiet(before_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(before_ms) > SOON.as_millis() as u64
 }
 
-fn how_often(index: &Index, pulls: &Pulls, is_seen: bool, pace: Pace, now_ms: u64) -> HowOften {
+fn listed<'a>(view: &'a View) -> Vec<&'a Summary> {
+    let threads = view.index().threads.iter();
+    let threads = threads.filter(|(thread, _)| view.is_listed(**thread));
+    threads.map(|(_, its)| &its.summary).collect()
+}
+
+fn how_often(
+    threads: &[&Summary],
+    pulls: &Pulls,
+    is_seen: bool,
+    pace: Pace,
+    now_ms: u64,
+) -> HowOften {
     let mut all = HowOften::new();
-    for listed in index.threads.values() {
-        let summary = &listed.summary;
+    for summary in threads {
         let Some(id) = pr_of(summary) else {
             continue;
         };
@@ -100,10 +111,10 @@ fn how_often(index: &Index, pulls: &Pulls, is_seen: bool, pace: Pace, now_ms: u6
     all
 }
 
-fn of_threads(index: &Index) -> BTreeSet<PrId> {
-    let threads = index.threads.values();
+fn theirs(threads: &[&Summary]) -> BTreeSet<PrId> {
     threads
-        .filter_map(|listed| pr_of(&listed.summary))
+        .iter()
+        .filter_map(|summary| pr_of(summary))
         .collect()
 }
 
@@ -151,9 +162,14 @@ impl Pulls {
     }
 }
 
-fn next_look_ms(pulls: &Pulls, index: &Index, is_seen: bool, github: &GitHub) -> Option<u64> {
+fn next_look_ms(
+    pulls: &Pulls,
+    threads: &[&Summary],
+    is_seen: bool,
+    github: &GitHub,
+) -> Option<u64> {
     let now = now_ms();
-    let next = |pace| pulls.next_ms(&how_often(index, pulls, is_seen, pace, now), now);
+    let next = |pace| pulls.next_ms(&how_often(threads, pulls, is_seen, pace, now), now);
     let usual = next(Pace::Usual)?;
     let once_its_over = usual.max(github.paced_until_ms().unwrap_or_default());
     Some(match github.pace() {
@@ -177,8 +193,9 @@ pub fn plan(view: &mut View) {
     let now = now_ms();
     let is_seen = view.devices().has_an_app_open();
     let pulls = &view.mine::<State>().pulls;
-    let looks = next_look_ms(pulls, view.index(), is_seen, view.github());
-    let forgets = pulls.unused(&of_threads(view.index()), now);
+    let threads = listed(view);
+    let looks = next_look_ms(pulls, &threads, is_seen, view.github());
+    let forgets = pulls.unused(&theirs(&threads), now);
     let forgets = forgets.into_iter().map(|(_, at)| at);
     match looks.into_iter().chain(forgets).min() {
         Some(at) => view.work(|work| {
@@ -203,7 +220,7 @@ async fn looks_at_whats_due(gateway: Gateway, _: String) -> Did {
         let is_seen = view.devices().has_an_app_open();
         let (now, pace) = (now_ms(), view.github().pace());
         let pulls = &view.mine::<State>().pulls;
-        let how_often = how_often(view.index(), pulls, is_seen, pace, now);
+        let how_often = how_often(&listed(&view), pulls, is_seen, pace, now);
         let pulls = &mut view.mine_mut::<State>().pulls;
         pulls.looked.retain(|id, _| how_often.contains_key(id));
         pulls.soon.retain(|id| how_often.contains_key(id));
@@ -221,7 +238,7 @@ fn forgets_the_unused(gateway: &Gateway) {
     gateway.with(|core| {
         let view = core.view();
         let now = now_ms();
-        let used = of_threads(view.index());
+        let used = theirs(&listed(&view));
         let unused = view.mine::<State>().pulls.unused(&used, now).into_iter();
         let gone = unused.filter(|(_, at)| *at <= now).map(|(id, _)| id);
         let gone: Vec<_> = gone.collect();
@@ -386,6 +403,11 @@ mod tests {
         summary
     }
 
+    fn all_of(index: &Index) -> Vec<&Summary> {
+        let threads = index.threads.values();
+        threads.map(|listed| &listed.summary).collect()
+    }
+
     fn waits(mut summary: Summary, what: Awaited) -> Summary {
         let wait = json!({"id": meh_proto::id::WaitId::made_at(1), "for": what, "text": "", "until_ms": 0});
         let wait: Wait = serde_json::from_value(wait).unwrap();
@@ -448,7 +470,7 @@ mod tests {
             let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
             let mut index = Index::default();
             index.threads.insert(ThreadId::made_at(1), listed);
-            how_often(&index, &Pulls::default(), true, Pace::Usual, now)
+            how_often(&all_of(&index), &Pulls::default(), true, Pace::Usual, now)
         };
         assert_eq!(at(1), [(id(1), SLOW)].into());
         assert_eq!(at(now - 1), [(id(1), SOON)].into());
@@ -462,7 +484,7 @@ mod tests {
         index.threads.insert(ThreadId::made_at(1), listed);
         let mut pulls = Pulls::default();
         pulls.soon.insert(id(1));
-        let at = |pace| how_often(&index, &pulls, false, pace, 1);
+        let at = |pace| how_often(&all_of(&index), &pulls, false, pace, 1);
         assert_eq!(at(Pace::Usual), [(id(1), AT_ONCE)].into());
         assert_eq!(at(Pace::Slow), [(id(1), SLOW)].into());
         assert_eq!(at(Pace::Stopped), HowOften::new());
@@ -481,9 +503,9 @@ mod tests {
             let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
             index.threads.insert(ThreadId::made_at(at), listed);
         }
-        let all = how_often(&index, &Pulls::default(), false, Pace::Usual, 1);
+        let all = how_often(&all_of(&index), &Pulls::default(), false, Pace::Usual, 1);
         assert_eq!(all, [(id(1), SOON), (id(2), SLOW)].into());
-        assert_eq!(of_threads(&index), [1, 2, 3].map(id).into());
+        assert_eq!(theirs(&all_of(&index)), [1, 2, 3].map(id).into());
     }
 
     #[test]
