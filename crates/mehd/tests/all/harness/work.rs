@@ -1,5 +1,6 @@
 use super::{
     bench::{Bench, ends},
+    host::COMMAND,
     mind::{Does, Mind, Step},
     network::without_the_internet,
 };
@@ -183,6 +184,47 @@ fn claude_fixes_a_bug_and_remembers_it_after_a_restart() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::Codex);
+}
+
+fn finds_the_command_of_an_extension(harness: Harness) {
+    without_the_internet(async {
+        let bench = Bench::pretend(harness, false).await;
+        let folder = bench.site.path("commands");
+        bench.meh.has_a_command(&folder);
+        let run = format!("{COMMAND} written");
+        let runs = move |_: &str| match harness {
+            Harness::ClaudeCode => Does::uses(
+                "Bash",
+                json!({"command": run, "description": "List the notes"}),
+            ),
+            _ => Does::uses("exec_command", json!({"cmd": run})),
+        };
+        let says = |request: &str| {
+            let by = request.split("written by ").nth(1).unwrap_or(request);
+            Does::Says(by.chars().take_while(|c| c.is_alphanumeric()).collect())
+        };
+        bench
+            .mind()
+            .plans("List my notes", vec![Box::new(runs), Box::new(says)]);
+        let (_agents, worker) = bench.start();
+        let mut updates = worker.updates();
+        let thread = bench.thread(&worker, "List my notes").await;
+        assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+        assert_eq!(last_said(&worker, thread), thread.to_string());
+        worker.delete(thread).await.unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn claude_finds_the_command_of_an_extension() {
+    finds_the_command_of_an_extension(Harness::ClaudeCode);
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn codex_finds_the_command_of_an_extension() {
+    finds_the_command_of_an_extension(Harness::Codex);
 }
 
 fn survives_a_mehd_detach_and_reattach(harness: Harness) {

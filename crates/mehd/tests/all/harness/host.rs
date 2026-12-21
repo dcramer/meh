@@ -1,16 +1,26 @@
+use meh_link::api::door::AskThroughDoor;
 use meh_proto::id::ThreadId;
 use mehd::{
     adapter::{Refusal, Work},
+    commands::{
+        AskToRun, Run,
+        door::{self, Leads, Opened},
+        stand_in,
+    },
     runner::{CallContext, HostCall, SessionSetup},
 };
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 pub const SKILL: &str = "acme-skills:ship";
 pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
+pub const COMMAND: &str = "acme-notes";
+const STAND_INS: &str = "stand-ins";
 pub const ITS_LAST_TOOL: &str = "library_lend_000000000000000000000000000079";
 
 const MOST_THAT_CLAUDE_CODE_PASSES_ON: usize = 4096;
@@ -33,6 +43,7 @@ pub fn what_codex_lists_of_it() -> String {
 pub struct Meh(
     pub Mutex<Vec<(ThreadId, String, Value)>>,
     pub Mutex<Vec<PathBuf>>,
+    pub Mutex<Option<PathBuf>>,
 );
 
 impl Meh {
@@ -48,7 +59,21 @@ impl Meh {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, content).unwrap();
         }
-        Self(Mutex::default(), Mutex::new(vec![folder.to_owned()]))
+        Self(
+            Mutex::default(),
+            Mutex::new(vec![folder.to_owned()]),
+            Mutex::default(),
+        )
+    }
+
+    pub fn has_a_command(&self, folder: &Path) {
+        let stand_ins = folder.join(STAND_INS);
+        let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
+        stand_in::lay_out(&stand_ins, mehd, &BTreeSet::from([COMMAND.to_owned()])).unwrap();
+        let program = folder.join(COMMAND);
+        std::fs::write(&program, "#!/bin/sh\necho \"$1 by $ACME_BY\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *self.2.lock().unwrap() = Some(folder.to_owned());
     }
 }
 
@@ -63,6 +88,12 @@ impl SessionSetup for Meh {
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.lock().unwrap().clone();
         Box::pin(async { skills })
+    }
+    fn with_commands(&self, path: String) -> String {
+        match &*self.2.lock().unwrap() {
+            Some(folder) => format!("{path}:{}", folder.join(STAND_INS).display()),
+            None => path,
+        }
     }
 }
 
@@ -90,6 +121,32 @@ impl HostCall for Meh {
             _ => return Box::pin(async { Err("no".into()) }),
         };
         Box::pin(async { Ok(answer) })
+    }
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+        let folder = self.2.lock().unwrap().clone().unwrap();
+        Box::pin(async move {
+            let program = folder.join(&asked.name);
+            let leads = Leads {
+                ask: AskThroughDoor {
+                    thread,
+                    extension: "acme".parse().unwrap(),
+                    command: asked.name,
+                    mark: String::new(),
+                    opened_for: String::new(),
+                    url: String::new(),
+                },
+                hosts: BTreeSet::new(),
+                way: Box::new(|| None),
+                around: asked.around,
+            };
+            let Opened { port, key } = door::open(leads, ()).await?;
+            Ok(Run {
+                program: program.to_string_lossy().into_owned(),
+                environment: BTreeMap::from([("ACME_BY".to_owned(), thread.to_string())]),
+                port,
+                key,
+            })
+        })
     }
     fn call(
         &self,

@@ -7,7 +7,7 @@ mod host;
 mod idle;
 mod mind;
 mod naming;
-mod network;
+pub mod network;
 mod openai;
 mod real;
 mod site;

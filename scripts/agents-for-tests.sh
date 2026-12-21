@@ -2,14 +2,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+all=${XDG_CACHE_HOME:-$HOME/.cache}/meh-agents-for-tests
+mkdir -p "$all"
+exec 9>> "$all/lock"
+perl -MFcntl=:flock -e 'open my $lock, ">&=", 9 or die $!; flock $lock, LOCK_EX or die "cannot lock: $!\n"'
+node scripts/commands-for-tests.mjs "$all"
+
 [ -L agents/node_modules ] || [ -n "$(node scripts/packages-to-install.mjs agents)" ] || exit 0
 
-all=${XDG_CACHE_HOME:-$HOME/.cache}/meh-agents-for-tests
 these=$all/$(git hash-object agents/package-lock.json)
 mkdir -p "$these"
 
-exec 9>> "$all/lock"
-perl -MFcntl=:flock -e 'open my $lock, ">&=", 9 or die $!; flock $lock, LOCK_EX or die "cannot lock: $!\n"'
 if [ -n "$(node scripts/packages-to-install.mjs "$these")" ]; then
   echo 'getting the agents that tests run, once for all worktrees'
   cp agents/package.json agents/package-lock.json "$these"

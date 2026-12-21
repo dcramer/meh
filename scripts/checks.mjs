@@ -11,7 +11,7 @@ const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
-  /^scripts\/(?!agents-for-tests|checks|keep-log|room-for-tests|staged)/,
+  /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
@@ -47,9 +47,11 @@ export function whatAMacLinks(dependencies, folder, files) {
 
 const TOUCHES_A_HARNESS = [
   /^agents\//,
-  /^scripts\/agents-for-tests\.sh$/,
+  /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
-  /^crates\/mehd\/tests\/all\/harness(\.rs$|\/)/,
+  /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
+  /^crates\/mehd\/tests\/all\/(harness|gateway\/sentry)(\.rs$|\/)/,
+  /^crates\/meh-extensions\/extensions\/sentry\/plugin\.json$/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 

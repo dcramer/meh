@@ -1,9 +1,12 @@
+mod api;
+mod command;
+
 use super::{Net, Remote, nowhere, remote_in};
 use axum::{
     Json, Router,
     body::to_bytes,
     extract::Request,
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -49,6 +52,7 @@ const SCOPES: [&str; 9] = [
 
 #[derive(Default)]
 struct Seen {
+    api: api::Api,
     challenge: String,
     granted: usize,
     called: Vec<String>,
@@ -114,7 +118,10 @@ impl Sentry {
         let host = about.uri.host().map(str::to_owned);
         let named = about.headers.get("host");
         let host = host.or(named.map(|it| it.to_str().unwrap().to_owned()));
-        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        if about.uri.path() == api::STREAMS {
+            return self.seen.lock().unwrap().api.streams();
+        }
+        let body = to_bytes(body, 16 * 1024 * 1024).await.unwrap();
         let host = host.unwrap();
         match (&*host, about.uri.path()) {
             ("sentry.io", "/oauth/token/") => {
@@ -122,10 +129,17 @@ impl Sentry {
             }
             ("mcp.sentry.dev", "/mcp") => self.serves(&about.headers, &body),
             (INGEST, path) => self.takes(path, &about.headers, body.to_vec()),
-            (_, path) if path.starts_with("/api/0/") && about.method == Method::GET => {
+            (_, path) if path.starts_with("/api/0/") => {
                 let query = about.uri.query().unwrap_or_default();
                 let url = format!("https://{host}{path}?{query}");
-                self.reads(&url::Url::parse(&url).unwrap(), &about.headers)
+                let at = url::Url::parse(&url).unwrap();
+                match self.reads(&at, &about.headers) {
+                    unknown if unknown.status() == StatusCode::NOT_FOUND => {
+                        let mut seen = self.seen.lock().unwrap();
+                        seen.api.answers(&about.method, &at, &about.headers, &body)
+                    }
+                    known => known,
+                }
             }
             _ => StatusCode::NOT_FOUND.into_response(),
         }
@@ -171,18 +185,9 @@ impl Sentry {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         match (at.host_str().unwrap(), at.path()) {
-            ("sentry.io", "/api/0/organizations/") => {
-                let links = json!({"organizationUrl": "https://acme.sentry.io",
-                    "regionUrl": "https://us.sentry.io"});
-                paged(
-                    at,
-                    &[json!({"id": "1", "slug": "acme", "links": links})],
-                    100,
-                )
-            }
+            ("sentry.io", "/api/0/organizations/") => paged(at, &[api::organization()], 100),
             ("us.sentry.io" | "sentry.io", "/api/0/organizations/acme/projects/") => {
-                let project = |at: u32| json!({"id": at.to_string(), "slug": format!("shop-{at}")});
-                let all: Vec<_> = (1..=PROJECTS).map(project).collect();
+                let all: Vec<_> = (1..=PROJECTS).map(api::project).collect();
                 paged(at, &all, 100)
             }
             ("us.sentry.io", "/api/0/projects/acme/42/keys/") => {

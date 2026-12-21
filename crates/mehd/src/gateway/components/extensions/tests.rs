@@ -6,8 +6,12 @@ use super::{
 };
 use crate::gateway::{
     GatewayError, Keep, While,
-    bench::{Bench, Laptop, Worker, acme, project},
-    shared::access::Caller,
+    bench::{
+        Bench, Laptop, Worker,
+        acme::{self, Acme},
+        project,
+    },
+    shared::{access::Caller, sign_ins},
 };
 use meh_link::{
     api::{
@@ -21,13 +25,14 @@ use meh_link::{
         work::{Key, Kind},
     },
     release::Version,
-    shared::setting::CantSet,
+    shared::{Destination, setting::CantSet},
 };
 use meh_proto::{
-    extension::{Brings, Kept},
+    extension::{Brings, ExtensionId, Kept, ours_in},
     id::ProjectId,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 const TOY: &str = "own:toy";
 const OLD: &str = "0.0.1";
@@ -65,6 +70,16 @@ fn reaching(url: &str, scope: &str) -> Package {
     let servers = json!({"mcpServers": {"toy": {"type": "http", "url": url}}});
     let servers = servers.to_string().into();
     package.files.insert("mcp.json".to_owned(), servers);
+    package
+}
+
+fn with_a_command(mut package: Package, version: &str) -> Package {
+    let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
+    let get = json!({"linux-x64": {"url": "https://toy.dev/toy", "sha256": "0a".repeat(32)}});
+    let ours = &mut manifest["extensions"]["tools.meh"];
+    ours["api"] = json!(3);
+    ours["commands"] = json!({"toy": {"version": version, "get": get}});
+    package.manifest = manifest.to_string().into();
     package
 }
 
@@ -242,6 +257,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         api: 1,
         scopes: json!({"say": true}),
         account: Value::Null,
+        commands: Value::Null,
         sends_threads: false,
         runs: None,
         needs: None,
@@ -589,8 +605,51 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=2";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=3";
     assert_eq!(Links::OURS.path(), path);
+}
+
+#[tokio::test]
+async fn a_device_that_doesnt_know_commands_keeps_the_rest_of_one_that_got_one() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let gateway = &its.bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let before = reaching("https://mcp.toy.dev/mcp", "org:read");
+    its.has(with_a_command(before.clone(), "1.2.3"));
+    let kept = gateway.index().state.extensions[TOY].clone();
+    let hears = |commands: usize| {
+        let kept = kept.clone();
+        let account = ours_in(&before.manifest).unwrap().account;
+        move |what: &What| {
+            let What::State(order) = what else {
+                return false;
+            };
+            let Some(its) = order.state.extensions.get(TOY) else {
+                return false;
+            };
+            let is_whole = its.package().unwrap().mark() == its.mark;
+            let has_the_rest = its.service == kept.service && its.account() == account;
+            order.state.has_on(TOY)
+                && (is_whole && has_the_rest && its.installation == kept.installation)
+                && its.commands().len() == commands
+        }
+    };
+    let from_before = Links {
+        knows_extensions: 2,
+        ..Links::OURS
+    };
+    worker.comes_back_as(gateway, from_before);
+    worker.is_asked(hears(0)).await;
+    worker.comes_back(gateway);
+    worker.is_asked(hears(1)).await;
+}
+
+#[test]
+fn another_command_waits_for_a_yes_if_somebody_added_what_brings_it() {
+    let before = reaching("https://mcp.toy.dev/mcp", "org:read");
+    let [one, two] = ["1.2.3", "1.2.4"].map(|version| with_a_command(before.clone(), version));
+    assert!(offers::is_within(&one, &one) && offers::is_within(&before, &one));
+    assert!(!offers::is_within(&one, &before) && !offers::is_within(&two, &one));
 }
 
 #[tokio::test]
@@ -664,7 +723,10 @@ impl Shipping {
     }
 
     fn ships_for(&self, app: &str) -> String {
-        let shipped = shipped::all(app);
+        self.ships(shipped::all(app))
+    }
+
+    fn ships(&self, shipped: Vec<Offer>) -> String {
         let mark = shipped[0].mark.clone();
         self.changes(|step| {
             step.change(|state: &mut State| state.shipped = shipped);
@@ -751,6 +813,70 @@ async fn what_ships_is_kept_current_also_with_updates_off_but_a_newer_one_stays(
     its.ships_for("c3");
     let mut core = gateway.core();
     assert!(updating::is_all_there(&core.view()));
+}
+
+fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {
+    let mut package = shipped::all("c1").remove(0).package;
+    let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
+    change(&mut manifest["extensions"]["tools.meh"]);
+    package.manifest = manifest.to_string().into();
+    vec![Offer::shipped(package).unwrap()]
+}
+
+#[tokio::test]
+async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothing() {
+    let (acme, bench) = Acme::opens().await;
+    let its = Shipping { bench };
+    let gateway = &its.bench.gateway;
+    let id: ExtensionId = SENTRY.parse().unwrap();
+    let before = its.ships(sentry_as(|ours| {
+        ours["api"] = json!(2);
+        ours.as_object_mut().unwrap().remove("commands");
+    }));
+    let is_kept = async |mark: &str| {
+        let kept = its.is_kept_as(|kept| kept.mark == mark);
+        acme.while_it_works(kept).await
+    };
+    assert_eq!(is_kept(&before).await.commands(), BTreeMap::new());
+    acme.signs_in_to(id).await;
+    its.changes(|step| {
+        step.edit(|state| {
+            let picked = Destination {
+                installation: state.installation(SENTRY),
+                signed_in_ms: state.accounts[&id].since_ms,
+                label: "shop".to_owned(),
+                value: Value::Null,
+                dsn: "https://k@o1.ingest.us.sentry.io/42".to_owned(),
+                since_ms: 1,
+            };
+            state.destinations.insert(id, picked);
+            Ok(())
+        })
+    });
+    let api = ProjectId::made_at(1);
+    gateway.set(project(api, "api")).unwrap();
+    let has = || {
+        let state = gateway.index().state;
+        let served = crate::connectors::serving(&state, api, vec![], None);
+        let token = gateway.with(|core| {
+            let view = core.view();
+            sign_ins::token(&view.index().state, view.secrets(), id.into())
+        });
+        (served, token, state.drawn_for(id), state.threads_go_to())
+    };
+    let had = has();
+    assert_eq!((had.0.len(), had.1.is_some()), (1, true));
+    assert!(had.2.is_some() && had.3.is_some());
+
+    let newer = sentry_as(|ours| ours["commands"]["sentry"]["version"] = json!("99.0.0"));
+    for (shipped, version) in [(shipped::all("c1"), None), (newer, Some("99.0.0"))] {
+        let mark = its.ships(shipped);
+        assert_eq!(has(), had, "nothing is missing until it's there");
+        let commands = is_kept(&mark).await.commands();
+        assert!(version.is_none_or(|it| commands[SENTRY].version() == it));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(has(), had);
+    }
 }
 
 #[tokio::test]
