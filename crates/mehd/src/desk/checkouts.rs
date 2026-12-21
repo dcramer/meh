@@ -288,8 +288,8 @@ mod tests {
         let began = shop.has(EventKind::TurnStarted).await;
         let before = shop.commit();
         meh_testing::until(async || shop.kept().len(), |count| *count == 1).await;
-        let empty = ["commit", "--quiet", "--allow-empty", "--message", "More"];
-        git(&shop.place, empty).unwrap();
+        let commit = "-c user.name=T -c user.email=t@example.com commit -q --allow-empty -m More";
+        git(&shop.place, commit.split(' ')).unwrap();
         let ended = shop.has(ends()).await;
         meh_testing::until(async || shop.kept().len(), |count| *count == 2).await;
 

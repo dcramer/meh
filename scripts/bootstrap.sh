@@ -5,12 +5,13 @@ cd "$(dirname "$0")/.."
 
 check=''
 web=yes
-case "${1:-}" in
-  '') ;;
-  --check) check=yes ;;
-  --build) web='' ;;
-  *) echo "don't know $1. There's --check and --build" >&2; exit 1 ;;
-esac
+for option in "$@"; do
+  case "$option" in
+    --check) check=yes ;;
+    --build) web='' ;;
+    *) echo "don't know $option. There's --check and --build" >&2; exit 1 ;;
+  esac
+done
 
 mbx=2.5.1
 sentry=4.8.0
@@ -178,6 +179,6 @@ echo
 if [ -n "$check" ]; then
   [ -z "$missing" ] || { echo 'To install what it can, run: ./dev setup'; exit 1; }
 elif [ -n "$missing" ]; then
-  exec "$0" --check
+  exec "$0" --check "$@"
 fi
 echo 'Ready. CONTRIBUTING.md says what to run next.'

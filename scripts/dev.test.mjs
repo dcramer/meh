@@ -54,6 +54,29 @@ test("setup sees the shell's own", async () => {
   assert.deepEqual(await cargoSeenBy(['setup'], { mbx: isSetUp }), { setup: SHELLS });
 });
 
+test('what only builds needs nothing else, also after it installed something', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-only-builds-'));
+  try {
+    for (const [name, does] of Object.entries({
+      uname: 'echo Linux',
+      'apt-get': 'exit 0',
+      sudo: `[ "$2" != install ] || touch '${folder}/installed'`,
+      'dpkg-query': `[ -e '${folder}/installed' ] && printf 'install ok installed'`,
+      rustup: 'exit 0',
+      rustc: 'echo rustc 1.0.0',
+    })) await writeFile(join(folder, name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    const { status, stdout } = spawnSync('sh', [resolve(import.meta.dirname, 'bootstrap.sh'), '--build'], {
+      env: { PATH: `${folder}:/usr/bin:/bin` },
+      encoding: 'utf8',
+    });
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /missing  packages: [^]*ok       packages[^]*Ready\./);
+    assert.doesNotMatch(stdout, /cargo-deny|Node/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
 test("setup asks for a newer sentry when what's here is too old to trace with", async () => {
   const folder = await mkdtemp(join(tmpdir(), 'meh-sentry-'));
   const saidWith = async (version) => {
