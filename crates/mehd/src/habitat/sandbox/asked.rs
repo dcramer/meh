@@ -1,0 +1,81 @@
+use super::{inside, objects::Packed};
+use crate::{
+    git::git,
+    habitat::{
+        Question,
+        worktree::{self, OnUnsaved, Worktree, uncommitted},
+    },
+    repository,
+    worker::WorkerError,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asked {
+    pub tree: Worktree,
+    pub what: Inside,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case")]
+pub enum Inside {
+    Question { question: Question },
+    Look,
+    Pack { known: Vec<String> },
+    BringIn { packed: Packed, name: String },
+    CopyIn { from: PathBuf, files: Vec<String> },
+    Push,
+    Rename { to: String },
+    Save { on_unsaved: OnUnsaved },
+    Restore { git: PathBuf },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    pub is_saved: bool,
+    pub leaves_nothing_else: bool,
+}
+
+impl Asked {
+    pub fn answer(self) -> Result<Value, WorkerError> {
+        let Self { tree, what } = self;
+        Ok(match what {
+            Inside::Question { question } => question.answer(&tree)?,
+            Inside::Look => json!(worktree::look(&tree.path, &tree)?),
+            Inside::Pack { known } => {
+                json!(inside::pack_branch(&tree.path, &tree.branch, &known)?)
+            }
+            Inside::BringIn { packed, name } => {
+                json!(inside::bring_in(&tree.path, &packed, &name)?)
+            }
+            Inside::CopyIn { from, files } => {
+                let copied = repository::copy(&from, &tree.path, &files);
+                json!(copied.map_err(|error| WorkerError::Agent(error.to_string()))?)
+            }
+            Inside::Push => json!(worktree::push(&tree, None)?),
+            Inside::Rename { to } => {
+                git(&tree.path, ["branch", "-m", "--", &tree.branch, &to])?;
+                Value::Null
+            }
+            Inside::Save { on_unsaved } => json!(save(&tree, on_unsaved)?),
+            Inside::Restore { git } => json!(inside::restore(&git, &tree)?),
+        })
+    }
+}
+
+fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<Saved, WorkerError> {
+    let is_saved = inside::save(tree, on_unsaved)?;
+    let ask = ["for-each-ref", "--format=%(refname)", "refs/heads"];
+    let own = worktree::own_branch(&tree.branch);
+    let also = [uncommitted(&tree.branch), "refs/stash".to_owned()];
+    let all = git(
+        &tree.path,
+        ask.into_iter().chain(also.iter().map(String::as_str)),
+    )?;
+    Ok(Saved {
+        is_saved,
+        leaves_nothing_else: all.lines().all(|name| name == own),
+    })
+}

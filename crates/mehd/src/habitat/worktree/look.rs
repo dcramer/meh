@@ -8,9 +8,10 @@ use crate::{
     repository::DEVICES,
 };
 use meh_telemetry::beside;
+use serde::{Deserialize, Serialize};
 use std::{io, panic::resume_unwind, path::Path, thread, time::UNIX_EPOCH};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unsaved {
     pub uncommitted: bool,
     pub unpushed: u32,
@@ -48,21 +49,22 @@ pub fn is_dirty(folder: &Path) -> Result<bool> {
     Ok(!status(folder)?.is_empty())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OnUnsaved {
     Keep,
     Save,
     Lose,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     pub unsaved: Unsaved,
     can_be_saved: bool,
 }
 
 impl Look {
-    const NOTHING_IS_THERE: Self = Self {
+    pub const NOTHING_IS_THERE: Self = Self {
         unsaved: Unsaved {
             uncommitted: false,
             unpushed: 0,

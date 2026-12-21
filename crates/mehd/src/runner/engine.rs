@@ -17,6 +17,7 @@ use crate::{
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart},
     mcp::Refusal,
     now_ms, processes,
+    worker::WorkerError,
 };
 use meh_link::release::Version;
 use meh_proto::{
@@ -539,6 +540,15 @@ impl Engine {
             } => {
                 scripts::stop_processes(&threads, program_match).await;
                 RunnerReply::Ok
+            }
+            RunnerRequest::AskRoom { asked } => {
+                let said = meh_telemetry::blocking(move || asked.answer()).await;
+                match said.map_err(WorkerError::from).flatten() {
+                    Ok(said) => RunnerReply::RoomSaid { said },
+                    Err(error) => RunnerReply::Error {
+                        message: error.to_string(),
+                    },
+                }
             }
             RunnerRequest::StopServer { thread, port } => {
                 scripts::stop_server(thread, port).await;

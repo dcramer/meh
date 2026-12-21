@@ -1,0 +1,327 @@
+use super::{
+    asked::{Asked, Inside, Saved},
+    clone, commits,
+    objects::Packed,
+    room::Room,
+    store,
+};
+use crate::{
+    git::Result as Done,
+    habitat::{
+        Habitat, Leaving, Look, NewTree, OnUnsaved, Pushed, PutAway, Question, Reply, Repos,
+        Restored,
+        worktree::{self, Worktree},
+    },
+    passage::Passage,
+    private::remove,
+    repository::{self, ForAgents, Toward, for_agents},
+    runner::Runtime,
+    way::Way,
+    worker::WorkerError,
+};
+use meh_link::api::Commits;
+use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Clone)]
+pub struct Sandbox {
+    pub thread: ThreadId,
+    pub repos: Arc<dyn Repos>,
+    pub runtime: Arc<dyn Runtime>,
+    pub tree: Worktree,
+    pub room: Room,
+    pub store: PathBuf,
+}
+
+type Outcome<T> = Result<T, WorkerError>;
+
+fn agent(error: impl ToString) -> WorkerError {
+    WorkerError::Agent(error.to_string())
+}
+
+pub fn make(
+    new: &NewTree,
+    room: &Room,
+    stores: &Path,
+    passage: Option<&Passage>,
+) -> Outcome<Worktree> {
+    let repository = super::refused::github_repository_of(&new.repo, &new.from).map_err(agent)?;
+    let store = store::store_of(stores, &repository);
+    if let Err(error) = store::bring_up_to_date(&store, &new.repo, passage) {
+        if !store.exists() {
+            return Err(error.into());
+        }
+        tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
+    }
+    room.make().map_err(agent)?;
+    let made = clone::create(&clone::New {
+        store: &store,
+        repo: &new.repo,
+        root: &new.root,
+        git: &room.git(),
+        title: &new.title,
+        from: &new.from,
+    });
+    made.map_err(|error| {
+        let _ = room.remove();
+        error.into()
+    })
+}
+
+impl Sandbox {
+    async fn inside<T: DeserializeOwned>(&self, what: Inside) -> Outcome<T> {
+        let tree = self.tree.clone();
+        let asked = self.runtime.ask_room(self.thread, Asked { tree, what });
+        serde_json::from_value(asked.await.map_err(WorkerError::Agent)?).map_err(agent)
+    }
+
+    async fn in_repo<T, E>(
+        &self,
+        work: impl FnOnce(&Path, &Self) -> Result<T, E> + Send + 'static,
+    ) -> Outcome<T>
+    where
+        T: Send + 'static,
+        E: Into<WorkerError> + Send + 'static,
+    {
+        let its = self.clone();
+        meh_telemetry::blocking(move || {
+            let repo = its.repos.repo_of(its.thread)?;
+            work(&repo, &its).map_err(E::into)
+        })
+        .await?
+    }
+
+    async fn comes_home(&self) -> Outcome<()> {
+        if !self.is_there() {
+            return Ok(());
+        }
+        let known = self.in_repo(|_, its| store::tips(&its.store)).await?;
+        let packed: Packed = self.inside(Inside::Pack { known }).await?;
+        self.in_repo(move |repo, its| {
+            commits::take_in(&its.store, repo, &its.tree.branch, &packed).map_err(agent)
+        })
+        .await
+    }
+
+    async fn name(&self, title: &str) -> Outcome<Option<String>> {
+        let question = Question::Folder(InFolder::Branch);
+        let now: Option<String> = self.inside(Inside::Question { question }).await?;
+        let question = Question::IsUntouched;
+        let is_untouched: bool = self.inside(Inside::Question { question }).await?;
+        if now.as_ref() != Some(&self.tree.branch) || !is_untouched {
+            return Ok(None);
+        }
+        let title = title.to_owned();
+        let named =
+            self.in_repo(move |repo, its| worktree::free_name(repo, &its.tree.branch, &title));
+        let Some(to) = named.await? else {
+            return Ok(None);
+        };
+        let renamed = to.clone();
+        self.in_repo(move |repo, its| clone::rename(repo, &its.tree.branch, &renamed))
+            .await?;
+        let inside: Outcome<Value> = self.inside(Inside::Rename { to: to.clone() }).await;
+        if let Err(error) = inside {
+            let back = to.clone();
+            self.in_repo(move |repo, its| clone::rename(repo, &back, &its.tree.branch))
+                .await?;
+            return Err(error);
+        }
+        Ok(Some(to))
+    }
+
+    async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
+        let saved: Outcome<Saved> = self.inside(Inside::Save { on_unsaved }).await;
+        let saved = match saved {
+            Err(error) if on_unsaved == OnUnsaved::Lose => {
+                tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
+                return Ok(true);
+            }
+            saved => saved?,
+        };
+        if !saved.is_saved {
+            return Ok(false);
+        }
+        let home = self.comes_home().await;
+        if on_unsaved != OnUnsaved::Lose {
+            home?;
+        }
+        let nothing_else = self.room.has_nothing_else();
+        match saved.leaves_nothing_else {
+            true => fs::write(nothing_else, "").map_err(agent)?,
+            false => remove(&nothing_else).map_err(agent)?,
+        }
+        Ok(true)
+    }
+}
+
+impl Habitat for Sandbox {
+    fn is_there(&self) -> bool {
+        self.tree.path.join(".git").symlink_metadata().is_ok()
+    }
+
+    fn runs_in(&self) -> PathBuf {
+        self.tree.path.clone()
+    }
+
+    fn opened(&self) -> Result<PathBuf, WorkerError> {
+        Err(agent("that can't be opened in a sandbox"))
+    }
+
+    fn ask(&self, question: Question) -> Reply<'_, Value> {
+        Box::pin(self.inside(Inside::Question { question }))
+    }
+
+    fn look(&self) -> Reply<'_, Look> {
+        Box::pin(async move {
+            match self.is_there() {
+                true => self.inside(Inside::Look).await,
+                false => Ok(Look::NOTHING_IS_THERE),
+            }
+        })
+    }
+
+    fn has_nothing_saved(&self) -> Reply<'_, bool> {
+        Box::pin(self.in_repo(|repo, its| -> Done<bool> {
+            let has_nothing_else = its.room.has_nothing_else().exists();
+            Ok(has_nothing_else && worktree::has_nothing_saved(repo, &its.tree)?)
+        }))
+    }
+
+    fn comes_back_at(&self) -> Reply<'_, String> {
+        Box::pin(async move {
+            self.comes_home().await?;
+            self.in_repo(|repo, its| worktree::comes_back_at(repo, &its.tree))
+                .await
+        })
+    }
+
+    fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
+        Box::pin(async move {
+            let _: Value = self.inside(Inside::Push).await?;
+            self.comes_home().await?;
+            let passage = match way {
+                Some(way) => {
+                    let repo = self.repos.repo_of(self.thread)?.to_owned();
+                    Passage::toward(way, &repo, Toward::Fetching).await
+                }
+                None => None,
+            };
+            self.in_repo(move |repo, its| {
+                let branch = &its.tree.branch;
+                let pushed = commits::was_pushed(repo, branch, passage.as_ref()).map_err(agent)?;
+                if pushed.is_none() {
+                    return Err(agent(format!("{branch} isn't on GitHub")));
+                }
+                let on_github =
+                    |remote| github_repository(&repository::remote_called(repo, remote)?);
+                Ok(Pushed {
+                    branch: branch.clone(),
+                    origin: on_github("origin"),
+                    upstream: on_github("upstream"),
+                })
+            })
+            .await
+        })
+    }
+
+    fn pack(&self) -> Reply<'_, Commits> {
+        Box::pin(async move {
+            self.comes_home().await?;
+            self.in_repo(|repo, its| repository::pack(repo, &its.tree.branch))
+                .await
+        })
+    }
+
+    fn hears_of(&self, branch: String) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let name = branch.clone();
+            let packed = self.in_repo(move |repo, its| {
+                commits::pack_for_a_room(&its.store, repo, &branch).map_err(agent)
+            });
+            let packed = packed.await?;
+            self.inside(Inside::BringIn { packed, name }).await
+        })
+    }
+
+    fn for_agents(&self) -> Reply<'_, ForAgents> {
+        Box::pin(self.in_repo(|repo, its| {
+            let at = worktree::comes_back_at(repo, &its.tree)?;
+            for_agents(repo.to_owned(), &at, &[])
+        }))
+    }
+
+    fn name_branch(&self, title: String) -> Reply<'_, Option<String>> {
+        Box::pin(async move { self.name(&title).await })
+    }
+
+    fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let from = self.room.given();
+            let copied = files.clone();
+            self.in_repo(move |repo, its| {
+                let given = its.room.given();
+                fs::create_dir_all(&given)
+                    .and_then(|()| repository::copy(repo, &given, &copied))
+                    .map_err(|error| agent(format!("couldn't copy the project's files: {error}")))
+            })
+            .await?;
+            self.inside(Inside::CopyIn { from, files }).await
+        })
+    }
+
+    fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>> {
+        Box::pin(async move {
+            if self.is_there() && !self.save(how.on_unsaved).await? {
+                return Ok(None);
+            }
+            let ended = self.runtime.end_room(self.thread).await;
+            ended.map_err(WorkerError::Agent)?;
+            self.in_repo(move |repo, its| {
+                let leaving = clone::put_away(repo, &its.tree)?;
+                its.room.rests();
+                if let Some(commit) = how.merged_at
+                    && let Err(error) = worktree::drop_branch_merged_at(repo, &its.tree, &commit)
+                {
+                    tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
+                }
+                Ok::<_, WorkerError>(Some(leaving))
+            })
+            .await
+        })
+    }
+
+    fn restore(&self) -> Reply<'_, Restored> {
+        Box::pin(async move {
+            self.room.make().map_err(agent)?;
+            let git = self.room.git();
+            let () = self.inside(Inside::Restore { git }).await?;
+            Ok(Restored::AsItWas)
+        })
+    }
+
+    fn forget(&self) -> Reply<'_, ()> {
+        Box::pin(async move {
+            self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
+                .await
+        })
+    }
+
+    fn discard(&self) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let ended = self.runtime.end_room(self.thread).await;
+            ended.map_err(WorkerError::Agent)?;
+            self.in_repo(|repo, its| {
+                clone::discard(repo, &its.tree)?;
+                its.room.remove().map_err(agent)
+            })
+            .await
+        })
+    }
+}

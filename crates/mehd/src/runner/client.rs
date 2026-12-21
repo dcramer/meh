@@ -14,6 +14,7 @@ use super::{
 use crate::{
     adapter::{ItsSkills, Reply, Work},
     door,
+    habitat::sandbox::Asked,
     home::Home,
     mcp::Refusal,
     now_ms,
@@ -579,6 +580,23 @@ impl Runners {
             runner.conn.close();
             spawn_reap_if_child(runner.pid);
         }
+    }
+
+    pub async fn end_all(&self) -> Result<(), String> {
+        let pids: BTreeSet<u32> = {
+            let state = self.state.lock().unwrap();
+            let connected = state.runners.values().map(|runner| runner.pid);
+            connected
+                .chain(state.spawned_pids.iter().copied())
+                .collect()
+        };
+        self.shutdown_all().await;
+        for pid in pids {
+            if pid != 0 && process_alive(pid) && !end_pid(pid).await {
+                return Err("a sandbox doesn't end".to_owned());
+            }
+        }
+        Ok(())
     }
 
     pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
@@ -1468,6 +1486,18 @@ impl Runtime for Arc<Runners> {
                 scripts::stop_processes(threads, program_match).await;
             }
             Ok(())
+        })
+    }
+
+    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value> {
+        Box::pin(async move {
+            let runner = self.ensure_own_runner().await?;
+            let asked = RunnerRequest::AskRoom { asked };
+            match runner.conn.request(&asked).await? {
+                RunnerReply::RoomSaid { said } => Ok(said),
+                RunnerReply::Error { message } => Err(message),
+                other => Err(format!("unexpected answer from a sandbox: {other:?}")),
+            }
         })
     }
 

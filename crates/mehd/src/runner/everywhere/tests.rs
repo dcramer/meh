@@ -171,7 +171,7 @@ impl Setting {
 
     async fn liar_calls_for(&self, thread: ThreadId) -> Value {
         let call = json!({
-            "op": "tool_call",
+            "host": "tool_call",
             "call_id": "1",
             "thread": thread,
             "run_id": "its",

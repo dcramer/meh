@@ -107,7 +107,7 @@ fn take_out(repo: &Path, tree: &Worktree) -> Result<Leaving> {
     Ok(leaving)
 }
 
-fn delete(folder: &Path) -> io::Result<()> {
+pub fn delete(folder: &Path) -> io::Result<()> {
     let deleted = match fs::remove_dir_all(folder) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             open_up(folder);

@@ -17,6 +17,7 @@ pub use wire::*;
 use crate::{
     adapter::{ItsSkills, Reply, Work},
     commands::{AskToRun, Run},
+    habitat::sandbox::Asked,
     processes,
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
@@ -237,6 +238,12 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
+    fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value> {
+        Box::pin(async { Err("that thread has no sandbox".to_owned()) })
+    }
+    fn end_room(&self, _thread: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async { Err("that thread has no sandbox".to_owned()) })
+    }
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
         Box::pin(async move {
             scripts::stop_server(thread, port).await;

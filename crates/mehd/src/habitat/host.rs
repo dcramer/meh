@@ -108,6 +108,10 @@ impl Habitat for Host {
         self.in_repo(|repo, host| repository::pack(repo, &host.tree.branch))
     }
 
+    fn hears_of(&self, _branch: String) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn for_agents(&self) -> Reply<'_, ForAgents> {
         self.in_repo(|repo, host| {
             if host.is_chat && !repo.exists() {

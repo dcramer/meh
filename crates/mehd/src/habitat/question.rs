@@ -1,6 +1,7 @@
 use super::worktree::{self, Worktree};
 use crate::{git::GitError, words::say, worker::WorkerError};
 use meh_proto::folder::{Entry, File, Look, Place};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -9,7 +10,8 @@ use std::{
 
 const LARGEST: u64 = 512 * 1024;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "question", content = "about", rename_all = "snake_case")]
 pub enum Question {
     Folder(Look),
     LastWorkedIn,

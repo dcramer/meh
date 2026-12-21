@@ -1,5 +1,6 @@
 use crate::{
     commands::{AskToRun, Run},
+    habitat::sandbox::Asked,
     processes::Uses,
     screens::Used,
 };
@@ -578,6 +579,9 @@ pub enum RunnerRequest {
         #[serde(default)]
         program_match: Option<ProgramMatch>,
     },
+    AskRoom {
+        asked: Asked,
+    },
     StopServer {
         thread: ThreadId,
         port: u16,
@@ -666,6 +670,9 @@ pub enum RunnerReply {
         script_id: ScriptId,
     },
     Memory(Uses),
+    RoomSaid {
+        said: Value,
+    },
     LocalServerStarted {
         era: String,
         hello: Value,

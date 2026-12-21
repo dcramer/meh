@@ -39,6 +39,7 @@ pub trait Habitat: Send + Sync {
     fn comes_back_at(&self) -> Reply<'_, String>;
     fn push(&self, way: Option<Way>) -> Reply<'_, Pushed>;
     fn pack(&self) -> Reply<'_, Commits>;
+    fn hears_of(&self, branch: String) -> Reply<'_, ()>;
     fn for_agents(&self) -> Reply<'_, ForAgents>;
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>>;
     fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()>;

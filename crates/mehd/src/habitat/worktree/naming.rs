@@ -1,4 +1,4 @@
-use super::{Worktree, checked_out, has_commits, kept, own_branch, uncommitted};
+use super::{Worktree, came_home, checked_out, has_commits, kept, own_branch, uncommitted};
 use crate::{
     git::{Result, git},
     repository::one_at_a_time,
@@ -54,7 +54,7 @@ fn id_in(name: &str) -> Option<&str> {
 
 pub(super) fn is_taken(repo: &Path, name: &str) -> Result<bool> {
     let branch = own_branch(&format!("meh/{name}"));
-    Ok(is_there(repo, &[&branch])? || was_put_away(repo, name)?)
+    Ok(is_there(repo, &[&branch, &came_home(name)])? || was_put_away(repo, name)?)
 }
 
 fn was_put_away(repo: &Path, name: &str) -> Result<bool> {
@@ -73,12 +73,16 @@ fn is_pushed(repo: &Path, branch: &str) -> Result<bool> {
     Ok(!follows.is_empty() || is_there(repo, &[&there])?)
 }
 
+fn named(branch: &str, title: &str) -> Option<String> {
+    let id = branch.strip_prefix("meh/").and_then(id_in)?;
+    Some(format!("meh/{id}-{}", first_words(title)?))
+}
+
 pub fn name_branch(repo: &Path, tree: &Worktree, title: &str) -> Result<Option<String>> {
-    let own = tree.branch.strip_prefix("meh/").and_then(id_in);
-    let (Some(id), Some(words)) = (own, first_words(title)) else {
+    let Some(to) = named(&tree.branch, title) else {
         return Ok(None);
     };
-    one_at_a_time(repo, || rename(repo, tree, format!("meh/{id}-{words}")))
+    one_at_a_time(repo, || rename(repo, tree, to))
 }
 
 fn rename(repo: &Path, tree: &Worktree, to: String) -> Result<Option<String>> {
@@ -95,6 +99,14 @@ fn rename(repo: &Path, tree: &Worktree, to: String) -> Result<Option<String>> {
     }
     git(repo, ["branch", "-m", "--", &now, &to])?;
     Ok(Some(to))
+}
+
+pub fn free_name(repo: &Path, now: &str, title: &str) -> Result<Option<String>> {
+    let Some(to) = named(now, title) else {
+        return Ok(None);
+    };
+    let is_known = is_pushed(repo, now)? || was_put_away(repo, now)?;
+    Ok((to != now && !is_known).then_some(to))
 }
 
 #[cfg(test)]

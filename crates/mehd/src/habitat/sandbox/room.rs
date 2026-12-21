@@ -1,3 +1,4 @@
+use crate::habitat::worktree::delete;
 use meh_proto::id::ThreadId;
 use std::{
     fs, io,
@@ -53,6 +54,26 @@ impl Room {
         self.outside().join("doors")
     }
 
+    pub fn given(&self) -> PathBuf {
+        self.outside().join("given")
+    }
+
+    pub fn has_nothing_else(&self) -> PathBuf {
+        self.outside().join("has-nothing-else")
+    }
+
+    pub fn rests(&self) {
+        for folder in [self.cache(), self.temporary(), self.given()] {
+            if let Err(error) = delete(&folder) {
+                tracing::warn!("exception.message" = %error, "couldn't delete all of a sandbox that rests");
+            }
+        }
+    }
+
+    pub fn remove(&self) -> io::Result<()> {
+        delete(&self.0)
+    }
+
     pub fn make(&self) -> io::Result<()> {
         let own = [
             self.0.clone(),
@@ -64,6 +85,7 @@ impl Room {
             self.temporary(),
             self.sockets(),
             self.doors(),
+            self.given(),
         ];
         for folder in own {
             fs::create_dir_all(&folder)?;

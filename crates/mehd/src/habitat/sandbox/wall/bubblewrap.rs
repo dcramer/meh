@@ -118,8 +118,9 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     for path in &behind.writes {
         its.writes(path);
     }
-    let doors = room.doors();
-    its.add(["--ro-bind".as_ref(), doors.as_ref(), doors.as_ref()]);
+    for path in [room.doors(), room.given()] {
+        its.add(["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
+    }
     for (key, value) in &behind.environment {
         its.add(["--setenv".as_ref(), key.as_ref(), value.as_ref()]);
     }

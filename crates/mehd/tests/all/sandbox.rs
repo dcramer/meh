@@ -1,3 +1,5 @@
+mod life;
+
 use crate::runner_updates::runs;
 use meh_link::release::Version;
 use meh_proto::id::ThreadId;

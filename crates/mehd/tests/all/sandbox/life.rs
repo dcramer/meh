@@ -1,0 +1,189 @@
+use super::{Nobody, may_make_one};
+use meh_proto::id::ThreadId;
+use mehd::{
+    git::command,
+    habitat::{
+        Habitat, NewTree, OnUnsaved, PutAway, Repo, Repos, measured,
+        sandbox::{LivesIn, OnDevice, Sandbox, make, room::Room, wall::Bubblewrap},
+    },
+    home::Home,
+    runner::{client::Runners, everywhere::Everywhere},
+    worker::WorkerError,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, RwLock},
+};
+
+struct OneProject {
+    repo: PathBuf,
+    turn: RwLock<()>,
+    work: OnceLock<PathBuf>,
+}
+
+impl Repos for OneProject {
+    fn repo_of(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
+        let stays = self.turn.read().unwrap();
+        Ok(Repo::while_it_stays(self.repo.clone(), stays))
+    }
+}
+
+impl LivesIn for OneProject {
+    fn sandbox_of(&self, _: ThreadId) -> Result<Option<PathBuf>, String> {
+        let work = self.work.get().cloned();
+        work.map(Some).ok_or_else(|| "it isn't made yet".to_owned())
+    }
+}
+
+fn git(at: &Path, args: &[&str]) -> String {
+    let own = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
+    let mut its = command();
+    let done = its.args(own).args(args).current_dir(at).output();
+    let done = done.unwrap();
+    let why = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "git {args:?}: {why}");
+    String::from_utf8(done.stdout).unwrap().trim().to_owned()
+}
+
+struct Life {
+    _folder: meh_testing::Folder,
+    repo: PathBuf,
+    everywhere: Arc<Everywhere>,
+    sandbox: Sandbox,
+}
+
+const ON_GITHUB: &str = "https://github.com/acme/api.git";
+const NOBODY_ANSWERS: &str = "http://127.0.0.1:1";
+
+fn a_life() -> Life {
+    let folder = meh_testing::Folder::new();
+    let (home, repo) = (Home(folder.join("meh")), folder.join("repo"));
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    fs::write(repo.join("readme"), "hello\n").unwrap();
+    fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "First"]);
+    git(&repo, &["remote", "add", "origin", ON_GITHUB]);
+    git(&repo, &["config", "http.proxy", NOBODY_ANSWERS]);
+    git(&repo, &["config", "user.name", "Ada"]);
+    git(&repo, &["config", "user.email", "ada@example.com"]);
+    let store = home.stores().join("acme/api.git");
+    let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
+    git(&repo, &known);
+    fs::write(repo.join(".env"), "PORT=1\n").unwrap();
+
+    let thread = ThreadId::made_at(1);
+    let room = Room::of(&home.rooms(), thread);
+    let new = NewTree {
+        repo: repo.clone(),
+        root: home.worktrees(),
+        title: "Fix race".to_owned(),
+        from: "main".to_owned(),
+    };
+    fs::create_dir_all(&new.root).unwrap();
+    let tree = make(&new, &room, &home.stores(), None).unwrap();
+    let project = Arc::new(OneProject {
+        repo: repo.clone(),
+        turn: RwLock::default(),
+        work: OnceLock::from(measured(&tree)),
+    });
+    let person = PathBuf::from(std::env::var("HOME").unwrap());
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
+    let on_device = OnDevice {
+        home: home.clone(),
+        person: person.clone(),
+        program: program.clone(),
+        wall: Arc::new(Bubblewrap { home: person }),
+        lives_in: project.clone(),
+    };
+    let on_host = Runners::new(home.clone(), program, Arc::new(Nobody));
+    let everywhere = Everywhere::new(on_host, Arc::new(on_device), Arc::new(Nobody));
+    let sandbox = Sandbox {
+        thread,
+        repos: project,
+        runtime: everywhere.runtime(),
+        tree,
+        room,
+        store,
+    };
+    Life {
+        _folder: folder,
+        repo,
+        everywhere,
+        sandbox,
+    }
+}
+
+impl Life {
+    fn at(&self) -> PathBuf {
+        self.sandbox.runs_in()
+    }
+
+    async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
+        let how = PutAway {
+            on_unsaved,
+            merged_at: None,
+        };
+        let leaving = self.sandbox.put_away(how).await.unwrap();
+        leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap"]
+async fn a_sandboxed_thread_works_rests_and_comes_back() {
+    may_make_one().await;
+    let its = a_life();
+    let habitat: &dyn Habitat = &its.sandbox;
+    assert!(habitat.is_untouched().await.unwrap());
+    assert!(habitat.opened().is_err());
+    let named = habitat.name_branch("Mend the race".to_owned()).await;
+    let named = named.unwrap().unwrap();
+    assert_eq!(named, "meh/mend-the-race");
+    let mut sandbox = its.sandbox.clone();
+    sandbox.tree.branch = named.clone();
+    let its = Life { sandbox, ..its };
+    let habitat: &dyn Habitat = &its.sandbox;
+
+    habitat.copy_in(vec![".env".to_owned()]).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(its.at().join(".env")).unwrap(),
+        "PORT=1\n"
+    );
+    fs::write(its.at().join("fix"), "fixed\n").unwrap();
+    habitat.commit_all("Fix it").await.unwrap();
+    let home = habitat.comes_back_at().await.unwrap();
+    assert_eq!(git(&its.repo, &["show", &format!("{home}:fix")]), "fixed");
+    assert_eq!(
+        git(&its.repo, &["log", "-1", "--format=%s", &named]),
+        "Fix it"
+    );
+
+    git(&its.repo, &["branch", "meh/other", &home]);
+    habitat.hears_of("meh/other".to_owned()).await.unwrap();
+    assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
+        git(&its.repo, &["rev-parse", &home])
+    });
+
+    fs::write(its.at().join("half"), "done\n").unwrap();
+    assert!(habitat.look().await.unwrap().unsaved.uncommitted);
+    assert!(!its.is_put_away(OnUnsaved::Keep).await);
+    assert!(its.at().join("half").exists());
+    assert!(its.is_put_away(OnUnsaved::Save).await);
+    assert!(!its.at().exists());
+    assert!(!habitat.has_nothing_saved().await.unwrap());
+
+    habitat.restore().await.unwrap();
+    assert_eq!(fs::read_to_string(its.at().join("half")).unwrap(), "done\n");
+    assert_eq!(fs::read_to_string(its.at().join("fix")).unwrap(), "fixed\n");
+
+    habitat.discard().await.unwrap();
+    assert!(!its.at().exists());
+    assert_eq!(
+        fs::read_dir(its._folder.join("meh/rooms")).unwrap().count(),
+        0
+    );
+    its.everywhere.shutdown_all().await;
+}

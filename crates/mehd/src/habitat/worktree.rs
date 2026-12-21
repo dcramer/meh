@@ -14,6 +14,8 @@ use crate::{
     repository::one_at_a_time,
 };
 use naming::{is_taken, new_names};
+pub(super) use put_away::{delete, is_saved, keep, move_aside};
+pub(super) use snapshot::bring_back;
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -29,7 +31,7 @@ pub use submodules::tests::Project;
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
-pub use naming::{name_branch, slug};
+pub use naming::{free_name, name_branch, slug};
 pub use put_away::{
     Leaving, comes_back_at, delete_whats_left, discard, drop_branch_merged_at, forget, put_away,
     restore,
@@ -75,7 +77,7 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     Ok(tree)
 }
 
-fn free_spot(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
+pub(super) fn free_spot(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     let base = git(
         repo,
         [
@@ -126,16 +128,20 @@ pub fn push(tree: &Worktree, passage: Option<&Passage>) -> Result<()> {
     git_with(&tree.path, args, passage).map(drop)
 }
 
-fn own_branch(branch: &str) -> String {
+pub(super) fn own_branch(branch: &str) -> String {
     format!("refs/heads/{branch}")
 }
 
-fn kept(branch: &str) -> String {
+pub(super) fn kept(branch: &str) -> String {
     format!("refs/meh/{}", own_name(branch))
 }
 
-fn uncommitted(branch: &str) -> String {
+pub(super) fn uncommitted(branch: &str) -> String {
     format!("refs/meh-uncommitted/{}", own_name(branch))
+}
+
+pub(super) fn came_home(branch: &str) -> String {
+    format!("refs/meh-home/{}", own_name(branch))
 }
 
 pub fn has_any_of(repo: &Path, trees: &[Worktree]) -> Result<bool> {

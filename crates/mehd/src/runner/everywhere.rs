@@ -6,6 +6,7 @@ use super::{
 use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
+    habitat::sandbox::Asked,
     screens::Used,
 };
 use meh_link::{
@@ -284,13 +285,6 @@ impl Everywhere {
             .await;
     }
 
-    pub async fn end_room(&self, thread: ThreadId) {
-        let runners = self.in_rooms.lock().unwrap().remove(&thread);
-        if let Some(runners) = runners {
-            runners.shutdown_all().await;
-        }
-    }
-
     pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
         Arc::new(self.clone())
     }
@@ -334,6 +328,25 @@ impl Runtime for Arc<Everywhere> {
             }
             let host = self.on_host.runtime();
             host.stop_processes(&on_host, program_match).await
+        })
+    }
+
+    fn ask_room(&self, thread: ThreadId, asked: Asked) -> Reply<'_, Value> {
+        Box::pin(async move {
+            match self.rooms.room_of(thread)? {
+                Some(_) => self.of(thread)?.ask_room(thread, asked).await,
+                None => Err("that thread has no sandbox".to_owned()),
+            }
+        })
+    }
+
+    fn end_room(&self, thread: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let runners = self.in_rooms.lock().unwrap().remove(&thread);
+            match runners {
+                Some(runners) => runners.end_all().await,
+                None => Ok(()),
+            }
         })
     }
 

@@ -18,6 +18,8 @@ impl InRoom {
     async fn starts(&self, new: New<'_>) -> Result<u32, String> {
         let room = &self.behind.room;
         let said = |error: std::io::Error| error.to_string();
+        room.make().map_err(said)?;
+        fs::create_dir_all(&self.behind.work).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
         let command = [
             self.program.clone().into(),
