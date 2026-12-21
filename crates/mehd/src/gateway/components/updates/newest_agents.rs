@@ -312,7 +312,7 @@ mod tests {
         pairing::{DeviceKind, Introduction},
     };
     use std::sync::Arc;
-    use tokio::sync::mpsc::UnboundedReceiver;
+    use tokio::sync::mpsc;
 
     const CODEX: Harness = Harness::Codex;
 
@@ -360,7 +360,7 @@ mod tests {
             *self.npm.newest.lock().unwrap() = version;
         }
 
-        fn worker(&self, id: u64, has: &str) -> UnboundedReceiver<Order> {
+        fn worker(&self, id: u64, has: &str) -> mpsc::Receiver<Order> {
             let version = AgentVersion {
                 version: has.to_owned(),
                 ..AgentVersion::default()
@@ -391,7 +391,7 @@ mod tests {
         }
     }
 
-    fn told(orders: &mut UnboundedReceiver<Order>) -> Vec<String> {
+    fn told(orders: &mut mpsc::Receiver<Order>) -> Vec<String> {
         let mut told = vec![];
         while let Ok(order) = orders.try_recv() {
             if let What::NewestAgents(order::NewestAgents { newest }) = order.what {
@@ -401,7 +401,7 @@ mod tests {
         told
     }
 
-    async fn is_asked(orders: &mut UnboundedReceiver<Order>) {
+    async fn is_asked(orders: &mut mpsc::Receiver<Order>) {
         while let Some(order) = orders.recv().await {
             if let What::Worker(order::Worker { command }) = order.what {
                 assert!(matches!(command, WorkerCommand::UpdateAgent(_)));
@@ -572,7 +572,7 @@ mod tests {
         });
         is_asked(&mut old).await;
         drop(old);
-        gateway.end_link(&mut gateway.core(), behind[0]);
+        gateway.core().end_link(behind[0]);
         assert!(updating.await.unwrap().contains_key(&behind[0]));
     }
 }

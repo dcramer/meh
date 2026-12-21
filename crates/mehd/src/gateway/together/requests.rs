@@ -44,7 +44,12 @@ mod tests {
         all.sort_by_key(|it| (it.path, it.method.to_string()));
         let lines = all.iter().map(|it| {
             let (method, path, scope) = (it.method.as_str(), it.path, it.scope.name());
-            format!("{method:<6} {path:<32} {scope:<8} {}\n", it.name)
+            let size = match it.most {
+                None => " any size".to_owned(),
+                Some(most) if most > 64 * 1024 => format!(" {} MB", most.div_ceil(1024 * 1024)),
+                Some(_) => String::new(),
+            };
+            format!("{method:<6} {path:<32} {scope:<8} {}{size}\n", it.name)
         });
         let list: String = lines.collect();
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIST);

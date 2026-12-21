@@ -193,6 +193,24 @@ impl Queue {
         })
     }
 
+    fn holds(&self, from: Option<Sender>, at: u64) -> Result<()> {
+        let by = from.is_none().then(|| self.laptop());
+        let written = Written {
+            by,
+            from,
+            asked_by: None,
+            content: vec![Block::text("One more")],
+            files: vec![],
+            seen: None,
+            saw_those_ahead: false,
+        };
+        let thread = self.home.start.id;
+        let core = &mut self.home.gateway.core();
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::hold(step, thread, id(at), written)
+        })
+    }
+
     async fn tells(&self, at: u64, words: &str) -> PutAway {
         soon(self.telling(at, words)).await.unwrap()
     }
@@ -1170,4 +1188,21 @@ async fn a_message_whose_picture_cant_be_read_isnt_sent_without_it() {
         let why = Some("What's attached can't be read.".to_owned());
         assert_eq!(queue.why_not(), [why, None]);
     }
+}
+
+#[tokio::test]
+async fn an_agent_that_never_stops_writing_leaves_room_for_what_a_person_writes() {
+    let queue = Queue::while_its_off();
+    let ends = |from: Option<Sender>, start: u64| {
+        let went = (start..).take_while(|at| queue.holds(from.clone(), *at).is_ok());
+        went.count()
+    };
+    assert_eq!(ends(Some(parent()), 1000), 50);
+    assert_eq!(ends(None, 2000), 50);
+    let why = queue.holds(None, 3000).unwrap_err().to_string();
+    assert!(why.contains("too many messages"), "{why}");
+    assert_eq!((queue.held().len(), queue.rows()), (100, 100));
+    queue.holds(None, 2000).unwrap();
+    queue.removes(1000).await.unwrap();
+    queue.holds(None, 3000).unwrap();
 }

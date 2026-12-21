@@ -53,6 +53,8 @@ fn nothing_is_gone_because_a_part_never_came() {
     home.near.reports(&home.gateway, part(&home, &all[..1]));
     home.near.reports(&home.gateway, last(&home, &all[1..2], 2));
     assert_eq!(listed(&home), known);
+    let is_linked = home.gateway.is_linked(home.near.id);
+    assert!(!is_linked, "it links again, and then says all it has");
 
     home.near.comes_back(&home.gateway);
     home.near.reports(&home.gateway, part(&home, &all[..1]));

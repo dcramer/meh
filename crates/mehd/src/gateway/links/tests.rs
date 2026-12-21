@@ -1,0 +1,122 @@
+use super::*;
+use crate::gateway::bench::{Bench, Worker};
+use meh_link::api::ask;
+
+fn watch() -> order::Watch {
+    order::Watch {
+        thread: ThreadId::made_at(1),
+        watch: true,
+    }
+}
+
+#[test]
+fn a_device_that_never_takes_its_orders_has_to_link_again() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let id = worker.id;
+    let tells = |most: usize| {
+        let mut core = gateway.core();
+        (0..most).for_each(|_| core.view().send(id, watch()));
+    };
+    tells(MOST_ORDERS / 2);
+    gateway.drop_silent();
+    assert!(gateway.is_linked(id), "that much may wait");
+    tells(MOST_ORDERS);
+    gateway.drop_silent();
+    assert!(!gateway.is_linked(id));
+
+    worker.comes_back(gateway);
+    tells(MOST_ORDERS + 1);
+    let more = gateway.core().ask(id, None, watch());
+    assert!(more.is_err_and(|error| error.is_off()));
+    assert!(!gateway.is_linked(id), "who asks doesn't try again at once");
+}
+
+#[tokio::test]
+async fn who_asks_a_device_that_owes_many_answers_waits_for_one() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let id = worker.id;
+    let asks = || gateway.core().ask(id, None, watch());
+    let mut awaited: Vec<_> = (0..MOST_AWAITED).map(|_| asks().unwrap()).collect();
+    assert!(matches!(asks(), Err(GatewayError::Busy)));
+    let reaches = || {
+        let gateway = gateway.clone();
+        let within = Duration::from_secs(5);
+        async move { gateway.reaches(None, id, watch().into(), within).await }
+    };
+    let late = meh_testing::quickly(reaches()).await;
+    assert!(matches!(
+        late,
+        Reached::Answered(Err(GatewayError::TooSlow(_)))
+    ));
+
+    assert!(worker.wasnt_asked(|_| false));
+    let what = order::Lend::nothing();
+    gateway.core().view().send(worker.id, what);
+    assert!(!worker.wasnt_asked(|what| matches!(what, What::Lend(_))));
+
+    let asking = tokio::spawn(reaches());
+    meh_testing::comes_to_rest().await;
+    awaited.pop();
+    gateway.drop_silent();
+    let order = worker.next_order().await.id;
+    worker.answers(gateway, order, &());
+    let answered = asking.await.unwrap();
+    assert!(matches!(answered, Reached::Answered(Ok(_))));
+
+    awaited.push(asks().unwrap());
+    let asking = tokio::spawn(reaches());
+    meh_testing::comes_to_rest().await;
+    gateway.unlink(worker.id, worker.link);
+    assert!(matches!(asking.await.unwrap(), Reached::Not));
+}
+
+#[test]
+fn a_device_that_says_too_many_threads_doesnt_stay_linked() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let worker = Worker::joins(gateway, 2);
+    let there = |from: usize, most: usize| {
+        let ids = (from..from + most).map(|at| ThreadId::made_at(at as u64));
+        let there = ids.map(|id| (id, There::default())).collect();
+        Report::Threads {
+            threads: BTreeMap::new(),
+            there,
+        }
+    };
+    let says = |report| {
+        gateway
+            .report(worker.id, worker.link, vec![report])
+            .unwrap()
+    };
+    assert!(says(there(0, MOST_THREADS)));
+    assert!(!says(there(MOST_THREADS, 1)));
+    assert!(!gateway.is_linked(worker.id));
+}
+
+#[tokio::test]
+async fn agents_that_never_stop_asking_hear_that_its_too_much() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let room = gateway.core().links[&worker.id].asks.clone();
+    let taken = room.acquire_many_owned(MOST_ASKS as u32).await.unwrap();
+    let asks = |ask| {
+        let what = ask::GitHubToken {}.into();
+        worker.reports(gateway, Report::Ask { ask, what });
+    };
+    asks(1);
+    drop(taken);
+    let told = loop {
+        let order = worker.next_order().await;
+        if let What::Answered(answered) = order.what {
+            break answered;
+        }
+    };
+    assert_eq!(told.ask, 1);
+    let why = told.result.unwrap_err();
+    assert!(why.to_string().contains("too many"), "{why}");
+}

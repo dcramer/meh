@@ -53,7 +53,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{broadcast::Receiver, mpsc::UnboundedReceiver},
+    sync::{broadcast::Receiver, mpsc},
 };
 
 pub(super) struct Bench {
@@ -501,7 +501,7 @@ impl Laptop {
 pub(super) struct Worker {
     pub(super) id: DeviceId,
     pub(super) link: u64,
-    pub(super) orders: UnboundedReceiver<Order>,
+    pub(super) orders: mpsc::Receiver<Order>,
 }
 
 impl Worker {

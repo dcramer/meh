@@ -194,3 +194,18 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     assert!(why(access.not_the_gateway(access.own())).contains("your gateway"));
     assert!(why(not_itself(app, app)).contains("itself"));
 }
+
+#[test]
+fn a_device_that_keeps_signing_in_keeps_its_newest_tokens() {
+    let (mut settings, mut access) = a_gateway();
+    let device = settings.joins(DeviceKind::App);
+    let other = DeviceId::made_at(9);
+    access.gives(other, "other".into());
+    for at in 0..=MOST_TOKENS {
+        access.gives(device, format!("token {at}"));
+    }
+    assert!(access.who_has("token 0").is_err());
+    for token in ["token 1", &format!("token {MOST_TOKENS}"), "other"] {
+        access.who_has(token).unwrap();
+    }
+}

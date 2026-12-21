@@ -49,7 +49,7 @@ use shared::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, MutexGuard, OnceLock, Weak},
+    sync::{Arc, MutexGuard, OnceLock},
 };
 use store::Store;
 use tokio::sync::watch;
@@ -89,6 +89,8 @@ pub enum GatewayError {
     Removed,
     #[error(transparent)]
     CantSet(#[from] CantSet),
+    #[error("the gateway has too much to do for this device right now. Try again in a moment")]
+    Busy,
     #[error("{0} took too long to answer")]
     TooSlow(String),
     #[error("{0} went offline before it answered. It may still have done it")]
@@ -141,7 +143,6 @@ struct Inner {
 }
 
 struct Core {
-    within: Weak<Inner>,
     settings: Settings,
     store: Store,
     index: Board,
@@ -244,7 +245,6 @@ impl Gateway {
             certificate: certificate.fingerprint(),
         };
         let core = Core {
-            within: Weak::new(),
             settings,
             store,
             index: Board::new(index),
@@ -258,16 +258,13 @@ impl Gateway {
             handing: None,
         };
         let name = name.to_owned();
-        let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
+        let inner = Arc::new(Inner {
             own,
             key,
             folder: dir.to_owned(),
             name,
             certificate,
-            core: Aside::new(Core {
-                within: gateway.clone(),
-                ..core
-            }),
+            core: Aside::new(core),
             worker: OnceLock::new(),
             github,
         });

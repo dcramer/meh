@@ -105,7 +105,7 @@ use meh_thread::{HadSeen, TooLate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     future::Future,
     path::{Path, PathBuf},
     pin::{Pin, pin},
@@ -124,6 +124,9 @@ pub const NO_GATEWAY: &str = "this device has no gateway";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
+const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
+const MOST_ANSWERS: usize = 1024;
+const MOST_REPORTS: usize = 1024;
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -323,7 +326,7 @@ impl Desk {
             begun: signing_in::Begun::default(),
             refused_in_sandboxes: BTreeSet::new(),
         });
-        let (reports, _) = broadcast::channel(1024);
+        let (reports, _) = broadcast::channel(MOST_REPORTS);
         let watched = Mutex::default();
         if let Some(mut chunks) = runtime.terminal_output() {
             let tell = reports.clone();
@@ -613,7 +616,7 @@ impl Desk {
             "couldn't tell other devices what they missed",
             self.0.worker.try_letters_now(),
         );
-        let (answers, given) = mpsc::unbounded_channel();
+        let (answers, given) = mpsc::channel(MOST_ANSWERS);
         let session = Session {
             desk: self.clone(),
             out: out.clone(),
@@ -653,9 +656,18 @@ impl Desk {
             threads_at_once,
         }: Sources,
     ) -> Result<(), String> {
-        let mut say_hello = true;
+        let (mut say_hello, mut after_it) = (true, AfterIt::default());
+        let mut said_last: Option<tokio::time::Instant> = None;
         loop {
             if std::mem::take(&mut say_hello) {
+                if let Some(last) = said_last {
+                    let sources = (&mut extra, &mut answers);
+                    if !pauses(last + BETWEEN_HELLOS, out, sources, &mut after_it).await {
+                        return Ok(());
+                    }
+                    updates = updates.resubscribe();
+                }
+                after_it.adds_all(&mut extra);
                 let hello = self.hello(threads_at_once)?;
                 let (load, models, quotas) = {
                     let held = self.0.held.lock().unwrap();
@@ -669,25 +681,31 @@ impl Desk {
                 let models = models.map(|models| Report::Models { models });
                 let quotas = quotas.into_iter();
                 let quotas = quotas.map(|(profile, readings)| Report::Quota { profile, readings });
-                for report in hello.into_iter().chain(load).chain(models).chain(quotas) {
+                let hello = hello.into_iter().chain(load).chain(models).chain(quotas);
+                for report in hello.chain(after_it.take()) {
                     if out.send(report).await.is_err() {
                         return Ok(());
                     }
                 }
+                said_last = Some(tokio::time::Instant::now());
             }
             let reports = tokio::select! {
                 biased;
                 () = out.closed() => return Ok(()),
                 Some(answer) = answers.recv() => {
-                    let mut reports = self.what_happened(&mut updates, watched, threads_at_once)?;
+                    let (mut reports, mut fell_behind) = self.what_happened(&mut updates, watched);
                     for _ in 0..extra.len() {
                         match extra.try_recv() {
                             Ok(report) => reports.push(report),
-                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.extend(self.hello(threads_at_once)?),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => fell_behind = true,
                             Err(_) => break,
                         }
                     }
-                    reports.push(answer);
+                    say_hello = fell_behind;
+                    match fell_behind {
+                        true => after_it.answers.push(answer),
+                        false => reports.push(answer),
+                    }
                     reports
                 }
                 update = updates.recv() => match update {
@@ -697,8 +715,12 @@ impl Desk {
                 },
                 report = extra.recv() => match report {
                     Ok(report) => {
-                        let mut reports = self.what_happened(&mut updates, watched, threads_at_once)?;
-                        reports.push(report);
+                        let (mut reports, fell_behind) = self.what_happened(&mut updates, watched);
+                        say_hello = fell_behind;
+                        match fell_behind {
+                            true => after_it.adds(report),
+                            false => reports.push(report),
+                        }
                         reports
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
@@ -717,19 +739,16 @@ impl Desk {
         &self,
         updates: &mut broadcast::Receiver<Update>,
         watched: &Mutex<HashSet<ThreadId>>,
-        threads_at_once: Option<usize>,
-    ) -> Result<Vec<Report>, String> {
+    ) -> (Vec<Report>, bool) {
         let mut reports = vec![];
         for _ in 0..updates.len() {
             match updates.try_recv() {
                 Ok(update) => reports.extend(self.describe(update, watched)),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    reports.extend(self.hello(threads_at_once)?)
-                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => return (reports, true),
                 Err(_) => break,
             }
         }
-        Ok(reports)
+        (reports, false)
     }
 
     fn describe(&self, update: Update, watched: &Mutex<HashSet<ThreadId>>) -> Vec<Report> {
@@ -1857,15 +1876,88 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
 struct Sources {
     updates: broadcast::Receiver<Update>,
     extra: broadcast::Receiver<Report>,
-    answers: mpsc::UnboundedReceiver<Report>,
+    answers: mpsc::Receiver<Report>,
     threads_at_once: Option<usize>,
+}
+
+async fn pauses(
+    until: tokio::time::Instant,
+    out: &mpsc::Sender<Report>,
+    (extra, answers): (
+        &mut broadcast::Receiver<Report>,
+        &mut mpsc::Receiver<Report>,
+    ),
+    after_it: &mut AfterIt,
+) -> bool {
+    loop {
+        let has_room = after_it.answers.len() < MOST_ANSWERS;
+        tokio::select! {
+            biased;
+            () = out.closed() => return false,
+            () = tokio::time::sleep_until(until) => return true,
+            Some(answer) = answers.recv(), if has_room => after_it.answers.push(answer),
+            report = extra.recv() => match report {
+                Ok(output @ Report::Terminal { .. }) => {
+                    if out.send(output).await.is_err() {
+                        return false;
+                    }
+                }
+                Ok(report) => after_it.adds(report),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return false,
+            },
+        }
+    }
+}
+
+fn is_in_a_hello(report: &Report) -> bool {
+    matches!(
+        report,
+        Report::Thread { .. }
+            | Report::ThreadGone { .. }
+            | Report::There { .. }
+            | Report::Info { .. }
+            | Report::Load { .. }
+            | Report::Models { .. }
+    )
+}
+
+#[derive(Default)]
+struct AfterIt {
+    reports: VecDeque<Report>,
+    answers: Vec<Report>,
+}
+
+impl AfterIt {
+    fn adds(&mut self, report: Report) {
+        if is_in_a_hello(&report) {
+            return;
+        }
+        if self.reports.len() == MOST_REPORTS {
+            self.reports.pop_front();
+        }
+        self.reports.push_back(report);
+    }
+
+    fn adds_all(&mut self, extra: &mut broadcast::Receiver<Report>) {
+        for _ in 0..extra.len() {
+            if let Ok(report) = extra.try_recv() {
+                self.adds(report);
+            }
+        }
+    }
+
+    fn take(&mut self) -> impl Iterator<Item = Report> + use<> {
+        let Self { reports, answers } = std::mem::take(self);
+        reports.into_iter().chain(answers)
+    }
 }
 
 #[derive(Clone)]
 pub struct Session {
     desk: Desk,
     out: mpsc::Sender<Report>,
-    answers: mpsc::UnboundedSender<Report>,
+    answers: mpsc::Sender<Report>,
     watched: Arc<Mutex<HashSet<ThreadId>>>,
 }
 
@@ -1909,7 +2001,8 @@ impl Session {
 
     async fn answer(&self, order: u64, result: Answer) {
         let after_what_it_changed = Report::Answer { order, result };
-        if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed) {
+        if let Err(mpsc::error::SendError(answer)) = self.answers.send(after_what_it_changed).await
+        {
             let _ = self.out.send(answer).await;
         }
     }
@@ -2174,6 +2267,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let (_session, mut reports) = desk.open(None);
+        let mut hellos = vec![];
+        while hellos.len() < 3 {
+            let report = meh_testing::soon(reports.recv()).await.unwrap();
+            if matches!(report, Report::Hello { .. }) {
+                hellos.push(tokio::time::Instant::now());
+                let load = Report::Load {
+                    load: Default::default(),
+                };
+                for _ in 0..3000 {
+                    let _ = desk.0.reports.send(load.clone());
+                }
+            }
+        }
+        for two in hellos.windows(2) {
+            assert!(two[1] - two[0] >= BETWEEN_HELLOS);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_thread_was_in_a_pause_never_comes_after_what_it_is() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let thread = with_a_thread(&desk, &folder).await;
+        let (project, was) = desk.0.worker.all().unwrap()[&thread].clone();
+        let (session, mut reports) = desk.open(None);
+        let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
+        while !is_hello(&reports.recv().await.unwrap()) {}
+        for _ in 0..3000 {
+            desk.report(Report::Thread {
+                thread,
+                project,
+                summary: Box::new(was.clone()),
+            });
+        }
+        let renamed = desk.worker().rename(thread, "New title".into());
+        renamed.await.unwrap();
+        session.answer(1, Ok(Value::Null)).await;
+        let mut title = String::new();
+        loop {
+            match reports.recv().await.unwrap() {
+                Report::Hello { threads, .. } => title = threads[&thread].1.title.clone(),
+                Report::Thread { summary, .. } => title = summary.title,
+                Report::Answer { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(title, "New title");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_terminal_that_never_stops_holds_up_no_answers() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let (session, mut reports) = desk.open(None);
+        let says = |many: usize| {
+            for at in 0..many {
+                let bytes = meh_link::pairing::Bytes(vec![b'a']);
+                let chunk = meh_link::api::TerminalChunk {
+                    at: at as u64,
+                    bytes,
+                };
+                let terminal = "one".to_owned();
+                let _ = desk.0.reports.send(Report::Terminal { terminal, chunk });
+            }
+        };
+        let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
+        while !is_hello(&reports.recv().await.unwrap()) {}
+        says(3000);
+        for order in 0..10 {
+            session.answer(order, Ok(Value::Null)).await;
+        }
+        let (mut hellos, mut answers, mut chunks) = (0, 0, 0);
+        let mut each = tokio::time::interval(Duration::from_millis(100));
+        let mut ticks = 0;
+        while ticks < 100 {
+            tokio::select! {
+                _ = each.tick() => {
+                    ticks += 1;
+                    says(100);
+                }
+                Some(report) = reports.recv() => {
+                    hellos += usize::from(is_hello(&report));
+                    answers += usize::from(matches!(report, Report::Answer { .. }));
+                    chunks += usize::from(matches!(report, Report::Terminal { .. }));
+                }
+            }
+        }
+        assert_eq!((hellos, answers), (1, 10));
+        assert!(chunks > 9000, "{chunks}");
     }
 
     #[test]

@@ -217,6 +217,38 @@ fn only_an_app_that_asked_hears_of_a_thread_thats_not_on_the_list() {
 }
 
 #[test]
+fn of_many_archived_threads_only_the_last_ones_are_listed_with_their_families() {
+    const MOST: usize = 5;
+    let mut chance = StdRng::seed_from_u64(7);
+    let mut app = App::new();
+    app.board.for_apps = ForApps::with(MOST, &app.board, now_ms());
+    let mut was_full = 0;
+    for _ in 0..2000 {
+        let at = chance.random_range(1..20);
+        match chance.random_bool(0.1) {
+            true => app.board.show(News::ThreadGone { thread: thread(at) }),
+            false => {
+                let parent = chance.random_range(1..80);
+                let (is_old, ago) = (chance.random_bool(0.9), chance.random_range(0..1000));
+                let listed = listed(|its| {
+                    its.parent = (parent < 20 && parent != at).then(|| thread(parent));
+                    if is_old {
+                        archived(ago)(its);
+                    }
+                });
+                let thread = thread(at);
+                app.board.show(News::Thread { thread, listed });
+            }
+        }
+        app.hears();
+        let anew = ForApps::with(MOST, &app.board, now_ms());
+        assert_eq!(app.board.for_apps.listed, anew.listed);
+        was_full += usize::from(anew.archived.len() > anew.listed.len());
+    }
+    assert!(was_full > 100, "{was_full}");
+}
+
+#[test]
 fn whatever_happens_an_app_that_stays_has_what_a_new_one_gets() {
     let mut chance = StdRng::seed_from_u64(7);
     let mut app = App::new();

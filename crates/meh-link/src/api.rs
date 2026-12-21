@@ -335,7 +335,7 @@ impl Listed {
         Self {
             worker,
             project,
-            summary,
+            summary: summary.in_short(),
             there: There::default(),
             status: Status::default(),
         }
@@ -350,7 +350,7 @@ impl Listed {
     }
 
     pub fn with(mut self, there: There, is_away: bool) -> Self {
-        self.there = there;
+        self.there = there.in_short();
         self.says_how_it_is(is_away);
         self
     }

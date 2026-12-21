@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
+use tokio::{runtime::Handle, sync::mpsc};
 
 const KIND: &str = "mehd-linux-x64";
 const SIZE: usize = 2 * PART + 7;
@@ -45,7 +45,7 @@ impl Place {
     }
 }
 
-async fn takes_one(gateway: Gateway, link: u64, mut orders: UnboundedReceiver<Order>) -> Vec<u8> {
+async fn takes_one(gateway: Gateway, link: u64, mut orders: mpsc::Receiver<Order>) -> Vec<u8> {
     let mut all = vec![];
     while let Some(asked) = orders.recv().await {
         let What::Worker(order::Worker { command }) = asked.what else {

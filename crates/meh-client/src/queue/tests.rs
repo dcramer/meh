@@ -98,7 +98,8 @@ fn a_thread_never_waits_for_another() {
 fn what_got_no_answer_stays_first_and_goes_again_after_a_moment() {
     let mut queue = Queue::holding([updates(true), updates(false)]);
     let offline = refused(ErrorCode::Offline);
-    for lost in [Err(ClientError::Lost), refused(ErrorCode::Moving), offline] {
+    let (moving, busy) = (refused(ErrorCode::Moving), refused(ErrorCode::Busy));
+    for lost in [Err(ClientError::Lost), moving, busy, offline] {
         let (number, change) = queue.sends_one();
         assert_eq!(change, updates(true));
         assert!(matches!(queue.went(number, lost), Went::Waits));

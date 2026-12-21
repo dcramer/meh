@@ -8,6 +8,7 @@ use crate::gateway::{
     shared::threads::Turned,
 };
 use meh_link::{
+    answer::Failure,
     api::{Listed, ThreadCommand},
     shared::State as Settings,
 };
@@ -17,6 +18,8 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use std::mem::discriminant;
+
+const MOST_FOR_A_THREAD: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Changed {
@@ -107,6 +110,11 @@ pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Op
     let mut now = before.clone();
     if !changed.shows(&mut now) {
         return Ok(None);
+    }
+    let mut others = known(step, thread);
+    others.retain(|its| !changed.is_instead_of(its));
+    if others.len() >= MOST_FOR_A_THREAD {
+        return Err(Failure::from("too many changes wait for this thread already").into());
     }
     waits(step, thread, changed)?;
     put(step, thread, now.clone())?;

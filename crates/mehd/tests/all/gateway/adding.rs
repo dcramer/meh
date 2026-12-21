@@ -181,7 +181,7 @@ pub struct ByHand {
     pub gateway: Gateway,
     pub worker: DeviceId,
     pub link: u64,
-    orders: mpsc::UnboundedReceiver<Order>,
+    orders: mpsc::Receiver<Order>,
 }
 
 impl ByHand {

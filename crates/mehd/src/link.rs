@@ -8,14 +8,13 @@ use meh_link::{
     api::{
         ErrorCode, Linked, Moved, Order, Report, Reports, THREADS_AT_ONCE, What, mcp::Links, order,
     },
-    client::{Client, ClientError},
+    client::{Client, ClientError, Patience},
 };
 use serde_json::Value;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::JoinSet};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const SLOWEST_RETRY: Duration = Duration::from_secs(30);
 const REMOVED_RETRY: Duration = Duration::from_secs(10 * 60);
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 const BATCH: usize = 100;
@@ -38,7 +37,7 @@ async fn batch(reports: &mut mpsc::Receiver<Report>) -> Option<Vec<Report>> {
     Some(batch)
 }
 
-async fn follow_orders(session: &Session, mut orders: mpsc::UnboundedReceiver<Order>) {
+async fn follow_orders(session: Session, mut orders: mpsc::Receiver<Order>) {
     while let Some(order) = orders.recv().await {
         session.take(order).await;
     }
@@ -46,9 +45,13 @@ async fn follow_orders(session: &Session, mut orders: mpsc::UnboundedReceiver<Or
 
 pub async fn stay_here(gateway: Gateway, desk: Desk) {
     desk.reach_through(Way::Here(gateway.clone()));
+    let mut patience = Patience::of_a_device();
     loop {
         let (link, orders) = gateway.link(gateway.id());
+        patience.connected();
         let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE));
+        let mut following = JoinSet::new();
+        following.spawn(follow_orders(session, orders));
         let report = async {
             while let Some(batch) = batch(&mut reports).await {
                 match gateway.report(gateway.id(), link, batch) {
@@ -63,10 +66,10 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
         };
         tokio::select! {
             () = report => {}
-            () = follow_orders(&session, orders) => {}
+            _ = following.join_next() => {}
         }
         gateway.unlink(gateway.id(), link);
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        patience.rests().await;
     }
 }
 
@@ -77,11 +80,18 @@ pub async fn stay_linked(
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
     desk.reach_through(Way::There(client.clone()));
-    let mut wait = Duration::from_secs(1);
+    let mut patience = Patience::of_a_device();
     let mut last_error = String::new();
     loop {
         let mut linked = false;
-        let ended = link(&client, &desk, &updates, &found, &mut linked).await;
+        let ended = link(
+            &client,
+            &desk,
+            &updates,
+            &found,
+            (&mut linked, &mut patience),
+        )
+        .await;
         if linked
             || matches!(
                 ended,
@@ -116,9 +126,6 @@ pub async fn stay_linked(
             Err(error) => error.to_string(),
         };
         desk.was_refused(None);
-        if linked {
-            wait = Duration::from_secs(1);
-        }
         if linked || error != last_error {
             tracing::warn!("exception.message" = %error, "lost the gateway, trying again");
             last_error = error;
@@ -126,8 +133,7 @@ pub async fn stay_linked(
         if linked {
             meh_telemetry::happened("lose the gateway").tell();
         }
-        tokio::time::sleep(wait.mul_f32(rand::random_range(0.5..1.0))).await;
-        wait = (wait * 2).min(SLOWEST_RETRY);
+        patience.rests().await;
     }
 }
 
@@ -136,7 +142,7 @@ async fn link(
     desk: &Desk,
     updates: &Updates,
     found: &(impl Fn(Vec<String>) + Sync),
-    linked: &mut bool,
+    (linked, patience): (&mut bool, &mut Patience),
 ) -> Result<(), ClientError> {
     let mut stream = client.stream::<Value>(&Links::OURS.path()).await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
@@ -145,6 +151,7 @@ async fn link(
         threads_at_once,
     } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
+    patience.connected();
     desk.was_refused(None);
     updates.reached_gateway();
     tracing::info!("linked to the gateway");

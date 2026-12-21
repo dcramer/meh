@@ -623,3 +623,30 @@ async fn a_thread_that_waits_keeps_the_habitat_it_was_written_for() {
     let came = start_comes(&mut queue.home.near).await;
     assert_eq!(came.start.habitat, Some(HabitatKind::Sandbox));
 }
+
+#[tokio::test]
+async fn new_threads_past_the_limit_are_refused_and_leave_nothing_behind() {
+    let queue = Queue::waits_to_start().await;
+    let one = queue.starting().unwrap();
+    let waits = |at: u64| {
+        let mut starting = one.clone();
+        starting.start.id = ThreadId::made_at(at);
+        let written = threads::Written {
+            by: Some(queue.laptop()),
+            from: None,
+            asked_by: None,
+            content: vec![Block::text("Go")],
+            files: vec![],
+            seen: None,
+            saw_those_ahead: false,
+        };
+        let core = &mut queue.home.gateway.core();
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::holds_start(step, starting, id(10_000 + at), written)
+        })
+    };
+    let went = (1..).take_while(|at| waits(*at).is_ok()).count();
+    assert_eq!(went + 1, 500);
+    assert_eq!(queue.home.gateway.index().starting.len(), 500);
+    assert_eq!(queue.rows(), 500);
+}

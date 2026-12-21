@@ -14,7 +14,13 @@ use meh_link::api::{
     devices::{FollowNews, GetIndex},
 };
 use meh_proto::id::DeviceId;
-use tokio::sync::broadcast::error::RecvError;
+use std::time::Duration;
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, sleep_until},
+};
+
+const BETWEEN_WHOLE_INDEXES: Duration = Duration::from_secs(5);
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -89,7 +95,16 @@ pub async fn follow_news(
     let open = OpenApp::new(&gateway, client, listener.software.clone());
     Ok(Box::pin(async move {
         let _open = open;
-        while tells(&gateway, client, &listener).await {}
+        loop {
+            let next = Instant::now() + BETWEEN_WHOLE_INDEXES;
+            if !tells(&gateway, client, &listener).await {
+                return;
+            }
+            tokio::select! {
+                () = sleep_until(next) => {}
+                () = listener.leaves() => return,
+            }
+        }
     }))
 }
 

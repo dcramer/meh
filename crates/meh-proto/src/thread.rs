@@ -1,5 +1,6 @@
 mod now;
 mod pace;
+mod short;
 mod status;
 mod stored;
 mod trail;

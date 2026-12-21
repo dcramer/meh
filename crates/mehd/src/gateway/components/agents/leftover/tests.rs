@@ -18,7 +18,7 @@ use meh_link::{
     pairing::{DeviceKind, Introduction},
 };
 use meh_proto::profile::Account;
-use tokio::{sync::mpsc::UnboundedReceiver, task::JoinHandle};
+use tokio::{sync::mpsc, task::JoinHandle};
 
 const CODEX: Harness = Harness::Codex;
 
@@ -95,7 +95,7 @@ type Changed<'a> = &'a dyn Fn(&mut WorkerInfo);
 struct Linked {
     worker: DeviceId,
     link: u64,
-    orders: UnboundedReceiver<Order>,
+    orders: mpsc::Receiver<Order>,
 }
 
 impl Linked {

@@ -1,8 +1,13 @@
 use super::*;
 use crate::gateway::{
     bench::{Bench, Laptop, Worker, with_a_thread},
-    shared::api::Software,
+    shared::api::{Software, listens},
 };
+use axum::http::HeaderMap;
+use futures_core::Stream as _;
+use meh_link::load::Load;
+use std::pin::Pin;
+use tokio::sync::watch;
 
 #[test]
 fn an_app_with_two_connections_is_online_until_both_are_gone() {
@@ -54,4 +59,32 @@ async fn a_worker_gets_only_whats_its_own() {
     assert_eq!(its.threads.keys().collect::<Vec<_>>(), [&thread]);
     assert_eq!(its.workers.keys().collect::<Vec<_>>(), [&worker]);
     assert!(asks(other.id).await.threads.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_falls_behind_gets_all_of_it_again_after_a_pause() {
+    let bench = Bench::new();
+    let (gateway, app) = (&bench.gateway, Laptop::joins(&bench.gateway));
+    let caller = gateway.lets_in(app.id, &[Scope::Member]).unwrap();
+    let its = (gateway.clone(), caller, FollowNews {});
+    let (_stays, session) = watch::channel(());
+    let headers = HeaderMap::new();
+    let open = listens(its, session, &headers, follow_news);
+    let mut said = open.await.unwrap().into_body().into_data_stream();
+    let mut wholes = vec![];
+    while wholes.len() < 3 {
+        let next = std::future::poll_fn(|context| Pin::new(&mut said).poll_next(context));
+        let said = meh_testing::soon(next).await.unwrap().unwrap();
+        if String::from_utf8_lossy(&said).contains("\"index\"") {
+            wholes.push(Instant::now());
+            for _ in 0..3000 {
+                let worker = gateway.id();
+                let load = Load::default();
+                gateway.core().view().show(News::Load { worker, load });
+            }
+        }
+    }
+    for two in wholes.windows(2) {
+        assert!(two[1] - two[0] >= BETWEEN_WHOLE_INDEXES);
+    }
 }

@@ -15,6 +15,7 @@ use super::{
     shared::{
         access::{Access, Caller, Moving, is_in, not_suspended},
         account,
+        api::Room,
         devices::Devices,
         github::GitHub,
         settings::{self, Id, StagedSettings},
@@ -37,7 +38,7 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
-use tokio::sync::{broadcast::Receiver, watch};
+use tokio::sync::{OwnedSemaphorePermit, broadcast::Receiver, watch};
 
 pub struct Components {
     pub(super) account: account::State,
@@ -587,7 +588,16 @@ impl View<'_> {
     }
 
     pub fn send(&mut self, worker: DeviceId, what: impl Into<What>) {
-        let _ = self.links.send(worker, None, what.into());
+        self.links.tell(worker, what.into());
+    }
+
+    pub fn room(&self) -> Room {
+        self.access.room()
+    }
+
+    pub fn may_ask(&self, worker: DeviceId) -> Option<OwnedSemaphorePermit> {
+        let asks = self.links.get(&worker)?.asks.clone();
+        asks.try_acquire_owned().ok()
     }
 
     pub fn link_to(&self, worker: DeviceId) -> Option<u64> {
@@ -599,8 +609,8 @@ impl View<'_> {
         if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
             return;
         }
-        let sent = self.links.send(worker, None, lent.clone().into());
-        if let Some(link) = self.links.get_mut(worker).filter(|_| sent.is_some()) {
+        let is_told = self.links.tell(worker, lent.clone().into());
+        if let Some(link) = self.links.get_mut(worker).filter(|_| is_told) {
             link.lent = Some(lent);
         }
     }
@@ -719,11 +729,9 @@ impl Core {
             self.index.index_mut().state = changed.state.clone();
             self.settings.take(changed);
         }
-        if let Some(gateway) = self.within.upgrade().map(Gateway) {
-            let out = follow::who_is_out(&mut self.view());
-            for device in out.into_iter().chain(ended) {
-                gateway.end_link(self, device);
-            }
+        let out = follow::who_is_out(&mut self.view());
+        for device in out.into_iter().chain(ended) {
+            self.end_link(device);
         }
         let is_a_device = news.iter().any(|news| matches!(news, News::Worker { .. }));
         let are_threads = news

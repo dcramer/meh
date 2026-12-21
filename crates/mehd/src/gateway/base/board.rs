@@ -1,13 +1,12 @@
+mod asked_for;
 mod listed;
 
 use crate::now_ms;
+use asked_for::AskedFor;
 use listed::ForApps;
 use meh_link::api::{Index, Listed, News, States, Threads};
 use meh_proto::id::{DeviceId, ThreadId};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Deref,
-};
+use std::{collections::BTreeMap, ops::Deref};
 use tokio::sync::{broadcast, watch};
 
 const NEWS_HELD: usize = 1024;
@@ -19,7 +18,7 @@ pub struct Board {
     news: broadcast::Sender<Heard>,
     who_may: watch::Sender<()>,
     for_apps: ForApps,
-    asked_for: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
+    asked_for: BTreeMap<DeviceId, AskedFor>,
 }
 
 impl Board {
@@ -113,11 +112,15 @@ impl Board {
         }
     }
 
-    fn tell_who_asked(&self, thread: ThreadId, listed: Option<Box<Listed>>) {
-        let who = self.asked_for.iter();
-        for (app, _) in who.filter(|(_, its)| its.contains(&thread)) {
+    fn tell_who_asked(&mut self, thread: ThreadId, listed: Option<Box<Listed>>) {
+        for (app, _) in self.asked_for.iter().filter(|(_, its)| its.has(thread)) {
             let listed = listed.clone();
             self.tell(*app, News::NotOnTheList { thread, listed });
+        }
+        if listed.is_none() {
+            self.asked_for
+                .values_mut()
+                .for_each(|its| its.forget(thread));
         }
     }
 
@@ -161,7 +164,7 @@ impl Board {
         let family = self.for_apps.family(&self.index.threads, thread);
         if self.index.apps.get(&app).is_some_and(|its| its.online) {
             let its = self.asked_for.entry(app).or_default();
-            its.extend(&family);
+            its.adds(&family);
         }
         let all = family.into_iter();
         all.map(|id| (id, self.index.threads[&id].clone()))

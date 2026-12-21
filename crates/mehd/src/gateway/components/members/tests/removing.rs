@@ -18,7 +18,7 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 use std::collections::{BTreeMap, BTreeSet};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc;
 
 type Asks = fn(&Home) -> Result<()>;
 
@@ -196,7 +196,7 @@ async fn a_suspended_device_keeps_its_threads() {
     assert!(again.index().workers[&id].gone_ms.is_some());
 }
 
-fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, UnboundedReceiver<Order>) {
+fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, mpsc::Receiver<Order>) {
     let device = Introduction {
         id: DeviceId::made_at(at),
         key: DeviceKey::generate().public(),
@@ -208,7 +208,7 @@ fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, UnboundedReceiver<O
     (id, link_on_one_machine(bench, id))
 }
 
-fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> UnboundedReceiver<Order> {
+fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<Order> {
     let (link, orders) = bench.gateway.link(worker);
     let info = WorkerInfo {
         machine: Some("one-machine".into()),

@@ -23,7 +23,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Notify, mpsc::UnboundedReceiver};
+use tokio::sync::{Notify, mpsc};
 use tower_service::Service;
 
 const TOKEN: &str = "its-token";
@@ -243,7 +243,7 @@ struct Office {
     bench: Bench,
     worker: DeviceId,
     link: u64,
-    orders: UnboundedReceiver<Order>,
+    orders: mpsc::Receiver<Order>,
     thread: ThreadId,
 }
 
@@ -336,4 +336,27 @@ fn each_route_is_listed_once_joined() {
     let both = one.and(Routes::default().relay::<StopTask, _>());
     let names: Vec<_> = both.all().iter().map(|it| it.name).collect();
     assert_eq!(names, ["KeepThread", "StopTask"]);
+}
+
+#[tokio::test]
+async fn a_request_someone_gave_up_on_takes_its_place_until_its_done() {
+    let mut office = Office::new();
+    let mut router = http::router(office.bench.gateway.clone());
+    let asking = tokio::spawn(router.call(office.stops()));
+    let (order, _) = office.order().await;
+    let room = office.bench.gateway.core().view().room();
+    let taken = || room.taken_by_all();
+    assert_eq!(taken(), 1);
+    asking.abort();
+    assert!(asking.await.is_err());
+    assert_eq!(taken(), 1);
+    let answered = Report::Answer {
+        order,
+        result: Ok(Value::Null),
+    };
+    let gateway = &office.bench.gateway;
+    gateway
+        .report(office.worker, office.link, vec![answered])
+        .unwrap();
+    meh_testing::until(async || taken(), |taken| *taken == 0).await;
 }

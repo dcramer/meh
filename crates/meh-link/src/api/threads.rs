@@ -22,6 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+const MOST_LEFT: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
 
@@ -151,6 +152,11 @@ pub struct There {
 }
 
 impl There {
+    pub fn in_short(mut self) -> Self {
+        self.left.truncate(MOST_LEFT);
+        self
+    }
+
     pub fn is_plain(&self) -> bool {
         *self == Self::default()
     }

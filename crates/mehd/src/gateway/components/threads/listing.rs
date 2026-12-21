@@ -163,10 +163,7 @@ pub fn folders_are(step: &mut Step, worker: DeviceId, its: Vec<(ThreadId, There)
             });
             continue;
         };
-        let now = Listed {
-            there,
-            ..was.clone()
-        };
+        let now = was.clone().with(there, was.status.is_away);
         let now = now.on(thread, index.workers.get(&worker));
         if now != *was {
             let of = |its: &Listed| (its.there.branch.clone(), its.there.pushed.clone());

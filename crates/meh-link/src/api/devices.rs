@@ -20,6 +20,9 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+const MOST_PROBLEMS: usize = 50;
+const LONGEST_PROBLEM: usize = 4 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetIndex {}
 
@@ -98,6 +101,14 @@ pub struct WorkerInfo {
 }
 
 impl WorkerInfo {
+    pub fn in_short(mut self) -> Self {
+        self.problems.truncate(MOST_PROBLEMS);
+        for problem in &mut self.problems {
+            problem.truncate(problem.floor_char_boundary(LONGEST_PROBLEM));
+        }
+        self
+    }
+
     pub fn takes_messages(&self) -> bool {
         self.online || self.update.is_restarting
     }

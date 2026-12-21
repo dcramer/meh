@@ -61,6 +61,10 @@ impl<T: Serialize> Listener<T> {
     pub async fn hears(&self, message: &T) -> bool {
         self.out.send(event(message)).await.is_ok()
     }
+
+    pub async fn leaves(&self) {
+        self.out.closed().await;
+    }
 }
 
 struct Received(mpsc::Receiver<Event>);

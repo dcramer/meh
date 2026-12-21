@@ -190,7 +190,7 @@ fn is_worth_waiting(error: &ClientError, has_begun: bool) -> bool {
     let is_busy = matches!(
         error,
         ClientError::Refused {
-            code: ErrorCode::TooSlow,
+            code: ErrorCode::TooSlow | ErrorCode::Busy,
             ..
         }
     );
@@ -221,7 +221,7 @@ async fn save(
         told: None,
         has_begun: false,
     };
-    let mut patience = Patience::default();
+    let mut patience = Patience::of_an_app();
     let mut gives_up = Instant::now() + GIVES_UP_AFTER;
     loop {
         let had = its.part.at;

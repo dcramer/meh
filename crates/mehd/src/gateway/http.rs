@@ -7,7 +7,7 @@ use super::{
         access,
         api::{
             Admitted, LARGEST_BODY, Routes, Sent, event as sent, hears_the_answer_while_sending,
-            let_in, problem, stream,
+            if_theres_room, let_in, problem, stream,
         },
         streams::hand_on,
     },
@@ -52,7 +52,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
@@ -64,6 +64,7 @@ use extract::{Json, Path, Query};
 
 const QUIET: Duration = Duration::from_secs(15);
 const PONG: Duration = Duration::from_secs(20);
+const MOST_CONNECTIONS: usize = 2048;
 const STRANGERS: Limits = Limits {
     from_one_address: 64,
     from_everywhere: 256,
@@ -92,6 +93,7 @@ impl GatewayError {
             Self::Offline(_) => ErrorCode::Offline,
             Self::Moving(_) => ErrorCode::Moving,
             Self::Moved(_) => ErrorCode::Moved,
+            Self::Busy => ErrorCode::Busy,
             Self::TooSlow(_) | Self::CutOff(_) => ErrorCode::TooSlow,
             Self::Worker(failure) => match failure.kind {
                 FailureKind::NoThread => ErrorCode::NoThread,
@@ -205,6 +207,7 @@ pub fn router(gateway: Gateway) -> Router {
         .merge(routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
+        .layer(from_fn_with_state(gateway.clone(), if_theres_room))
         .layer(from_fn(hears_the_answer_while_sending))
         .layer(from_fn(traced))
         .with_state(gateway)
@@ -426,7 +429,7 @@ async fn reports(
     gateway.hears(worker, link, reports).map(Json)
 }
 
-async fn answers(mut encrypted: Encrypted, router: Router) {
+async fn answers(mut encrypted: Encrypted, router: Router, room: Arc<Semaphore>) {
     let mut server = auto::Builder::new(TokioExecutor::new());
     server
         .http2()
@@ -435,6 +438,9 @@ async fn answers(mut encrypted: Encrypted, router: Router) {
         .keep_alive_interval(QUIET)
         .keep_alive_timeout(PONG);
     loop {
+        let Ok(place) = room.clone().acquire_owned().await else {
+            return;
+        };
         let (connection, _) = encrypted.accept().await;
         let (guest, router) = (connection.guest().clone(), router.clone());
         let answers = service_fn(move |mut request: axum::http::Request<Incoming>| {
@@ -443,6 +449,7 @@ async fn answers(mut encrypted: Encrypted, router: Router) {
         });
         let server = server.clone();
         tokio::spawn(async move {
+            let _place = place;
             let connection = TokioIo::new(connection);
             let ended = server.serve_connection_with_upgrades(connection, answers);
             if let Err(error) = ended.await {
@@ -467,6 +474,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let tls = TlsAcceptor::from(Arc::new(tls));
     let strangers = Strangers::new(STRANGERS);
+    let room = Arc::new(Semaphore::new(MOST_CONNECTIONS));
     let mut listening = vec![];
     for address in addresses {
         let encrypted = encrypt(
@@ -475,7 +483,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
             Some(strangers.clone()),
         )?;
         listening.push(encrypted.address);
-        tokio::spawn(answers(encrypted, router(gateway.clone())));
+        tokio::spawn(answers(encrypted, router(gateway.clone()), room.clone()));
     }
     Ok(listening)
 }

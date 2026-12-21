@@ -1,5 +1,6 @@
 mod live;
 mod relay;
+mod room;
 #[cfg(test)]
 mod tests;
 mod unread;
@@ -13,6 +14,8 @@ pub use relay::{
     DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, asks, asks_about,
     comes_back, relayed, tells, where_it_runs, words,
 };
+use room::Place;
+pub use room::{Room, if_theres_room};
 pub use unread::hears_the_answer_while_sending;
 
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
@@ -34,7 +37,7 @@ use meh_link::{
     },
     listen::Guest,
 };
-use std::{any::TypeId, io};
+use std::{any::TypeId, io, sync::Arc};
 use tokio::{sync::watch, task::JoinHandle};
 use tracing::{Instrument, Span};
 
@@ -46,6 +49,7 @@ pub struct Listed {
     pub path: &'static str,
     pub scope: Scope,
     pub name: &'static str,
+    pub most: Option<usize>,
 }
 
 impl Listed {
@@ -55,6 +59,7 @@ impl Listed {
             path: E::PATH,
             scope: E::SCOPE,
             name: E::NAME,
+            most: (!E::SENDS_A_FILE).then_some(E::MOST),
         }
     }
 }
@@ -245,14 +250,21 @@ where
         caller,
         mut until_out,
     } = let_in(&gateway, &parts, &[E::SCOPE])?;
+    let place = parts.extensions.get::<Arc<Place>>().cloned();
     let device = caller.device();
     let is_out = async {
         let _ = until_out.changed().await;
         gateway.why_its_out(device)
     };
     tokio::pin!(is_out);
+    let room = gateway.with(|core| core.view().room());
+    let room = room.for_body(&parts.headers, E::MOST).await?;
     let asked = unless(&mut is_out, read(Request::from_parts(parts, body))).await?;
     let work = does(gateway.clone(), caller, asked);
+    let work = async move {
+        let _holds = (place, room);
+        work.await
+    };
     let work = tokio::spawn(work.in_current_span());
     heard(is_out, work).await
 }

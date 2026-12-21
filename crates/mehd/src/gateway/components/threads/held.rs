@@ -22,6 +22,10 @@ use meh_proto::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+const MOST_FOR_A_THREAD: usize = 100;
+const MOST_IN_ALL: usize = 2000;
+const MOST_BYTES_OF_FILES: u64 = 1024 * 1024 * 1024;
+
 pub struct Written {
     pub by: Option<DeviceId>,
     pub from: Option<Sender>,
@@ -218,12 +222,38 @@ fn joins(
     })
 }
 
+fn has_room(step: &Step, thread: ThreadId, written: &Written, files: &[File]) -> Result<()> {
+    let is_an_agents = written.from.is_some();
+    let share = if is_an_agents { 2 } else { 1 };
+    let counts = |its: &&HeldMessage| !is_an_agents || its.from.is_some();
+    let its = of(step.index(), thread).iter().filter(counts).count();
+    let all = step.index().held_messages.values().flatten();
+    let refused = |why: &str| Err(Failure::from(why).into());
+    if its >= MOST_FOR_A_THREAD / share {
+        return refused(
+            "too many messages wait for this thread already. Try again once it has them",
+        );
+    }
+    if all.filter(counts).count() >= MOST_IN_ALL / share {
+        return refused("too many messages wait for devices already. Try again once some arrived");
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    let new: u64 = files.iter().map(|file| file.bytes.len() as u64).sum();
+    if store::bytes_of_held_files(step.tx())? + new > MOST_BYTES_OF_FILES / share as u64 {
+        return refused("too many files wait for devices already. Try again once some arrived");
+    }
+    Ok(())
+}
+
 pub fn hold(step: &mut Step, thread: ThreadId, id: MessageId, written: Written) -> Result<()> {
     let (now_ms, mut written) = (step.now_ms(), written);
     let files = std::mem::take(&mut written.files);
     if of(step.index(), thread).iter().any(|its| its.id == id) {
         return Ok(());
     }
+    has_room(step, thread, &written, &files)?;
     changes(step, thread, |all| {
         joins(all, now_ms, (thread, id), written);
         Ok(())

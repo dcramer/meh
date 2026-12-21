@@ -35,7 +35,10 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use ways::{Way, Ways};
 
+mod patience;
 mod ways;
+
+pub use patience::Patience;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
@@ -139,7 +142,7 @@ impl ClientError {
             Self::Refused { code, .. } => {
                 matches!(
                     code,
-                    ErrorCode::Moving | ErrorCode::Offline | ErrorCode::TooSlow
+                    ErrorCode::Moving | ErrorCode::Offline | ErrorCode::TooSlow | ErrorCode::Busy
                 )
             }
             _ => false,

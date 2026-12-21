@@ -494,6 +494,7 @@ fn a_no_is_told_from_no_answer() {
         ErrorCode::Failed,
         ErrorCode::Offline,
         ErrorCode::TooSlow,
+        ErrorCode::Busy,
     ] {
         assert_eq!(Outcome::from(refused(unsure)), Outcome::Unsure);
     }

@@ -258,7 +258,7 @@ impl Gateway {
         let core = &mut self.core();
         core.moves(Moving::Done(to.clone()));
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            let _ = core.send(worker, None, order::Moved { to: to.clone() });
+            core.view().send(worker, order::Moved { to: to.clone() });
         }
         core.index.show(News::Moved { to });
     }

@@ -36,10 +36,10 @@ async fn who_reads_slowly_gets_everything_again_and_holds_up_nobody() {
     let mut quickly = quick.follow(FollowNews {}).await.unwrap();
     let mut index = Index::default();
     index.apply(soon(quickly.next()).await.unwrap());
-    let words = "a device says a lot ".repeat(500);
+    let words = "a device says a lot ".repeat(100);
     for round in 0..ROUNDS {
         let says = |at| WorkerInfo {
-            problems: vec![format!("{round} {at} {words}")],
+            problems: vec![format!("{round} {at} {words}"); 5],
             ..WorkerInfo::default()
         };
         let reports = (0..AT_ONCE).map(|at| Report::Info { info: says(at) });

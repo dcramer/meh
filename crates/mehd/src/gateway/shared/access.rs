@@ -4,7 +4,10 @@ mod tests;
 
 pub use challenges::Challenges;
 
-use crate::gateway::{GatewayError, Result, shared::signing_in::random};
+use crate::gateway::{
+    GatewayError, Result,
+    shared::{api::Room, signing_in::random},
+};
 use challenges::Used;
 use meh_link::{
     api::{Hidden, Moved, Scope, members::SignIn, proof_of_key},
@@ -20,6 +23,7 @@ use std::{
 use tokio::sync::watch;
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+const MOST_TOKENS: usize = 16;
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +98,7 @@ pub struct Access {
     used_challenges: Used,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
+    room: Room,
 }
 
 impl Access {
@@ -106,6 +111,7 @@ impl Access {
             used_challenges: Used::default(),
             tokens: HashMap::new(),
             sessions: HashMap::new(),
+            room: Room::default(),
         }
     }
 
@@ -144,6 +150,12 @@ impl Access {
     pub fn gives(&mut self, device: DeviceId, token: String) -> Duration {
         let now = Instant::now();
         self.tokens.retain(|_, (_, until)| *until > now);
+        let its = self.tokens.iter().filter(|(_, (its, _))| *its == device);
+        if its.clone().count() >= MOST_TOKENS {
+            let oldest = its.min_by_key(|(_, (_, until))| *until);
+            let oldest = oldest.map(|(token, _)| token.clone());
+            oldest.and_then(|token| self.tokens.remove(&token));
+        }
         self.tokens.insert(token, (device, now + TOKEN_LIFE));
         TOKEN_LIFE
     }
@@ -166,6 +178,10 @@ impl Access {
         self.tokens
             .retain(|_, (device, _)| is_in(settings, *device));
         self.sessions.retain(|device, _| is_in(settings, *device));
+    }
+
+    pub fn room(&self) -> Room {
+        self.room.clone()
     }
 
     pub fn own(&self) -> DeviceId {

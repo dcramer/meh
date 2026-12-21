@@ -4,10 +4,13 @@ use crate::gateway::{
     base::kept::{KeptKind, keep},
 };
 use meh_link::{
+    answer::Failure,
     api::{HeldMessage, News, Starting},
     shared::Where,
 };
 use meh_proto::id::{DeviceId, MessageId, ThreadId};
+
+const MOST: usize = 500;
 
 pub fn starting(view: &View, thread: ThreadId) -> Option<Starting> {
     view.index().starting.get(&thread).cloned()
@@ -47,6 +50,10 @@ pub fn holds_start(
     written: held::Written,
 ) -> Result<()> {
     let thread = starting.start.id;
+    if step.index().starting.len() >= MOST {
+        let why = "too many new threads wait for a device already";
+        return Err(Failure::from(why).into());
+    }
     put(step, thread, Some(starting))?;
     held::hold(step, thread, message, written)
 }

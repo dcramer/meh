@@ -295,7 +295,8 @@ pub fn isnt_decided(error: &ClientError) -> bool {
         ClientError::Unreachable { .. } | ClientError::Moved(_) => true,
         ClientError::Refused { code, .. } => matches!(
             code,
-            ErrorCode::Moving
+            ErrorCode::Busy
+                | ErrorCode::Moving
                 | ErrorCode::Moved
                 | ErrorCode::SignedOut
                 | ErrorCode::NotPaired

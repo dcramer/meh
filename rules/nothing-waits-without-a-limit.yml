@@ -1,0 +1,17 @@
+id: nothing-waits-without-a-limit
+language: rust
+severity: error
+message: >-
+  What waits between the gateway and a device has a limit, or one that never reads fills the memory. Use mpsc::channel,
+  and say what happens when it's full.
+files:
+  - 'crates/mehd/src/gateway.rs'
+  - 'crates/mehd/src/gateway/**'
+  - 'crates/mehd/src/desk.rs'
+  - 'crates/mehd/src/link.rs'
+ignores: ['**/tests.rs', '**/tests/**']
+rule:
+  any: [kind: identifier, kind: type_identifier]
+  regex: '^(unbounded_channel|UnboundedSender|UnboundedReceiver)$'
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }

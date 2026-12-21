@@ -278,3 +278,23 @@ test('a new reason a thread waits for you, or a new kind of item, is not treated
     [],
   );
 });
+
+test('nothing between the gateway and a device waits without a limit', () => {
+  const code = 'fn a() { let (out, orders) = mpsc::unbounded_channel(); }';
+  each(
+    [
+      ['links.rs', code],
+      [DEEPER, 'struct A { out: mpsc::UnboundedSender<Order> }'],
+      ['../desk.rs', code],
+      ['../link.rs', 'async fn a(orders: UnboundedReceiver<Order>) {}'],
+    ],
+    ['nothing-waits-without-a-limit'],
+  );
+  each(
+    [
+      ['links.rs', 'fn a() { let (out, orders) = mpsc::channel(MOST_ORDERS); }'],
+      ['../rpc.rs', code],
+    ],
+    [],
+  );
+});

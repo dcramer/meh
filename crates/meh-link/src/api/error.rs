@@ -29,6 +29,7 @@ pub enum ErrorCode {
     DeviceTooOld,
     Offline,
     TooSlow,
+    Busy,
     Moving,
     Moved,
     Failed,
@@ -58,6 +59,7 @@ impl ErrorCode {
             Self::Moved => 421,
             Self::Suspended => 423,
             Self::TooOld => 426,
+            Self::Busy => 429,
             Self::Failed => 500,
             Self::Offline | Self::Moving => 503,
             Self::TooSlow => 504,
@@ -71,13 +73,14 @@ impl ErrorCode {
             404 | 405 => Self::UnknownRequest,
             423 => Self::Suspended,
             426 => Self::TooOld,
+            429 => Self::Busy,
             500.. => Self::Failed,
             _ => Self::Refused,
         }
     }
 
     pub fn is_certain(self) -> bool {
-        self.status() < 500
+        self.status() < 500 && self != Self::Busy
     }
 
     pub fn needs_a_newer_gateway(self) -> bool {

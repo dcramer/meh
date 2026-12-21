@@ -8,11 +8,16 @@ use crate::gateway::{
     base::kept::{KeptKind, keep},
     shared::{access::is_in, threads::Turned},
 };
-use meh_link::api::{HeldAnswer, Index, Listed, News, NotSent};
+use meh_link::{
+    answer::Failure,
+    api::{HeldAnswer, Index, Listed, News, NotSent},
+};
 use meh_proto::{
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
+
+const MOST_FOR_A_THREAD: usize = 100;
 
 pub fn waiting_answers(index: &Index, thread: ThreadId) -> &[HeldAnswer] {
     index.held_answers.get(&thread).map_or(&[], Vec::as_slice)
@@ -91,6 +96,9 @@ pub fn hold_answer(
     let before = before.ok_or(GatewayError::NoThread)?.clone();
     let mut all = waiting_answers(step.index(), thread).to_vec();
     all.retain(|its| its.question != answer.question);
+    if all.len() >= MOST_FOR_A_THREAD {
+        return Err(Failure::from("too many answers wait for this thread already").into());
+    }
     all.push(answer.clone());
     keeps(step, thread, all)?;
     if before.summary.question != Some(answer.question) {

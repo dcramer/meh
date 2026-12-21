@@ -3,6 +3,16 @@ use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ARCHIVED_STAYS_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const MOST_ARCHIVED: usize = 1000;
+const TOO_MANY: usize = 5000;
+
+type PutAway = (u64, ThreadId);
+
+fn put_away(thread: ThreadId, listed: &Listed) -> Option<PutAway> {
+    let summary = &listed.summary;
+    let at_ms = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
+    summary.archived.is_some().then_some((at_ms, thread))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Belongs {
@@ -21,11 +31,15 @@ impl Belongs {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ForApps {
+    most_archived: usize,
     listed: BTreeSet<ThreadId>,
     below: BTreeMap<ThreadId, BTreeSet<ThreadId>>,
     alike: BTreeMap<(ProjectId, ProfileId), BTreeSet<ThreadId>>,
+    archived: BTreeSet<PutAway>,
+    oldest: Option<PutAway>,
+    are_too_many: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -36,10 +50,24 @@ pub struct Changed {
 
 impl ForApps {
     pub fn of(index: &Index, now_ms: u64) -> Self {
-        let mut all = Self::default();
+        Self::with(MOST_ARCHIVED, index, now_ms)
+    }
+
+    fn with(most_archived: usize, index: &Index, now_ms: u64) -> Self {
+        let mut all = Self {
+            most_archived,
+            listed: BTreeSet::new(),
+            below: BTreeMap::new(),
+            alike: BTreeMap::new(),
+            archived: BTreeSet::new(),
+            oldest: None,
+            are_too_many: false,
+        };
         for (thread, listed) in &index.threads {
             all.joins(*thread, Belongs::of(listed));
+            all.archived.extend(put_away(*thread, listed));
         }
+        all.oldest = all.oldest_that_stays();
         all.settle(index, index.threads.keys().copied(), now_ms);
         all
     }
@@ -76,8 +104,12 @@ impl ForApps {
         was: Option<&Listed>,
         is: Option<&Listed>,
     ) -> Vec<ThreadId> {
+        let was_put_away = was.and_then(|its| put_away(thread, its));
+        let is_put_away = is.and_then(|its| put_away(thread, its));
+        let moved = self.is_put_away(was_put_away, is_put_away);
         let (was, is) = (was.map(Belongs::of), is.map(Belongs::of));
         let mut around = vec![thread];
+        around.extend(moved);
         if was != is {
             let both = || was.into_iter().chain(is);
             around.extend(both().filter_map(|its| its.parent));
@@ -93,6 +125,28 @@ impl ForApps {
             around.extend(alike.iter().filter_map(|its| self.newest(*its)));
         }
         around
+    }
+
+    fn oldest_that_stays(&self) -> Option<PutAway> {
+        self.archived
+            .iter()
+            .rev()
+            .nth(self.most_archived - 1)
+            .copied()
+    }
+
+    fn is_put_away(&mut self, was: Option<PutAway>, is: Option<PutAway>) -> Vec<ThreadId> {
+        if was == is {
+            return vec![];
+        }
+        if let Some(was) = was {
+            self.archived.remove(&was);
+        }
+        self.archived.extend(is);
+        let before = self.oldest;
+        self.oldest = self.oldest_that_stays();
+        let either = before.into_iter().chain(self.oldest);
+        either.map(|(_, thread)| thread).collect()
     }
 
     pub fn settle(
@@ -123,6 +177,12 @@ impl ForApps {
                 }
             }
         }
+        let are_too_many = self.listed.len() > TOO_MANY;
+        if are_too_many && !self.are_too_many {
+            let listed = self.listed.len();
+            tracing::error!(listed, "every app gets far more threads than anyone reads");
+        }
+        self.are_too_many = are_too_many;
         changed
     }
 
@@ -134,11 +194,12 @@ impl ForApps {
         let Some(listed) = index.threads.get(&thread) else {
             return false;
         };
-        let summary = &listed.summary;
-        let archived_ms = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
-        summary.archived.is_none()
-            || summary.pinned
-            || archived_ms.saturating_add(ARCHIVED_STAYS_MS) > now_ms
+        let Some(put_away) = put_away(thread, listed) else {
+            return true;
+        };
+        let is_recent = put_away.0.saturating_add(ARCHIVED_STAYS_MS) > now_ms;
+        listed.summary.pinned
+            || (is_recent && self.oldest.is_none_or(|oldest| put_away >= oldest))
             || index.notifications.unread.contains_key(&thread)
             || self.is_what_new_ones_start_like(thread, listed)
     }

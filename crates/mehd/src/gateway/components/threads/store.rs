@@ -154,6 +154,11 @@ pub fn put_held_files(tx: &Tx, message: MessageId, files: &[File]) -> Stored<()>
     Ok(put_files(tx, &message.to_string(), files)?)
 }
 
+pub fn bytes_of_held_files(tx: &Tx) -> Stored<u64> {
+    let all = "SELECT coalesce(sum(length(bytes)), 0) FROM held_files";
+    Ok(tx.query_row(all, [], |row| row.get::<_, i64>(0))? as u64)
+}
+
 pub fn held_files_go_to(tx: &Tx, now: MessageId, before: MessageId) -> Stored<()> {
     let go = "UPDATE held_files SET message = ?1 WHERE message = ?2";
     tx.execute(go, [now.to_string(), before.to_string()])?;

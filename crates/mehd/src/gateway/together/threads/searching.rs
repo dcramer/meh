@@ -27,6 +27,7 @@ pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc:
         let wanted = threads.filter(|its| search.project.is_none_or(|only| only == its.project));
         wanted.map(|listed| listed.worker).collect()
     });
+    let left = out.clone();
     for worker in devices {
         let (gateway, by, search) = (gateway.clone(), by.clone(), search.clone());
         let out = out.clone();
@@ -53,7 +54,13 @@ pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc:
             };
             let _ = out.send(results).await;
         };
-        tokio::spawn(asking.in_current_span());
+        let (gives_up, asking) = (left.clone(), asking.in_current_span());
+        tokio::spawn(async move {
+            tokio::select! {
+                () = asking => {}
+                () = gives_up.closed() => {}
+            }
+        });
     }
     answers
 }

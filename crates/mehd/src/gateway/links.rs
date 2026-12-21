@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use super::{
     Core, Gateway, GatewayError, Result,
     shared::{
@@ -24,22 +27,44 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     ops::Deref,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{mpsc, oneshot},
-    time::sleep,
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
+    time::{sleep, sleep_until, timeout_at},
 };
 
 const TICK: Duration = Duration::from_secs(5);
-const MOST_THREADS: usize = 500_000;
+const MOST_THREADS: usize = 100_000;
+const MOST_ORDERS: usize = 10_000;
+const MOST_AWAITED: usize = 1024;
+const MOST_ASKS: usize = 1024;
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
+
+pub type Orders = mpsc::Receiver<Order>;
+
+struct Incomplete;
+
+pub(super) struct Awaited {
+    reply: oneshot::Sender<Answer>,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.awaited.close();
+    }
+}
 
 pub(super) struct Link {
     pub(super) id: u64,
     pub(super) as_one_that: mcp::Links,
-    orders: mpsc::UnboundedSender<Order>,
-    pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
+    orders: mpsc::Sender<Order>,
+    is_stuck: bool,
+    pub(super) asks: Arc<Semaphore>,
+    pub(super) pending: HashMap<u64, Awaited>,
+    awaited: Arc<Semaphore>,
     heard: Instant,
     pub(super) lent: Option<order::Lend>,
     pub(super) unreadable: BTreeSet<String>,
@@ -70,18 +95,26 @@ impl Links {
         self.last
     }
 
-    fn puts_together(&mut self, worker: DeviceId, mut report: Report) -> Option<Report> {
-        let link = self.all.get_mut(&worker)?;
+    fn puts_together(
+        &mut self,
+        worker: DeviceId,
+        mut report: Report,
+    ) -> std::result::Result<Option<Report>, Incomplete> {
+        let Some(link) = self.all.get_mut(&worker) else {
+            return Ok(None);
+        };
         match &mut report {
             Report::Threads { threads, there } => {
                 let known = link.aside.threads.len() + threads.len();
                 let folders = link.aside.there.len() + there.len();
-                if known.max(folders) <= MOST_THREADS {
-                    link.aside.parts += 1;
-                    link.aside.threads.append(threads);
-                    link.aside.there.append(there);
+                if known.max(folders) > MOST_THREADS {
+                    tracing::error!(%worker, known, folders, "a device has too many threads");
+                    return Err(Incomplete);
                 }
-                return None;
+                link.aside.parts += 1;
+                link.aside.threads.append(threads);
+                link.aside.there.append(there);
+                return Ok(None);
             }
             Report::Hello {
                 threads,
@@ -93,7 +126,7 @@ impl Links {
                 if aside.parts != *parts {
                     let came = aside.parts;
                     tracing::error!(%worker, came, parts, "only some of a device's threads came");
-                    return None;
+                    return Err(Incomplete);
                 }
                 threads.append(&mut aside.threads);
                 there.append(&mut aside.there);
@@ -101,15 +134,14 @@ impl Links {
             }
             _ => {}
         }
-        Some(report)
+        Ok(Some(report))
     }
 
-    pub(super) fn send(
-        &mut self,
-        worker: DeviceId,
-        device: Option<DeviceId>,
-        what: What,
-    ) -> Option<oneshot::Receiver<Answer>> {
+    pub(super) fn tell(&mut self, worker: DeviceId, what: What) -> bool {
+        self.order(worker, None, what).is_some()
+    }
+
+    fn order(&mut self, worker: DeviceId, device: Option<DeviceId>, what: What) -> Option<u64> {
         let id = self.next();
         let link = self.all.get_mut(&worker)?;
         let traceparent = meh_telemetry::here();
@@ -119,23 +151,59 @@ impl Links {
             traceparent,
             what,
         };
-        link.orders.send(order).ok()?;
+        if link.is_stuck {
+            return None;
+        }
+        if link.orders.try_send(order).is_err() {
+            link.is_stuck = true;
+            tracing::error!(%worker, "a device doesn't take its orders");
+            return None;
+        }
+        Some(id)
+    }
+
+    pub(super) fn ask(
+        &mut self,
+        worker: DeviceId,
+        device: Option<DeviceId>,
+        what: What,
+        place: OwnedSemaphorePermit,
+    ) -> Option<oneshot::Receiver<Answer>> {
+        let id = self.order(worker, device, what)?;
         let (reply, wait) = oneshot::channel();
-        link.pending.insert(id, reply);
+        let awaited = Awaited {
+            reply,
+            _place: place,
+        };
+        self.all.get_mut(&worker)?.pending.insert(id, awaited);
         Some(wait)
     }
 
     pub(super) fn answers(&mut self, worker: DeviceId, order: u64, result: Answer) {
         let link = self.all.get_mut(&worker);
-        if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {
-            let _ = reply.send(result);
+        if let Some(awaited) = link.and_then(|link| link.pending.remove(&order)) {
+            let _ = awaited.reply.send(result);
         }
     }
 
     fn forget_who_gave_up(&mut self, worker: DeviceId) {
         if let Some(link) = self.all.get_mut(&worker) {
-            link.pending.retain(|_, reply| !reply.is_closed());
+            link.forget_who_gave_up();
         }
+    }
+
+    fn places(&mut self, worker: DeviceId) -> Option<Arc<Semaphore>> {
+        let link = self.all.get_mut(&worker)?;
+        if link.awaited.available_permits() == 0 {
+            link.forget_who_gave_up();
+        }
+        Some(link.awaited.clone())
+    }
+}
+
+impl Link {
+    fn forget_who_gave_up(&mut self) {
+        self.pending.retain(|_, its| !its.reply.is_closed());
     }
 }
 
@@ -148,14 +216,39 @@ impl Deref for Links {
 }
 
 impl Core {
-    pub(super) fn send(
+    pub(super) fn ask(
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
         what: impl Into<What>,
     ) -> Result<oneshot::Receiver<Answer>> {
-        let sent = self.links.send(worker, device, what.into());
-        sent.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))
+        let places = self.links.places(worker);
+        let places = places.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))?;
+        let place = places.try_acquire_owned();
+        let place = place.map_err(|_| GatewayError::Busy)?;
+        self.ask_from(place, worker, device, what.into())
+    }
+
+    fn ask_from(
+        &mut self,
+        place: OwnedSemaphorePermit,
+        worker: DeviceId,
+        device: Option<DeviceId>,
+        what: What,
+    ) -> Result<oneshot::Receiver<Answer>> {
+        if let Some(wait) = self.links.ask(worker, device, what, place) {
+            return Ok(wait);
+        }
+        if self.links.get(&worker).is_some_and(|link| link.is_stuck) {
+            self.end_link(worker);
+        }
+        Err(GatewayError::Offline(self.device_name(worker)))
+    }
+
+    pub(super) fn end_link(&mut self, worker: DeviceId) {
+        if self.links.all.remove(&worker).is_some() {
+            devices::disconnected(self, worker);
+        }
     }
 }
 
@@ -183,18 +276,14 @@ fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Op
 }
 
 impl Gateway {
-    pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
+    pub fn link(&self, worker: DeviceId) -> (u64, Orders) {
         self.links_as(worker, mcp::Links::OURS)
     }
 
-    pub fn links_as(
-        &self,
-        worker: DeviceId,
-        as_one_that: mcp::Links,
-    ) -> (u64, mpsc::UnboundedReceiver<Order>) {
+    pub fn links_as(&self, worker: DeviceId, as_one_that: mcp::Links) -> (u64, Orders) {
         let mut core = self.core();
         let id = core.links.next();
-        let (orders, received) = mpsc::unbounded_channel();
+        let (orders, received) = mpsc::channel(MOST_ORDERS);
         if !is_in(core.settings.state(), worker) {
             return (id, received);
         }
@@ -202,7 +291,10 @@ impl Gateway {
             id,
             as_one_that,
             orders,
+            is_stuck: false,
+            asks: Arc::new(Semaphore::new(MOST_ASKS)),
             pending: HashMap::new(),
+            awaited: Arc::new(Semaphore::new(MOST_AWAITED)),
             heard: Instant::now(),
             lent: None,
             unreadable: BTreeSet::new(),
@@ -226,14 +318,7 @@ impl Gateway {
         {
             return;
         }
-        self.end_link(&mut core, worker);
-    }
-
-    pub(super) fn end_link(&self, core: &mut Core, worker: DeviceId) {
-        if core.links.all.remove(&worker).is_none() {
-            return;
-        }
-        devices::disconnected(core, worker);
+        core.end_link(worker);
     }
 
     pub async fn ticks(self) {
@@ -251,10 +336,12 @@ impl Gateway {
     }
 
     pub fn drop_silent(&self) {
-        let silent = |link: &Link| link.heard.elapsed() > WORKER_SILENCE;
+        let silent = |link: &Link| link.is_stuck || link.heard.elapsed() > WORKER_SILENCE;
         let gone: Vec<_> = {
-            let core = self.core();
+            let mut core = self.core();
             core.store.empty_log_again();
+            let links = core.links.all.values_mut();
+            links.for_each(Link::forget_who_gave_up);
             core.links
                 .iter()
                 .filter(|(_, l)| silent(l))
@@ -272,17 +359,23 @@ impl Gateway {
             Some(current) if current.id == link => current.heard = Instant::now(),
             _ => return Ok(false),
         }
-        let mut reports = reports.into_iter();
-        let taken = reports.try_for_each(|report| match report {
-            Report::Answer { order, result } => {
+        let mut taken = Ok(());
+        for report in reports {
+            if let Report::Answer { order, result } = report {
                 core.links.answers(worker, order, result);
-                Ok(())
+                continue;
             }
-            report => match core.links.puts_together(worker, report) {
-                Some(report) => reports::take(self, &mut core, worker, report),
-                None => Ok(()),
-            },
-        });
+            let Ok(report) = core.links.puts_together(worker, report) else {
+                core.end_link(worker);
+                return Ok(false);
+            };
+            if let Some(report) = report {
+                taken = reports::take(self, &mut core, worker, report);
+            }
+            if taken.is_err() {
+                break;
+            }
+        }
         drop(core);
         reports::keep_readings(self, read);
         taken.map(|()| true)
@@ -321,6 +414,29 @@ impl Gateway {
         }
     }
 
+    async fn place_with(
+        &self,
+        worker: DeviceId,
+        until: tokio::time::Instant,
+    ) -> Result<OwnedSemaphorePermit> {
+        let (places, name) = {
+            let mut core = self.core();
+            (core.links.places(worker), core.device_name(worker))
+        };
+        let Some(places) = places else {
+            return Err(GatewayError::Offline(name));
+        };
+        if let Ok(place) = places.clone().try_acquire_owned() {
+            return Ok(place);
+        }
+        tracing::warn!(%worker, "a device owes so many answers that others wait");
+        match timeout_at(until, places.acquire_owned()).await {
+            Ok(Ok(place)) => Ok(place),
+            Ok(Err(_)) => Err(GatewayError::Offline(name)),
+            Err(_) => Err(GatewayError::TooSlow(name)),
+        }
+    }
+
     pub(super) async fn reaches(
         &self,
         by: Option<DeviceId>,
@@ -328,17 +444,23 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Reached {
+        let until = tokio::time::Instant::now() + within;
+        let place = match self.place_with(device, until).await {
+            Ok(place) => place,
+            Err(GatewayError::Offline(_)) => return Reached::Not,
+            Err(error) => return Reached::Answered(Err(error)),
+        };
         let sent = {
             let mut core = self.core();
             if let Some(why) = starts_one_in_the_wrong_place(&core.index, device, &what) {
                 return Reached::Answered(Err(why.into()));
             }
-            core.send(device, by, what)
+            core.ask_from(place, device, by, what)
         };
         let Ok(wait) = sent else {
             return Reached::Not;
         };
-        let answer = self.answer_within(device, wait, within).await;
+        let answer = self.answer_unless(device, wait, sleep_until(until)).await;
         answer.map_or(Reached::Lost, Reached::Answered)
     }
 
@@ -362,26 +484,18 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Result<Value> {
+        let until = tokio::time::Instant::now() + within;
+        let place = self.place_with(worker, until).await?;
         let wait = {
             let mut core = self.core();
             let wrong = starts_one_in_the_wrong_place(&core.index, worker, &what);
             wrong.map_or(Ok(()), Err)?;
-            core.send(worker, device.into(), what)?
+            core.ask_from(place, worker, device.into(), what)?
         };
-        match self.answer_within(worker, wait, within).await {
+        match self.answer_unless(worker, wait, sleep_until(until)).await {
             Some(answer) => answer,
             None => Err(GatewayError::CutOff(self.core().device_name(worker))),
         }
-    }
-
-    pub(super) async fn answer_within(
-        &self,
-        worker: DeviceId,
-        wait: oneshot::Receiver<Answer>,
-        within: Duration,
-    ) -> Option<Result<Value>> {
-        let gives_up = tokio::time::sleep(within);
-        self.answer_unless(worker, wait, gives_up).await
     }
 
     pub(super) async fn answer_unless(

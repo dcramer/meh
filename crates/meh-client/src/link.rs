@@ -43,12 +43,11 @@ const FRAMES_WAITING: usize = 2;
 
 mod absence;
 mod fake;
-mod patience;
 mod surroundings;
 
 use absence::Absence;
 pub use fake::{BoxFuture, Fake, Pretends, unavailable};
-pub use patience::Patience;
+pub use meh_link::client::Patience;
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
@@ -401,7 +400,7 @@ impl Link {
                 Since::Start => (0, None),
                 Since::Newest(after) => (after, Some(TURNS_AT_FIRST)),
             };
-            let mut patience = Patience::default();
+            let mut patience = Patience::of_an_app();
             loop {
                 let asked = FollowThread {
                     thread,
@@ -501,7 +500,7 @@ impl Link {
             Peer::Fake(fake) => return self.hands_on(fake.follow_terminal(device, &terminal)),
         };
         self.following(move |out| async move {
-            let (mut after, mut patience) = (0, Patience::default());
+            let (mut after, mut patience) = (0, Patience::of_an_app());
             loop {
                 let asked = FollowTerminal {
                     device,
@@ -738,7 +737,7 @@ impl Link {
 }
 
 async fn stay(client: &Client, out: &UnboundedSender<Told>) {
-    let mut patience = Patience::default();
+    let mut patience = Patience::of_an_app();
     let mut absence = Absence::new(out.clone());
     while !out.is_closed() {
         let ended = listen(client, out, &mut patience, &mut absence).await;

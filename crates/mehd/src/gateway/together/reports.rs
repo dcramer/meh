@@ -24,7 +24,7 @@ use crate::{
     log_error, now_ms,
 };
 use meh_link::{
-    answer::read,
+    answer::{Failure, read},
     api::{
         KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid, ask,
         order,
@@ -73,8 +73,9 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             });
             threads::are_being_listed(&mut core.view(), false);
             let left = left?;
-            if !left.is_empty() {
-                tokio::spawn(asks_for_trails(gateway.clone(), worker, left));
+            let link = core.view().link_to(worker);
+            if let Some(link) = link.filter(|_| !left.is_empty()) {
+                tokio::spawn(asks_for_trails(gateway.clone(), (worker, link), left));
             }
         }
         Report::Info { mut info } => {
@@ -108,8 +109,15 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             log_error("couldn't save which models a device has", saved);
         }
         Report::Ask { ask, what } => {
+            let Some(place) = core.view().may_ask(worker) else {
+                let why = "too many agents on this device ask at once. Try again later";
+                let result = Err(Failure::from(why));
+                core.view().send(worker, order::Answered { ask, result });
+                return Ok(());
+            };
             let gateway = gateway.clone();
             tokio::spawn(async move {
+                let _place = place;
                 let result = for_agents::answers(&gateway, worker, what).await;
                 let answered = order::Answered { ask, result };
                 gateway.with(|core| core.view().send(worker, answered));
@@ -130,8 +138,11 @@ fn in_one(info: &mut WorkerInfo) -> Option<BTreeMap<ThreadId, There>> {
     (!info.threads.tells_of_each).then(|| its.of_each())
 }
 
-async fn asks_for_trails(gateway: Gateway, worker: DeviceId, left: Vec<ThreadId>) {
+async fn asks_for_trails(gateway: Gateway, (worker, link): (DeviceId, u64), left: Vec<ThreadId>) {
     for thread in left {
+        if gateway.with(|core| core.view().link_to(worker)) != Some(link) {
+            return;
+        }
         let what = order::Trail { thread }.into();
         let told = gateway.ask_device(None, worker, None, what, GIVES_UP_AFTER);
         let trail = match told.await.map(read::<order::Trail>) {
@@ -180,6 +191,7 @@ fn take_in(
         remotes: &info.projects.remotes,
     };
     projects::heard(step, reported, now_called)?;
+    info = info.in_short();
     (info.online, info.gone_ms) = (true, None);
     connectors::cleaned(&mut info, step.settings());
     place::forget_where_its_not_chosen(step.settings(), worker, &mut info);

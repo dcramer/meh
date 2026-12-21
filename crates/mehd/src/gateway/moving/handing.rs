@@ -56,7 +56,7 @@ impl Gateway {
         let (_goes_on, given_up) = oneshot::channel();
         let wait = {
             let mut core = self.core();
-            let wait = core.send(worker, Some(self.0.own), what)?;
+            let wait = core.ask(worker, Some(self.0.own), what)?;
             core.handing = Some(Handing {
                 to: worker,
                 database,
