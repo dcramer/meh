@@ -1,7 +1,13 @@
-experimental = ["setup-scripts"]
+experimental = ["setup-scripts", "wrapper-scripts"]
 
 [scripts.setup.room]
 command = { command-line = "scripts/room-for-tests.sh", relative-to = "workspace-root" }
+
+[scripts.setup.group]
+command = { command-line = "scripts/group-for-tests.sh", relative-to = "workspace-root" }
+
+[scripts.wrapper.one-test]
+command = { command-line = "scripts/one-test.sh 1000", relative-to = "workspace-root" }
 
 [profile.default]
 fail-fast = false
@@ -12,7 +18,8 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [[profile.default.scripts]]
 platform = { host = "cfg(unix)" }
 filter = "all()"
-setup = "room"
+setup = ["room", "group"]
+run-wrapper = "one-test"
 
 [[profile.default.overrides]]
 filter = 'binary(all) & test(/^harness::claude::(only|headers|an)_|^harness::hearing::/)'
