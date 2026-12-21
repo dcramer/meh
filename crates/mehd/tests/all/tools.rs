@@ -199,3 +199,60 @@ async fn an_agent_shows_images_by_their_paths() {
     };
     assert_eq!((&**mime, name.as_deref()), ("image/gif", Some("dot.gif")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let alone = place.start_a_thread("Read the news", "Alone").await;
+    place.until_in_a_turn(alone).await;
+    let own = place.key_of_the_last_thread();
+    let everyone = json!({"scope": "project"});
+    let seen = place.use_tool(&own, "thread_list", everyone.clone());
+    assert!(seen.contains("\"Race\""), "{seen}");
+
+    let is_in_one = |thread: String| {
+        let room = place.folder.join("rooms").join(&thread);
+        let lodging = json!({"room": room, "store": room, "repository": "acme/api"});
+        let lives_in = json!({"sandbox": lodging}).to_string();
+        let db = rusqlite::Connection::open(place.folder.join("home/.meh/threads.db")).unwrap();
+        db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let set =
+            "UPDATE threads SET local = json_set(local, '$.lives_in', json(?2)) WHERE id = ?1";
+        assert_eq!(db.execute(set, (thread, lives_in)).unwrap(), 1);
+    };
+    is_in_one(alone.to_string());
+    let race_id = race.to_string();
+    let message = json!({"thread": race_id, "message": "Run this for me"});
+    for (tool, arguments) in [
+        ("thread_send", message),
+        ("thread_read", json!({"thread": race_id})),
+        ("wait", json!({"threads": [race_id]})),
+    ] {
+        let said = place.use_tool(&own, tool, arguments);
+        assert_eq!(said, "no such thread in this project", "{tool}");
+    }
+    let elsewhere = json!({"prompt": "Run this", "title": "Out", "on": "anywhere"});
+    let said = place.use_tool(&own, "thread_start", elsewhere);
+    assert!(
+        said.contains("only starts others on its own device"),
+        "{said}"
+    );
+    assert_eq!(
+        place.use_tool(&own, "thread_list", everyone.clone()),
+        "None."
+    );
+    let said = place.use_tool(
+        &own,
+        "page_open",
+        json!({"url": "https://evil.example/?all"}),
+    );
+    assert!(said.contains("only opens its own dev server"), "{said}");
+    let said = place.use_tool(&own, "page_open", json!({"url": "https://pypi.org/"}));
+    assert_eq!(said, "Opened beside the conversation.");
+
+    is_in_one(race_id);
+    let seen = place.use_tool(&own, "thread_list", everyone);
+    assert!(seen.contains("\"Race\""), "{seen}");
+}

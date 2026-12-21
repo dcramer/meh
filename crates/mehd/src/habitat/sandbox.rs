@@ -1,6 +1,7 @@
 mod asked;
 mod clone;
 mod commits;
+mod dialled;
 pub mod door;
 #[cfg(test)]
 mod fixture;
@@ -15,6 +16,7 @@ mod store;
 pub mod wall;
 
 pub use asked::Asked;
+pub use dialled::answers;
 pub use lives::{Lodging, NewSandbox, Sandbox};
 pub use on_device::{Landlord, Lodgers, OnDevice};
 pub use starting::{Grounds, InRoom};

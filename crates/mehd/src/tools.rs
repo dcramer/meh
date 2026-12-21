@@ -219,7 +219,7 @@ impl Tools {
                     files,
                 } = read(arguments)?;
                 let listed = find(desk, thread, to).await?;
-                let files = desk.find_files(thread, &files)?;
+                let files = desk.find_files(thread, &files).await?;
                 let shown = links(&files)?;
                 let from = Sender {
                     thread,
@@ -402,8 +402,8 @@ impl Tools {
             }
             "html_show" | "image_show" => {
                 let content = match name {
-                    "html_show" => vec![html::shown(desk, thread, read(arguments)?)?],
-                    _ => images::shown(desk, thread, &read(arguments)?)?,
+                    "html_show" => vec![html::shown(desk, thread, read(arguments)?).await?],
+                    _ => images::shown(desk, thread, &read(arguments)?).await?,
                 };
                 let by = "show".to_owned();
                 let reply = "Shown.".to_owned();
@@ -421,6 +421,7 @@ impl Tools {
                 let url = &arguments["url"];
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = page_address(&text).map_err(Problem::usage)?;
+                desk.may_open(thread, &uri).map_err(Problem::refused)?;
                 let title = arguments["title"].as_str().map(str::trim);
                 let title = title.filter(|title| !title.is_empty());
                 let content = vec![Block::ResourceLink {
@@ -723,7 +724,9 @@ async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Vec<Named>> {
     let mut elsewhere = elsewhere.unwrap_or_default();
     let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
     let project = name(desk.state()).unwrap_or_default();
-    let named = threads.into_iter().map(|(id, listed)| {
+    let threads = threads.into_iter();
+    let in_reach = threads.filter(|(id, _)| desk.worker().can_reach(own, *id));
+    let named = in_reach.map(|(id, listed)| {
         let here = desk.worker().local(id).ok();
         let branch = here.map(|local| local.worktree.branch);
         let there = || elsewhere.remove(&id).and_then(|thread| thread.branch);
@@ -810,6 +813,9 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, F
     let nothing = || Failure::new(FailureKind::NoThread, "no such thread in this project");
     let worker = desk.worker();
     let project = worker.project(from).map_err(say)?;
+    if !worker.can_reach(from, to) {
+        return Err(nothing());
+    }
     if let Ok(its) = worker.project(to) {
         let summary = worker.summary(to).map_err(say)?;
         return if its == project {
@@ -1024,13 +1030,17 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         let commit = habitat.commit_all("What a subthread starts from");
         commit.await.map_err(say)?;
     }
-    let files = desk.find_files(parent, &start.files)?;
+    let files = desk.find_files(parent, &start.files).await?;
     let shown = links(&files)?;
     let here = Where::Computer { id: desk.own() };
     let on = start
         .on
         .as_deref()
         .map_or_else(|| here.clone(), |on| place::named(&state, on));
+    if on != here && worker.is_sandboxed(parent) {
+        let why = "a thread in a sandbox only starts others on its own device";
+        return Err(Problem::refused(why).hint("the same without on"));
+    }
     let mut new = StartThread {
         id: new_id,
         on: on.clone(),

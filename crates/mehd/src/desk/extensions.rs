@@ -7,6 +7,7 @@ pub(in crate::desk) use tidying::keep_only;
 
 use super::Desk;
 use crate::{
+    habitat::LivesIn,
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -30,7 +31,6 @@ use std::{
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 pub const FOR: &str = "MEH_FOR";
-const CODE: &str = "code";
 const DATA: &str = "data";
 const CACHE: &str = "cache";
 const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
@@ -150,9 +150,18 @@ impl Desk {
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
         let (all, folder) = (self.home().extensions(), here::folder_of(&state, id));
-        let root = all.join(CODE).join(here::code_of(id)).join(mark);
-        let data = all.join(DATA).join(thread.to_string()).join(&folder);
-        let cache = all.join(CACHE).join(folder);
+        let root = self
+            .home()
+            .code_of_extensions()
+            .join(here::code_of(id))
+            .join(mark);
+        let (data, cache) = match self.worker().local(thread).map_err(say)?.lives_in {
+            LivesIn::Host => {
+                let data = all.join(DATA).join(thread.to_string()).join(&folder);
+                (data, all.join(CACHE).join(folder))
+            }
+            LivesIn::Sandbox(lodging) => (lodging.room.cache(), lodging.room.cache()),
+        };
         let ready = Ready {
             root,
             data,
@@ -179,7 +188,11 @@ impl Desk {
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {
-            root: all.join(CODE).join(here::code_of(id)).join(mark),
+            root: self
+                .home()
+                .code_of_extensions()
+                .join(here::code_of(id))
+                .join(mark),
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,

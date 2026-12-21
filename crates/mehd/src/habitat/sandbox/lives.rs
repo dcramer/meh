@@ -8,8 +8,8 @@ use super::{
 use crate::{
     git::Result as Done,
     habitat::{
-        Habitat, Leaving, Look, NewTree, OnUnsaved, Pushed, PutAway, Question, Reply, Repos,
-        Restored,
+        Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, PutAway, Question, Reply,
+        Repos, Restored, Taken,
         worktree::{self, Worktree},
     },
     passage::Passage,
@@ -19,7 +19,7 @@ use crate::{
     way::Way,
     worker::WorkerError,
 };
-use meh_link::api::Commits;
+use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -44,6 +44,8 @@ pub struct Sandbox {
     pub tree: Worktree,
     pub lodging: Lodging,
 }
+
+const ASKED_WHILE_IT_RESTS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
 type Outcome<T> = Result<T, WorkerError>;
 
@@ -99,6 +101,10 @@ impl Sandbox {
         let tree = self.tree.clone();
         let asked = self.runtime.ask_room(self.thread, Asked { tree, what });
         serde_json::from_value(asked.await.map_err(WorkerError::Agent)?).map_err(agent)
+    }
+
+    fn is_awake(&self) -> bool {
+        self.runtime.rooms_awake().contains(&self.thread)
     }
 
     async fn in_repo<T, E>(
@@ -193,11 +199,26 @@ impl Habitat for Sandbox {
     }
 
     fn opened(&self) -> Result<PathBuf, WorkerError> {
-        Err(agent("that can't be opened in a sandbox"))
+        Err(agent("that doesn't work in a sandbox yet"))
     }
 
     fn ask(&self, question: Question) -> Reply<'_, Value> {
-        Box::pin(self.inside(Inside::Question { question }))
+        Box::pin(async move {
+            if !self.is_awake()
+                && let Some(said) = self.lodging.room.has_last_said()
+                && let Some((_, answer)) = said.into_iter().find(|(asked, _)| *asked == question)
+            {
+                return Ok(answer);
+            }
+            self.inside(Inside::Question { question }).await
+        })
+    }
+
+    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
+        Box::pin(async move {
+            let taken = self.inside(Inside::TakeOut { file }).await?;
+            Ok(Result::map(taken, |Bytes(bytes)| Taken::Copied(bytes)))
+        })
     }
 
     fn look(&self) -> Reply<'_, Look> {
@@ -295,6 +316,30 @@ impl Habitat for Sandbox {
             })
             .await?;
             self.inside(Inside::CopyIn { from, files }).await
+        })
+    }
+
+    fn rests(&self) -> Reply<'_, bool> {
+        Box::pin(async move {
+            if !self.is_awake() {
+                return Ok(false);
+            }
+            let mut said = vec![];
+            if self.is_there() {
+                for question in ASKED_WHILE_IT_RESTS {
+                    let asked = Inside::Question {
+                        question: question.clone(),
+                    };
+                    said.push((question, self.inside(asked).await?));
+                }
+            }
+            self.lodging.room.keeps_what_it_said(&said).map_err(agent)?;
+            let rests = self.runtime.rest_room(self.thread).await;
+            let rests = rests.map_err(WorkerError::Agent)?;
+            if !rests {
+                self.lodging.room.wakes().map_err(agent)?;
+            }
+            Ok(rests)
         })
     }
 

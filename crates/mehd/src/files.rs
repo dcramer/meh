@@ -52,6 +52,16 @@ impl Names {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CanSee {
+    Everything,
+    OnlyItsOwn,
+}
+
+fn one_of_many(kind: &str) -> String {
+    format!("{kind}-{:x}", rand::random::<u64>())
+}
+
 fn make(folder: &Path) -> io::Result<()> {
     DirBuilder::new()
         .recursive(true)
@@ -85,13 +95,35 @@ impl Files {
         self.of(thread).join(parcel.to_string())
     }
 
-    pub fn share(&self, thread: ThreadId, with: &str, path: &Path) -> io::Result<PathBuf> {
+    pub fn keep(&self, thread: ThreadId, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        let folder = self.of(thread).join(one_of_many("from-it"));
+        make(&folder)?;
+        let path = folder.join(name);
+        std::fs::write(&path, bytes)?;
+        Ok(path)
+    }
+
+    pub fn share(
+        &self,
+        thread: ThreadId,
+        with: &str,
+        path: &Path,
+        can_see: CanSee,
+    ) -> io::Result<PathBuf> {
+        let name = path.file_name().unwrap_or_default();
         if !self.0.canonicalize().is_ok_and(|all| path.starts_with(all)) {
-            return Ok(path.to_owned());
+            if can_see == CanSee::Everything {
+                return Ok(path.to_owned());
+            }
+            let folder = self.of(thread).join(with).join(one_of_many("copy"));
+            make(&folder)?;
+            let own = folder.join(name);
+            std::fs::copy(path, &own)?;
+            return Ok(own);
         }
         let from = path.parent().and_then(Path::file_name).unwrap_or_default();
         let folder = self.of(thread).join(with).join(from);
-        let own = folder.join(path.file_name().unwrap_or_default());
+        let own = folder.join(name);
         make(&folder)?;
         match std::fs::hard_link(path, &own) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
@@ -104,7 +136,7 @@ impl Files {
     }
 
     pub fn coming(&self) -> io::Result<Coming> {
-        let folder = self.0.join(format!("coming-{:x}", rand::random::<u64>()));
+        let folder = self.0.join(one_of_many("coming"));
         make(&folder)?;
         Ok(Coming(folder))
     }
@@ -179,6 +211,22 @@ pub fn as_paths(content: Vec<Block>) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_gets_a_copy_of_what_it_couldnt_see() {
+        let folder = meh_testing::Folder::new();
+        let files = Files::new(folder.join("files"));
+        make(&files.0).unwrap();
+        let thread = ThreadId::made_at(1);
+        let path = folder.canonicalize().unwrap().join("notes");
+        std::fs::write(&path, "mine").unwrap();
+        let open = files.share(thread, "m", &path, CanSee::Everything);
+        assert_eq!(open.unwrap(), path);
+        let own = files.share(thread, "m", &path, CanSee::OnlyItsOwn).unwrap();
+        assert!(own.starts_with(files.of(thread)) && own.ends_with("notes"));
+        std::fs::write(&own, "changed").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+    }
     use base64::prelude::*;
 
     #[test]

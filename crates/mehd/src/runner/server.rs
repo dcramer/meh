@@ -112,6 +112,7 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
         }
     };
     if let Some(door) = args.door {
+        relay::is_dialled_from(door.with_file_name(relay::DIALLED));
         relay::leads_to(door).await?;
     }
     let listener = match args.part {

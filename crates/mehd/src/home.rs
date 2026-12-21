@@ -48,6 +48,9 @@ impl Home {
     pub fn sign_ins_of_sandboxes(&self) -> PathBuf {
         self.accounts().join("sandboxes")
     }
+    pub fn code_of_extensions(&self) -> PathBuf {
+        self.extensions().join("code")
+    }
     pub fn extensions(&self) -> PathBuf {
         self.0.join("extensions")
     }

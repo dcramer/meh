@@ -83,6 +83,7 @@ struct Opened {
 
 fn room(of: Harness, account: &Account) -> Lodger {
     Lodger {
+        port: None,
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
         repository: "acme/api".to_owned(),

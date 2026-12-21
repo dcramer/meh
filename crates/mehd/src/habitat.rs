@@ -1,6 +1,7 @@
 mod host;
 mod question;
 pub mod sandbox;
+mod taken;
 #[cfg(test)]
 mod tests;
 mod worktree;
@@ -18,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::RwLockReadGuard,
 };
+pub use taken::{NotTaken, Taken, read_up_to};
 pub use worktree::{
     Leaving, Look, OnUnsaved, Worktree, delete_whats_left, has_any_of, slug, start_chat,
 };
@@ -34,6 +36,7 @@ pub trait Habitat: Send + Sync {
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;
+    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>>;
 
     fn look(&self) -> Reply<'_, Look>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
@@ -45,6 +48,7 @@ pub trait Habitat: Send + Sync {
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>>;
     fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()>;
 
+    fn rests(&self) -> Reply<'_, bool>;
     fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>>;
     fn restore(&self) -> Reply<'_, Restored>;
     fn forget(&self) -> Reply<'_, ()>;

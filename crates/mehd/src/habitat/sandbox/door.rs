@@ -83,6 +83,7 @@ pub trait Keeper: Send + Sync {
 }
 
 pub struct Lodger {
+    pub port: Option<u16>,
     pub thread: ThreadId,
     pub profile: ProfileId,
     pub repository: String,

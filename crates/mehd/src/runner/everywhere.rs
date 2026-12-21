@@ -27,6 +27,7 @@ use tokio::{
 };
 
 const MOST_UNREAD: usize = 1024;
+const NO_COMMANDS: &str = "commands of extensions don't work in a sandbox yet";
 const NOT_ITS_OWN: &str = "that's another thread";
 
 pub trait ItsRoom: Starts {
@@ -85,10 +86,12 @@ impl HostCall for OnlyFor {
     }
 
     fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
-        match self.is_it(thread) {
-            true => self.host.run_command(thread, asked),
-            false => Box::pin(async { Err(NOT_ITS_OWN.into()) }),
-        }
+        drop(asked);
+        let why = match self.is_it(thread) {
+            true => NO_COMMANDS,
+            false => NOT_ITS_OWN,
+        };
+        Box::pin(async { Err(why.to_owned()) })
     }
 
     fn call_done(&self, thread: ThreadId, call_id: CallId) {
@@ -346,6 +349,22 @@ impl Runtime for Arc<Everywhere> {
             match self.rooms.room_of(thread)? {
                 Some(_) => self.of(thread)?.ask_room(thread, asked).await,
                 None => Err("that thread has no sandbox".to_owned()),
+            }
+        })
+    }
+
+    fn rooms_awake(&self) -> Vec<ThreadId> {
+        let all = self.in_rooms().into_iter();
+        all.filter(|(_, runners)| runners.is_running())
+            .map(|(thread, _)| thread)
+            .collect()
+    }
+
+    fn rest_room(&self, thread: ThreadId) -> Reply<'_, bool> {
+        Box::pin(async move {
+            match self.rooms.room_of(thread)? {
+                Some(_) => Ok(self.runners_of(thread)?.rests().await),
+                None => Ok(false),
             }
         })
     }

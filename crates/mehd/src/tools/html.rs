@@ -16,6 +16,7 @@ const CONVERSATION: u32 = 700;
 const NARROWEST: u32 = 240;
 const WIDEST: u32 = 1600;
 const TALLEST_FRAME: u32 = 2000;
+const MOST_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct Written {
@@ -48,15 +49,12 @@ pub struct Check {
 }
 
 impl Written {
-    fn read(self, desk: &Desk, thread: ThreadId) -> problem::Result<String> {
+    async fn read(self, desk: &Desk, thread: ThreadId) -> problem::Result<String> {
         let html = match (self.html, self.file) {
             (Some(html), None) => html,
             (None, Some(file)) => {
-                let found = desk.find_files(thread, std::slice::from_ref(&file))?;
-                let read = found
-                    .first()
-                    .map(|found| std::fs::read_to_string(&found.path));
-                let read = read.and_then(Result::ok);
+                let read = desk.read_file(thread, &file, MOST_BYTES).await?;
+                let read = String::from_utf8(read.bytes).ok();
                 read.ok_or_else(|| Problem::usage(format!("{file} isn't text")))?
             }
             _ => return Err(Problem::usage("give either html or file")),
@@ -68,19 +66,19 @@ impl Written {
     }
 }
 
-pub fn shown(desk: &Desk, thread: ThreadId, show: Show) -> problem::Result<Block> {
+pub async fn shown(desk: &Desk, thread: ThreadId, show: Show) -> problem::Result<Block> {
     let title = show.title.filter(|title| !title.is_empty());
     Ok(Block::Resource {
         uri: format!("meh://shown/{}", title.as_deref().unwrap_or("untitled")),
         mime: "text/html".to_owned(),
-        data: Data::Text(show.page.read(desk, thread)?),
+        data: Data::Text(show.page.read(desk, thread).await?),
     })
 }
 
 pub async fn check(desk: &Desk, thread: ThreadId, check: Check) -> problem::Result<Vec<Value>> {
     let width = check.width.unwrap_or(CONVERSATION);
     let page = Page {
-        html: check.page.read(desk, thread)?,
+        html: check.page.read(desk, thread).await?,
         width: width.clamp(NARROWEST, WIDEST),
         is_dark: matches!(check.theme, Theme::Dark),
     };

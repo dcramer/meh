@@ -1,4 +1,5 @@
 use super::{
+    dialled::DialledIn,
     door::{Keys, RoomDoor},
     on_device::Landlord,
     room::Room,
@@ -10,6 +11,7 @@ use crate::{
     harness::{model_service::GetsToItsModels, on_device},
     home::Home,
     internet::Internet,
+    log_error,
     processes::Environment,
     runner::{
         SignInSpec, StartSession,
@@ -48,6 +50,7 @@ struct Opened {
     door: RoomDoor,
     port: u16,
     relays_to: Option<PathBuf>,
+    _dialled: Option<DialledIn>,
 }
 
 pub struct InRoom {
@@ -99,12 +102,17 @@ impl InRoom {
         self.room.make().map_err(said)?;
         let keys = Keys::kept_in(&self.room.keys()).map_err(said)?;
         let way = self.grounds.wall.opens(&self.room).map_err(said)?;
+        let dialled = way.dialled_at.zip(lodger.port).and_then(|(at, port)| {
+            let opened = DialledIn::open(port, &at);
+            log_error("couldn't lead to what a sandbox serves", opened)
+        });
         let internet = self.grounds.internet.clone();
         let door = RoomDoor::open(way.listens, lodger, keys, landlord.clone(), internet);
         let its = Arc::new(Opened {
             door,
             port: way.port,
             relays_to: way.relays_to,
+            _dialled: dialled,
         });
         *opened = Some(its.clone());
         Ok(its)
@@ -140,6 +148,7 @@ impl InRoom {
         fs::create_dir_all(&files)?;
         let mut reads = toolchains(&grounds.person);
         reads.extend([grounds.program.clone(), grounds.home.stores(), files]);
+        reads.push(grounds.home.code_of_extensions());
         reads.extend(grounds.agents.iter().cloned());
         reads.retain(|path| path.exists());
         let mut writes = vec![];
@@ -160,6 +169,7 @@ impl InRoom {
     async fn starts(&self, new: New<'_>) -> Result<u32, String> {
         let opened = self.door()?;
         self.room.make().map_err(said)?;
+        self.room.wakes().map_err(said)?;
         fs::create_dir_all(&self.work).map_err(said)?;
         let behind = self.behind(&opened).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;

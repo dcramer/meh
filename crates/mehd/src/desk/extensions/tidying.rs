@@ -1,4 +1,4 @@
-use super::{CACHE, CODE, DATA, ONE_AT_A_TIME, Ready, here, within};
+use super::{CACHE, DATA, ONE_AT_A_TIME, Ready, here, within};
 use crate::{
     connectors,
     desk::{
@@ -62,10 +62,10 @@ impl Desk {
         };
         let used = self.used_by_extensions(&state)?;
         let waiting = self.let_extensions_clean_up(&used, tried).await?;
-        let all = self.home().extensions();
+        let (all, code) = (self.home().extensions(), self.home().code_of_extensions());
         let desk = self.clone();
         let tidying = meh_telemetry::blocking(move || {
-            remove_unused(&all, &used, &waiting)?;
+            remove_unused((&all, &code), &used, &waiting)?;
             desk.remove_unused_commands(&all.join(commands::FETCHED), &used.commands)
         });
         Ok(tidying.await??)
@@ -127,7 +127,7 @@ impl Desk {
     async fn clean_up(&self, left: &Leftover) -> Result<(), String> {
         let (home, folder) = (self.home(), &left.folder);
         let (all, name) = (home.extensions(), here::name_in(folder));
-        let code = within(&all.join(CODE).join(name)).map_err(say)?;
+        let code = within(&self.home().code_of_extensions().join(name)).map_err(say)?;
         let mut code = code.into_iter().map(|(_, root)| root);
         let root = code.find(|root| root.join(SERVERS).is_file());
         let ready = Ready {
@@ -169,13 +169,17 @@ fn to_clean_up(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<
     Ok(all)
 }
 
-fn remove_unused(all: &Path, used: &Used, waiting: &BTreeSet<Leftover>) -> io::Result<()> {
+fn remove_unused(
+    (all, code): (&Path, &Path),
+    used: &Used,
+    waiting: &BTreeSet<Leftover>,
+) -> io::Result<()> {
     let waits = |folder: &str| waiting.iter().any(|left| left.folder == folder);
     let code_waits = |name: &str| {
         let mut folders = waiting.iter().map(|left| here::name_in(&left.folder));
         folders.any(|its| its == name)
     };
-    keep_only(&all.join(CODE), |name, mark| {
+    keep_only(code, |name, mark| {
         code_waits(name) || used.code.contains(&(name.to_owned(), mark.to_owned()))
     })?;
     keep_only(&all.join(DATA), |thread, folder| {

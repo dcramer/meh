@@ -1,5 +1,6 @@
 use super::{
-    Habitat, Pushed, PutAway, Question, Reply, Repos, Restored,
+    Habitat, NotTaken, Pushed, PutAway, Question, Reply, Repos, Restored, Taken,
+    taken::find_file,
     worktree::{self, Leaving, Look, OnUnsaved, Worktree},
 };
 use crate::{
@@ -80,6 +81,13 @@ impl Habitat for Host {
         self.does(move |host| question.answer(&host.tree))
     }
 
+    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
+        self.does(move |host| {
+            let found = find_file(&host.tree.path, &file);
+            Ok::<_, WorkerError>(found.map(Taken::At))
+        })
+    }
+
     fn look(&self) -> Reply<'_, Look> {
         self.in_repo(|repo, host| worktree::look(repo, &host.tree))
     }
@@ -133,6 +141,10 @@ impl Habitat for Host {
                 WorkerError::Agent(format!("couldn't copy the project's files: {error}"))
             })
         })
+    }
+
+    fn rests(&self) -> Reply<'_, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>> {

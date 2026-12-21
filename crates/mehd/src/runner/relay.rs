@@ -1,11 +1,19 @@
-use std::{io, net::Ipv4Addr, path::PathBuf, time::Duration};
+use std::{
+    io,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
-    io::copy_bidirectional,
-    net::{TcpListener, UnixStream},
+    io::{AsyncReadExt, copy_bidirectional},
+    net::{TcpListener, TcpStream, UnixStream},
     time::sleep,
 };
 
 pub const PORT: u16 = 7429;
+pub const WAITING: usize = 4;
+pub const DIALLED: &str = "in.sock";
+const WHILE_NOBODY_DIALS: Duration = Duration::from_secs(1);
 const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
 
 pub async fn leads_to(door: PathBuf) -> io::Result<()> {
@@ -31,15 +39,43 @@ fn leads_from(listener: TcpListener, door: PathBuf) {
     });
 }
 
+pub fn is_dialled_from(door: PathBuf) {
+    for _ in 0..WAITING {
+        tokio::spawn(waits_to_be_dialled(door.clone()));
+    }
+}
+
+async fn waits_to_be_dialled(door: PathBuf) {
+    loop {
+        let Some((mut there, port)) = until_dialled(&door).await else {
+            sleep(WHILE_NOBODY_DIALS).await;
+            continue;
+        };
+        tokio::spawn(async move {
+            let here: [SocketAddr; 2] = [
+                (Ipv4Addr::LOCALHOST, port).into(),
+                (Ipv6Addr::LOCALHOST, port).into(),
+            ];
+            if let Ok(mut here) = TcpStream::connect(&here[..]).await {
+                let _ = here.set_nodelay(true);
+                let _ = copy_bidirectional(&mut here, &mut there).await;
+            }
+        });
+    }
+}
+
+async fn until_dialled(door: &Path) -> Option<(UnixStream, u16)> {
+    let mut there = UnixStream::connect(door).await.ok()?;
+    let port = there.read_u16().await.ok()?;
+    Some((there, port))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_testing::soon;
     use std::fs;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::{TcpStream, UnixListener},
-    };
+    use tokio::{io::AsyncWriteExt, net::UnixListener};
 
     #[tokio::test]
     async fn it_finds_a_door_that_opens_again_after_mehd_restarts() {

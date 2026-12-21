@@ -1033,7 +1033,13 @@ impl Desk {
                 })
                 .await
             }
-            ForThread::Fetch(fetch) => answer(fetch, |its| preview::fetch(its.fetch)).await,
+            ForThread::Fetch(fetch) => {
+                answer(fetch, async |its| {
+                    self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))?;
+                    preview::fetch(its.fetch).await
+                })
+                .await
+            }
             ForThread::LookInFolder(look) => {
                 answer(look, |its| self.look_in_folder(thread, its.look)).await
             }
@@ -1490,7 +1496,11 @@ impl Desk {
         };
         let state = self.state();
         let extensions = self.extensions(&state);
-        connectors::serving(&state, project, extensions, self.tried(thread))
+        let mut all = connectors::serving(&state, project, extensions, self.tried(thread));
+        if self.0.worker.is_sandboxed(thread) {
+            all.retain(Serving::keeps_secrets_from_its_thread);
+        }
+        all
     }
 
     pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<Serving> {

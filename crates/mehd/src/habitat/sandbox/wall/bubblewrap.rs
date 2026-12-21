@@ -207,11 +207,15 @@ impl Wall for Bubblewrap {
 
     fn opens(&self, room: &Room) -> io::Result<WayOut> {
         let at = room.doors().join("out.sock");
-        private::remove(&at)?;
+        let dialled_at = room.doors().join(relay::DIALLED);
+        for socket in [&at, &dialled_at] {
+            private::remove(socket)?;
+        }
         Ok(WayOut {
             listens: Listens::OnASocket(bind_unix(&at)?),
             port: relay::PORT,
             relays_to: Some(at),
+            dialled_at: Some(dialled_at),
         })
     }
 

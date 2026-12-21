@@ -86,6 +86,7 @@ impl Landlord for Owner {
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
         let account = Account::key(REAL);
         Ok(Lodger {
+            port: None,
             thread,
             profile: ProfileId::made_at(1),
             repository: "acme/api".to_owned(),

@@ -115,6 +115,16 @@ impl Desk {
         Ok(())
     }
 
+    pub(super) async fn rest_sandboxes(&self) {
+        for thread in self.runtime().rooms_awake() {
+            if self.is_used(thread) {
+                continue;
+            }
+            let rests = async { self.worker().habitat(thread)?.rests().await };
+            log_error("couldn't close an idle sandbox", rests.await);
+        }
+    }
+
     pub(super) async fn delete_whats_left(&self) -> Result<(), WorkerError> {
         let (projects, chats) = (self.home().worktrees(), self.home().chats());
         let delete = move || {

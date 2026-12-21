@@ -814,6 +814,16 @@ impl Worker {
         self.local(thread).is_ok_and(|local| local.is_chat)
     }
 
+    pub fn is_sandboxed(&self, thread: ThreadId) -> bool {
+        let lives_in = self.local(thread).map(|local| local.lives_in);
+        matches!(lives_in, Ok(LivesIn::Sandbox(_)))
+    }
+
+    pub fn can_reach(&self, from: ThreadId, to: ThreadId) -> bool {
+        let lives_in = self.local(from).map(|local| local.lives_in);
+        matches!(lives_in, Ok(LivesIn::Host)) || self.is_sandboxed(to)
+    }
+
     pub fn local(&self, thread: ThreadId) -> Result<Local> {
         Ok(self.shared.store.with(|store| store.local(thread))?)
     }

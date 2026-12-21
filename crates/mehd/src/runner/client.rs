@@ -599,6 +599,41 @@ impl Runners {
         Ok(())
     }
 
+    pub fn is_running(&self) -> bool {
+        !self.state.lock().unwrap().runners.is_empty()
+    }
+
+    fn sets_aside_what_nobody_uses(&self) -> Option<Arc<ConnectedRunner>> {
+        const HELD_HERE_AND_IN_THE_STATE: usize = 2;
+        let mut state = self.state.lock().unwrap();
+        let own = state.own_runner.clone()?;
+        let runner = state.runners.get(&own)?.clone();
+        let is_free = Arc::strong_count(&runner) == HELD_HERE_AND_IN_THE_STATE;
+        is_free.then(|| {
+            state.own_runner = None;
+            runner
+        })
+    }
+
+    pub async fn rests(&self) -> bool {
+        let _spawn_guard = self.spawn_lock.lock().await;
+        let Some(runner) = self.sets_aside_what_nobody_uses() else {
+            return false;
+        };
+        let asked = RunnerRequest::ShutdownIfEmpty;
+        let asked = runner.conn.request::<RunnerRequest, RunnerReply>(&asked);
+        let said = tokio::time::timeout(SHUTDOWN_WAIT, asked).await;
+        let ends = matches!(said, Ok(Ok(RunnerReply::Bool { value: true })));
+        if ends {
+            runner.conn.close();
+            self.on_runner_closed(&runner.id);
+            spawn_reap_if_child(runner.pid);
+        } else {
+            self.state.lock().unwrap().own_runner = Some(runner.id.clone());
+        }
+        ends
+    }
+
     pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
         Arc::new(self.clone())
     }

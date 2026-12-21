@@ -27,6 +27,7 @@ pub struct WayOut {
     pub listens: Listens,
     pub port: u16,
     pub relays_to: Option<PathBuf>,
+    pub dialled_at: Option<PathBuf>,
 }
 
 pub struct Raised {

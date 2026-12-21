@@ -1,6 +1,6 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use crate::words::say;
+use crate::{habitat::sandbox::answers, words::say};
 use meh_link::{
     answer::Failure,
     api::{Fetch, Fetched},
@@ -31,7 +31,8 @@ impl Panel for Preview {
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         let port = context.desk.worker().local(context.thread).ok()?.port?;
-        is_up(port).then(|| Tab {
+        let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
+        is_up(port, is_sandboxed).then(|| Tab {
             url: Some(format!("http://localhost:{port}/")),
             ..tab
         })
@@ -60,9 +61,7 @@ impl Panel for Preview {
             }
             if url.is_none()
                 && let Some(port) = worker.local(context.thread).map_err(say)?.port
-                && tokio::net::TcpStream::connect(("127.0.0.1", port))
-                    .await
-                    .is_ok()
+                && serves(port, worker.is_sandboxed(context.thread)).await?
             {
                 url = Some(format!("http://localhost:{port}/"));
             }
@@ -71,7 +70,15 @@ impl Panel for Preview {
     }
 }
 
-fn is_up(port: u16) -> bool {
+async fn serves(port: u16, is_sandboxed: bool) -> Result<bool, String> {
+    let looks = meh_telemetry::blocking(move || is_up(port, is_sandboxed));
+    looks.await.map_err(say)
+}
+
+fn is_up(port: u16, is_sandboxed: bool) -> bool {
+    if is_sandboxed {
+        return answers(port);
+    }
     let here = (std::net::Ipv4Addr::LOCALHOST, port).into();
     std::net::TcpStream::connect_timeout(&here, Duration::from_millis(200)).is_ok()
 }
@@ -83,8 +90,8 @@ async fn stop(context: &Context<'_>) -> Result<(), Failure> {
     };
     let runtime = context.desk.runtime();
     runtime.stop_server(context.thread, port).await?;
-    let goes_on = meh_telemetry::blocking(move || is_up(port)).await;
-    if goes_on.map_err(say)? {
+    let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
+    if serves(port, is_sandboxed).await? {
         return Err(format!("something still answers on port {port}").into());
     }
     Ok(())

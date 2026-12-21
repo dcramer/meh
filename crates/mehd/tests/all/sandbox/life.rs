@@ -3,7 +3,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     git::command,
     habitat::{
-        Habitat, LivesIn, NewTree, OnUnsaved, PutAway, Repo, Repos, Worktree,
+        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, PutAway, Repo, Repos, Taken, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
     },
     home::Home,
@@ -13,6 +13,7 @@ use mehd::{
 };
 use std::{
     fs,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
 };
@@ -158,11 +159,40 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
         "Fix it"
     );
 
+    let secret = its._folder.join("secret");
+    fs::write(&secret, "s").unwrap();
+    symlink(&secret, its.at().join("planted")).unwrap();
+    fs::create_dir(its.at().join("some")).unwrap();
+    let taken = async |file: &str| {
+        let taken = habitat.take_out(file.to_owned()).await.unwrap();
+        taken.map(|taken| match taken {
+            Taken::Copied(bytes) => String::from_utf8(bytes).unwrap(),
+            Taken::At(path) => panic!("{path:?} is in the sandbox"),
+        })
+    };
+    assert_eq!(taken("fix").await.unwrap(), "fixed\n");
+    assert_eq!(taken("some").await, Err(NotTaken::IsAFolder));
+    for hidden in ["planted", secret.to_str().unwrap(), "none"] {
+        assert_eq!(taken(hidden).await, Err(NotTaken::IsMissing), "{hidden}");
+    }
+    fs::remove_file(its.at().join("planted")).unwrap();
+
     git(&its.repo, &["branch", "meh/other", &home]);
     habitat.hears_of("meh/other".to_owned()).await.unwrap();
     assert_eq!(git(&its.at(), &["rev-parse", "meh/other"]), {
         git(&its.repo, &["rev-parse", &home])
     });
+
+    let runtime = its.everywhere.runtime();
+    assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
+    let worked_in = habitat.last_worked_in_ms().await.unwrap();
+    assert!(habitat.rests().await.unwrap());
+    assert!(runtime.rooms_awake().is_empty());
+    assert_eq!(habitat.last_worked_in_ms().await.unwrap(), worked_in);
+    assert!(!habitat.is_untouched().await.unwrap());
+    assert!(runtime.rooms_awake().is_empty(), "asking didn't wake it");
+    assert!(!habitat.changes().await.unwrap().is_empty());
+    assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
 
     fs::write(its.at().join("half"), "done\n").unwrap();
     assert!(habitat.look().await.unwrap().unsaved.uncommitted);

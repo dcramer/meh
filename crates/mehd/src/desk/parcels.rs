@@ -1,7 +1,8 @@
 use super::Desk;
 use crate::{
     arriving::Incoming,
-    files::{Names, link},
+    files::{CanSee, Names, link},
+    habitat::{NotTaken, Taken, read_up_to},
     spare::{has_room, why_not_written},
     words::say,
 };
@@ -60,6 +61,27 @@ pub struct Found {
     pub path: PathBuf,
 }
 
+pub struct Contents {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+fn why_not(given: &str, why: NotTaken) -> Problem {
+    match why {
+        NotTaken::IsMissing => Problem::usage(format!("there's no file {given}")),
+        NotTaken::IsNoFile => Problem::usage(format!("{given} isn't a file")),
+        NotTaken::IsTooBig => Problem::usage(format!("{given} is too big")),
+        NotTaken::IsAFolder => {
+            Problem::usage(format!("{given} is a folder")).hint("an archive of it")
+        }
+    }
+}
+
+fn name_of(given: &str) -> String {
+    let name = Path::new(given).file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 pub fn links(files: &[Found]) -> Result<Vec<Block>, String> {
     let links = files.iter().map(|file| link(&file.path));
     links.collect::<io::Result<_>>().map_err(say)
@@ -113,28 +135,51 @@ impl Desk {
         self.0.offered.lock().unwrap()
     }
 
-    pub fn find_files(&self, thread: ThreadId, paths: &[String]) -> Result<Vec<Found>, Problem> {
-        if paths.is_empty() {
-            return Ok(vec![]);
-        }
+    async fn take_out(&self, thread: ThreadId, given: &str) -> Result<Taken, Problem> {
         let habitat = self.worker().habitat(thread).map_err(say)?;
-        let tree = habitat.opened().map_err(say)?;
-        let find = |given: &String| {
-            let path = tree.join(given);
-            let found = path.canonicalize();
-            let found = found.map_err(|_| Problem::usage(format!("there's no file {given}")))?;
-            if found.is_dir() {
-                let why = format!("{given} is a folder");
-                return Err(Problem::usage(why).hint("an archive of it"));
+        let taken = habitat.take_out(given.to_owned()).await.map_err(say)?;
+        taken.map_err(|why| why_not(given, why))
+    }
+
+    pub async fn find_files(
+        &self,
+        thread: ThreadId,
+        paths: &[String],
+    ) -> Result<Vec<Found>, Problem> {
+        let mut all = vec![];
+        for given in paths {
+            let name = name_of(given);
+            let path = match self.take_out(thread, given).await? {
+                Taken::At(path) => path,
+                Taken::Copied(bytes) => {
+                    let (files, name) = (self.home().files(), name.clone());
+                    let keep = move || files.keep(thread, &name, &bytes);
+                    let kept = meh_telemetry::blocking(keep).await.map_err(say)?;
+                    kept.map_err(|error| why_not_written(&error))?
+                }
+            };
+            all.push(Found { name, path });
+        }
+        Ok(all)
+    }
+
+    pub async fn read_file(
+        &self,
+        thread: ThreadId,
+        given: &str,
+        most: u64,
+    ) -> Result<Contents, Problem> {
+        let bytes = match self.take_out(thread, given).await? {
+            Taken::At(path) => {
+                let read = meh_telemetry::blocking(move || read_up_to(most, &path));
+                read.await.map_err(say)?
             }
-            if !found.is_file() {
-                return Err(Problem::usage(format!("{given} isn't a file")));
-            }
-            let name = path.file_name().unwrap_or_default();
-            let name = name.to_string_lossy().into_owned();
-            Ok(Found { name, path: found })
+            Taken::Copied(bytes) if bytes.len() as u64 > most => Err(NotTaken::IsTooBig),
+            Taken::Copied(bytes) => Ok(bytes),
         };
-        paths.iter().map(find).collect()
+        let name = name_of(given);
+        let bytes = bytes.map_err(|why| why_not(given, why))?;
+        Ok(Contents { name, bytes })
     }
 
     pub async fn offer(&self, from: ThreadId, files: Vec<Found>) -> Result<Sending, String> {
@@ -172,7 +217,11 @@ impl Desk {
         paths: impl Iterator<Item = &'a Path>,
     ) -> Result<Vec<Block>, String> {
         let files = self.home().files();
-        let links = paths.map(|path| link(&files.share(thread, with, path)?));
+        let can_see = match self.worker().is_sandboxed(thread) {
+            true => CanSee::OnlyItsOwn,
+            false => CanSee::Everything,
+        };
+        let links = paths.map(|path| link(&files.share(thread, with, path, can_see)?));
         links.collect::<io::Result<_>>().map_err(say)
     }
 

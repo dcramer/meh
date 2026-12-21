@@ -248,6 +248,12 @@ pub trait Runtime: Send + Sync {
     fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value> {
         Box::pin(async { Err("that thread has no sandbox".to_owned()) })
     }
+    fn rooms_awake(&self) -> Vec<ThreadId> {
+        vec![]
+    }
+    fn rest_room(&self, _thread: ThreadId) -> Reply<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
     fn end_room(&self, _thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async { Err("that thread has no sandbox".to_owned()) })
     }

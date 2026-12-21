@@ -204,6 +204,10 @@ impl Serving {
         !self.server.is_on_the_device()
     }
 
+    pub fn keeps_secrets_from_its_thread(&self) -> bool {
+        self.is_remote() || server_secrets(&self.server).is_empty()
+    }
+
     pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
         let (name, settings) = (&self.name, self.settings());
         let mut secrets = BTreeMap::new();

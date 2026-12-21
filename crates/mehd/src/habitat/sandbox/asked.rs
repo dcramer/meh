@@ -3,6 +3,7 @@ use crate::{
     git::git,
     habitat::{
         Question,
+        taken::read_file_in,
         worktree::{self, OnUnsaved, Worktree, uncommitted},
     },
     repository,
@@ -23,6 +24,7 @@ pub struct Asked {
 pub enum Inside {
     Question { question: Question },
     Look,
+    TakeOut { file: String },
     Pack { known: Vec<String> },
     BringIn { packed: Packed, name: String },
     CopyIn { from: PathBuf, files: Vec<String> },
@@ -44,6 +46,7 @@ impl Asked {
         Ok(match what {
             Inside::Question { question } => question.answer(&tree)?,
             Inside::Look => json!(worktree::look(&tree.path, &tree)?),
+            Inside::TakeOut { file } => json!(read_file_in(&tree.path, &file)),
             Inside::Pack { known } => {
                 json!(inside::pack_branch(&tree.path, &tree.branch, &known)?)
             }

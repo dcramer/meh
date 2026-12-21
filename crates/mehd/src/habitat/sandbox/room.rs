@@ -1,6 +1,10 @@
-use crate::habitat::worktree::delete;
+use crate::{
+    habitat::{Question, worktree::delete},
+    private::remove,
+};
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
@@ -9,6 +13,8 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room(PathBuf);
+
+pub type LastSaid = Vec<(Question, Value)>;
 
 impl Room {
     pub fn of(rooms: &Path, thread: ThreadId) -> Self {
@@ -81,6 +87,22 @@ impl Room {
 
     pub fn has_nothing_else(&self) -> PathBuf {
         self.outside().join("has-nothing-else")
+    }
+
+    fn last_said(&self) -> PathBuf {
+        self.outside().join("last-said.json")
+    }
+
+    pub fn keeps_what_it_said(&self, said: &LastSaid) -> io::Result<()> {
+        fs::write(self.last_said(), serde_json::to_vec(said)?)
+    }
+
+    pub fn has_last_said(&self) -> Option<LastSaid> {
+        serde_json::from_slice(&fs::read(self.last_said()).ok()?).ok()
+    }
+
+    pub fn wakes(&self) -> io::Result<()> {
+        remove(&self.last_said())
     }
 
     pub fn rests(&self) {

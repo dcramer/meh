@@ -29,6 +29,7 @@ const DELETES_AGAIN_EVERY: Duration = Duration::from_secs(60 * 60);
 enum Chore {
     ArchiveFinished,
     KeepDiskSpare,
+    RestSandboxes,
     FindStale,
     MeasureFolders,
     CleanWorktrees,
@@ -42,9 +43,10 @@ enum Chore {
 }
 
 impl Chore {
-    const QUICK: [Self; 4] = [
+    const QUICK: [Self; 5] = [
         Self::ArchiveFinished,
         Self::KeepDiskSpare,
+        Self::RestSandboxes,
         Self::FindStale,
         Self::MeasureFolders,
     ];
@@ -75,6 +77,7 @@ impl Chore {
         match self {
             Self::ArchiveFinished => "couldn't archive finished threads",
             Self::KeepDiskSpare => "couldn't keep space for when the disk is full",
+            Self::RestSandboxes => "couldn't close idle sandboxes",
             Self::FindStale => "couldn't look for old threads",
             Self::MeasureFolders => "couldn't measure the folders",
             Self::CleanWorktrees => "couldn't clean up worktrees",
@@ -130,6 +133,10 @@ impl Janitor {
             Chore::KeepDiskSpare => {
                 let spare = desk.home().spare();
                 Ok(meh_telemetry::blocking(move || spare.keep()).await??)
+            }
+            Chore::RestSandboxes => {
+                desk.rest_sandboxes().await;
+                Ok(())
             }
             Chore::FindStale => desk.find_stale().await,
             Chore::MeasureFolders => desk.measure_folders().await,
