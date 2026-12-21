@@ -11,7 +11,7 @@ final class Lock {
     private var isLocked = false
     private var isAway = false
     private var isUnasked = false
-    @ObservationIgnored private var isKnown = false
+    private var isKnown = false
     @ObservationIgnored private var checksBySelf = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private weak var gateway: Gateway?
@@ -79,6 +79,8 @@ final class Lock {
 
     func opens() async -> Bool {
         if isOpen { return true }
+        checksBySelf = true
+        if !isAway, UIApplication.shared.applicationState == .active { Task { await open() } }
         return await withCheckedContinuation { waiting.append($0) }
     }
 

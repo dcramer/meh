@@ -1,6 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
-    lock::{self, Choice, Lock},
+    lock::{self, Choice, Lock, Moment},
     models::Models,
     naming::name_to_pair_with,
     panel, profiles,
@@ -358,6 +358,7 @@ impl Ask {
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
+            Self::PageSaid { said } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
             | Self::Blob { .. }
             | Self::Frame { .. }
@@ -645,6 +646,13 @@ fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
     Ok(attached::with_text(files?, text))
 }
 
+async fn locks(after: Option<Duration>) {
+    match after {
+        Some(after) => tokio::time::sleep(after).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
     match following {
         Some(following) => following.news.recv().await,
@@ -833,7 +841,7 @@ impl Actor {
     }
 
     fn is_locked(&self) -> bool {
-        self.lock.is_locked(now_ms())
+        self.lock.is_locked(Moment::now())
     }
 
     fn is_looked_at(&self) -> bool {
@@ -1015,6 +1023,7 @@ impl Actor {
         let mut used = tokio::time::interval(SAY_ITS_USED);
         used.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
+            let locks = locks(self.lock.locks_in(Moment::now()));
             tokio::select! {
                 asked = asks.recv() => match asked {
                     Some(asked) => self.ask(asked),
@@ -1027,6 +1036,7 @@ impl Actor {
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.say_its_used(),
+                () = locks => {}
             }
             self.settle();
         }
@@ -1543,7 +1553,7 @@ impl Actor {
         }
         if let Ask::InBack = ask {
             self.in_front = false;
-            self.lock.leaves(now_ms());
+            self.lock.leaves(Moment::now());
             self.screens.looks_away();
             return self.reply(id, Ok(Value::Null));
         }
@@ -1569,7 +1579,7 @@ impl Actor {
         if matches!(ask, Ask::InFront) {
             self.wakes();
             (self.in_front, self.dirty) = (true, true);
-            self.lock.is_back(now_ms());
+            self.lock.is_back(Moment::now());
             self.tell_lock();
             self.ask_usage();
             self.say_its_used();
@@ -2684,6 +2694,17 @@ mod tests {
 
         bench.ask(json!({"ask": "unlock"}));
         bench.ask(answer);
+        assert!(bench.actor.board.answers().is_going(question));
+    }
+
+    #[test]
+    fn what_someone_taps_in_a_locked_conversation_isnt_done_once_its_you() {
+        let (mut bench, thread, question) = locked();
+        let answer = json!({"call": "answer", "question": question, "text": "Yes"});
+        says(&mut bench, thread, answer.clone());
+        bench.ask(json!({"ask": "unlock"}));
+        assert!(!bench.actor.board.answers().is_going(question));
+        says(&mut bench, thread, answer);
         assert!(bench.actor.board.answers().is_going(question));
     }
 

@@ -213,7 +213,53 @@ pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard
     }
 }
 
+pub fn decides(message: &Value) -> bool {
+    Said::deserialize(message).is_ok_and(|said| said.decides())
+}
+
 impl Said {
+    fn decides(&self) -> bool {
+        match self {
+            Self::Answer { .. }
+            | Self::DontResume
+            | Self::Resume
+            | Self::EditMessage { .. }
+            | Self::RemoveMessage { .. }
+            | Self::SendNow { .. }
+            | Self::TakeBack { .. }
+            | Self::MoveMessage { .. }
+            | Self::StopAndSend
+            | Self::CancelWait { .. }
+            | Self::Suggestion { .. }
+            | Self::StopTask { .. }
+            | Self::AskToFix { .. } => true,
+            Self::OpenPanel { .. }
+            | Self::OpenScreen { .. }
+            | Self::OpenLink { .. }
+            | Self::SignIn
+            | Self::BeginEdit { .. }
+            | Self::LeaveEdit { .. }
+            | Self::ChangeLimit
+            | Self::Broke { .. }
+            | Self::Copy { .. }
+            | Self::CopyBlock { .. }
+            | Self::SaveBlock { .. }
+            | Self::NeedEvents { .. }
+            | Self::NeedStep { .. }
+            | Self::NeedTurn { .. }
+            | Self::Drawn { .. }
+            | Self::Place { .. }
+            | Self::Key { .. }
+            | Self::Released { .. }
+            | Self::Closable { .. }
+            | Self::Queues { .. }
+            | Self::System { .. }
+            | Self::Pressed
+            | Self::Entered
+            | Self::App { .. } => false,
+        }
+    }
+
     pub fn tells(
         &self,
         thread: ThreadId,
