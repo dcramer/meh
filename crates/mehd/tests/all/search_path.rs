@@ -137,10 +137,10 @@ async fn a_program_that_hides_from_others_is_stopped_with_its_shell() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
+async fn what_a_shell_left_is_stopped_although_nobody_waits_for_its_answer_anymore() {
     let place = Place::new();
-    let hangs = "echo $$ > ~/left\nsleep 600\n";
-    std::fs::write(place.folder.join("home/.profile"), hangs).unwrap();
+    let leaves = "sleep 600 &\necho $! > ~/left\n";
+    std::fs::write(place.folder.join("home/.profile"), leaves).unwrap();
     let mut asking = place.command("mehd path", &[]);
     let mut asking = asking.stdout(std::process::Stdio::piped()).spawn().unwrap();
     drop(asking.stdout.take());

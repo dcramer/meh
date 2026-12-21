@@ -36,6 +36,7 @@ impl Person {
             took: Box::new(took),
             limit: LIMIT,
         };
+        processes::adopt_what_is_orphaned();
         let (answer, left) = question.ask();
         left.into_iter().for_each(Left::stop);
         answer
@@ -162,9 +163,7 @@ fn a_slow_startup_file_is_waited_for() {
 }
 
 fn runs(pid: &str) -> bool {
-    let mut kill = Command::new("kill");
-    let asked = kill.args(["-0", pid.trim()]).stderr(Stdio::null()).status();
-    asked.unwrap().success()
+    service::is_running(pid.trim())
 }
 
 #[test]

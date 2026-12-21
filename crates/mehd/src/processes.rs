@@ -111,7 +111,13 @@ fn group_of(pid: &str) -> Option<u32> {
     Some(group.as_raw_pid().cast_unsigned())
 }
 
-pub fn stop_with(variable: &str, grace: Duration) {
+#[cfg(target_os = "linux")]
+pub fn stop_what_this_one_started_with(_variable: &str, grace: Duration) {
+    stop_what_this_one_started(grace);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn stop_what_this_one_started_with(variable: &str, grace: Duration) {
     stop_within(grace, || find(|its| its == variable));
 }
 
@@ -607,16 +613,19 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let ended = folder.join("ended");
         let script = format!(
-            "true & echo $! > '{}'; sh -c 'sleep 600 & wait' & exec sleep 600",
+            "(until grep -q sleep /proc/$$/comm; do sleep 0.01; done) & echo $! > '{}'; \
+             sh -c 'sleep 600 & wait' & exec sleep 600",
             ended.display()
         );
         let mut top = start(ThreadId::made_at(1), &script);
+        let nobody_waited_for_it = |stat: &String| stat.contains(") Z ");
+        let stat = async || {
+            let ended = std::fs::read_to_string(&ended).unwrap_or_default();
+            std::fs::read_to_string(format!("/proc/{}/stat", ended.trim())).unwrap_or_default()
+        };
+        until(stat, nobody_waited_for_it).await;
         let found = until(async || under(&[top.id()]), |found| found.len() == 2).await;
-        let ended = std::fs::read_to_string(ended).unwrap();
-        assert!(
-            Path::new("/proc").join(ended.trim()).exists(),
-            "nobody waited for it"
-        );
+        let ended = std::fs::read_to_string(&ended).unwrap();
         assert!(!found.contains(&ended.trim().to_owned()));
         assert!(!found.contains(&top.id().to_string()));
         assert_eq!(under(&[top.id(), top.id()]), found);

@@ -302,7 +302,8 @@ impl Left {
         while started.elapsed() < ENDS_WITHIN && matches!(self.shell.try_wait(), Ok(None)) {
             std::thread::sleep(LOOK);
         }
-        processes::stop_with(&format!("{ASKING}={}", self.mark), ENDS_WITHIN);
+        let variable = format!("{ASKING}={}", self.mark);
+        processes::stop_what_this_one_started_with(&variable, ENDS_WITHIN);
         let group = format!("-{}", self.shell.id());
         let _ = Command::new("kill")
             .args(["-KILL", "--", &group])
