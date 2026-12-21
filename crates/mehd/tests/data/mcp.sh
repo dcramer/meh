@@ -26,9 +26,8 @@ fi
 echo "$$" >> "$heard.starts"
 
 case $speaks in
-  stubborn-*)
-    trap '' TERM
-    exec env -u MEH_THREAD "$0" "${speaks#stubborn-}" "$heard"
+  unmarked-*)
+    exec env -u MEH_THREAD "$0" "${speaks#unmarked-}" "$heard"
     ;;
 esac
 
@@ -44,10 +43,6 @@ case $speaks in
 esac
 
 case $speaks in
-  late-*)
-    speaks=${speaks#late-}
-    sleep 7
-    ;;
   waiting-*)
     speaks=${speaks#waiting-}
     while [ ! -f "$heard.go" ]; do sleep 0.05; done

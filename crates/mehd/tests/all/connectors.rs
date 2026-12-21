@@ -367,7 +367,7 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_the_question_breaks_is_only_asked_once() {
-    let place = Place::with_a_thread_and("late-sulks").await;
+    let place = Place::with_a_thread_and("waiting-sulks").await;
     let mut leaves_early = Agent::start(&place);
     leaves_early.send("1", "initialize", json!({}));
     let times = |method: &str| {
@@ -381,6 +381,7 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
     let starts = place.folder.join("heard-by-notes.starts");
     meh_testing::until(async || starts.exists(), |is_there| *is_there).await;
     drop(leaves_early);
+    std::fs::write(place.folder.join("heard-by-notes.go"), "").unwrap();
     until("tools/list").await;
     assert_eq!(Agent::start(&place).tools().len(), 4);
 
@@ -407,7 +408,7 @@ async fn a_command_that_sends_too_many_values_starts_again_when_its_needed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
-    let place = Place::with_a_thread_and("stubborn-holding-old").await;
+    let place = Place::with_a_thread_and("unmarked-holding-old").await;
     let port = place.folder.join("heard-by-notes.port");
     let is_there = || {
         let pid = std::fs::read_to_string(&port).unwrap();

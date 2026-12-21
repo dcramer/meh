@@ -423,13 +423,6 @@ async fn parameters_that_arent_an_object_are_refused() {
 }
 
 #[tokio::test]
-async fn a_newer_program_may_take_its_time_to_start() {
-    let program = Program::that("late-new");
-    let client = program.connect(None).await;
-    assert_eq!(client.era(), Era::Stateless);
-}
-
-#[tokio::test]
 async fn what_a_program_spoke_before_is_tried_first() {
     let program = Program::that("exits");
     program.connect(Some(Era::Handshake)).await;

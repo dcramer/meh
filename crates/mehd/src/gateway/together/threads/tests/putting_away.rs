@@ -28,11 +28,17 @@ fn is_archived_along(thread: ThreadId) -> impl Fn(&What) -> bool {
     move |what| matches!(what, What::ArchiveWithParent(its) if its.thread == thread)
 }
 
+fn is_told_about(thread: ThreadId, command: ThreadCommand) -> impl Fn(&What) -> bool {
+    let command = ForThread::from(command);
+    move |what| matches!(what, What::Thread(its) if its.thread == thread && its.command == command)
+}
+
 fn deletes(thread: ThreadId) -> impl Fn(&What) -> bool {
-    move |what| {
-        let deletes = ForThread::from(ThreadCommand::Delete);
-        matches!(what, What::Thread(its) if its.thread == thread && its.command == deletes)
-    }
+    is_told_about(thread, ThreadCommand::Delete)
+}
+
+fn is_restored(thread: ThreadId) -> impl Fn(&What) -> bool {
+    is_told_about(thread, ThreadCommand::Restore)
 }
 
 fn archives(drop_folders: Vec<UnsavedFolder>) -> impl Fn(&What) -> bool {
@@ -353,20 +359,18 @@ async fn restoring_or_writing_before_its_device_is_back_undoes_archiving() {
         let its = [(thread, home.its()), (child(), home.below())];
         home.comes_back_with(&its);
         assert_eq!(home.archived(thread), None);
-        if !restores {
-            let along = home.near.is_asked(is_archived_along(child())).await;
-            home.near.answers(&home.gateway, along, &Value::Null);
+        let (mut is_back, mut is_put_along, mut was_sent) = (false, restores, false);
+        while !(is_put_along && was_sent) {
+            let order = home.near.next_order().await;
+            if message(*WRITTEN)(&order.what) {
+                assert!(is_back, "it went before its thread was back");
+                was_sent = true;
+                continue;
+            }
+            is_back |= is_restored(thread)(&order.what);
+            is_put_along |= is_archived_along(child())(&order.what);
+            home.near.answers(&home.gateway, order.id, &Value::Null);
         }
-        let is_restoring = |what: &What| {
-            assert!(
-                !message(*WRITTEN)(what),
-                "it went before its thread was back"
-            );
-            is_told(ThreadCommand::Restore)(what)
-        };
-        let order = home.near.is_asked(is_restoring).await;
-        home.near.answers(&home.gateway, order, &Value::Null);
-        home.near.is_asked(message(*WRITTEN)).await;
     }
 }
 

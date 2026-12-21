@@ -520,16 +520,21 @@ impl Worker {
         gateway.report(self.id, self.link, vec![report]).unwrap();
     }
 
-    pub(super) async fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> u64 {
-        let asked = async {
+    #[track_caller]
+    pub(super) fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> impl Future<Output = u64> {
+        meh_testing::soon(async move {
             loop {
                 let order = self.orders.recv().await.unwrap();
                 if asks(&order.what) {
                     return order.id;
                 }
             }
-        };
-        meh_testing::soon(asked).await
+        })
+    }
+
+    #[track_caller]
+    pub(super) fn next_order(&mut self) -> impl Future<Output = Order> {
+        meh_testing::soon(async { self.orders.recv().await.unwrap() })
     }
 
     pub(super) fn wasnt_asked(&mut self, asks: impl Fn(&What) -> bool) -> bool {
