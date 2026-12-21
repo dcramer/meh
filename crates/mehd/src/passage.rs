@@ -1,3 +1,5 @@
+mod pushed;
+
 use crate::{
     gateway::random,
     log_error,
@@ -13,6 +15,7 @@ use axum::{
         header::{
             ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, USER_AGENT, WWW_AUTHENTICATE,
         },
+        request::Parts,
     },
     response::{IntoResponse, Response},
 };
@@ -64,9 +67,34 @@ impl Errand {
             _ => false,
         }
     }
+
+    pub fn to(repository: String, rest: &str, parts: Parts, body: Body) -> Self {
+        Self {
+            method: parts.method,
+            repository,
+            rest: rest.to_owned(),
+            query: parts.uri.query().map(str::to_owned),
+            headers: parts.headers,
+            body,
+        }
+    }
+
+    pub async fn would_change(&mut self) -> Option<Vec<String>> {
+        if self.headers.contains_key(CONTENT_ENCODING) {
+            return None;
+        }
+        let (names, body) = pushed::changes(std::mem::take(&mut self.body)).await?;
+        self.body = body;
+        Some(names)
+    }
+
+    pub fn is_a_push(&self) -> bool {
+        self.rest == "git-receive-pack"
+    }
 }
 
 pub const UNKNOWN: &str = "meh only passes on what git asks";
+pub const UNCLEAR: &str = "meh can't tell what that would change";
 
 fn only(headers: &HeaderMap, names: &[HeaderName]) -> HeaderMap {
     let some = names.iter().filter_map(|name| {
@@ -174,17 +202,11 @@ async fn take(State(porter): State<Porter>, request: Request) -> Response {
         return (StatusCode::UNAUTHORIZED, ask).into_response();
     }
     let its = format!("/{}.git/", porter.repository);
-    let Some(rest) = parts.uri.path().strip_prefix(&its) else {
+    let path = parts.uri.path().to_owned();
+    let Some(rest) = path.strip_prefix(&its) else {
         return said(StatusCode::NOT_FOUND, "this is for another repository");
     };
-    let errand = Errand {
-        method: parts.method,
-        repository: porter.repository,
-        rest: rest.to_owned(),
-        query: parts.uri.query().map(str::to_owned),
-        headers: parts.headers,
-        body,
-    };
+    let errand = Errand::to(porter.repository, rest, parts, body);
     if !errand.is_known() {
         return said(StatusCode::FORBIDDEN, UNKNOWN);
     }
