@@ -4,6 +4,8 @@ const PAGE = 100;
 
 const NAMES = ['calculator', 'checkout', 'emails', 'gateway', 'ios-app', 'landing-page', 'payments', 'search', 'warehouse', 'website', 'worker'];
 
+const team = (slug, isMember = true, access = ['project:read', 'team:read']) => ({ slug, isMember, access });
+
 const ORGANIZATIONS = [
   { id: '1', slug: 'acme', region: 'us', projects: NAMES },
   { id: '2', slug: 'acme-berlin', region: 'de', projects: Array.from({ length: 120 }, (_, at) => `service-${String(at + 1).padStart(3, '0')}`) },
@@ -13,7 +15,18 @@ const ORGANIZATIONS = [
   { id: '6', slug: 'acme-relay', region: 'us', relay: 'relay.acme.example', projects: ['behind-a-relay'] },
   { id: '7', slug: 'acme-refused', region: 'us', needs: 'key', projects: ['key-turned-off'] },
   { id: '8', slug: 'acme-slow', region: 'us', projects: ['patience'] },
+  { id: '9', slug: 'acme-teamless', region: 'us', projects: ['lonely'] },
 ];
+
+const TEAMS = {
+  acme: [team('mobile', false), team('platform'), team('web'), team('infrastructure', false, ['project:read', 'project:write'])],
+  'acme-berlin': [team('berlin')],
+  'acme-down': [team('pager')],
+  'acme-new': [team('everyone')],
+  'acme-relay': [team('relay')],
+  'acme-refused': [team('managed')],
+  'acme-slow': [team('patience')],
+};
 
 const PROJECTS = ORGANIZATIONS.flatMap((organization) => organization.projects.map((slug, at) => ({ id: `${organization.id}0${at + 1}`, slug, organization })));
 
@@ -62,15 +75,45 @@ function turnsAway(organization) {
   return undefined;
 }
 
+const RESERVED = ['api', 'new', 'projects', 'settings', 'teams'];
+
+function creates(organization, team, sent) {
+  const its = (TEAMS[organization.slug] ?? []).find(({ slug }) => slug === team);
+  if (!its) return gone();
+  if (!its.isMember && !its.access.includes('project:write')) return detail(403, 'You do not have permission to perform this action.');
+  if (organization.needs === 'key') return detail(403, 'Your organization has disabled this feature for members.');
+  const { name, slug, platform, default_rules: rules } = sent;
+  if (!name || name.length > 50) return { status: 400, body: { name: ['Ensure this field has no more than 50 characters.'] } };
+  if (RESERVED.includes(name)) return { status: 400, body: { name: [`The name "${name}" is reserved and not allowed.`] } };
+  if (!/^(?!\d+$)[a-z0-9_-]{1,100}$/.test(slug) || platform !== 'other' || rules !== false) return { status: 400, body: { slug: ['Enter a valid slug.'] } };
+  if (PROJECTS.some((it) => it.organization === organization && it.slug === slug)) return detail(409, 'A project with this slug already exists.');
+  const project = { id: `${organization.id}9${PROJECTS.length}`, slug, organization };
+  PROJECTS.push(project);
+  if (name.includes('lost')) return { status: 502, body: {} };
+  return { status: 201, body: { id: project.id, slug, name, platform, status: 'active' } };
+}
+
+export function writes(at, granted, body) {
+  const [, slug, team] = at.pathname.match(/^\/api\/0\/teams\/([^/]+)\/([^/]+)\/projects\/$/) ?? [];
+  const organization = ORGANIZATIONS.find((it) => it.slug === slug && [SENTRY, REGIONS[it.region]].includes(at.origin));
+  if (!organization) return gone();
+  return turnsAway(organization) ?? needsOneOf(granted, 'project:write', 'project:admin') ?? creates(organization, team, JSON.parse(body));
+}
+
 export function reads(at, granted) {
   const { host, pathname, searchParams } = at;
   if (host === 'sentry.io' && pathname === '/api/0/organizations/') return needsOneOf(granted, 'org:read', 'org:write', 'org:admin') ?? paged(ORGANIZATIONS.map(listed), at);
-  const [, slug, name] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/projects\/$/) ?? pathname.match(/^\/api\/0\/projects\/([^/]+)\/([^/]+)\/keys\/$/) ?? [];
+  const [, whose] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/teams\/$/) ?? [];
+  const [, slug = whose, name] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/projects\/$/) ?? pathname.match(/^\/api\/0\/projects\/([^/]+)\/([^/]+)\/keys\/$/) ?? [];
   const organization = ORGANIZATIONS.find((it) => it.slug === slug && [SENTRY, REGIONS[it.region]].includes(at.origin));
   if (!organization) return gone();
   const refused = turnsAway(organization);
   if (refused) return refused;
   const its = PROJECTS.filter((project) => project.organization === organization);
+  if (whose) {
+    const all = (TEAMS[whose] ?? []).map((it, at) => ({ ...it, id: `${organization.id}${at}`, name: it.slug, hasAccess: true, memberCount: 3 }));
+    return needsOneOf(granted, 'org:read', 'org:write', 'team:read', 'team:write') ?? paged(all, at);
+  }
   if (!name) {
     const all = its.map(({ id, slug }) => ({ id, slug, name: slug, platform: null, isBookmarked: false, isMember: true, hasAccess: true, status: 'active' }));
     return needsOneOf(granted, 'org:read', 'org:write', 'org:admin', 'project_meta:read') ?? paged(all, at);

@@ -15,13 +15,16 @@ use meh_link::{
         Hidden,
         connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
         exports::{GoesTo, SendThreadsTo},
-        extensions::ReadAccount,
+        extensions::{ReadAccount, WriteToAccount, Written},
     },
     listen::encrypt,
     shared::Whose,
     tls,
 };
-use meh_proto::{extension::ExtensionId, id::ThreadId};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{ClickId, ThreadId},
+};
 use mehd::{
     gateway::{Apps, Elsewhere},
     internet::Internet,
@@ -188,6 +191,10 @@ impl Sentry {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         match (at.host_str().unwrap(), at.path()) {
+            ("us.sentry.io", "/api/0/teams/acme/shop/projects/") => {
+                let project = json!({"id": "42", "slug": "shop-42"});
+                (StatusCode::CREATED, Json(project)).into_response()
+            }
             ("sentry.io", "/api/0/organizations/") => paged(at, &[api::organization()], 100),
             ("us.sentry.io" | "sentry.io", "/api/0/organizations/acme/projects/") => {
                 let all: Vec<_> = (1..=PROJECTS).map(api::project).collect();
@@ -384,6 +391,22 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
     let projects = projects.json.as_array().unwrap().len();
     assert_eq!(projects, PROJECTS as usize);
 
+    let click = ClickId::made_at(1);
+    let kept = remote.net.gateway.index().state.extensions[SENTRY].clone();
+    let asked = WriteToAccount {
+        extension,
+        drawn_for: drawn_for.clone(),
+        mark: kept.mark,
+        click,
+        url: "https://us.sentry.io/api/0/teams/acme/shop/projects/".to_owned(),
+        body: json!({"name": "shop-42"}),
+    };
+    let made = remote.app.ask(asked.clone()).await.unwrap();
+    let json = json!({"id": "42", "slug": "shop-42"});
+    assert_eq!(made, Written::Answered { status: 201, json });
+    let again = remote.app.ask(asked).await.unwrap_err();
+    assert!(again.to_string().contains("one change"), "{again}");
+
     let asked = SendThreadsTo {
         extension,
         drawn_for: drawn_for.clone(),
@@ -391,7 +414,7 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
         pointer: "/0/dsn/public".to_owned(),
         label: "shop-42".to_owned(),
         value: json!({"project": "42"}),
-        click: None,
+        click: Some(click),
     };
     remote.app.ask(asked).await.unwrap();
     let goes_to = remote.net.gateway.index().state.threads_go_to();

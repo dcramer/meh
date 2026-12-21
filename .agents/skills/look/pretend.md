@@ -61,7 +61,8 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   `LOOK_SENTRY_APP= ./dev look start --connectors` is a build that can't sign in to it.
   On its page, `acme` has projects, `acme-berlin` has 120 in another region and `acme-new` has none. `acme-closed` wants a sign-in of
   its own, `acme-down` fails the first time, `acme-relay` has a DSN elsewhere, which is refused, `acme-refused` takes no
-  threads, and `acme-slow` takes 5 seconds. `LOOK_SENTRY_LASTS=60` makes a sign-in expire after that many seconds.
+  threads, and `acme-slow` takes 5 seconds. For a new project, `acme` has several teams, `acme-teamless` has none, `acme-refused` doesn't
+  let you, and with `lost` in its name the answer gets lost. `LOOK_SENTRY_LASTS=60` makes a sign-in expire after that many seconds.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
   `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
   `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones.

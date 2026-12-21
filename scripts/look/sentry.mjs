@@ -20,9 +20,10 @@ export const hosts = () => [SITE, ...api.hosts()];
 
 export function answers(at, request, body) {
   if (at.host.includes('ingest')) return request.method === 'POST' ? api.takes(at, request.headers, body.length) : { status: 405, body: {} };
-  if (request.method !== 'GET') return { status: 405, body: { detail: `Method "${request.method}" not allowed.` } };
+  if (!['GET', 'POST'].includes(request.method)) return { status: 405, body: { detail: `Method "${request.method}" not allowed.` } };
   if (request.headers.authorization !== `Bearer ${access(last)}`) return { status: 401, body: { detail: 'Invalid token' } };
-  return api.reads(at, asked.scope.split(' '));
+  const granted = asked.scope.split(' ');
+  return request.method === 'POST' ? api.writes(at, granted, body) : api.reads(at, granted);
 }
 
 export function authorizes(it) {

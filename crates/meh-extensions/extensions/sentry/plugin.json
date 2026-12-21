@@ -9,6 +9,7 @@
       "name": "Sentry",
       "icon": "sentry",
       "settings": true,
+      "settings_writes": true,
       "account": {
         "authorize": "https://sentry.io/oauth/authorize/",
         "token": "https://sentry.io/oauth/token/",

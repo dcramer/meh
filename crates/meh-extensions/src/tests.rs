@@ -1,5 +1,5 @@
 use super::*;
-use meh_proto::ui::{Button, Choice, Row};
+use meh_proto::ui::{Button, Choice, Does, Row};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -1339,6 +1339,37 @@ fn sentry() -> Extension {
     Extension::read(&package).unwrap()
 }
 
+fn teams_of(region: &str, slug: &str) -> String {
+    format!("https://{region}.sentry.io/api/0/organizations/{slug}/teams/?detailed=0")
+}
+
+fn sentrys_teams(url: &str) -> Option<Result<Value, String>> {
+    let team = |slug: &str, is_mine: bool, access: &[&str]| json!({"slug": slug, "isMember": is_mine, "access": access});
+    let all = [
+        (
+            teams_of("us", "acme"),
+            answers(
+                200,
+                json!([
+                    team("platform", true, &["project:read"]),
+                    team("theirs", false, &["project:read"]),
+                    team("run-by-me", false, &["project:read", "project:write"]),
+                ]),
+            ),
+        ),
+        (
+            teams_of("de", "berlin"),
+            answers(200, json!([team("api", true, &[])])),
+        ),
+        (
+            teams_of("us", "empty"),
+            answers(200, json!([team("theirs", false, &[])])),
+        ),
+    ];
+    let mut all = all.into_iter();
+    all.find(|(its, _)| its == url).map(|(_, answer)| answer)
+}
+
 fn projects_of(region: &str, slug: &str) -> String {
     let only = "?collapse=latestDeploys&collapse=unusedFeatures";
     format!("https://{region}.sentry.io/api/0/organizations/{slug}/projects/{only}")
@@ -1371,6 +1402,9 @@ async fn sentrys_answers(ask: Ask) -> Result<Value, String> {
         let organizations = all.iter().map(|(region, slug, _)| its(region, slug));
         return answers(200, organizations.collect());
     }
+    if let Some(teams) = sentrys_teams(&url) {
+        return teams;
+    }
     let mut all = all.into_iter();
     let asked = all.find(|(region, slug, _)| url == projects_of(region, &slug.replace('/', "%2F")));
     asked.unwrap_or_else(|| panic!("{url}")).2
@@ -1382,10 +1416,19 @@ struct Drew {
     chosen: Option<Value>,
     says: Vec<String>,
     can_try_again: bool,
+    create: Option<Choice>,
+    detail: Option<String>,
+    teams: Vec<Choice>,
+    team: Option<Value>,
+    creates: Option<Button>,
 }
 
 async fn sentry_draws(settings: &Settings, at: Option<&str>) -> Drew {
-    let (it, at) = (sentry(), at.map(|at| json!(at)));
+    sentry_draws_at(settings, at.map(|at| json!(at))).await
+}
+
+async fn sentry_draws_at(settings: &Settings, at: Option<Value>) -> Drew {
+    let it = sentry();
     let drawn = it.settings(settings, at, sentrys_answers).await;
     let mut drew = Drew {
         organization: None,
@@ -1393,6 +1436,11 @@ async fn sentry_draws(settings: &Settings, at: Option<&str>) -> Drew {
         chosen: None,
         says: vec![],
         can_try_again: false,
+        create: None,
+        detail: None,
+        teams: vec![],
+        team: None,
+        creates: None,
     };
     let children = match drawn.unwrap() {
         View::Column { children } => children,
@@ -1401,19 +1449,32 @@ async fn sentry_draws(settings: &Settings, at: Option<&str>) -> Drew {
     for child in children {
         match child {
             View::Pick {
-                chosen, does: None, ..
-            } => drew.organization = chosen,
+                label,
+                chosen,
+                does: None,
+                choices,
+                ..
+            } => match &*label {
+                "Team" => (drew.teams, drew.team) = (choices, chosen),
+                _ => drew.organization = chosen,
+            },
             View::Pick {
                 chosen,
                 choices,
                 none,
+                create,
+                detail,
                 ..
             } => {
                 assert_eq!(none.as_deref(), Some("Off"));
+                (drew.create, drew.detail) = (create, detail);
                 (drew.projects, drew.chosen) = (choices, chosen);
             }
             View::Quiet { text } => drew.says.push(text),
-            View::Buttons { .. } => drew.can_try_again = true,
+            View::Buttons { mut buttons } => match buttons.remove(0) {
+                its if its.ask.is_some() => drew.creates = Some(its),
+                _ => drew.can_try_again = true,
+            },
             other => panic!("{other:?}"),
         }
     }
@@ -1484,7 +1545,7 @@ async fn sentry_shows_the_project_you_picked_wherever_you_look() {
         (
             "empty",
             vec!["acme/website"],
-            vec!["empty has no projects."],
+            vec!["empty has no projects yet."],
         ),
     ] {
         let there = sentry_draws(&settings, Some(at)).await;
@@ -1526,4 +1587,142 @@ async fn sentry_says_where_threads_still_go_once_the_sign_in_expired() {
         expired.says,
         ["Your threads still go to acme/website. Sign in to change that."]
     );
+}
+
+fn new_in(slug: &str, team: Option<&str>) -> Value {
+    match team {
+        Some(team) => json!({"creates_in": slug, "team": team}),
+        None => json!({"creates_in": slug}),
+    }
+}
+
+const WHO_READS: &str = "Best one just for this. Whoever can open it can read your threads.";
+
+#[tokio::test]
+async fn sentry_offers_a_new_project_first_and_says_who_can_read_it_until_one_is_picked() {
+    for at in ["acme", "empty"] {
+        let drew = sentry_draws(&signed_in(), Some(at)).await;
+        let create = drew.create.unwrap();
+        assert_eq!(create.label, "New project for threads");
+        assert_eq!(create.value, new_in(at, None));
+        assert_eq!(drew.detail.as_deref(), Some(WHO_READS));
+        assert!(drew.teams.is_empty() && drew.creates.is_none());
+        let none = (at == "empty").then_some("empty has no projects yet.");
+        assert_eq!(drew.says, Vec::from_iter(none));
+    }
+    let settings = sends(true, "acme/website", website());
+    let picked = sentry_draws(&settings, None).await;
+    assert!(picked.create.is_some() && picked.detail.is_none());
+    let closed = sentry_draws(&settings, Some("closed")).await;
+    assert!(closed.create.is_none(), "nobody knows what's there");
+}
+
+#[tokio::test]
+async fn sentry_lists_the_teams_you_can_create_in_and_picks_the_only_one() {
+    let teams = |drew: &Drew| {
+        let all = drew.teams.iter().map(|it| it.label.clone());
+        all.collect::<Vec<_>>()
+    };
+    let several = sentry_draws_at(&signed_in(), Some(new_in("acme", None))).await;
+    assert_eq!(several.chosen, Some(new_in("acme", None)));
+    assert_eq!(several.detail.as_deref(), Some(WHO_READS));
+    assert_eq!(teams(&several), ["platform", "run-by-me"]);
+    assert!(several.team.is_none() && several.creates.is_none());
+
+    let at = Some(several.teams[1].value.clone());
+    let settings = sends(true, "acme/website", website());
+    let picked = sentry_draws_at(&settings, at).await;
+    assert_eq!(picked.chosen, Some(new_in("acme", None)));
+    assert_eq!(picked.team, Some(new_in("acme", Some("run-by-me"))));
+    let ask = picked.creates.unwrap().ask.unwrap();
+    assert_eq!(ask.initial, "meh-thread-transcripts");
+
+    let only = sentry_draws_at(&signed_in(), Some(new_in("berlin", None))).await;
+    assert_eq!(only.team, Some(new_in("berlin", Some("api"))));
+    assert!(only.creates.is_some());
+
+    let none = sentry_draws_at(&signed_in(), Some(new_in("empty", None))).await;
+    assert!(none.teams.is_empty() && none.creates.is_none());
+    assert_eq!(none.says, ["No team in empty lets you create projects."]);
+}
+
+async fn creates(name: &str, answer: Result<Value, String>) -> (Vec<Ask>, Result<(), String>) {
+    let asked = RefCell::new(vec![]);
+    let host = |ask: Ask| {
+        let is_the_post = matches!(ask, Ask::Account(OfAccount::Post { .. }));
+        asked.borrow_mut().push(ask);
+        let answer = is_the_post.then(|| answer.clone());
+        async { answer.unwrap_or(Ok(Value::Null)) }
+    };
+    let drew = sentry_draws_at(&signed_in(), Some(new_in("berlin", None))).await;
+    let Does::Action(action) = drew.creates.unwrap().does else {
+        panic!("it isn't a link")
+    };
+    let about = json!({"text": name, "about": action["about"]});
+    let does = action["does"].as_str().unwrap().to_owned();
+    let (it, settings) = (sentry(), signed_in());
+    let did = it.click_in_settings(&settings, does, Some(about), host);
+    let did = did.await;
+    (asked.into_inner(), did)
+}
+
+#[tokio::test]
+async fn sentry_sends_threads_to_the_very_project_it_made() {
+    let made = json!({"id": "42", "slug": "uber-threads-2", "name": "Über threads"});
+    let (asked, did) = creates("Über threads", answers(201, made)).await;
+    did.unwrap();
+    let post = Ask::Account(OfAccount::Post {
+        url: "https://de.sentry.io/api/0/teams/berlin/api/projects/".into(),
+        body: json!({"name": "Über threads", "slug": "uber-threads", "platform": "other",
+            "default_rules": false}),
+    });
+    let to = Destination {
+        url: "https://de.sentry.io/api/0/projects/berlin/42/keys/?status=active".into(),
+        pointer: "/0/dsn/public".into(),
+        label: "berlin/uber-threads-2".into(),
+        value: json!({"region": "https://de.sentry.io", "organization": "berlin",
+            "project": "42", "slug": "uber-threads-2"}),
+    };
+    let sends = Ask::Account(OfAccount::SendThreadsTo { to: Some(to) });
+    assert_eq!(asked, [post, sends]);
+}
+
+#[tokio::test]
+async fn sentry_picks_nothing_it_didnt_make_and_says_why() {
+    let no = |status, json| creates("threads", answers(status, json));
+    let disabled = "Your organization has disabled this feature for members.";
+    for ((asked, did), why) in [
+        (
+            no(
+                409,
+                json!({"detail": "A project with this slug already exists."}),
+            )
+            .await,
+            "berlin already has a project called threads. Choose another name",
+        ),
+        (
+            no(403, json!({"detail": disabled})).await,
+            "Your organization has disabled this feature for members. Create it in Sentry, then pick it here",
+        ),
+        (
+            no(400, json!({"name": ["The name \"threads\" is reserved."]})).await,
+            "The name \"threads\" is reserved",
+        ),
+        (no(404, Value::Null).await, "de.sentry.io answered 404"),
+        (
+            creates("threads", Err("de.sentry.io took too long".into())).await,
+            "de.sentry.io took too long",
+        ),
+    ] {
+        assert_eq!(did, Err(why.to_owned()));
+        assert_eq!(asked.len(), 1, "it never picks another");
+    }
+    for (name, why) in [
+        ("123", "needs a letter"),
+        (&*"a".repeat(51), "50 characters"),
+    ] {
+        let (asked, did) = creates(name, answers(201, Value::Null)).await;
+        assert!(did.unwrap_err().contains(why));
+        assert!(asked.is_empty());
+    }
 }
