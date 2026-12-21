@@ -5,6 +5,7 @@ struct SideLayout: Equatable {
     static let gap: CGFloat = 8
     static let besideCrease: CGFloat = 4
     static let outerCorner: CGFloat = 48
+    private static let bottom: CGFloat = 16
     private static let topLineOpen: CGFloat = 44
     private static let topLineClosed: CGFloat = 36
     private static let ofList: CGFloat = 0.375
@@ -12,6 +13,7 @@ struct SideLayout: Equatable {
 
     let width: CGFloat
     let safeTop: CGFloat
+    let safeBottom: CGFloat
     let edge: HorizontalEdge
     let isOpen: Bool
     let crease: ClosedRange<CGFloat>?
@@ -20,6 +22,7 @@ struct SideLayout: Equatable {
     init(_ layout: Layout, on edge: HorizontalEdge, shown: [Step]) {
         width = layout.size.width
         safeTop = layout.reserved.top
+        safeBottom = layout.reserved.bottom
         self.edge = edge
         isOpen = layout.arrangement.isWide
         if case .sideButtonsOpen(_, let crease) = layout.arrangement { self.crease = crease } else { crease = nil }
@@ -39,6 +42,8 @@ struct SideLayout: Equatable {
     func topLine(in step: Step) -> CGFloat {
         (isOpen ? Self.topLineOpen : Self.topLineClosed) - safeTop - top(of: step)
     }
+
+    var bottomLine: CGFloat { Self.bottom - safeBottom }
 
     func span(of step: Step) -> ClosedRange<CGFloat> {
         guard isOpen else { return 0...width }
@@ -78,8 +83,8 @@ struct SidePane<Content: View>: View {
         content
             .environment(\.topLine, side.topLine(in: step))
             .environment(\.isOutOfSight, !isShown)
+            .environment(\.bottomLine, isTyping && step != .threads ? nil : side.bottomLine)
             .environment(\.column, column)
-            .padding(.bottom, step == .threads || isTyping ? 0 : -column.besideGround)
             .frame(width: width)
             .mask {
                 Cut(corners: corners(of: span), beyond: isSheet ? 0 : 1000).ignoresSafeArea(.container, edges: .bottom)

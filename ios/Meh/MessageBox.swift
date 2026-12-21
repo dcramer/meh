@@ -10,6 +10,7 @@ struct MessageBox<Act: View>: View {
     let choose: (String, ModelChoice) -> Void
     @ViewBuilder let act: Act
     @Environment(\.column) private var column
+    @Environment(\.bottomLine) private var bottomLine
     @Environment(\.look) private var look
 
     private var ground: UnevenRoundedRectangle {
@@ -46,6 +47,6 @@ struct MessageBox<Act: View>: View {
         .belowSkills(skills)
         .padding(.horizontal, column.besideGround)
         .padding(.top, isJoined ? 0 : 6)
-        .padding(.bottom, column.besideGround)
+        .padding(.bottom, bottomLine ?? column.besideGround)
     }
 }

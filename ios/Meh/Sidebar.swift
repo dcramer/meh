@@ -49,6 +49,7 @@ struct Sidebar: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.topLine) private var topLine
+    @Environment(\.bottomLine) private var bottomLine
 
     private var gutter: EdgeInsets {
         switch form {
@@ -138,6 +139,7 @@ struct Sidebar: View {
                         .padding(.trailing, Self.markColumn)
                 }
                 .padding(.top, 8)
+                .padding(.bottom, bottomLine ?? 0)
                 .sheet(isPresented: $showsReachability) {
                     ReachabilitySheet()
                         .environment(gateway)

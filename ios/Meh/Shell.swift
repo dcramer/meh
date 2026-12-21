@@ -63,6 +63,7 @@ extension EnvironmentValues {
     @Entry var hasSideButtons = false
     @Entry var hasKeyboard = false
     @Entry var topLine = Size.bar / 2
+    @Entry var bottomLine: CGFloat?
 }
 
 private struct OnTopLine: ViewModifier {

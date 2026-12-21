@@ -175,18 +175,21 @@ final class LayoutTests: XCTestCase {
         phone.shown(jump, "the list, swiped back to")
     }
 
-    func testEveryPaneOfADuoHasTheSameTopLine() throws {
-        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has panes with one top line") }
+    func testEveryPaneOfADuoHasTheSameTopAndBottomLine() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has panes with one top and bottom line") }
         hinge.angle = 0
         let title = "Coalesce token refresh requests"
         let phone = Phone(paired: true, mock: "typical")
         let (closed, open) = (CGFloat(36), CGFloat(44))
         onTheTopLine(phone.row(title), closed, "the list's first row, closed")
+        onTheBottomLine(phone, ["New thread"], "the closed list")
         phone.shoot("top-closed-list")
         phone.openThread(title)
         let name = phone.named("Heading")
         onTheTopLine(name, closed, "a thread, closed")
+        onTheBottomLine(phone, ["Message box", "New thread"], "a thread, closed")
         phone.shoot("top-closed-thread")
+        typesAndReturnsToTheBottomLine(phone, "closed")
         phone.tap("Changes and files")
         onTheTopLine(phone.named("Changes"), closed, "its changes, closed")
         phone.shoot("top-closed-changes")
@@ -194,6 +197,7 @@ final class LayoutTests: XCTestCase {
             hinge.angle = angle
             onTheTopLine(phone.named("Changes"), open, "its changes, \(fold)")
             onTheTopLine(name, open, "a thread beside its changes, \(fold)")
+            onTheBottomLine(phone, ["Message box", "New thread"], "a thread beside its changes, \(fold)")
             phone.shoot("top-\(fold)-changes")
         }
         phone.tap("Back")
@@ -201,8 +205,14 @@ final class LayoutTests: XCTestCase {
             hinge.angle = angle
             onTheTopLine(phone.named("Jump to anything"), open, "the list's head, \(fold)")
             onTheTopLine(name, open, "a thread beside the list, \(fold)")
+            onTheBottomLine(phone, ["Settings", "Message box", "New thread"], "a thread beside the list, \(fold)")
             phone.shoot("top-\(fold)-list")
         }
+        typesAndReturnsToTheBottomLine(phone, "open")
+        phone.tap("New thread")
+        phone.shown(phone.named("Greeting"), "the greeting")
+        onTheBottomLine(phone, ["Settings", "Message box"], "a new thread beside the list")
+        phone.shoot("bottom-open-new-thread")
         phone.tap("Settings")
         onTheTopLine(name, open, "settings, open")
         phone.shoot("top-open-settings")
@@ -282,6 +292,30 @@ final class LayoutTests: XCTestCase {
                 MainActor.assumeIsolated { element.exists && abs(element.frame.midY - height) < 0.5 }
             }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "\(what) is at \(element.frame.midY), not \(height)")
+    }
+
+    private func onTheBottomLine(_ phone: Phone, _ names: [String], _ what: String) {
+        for name in names {
+            let element = phone.named(name)
+            let there = XCTNSPredicateExpectation(
+                predicate: NSPredicate { [phone, element] _, _ in
+                    MainActor.assumeIsolated { element.exists && abs(phone.window.maxY - element.frame.maxY - 16) < 0.5 }
+                }, object: nil)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [there], timeout: 10), .completed,
+                "\(what): \(name) ends \(phone.window.maxY - element.frame.maxY) above the screen's end, not 16")
+        }
+    }
+
+    private func typesAndReturnsToTheBottomLine(_ phone: Phone, _ fold: String) {
+        let (keyboard, page) = (phone.app.keyboards.firstMatch, phone.named("Conversation"))
+        phone.named("Message").tap()
+        phone.shown(keyboard, "the keyboard, \(fold)")
+        XCTAssertLessThan(phone.named("Message box").frame.maxY, keyboard.frame.minY, "the keyboard covers the box, \(fold)")
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(
+            forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        phone.gone(keyboard, "the keyboard, once the conversation is dragged, \(fold)")
+        onTheBottomLine(phone, ["Message box", "New thread"], "a thread after typing, \(fold)")
     }
 
     private func isBesideTheButtons(_ phone: Phone, _ buttons: [String], _ what: String) {

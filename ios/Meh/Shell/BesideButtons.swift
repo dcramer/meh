@@ -44,7 +44,8 @@ struct BesideButtons<Main: View, Panel: View>: View {
             ZStack(alignment: .topLeading) {
                 BarRoom(edge: edge, width: SideButtons.slot) { barRoom = $0 }.id(edge)
                 if let barRoom {
-                    let end = min(barRoom.maxY, keyboard - SideLayout.gap)
+                    let end = layout.isTyping
+                        ? min(barRoom.maxY, keyboard - SideLayout.gap) : keyboard - side.bottomLine
                     SideButtons(
                         trail: trail, side: side, height: max(end - barRoom.minY, SideButtons.slot),
                         isTyping: layout.isTyping, isLooking: isLooking, act: act)
