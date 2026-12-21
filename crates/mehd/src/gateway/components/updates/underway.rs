@@ -14,7 +14,6 @@ use std::{
 };
 
 const DONE_STAYS_MS: u64 = 5 * 1000;
-const RESTARTS_WITHIN_MS: u64 = 2 * 60 * 1000;
 
 #[derive(Default)]
 pub struct Following {
@@ -78,11 +77,10 @@ impl Has {
     }
 }
 
-fn device(update: &UpdateState, its: &DeviceState, now_ms: u64) -> Option<Stage> {
+fn device(update: &UpdateState, its: &DeviceState) -> Option<Stage> {
     if update.when_its_back || its.is == DeviceIs::Suspended {
         return None;
     }
-    let is_missed = |gone_ms| gone_ms + RESTARTS_WITHIN_MS < now_ms;
     match &update.is {
         Updating::Waits { again_ms: None, .. } => Some(Stage::Waits),
         Updating::Arriving { percent, .. } | Updating::Sending { percent, .. } => {
@@ -90,7 +88,6 @@ fn device(update: &UpdateState, its: &DeviceState, now_ms: u64) -> Option<Stage>
                 percent: Some(*percent),
             })
         }
-        Updating::Restarting { .. } if its.seen_ms.is_some_and(is_missed) => None,
         Updating::Installs { .. } | Updating::Restarting { .. } => {
             Some(Stage::Going { percent: None })
         }
@@ -129,7 +126,7 @@ impl Following {
             done.extend(has.newer_than(had, index));
         }
         self.had = Some(has);
-        let mut rows = now(index, updates, now_ms);
+        let mut rows = now(index, updates);
         let is_news = !done.is_empty();
         self.done.extend(done);
         self.done
@@ -180,9 +177,9 @@ fn is_there(index: &Index, of: &Of) -> bool {
     }
 }
 
-fn now(index: &Index, updates: &Updates, now_ms: u64) -> Vec<Underway> {
+fn now(index: &Index, updates: &Updates) -> Vec<Underway> {
     let devices = updates.iter().filter_map(|(id, update)| {
-        let is = device(update, &index.device(*id), now_ms)?;
+        let is = device(update, &index.device(*id))?;
         Some(Underway {
             of: Of::Device { device: *id },
             is,
@@ -424,7 +421,7 @@ mod tests {
         let out = "0.4.4".to_owned();
         for is in [
             Updating::Ready {
-                version: out.clone(),
+                version: out,
                 is_same_number: false,
             },
             waits(Some(NOW + 1)),
@@ -436,10 +433,22 @@ mod tests {
         group.is(id, waits(None));
         group.updates.get_mut(&id).unwrap().when_its_back = true;
         assert_eq!(group.shows(), []);
-        group.is(id, Updating::Restarting { version: out });
-        (group.at(id).online, group.at(id).gone_ms) = (false, Some(NOW));
+        group.updates.clear();
+        let gateway_says = |group: &mut Group, is_restarting| {
+            let its = group.at(id);
+            (its.online, its.gone_ms) = (false, Some(NOW));
+            its.update.is_restarting = is_restarting;
+            group.updates = UpdateState::of(&group.index, id, None)
+                .map(|update| (id, update))
+                .into_iter()
+                .collect();
+        };
+        gateway_says(&mut group, true);
         assert_eq!(group.shows(), [(device(id), TURNS)]);
-        assert_eq!(group.after(121), [], "it didn't come back");
+        let waits = group.after(5 * 60);
+        assert_eq!(waits, [(device(id), TURNS)], "until it gives up");
+        gateway_says(&mut group, false);
+        assert_eq!(group.shows(), [], "the gateway gave up on it");
     }
 
     #[test]
