@@ -21,9 +21,14 @@ pub(super) fn is_credible(used: &TurnUsed, told: &Tally) -> bool {
 }
 
 pub(super) fn left_over(used: &TurnUsed, told: Option<&Tally>) -> Vec<(Option<String>, Usage)> {
+    let is_known = knows_what_each_model_cost(used);
+    let priced = |usage: Usage| Usage {
+        cost_micros: usage.cost_micros.filter(|_| is_known),
+        ..usage
+    };
     let all = used.by_model().into_iter();
     let mut all: Vec<_> = all
-        .map(|(model, usage)| (model.map(str::to_owned), usage))
+        .map(|(model, usage)| (model.map(str::to_owned), priced(usage)))
         .collect();
     let Some(told) = told else {
         return all;
@@ -37,10 +42,21 @@ pub(super) fn left_over(used: &TurnUsed, told: Option<&Tally>) -> Vec<(Option<St
                 .is_some()
         });
     if !is_split {
-        all = vec![(None, used.usage.all.since(&told.all))];
+        all = vec![(None, priced(used.usage.all).since(&told.all))];
     }
-    all.retain(|(_, usage)| usage.total() > 0);
+    all.retain(|(_, usage)| usage.total() > 0 || cost_of(usage).is_some());
     all
+}
+
+pub(super) fn knows_what_each_model_cost(used: &TurnUsed) -> bool {
+    used.by_model()
+        .iter()
+        .all(|(_, usage)| cost_of(usage).is_some())
+}
+
+pub(super) fn cost_of(usage: &Usage) -> Option<f64> {
+    let micros = usage.cost_micros.filter(|micros| *micros > 0)?;
+    Some(micros as f64 / 1e6)
 }
 
 pub(super) fn which<'a>(

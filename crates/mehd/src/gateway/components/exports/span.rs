@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 pub(super) const CACHE_WRITTEN: &str = "gen_ai.usage.cache_write.input_tokens";
 
+pub(super) const COST: &str = "meh.cost_usd";
 pub(super) const USAGE_OF: &str = "meh.usage.of";
 
 pub(super) type Trace = [u8; 16];
@@ -87,6 +88,12 @@ impl From<String> for Said {
 impl From<u64> for Said {
     fn from(count: u64) -> Self {
         Self::Count(count)
+    }
+}
+
+impl From<f64> for Said {
+    fn from(amount: f64) -> Self {
+        Self::Amount(amount)
     }
 }
 

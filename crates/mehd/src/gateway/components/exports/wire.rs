@@ -1,12 +1,16 @@
 #[cfg(test)]
 mod tests;
 
-use super::span::{CACHE_WRITTEN, Kind, Said, Span};
+use super::span::{CACHE_WRITTEN, COST, Kind, Said, Span};
+use meh_link::release::VERSION;
+use meh_telemetry::{environment, release};
 use prost::{Message, Oneof};
 use serde_json::Value;
 
 const MOST_AT_ONCE: usize = 4 * 1024 * 1024;
 const SENTRY_CACHE_WRITTEN: &str = "gen_ai.usage.cache_creation.input_tokens";
+const SENTRY_COST: &str = "gen_ai.cost.total_tokens";
+const SENTRY_RELEASE: &str = "sentry.release";
 const FAILED: i32 = 2;
 const SAMPLED: u32 = 1;
 
@@ -161,6 +165,10 @@ fn key_value(key: &str, value: AnyValue) -> KeyValue {
     }
 }
 
+fn says(key: &str, text: &str) -> KeyValue {
+    key_value(key, any(Any::Text(text.to_owned())))
+}
+
 fn whole(value: &Value) -> AnyValue {
     AnyValue {
         is: match value {
@@ -199,12 +207,14 @@ impl Dialect {
     fn name(self, name: &'static str) -> &'static str {
         match name {
             CACHE_WRITTEN if self == Self::Sentry => SENTRY_CACHE_WRITTEN,
+            COST if self == Self::Sentry => SENTRY_COST,
             name => name,
         }
     }
 
     fn span(self, span: Span) -> WireSpan {
         let about = span.about.into_iter();
+        let release = (self == Self::Sentry).then(|| says(SENTRY_RELEASE, &release()));
         WireSpan {
             trace: span.trace.to_vec(),
             id: span.id.to_vec(),
@@ -218,6 +228,7 @@ impl Dialect {
             end: nanos(span.end_ms.max(span.start_ms)),
             attributes: about
                 .map(|(name, said)| key_value(self.name(name), self.value(said)))
+                .chain(release)
                 .collect(),
             links: span
                 .links
@@ -250,11 +261,6 @@ fn nanos(ms: u64) -> u64 {
     ms.saturating_mul(1_000_000)
 }
 
-pub(super) struct From<'a> {
-    pub(super) version: &'a str,
-    pub(super) device: &'a str,
-}
-
 pub(super) struct Packer {
     dialect: Dialect,
     resource: Resource,
@@ -264,21 +270,21 @@ pub(super) struct Packer {
 }
 
 impl Packer {
-    pub(super) fn new(dialect: Dialect, from: &From) -> Self {
-        let says = |(key, text): (&str, &str)| key_value(key, any(Any::Text(text.to_owned())));
+    pub(super) fn new(dialect: Dialect, device: &str) -> Self {
         let about = [
             ("service.name", "meh"),
-            ("service.version", from.version),
-            ("host.name", from.device),
+            ("service.version", VERSION),
+            ("deployment.environment.name", environment()),
+            ("host.name", device),
         ];
         Self {
             dialect,
             resource: Resource {
-                attributes: about.into_iter().map(says).collect(),
+                attributes: about.map(|(key, text)| says(key, text)).to_vec(),
             },
             scope: Scope {
                 name: "meh".to_owned(),
-                version: from.version.to_owned(),
+                version: VERSION.to_owned(),
             },
             spans: vec![],
             bytes: 0,

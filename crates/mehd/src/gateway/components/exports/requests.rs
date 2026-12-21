@@ -3,7 +3,7 @@ use super::{
     destination::{Sender, Trouble},
     follow, key,
     turn::{About, Turn},
-    wire::{From, Packer},
+    wire::Packer,
 };
 use crate::{
     gateway::{
@@ -23,7 +23,6 @@ use meh_link::{
         exports::{EndDestination, Picked, RemoveExport, SendThreadsTo, SetExport, TryExport},
         usage::{Ended, TurnUsed},
     },
-    release::VERSION,
     shared::{self, setting::Setting},
 };
 use meh_proto::{
@@ -181,11 +180,7 @@ pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Res
     };
     let nowhere = || Failure::new(FailureKind::Gone, "Say where threads go first.");
     let sender = sender.ok_or_else(nowhere)?.map_err(said)?;
-    let from = From {
-        version: VERSION,
-        device: &device,
-    };
-    let mut packer = Packer::new(sender.dialect, &from);
+    let mut packer = Packer::new(sender.dialect, &device);
     let full = packer.takes(a_test(now_ms(), user_id));
     for pack in full.into_iter().chain(packer.packs()) {
         sender.post(pack).await.map_err(said)?;

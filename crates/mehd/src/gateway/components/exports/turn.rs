@@ -5,8 +5,8 @@ mod tokens;
 mod words;
 
 use super::span::{
-    CACHE_WRITTEN, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of, span_of,
-    trace_of,
+    CACHE_WRITTEN, COST, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of,
+    span_of, trace_of,
 };
 use super::vcs::repository;
 use command::commands_in;
@@ -22,7 +22,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 pub(super) use tokens::told_by_response;
-use tokens::{is_credible, left_over, which};
+use tokens::{cost_of, is_credible, knows_what_each_model_cost, left_over, which};
 use words::{arguments, message, output, parts, result, tool_call, tool_name};
 
 const MODEL: &str = "gen_ai.response.model";
@@ -242,6 +242,7 @@ impl Turn {
     fn responded(&mut self, response: &Response) {
         let (began_ms, ended_ms) = (response.began_ms, response.ended_ms);
         let usage = response.usage.filter(|_| self.told.is_some());
+        let counted_in_the_rest = knows_what_each_model_cost(&self.about.used).then_some(0.0);
         let tells = |span: &mut Span| {
             (span.start_ms, span.end_ms) = (began_ms, ended_ms.max(began_ms));
             span.says_if(MODEL, response.model.clone());
@@ -250,6 +251,7 @@ impl Turn {
             span.says_if("gen_ai.response.time_to_first_chunk", first);
             if let Some(usage) = usage {
                 counted(span, &usage);
+                span.says_if(COST, counted_in_the_rest);
                 span.says(USAGE_OF, "response");
             }
         };
@@ -631,9 +633,6 @@ impl Turn {
         let parent = used.parent.as_ref().map(ThreadId::to_string);
         span.says_if("meh.thread.parent", parent);
         counted(&mut span, &used.usage.all);
-        let cost = used.usage.all.cost_micros;
-        let cost = cost.map(|micros| Said::Amount(micros as f64 / 1e6));
-        span.says_if("meh.cost_usd", cost);
         let asked = std::mem::take(&mut self.asked);
         span.says_if("gen_ai.input.messages", some(asked));
         let said = std::mem::take(&mut self.said);
@@ -688,4 +687,5 @@ fn counted(span: &mut Span, usage: &Usage) {
             span.says(name, tokens);
         }
     }
+    span.says_if(COST, cost_of(usage));
 }

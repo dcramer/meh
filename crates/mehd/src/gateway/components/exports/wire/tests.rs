@@ -17,11 +17,7 @@ fn span(about: Vec<(&'static str, Said)>) -> Span {
 }
 
 fn packed(dialect: Dialect, spans: Vec<Span>) -> Vec<Request> {
-    let from = From {
-        version: "1.0.0",
-        device: "atlas",
-    };
-    let mut packer = Packer::new(dialect, &from);
+    let mut packer = Packer::new(dialect, "atlas");
     let full = packer.takes(spans);
     let all = full.into_iter().chain(packer.packs());
     all.map(|pack| Request::decode(&*pack).unwrap()).collect()
@@ -36,6 +32,7 @@ fn each_receiver_gets_what_it_can_read() {
     let about = || {
         vec![
             (CACHE_WRITTEN, Said::Count(3)),
+            (COST, Said::Amount(1.5)),
             ("said", json!([{"role": "user", "n": 1.5}]).into()),
             ("result", json!({"value": "it printed"}).into()),
         ]
@@ -58,22 +55,41 @@ fn each_receiver_gets_what_it_can_read() {
     let sentry = of(Dialect::Sentry);
     let text = |text: &str| Any::Text(text.to_owned());
     assert_eq!(sentry[0], (SENTRY_CACHE_WRITTEN.to_owned(), Any::Count(3)));
-    let Any::Text(said) = &sentry[1].1 else {
+    assert_eq!(sentry[1], (SENTRY_COST.to_owned(), Any::Amount(1.5)));
+    let Any::Text(said) = &sentry[2].1 else {
         panic!("{sentry:?}")
     };
     let said: Value = serde_json::from_str(said).unwrap();
     assert_eq!(said, json!([{"role": "user", "n": 1.5}]));
-    assert_eq!(sentry[2].1, text("it printed"));
+    assert_eq!(sentry[3].1, text("it printed"));
+    assert_eq!(sentry[4], (SENTRY_RELEASE.to_owned(), text(&release())));
 
     let standard = of(Dialect::Standard);
-    assert_eq!(standard[0].0, CACHE_WRITTEN);
-    let Any::List(List { values }) = &standard[1].1 else {
+    let names: Vec<_> = standard.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, [CACHE_WRITTEN, COST, "said", "result"]);
+    let Any::List(List { values }) = &standard[2].1 else {
         panic!("{standard:?}")
     };
     let Some(Any::Map(Map { values })) = &values[0].is else {
         panic!("{values:?}")
     };
     assert_eq!(values.len(), 2);
+}
+
+#[test]
+fn it_says_which_meh_sent_it() {
+    for dialect in [Dialect::Standard, Dialect::Sentry] {
+        let requests = packed(dialect, vec![span(vec![])]);
+        let resource = requests[0].resources[0].resource.as_ref().unwrap();
+        let said = |name: &str| {
+            let its = resource.attributes.iter().find(|its| its.key == name);
+            its.and_then(|its| its.value.clone()?.is)
+        };
+        let text = |text: &str| Some(Any::Text(text.to_owned()));
+        assert_eq!(said("service.version"), text(VERSION));
+        assert_eq!(said("deployment.environment.name"), text("development"));
+        assert_eq!(said("host.name"), text("atlas"));
+    }
 }
 
 #[test]

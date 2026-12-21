@@ -317,6 +317,56 @@ fn an_agent_that_only_knows_the_total_has_it_on_its_last_response() {
 }
 
 #[test]
+fn what_each_model_cost_is_said_once_and_responses_leave_it_to_the_rest() {
+    let costs = |usage: Usage, cost_micros| Usage {
+        cost_micros,
+        ..usage
+    };
+    let turn = |by_model: &[(&str, Usage)], told: bool| {
+        let response = |times, model: &str, used| {
+            EventKind::Responded(Response {
+                model: Some(model.into()),
+                ..responded(times, Some(used))
+            })
+        };
+        let mut kinds = vec![(1000, EventKind::TurnStarted), (4000, says("Fixed"))];
+        if told {
+            kinds.push((4001, response([1000, 4000], "big", usage(5, 7))));
+            kinds.push((5001, response([4001, 5000], "small", usage(1, 2))));
+        }
+        kinds.push((9000, finished()));
+        traced(Ended::Finished, by_model, kinds)
+    };
+    let of = |spans: &[Span], usage_of: Option<&str>| {
+        let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+        let its = chats.filter(|chat| says_of(chat, USAGE_OF) == usage_of.map(Said::from).as_ref());
+        let mut costs: Vec<_> = its.map(|chat| says_of(chat, COST).cloned()).collect();
+        costs.sort_by_key(|cost| format!("{cost:?}"));
+        costs
+    };
+    let is = |cost: f64| Some(Said::Amount(cost));
+    let root = |spans: &[Span]| says_of(spans.last().unwrap(), COST).cloned();
+
+    let known = [
+        ("big", costs(usage(5, 7), Some(1_500_000))),
+        ("small", costs(usage(1, 2), Some(250_000))),
+    ];
+    let told = turn(&known, true);
+    assert_eq!(of(&told, Some("response")), [is(0.0), is(0.0)]);
+    assert_eq!(of(&told, Some("rest")), [is(0.25), is(1.5)]);
+    assert_eq!(output_of(&told), 9);
+    assert_eq!(root(&told), is(1.75));
+    let untold = turn(&known, false);
+    assert_eq!(of(&untold, None), [is(0.25), is(1.5)]);
+
+    let partly = [known[0], ("small", usage(1, 2))];
+    let told = turn(&partly, true);
+    assert_eq!(of(&told, Some("response")), [None, None]);
+    assert_eq!(of(&told, Some("rest")), []);
+    assert_eq!(root(&told), is(1.5));
+}
+
+#[test]
 fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt() {
     let kinds = |helpers: Option<Usage>| {
         let its_own = Response {

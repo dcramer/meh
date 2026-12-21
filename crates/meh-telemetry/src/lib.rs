@@ -52,7 +52,8 @@ const OWN: [&str; 7] = [
 
 pub const OTHERS: &str = "others";
 
-pub(crate) fn release() -> String {
+#[must_use]
+pub fn release() -> String {
     format!("meh@{VERSION}")
 }
 
@@ -142,7 +143,7 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .dsn(outbox::NOWHERE)
         .transport(outbox)
         .release(release())
-        .environment(environment(cfg!(debug_assertions), Version::own()))
+        .environment(environment())
         .server_name("")
         .attach_stacktrace(true)
         .auto_session_tracking(true)
@@ -156,7 +157,12 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .before_breadcrumb(|crumb| content().then_some(crumb))
 }
 
-fn environment(is_debug: bool, version: Version) -> &'static str {
+#[must_use]
+pub fn environment() -> &'static str {
+    environment_of(cfg!(debug_assertions), Version::own())
+}
+
+fn environment_of(is_debug: bool, version: Version) -> &'static str {
     if is_debug || !version.is_release() {
         "development"
     } else {
@@ -193,7 +199,7 @@ mod tests {
 
     #[test]
     fn only_a_release_counts_as_production() {
-        let of = |is_debug, version: &str| environment(is_debug, version.parse().unwrap());
+        let of = |is_debug, version: &str| environment_of(is_debug, version.parse().unwrap());
         assert_eq!(of(false, "0.1.0"), "production");
         assert_eq!(of(false, "0.1.1-dev.131+698edcc"), "development");
         assert_eq!(of(true, "0.1.0"), "development");

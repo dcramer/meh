@@ -3,7 +3,7 @@ use super::{
     goes_to, store,
     turn::{About, Queued, Turn, told_by_response},
     user_id,
-    wire::{From, Packer},
+    wire::Packer,
 };
 use crate::{
     gateway::{
@@ -16,7 +16,6 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, Request, read},
     api::{What, order, usage::TurnUsed},
-    release::VERSION,
 };
 use meh_proto::{
     content::{Block, Data},
@@ -280,11 +279,7 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
     let first = turn.first;
     let told = told_by_response(&turn.events);
     let checked_out = turn.checked_out.unwrap_or_default();
-    let from = From {
-        version: VERSION,
-        device,
-    };
-    let mut packer = Packer::new(sender.dialect, &from);
+    let mut packer = Packer::new(sender.dialect, device);
     let mut turn = Turn::new(about.clone(), first, told);
     let mut has_looked_back = false;
     let mut after = first - 1;
