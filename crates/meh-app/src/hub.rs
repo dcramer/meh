@@ -65,7 +65,6 @@ pub enum HubEvent {
     Open(At),
     Moved(String),
     Unsent(ThreadId, Problem),
-    Answered(Answer),
     NotAnswered(Answer, Problem),
 }
 
@@ -988,14 +987,7 @@ impl Hub {
                     }
                     cx.emit(HubEvent::NotAnswered(answer, problem));
                 }
-                Notice::Answered(answer) => {
-                    let is_unseen = answer.is_back && cx.windows().is_empty();
-                    if let Some(words) = answer.typed.as_ref().filter(|_| is_unseen) {
-                        let left = |typed: &str| compose::without(words, typed);
-                        self.change_draft(answer.thread.to_string(), left, cx);
-                    }
-                    cx.emit(HubEvent::Answered(answer));
-                }
+                Notice::Answered(_) => {}
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.follow_asks(cx);

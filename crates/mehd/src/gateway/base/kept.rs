@@ -41,6 +41,7 @@ kinds! {
     Changed "changed" Goes,
     ConnectorKey "connector_key" Stays,
     Handed "handed" Goes,
+    HeldAnswer "held_answer" Goes,
     Icon "icon" Goes,
     LeftoverAgents "leftover agents" Goes,
     MadeOn "made_on" Stays,

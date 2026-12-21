@@ -75,8 +75,16 @@ fn deletes_them_too(core: &mut Core, worker: DeviceId, all: &[ThreadId]) -> Resu
 }
 
 fn lists(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
+    threads::is_as_said(&mut core.view(), thread, &listed);
     match threads::whats_new(&core.view(), thread, listed) {
         Some(said) => lists_as(core, said),
+        None => Ok(()),
+    }
+}
+
+pub fn asks_again(core: &mut Core, thread: ThreadId) -> Result<()> {
+    match threads::was_last_said(&mut core.view(), thread) {
+        Some(said) => lists(core, thread, said),
         None => Ok(()),
     }
 }

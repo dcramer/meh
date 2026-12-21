@@ -1,5 +1,6 @@
 use super::{
     State,
+    answers::{self, waiting_answers},
     changing::{is_choosing, owes},
     store,
 };
@@ -9,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     answer::Failure,
-    api::{HeldMessage, Index, News, NotSent, ThreadCommand},
+    api::{HeldAnswer, HeldMessage, Index, News, NotSent, ThreadCommand},
 };
 use meh_proto::{
     content::Block,
@@ -34,11 +35,15 @@ pub fn held(view: &View, thread: ThreadId, id: MessageId) -> Option<HeldMessage>
 }
 
 pub fn has_held(view: &View, thread: ThreadId) -> bool {
-    !of(view.index(), thread).is_empty()
+    let waits = |its: &HeldMessage| !its.was_an_answer;
+    of(view.index(), thread).iter().any(waits) || !waiting_answers(view.index(), thread).is_empty()
 }
 
-pub fn with_held(view: &View) -> Vec<ThreadId> {
-    view.index().held_messages.keys().copied().collect()
+pub fn with_held(view: &View) -> BTreeSet<ThreadId> {
+    let index = view.index();
+    let all = index.held_messages.keys().chain(index.held_answers.keys());
+    let as_said = &view.mine::<State>().listing.as_said;
+    all.chain(as_said.keys()).copied().collect()
 }
 
 pub fn seen_by_now(index: &Index, thread: ThreadId) -> u64 {
@@ -63,14 +68,14 @@ pub fn next_to_pause(view: &View, thread: ThreadId) -> Option<HeldMessage> {
 pub fn next_to_go(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     let is_out = |by| !is_in(&view.index().state, by);
     let mut all = of(view.index(), thread).iter();
-    let first = all.find(|its| !its.by.is_some_and(is_out))?;
+    let first = all.find(|its| !its.was_an_answer && !its.by.is_some_and(is_out))?;
     let is_ready = first.edits.is_empty() && first.why.is_none();
     (is_ready && !has_to_change_first(view, thread)).then(|| first.clone())
 }
 
 fn those_behind_wait_for_what_wasnt_sent(all: &mut [HeldMessage]) {
     let mut is_blocked = false;
-    for its in all {
+    for its in all.iter_mut().filter(|its| !its.was_an_answer) {
         match its.why {
             None if is_blocked => its.isnt_sent(NotSent::Held),
             Some(NotSent::Held) if !is_blocked => its.may_go(),
@@ -136,7 +141,7 @@ fn is_sent_anew(
         its.saw.extend(ahead.iter().map(|its| its.id));
         its.content = content.unwrap_or_else(|| std::mem::take(&mut its.content));
         its.edits.clear();
-        its.is_reworded = true;
+        (its.is_reworded, its.was_an_answer) = (true, false);
         if its.why == Some(NotSent::Taken) {
             its.id = MessageId::made_at(now_ms);
             let saw_it = behind.iter_mut().filter(|its| its.saw.contains(&id));
@@ -149,31 +154,61 @@ fn is_sent_anew(
     })
 }
 
+fn joins(
+    all: &mut Vec<HeldMessage>,
+    now_ms: u64,
+    (thread, id): (ThreadId, MessageId),
+    written: Written,
+) -> &mut HeldMessage {
+    let saw = match written.saw_those_ahead {
+        true => all.iter().map(|its| its.id).collect(),
+        false => BTreeSet::new(),
+    };
+    let after_the_last = all.last().map_or(0, |last| last.at_ms + 1);
+    all.push_mut(HeldMessage {
+        id,
+        thread,
+        at_ms: now_ms.max(after_the_last),
+        content: written.content,
+        by: Some(written.by),
+        seen: Some(written.seen),
+        saw,
+        edits: BTreeSet::new(),
+        paused_there: BTreeSet::new(),
+        not_sent: None,
+        why: None,
+        is_reworded: false,
+        was_an_answer: false,
+    })
+}
+
 pub fn hold(step: &mut Step, thread: ThreadId, id: MessageId, written: Written) -> Result<()> {
     let now_ms = step.now_ms();
     changes(step, thread, |all| {
-        if all.iter().any(|its| its.id == id) {
-            return Ok(());
+        if all.iter().all(|its| its.id != id) {
+            joins(all, now_ms, (thread, id), written);
         }
-        let saw = match written.saw_those_ahead {
-            true => all.iter().map(|its| its.id).collect(),
-            false => BTreeSet::new(),
-        };
-        let after_the_last = all.last().map_or(0, |last| last.at_ms + 1);
-        all.push(HeldMessage {
-            id,
-            thread,
-            at_ms: now_ms.max(after_the_last),
-            content: written.content,
-            by: Some(written.by),
-            seen: Some(written.seen),
-            saw,
-            edits: BTreeSet::new(),
-            paused_there: BTreeSet::new(),
-            not_sent: None,
-            why: None,
-            is_reworded: false,
-        });
+        Ok(())
+    })
+}
+
+pub(super) fn keeps_words(
+    step: &mut Step,
+    thread: ThreadId,
+    answer: &HeldAnswer,
+    why: NotSent,
+) -> Result<()> {
+    let written = Written {
+        by: answer.by,
+        content: vec![Block::text(answer.answer.trim())],
+        seen: seen_by_now(step.index(), thread),
+        saw_those_ahead: false,
+    };
+    let now_ms = step.now_ms();
+    changes(step, thread, |all| {
+        let its = joins(all, now_ms, (thread, MessageId::made_at(now_ms)), written);
+        its.was_an_answer = true;
+        its.isnt_sent(why);
         Ok(())
     })
 }
@@ -215,8 +250,10 @@ pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
             return Ok(());
         };
         let removed = all.remove(at);
-        let was_in_the_way = removed.why.is_some_and(|why| why != NotSent::Held);
-        let next = all.get_mut(at).filter(|_| was_in_the_way);
+        let was_in_the_way =
+            !removed.was_an_answer && removed.why.is_some_and(|why| why != NotSent::Held);
+        let mut behind = all.iter_mut().skip(at).filter(|its| !its.was_an_answer);
+        let next = behind.next().filter(|_| was_in_the_way);
         if let Some(next) = next.filter(|its| its.why == Some(NotSent::Held)) {
             next.isnt_sent(NotSent::Alone);
         }
@@ -251,6 +288,7 @@ pub fn was_refused(step: &mut Step, sent: &HeldMessage, why: NotSent) -> Result<
 }
 
 pub fn forget_writers(step: &mut Step, devices: &[DeviceId]) -> Result<()> {
+    answers::forget_those_by(step, devices)?;
     each_by(step, devices, |its| {
         its.by = None;
         its.isnt_sent(NotSent::WriterRemoved);

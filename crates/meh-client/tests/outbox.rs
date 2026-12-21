@@ -730,7 +730,7 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         let [board::Notice::Answered(answer)] = &driven.said[..] else {
             panic!("{:?}", driven.said);
         };
-        assert_eq!((answer.question, answer.is_back), (question, false));
+        assert_eq!(answer.question, question);
         assert!(!answers::file(&home).exists());
         assert_eq!(atlas.answers(thread), ["Yes"]);
     }

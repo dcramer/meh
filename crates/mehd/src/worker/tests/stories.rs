@@ -451,7 +451,7 @@ impl Story {
                 let Some(question) = question else { return };
                 let device = DeviceId::made_at(1);
                 self.history.fake.0.lock().unwrap().couldnt_say |= self.history.has_agent();
-                let answered = worker.answer(thread, question, word.clone(), device);
+                let answered = worker.answer(thread, question, word.clone(), device, None);
                 if answered.await.is_ok() {
                     self.told.answers.push(word);
                     self.told.holds = None;

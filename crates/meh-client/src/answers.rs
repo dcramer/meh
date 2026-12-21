@@ -1,16 +1,10 @@
-use crate::{link::Link, queue::isnt_decided};
+use crate::queue::isnt_decided;
 use meh_link::{
-    api::{
-        Index,
-        threads::{AnswerQuestion, ListEvents},
-    },
+    api::{Index, threads::AnswerQuestion},
     client::ClientError,
     keys::replace_private,
 };
-use meh_proto::{
-    event::EventKind,
-    id::{DeviceId, QuestionId, ThreadId},
-};
+use meh_proto::id::{DeviceId, QuestionId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -21,7 +15,6 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-const LOOKS_BEFORE_IT_GIVES_BACK_MS: u64 = 15 * 1000;
 const ELSEWHERE_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const TRIES_AFTER_MS: [u64; 5] = [1_000, 2_000, 5_000, 15_000, 60_000];
 
@@ -35,14 +28,12 @@ pub struct Answer {
     pub question: QuestionId,
     pub text: String,
     pub typed: Option<String>,
-    pub is_back: bool,
+    #[serde(default, rename = "is_back", skip_serializing)]
+    went_back: bool,
     gateway: DeviceId,
-    after: u64,
     at_ms: u64,
     #[serde(skip)]
     number: u64,
-    #[serde(skip)]
-    unsure_since_ms: Option<u64>,
     #[serde(skip)]
     tries: usize,
     #[serde(skip)]
@@ -64,87 +55,19 @@ enum Now {
     #[default]
     Waits,
     Going,
-    Unsure {
-        why: Why,
-        is_looking: bool,
-        is_over: bool,
-        is_last: bool,
-    },
     Arrived,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Why {
-    Closed,
-    Failed { why: String, is_certain: bool },
-    AnsweredAlready,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Notice {
     Arrived(Answer),
-    Back(Answer, Why),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Found {
-    Its,
-    Another,
-    Nothing,
-}
-
-pub struct Look {
-    pub number: u64,
-    thread: ThreadId,
-    question: QuestionId,
-    text: String,
-    own: DeviceId,
-    after: u64,
-}
-
-impl Look {
-    pub async fn run(self, link: Link) -> Result<Found, ClientError> {
-        let mut after = self.after;
-        loop {
-            let events = link
-                .ask(ListEvents {
-                    thread: self.thread,
-                    after,
-                    limit: None,
-                    whole: false,
-                })
-                .await?
-                .items;
-            let Some(last) = events.last() else {
-                return Ok(Found::Nothing);
-            };
-            after = last.last_seq();
-            let found = events.iter().find_map(|event| self.read(&event.kind));
-            if let Some(found) = found {
-                return Ok(found);
-            }
-        }
-    }
-
-    fn read(&self, event: &EventKind) -> Option<Found> {
-        let EventKind::Answered {
-            id, answer, device, ..
-        } = event
-        else {
-            return None;
-        };
-        (*id == self.question).then(|| {
-            let is_its = *device == self.own && answer.trim() == self.text.trim();
-            if is_its { Found::Its } else { Found::Another }
-        })
-    }
+    Back(Answer, String),
 }
 
 pub struct Writing {
     pub gateway: DeviceId,
     pub thread: ThreadId,
     pub question: QuestionId,
-    pub after: u64,
     pub text: String,
     pub typed: Option<String>,
 }
@@ -175,10 +98,10 @@ impl Answers {
             numbers: 0,
             is_kept: true,
         };
+        answers.all.retain(|answer| !answer.went_back);
         for answer in &mut answers.all {
             answers.numbers += 1;
             answer.number = answers.numbers;
-            answer.now = unsure(Why::Closed);
         }
         answers
     }
@@ -188,7 +111,6 @@ impl Answers {
             gateway,
             thread,
             question,
-            after,
             text,
             typed,
         } = writing;
@@ -199,12 +121,10 @@ impl Answers {
             question,
             text,
             typed,
-            is_back: false,
+            went_back: false,
             gateway,
-            after,
             at_ms: now_ms,
             number: self.numbers,
-            unsure_since_ms: None,
             tries: 0,
             next_ms: 0,
             now: Now::Waits,
@@ -236,17 +156,17 @@ impl Answers {
 
     pub fn on_its_way(&self, thread: ThreadId) -> Option<&Answer> {
         let mut all = self.all.iter().rev();
-        all.find(|answer| answer.thread == thread && !answer.is_back)
+        all.find(|answer| answer.thread == thread)
     }
 
     pub fn is_going(&self, question: QuestionId) -> bool {
         let mut all = self.all.iter();
-        all.any(|answer| answer.question == question && !answer.is_back)
+        all.any(|answer| answer.question == question)
     }
 
     pub fn is_waiting(&self) -> bool {
         let mut all = self.all.iter();
-        all.any(|answer| matches!(answer.now, Now::Waits | Now::Unsure { .. }))
+        all.any(|answer| answer.now == Now::Waits)
     }
 
     pub fn went(
@@ -260,143 +180,19 @@ impl Answers {
         let Err(error) = answer else {
             return Some(self.arrived(at));
         };
-        if isnt_decided(&error) {
+        if isnt_decided(&error) || matches!(error, ClientError::Lost) {
             self.all[at].now = Now::Waits;
             self.all[at].rests(now_ms);
             return None;
         }
-        let wasnt_sent = never_got_there(&error);
-        let was_refused = matches!(&error, ClientError::Refused { code, .. } if code.is_certain());
-        let why = Why::Failed {
-            why: why(&error),
-            is_certain: wasnt_sent || was_refused,
-        };
-        if wasnt_sent {
-            return Some(self.goes_back(at, why));
-        }
-        self.all[at].now = unsure(why);
-        self.all[at].next_ms = now_ms;
-        self.all[at].unsure_since_ms.get_or_insert(now_ms);
-        None
-    }
-
-    pub fn looks(&mut self, gateway: DeviceId, own: DeviceId, now_ms: u64) -> Vec<Look> {
-        let its = self.all.iter_mut();
-        its.filter(|answer| answer.gateway == gateway)
-            .filter_map(|answer| {
-                let Now::Unsure {
-                    is_looking,
-                    is_over,
-                    is_last,
-                    ..
-                } = &mut answer.now
-                else {
-                    return None;
-                };
-                if *is_looking || answer.next_ms > now_ms {
-                    return None;
-                }
-                (*is_looking, *is_last) = (true, *is_over);
-                Some(Look {
-                    number: answer.number,
-                    thread: answer.thread,
-                    question: answer.question,
-                    text: answer.text.clone(),
-                    own,
-                    after: answer.after,
-                })
-            })
-            .collect()
-    }
-
-    pub fn looked(
-        &mut self,
-        number: u64,
-        found: Result<Found, ClientError>,
-        now_ms: u64,
-    ) -> Option<Notice> {
-        let at = self.at(number)?;
-        let answer = &mut self.all[at];
-        let Now::Unsure {
-            why,
-            is_looking,
-            is_over,
-            is_last,
-        } = &mut answer.now
-        else {
-            return None;
-        };
-        let was_refused = matches!(
-            why,
-            Why::Failed {
-                is_certain: true,
-                ..
-            }
-        );
-        let why = match found {
-            Ok(Found::Its) => return Some(self.arrived(at)),
-            Ok(Found::Another) => Why::AnsweredAlready,
-            Ok(Found::Nothing) if was_refused => why.clone(),
-            Ok(Found::Nothing) if *is_last => match why.clone() {
-                Why::Failed { why, .. } => Why::Failed {
-                    why,
-                    is_certain: true,
-                },
-                why => why,
-            },
-            unknown => {
-                *is_looking = false;
-                let began_before = *is_over && !*is_last;
-                let goes_again = unknown.is_ok() && !*is_over && !answer.is_back;
-                match began_before {
-                    true => answer.next_ms = now_ms,
-                    false => answer.rests(now_ms),
-                }
-                if goes_again {
-                    answer.now = Now::Waits;
-                }
-                return None;
-            }
-        };
-        if self.all[at].is_back {
-            self.all.remove(at);
-            self.keep();
-            return None;
-        }
-        Some(self.goes_back(at, why))
-    }
-
-    pub fn gives_back(&mut self, now_ms: u64) -> Vec<Notice> {
-        let has_waited = |answer: &Answer| {
-            let since_ms = answer.unsure_since_ms.unwrap_or(now_ms);
-            now_ms.saturating_sub(since_ms) >= LOOKS_BEFORE_IT_GIVES_BACK_MS
-        };
-        let waited = (0..self.all.len()).filter(|at| has_waited(&self.all[*at]));
-        let waited: Vec<_> = waited.collect();
-        let back = waited.into_iter().filter_map(|at| self.comes_back(at));
-        back.collect()
-    }
-
-    fn comes_back(&mut self, at: usize) -> Option<Notice> {
-        let answer = &mut self.all[at];
-        let Now::Unsure { why, .. } = &answer.now else {
-            return None;
-        };
-        if answer.is_back {
-            return None;
-        }
-        let why = why.clone();
-        answer.is_back = true;
-        let notice = Notice::Back(answer.clone(), why);
+        let answer = self.all.remove(at);
         self.keep();
-        Some(notice)
+        Some(Notice::Back(answer, why(&error)))
     }
 
-    pub fn is_back(&mut self, now_ms: u64) {
+    pub fn is_back(&mut self) {
         for answer in &mut self.all {
             (answer.tries, answer.next_ms) = (0, 0);
-            let is_unsure = matches!(answer.now, Now::Unsure { .. });
-            answer.unsure_since_ms = is_unsure.then_some(now_ms);
         }
     }
 
@@ -424,15 +220,6 @@ impl Answers {
         });
         let mut has_moved = false;
         for answer in &mut self.all {
-            let listed = index.threads.get(&answer.thread);
-            let asks = listed.and_then(|listed| listed.summary.question);
-            if let Now::Unsure { is_over, .. } = &mut answer.now
-                && !*is_over
-                && listed.is_some()
-                && asks != Some(answer.question)
-            {
-                (*is_over, answer.next_ms) = (true, 0);
-            }
             if answer.gateway != gateway && index.threads.contains_key(&answer.thread) {
                 (answer.gateway, has_moved) = (gateway, true);
             }
@@ -459,16 +246,9 @@ impl Answers {
 
     fn arrived(&mut self, at: usize) -> Notice {
         let answer = self.all[at].clone();
-        (self.all[at].now, self.all[at].is_back) = (Now::Arrived, false);
+        self.all[at].now = Now::Arrived;
         self.keep();
         Notice::Arrived(answer)
-    }
-
-    fn goes_back(&mut self, at: usize, why: Why) -> Notice {
-        let mut answer = self.all.remove(at);
-        answer.is_back = true;
-        self.keep();
-        Notice::Back(answer, why)
     }
 
     pub fn is_kept(&self) -> bool {
@@ -481,9 +261,7 @@ impl Answers {
             return;
         };
         let its = self.all.iter();
-        let has_words = |answer: &&Answer| answer.typed.is_some() || !answer.is_back;
-        let its = its.filter(|answer| answer.now != Now::Arrived);
-        let its: Vec<_> = its.filter(has_words).collect();
+        let its: Vec<_> = its.filter(|answer| answer.now != Now::Arrived).collect();
         let kept = if its.is_empty() {
             match fs::remove_file(file) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -498,23 +276,4 @@ impl Answers {
             tracing::warn!("exception.message" = %error, "couldn't keep an answer");
         }
     }
-}
-
-fn unsure(why: Why) -> Now {
-    Now::Unsure {
-        why,
-        is_looking: false,
-        is_over: false,
-        is_last: false,
-    }
-}
-
-fn never_got_there(error: &ClientError) -> bool {
-    matches!(
-        error,
-        ClientError::WrongGateway { .. }
-            | ClientError::TooOld
-            | ClientError::Pairing(_)
-            | ClientError::Tls(_)
-    )
 }

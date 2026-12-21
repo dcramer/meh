@@ -3,10 +3,10 @@ use crate::gateway::shared::api::{Routes, ThreadRelay};
 use meh_link::api::{
     terminals::{CloseTerminal, FollowTerminal, ResizeTerminal, TypeInTerminal},
     threads::{
-        ActOnSuggestion, AnswerQuestion, CallInlineApp, CancelWait, DontResume, DropFolder,
-        FetchFromPort, FollowThread, GetBlob, KeepNote, KeepThread, LetTrialRun, ListPanels,
-        ListScreens, ListUnsaved, LookInFolder, MoveMessage, SayTried, StopTask, StopThread,
-        StopTrial, UseScreen, WatchFolder,
+        ActOnSuggestion, CallInlineApp, CancelWait, DontResume, DropFolder, FetchFromPort,
+        FollowThread, GetBlob, KeepNote, KeepThread, LetTrialRun, ListPanels, ListScreens,
+        ListUnsaved, LookInFolder, MoveMessage, SayTried, StopTask, StopThread, StopTrial,
+        UseScreen, WatchFolder,
     },
 };
 use std::time::Duration;
@@ -36,7 +36,6 @@ macro_rules! relays {
 
 relays![
     ActOnSuggestion,
-    AnswerQuestion,
     CallInlineApp waits FOR_LONG_WORK,
     CancelWait,
     DontResume,

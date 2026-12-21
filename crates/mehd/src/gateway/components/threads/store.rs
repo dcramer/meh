@@ -1,8 +1,9 @@
 use crate::gateway::base::{
     Tx,
     db::{Stored, id, json, parse, those_read},
+    kept::{KeptKind, kept},
 };
-use meh_link::api::{HeldMessage, Listed};
+use meh_link::api::{HeldAnswer, HeldMessage, Listed};
 use meh_proto::{
     id::{DeviceId, MessageId, ThreadId},
     thread::Trail,
@@ -76,6 +77,10 @@ pub fn held_messages(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldMessa
         by_thread.entry(message.thread).or_default().push(message);
     }
     Ok(by_thread)
+}
+
+pub fn held_answers(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldAnswer>>> {
+    kept(db, KeptKind::HeldAnswer)
 }
 
 pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {

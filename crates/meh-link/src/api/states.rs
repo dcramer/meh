@@ -50,6 +50,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Thread { .. }
         | News::ThreadGone { .. }
         | News::HeldMessages { .. }
+        | News::HeldAnswers { .. }
         | News::LeftTheList { .. }
         | News::NotOnTheList { .. }
         | News::SignIns { .. }

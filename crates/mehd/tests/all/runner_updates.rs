@@ -1264,6 +1264,7 @@ async fn message_tool_call_native_question_and_setup_script_during_swap_happen_o
             native_q,
             "Yes (Recommended)".to_owned(),
             DeviceId::made_at(1),
+            None,
         )
         .await
         .unwrap();

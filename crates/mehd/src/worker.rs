@@ -261,6 +261,7 @@ enum Command {
         question: QuestionId,
         answer: String,
         device: DeviceId,
+        splits_off: Option<EventKind>,
     },
     Choose(ModelChoice),
     Rename(String),
@@ -1146,6 +1147,7 @@ impl Worker {
         question: QuestionId,
         answer: String,
         device: DeviceId,
+        splits_off: Option<EventKind>,
     ) -> Result<()> {
         self.ask(
             thread,
@@ -1153,6 +1155,7 @@ impl Worker {
                 question,
                 answer,
                 device,
+                splits_off,
             },
         )
         .await

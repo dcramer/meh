@@ -2,7 +2,7 @@ mod beside;
 pub(crate) mod kept_index;
 
 use crate::{
-    answers::{self, Answer, Answers, Found, Why, Writing},
+    answers::{self, Answer, Answers, Writing},
     cache::Cache,
     changes::{Change, Shown},
     known::{self, Is, Known, Learned, Next, Seen, Slot, Version},
@@ -124,7 +124,6 @@ enum What {
     NoNewsOf(u64),
     Went(MessageId, Outcome),
     AnswerWent(u64, Result<(), ClientError>),
-    AnswerLooked(u64, Result<Found, ClientError>),
     Looks,
     Learned(Box<known::Went>),
     MayAsk,
@@ -396,12 +395,10 @@ impl Board {
         let Some(gateway) = gateway.filter(|_| !self.answers.is_going(question)) else {
             return false;
         };
-        let listed = self.index.threads.get(&thread);
         let writing = Writing {
             gateway,
             thread,
             question,
-            after: listed.map_or(0, |listed| listed.summary.seq),
             text: asked.answer,
             typed,
         };
@@ -421,11 +418,7 @@ impl Board {
             return;
         }
         let now = now_ms();
-        for notice in self.answers.gives_back(now) {
-            let notice = self.about_an_answer(notice);
-            self.notice(notice);
-        }
-        let (own, gateway) = (link.paired().device, link.paired().gateway);
+        let gateway = link.paired().gateway;
         self.answers.tidy(&self.index, not_known, gateway, now);
         for (number, asked) in self.answers.next(gateway, now) {
             let (asked, happens) = (link.set(asked), self.happens.clone());
@@ -435,13 +428,17 @@ impl Board {
             };
             link.spawn(going.in_current_span());
         }
-        for look in self.answers.looks(gateway, own, now) {
-            let (number, happens) = (look.number, self.happens.clone());
-            let looking = look.run(link.clone());
-            link.spawn(async move {
-                let looked = What::AnswerLooked(number, looking.await);
-                let _ = happens.send(Happened(looked));
-            });
+    }
+
+    fn why_not_answered(&self, error: &ClientError) -> String {
+        let why = self.why(error);
+        let may_be_there = match error {
+            ClientError::Refused { code, .. } => *code == ErrorCode::TooSlow,
+            error => error.may_have_arrived(),
+        };
+        match may_be_there {
+            true => format!("{why}. It may have arrived"),
+            false => why,
         }
     }
 
@@ -459,15 +456,7 @@ impl Board {
         let change = Change::Thread(asked.into());
         let problem = Problem {
             what: change.didnt_happen(&self.index),
-            why: match why {
-                Why::Closed => "the app was closed before it heard back".into(),
-                Why::AnsweredAlready => "it was answered already".into(),
-                Why::Failed {
-                    why,
-                    is_certain: true,
-                } => why,
-                Why::Failed { why, .. } => format!("{why}. It may have arrived"),
-            },
+            why,
             again: answer.typed.is_none().then_some(change),
         };
         Notice::NotAnswered(answer, problem)
@@ -656,7 +645,7 @@ impl Board {
             }
             self.outbox.is_back();
             self.queue.is_back();
-            self.answers.is_back(now_ms());
+            self.answers.is_back();
         }
         let now = now_ms();
         match &news {
@@ -813,11 +802,23 @@ impl Board {
     }
 
     pub fn answering(&self, thread: ThreadId) -> Option<Answering> {
-        let answer = self.answers.on_its_way(thread)?;
+        let gateway = self.gateway_name();
+        let waits = (!self.is_online).then(|| format!("Waiting for {gateway}"));
+        if let Some(answer) = self.answers.on_its_way(thread) {
+            return Some(Answering {
+                question: answer.question,
+                text: answer.text.clone(),
+                waits,
+            });
+        }
+        let held = self.index.held_answers.get(&thread)?.last()?;
+        let worker = self.index.threads.get(&thread)?.worker;
+        let is_away = !self.index.device(worker).is_online();
+        let device = is_away.then(|| self.index.state.device_name(worker));
         Some(Answering {
-            question: answer.question,
-            text: answer.text.clone(),
-            waits: (!self.is_online).then(|| format!("Waiting for {}", self.gateway_name())),
+            question: held.question,
+            text: held.answer.clone(),
+            waits: waits.or(device.map(|device| format!("Waiting for {device}"))),
         })
     }
 
@@ -991,13 +992,12 @@ impl Board {
             }
             What::Went(id, outcome) => self.went(id, outcome),
             What::AnswerWent(number, answer) => {
-                let words = answer.as_ref().err().map(|error| self.why(error));
+                let words = answer
+                    .as_ref()
+                    .err()
+                    .map(|error| self.why_not_answered(error));
                 let why = |_: &ClientError| words.unwrap_or_default();
                 let notice = self.answers.went(number, answer, why, now_ms());
-                self.settled(notice)
-            }
-            What::AnswerLooked(number, found) => {
-                let notice = self.answers.looked(number, found, now_ms());
                 self.settled(notice)
             }
             What::Came(thread, answer) => {
@@ -1077,7 +1077,7 @@ pub(crate) mod tests {
     use crate::sidebar::tests::Bench;
     use base64::{Engine as _, prelude::BASE64_STANDARD};
     use meh_link::{
-        api::{ErrorCode, threads::PinThread},
+        api::{HeldAnswer, threads::PinThread},
         client::Paired,
         keys::DeviceKey,
         tls::GatewayCertificate,
@@ -1235,5 +1235,32 @@ pub(crate) mod tests {
         let asks = board.index.threads[&thread].summary.question;
         assert_eq!(asks, Some(question), "it asks until the agent has it");
         assert!(board.answers().is_going(question));
+    }
+
+    #[tokio::test]
+    async fn an_answer_the_gateway_holds_is_on_its_way_in_every_app() {
+        let question = QuestionId::made_at(5);
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let worker = bench.index.threads[&thread].worker;
+        let (mut board, _happened) = board(bench);
+        let held = HeldAnswer {
+            question,
+            answer: "Yes".into(),
+            by: DeviceId::made_at(9),
+            at_ms: 1,
+            is_typed: true,
+        };
+        let news = |answers| News::HeldAnswers { thread, answers };
+        board.hears(news(vec![held]));
+        board.index.beneath(|index| {
+            index.workers.entry(worker).or_default().online = false;
+        });
+        let its = board.answering(thread).unwrap();
+        assert_eq!((its.question, its.text.as_str()), (question, "Yes"));
+        let name = board.index.state.device_name(worker);
+        assert_eq!(its.waits, Some(format!("Waiting for {name}")));
+        board.hears(news(vec![]));
+        assert_eq!(board.answering(thread), None);
     }
 }

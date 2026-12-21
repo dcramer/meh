@@ -337,7 +337,6 @@ impl Shell {
                             shell.say_it_wasnt_sent(*thread, problem, cx);
                         }
                     }
-                    HubEvent::Answered(answer) => shell.answered(answer, window, cx),
                     HubEvent::NotAnswered(answer, problem) => {
                         shell.answer_failed(answer, problem, window, cx);
                     }

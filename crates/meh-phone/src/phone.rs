@@ -930,9 +930,6 @@ impl Actor {
 
     fn answered(&mut self, answer: &Answer) {
         let thread = answer.thread;
-        if let Some(words) = answer.typed.as_ref().filter(|_| answer.is_back) {
-            self.take(&thread.to_string(), words, true);
-        }
         self.tell(json!({"heard": "answered", "thread": thread}));
         let id = self.outside.remove(&answer.question);
         self.reply(id, Ok(Value::Null));
@@ -3298,24 +3295,6 @@ mod tests {
         let back = json!({"heard": "put_back", "key": key, "words": "Yes"});
         assert!(heard.contains(&back));
         assert!(heard.iter().any(|said| said["heard"] == "trouble"));
-    }
-
-    #[test]
-    fn words_that_were_back_leave_once_it_shows_that_they_arrived() {
-        let mut bench = bench();
-        let question = QuestionId::made_at(1);
-        let thread = bench.thread(Some(question));
-        let key = thread.to_string();
-        bench.ask(answers(thread, question, "Yes"));
-        bench.ask(json!({"ask": "draft", "key": key, "text": "And this"}));
-        let mut answer = bench.actor.board.answers().on_its_way(thread).cloned();
-        let answer = answer.as_mut().expect("it's on its way");
-        bench.cant_answer(thread);
-        assert_eq!(bench.typed(&key), Some("Yes\n\nAnd this"));
-        answer.is_back = true;
-        bench.actor.answered(answer);
-        assert_eq!(bench.typed(&key), Some("And this"));
-        assert!(bench.heard().iter().any(|said| said["heard"] == "answered"));
     }
 
     #[test]

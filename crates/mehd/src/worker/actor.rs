@@ -539,7 +539,11 @@ impl Actor {
                 question,
                 answer,
                 device,
-            } => self.hear_the_answer(question, answer, device).await?,
+                splits_off,
+            } => {
+                self.hear_the_answer(question, answer, device, splits_off)
+                    .await?
+            }
             Command::Choose(choice) if choice != self.summary.choice => {
                 self.log(EventKind::ModelChanged { choice })?;
             }
@@ -828,14 +832,27 @@ impl Actor {
         Ok(())
     }
 
+    fn was_answered_so(&self, question: QuestionId, answer: &str) -> Result<bool> {
+        let (store, id) = (&self.shared.store, question.to_string());
+        let ended = store.with(|store| store.how_it_ended(self.thread, &id))?;
+        Ok(matches!(
+            ended,
+            Some(EventKind::Answered { answer: before, .. }) if before.trim() == answer.trim()
+        ))
+    }
+
     async fn hear_the_answer(
         &mut self,
         question: QuestionId,
         answer: String,
         device: DeviceId,
+        splits_off: Option<EventKind>,
     ) -> Result<()> {
         if self.summary.question != Some(question) {
-            return Err(WorkerError::NoQuestion);
+            return match self.was_answered_so(question, &answer)? {
+                true => Ok(()),
+                false => Err(WorkerError::NoQuestion),
+            };
         }
         let is_native =
             self.native == Some(question) && !self.outlived && self.process.is_running();
@@ -852,13 +869,14 @@ impl Actor {
         let waits_its_turn = !is_native && !runs_elsewhere;
         let queued = waits_its_turn && self.is_queued(What::Answer, false, &mut local);
         let id = items::answer(question);
+        let answered = EventKind::Answered {
+            id: question,
+            answer: answer.clone(),
+            device,
+            queued,
+        };
         let mut change = Change {
-            events: vec![EventKind::Answered {
-                id: question,
-                answer: answer.clone(),
-                device,
-                queued,
-            }],
+            events: [answered].into_iter().chain(splits_off).collect(),
             items: vec![ItemChange::Put {
                 item: NewItem {
                     id: Id::Is(id.clone()),

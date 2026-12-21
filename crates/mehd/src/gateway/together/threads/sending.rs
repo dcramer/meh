@@ -179,7 +179,7 @@ async fn waits_its_turn(gateway: &Gateway, message: MessageId) -> tokio::sync::O
     sending.lock_owned().await
 }
 
-fn notes(gateway: &Gateway, by: &Caller, device: DeviceId, what: &What) -> Result<()> {
+pub fn notes(gateway: &Gateway, by: &Caller, device: DeviceId, what: &What) -> Result<()> {
     gateway.with(|core| {
         let words = words(core.view().index(), device, what);
         core.act(by, Keep::Soon, |step| {

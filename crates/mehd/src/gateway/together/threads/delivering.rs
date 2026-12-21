@@ -1,6 +1,9 @@
-use super::sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits};
+use super::{
+    reported::asks_again,
+    sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
+};
 use crate::gateway::{
-    Core, Gateway, GatewayError, Keep, Step, View, While,
+    Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Failed, Next},
     components::threads::{self, wakes},
     shared::api::{Reached, where_it_runs},
@@ -8,7 +11,7 @@ use crate::gateway::{
 use meh_link::{
     answer::FailureKind,
     api::{
-        NotSent, ThreadCommand, order,
+        HeldAnswer, NotSent, ThreadCommand, order,
         threads::HeldMessage,
         work::{Key, Kind},
     },
@@ -35,7 +38,8 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         return;
     };
     let is_paused = threads::next_to_pause(view, thread).is_some() && knows_edits(view, on);
-    if is_paused || threads::next_to_go(view, thread).is_some() {
+    let has_news = is_paused || threads::next_to_go(view, thread).is_some();
+    if has_news || threads::has_answers(view, thread) {
         let key = Key::new(Kind::HeldMessages, thread.to_string());
         wakes(view, key, on, move |gateway| delivers_all(gateway, thread));
     }
@@ -45,6 +49,7 @@ enum Told {
     Did,
     Not(NotSent),
     Away,
+    Lost,
 }
 
 fn for_good(error: &GatewayError) -> Option<NotSent> {
@@ -71,12 +76,14 @@ fn for_good(error: &GatewayError) -> Option<NotSent> {
     })
 }
 
+fn is_there(view: &View, thread: ThreadId) -> Option<DeviceId> {
+    let on = where_it_runs(view, thread).ok()?;
+    (view.is_linked(on) && !is_restarting(view, on)).then_some(on)
+}
+
 fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Option<Goes> {
     let view = core.view();
-    let on = where_it_runs(&view, thread).ok()?;
-    if !view.is_linked(on) || is_restarting(&view, on) {
-        return None;
-    }
+    let on = is_there(&view, thread)?;
     let (pauses, hears_once) = (knows_edits(&view, on), hears_once(&view, on));
     let goes = |its, what| {
         let goes = Goes {
@@ -113,29 +120,32 @@ struct Goes {
     hears_once: bool,
 }
 
+async fn tells(
+    gateway: &Gateway,
+    (thread, on): (ThreadId, DeviceId),
+    by: Option<DeviceId>,
+    command: ThreadCommand,
+) -> std::result::Result<Told, Failed> {
+    let what = order::Thread::new(thread, command).into();
+    let reached = gateway.reaches(by, on, what, GIVES_UP_AFTER).await;
+    Ok(match reached {
+        Reached::Not => Told::Away,
+        Reached::Lost => Told::Lost,
+        Reached::Answered(Ok(_)) => Told::Did,
+        Reached::Answered(Err(_)) if gateway.with(|core| is_restarting(&core.view(), on)) => {
+            Told::Away
+        }
+        Reached::Answered(Err(gone)) if threads::has_no_such_thread(&gone) => Told::Did,
+        Reached::Answered(Err(error)) => match for_good(&error) {
+            Some(why) => Told::Not(why),
+            None => return Err(error.into()),
+        },
+    })
+}
+
 impl Goes {
-    async fn tells(
-        &self,
-        gateway: &Gateway,
-        by: Option<DeviceId>,
-        command: ThreadCommand,
-    ) -> std::result::Result<Told, Failed> {
-        let what = order::Thread::new(self.its.thread, command).into();
-        let reached = gateway.reaches(by, self.on, what, GIVES_UP_AFTER).await;
-        Ok(match reached {
-            Reached::Not | Reached::Lost => Told::Away,
-            Reached::Answered(Ok(_)) => Told::Did,
-            Reached::Answered(Err(_))
-                if gateway.with(|core| is_restarting(&core.view(), self.on)) =>
-            {
-                Told::Away
-            }
-            Reached::Answered(Err(gone)) if threads::has_no_such_thread(&gone) => Told::Did,
-            Reached::Answered(Err(error)) => match for_good(&error) {
-                Some(why) => Told::Not(why),
-                None => return Err(error.into()),
-            },
-        })
+    fn at(&self) -> (ThreadId, DeviceId) {
+        (self.its.thread, self.on)
     }
 
     async fn sends_it(&self, gateway: &Gateway) -> std::result::Result<Told, Failed> {
@@ -149,7 +159,7 @@ impl Goes {
             seen: its.by.and(its.seen),
             saw: its.saw.clone(),
         };
-        self.tells(gateway, Some(by), send).await
+        tells(gateway, self.at(), Some(by), send).await
     }
 
     async fn changes_it(&self, gateway: &Gateway) -> std::result::Result<Told, Failed> {
@@ -162,7 +172,7 @@ impl Goes {
             content: its.content.clone(),
             edit: None,
         };
-        match self.tells(gateway, its.by, edit).await? {
+        match tells(gateway, self.at(), its.by, edit).await? {
             Told::Did => self.pauses_it(gateway, &BTreeSet::new()).await,
             told => Ok(told),
         }
@@ -183,7 +193,8 @@ impl Goes {
             edit: *edit,
         });
         for command in begun.chain(left).filter(|_| self.pauses) {
-            if let Told::Away = self.tells(gateway, self.its.by, command).await? {
+            let told = tells(gateway, self.at(), self.its.by, command).await?;
+            if let Told::Away | Told::Lost = told {
                 return Ok(Told::Away);
             }
         }
@@ -191,7 +202,65 @@ impl Goes {
     }
 }
 
+struct Answers {
+    its: HeldAnswer,
+    on: DeviceId,
+    hears_once: bool,
+}
+
+fn next_answer(core: &mut Core, thread: ThreadId) -> Result<Option<Answers>> {
+    let view = core.view();
+    let Some(on) = is_there(&view, thread) else {
+        return Ok(None);
+    };
+    if threads::has_to_change_first(&view, thread) {
+        return Ok(None);
+    }
+    let hears_once = hears_once(&view, on);
+    let index = view.index();
+    let all = threads::waiting_answers(index, thread).to_vec();
+    let (may_go, may_not): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|its| threads::may_go(index, its));
+    for its in may_not {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            threads::answer_was_refused(step, thread, &its, None)
+        })?;
+    }
+    let its = may_go.into_iter().next();
+    Ok(its.map(|its| Answers {
+        its,
+        on,
+        hears_once,
+    }))
+}
+
+async fn answers_all(gateway: &Gateway, thread: ThreadId) -> std::result::Result<bool, Failed> {
+    while let Some(next) = gateway.with(|core| next_answer(core, thread))? {
+        let its = next.its;
+        let command = ThreadCommand::Answer {
+            question: its.question,
+            answer: its.answer.clone(),
+        };
+        let why = match tells(gateway, (thread, next.on), Some(its.by), command).await? {
+            Told::Did => None,
+            Told::Not(why) => Some(why),
+            Told::Lost if !next.hears_once => Some(NotSent::Refused("It may have arrived".into())),
+            Told::Away | Told::Lost => return Ok(false),
+        };
+        let ends = |step: &mut Step| match why {
+            Some(why) => threads::answer_was_refused(step, thread, &its, Some(why)),
+            None => threads::answer_is_over(step, thread, &its),
+        };
+        gateway.with(|core| core.save(While::ItMoves, Keep::ForSure, ends))?;
+    }
+    gateway.with(|core| asks_again(core, thread))?;
+    Ok(true)
+}
+
 async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
+    if !answers_all(&gateway, thread).await? {
+        return Ok(Next::Never);
+    }
     let mut there = None;
     while let Some(goes) = gateway.with(|core| next(core, thread, there)) {
         let told = match goes.what {
@@ -207,7 +276,7 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
         } = goes;
         let is_there = what != Goal::Pauses && matches!(told, Told::Did);
         there = is_there.then_some(its.id);
-        if let Told::Away = told {
+        if let Told::Away | Told::Lost = told {
             return Ok(Next::Never);
         }
         let ends = |step: &mut Step| match (told, what) {
@@ -215,7 +284,7 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
             (Told::Did, Goal::Sends) if its.is_reworded && hears_once => Ok(()),
             (Told::Did, _) => threads::is_as_wanted(step, &its),
             (Told::Not(why), _) => threads::was_refused(step, &its, why),
-            (Told::Away, _) => Ok(()),
+            (Told::Away | Told::Lost, _) => Ok(()),
         };
         gateway.with(|core| core.save(While::ItMoves, Keep::ForSure, ends))?;
     }

@@ -4,6 +4,7 @@ use crate::{
     worker::{Said, WorkerError},
 };
 use meh_link::{
+    answer::Failure,
     api::{StartThread, SuggestionAct},
     shared::Where,
 };
@@ -22,22 +23,12 @@ impl Desk {
         question: QuestionId,
         answer: String,
         device: Option<DeviceId>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
-        let ended = worker.how_it_ended(thread, question).map_err(say)?;
-        if let Some(EventKind::Answered {
-            answer: before,
-            device,
-            ..
-        }) = ended
-            && (before == answer && device == person)
-        {
-            return Ok(());
-        }
-        let offer = worker.open_offer(thread, question).map_err(say)?;
+        let offer = worker.open_offer(thread, question)?;
         let offer = offer.filter(|_| answer == Offer::NEW_THREAD);
-        let started = match offer {
+        let splits_off = match offer {
             Some(Offer { title, prompt }) => {
                 let id = the_same(question)?;
                 self.split_off(thread, id, &title, prompt, person).await?;
@@ -45,12 +36,8 @@ impl Desk {
             }
             None => None,
         };
-        let answered = worker.answer(thread, question, answer, person).await;
-        answered.map_err(say)?;
-        if let Some(started) = started {
-            worker.record(thread, started).await.map_err(say)?;
-        }
-        Ok(())
+        let answered = worker.answer(thread, question, answer, person, splits_off);
+        Ok(answered.await?)
     }
 
     pub(super) async fn act_on_suggestion(

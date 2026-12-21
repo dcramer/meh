@@ -94,7 +94,7 @@ async fn an_agent_that_does_or_waits_for_something_stays() {
     let question = bench.worker.summary(thread).unwrap().question.unwrap();
     let answer = bench
         .worker
-        .answer(thread, question, "This".into(), DeviceId::made_at(1));
+        .answer(thread, question, "This".into(), DeviceId::made_at(1), None);
     answer.await.unwrap();
     bench.started().await;
     bench.finish().await;

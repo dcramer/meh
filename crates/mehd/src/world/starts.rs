@@ -142,7 +142,7 @@ async fn what_starts_a_turn_makes_it_due_with_the_same_event() {
     world.ends(HERE, thread, "One").await;
     let question = worker.summary(thread).unwrap().question.unwrap();
     let person = DeviceId::made_at(1);
-    let answer = worker.answer(thread, question, "Yes".into(), person);
+    let answer = worker.answer(thread, question, "Yes".into(), person, None);
     answer.await.unwrap();
     let answered = |kind: &EventKind| matches!(kind, EventKind::Answered { .. });
     assert!(is_due_with(&mut updates, thread, answered).await);

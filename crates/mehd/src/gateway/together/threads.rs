@@ -1,3 +1,4 @@
+mod answering;
 mod archiving;
 mod changing;
 mod deleting;
@@ -10,6 +11,7 @@ mod starting;
 #[cfg(test)]
 mod tests;
 
+pub use answering::answer_question;
 pub use archiving::{archive_and_drop, archive_thread, restore_thread};
 pub use changing::{choose_model, mark_unread, pin_thread, rename_thread};
 pub use deleting::delete_thread;
@@ -37,6 +39,7 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(start_thread)
         .on(send_message)
+        .on(answer_question)
         .on(edit_message)
         .on(begin_edit)
         .on(leave_edit)

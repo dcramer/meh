@@ -290,7 +290,8 @@ impl Outbox {
                     | NotSent::Alone
                     | NotSent::LeftOver
                     | NotSent::Taken
-                    | NotSent::WriterRemoved,
+                    | NotSent::WriterRemoved
+                    | NotSent::Unknown,
                 ) => true,
                 Some(
                     NotSent::Archived | NotSent::Asked | NotSent::MovedOn | NotSent::Refused(_),

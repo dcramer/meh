@@ -160,7 +160,9 @@ fn changed(
         Next::Put(row) => {
             let known = store::one(step.tx(), &row.is.id)?;
             let was_read = known.is_some_and(|known| known.is.read_ms.is_some());
-            if was_read && summary.unread.is_some() {
+            let asks_again = summary.question.is_some()
+                && before.is_some_and(|before| before.summary.question.is_none());
+            if was_read && summary.unread.is_some() && !asks_again {
                 return Ok(());
             }
             let last = match is_put_back {

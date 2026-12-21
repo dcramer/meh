@@ -15,10 +15,8 @@ impl Copies {
         its.insert(thread, listed);
     }
 
-    pub fn isnt_there(&mut self, thread: ThreadId, on: DeviceId) {
-        if let Some(its) = self.0.get_mut(&on) {
-            its.remove(&thread);
-        }
+    pub fn isnt_there(&mut self, thread: ThreadId, on: DeviceId) -> Option<Listed> {
+        self.0.get_mut(&on)?.remove(&thread)
     }
 
     pub fn of(&self, thread: ThreadId) -> impl Iterator<Item = &Listed> {

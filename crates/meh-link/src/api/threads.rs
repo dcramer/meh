@@ -300,6 +300,8 @@ pub enum NotSent {
     Alone,
     WriterRemoved,
     Refused(String),
+    #[serde(other)]
+    Unknown,
 }
 
 impl NotSent {
@@ -314,8 +316,19 @@ impl NotSent {
             Self::Alone => "The one before it was removed.".into(),
             Self::WriterRemoved => "The device it's from was removed.".into(),
             Self::Refused(why) => sentence(why),
+            Self::Unknown => "It couldn't be sent.".into(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldAnswer {
+    pub question: QuestionId,
+    pub answer: String,
+    pub by: DeviceId,
+    pub at_ms: u64,
+    #[serde(default)]
+    pub is_typed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -340,6 +353,8 @@ pub struct HeldMessage {
     pub saw: BTreeSet<MessageId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_reworded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_an_answer: bool,
 }
 
 impl HeldMessage {

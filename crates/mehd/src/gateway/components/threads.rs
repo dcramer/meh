@@ -1,3 +1,4 @@
+mod answers;
 mod archiving;
 mod changing;
 mod copies;
@@ -13,6 +14,10 @@ mod starts;
 mod store;
 mod terminals;
 
+pub use answers::{
+    answer_is_over, answer_was_refused, has_answers, hold_answer, is_as_said, may_go,
+    waiting_answers, was_last_said,
+};
 pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
 pub use changing::{
     Changed, changes, changes_on, did_change, is_taken_back, still_changes, waits_with,
@@ -40,7 +45,9 @@ pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
-pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_messages};
+pub use store::{
+    DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_answers, held_messages,
+};
 pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};
@@ -78,6 +85,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<Vec<Left>> {
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     starts::replace_device(step, old, new)?;
     held::replace_writer(step, old, new)?;
+    answers::replace_who_answered(step, old, new)?;
     listing::replace_device(step, old, new)
 }
 

@@ -222,6 +222,7 @@ impl Gateway {
             state: settings.state().clone(),
             threads: store.threads()?,
             held_messages: store.read(components::threads::held_messages)?,
+            held_answers: store.read(components::threads::held_answers)?,
             workers: known.workers,
             quotas: store.quotas()?,
             apps: known.apps,

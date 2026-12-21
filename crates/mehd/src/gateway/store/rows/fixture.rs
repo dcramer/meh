@@ -14,7 +14,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -257,6 +257,7 @@ fn threads(db: &Connection, its: &Those) {
         not_sent: None,
         why: None,
         is_reworded: false,
+        was_an_answer: false,
     };
     add(
         db,
@@ -361,6 +362,8 @@ fn kept(db: &Connection, its: &Those) {
         "reviews": [], "comments": [], "mergeable": "yes", "changes_requested": false,
     });
     let receipt = json!({"number": 1, "given": "it", "shown": null});
+    let question = QuestionId::made_at(its.number);
+    let answer = json!([{"question": question, "answer": "Left", "by": device, "at_ms": now}]);
     for (kind, id, held) in [
         (KeptKind::BroughtBy, project.to_string(), json!(device)),
         (
@@ -374,6 +377,7 @@ fn kept(db: &Connection, its: &Those) {
             json!({"since_ms": 1, "from": "KEY", "on": device}),
         ),
         (KeptKind::Handed, device.to_string(), json!({})),
+        (KeptKind::HeldAnswer, thread.to_string(), answer),
         (
             KeptKind::Icon,
             site.to_owned(),

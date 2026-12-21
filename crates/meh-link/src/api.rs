@@ -52,7 +52,9 @@ pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use states::States;
-pub use threads::{HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere, UnsavedFolder};
+pub use threads::{
+    HeldAnswer, HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere, UnsavedFolder,
+};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -156,6 +158,8 @@ pub struct Index {
     pub holds_messages: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub held_answers: BTreeMap<ThreadId, Vec<HeldAnswer>>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -416,10 +420,15 @@ impl Index {
             News::ThreadGone { thread } => {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
+                self.held_answers.remove(&thread);
             }
             News::HeldMessages { thread, messages } => match messages.is_empty() {
                 true => drop(self.held_messages.remove(&thread)),
                 false => drop(self.held_messages.insert(thread, messages)),
+            },
+            News::HeldAnswers { thread, answers } => match answers.is_empty() {
+                true => drop(self.held_answers.remove(&thread)),
+                false => drop(self.held_answers.insert(thread, answers)),
             },
             News::LeftTheList { threads } => {
                 self.threads.retain(|id, _| !threads.contains(id));
@@ -523,6 +532,10 @@ pub enum News {
     HeldMessages {
         thread: ThreadId,
         messages: Vec<HeldMessage>,
+    },
+    HeldAnswers {
+        thread: ThreadId,
+        answers: Vec<HeldAnswer>,
     },
     LeftTheList {
         threads: Vec<ThreadId>,

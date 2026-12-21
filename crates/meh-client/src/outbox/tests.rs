@@ -1518,6 +1518,7 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
             saw: BTreeSet::new(),
             paused_there: BTreeSet::new(),
             is_reworded: false,
+            was_an_answer: false,
         }],
     );
     let rows = trial

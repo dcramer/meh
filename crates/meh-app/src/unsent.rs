@@ -42,14 +42,6 @@ impl Shell {
         }
     }
 
-    pub fn answered(&mut self, answer: &Answer, window: &mut Window, cx: &mut Context<Self>) {
-        let words = answer.typed.as_ref().filter(|_| answer.is_back);
-        if let Some(words) = words.filter(|_| self.is_mine(answer, window, cx)) {
-            self.take_words(At::Thread(answer.thread), words, window, cx);
-            self.keep_now(cx);
-        }
-    }
-
     pub fn answer_failed(
         &mut self,
         answer: &Answer,

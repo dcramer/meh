@@ -96,7 +96,9 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     place.ends_its_turn(race, &own).await;
     let (question, choices, _) = place.until_it_asks(race).await;
     assert_eq!(choices[0], "New thread");
-    place.answer(race, question, "New thread").await;
+    for _ in 0..2 {
+        place.answer(race, question, "New thread").await;
+    }
     until_heard(&place, "Fix the footer on phones", 1).await;
     let threads = place.index().await.threads;
     let mut its = threads.values().map(|its| &its.summary);
@@ -108,7 +110,9 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
         };
         title == "Fix the footer"
     };
-    place.until_event(race, is_split_off).await;
+    let events = place.until_event(race, is_split_off).await;
+    let its = events.iter().filter(|event| is_split_off(&event.kind));
+    assert_eq!(its.count(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

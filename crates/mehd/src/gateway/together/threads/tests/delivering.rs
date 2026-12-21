@@ -16,19 +16,19 @@ const ASKED: &str = "There's a question first.";
 const BEHIND: &str = "The one before it wasn't sent.";
 const ALONE: &str = "The one before it was removed.";
 
-struct Queue {
-    home: Home,
-    phone: DeviceId,
+pub(super) struct Queue {
+    pub(super) home: Home,
+    pub(super) phone: DeviceId,
 }
 
 #[derive(Debug, PartialEq)]
-struct Came {
-    order: u64,
-    by: Option<DeviceId>,
-    command: ThreadCommand,
+pub(super) struct Came {
+    pub(super) order: u64,
+    pub(super) by: Option<DeviceId>,
+    pub(super) command: ThreadCommand,
 }
 
-fn id(at: u64) -> MessageId {
+pub(super) fn id(at: u64) -> MessageId {
     format!("{at:026}").parse().unwrap()
 }
 
@@ -36,7 +36,7 @@ fn edit(at: u64) -> EditId {
     format!("{at:026}").parse().unwrap()
 }
 
-fn send(at: u64, words: &str, seen: Option<u64>) -> ThreadCommand {
+pub(super) fn send(at: u64, words: &str, seen: Option<u64>) -> ThreadCommand {
     ThreadCommand::Send {
         id: Some(id(at)),
         content: vec![Block::text(words)],
@@ -93,7 +93,7 @@ fn joins(gateway: &Gateway, at: u64, name: &str, kind: DeviceKind) -> DeviceId {
 }
 
 impl Queue {
-    fn while_its_off() -> Self {
+    pub(super) fn while_its_off() -> Self {
         let home = Home::new();
         let phone = joins(&home.gateway, 8, "phone", DeviceKind::Phone);
         home.works();
@@ -103,31 +103,31 @@ impl Queue {
         queue
     }
 
-    fn at(&self, seq: u64) -> Summary {
+    pub(super) fn at(&self, seq: u64) -> Summary {
         let mut its = self.home.its();
         its.seq = seq;
         its
     }
 
-    fn is_at(&self, seq: u64) {
+    pub(super) fn is_at(&self, seq: u64) {
         let its = [(self.home.start.id, self.at(seq))];
         self.home.has(&self.home.near, &its);
     }
 
-    fn comes_back_at(&mut self, seq: u64) {
+    pub(super) fn comes_back_at(&mut self, seq: u64) {
         let its = [(self.home.start.id, self.at(seq))];
         self.home.comes_back_with(&its);
     }
 
-    fn laptop(&self) -> DeviceId {
+    pub(super) fn laptop(&self) -> DeviceId {
         self.home.laptop.id
     }
 
-    fn who(&self, by: DeviceId) -> Caller {
+    pub(super) fn who(&self, by: DeviceId) -> Caller {
         self.home.gateway.lets_in(by, &[Scope::Operate]).unwrap()
     }
 
-    async fn writes(&self, by: DeviceId, at: u64, words: &str, seen: Option<u64>) {
+    pub(super) async fn writes(&self, by: DeviceId, at: u64, words: &str, seen: Option<u64>) {
         let asked = SendMessage {
             thread: self.home.start.id,
             id: id(at),
@@ -138,7 +138,7 @@ impl Queue {
         soon(sent).await.unwrap();
     }
 
-    async fn edits(&self, by: DeviceId, at: u64, words: &str) -> Result<()> {
+    pub(super) async fn edits(&self, by: DeviceId, at: u64, words: &str) -> Result<()> {
         let asked = EditMessage {
             thread: self.home.start.id,
             message: id(at),
@@ -148,7 +148,7 @@ impl Queue {
         soon(edit_message(self.home.gateway.clone(), self.who(by), asked)).await
     }
 
-    async fn begins(&self, at: u64, who: u64) -> Result<()> {
+    pub(super) async fn begins(&self, at: u64, who: u64) -> Result<()> {
         let asked = BeginEdit {
             thread: self.home.start.id,
             message: id(at),
@@ -158,7 +158,7 @@ impl Queue {
         soon(begin_edit(self.home.gateway.clone(), who, asked)).await
     }
 
-    async fn leaves(&self, at: u64, who: u64) -> Result<()> {
+    pub(super) async fn leaves(&self, at: u64, who: u64) -> Result<()> {
         let asked = LeaveEdit {
             thread: self.home.start.id,
             message: id(at),
@@ -168,7 +168,7 @@ impl Queue {
         soon(leave_edit(self.home.gateway.clone(), who, asked)).await
     }
 
-    async fn sends_again(&self, by: DeviceId, at: u64) -> Result<()> {
+    pub(super) async fn sends_again(&self, by: DeviceId, at: u64) -> Result<()> {
         let asked = SendPaused {
             thread: self.home.start.id,
             message: id(at),
@@ -176,27 +176,27 @@ impl Queue {
         soon(send_paused(self.home.gateway.clone(), self.who(by), asked)).await
     }
 
-    async fn removes(&self, at: u64) -> Result<()> {
+    pub(super) async fn removes(&self, at: u64) -> Result<()> {
         soon(self.home.removes(id(at))).await.unwrap()
     }
 
-    fn held(&self) -> Vec<HeldMessage> {
+    pub(super) fn held(&self) -> Vec<HeldMessage> {
         let index = self.home.gateway.index();
         let its = index.held_messages.get(&self.home.start.id);
         its.cloned().unwrap_or_default()
     }
 
-    fn why_not(&self) -> Vec<Option<String>> {
+    pub(super) fn why_not(&self) -> Vec<Option<String>> {
         self.held().into_iter().map(|its| its.not_sent).collect()
     }
 
-    fn rows(&self) -> i64 {
+    pub(super) fn rows(&self) -> i64 {
         let db = Connection::open(self.home.bench.database()).unwrap();
         let count = "SELECT count(*) FROM held_messages";
         db.query_row(count, [], |row| row.get(0)).unwrap()
     }
 
-    async fn comes(&mut self) -> Came {
+    pub(super) async fn comes(&mut self) -> Came {
         loop {
             let order = self.home.near.next_order().await;
             let What::Thread(its) = order.what else {
@@ -213,32 +213,32 @@ impl Queue {
         }
     }
 
-    async fn nothing_comes(&mut self) {
+    pub(super) async fn nothing_comes(&mut self) {
         meh_testing::comes_to_rest().await;
         let told = |what: &What| matches!(what, What::Thread(_));
         assert!(self.home.near.wasnt_asked(told));
     }
 
-    async fn takes(&mut self, by: DeviceId, expected: ThreadCommand) {
+    pub(super) async fn takes(&mut self, by: DeviceId, expected: ThreadCommand) {
         let came = self.comes().await;
         assert_eq!((came.by, came.command), (Some(by), expected));
         self.answers(came.order).await;
     }
 
-    async fn answers(&self, order: u64) {
+    pub(super) async fn answers(&self, order: u64) {
         let said = PutAway::default();
         self.home.near.answers(&self.home.gateway, order, &said);
         meh_testing::comes_to_rest().await;
     }
 
-    async fn refuses(&self, order: u64, kind: FailureKind) {
+    pub(super) async fn refuses(&self, order: u64, kind: FailureKind) {
         let result = Err(Failure::new(kind, "no"));
         let report = Report::Answer { order, result };
         self.home.near.reports(&self.home.gateway, report);
         meh_testing::comes_to_rest().await;
     }
 
-    fn sets(&self, what: impl meh_link::shared::setting::Setting) {
+    pub(super) fn sets(&self, what: impl meh_link::shared::setting::Setting) {
         self.home.gateway.set(what).unwrap();
     }
 }

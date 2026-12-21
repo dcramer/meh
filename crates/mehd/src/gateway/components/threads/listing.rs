@@ -1,5 +1,5 @@
 use super::{
-    Copies, State,
+    Copies, State, answers,
     archiving::{Wanted, is_settled},
     changing::{Changed, changes_nothing, isnt_unread_anymore},
     store,
@@ -26,6 +26,7 @@ pub struct Listing {
     pub read: BTreeMap<ThreadId, u64>,
     pub wanted: BTreeMap<ThreadId, Wanted>,
     pub changed: BTreeMap<ThreadId, Vec<Changed>>,
+    pub as_said: BTreeMap<ThreadId, Listed>,
 }
 
 pub struct Said {
@@ -50,6 +51,7 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
     for changed in listing.changed.get(&thread).into_iter().flatten() {
         changed.shows(&mut listed);
     }
+    answers::shows(index, thread, &mut listed);
     let wanted = listing.wanted.get(&thread);
     let settles = wanted.is_some_and(|wanted| wanted.is_settled_by(&listed.summary));
     if let Some(wanted) = wanted.filter(|wanted| wanted.is_due(&listed.summary)) {
@@ -186,6 +188,7 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     owes_no_read(step, thread)?;
     is_settled(step, thread)?;
     changes_nothing(step, thread)?;
+    answers::forget_answers(step, thread)?;
     step.show(News::ThreadGone { thread });
     Ok(())
 }
@@ -232,7 +235,8 @@ fn takes_over(step: &mut Step, thread: ThreadId, copy: Listed) -> Result<Listed>
     let listed = said.listed.clone();
     is_listed(step, said)?;
     step.change(move |state: &mut State| {
-        state.listing.copies.isnt_there(thread, on);
+        let copy = state.listing.copies.isnt_there(thread, on);
+        answers::is_now_said_by(&mut state.listing, thread, on, copy);
         state.took_over.insert(on);
     });
     Ok(listed)
@@ -261,7 +265,10 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
             ..index.threads[&thread].clone()
         };
         put(step, thread, listed.on(thread, info))?;
-        step.change(move |state: &mut State| state.listing.copies.isnt_there(thread, new));
+        step.change(move |state: &mut State| {
+            let copy = state.listing.copies.isnt_there(thread, new);
+            answers::is_now_said_by(&mut state.listing, thread, new, copy);
+        });
     }
     store::hand_over_deletions(step.tx(), old, new)?;
     has_no_copies(step, old);

@@ -181,7 +181,7 @@ async fn attach_claims_slot_reconciles_and_delivers_already_answered_native_ques
 
     bench
         .worker
-        .answer(thread, question, "Yes".into(), DeviceId::made_at(1))
+        .answer(thread, question, "Yes".into(), DeviceId::made_at(1), None)
         .await
         .unwrap();
     meh_testing::until(

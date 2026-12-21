@@ -1688,7 +1688,7 @@ async fn your_answer_starts_a_turn_that_isnt_counted() {
     asked.await.unwrap();
     let question = bench.finish().await.question.unwrap();
     let (answer, person) = ("This".to_owned(), DeviceId::made_at(1));
-    let answered = bench.worker.answer(thread, question, answer, person);
+    let answered = bench.worker.answer(thread, question, answer, person, None);
     answered.await.unwrap();
     bench.started().await;
     assert!(bench.fake.heard()[TURNS_ALONE + 1].contains("This"));
@@ -2811,7 +2811,7 @@ async fn an_answer_counts_as_delivered_once_the_agent_has_it() {
         let person = DeviceId::made_at(1);
         let question = bench.asked_and_goes_on(thread, "two").await;
         let answer = "The left one".to_owned();
-        let answer = bench.worker.answer(thread, question, answer, person);
+        let answer = bench.worker.answer(thread, question, answer, person, None);
         answer.await.unwrap();
         let long = "x".repeat(length);
         bench.say_as_a_person(thread, &long).await;
@@ -3273,7 +3273,9 @@ async fn a_new_session_hears_what_was_done_but_not_what_it_gets_anyway() {
     bench.finish().await;
     bench.lose_the_session();
     let device = DeviceId::made_at(1);
-    let answered = bench.worker.answer(thread, id, "The left".into(), device);
+    let answered = bench
+        .worker
+        .answer(thread, id, "The left".into(), device, None);
     answered.await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -3331,7 +3333,9 @@ async fn a_new_session_hears_an_answer_where_the_last_one_did() {
     bench.started().await;
     let question = bench.asked_and_goes_on(thread, "two").await;
     let device = DeviceId::made_at(1);
-    let answer = bench.worker.answer(thread, question, "Left".into(), device);
+    let answer = bench
+        .worker
+        .answer(thread, question, "Left".into(), device, None);
     answer.await.unwrap();
     bench.says("I'll take the right one meanwhile.").await;
     bench.finish().await;
@@ -3608,7 +3612,7 @@ async fn a_question_stays_open_when_its_turn_is_cut_off() {
     assert!(heard.contains("Your question \"Which?\" is still open"));
     assert_eq!(bench.finish().await.mark(), Mark::NeedsYou);
     let device = DeviceId::made_at(1);
-    let answered = bench.worker.answer(thread, id, "A".into(), device);
+    let answered = bench.worker.answer(thread, id, "A".into(), device, None);
     answered.await.unwrap();
     bench.started().await;
     let expected = "send The person answered your question \"Which?\": A";
@@ -3650,12 +3654,14 @@ async fn a_question_is_answered_once() {
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))
         .await;
-    let answer = || bench.worker.answer(thread, id, "A".into(), device);
-    let (first, second) = tokio::join!(answer(), answer());
-    assert!(
-        first.is_ok() != second.is_ok(),
-        "two devices answering: one wins"
-    );
+    let answer = |words: &str| {
+        let words = words.to_owned();
+        bench.worker.answer(thread, id, words, device, None)
+    };
+    let (first, same, another) = tokio::join!(answer("A"), answer(" A "), answer("B"));
+    first.unwrap();
+    same.unwrap();
+    assert!(matches!(another, Err(WorkerError::NoQuestion)));
     assert_eq!(bench.fake.heard(), ["send one", "answer A"]);
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
 }
@@ -4080,9 +4086,12 @@ async fn a_question_shows_once_the_turn_ends_and_its_answer_is_a_message() {
 
     let question = asked.question.unwrap();
     let device = DeviceId::made_at(1);
-    let answer = || bench.worker.answer(thread, question, "A".into(), device);
-    answer().await.unwrap();
-    assert!(answer().await.is_err(), "only once");
+    let answer = |words: &str| {
+        let words = words.to_owned();
+        bench.worker.answer(thread, question, words, device, None)
+    };
+    answer("A").await.unwrap();
+    assert!(answer("B").await.is_err(), "only once");
     bench.started().await;
     let expected = "send The person answered your question \"Which?\": A";
     assert_eq!(bench.fake.heard()[1], expected);
@@ -4147,7 +4156,9 @@ async fn what_an_agent_asks_by_itself_without_waiting_becomes_one_question() {
     assert_eq!(bench.worker.summary(thread).unwrap().question, None);
     let question = bench.finish().await.question.unwrap();
     let device = DeviceId::made_at(1);
-    let answer = bench.worker.answer(thread, question, "B".into(), device);
+    let answer = bench
+        .worker
+        .answer(thread, question, "B".into(), device, None);
     answer.await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -4178,7 +4189,9 @@ async fn an_answer_waits_until_the_agent_can_hear_it() {
     };
 
     let early = bench.asked_and_goes_on(thread, "two").await;
-    let answer = bench.worker.answer(thread, early, "This".into(), person);
+    let answer = bench
+        .worker
+        .answer(thread, early, "This".into(), person, None);
     answer.await.unwrap();
     let log = bench.worker.after(thread, 0, 100).unwrap();
     assert_eq!((queued(&log), delivered(&log)), (vec![true], vec![]));
@@ -4194,7 +4207,9 @@ async fn an_answer_waits_until_the_agent_can_hear_it() {
     let ask = bench.worker.ask_user(thread, "And?".into(), vec![], None);
     ask.await.unwrap();
     let late = bench.finish().await.question.unwrap();
-    let answer = bench.worker.answer(thread, late, "That".into(), person);
+    let answer = bench
+        .worker
+        .answer(thread, late, "That".into(), person, None);
     answer.await.unwrap();
     bench.started().await;
     let log = bench.worker.after(thread, 0, 100).unwrap();
@@ -4220,9 +4235,9 @@ async fn a_question_outlives_a_turn_that_finished() {
     bench.restart();
     let question = bench.worker.summary(thread).unwrap().question.unwrap();
     let device = DeviceId::made_at(1);
-    let answer = |id| bench.worker.answer(thread, id, "A".into(), device);
+    let answer = |id| bench.worker.answer(thread, id, "A".into(), device, None);
     answer(question).await.unwrap();
-    assert!(answer(question).await.is_err());
+    answer(question).await.unwrap();
     bench.started().await;
     assert_eq!(
         bench.fake.heard()[1..],
@@ -4251,7 +4266,7 @@ async fn a_task_that_got_its_own_thread_wakes_nobody_here() {
     let (thread, question) = offered(&mut bench).await;
     let person = DeviceId::made_at(1);
     let answer = Offer::NEW_THREAD.to_owned();
-    let answered = bench.worker.answer(thread, question, answer, person);
+    let answered = bench.worker.answer(thread, question, answer, person, None);
     answered.await.unwrap();
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Idle);
     assert_eq!(bench.fake.heard(), ["send one"]);
@@ -4270,7 +4285,7 @@ async fn a_new_session_leaves_alone_what_went_to_its_own_thread() {
     let (thread, question) = offered(&mut bench).await;
     let person = DeviceId::made_at(1);
     let answer = Offer::NEW_THREAD.to_owned();
-    let answered = bench.worker.answer(thread, question, answer, person);
+    let answered = bench.worker.answer(thread, question, answer, person, None);
     answered.await.unwrap();
     let (other, title) = (ThreadId::made_at(1), "Fix the footer".to_owned());
     let split_off = EventKind::ThreadSplitOff {
@@ -4291,7 +4306,7 @@ async fn a_task_to_do_here_is_offered_once() {
     let person = DeviceId::made_at(1);
     let answered = bench
         .worker
-        .answer(thread, question, Offer::HERE.into(), person);
+        .answer(thread, question, Offer::HERE.into(), person, None);
     answered.await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
