@@ -26,6 +26,7 @@ struct Usage: Codable, Sendable {
 
     let period: String
     let profiles: [Profile]
+    let noProfiles: String
     let says: String
     let isKnown: Bool
     let days: [Day]
@@ -47,7 +48,7 @@ struct UsageScreen: View {
                     if let usage = gateway.usage {
                         if usage.profiles.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
-                                Text("There are no profiles yet.")
+                                Text(usage.noProfiles)
                                     .font(.reading)
                                     .foregroundStyle(look.quiet)
                                     .fixedSize(horizontal: false, vertical: true)

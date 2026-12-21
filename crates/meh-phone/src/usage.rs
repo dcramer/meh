@@ -34,20 +34,24 @@ pub fn said(index: &Index, seen: &Seen<UsageKept>, why_not: Option<String>, now:
         .iter()
         .filter_map(|id| Some(index.state.devices.get(id)?.name.clone()))
         .collect();
+    let says = match (known, why_not) {
+        (Some(_), _) => {
+            let total = total(used.iter().map(|its| its.tokens).sum());
+            let without = usage::without(&uncounted);
+            let all = without.map_or(total.clone(), |it| format!("{total}, without {it}"));
+            seen.as_of()
+                .map_or(all.clone(), |as_of| format!("{as_of}: {all}"))
+        }
+        (None, Some(why)) => why,
+        (None, None) => "Asking your gateway".to_owned(),
+    };
+    let no_profiles = known.map_or(says.as_str(), |_| "There are no profiles yet.");
     json!({
         "heard": "usage",
         "period": format!("Last {DAYS_SHOWN} days"),
         "profiles": cards,
-        "says": match (known, why_not) {
-            (Some(_), _) => {
-                let total = total(used.iter().map(|its| its.tokens).sum());
-                let without = usage::without(&uncounted);
-                let all = without.map_or(total.clone(), |it| format!("{total}, without {it}"));
-                seen.as_of().map_or(all.clone(), |as_of| format!("{as_of}: {all}"))
-            }
-            (None, Some(why)) => why,
-            (None, None) => "Asking your gateway".to_owned(),
-        },
+        "no_profiles": no_profiles,
+        "says": says,
         "is_known": known.is_some(),
         "days": days(&used),
     })
@@ -224,6 +228,22 @@ mod tests {
         let days = after["days"].as_array().unwrap();
         assert_eq!(days.len() as u64, DAYS_SHOWN);
         assert_eq!(days.last().unwrap()["tokens"], 3000);
+    }
+
+    #[test]
+    fn it_only_says_there_are_no_profiles_once_it_knows() {
+        let index = Index::default();
+        let mut seen = Seen {
+            answer: None,
+            at_ms: 0,
+            is: Is::Unreachable,
+        };
+        let away = Some("Can't reach atlas.".to_owned());
+        let before = said(&index, &seen, away, NOW);
+        assert_eq!(before["no_profiles"], "Can't reach atlas.");
+        seen.answer = Some(UsageKept::default().into());
+        let after = said(&index, &seen, None, NOW);
+        assert_eq!(after["no_profiles"], "There are no profiles yet.");
     }
 
     #[test]

@@ -28,7 +28,7 @@ internal fun UsageScreen(gateway: Gateway, back: () -> Unit, open: (String) -> U
         val usage = gateway.usage ?: return@SettingsPage
         val profiles = usage.rows("profiles")
         if (profiles.isEmpty()) {
-            NoProfiles(gateway, "There are no profiles yet.", open)
+            NoProfiles(gateway, usage.str("no_profiles"), open)
         } else {
             RowGroup("Profiles") {
                 for (profile in profiles) {

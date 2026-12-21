@@ -1292,6 +1292,7 @@ impl Actor {
     fn told(&mut self, told: Told) {
         if !matches!(told, Told::News(_)) {
             self.board.is_cut_off();
+            self.dirty = true;
         }
         match told {
             Told::News(news) => {
@@ -3372,6 +3373,22 @@ mod tests {
         });
         let went: Vec<_> = went.iter().map(|it| it["event.name"].clone()).collect();
         assert_eq!(went, ["lose the gateway", "reach the gateway"]);
+    }
+
+    #[test]
+    fn a_page_thats_open_says_so_when_the_gateway_goes_away() {
+        let mut bench = bench();
+        let index = Box::default();
+        bench.actor.told(Told::News(News::All { index }));
+        bench.actor.flush();
+        bench.heard();
+        bench.actor.told(Told::Offline("nothing answered".into()));
+        assert!(bench.actor.dirty);
+        bench.actor.flush();
+        let heard = bench.heard();
+        let view = heard.iter().find(|said| said["heard"] == "view");
+        let words = view.expect("a view")["nothing_new"].as_str();
+        assert!(words.is_some_and(|words| words.starts_with("Can't reach ")));
     }
 
     #[test]
