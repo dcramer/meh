@@ -1,5 +1,6 @@
 mod config;
 mod strip;
+mod together;
 mod wall;
 
 use meh_proto::{
@@ -17,6 +18,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
+use together::together;
 use wall::{Now, Wall};
 
 const MOST_ASKED: usize = 1024;
@@ -293,11 +295,12 @@ struct SoFar {
 }
 
 impl SoFar {
-    fn may_still_read(&mut self) -> Result<(u32, u64), String> {
-        let most_requests = MOST_REQUESTS.saturating_sub(self.requests);
-        if most_requests == 0 {
+    fn may_still_read(&mut self, at: u32, at_once: u32) -> Result<(u32, u64), String> {
+        let requests = MOST_REQUESTS.saturating_sub(self.requests);
+        if at >= requests {
             return Err(format!("it can ask {MOST_REQUESTS} times for each drawing"));
         }
+        let most_requests = (requests / at_once).max(1);
         let began = self.began.get_or_insert_with(Instant::now);
         let left = READS_WITHIN.saturating_sub(began.elapsed()).as_millis();
         if left == 0 {
@@ -600,14 +603,14 @@ impl Extension {
                 }
                 Now::Asks(asks) => asks,
             };
+            so_far.asked += asks.len();
+            if so_far.asked > MOST_ASKED {
+                return Err("It asked for too much, so meh stopped it.".to_owned());
+            }
+            let answers = self.answers(call, &asks, &mut so_far, &host).await;
             let mut more = vec![];
             let mut ended = None;
-            for ask in asks {
-                so_far.asked += 1;
-                if so_far.asked > MOST_ASKED {
-                    return Err("It asked for too much, so meh stopped it.".to_owned());
-                }
-                let answer = self.answer(call, &ask.words, &mut so_far, &host).await;
+            for (ask, answer) in asks.iter().zip(answers) {
                 match wall.answer(ask.id, answer)? {
                     Now::Asks(asks) => more.extend(asks),
                     done => ended = Some(done),
@@ -617,17 +620,56 @@ impl Extension {
         }
     }
 
-    async fn answer<F>(
+    async fn answers<F>(
         &self,
         call: &Call,
-        words: &str,
+        asks: &[wall::Asked],
         so_far: &mut SoFar,
         host: &impl Fn(Ask) -> F,
-    ) -> Result<Value, String>
+    ) -> Vec<Result<Value, String>>
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let mut ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
+        let may = asks
+            .iter()
+            .map(|ask| self.may_ask(call, &ask.words, so_far));
+        let mut may: Vec<_> = may.collect();
+        let is_read = |ask: &&mut Ask| matches!(ask, Ask::Account(OfAccount::Get { .. }));
+        let reads = may.iter_mut().flatten().filter(is_read).count() as u32;
+        if reads == 0 {
+            let mut answers = vec![];
+            for ask in may {
+                answers.push(match ask {
+                    Ok(ask) => host(ask).await,
+                    Err(why) => Err(why),
+                });
+            }
+            return answers;
+        }
+        let mut at = 0;
+        for may in &mut may {
+            let Ok(Ask::Account(OfAccount::Get {
+                most_requests,
+                within_ms,
+                ..
+            })) = may
+            else {
+                continue;
+            };
+            match so_far.may_still_read(at, reads) {
+                Ok(left) => (*most_requests, *within_ms) = left,
+                Err(why) => *may = Err(why),
+            }
+            at += 1;
+        }
+        let going = may.into_iter().map(async |ask| Ok(host(ask?).await));
+        let got = together(going).await.into_iter();
+        got.map(|got: Result<_, String>| so_far.has_read(got?))
+            .collect()
+    }
+
+    fn may_ask(&self, call: &Call, words: &str, so_far: &mut SoFar) -> Result<Ask, String> {
+        let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
         if !ask.is_allowed(&self.is) {
             return Err(format!(
                 "{} didn't say in plugin.json that it does that",
@@ -648,16 +690,7 @@ impl Extension {
         if posts && std::mem::replace(&mut so_far.has_posted, true) {
             return Err("a click can post once".to_owned());
         }
-        if let Ask::Account(OfAccount::Get {
-            most_requests,
-            within_ms,
-            ..
-        }) = &mut ask
-        {
-            (*most_requests, *within_ms) = so_far.may_still_read()?;
-            return so_far.has_read(host(ask).await);
-        }
-        host(ask).await
+        Ok(ask)
     }
 }
 

@@ -1114,13 +1114,56 @@ async fn what_fails_counts_too_and_all_of_a_drawing_shares_its_seconds() {
         began: Instant::now().checked_sub(READS_WITHIN / 2),
         ..SoFar::default()
     };
-    let (_, left) = half_over.may_still_read().unwrap();
+    let (_, left) = half_over.may_still_read(0, 1).unwrap();
     assert!(left <= 15_000, "{left}");
     let mut over = SoFar {
         began: Instant::now().checked_sub(READS_WITHIN),
         ..SoFar::default()
     };
-    assert!(over.may_still_read().unwrap_err().contains("30 seconds"));
+    assert!(
+        over.may_still_read(0, 1)
+            .unwrap_err()
+            .contains("30 seconds")
+    );
+}
+
+#[tokio::test]
+async fn what_is_read_at_once_goes_out_at_once_and_shares_the_requests() {
+    let asks_for = async |count: usize| {
+        let it = with_settings(
+            false,
+            &format!(
+                "settings: async ({{ get }}) => {{
+                    const all = Array.from({{ length: {count} }}, (_, at) => get(`https://acme.dev/${{at}}`).then(String, () => \"no\"));
+                    return ui.text((await Promise.all(all)).join());
+                }}"
+            ),
+        );
+        let left = RefCell::new(vec![]);
+        let going = tokio::sync::Barrier::new(count.min(20));
+        let host = |ask| {
+            let Ask::Account(OfAccount::Get {
+                url, most_requests, ..
+            }) = ask
+            else {
+                panic!("{ask:?}")
+            };
+            left.borrow_mut().push(most_requests);
+            let going = &going;
+            async move {
+                going.wait().await;
+                answers(200, json!(url.replace("https://acme.dev/", "")))
+            }
+        };
+        let drawn = it.settings(&signed_in(), None, host).await;
+        (drawn, left.into_inner())
+    };
+    assert_eq!(asks_for(3).await, (Ok(text("0,1,2")), vec![6; 3]));
+    let (drawn, left) = asks_for(21).await;
+    assert_eq!(left, [1; 20]);
+    let mut all: Vec<_> = (0..20).map(|at| at.to_string()).collect();
+    all.push("no".to_owned());
+    assert_eq!(drawn, Ok(text(&all.join(","))));
 }
 
 #[tokio::test]
