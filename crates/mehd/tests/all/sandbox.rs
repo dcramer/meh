@@ -264,16 +264,27 @@ async fn all_end(pids: &[u32]) {
     meh_testing::until(any_runs, |any| !any).await;
 }
 
-pub async fn may_make_one() {
+pub async fn may_make_one() -> bool {
+    if cfg!(target_os = "linux") && !bubblewrap_runs() {
+        println!("skipped: this computer may not run bubblewrap");
+        return false;
+    }
     let person = PathBuf::from(std::env::var("HOME").unwrap());
-    let may = of_this_system(person).check().await;
-    may.expect("Linux needs bubblewrap for these, and Ubuntu leave to run it");
+    of_this_system(person).check().await.unwrap();
+    true
+}
+
+fn bubblewrap_runs() -> bool {
+    let mut empty = std::process::Command::new("bwrap");
+    empty.args(["--unshare-all", "--ro-bind", "/", "/", "true"]);
+    empty.output().is_ok_and(|its| its.status.success())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_thread_works_behind_the_wall() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     assert_eq!(its.says("echo made > here; cat here").await, "made\n");
     assert_eq!(fs::read_to_string(its.work.join("here")).unwrap(), "made\n");
@@ -284,9 +295,10 @@ async fn a_thread_works_behind_the_wall() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn whats_outside_cant_be_read_written_or_reached() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let secret = its.folder.join("secret");
     fs::write(&secret, "a secret").unwrap();
@@ -318,9 +330,10 @@ async fn whats_outside_cant_be_read_written_or_reached() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn it_sees_no_other_process_and_ends_with_all_it_started() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let mut outside = std::process::Command::new("sleep")
         .arg("987")
@@ -343,9 +356,10 @@ async fn it_sees_no_other_process_and_ends_with_all_it_started() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let left = its.leaves_running("nohup").await;
     let runtime = its.runners.runtime();
@@ -355,9 +369,10 @@ async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn only_what_it_left_is_stopped_from_outside() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let runtime = its.runners.runtime();
     its.runs("true").await.unwrap();
@@ -370,9 +385,10 @@ async fn only_what_it_left_is_stopped_from_outside() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_thread_that_kills_its_runner_ends_its_room() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
     let _ = its.runs("kill -9 -1").await;
@@ -380,9 +396,10 @@ async fn a_thread_that_kills_its_runner_ends_its_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let spec = StartScript {
         thread: its.thread,
@@ -413,9 +430,10 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_room_doesnt_rest_while_something_runs_in_it() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
     assert!(!its.runners.rests().await);
@@ -430,9 +448,10 @@ async fn a_room_doesnt_rest_while_something_runs_in_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn an_update_never_makes_a_second_one_for_the_same_room() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
     let older = its.runners_there();
@@ -468,9 +487,10 @@ async fn an_update_never_makes_a_second_one_for_the_same_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn cargo_finds_the_persons_toolchains() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let home = std::env::var("HOME").unwrap();
     let cargo = Path::new(&home).join(".cargo/bin/cargo");
@@ -543,9 +563,10 @@ fn a_session(its: &Sandboxed) -> StartSession {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let (at, heard) = a_company().await;
     let its = Sandboxed::with(leads_to(at));
     let fits = its.its.clone().fits(a_session(&its)).await.unwrap();
@@ -567,9 +588,10 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn only_listed_sites_are_let_through_the_door() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let (at, _) = a_company().await;
     let its = Sandboxed::with(leads_to(at));
     let status = |url: &str| format!("curl -sk -o /dev/null -w '%{{http_connect}}' {url}");
@@ -581,9 +603,10 @@ async fn only_listed_sites_are_let_through_the_door() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let files = Home(its.folder.join("meh")).files();
     let stores = its.folder.join("stores/acme");
@@ -609,9 +632,10 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let (pack, secret) = (its.folder.join("packs/acme"), its.folder.join("secret"));
     fs::create_dir_all(pack.join("skills/ship")).unwrap();

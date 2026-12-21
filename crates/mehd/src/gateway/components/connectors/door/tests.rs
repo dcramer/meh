@@ -4,7 +4,10 @@ use crate::gateway::bench::{
     acme::{Acme, package},
     project, with_a_thread,
 };
-use axum::{body::Body, http::HeaderName};
+use axum::{
+    body::Body,
+    http::{HeaderName, Method},
+};
 use meh_link::api::{Report, members::RemoveDevice};
 use meh_proto::extension::Package;
 use serde_json::Value;

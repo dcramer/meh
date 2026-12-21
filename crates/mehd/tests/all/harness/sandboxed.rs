@@ -227,7 +227,9 @@ impl Sandboxed {
 }
 
 async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new(harness, on_a_plan).await;
     let runs = move |command: &str| match harness {
         Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),
@@ -304,19 +306,19 @@ async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn claude_code_works_in_a_sandbox_and_never_sees_its_key() {
     works_in_a_sandbox(Harness::ClaudeCode, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_and_never_sees_its_key() {
     works_in_a_sandbox(Harness::Codex, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
+#[ignore = "needs scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_on_a_plan_thats_renewed_meanwhile() {
     works_in_a_sandbox(Harness::Codex, true).await;
 }

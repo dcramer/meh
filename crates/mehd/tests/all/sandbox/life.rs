@@ -130,9 +130,10 @@ impl Life {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_sandboxed_thread_works_rests_and_comes_back() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = a_life();
     let habitat: &dyn Habitat = &its.sandbox;
     assert!(habitat.is_untouched().await.unwrap());

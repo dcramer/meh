@@ -161,8 +161,8 @@ says what it means to people.
 | You want to | Use |
 | --- | --- |
 | **Start a program there, or show its path** | `runs_in` |
-| **Open its files in `mehd`** | `opened`, which a sandbox will refuse |
-| **Know something that only takes the checkout,** such as what changed | A `Question`. A sandbox will answer it inside, with the same code |
+| **Open its files in `mehd`** | `opened`, which a sandbox refuses |
+| **Know something that only takes the checkout,** such as what changed | A `Question`. A sandbox answers it inside, with the same code |
 | **Do something that takes the repository or a sign-in too,** such as a push | A method of its own |
 
 - **Never open what `runs_in` gives.** That compiles, and is a way around the sandbox.

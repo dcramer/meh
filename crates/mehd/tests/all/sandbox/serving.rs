@@ -51,9 +51,10 @@ impl Landlord for Serves {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn its_dev_server_answers_outside_only_while_it_runs() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let folder = meh_testing::Folder::new();
     let port = {
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

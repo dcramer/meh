@@ -36,9 +36,10 @@ print(Its().word)
 const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     fs::write(its.work.join("listens.py"), LISTENS).unwrap();
     fs::write(its.work.join("all"), "it:\n\tpython3 listens.py\n").unwrap();
@@ -61,9 +62,10 @@ async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let first = its.says("echo ${MEH_PORTS%%+*}").await;
     let first = first.trim().parse::<u16>().unwrap();
@@ -72,9 +74,10 @@ async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let (one, other) = (Sandboxed::new(), Sandboxed::new());
     let serves = "echo served > index.html
         nohup python3 -u -m http.server 0 --bind 127.0.0.1 > log 2>&1 &
@@ -99,9 +102,10 @@ async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let door = its.says("echo ${http_proxy##*:}").await;
     let port = door.trim().parse::<u16>().unwrap();
@@ -116,9 +120,10 @@ async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let left = its.leaves_one_running().await;
     let guard = fs::read_dir(its.its.sockets()).unwrap().flatten();
@@ -139,9 +144,10 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     fs::write(its.work.join("main.swift"), WITH_A_MACRO).unwrap();
     for swift in [
@@ -154,9 +160,10 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a system that may make a sandbox"]
 async fn the_macs_own_services_are_refused() {
-    may_make_one().await;
+    if !may_make_one().await {
+        return;
+    }
     let its = Sandboxed::new();
     let label = format!("tools.meh.test.{}", ThreadId::made_at(1)).to_lowercase();
     for asks in [

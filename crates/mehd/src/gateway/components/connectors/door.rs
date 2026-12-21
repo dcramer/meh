@@ -14,7 +14,7 @@ use crate::{
     way::{ThroughDoor, said},
 };
 use axum::{
-    http::{HeaderValue, Method, StatusCode, header::AUTHORIZATION},
+    http::{HeaderValue, StatusCode, header::AUTHORIZATION},
     response::Response,
 };
 use meh_link::{

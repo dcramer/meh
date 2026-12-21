@@ -8,6 +8,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Plan { .. }
         | EventKind::Compacted
         | EventKind::Step(_)
+        | EventKind::Responded(_)
         | EventKind::Background { .. }
         | EventKind::WakeUps { .. }
         | EventKind::Note { .. }
@@ -46,6 +47,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Trying { .. }
         | EventKind::Noted { .. }
         | EventKind::Restored
+        | EventKind::CheckedOut(_)
         | EventKind::Skipped(_) => false,
     }
 }
