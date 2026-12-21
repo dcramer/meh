@@ -9,7 +9,7 @@ struct SkillChoice: Codable, Sendable {
     let isTyped: Bool
 
     var said: String {
-        [name, about, from.isEmpty ? "" : "from \(from)"].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, about].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -83,7 +83,7 @@ final class SkillPicker {
         let read = answer.flatMap { Gateway.read(SkillMenu.self, from: $0) }
         if left != read.map({ Name(draft: typing.draft, start: $0.start) }) { left = nil }
         let kept = self.typing?.text == typing.text ? chosenByKey : nil
-        let place = kept.flatMap { kept in read?.choices.firstIndex { $0.name == kept.name && $0.from == kept.from } }
+        let place = kept.flatMap { kept in read?.choices.firstIndex { $0.name == kept.name } }
         (self.typing, chosen) = (typing, place ?? read?.likely)
         menu = left == nil && read?.choices.isEmpty == false ? read : nil
     }
@@ -181,18 +181,15 @@ private struct SkillRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Text(choice.name)
+                Text("\(Text(choice.from).foregroundStyle(look.quiet))\(choice.name.dropFirst(choice.from.count))")
                     .font(.control)
                     .foregroundStyle(look.text)
+                    .truncationMode(.middle)
                     .layoutPriority(2)
                 Text(choice.about)
                     .font(.note)
                     .foregroundStyle(isChosen ? look.quiet : look.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(choice.from)
-                    .font(.note)
-                    .foregroundStyle(look.quiet)
-                    .layoutPriority(1)
             }
             .lineLimit(1)
             .padding(.horizontal, 9)

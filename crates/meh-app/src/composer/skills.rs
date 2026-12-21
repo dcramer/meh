@@ -52,7 +52,7 @@ impl Shell {
             Line {
                 detail: choice.about.clone(),
                 about: choice.about,
-                right: choice.from,
+                quiet_start: choice.from.len(),
                 ..Line::new(choice.name, move |shell, window, cx| {
                     shell.write_skill(place.clone(), &written, window, cx);
                 })
@@ -82,7 +82,7 @@ impl Shell {
         };
         self.skill_menu(cx).is_none_or(|menu| {
             let chosen = menu.choices.get(list.chosen);
-            chosen.is_none_or(|choice| menu.is_typed(choice))
+            chosen.is_none_or(|choice| choice.is_typed)
         })
     }
 

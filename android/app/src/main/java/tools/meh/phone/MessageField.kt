@@ -244,12 +244,18 @@ private fun SkillList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(skill.str("name"), color = look.text, style = Type.control, maxLines = 1)
+                    val name = buildAnnotatedString {
+                        append(skill.str("name"))
+                        addStyle(SpanStyle(color = look.quiet), 0, skill.str("from").length)
+                    }
+                    Text(
+                        name, color = look.text, style = Type.control, maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis
+                    )
                     Text(
                         skill.str("about"), Modifier.weight(1f), color = if (at == chosen) look.quiet else look.faint,
                         style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    Text(skill.str("from"), color = look.quiet, style = Type.note, maxLines = 1)
                 }
             }
         }

@@ -3145,7 +3145,10 @@ mod tests {
             bench.actor.finished(Done::Skills(asked, Ok(there)));
             assert!(bench.heard().contains(&json!({"heard": "skills"})), "{of}");
             bench.ask(ask.clone());
-            assert_eq!(bench.heard()[0]["ok"]["choices"][0]["written"], "$ship ");
+            assert_eq!(
+                bench.heard()[0]["ok"]["choices"][0]["written"],
+                "$acme-skills:ship "
+            );
             (ask["text"], ask["cursor"]) = (json!("ship"), json!(4));
             bench.ask(ask);
             assert_eq!(bench.heard()[0]["ok"], Value::Null);

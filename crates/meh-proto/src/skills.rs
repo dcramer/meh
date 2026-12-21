@@ -123,14 +123,6 @@ pub fn called<'a>(name: &str, all: &'a [Skill]) -> Option<&'a Skill> {
     all.iter().find(|skill| skill.name == name).or(only)
 }
 
-pub fn shortest<'a>(skill: &'a Skill, all: &[Skill]) -> &'a str {
-    let name = short(&skill.name);
-    match called(name, all) == Some(skill) {
-        true => name,
-        false => &skill.name,
-    }
-}
-
 pub fn spelled(text: &str, all: &[Skill], spell: impl Fn(&str) -> String) -> String {
     let (mut said, mut upto) = (String::new(), 0);
     for (place, name) in named(text) {
@@ -212,9 +204,6 @@ mod tests {
         assert_eq!(full("dana:fix"), Some("dana:fix"));
         assert_eq!(full("fix"), None);
         assert_eq!(full("look"), Some("look"));
-        let shortest = all.iter().map(|skill| shortest(skill, &all));
-        let expected = ["ship", "dana:fix", "acme-skills:fix", "look", "other:look"];
-        assert_eq!(shortest.collect::<Vec<_>>(), expected);
     }
 
     #[test]

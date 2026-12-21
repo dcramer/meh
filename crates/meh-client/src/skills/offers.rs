@@ -87,13 +87,13 @@ mod tests {
         assert_eq!(offered(&offers, &one).unwrap(), "/acme-skills:ship ");
         assert!(rest.wait);
         assert_eq!(offers.hear(rest, there("acme-skills:ship", false)), None);
-        assert_eq!(offered(&offers, &one).unwrap(), "/ship ");
+        assert_eq!(offered(&offers, &one).unwrap(), "/acme-skills:ship ");
 
         assert_eq!(offers.follow(None), None);
         assert!(offers.follow(naming()).is_some());
         assert_eq!(
             offered(&offers, &one).unwrap(),
-            "/ship ",
+            "/acme-skills:ship ",
             "until it answers"
         );
     }

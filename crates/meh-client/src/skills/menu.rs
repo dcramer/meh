@@ -1,6 +1,6 @@
 use meh_link::api::SkillsThere;
 use meh_link::find::score;
-use meh_proto::skills::{Skill, being_named, short, shortest};
+use meh_proto::skills::{Skill, being_named, called, short};
 use std::{cmp::Reverse, ops::Range};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,21 +16,20 @@ pub struct Choice {
     pub about: String,
     pub from: String,
     pub written: String,
-    full: String,
-    shortest: String,
+    pub is_typed: bool,
 }
 
 impl Choice {
     fn starts_with(&self, typed: &str) -> bool {
         let typed = typed.to_lowercase();
-        let names = [&self.name, &self.full];
+        let names = [&*self.name, self.short()];
         names
             .iter()
             .any(|name| name.to_lowercase().starts_with(&typed))
     }
 
-    fn is(&self, typed: &str) -> bool {
-        self.full == typed || self.shortest == typed
+    pub fn short(&self) -> &str {
+        &self.name[self.from.len()..]
     }
 }
 
@@ -43,25 +42,19 @@ impl Menu {
         let read = |skill: &Skill| {
             let short = short(&skill.name);
             let score = score(typed, short, &skill.name)?;
-            let mut choice = Choice {
-                name: short.to_owned(),
+            let choice = Choice {
+                name: skill.name.clone(),
                 about: skill.about.clone(),
-                from: from(&skill.name).to_owned(),
-                written: String::new(),
-                full: skill.name.clone(),
-                shortest: shortest(skill, all).to_owned(),
+                from: skill.name[..skill.name.len() - short.len()].to_owned(),
+                written: format!("{sign}{}{space}", skill.name),
+                is_typed: called(typed, all) == Some(skill),
             };
-            let name = match there.is_all {
-                true => &choice.shortest,
-                false => &choice.full,
-            };
-            choice.written = format!("{sign}{name}{space}");
             Some((score, choice))
         };
         let mut found: Vec<_> = all.iter().filter_map(read).collect();
         found.sort_by_cached_key(|(score, choice)| {
-            let is_it = choice.name == typed || choice.full == typed;
-            let name = choice.name.to_lowercase();
+            let is_it = choice.short() == typed || choice.name == typed;
+            let name = choice.short().to_lowercase();
             let starts = choice.starts_with(typed);
             (!is_it, !starts, Reverse(*score), name, choice.from.clone())
         });
@@ -80,14 +73,6 @@ impl Menu {
         };
         is_likely.then_some(0)
     }
-
-    pub fn is_typed(&self, choice: &Choice) -> bool {
-        choice.is(&self.typed)
-    }
-}
-
-fn from(name: &str) -> &str {
-    name.rsplit_once(':').map_or("", |(from, _)| from)
 }
 
 #[cfg(test)]
@@ -125,12 +110,14 @@ mod tests {
 
     #[test]
     fn what_you_type_after_a_sign_finds_skills_by_name_and_by_where_theyre_from() {
-        let everything = ["/look ", "/dana:look ", "/ship ", "/ship-it "];
+        const SHIP: &str = "/acme-skills:ship ";
+        const SHIP_IT: &str = "/acme-skills:ship-it ";
+        let everything = ["/look ", "/dana:look ", SHIP, SHIP_IT];
         assert_eq!(written("/"), everything);
-        assert_eq!(written("use $sh"), ["$ship ", "$ship-it "]);
-        assert_eq!(written("$it"), ["$ship-it "]);
+        assert_eq!(written("use /sh"), [SHIP, SHIP_IT]);
+        assert_eq!(written("/it"), [SHIP_IT]);
         assert_eq!(written("$dana"), ["$dana:look "]);
-        assert_eq!(written("$acme-skills:ship"), ["$ship ", "$ship-it "]);
+        assert_eq!(written("/acme-skills:ship"), [SHIP, SHIP_IT]);
         for text in ["", "ship", "it cost $5", "/etc/hosts", "/ship it"] {
             assert_eq!(written(text), [""; 0], "{text}");
         }
@@ -139,14 +126,16 @@ mod tests {
     #[test]
     fn a_name_in_the_middle_gets_no_second_space() {
         let menu = Menu::read("use $sh now", 7, &all()).unwrap();
-        assert_eq!((menu.place, &*menu.choices[0].written), (4..7, "$ship"));
+        let choice = &menu.choices[0];
+        assert_eq!((menu.place, &*choice.written), (4..7, "$acme-skills:ship"));
+        assert_eq!((&*choice.from, choice.short()), ("acme-skills:", "ship"));
     }
 
     #[test]
     fn a_skill_is_typed_once_its_name_is_all_there() {
         let is_typed = |text: &str, at: usize| {
             let menu = Menu::read(text, text.len(), &all()).unwrap();
-            menu.is_typed(&menu.choices[at])
+            menu.choices[at].is_typed
         };
         assert!(is_typed("/ship", 0));
         assert!(!is_typed("/ship", 1));
@@ -166,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn what_meh_gives_is_written_in_full_since_the_agent_may_have_another_of_that_name() {
+    fn a_short_name_is_enough_before_the_agent_said_which_it_has() {
         let given = [Skill {
             name: "acme-skills:ship".to_owned(),
             about: String::new(),
@@ -178,7 +167,7 @@ mod tests {
         };
         let menu = Menu::read("/ship", 5, &given).unwrap();
         assert_eq!(menu.choices[0].written, "/acme-skills:ship ");
-        assert!(menu.is_typed(&menu.choices[0]), "the agent knows which");
+        assert!(menu.choices[0].is_typed);
     }
 
     #[test]

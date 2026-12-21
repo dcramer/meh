@@ -82,6 +82,7 @@ pub struct Line {
     pub mark: Option<(State, bool)>,
     pub theme: Option<Theme>,
     pub title: String,
+    pub quiet_start: usize,
     pub detail: String,
     pub said: Option<Quoted>,
     pub right: String,
@@ -1345,7 +1346,14 @@ impl Shell {
                         .max_w(px(330.))
                         .truncate()
                         .text_color(title)
-                        .child(line.title.clone()),
+                        .child(StyledText::new(line.title.clone()).with_highlights(
+                            (line.quiet_start > 0).then(|| {
+                                (
+                                    0..line.quiet_start,
+                                    HighlightStyle::color(look.quiet.into()),
+                                )
+                            }),
+                        )),
                 )
                 .child(
                     div()

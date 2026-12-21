@@ -30,7 +30,7 @@ fn shown(place: Range<usize>, menu: Option<&Menu>) -> Value {
                 "about": choice.about,
                 "from": choice.from,
                 "written": choice.written,
-                "is_typed": menu.is_typed(choice),
+                "is_typed": choice.is_typed,
             })
         })
     });
@@ -85,7 +85,7 @@ mod tests {
     fn a_name_you_type_offers_skills_and_says_where_theyre_written() {
         let menu = read_at("Then $ship-", 11);
         let choice = json!({
-            "name": "ship-it", "about": "What ship-it is for.", "from": "acme-skills",
+            "name": "acme-skills:ship-it", "about": "What ship-it is for.", "from": "acme-skills:",
             "written": "$acme-skills:ship-it ", "is_typed": false,
         });
         assert_eq!(
@@ -93,7 +93,7 @@ mod tests {
             json!({"start": 5, "end": 11, "choices": [choice], "likely": 0})
         );
         let menu = read_at("/sh", 3);
-        assert_eq!(names(&menu), ["ship", "ship-it"]);
+        assert_eq!(names(&menu), ["acme-skills:ship", "acme-skills:ship-it"]);
         let menu = read_at("/ship", 5);
         let typed = [0, 1].map(|at| menu["choices"][at]["is_typed"].clone());
         assert_eq!(typed, [json!(true), json!(false)]);
@@ -115,7 +115,7 @@ mod tests {
             assert_eq!(likely(text), json!(0), "{text}");
         }
         let menu = read_at("Add a route for /it", 19);
-        assert_eq!(names(&menu), ["ship-it"]);
+        assert_eq!(names(&menu), ["acme-skills:ship-it"]);
         assert_eq!(menu["likely"], Value::Null);
     }
 
