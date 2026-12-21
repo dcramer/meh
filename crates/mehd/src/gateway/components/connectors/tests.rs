@@ -1,4 +1,7 @@
-use super::{keys::set_connector_key, *};
+use super::{
+    keys::{set_connector_key, tests::held_keys},
+    *,
+};
 use crate::gateway::{
     Gateway, Keep, While,
     bench::{Adds, Bench, Laptop, allow, allow_writes, at_once},
@@ -142,7 +145,7 @@ fn where_a_key_is_from_outlasts_a_restart_and_goes_with_the_key() {
     };
     sets("one").unwrap();
     let since = |gateway: &Gateway| {
-        let keys = gateway.index().keys;
+        let keys = held_keys(gateway);
         keys.get(&id).and_then(|keys| keys["KEY"].since_ms)
     };
     let first = since(gateway);

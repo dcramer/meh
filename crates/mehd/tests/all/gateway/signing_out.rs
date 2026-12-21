@@ -5,7 +5,7 @@ use super::{
 use meh_link::{
     api::{
         Index, News,
-        connectors::{RemoveConnectorKey, SignOut, SignedOut},
+        connectors::{RemoveConnectorKey, SignOut, SignedOut, WayIn},
     },
     client::{Client, ClientError, Stream},
     shared::McpServer,
@@ -57,6 +57,12 @@ impl Bench {
         until(&mut self.news, &mut self.index, is_so).await;
     }
 
+    async fn until_way_in(&mut self, way_in: &WayIn) {
+        let id = self.id;
+        let is_so = |index: &Index| index.connectors[&id].way_in == *way_in;
+        until(&mut self.news, &mut self.index, is_so).await;
+    }
+
     async fn sign_out(&self) -> SignedOut {
         sign_out(&self.remote.app, self.id).await.unwrap()
     }
@@ -83,12 +89,18 @@ impl Bench {
 
     fn may_still_be_let_in(&self) -> bool {
         let index = self.remote.net.gateway.index();
-        index.may_still_be_let_in.contains(&self.id)
+        index
+            .connectors
+            .get(&self.id)
+            .is_some_and(|its| its.may_still_be_live)
     }
 
     fn is_remembered_to_be_let_in(&self) -> bool {
         let after = self.remote.net.after_a_restart();
-        after.may_still_be_let_in.contains(&self.id)
+        after
+            .connectors
+            .get(&self.id)
+            .is_some_and(|its| its.may_still_be_live)
     }
 
     async fn until_nothing_is_let_in(&self) {
@@ -138,7 +150,7 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
 
     assert!(!bench.sign_out().await.may_still_be_live);
     bench.until_signed_in(false).await;
-    assert!(bench.index.signed_out.contains(&bench.id));
+    bench.until_way_in(&WayIn::SignedOut).await;
     bench.until_a_thread_has_it(thread, false).await;
     assert!(bench.index.state.connectors.contains_key(&bench.id));
     assert!(!bench.keeps_tokens());
@@ -148,11 +160,11 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
     sign_in_to(&bench.remote.app, bench.id).await;
     bench.until_a_thread_has_it(thread, true).await;
     bench.until_signed_in(true).await;
-    assert!(bench.index.signed_out.is_empty());
     bench.sign_out().await;
     change(&bench.remote.app, [Asks::RemoveConnector(bench.id)]).await;
     let gateway = &bench.remote.net.gateway;
-    meh_testing::until(async || gateway.index().signed_out, |all| all.is_empty()).await;
+    let is_kept = async || gateway.index().connectors.contains_key(&bench.id);
+    meh_testing::until(is_kept, |is_kept| !is_kept).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -160,7 +172,7 @@ async fn signing_out_is_remembered_over_a_restart() {
     let bench = Bench::signed_in().await;
     bench.sign_out().await;
     let after = bench.remote.net.after_a_restart();
-    assert!(after.sign_ins.is_empty() && after.signed_out.contains(&bench.id));
+    assert!(after.sign_ins.is_empty() && after.connectors[&bench.id].way_in == WayIn::SignedOut);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -173,7 +185,7 @@ async fn signing_out_works_and_says_so_when_the_service_cant_be_told() {
     held.arrives().await;
     bench.until_signed_in(false).await;
     assert!(!bench.keeps_tokens(), "it doesn't wait for the service");
-    assert!(bench.index.may_still_be_let_in.contains(&bench.id));
+    assert!(bench.may_still_be_let_in());
     assert!(bench.is_remembered_to_be_let_in(), "before it's asked");
     held.goes_on();
     assert!(leaving.await.unwrap().may_still_be_live);
@@ -295,8 +307,8 @@ async fn a_key_says_since_when_until_its_removed() {
     let name = "Tickets".to_owned();
     change(&bench.remote.app, [Asks::Connector { id, name, server }]).await;
     let has_a_key = |index: &Index, has: bool| {
-        let keys = index.keys.get(&id);
-        keys.is_some_and(|keys| keys.contains_key("KEY") == has)
+        let its = index.connectors.get(&id);
+        its.is_some_and(|its| matches!(its.way_in, WayIn::Keys { .. }) == has)
     };
     until(&mut bench.news, &mut bench.index, |index| {
         has_a_key(index, false)
@@ -317,8 +329,10 @@ async fn a_key_says_since_when_until_its_removed() {
         })
         .await;
         let after = bench.remote.net.after_a_restart();
-        assert_eq!(after.keys, bench.index.keys);
-        if let Some(key) = bench.index.keys[&id].get("KEY") {
+        let way_in = &bench.index.connectors[&id].way_in;
+        assert_eq!(after.connectors[&id].way_in, *way_in);
+        if let WayIn::Keys { each } = way_in {
+            let key = &each[0];
             assert!(key.since_ms.is_some() && key.from.is_none() && key.on.is_none());
         }
     }

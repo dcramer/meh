@@ -2454,7 +2454,7 @@ impl Actor {
         let index = &self.board.index;
         let start = self.starting.in_project(index, project);
         let Some((profile, choice)) = start.profile.zip(start.choice(index, project)) else {
-            let why = "No profile can start threads in this project. Add one on your computer";
+            let why = "No profile can start threads in this project. Add one under Profiles";
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);

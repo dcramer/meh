@@ -1,11 +1,15 @@
-use super::{State, servers, serving, skills};
+use super::{
+    State,
+    keys::{self, ConnectorKey, ConnectorKeys},
+    servers, serving, skills,
+};
 use crate::{
     gateway::{View, shared::sign_ins},
     mcp::shortened,
 };
 use meh_link::{
     api::{
-        ConnectorKey, ConnectorSignIn, ConnectorUse, Index, News, WorkerInfo,
+        ConnectorSignIn, ConnectorUse, Index, News, WorkerInfo,
         connectors::{
             Act, ConnectorPage, ConnectorState, Failed, How, Key, KeyGoes, OnADevice, Trouble,
             WayIn,
@@ -61,6 +65,7 @@ pub(super) struct Known<'a> {
     index: &'a Index,
     state: &'a State,
     sign_ins: BTreeMap<Whose, ConnectorSignIn>,
+    keys: ConnectorKeys,
     signed_out: BTreeSet<Whose>,
     live: BTreeSet<Whose>,
     get: BTreeMap<DeviceId, BTreeSet<ConnectorId>>,
@@ -85,6 +90,7 @@ impl<'a> Known<'a> {
         });
         Self {
             sign_ins: sign_ins::all(view),
+            keys: keys::all(view),
             signed_out: view.mine::<sign_ins::State>().signed_out().collect(),
             live: sign_ins::may_still_be_live(view),
             index,
@@ -273,7 +279,7 @@ impl<'a> Known<'a> {
             };
         }
         let none = BTreeMap::new();
-        let held = whose.connector().and_then(|id| self.index.keys.get(&id));
+        let held = whose.connector().and_then(|id| self.keys.get(&id));
         let held = held.unwrap_or(&none);
         if let Some(name) = secrets.iter().find(|name| !held.contains_key(*name)) {
             return WayIn::WantsKey {

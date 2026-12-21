@@ -76,8 +76,8 @@ use meh_link::{
     api::{
         CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject, Lent, Order,
         ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk,
-        ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, Why, WorkerCommand,
-        WorkerInfo, below,
+        ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, WorkerCommand, WorkerInfo,
+        below,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -94,11 +94,10 @@ use meh_link::{
     shared::{self, Profile, Project, State, shares},
 };
 use meh_proto::{
-    event::{Archived, EventKind, TurnEnd},
+    event::Archived,
     extension::{Notes, may_note},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::{Doing, Summary},
 };
 use meh_thread::{HadSeen, TooLate};
 use serde::{Deserialize, Serialize};
@@ -658,13 +657,19 @@ impl Desk {
         loop {
             if std::mem::take(&mut say_hello) {
                 let hello = self.hello(threads_at_once)?;
-                let (load, models) = {
+                let (load, models, quotas) = {
                     let held = self.0.held.lock().unwrap();
-                    (held.load.clone(), held.models.clone())
+                    let is_there = |id: &ProfileId| {
+                        !held.has_heard_the_state || held.state.profiles.contains_key(id)
+                    };
+                    let quotas = self.0.worker.quotas_of(is_there);
+                    (held.load.clone(), held.models.clone(), quotas)
                 };
                 let load = load.map(|load| Report::Load { load });
                 let models = models.map(|models| Report::Models { models });
-                for report in hello.into_iter().chain(load).chain(models) {
+                let quotas = quotas.into_iter();
+                let quotas = quotas.map(|(profile, readings)| Report::Quota { profile, readings });
+                for report in hello.into_iter().chain(load).chain(models).chain(quotas) {
                     if out.send(report).await.is_err() {
                         return Ok(());
                     }
@@ -740,13 +745,11 @@ impl Desk {
                     let event = watching(thread).then_some(Report::Event { thread, event });
                     return event.into_iter().collect();
                 }
-                let alert = alert(&event.kind, &summary);
                 let mut reports = vec![Report::Thread {
                     thread,
                     project,
                     summary,
                 }];
-                reports.extend(alert.map(|(why, text)| Report::Alert { thread, why, text }));
                 let has_trail = ends_a_turn(&event.kind).then(|| self.0.worker.trail(thread));
                 let trail = has_trail.and_then(Result::ok).map(Box::new);
                 reports.extend(trail.map(|trail| Report::Trail { thread, trail }));
@@ -773,10 +776,6 @@ impl Desk {
             }
             Update::SignIn { .. } | Update::NeedsTitle { .. } | Update::BranchNamed { .. } => {
                 vec![]
-            }
-            Update::WaitsForYou { thread, text } => {
-                let why = Why::Failed;
-                vec![Report::Alert { thread, why, text }]
             }
             Update::Gone { thread } => vec![Report::ThreadGone { thread }],
         }
@@ -1833,35 +1832,6 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
     })
 }
 
-fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
-    let title = &summary.title;
-    match kind {
-        EventKind::Asked { question, .. } => Some((Why::NeedsYou, question.clone())),
-        EventKind::SignInNeeded { text, told: false } => Some((Why::NeedsYou, text.clone())),
-        _ if summary.parent.is_some() => None,
-        EventKind::TurnFinished {
-            end: TurnEnd::Failed { error },
-            ..
-        } => Some((Why::Failed, format!("{title} stopped: {error}"))),
-        EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            nothing_for_you: false,
-            ..
-        } if summary.now().needs.is_none() => {
-            let mut background = summary.background.iter();
-            let runs = background.find(|task| !task.is_left);
-            let text = match (summary.now().doing, runs) {
-                (Doing::Starting, _) => return None,
-                (_, Some(task)) => format!("{title} still has something running: {}", task.subject),
-                (Doing::Later(_), _) => format!("{title} carries on later by itself"),
-                _ => format!("{title} is done"),
-            };
-            Some((Why::Finished, text))
-        }
-        _ => None,
-    }
-}
-
 struct Sources {
     updates: broadcast::Receiver<Update>,
     extra: broadcast::Receiver<Report>,
@@ -2112,8 +2082,8 @@ mod tests {
     use meh_link::shared::{Connector, For, McpServer};
     use meh_proto::{
         content::Block,
-        event::{Event, ModelChoice, Usage},
-        id::{MessageId, ProfileId, ProjectId},
+        event::ModelChoice,
+        id::{ProfileId, ProjectId},
     };
 
     pub(super) async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
@@ -2199,55 +2169,6 @@ mod tests {
         assert!(answer.try_recv().is_err());
         desk.answered(new, Some(Ok(Value::from("for the new one"))));
         assert_eq!(answer.try_recv().unwrap(), Ok("for the new one".into()));
-    }
-
-    #[test]
-    fn a_thread_that_starts_again_or_had_nothing_for_you_isnt_called_done() {
-        let kinds = |queued: bool, nothing_for_you: bool| {
-            let created = EventKind::Created {
-                title: "Fix race".into(),
-                profile: ProfileId::made_at(1),
-                choice: ModelChoice {
-                    model: "m".into(),
-                    effort: None,
-                },
-                parent: None,
-                is_sandboxed: false,
-            };
-            let message = EventKind::UserMessage {
-                id: MessageId::made_at(1),
-                content: vec![Block::text("Also the docs")],
-                device: None,
-                queued: true,
-                from: None,
-            };
-            let finished = EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default().into(),
-                nothing_for_you,
-            };
-            let message = queued.then_some(message);
-            let turn = [EventKind::TurnStarted].into_iter().chain(message);
-            [created].into_iter().chain(turn).chain([finished])
-        };
-        let says = |queued, nothing_for_you| {
-            let events = (1..)
-                .zip(kinds(queued, nothing_for_you))
-                .map(|(seq, kind)| Event {
-                    seq,
-                    at_ms: seq,
-                    kind,
-                });
-            let events: Vec<_> = events.collect();
-            let mut summary = Summary::start(&events[0]).unwrap();
-            for event in &events[1..] {
-                summary.apply(event).unwrap();
-            }
-            alert(&events[events.len() - 1].kind, &summary).map(|(_, text)| text)
-        };
-        assert_eq!(says(false, false).as_deref(), Some("Fix race is done"));
-        assert_eq!(says(true, false), None, "your next message starts it again");
-        assert_eq!(says(false, true), None, "there was nothing for you");
     }
 
     #[tokio::test]

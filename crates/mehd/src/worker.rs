@@ -154,10 +154,6 @@ pub enum Update {
         profile: ProfileId,
         works: bool,
     },
-    WaitsForYou {
-        thread: ThreadId,
-        text: String,
-    },
     NeedsTitle {
         thread: ThreadId,
     },
@@ -359,6 +355,7 @@ struct Shared {
     traces: Mutex<HashMap<ThreadId, String>>,
     tool_dones: Mutex<HashMap<ThreadId, u64>>,
     signed_out: Mutex<HashSet<ProfileId>>,
+    quotas: Mutex<BTreeMap<ProfileId, Vec<Reading>>>,
     sign_ins: Mutex<HashMap<ProfileId, u64>>,
     starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
     knows_accounts: AtomicBool,
@@ -609,6 +606,7 @@ impl Worker {
             trails: trails::Trails::default(),
             tool_dones: Mutex::default(),
             signed_out: Mutex::default(),
+            quotas: Mutex::default(),
             sign_ins: Mutex::default(),
             starting: Mutex::default(),
             knows_accounts: AtomicBool::default(),
@@ -852,6 +850,15 @@ impl Worker {
             .get(&thread)
             .copied()
             .unwrap_or_default()
+    }
+
+    pub fn quotas_of(
+        &self,
+        is_there: impl Fn(&ProfileId) -> bool,
+    ) -> BTreeMap<ProfileId, Vec<Reading>> {
+        let mut quotas = self.shared.quotas.lock().unwrap();
+        quotas.retain(|profile, _| is_there(profile));
+        quotas.clone()
     }
 
     pub fn updates(&self) -> broadcast::Receiver<Update> {

@@ -8,7 +8,7 @@ use meh_link::{
         AgentVersion, ErrorCode, FoundAccount, Hidden, Index, Input, Moved, News, Open,
         StartThread, SuggestionAct, ThreadCommand, ThreadNews, UnsavedFolder, Why, WorkerCommand,
         WorkerInfo, connectors,
-        connectors::TryConnector,
+        connectors::{TryConnector, WayIn},
         devices::{FollowNews, GetIndex, UseCloneFolder},
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
         profiles::{
@@ -3576,8 +3576,12 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     })
     .await;
     assert!(kept());
-    until(&mut news, &mut index, |index| index.keys.contains_key(&id)).await;
-    let key = &index.keys[&id]["TOKEN"];
+    let has_keys = |index: &Index| matches!(index.connectors[&id].way_in, WayIn::Keys { .. });
+    until(&mut news, &mut index, has_keys).await;
+    let WayIn::Keys { each } = &index.connectors[&id].way_in else {
+        panic!("it has a key")
+    };
+    let key = &each[0];
     assert_eq!(key.from.as_deref(), Some(".mcp.json"));
     assert_eq!(key.on, Some(remote.worker));
     assert!(key.since_ms.is_some());

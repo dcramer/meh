@@ -82,6 +82,10 @@ fn command(secrets: &[&str]) -> McpServer {
     }
 }
 
+pub(in super::super) fn held_keys(gateway: &Gateway) -> ConnectorKeys {
+    all(&gateway.core().view())
+}
+
 #[tokio::test]
 async fn a_key_it_wants_is_kept_and_said_nowhere() {
     let office = Office::with(command(&["KEY"]));
@@ -103,8 +107,9 @@ async fn a_key_it_wants_is_kept_and_said_nowhere() {
     };
     assert!(!format!("{asked:?}").contains(HUSH));
 
-    let kept = office.bench.opened_again().index().keys;
-    assert_eq!(kept, office.bench.gateway.index().keys);
+    let kept = held_keys(&office.bench.opened_again());
+    assert!(kept[&connector()].contains_key("KEY"));
+    assert_eq!(kept, held_keys(&office.bench.gateway));
     office.removes("KEY").await.unwrap();
     assert_eq!(office.held("KEY"), None);
     assert!(matches!(office.way_in(), WayIn::WantsKey { .. }));
@@ -228,8 +233,7 @@ async fn a_key_from_a_device_that_was_replaced_is_from_the_one_in_its_place() {
     replaced.unwrap();
     drop(core);
     let from = |gateway: &Gateway| {
-        let core = gateway.core();
-        let keys = &core.index.keys[&connector()];
+        let keys = &held_keys(gateway)[&connector()];
         ["KEY", "TEAM"].map(|name| keys[name].on)
     };
     assert_eq!(from(&office.bench.opened_again()), [Some(new), Some(other)]);

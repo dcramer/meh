@@ -128,7 +128,7 @@ fn why_it_cant_be_read_never_says_what_was_said() {
     assert_eq!(lacks, "missing field `trail`");
     for said in [
         json!({"report": "quota", "profile": "hush", "readings": []}),
-        json!({"report": "alert", "thread": thread, "why": "hush", "text": "hush"}),
+        json!({"report": "thread", "thread": thread, "project": "hush", "summary": "hush"}),
         json!({"report": "terminal", "terminal": ["hush"], "chunk": "hush"}),
     ] {
         let (_, why) = why(said);

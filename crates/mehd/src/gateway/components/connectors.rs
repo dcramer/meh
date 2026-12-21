@@ -95,25 +95,8 @@ pub fn follow(view: &mut View) {
     let sign_ins = sign_ins::all(view).into_iter();
     let sign_ins = sign_ins.filter_map(|(whose, its)| Some((whose.connector()?, its)));
     let sign_ins = sign_ins.collect();
-    let keys = keys::all(view);
-    let signed_out = view.mine::<sign_ins::State>().signed_out();
-    let signed_out = signed_out.filter_map(Whose::connector).collect();
-    let live = sign_ins::may_still_be_live(view).into_iter();
-    let may_still_be_let_in = live.filter_map(Whose::connector).collect();
-    let new = (&sign_ins, &keys, &signed_out, &may_still_be_let_in);
-    let old = (
-        &index.sign_ins,
-        &index.keys,
-        &index.signed_out,
-        &index.may_still_be_let_in,
-    );
-    if new != old {
-        view.show(News::SignIns {
-            sign_ins,
-            keys,
-            signed_out,
-            may_still_be_let_in,
-        });
+    if sign_ins != index.sign_ins {
+        view.show(News::SignIns { sign_ins });
     }
     serving::ends_whats_over(view);
     trying::whats_new(view);

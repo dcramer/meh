@@ -30,6 +30,17 @@ impl Reading {
     }
 }
 
+pub fn keep_newest(held: &mut Vec<Reading>, readings: impl IntoIterator<Item = Reading>) {
+    for new in readings {
+        let is_it = |it: &&mut Reading| it.limit == new.limit && it.window == new.window;
+        match held.iter_mut().find(is_it) {
+            Some(old) if old.as_of_ms > new.as_of_ms => {}
+            Some(old) => *old = new,
+            None => held.push(new),
+        }
+    }
+}
+
 pub fn window_name(minutes: u64) -> String {
     const HOUR: u64 = 60;
     const DAY: u64 = 24 * HOUR;

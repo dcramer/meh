@@ -271,10 +271,6 @@ impl Actor {
             EventKind::SignInNeeded { .. } => {
                 self.needs_a_sign_in();
             }
-            EventKind::Note {
-                waits_for_you: true,
-                ..
-            } => self.alert_that_it_waits(),
             _ => {}
         }
         self.traced.saw(&event.kind);
@@ -291,15 +287,6 @@ impl Actor {
             }
             Err(error) => self.report(&error),
         }
-    }
-
-    fn alert_that_it_waits(&self) {
-        let thread = self.thread;
-        let text = self.summary.unread_because.clone().unwrap_or_default();
-        let _ = self
-            .shared
-            .updates
-            .send(Update::WaitsForYou { thread, text });
     }
 
     pub(super) fn report(&self, error: &StoreError) {

@@ -1,5 +1,8 @@
 use super::{
-    super::{keys::set_connector_key, offers::get_offers},
+    super::{
+        keys::{set_connector_key, tests::held_keys},
+        offers::get_offers,
+    },
     *,
 };
 use crate::gateway::bench::{Adds, Bench, Laptop, Worker, allow_writes, connector};
@@ -186,19 +189,19 @@ async fn one_that_was_found_comes_with_its_key_in_one_save() {
             break;
         }
         assert_eq!(office.bench.everything(), before);
-        assert!(office.bench.gateway.index().keys.is_empty());
+        assert!(held_keys(&office.bench.gateway).is_empty());
     }
     let id = asked.connector;
     let index = office.bench.gateway.index();
     assert_eq!(index.state.connectors[&id].name, "board");
-    let key = index.keys[&id]["BOARD_KEY"].clone();
+    let key = held_keys(&office.bench.gateway)[&id]["BOARD_KEY"].clone();
     assert_eq!(key.from.as_deref(), Some("Claude Code's settings"));
     assert_eq!(key.on, Some(office.atlas.id));
     assert_eq!(office.held(id, "BOARD_KEY").as_deref(), Some("hush"));
     assert_eq!(office.held(id, "PATH"), None, "it isn't one of its own");
     assert_eq!(office.bench.audited().len(), audited + 1);
-    let after = office.bench.opened_again().index();
-    assert_eq!(after.keys[&id]["BOARD_KEY"], key);
+    let after = held_keys(&office.bench.opened_again());
+    assert_eq!(after[&id]["BOARD_KEY"], key);
 
     let again = office.adds(asked.clone()).await.unwrap();
     assert_eq!(again.next, Next::Nothing, "its device isn't asked");

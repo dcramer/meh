@@ -5,7 +5,7 @@ use crate::{
         Change, SavedToolCall,
         inbox::{Body, Id, Item, ItemChange, NewItem},
     },
-    worker::{Result, Update, WorkerError, outdated},
+    worker::{Result, WorkerError, outdated},
 };
 use meh_link::api::ThreadCommand;
 use meh_proto::{
@@ -89,18 +89,13 @@ impl Actor {
         }
         let says_it_waits = self.says_it_waits(&change, &self.local.hold);
         let asks_you = asks_you.filter(|_| says_it_waits.is_none());
-        let unread = asks_you.clone().map(|because| EventKind::Unread {
+        let unread = asks_you.map(|because| EventKind::Unread {
             unread: true,
             because: Some(because),
         });
         change.events.extend(unread);
         if !change.is_empty() {
             self.commit(change)?;
-        }
-        if let Some(text) = asks_you {
-            let thread = self.thread;
-            let alert = Update::WaitsForYou { thread, text };
-            let _ = self.shared.updates.send(alert);
         }
         Ok(())
     }

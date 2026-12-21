@@ -37,13 +37,33 @@ fn command(secrets: &[&str]) -> McpServer {
     }
 }
 
-fn shown(index: &Index, server: McpServer) -> ConnectorState {
+#[derive(Clone, Default)]
+struct There {
+    index: Index,
+    keys: ConnectorKeys,
+    is_signed_out: bool,
+}
+
+impl From<&Index> for There {
+    fn from(index: &Index) -> Self {
+        Self {
+            index: index.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+fn shown(there: impl Into<There>, server: McpServer) -> ConnectorState {
+    let There {
+        mut index,
+        keys,
+        is_signed_out,
+    } = there.into();
     let its = Connector {
         name: "Linear".into(),
         server,
         is_for: meh_link::shared::For::Every,
     };
-    let mut index = index.clone();
     index.state.connectors.insert(connector(), its.clone());
     let mut state = State::default();
     let mut workers = index.workers.values();
@@ -62,11 +82,14 @@ fn shown(index: &Index, server: McpServer) -> ConnectorState {
         sign_ins: sign_ins
             .map(|(id, its)| ((*id).into(), its.clone()))
             .collect(),
-        signed_out: index.signed_out.iter().map(|id| (*id).into()).collect(),
-        live: index
-            .may_still_be_let_in
-            .iter()
-            .map(|id| (*id).into())
+        keys,
+        signed_out: is_signed_out
+            .then(|| connector().into())
+            .into_iter()
+            .collect(),
+        live: is_signed_out
+            .then(|| connector().into())
+            .into_iter()
             .collect(),
         ..Known::of(&view)
     };
@@ -80,12 +103,12 @@ fn with_a_session(its: ConnectorSignIn) -> Index {
     }
 }
 
-fn with_keys(keys: &[(&str, ConnectorKey)]) -> Index {
+fn with_keys(keys: &[(&str, ConnectorKey)]) -> There {
     let keys = keys.iter();
     let keys = keys.map(|(name, key)| (name.to_string(), key.clone()));
-    Index {
+    There {
         keys: [(connector(), keys.collect())].into(),
-        ..Index::default()
+        ..There::default()
     }
 }
 
@@ -223,14 +246,16 @@ fn an_extension_names_who_signed_in_however_its_service_does() {
 
 #[test]
 fn one_without_a_session_was_signed_out_of_or_never_signed_in_to() {
-    let mut index = refuses(Index::default());
+    let index = refuses(Index::default());
     let both = [Act::SignIn, adds(KeyGoes::Header)];
     let its = shown(&index, remote(&[], true));
     assert_eq!((its.way_in, its.can), (WayIn::NotSignedIn, both.into()));
     assert!(its.trouble.is_empty() && !its.may_still_be_live);
-    index.signed_out.insert(connector());
-    index.may_still_be_let_in.insert(connector());
-    let its = shown(&index, remote(&[], true));
+    let there = There {
+        is_signed_out: true,
+        ..There::from(&index)
+    };
+    let its = shown(there, remote(&[], true));
     assert_eq!(its.way_in, WayIn::SignedOut);
     assert!(its.may_still_be_live);
 }
@@ -257,8 +282,8 @@ fn keys_say_where_they_go_and_where_theyre_from_and_one_thats_missing_is_wanted(
         on: Some(DeviceId::made_at(3)),
     };
     let name = "Linear Authorization";
-    let index = with_keys(&[(name, from.clone())]);
-    let its = shown(&index, remote(&["Authorization"], false));
+    let there = with_keys(&[(name, from.clone())]);
+    let its = shown(there, remote(&["Authorization"], false));
     let key = Key {
         name: name.into(),
         shown_as: "Authorization".into(),
@@ -269,8 +294,8 @@ fn keys_say_where_they_go_and_where_theyre_from_and_one_thats_missing_is_wanted(
     assert_eq!(its.way_in, WayIn::Keys { each: vec![key] });
     assert_eq!(its.can, [set(name), adds(KeyGoes::Header)]);
 
-    let index = with_keys(&[("KEY", ConnectorKey::default())]);
-    let its = shown(&index, command(&["KEY", "SITE"]));
+    let there = with_keys(&[("KEY", ConnectorKey::default())]);
+    let its = shown(there, command(&["KEY", "SITE"]));
     let [name, shown_as] = ["SITE"; 2].map(str::to_owned);
     assert_eq!(its.way_in, WayIn::WantsKey { name, shown_as });
     let both = [set("KEY"), set("SITE"), adds(KeyGoes::Variable)];

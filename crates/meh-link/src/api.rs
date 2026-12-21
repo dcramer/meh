@@ -109,12 +109,6 @@ pub struct Index {
     #[serde(default)]
     pub sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
     #[serde(default)]
-    pub keys: ConnectorKeys,
-    #[serde(default)]
-    pub signed_out: BTreeSet<ConnectorId>,
-    #[serde(default)]
-    pub may_still_be_let_in: BTreeSet<ConnectorId>,
-    #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
@@ -423,16 +417,6 @@ pub struct ConnectorSignIn {
     pub can_sign_out: bool,
 }
 
-pub type ConnectorKeys = BTreeMap<ConnectorId, BTreeMap<String, ConnectorKey>>;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ConnectorKey {
-    pub since_ms: Option<u64>,
-    pub from: Option<String>,
-    pub on: Option<DeviceId>,
-}
-
 impl Index {
     pub fn apply(&mut self, news: News) {
         match news {
@@ -482,15 +466,7 @@ impl Index {
             News::Load { worker, load } => drop(self.loads.insert(worker, load)),
             News::App { app, info } => drop(self.apps.insert(app, info)),
             News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
-            News::SignIns {
-                sign_ins,
-                keys,
-                signed_out,
-                may_still_be_let_in,
-            } => {
-                (self.sign_ins, self.keys) = (sign_ins, keys);
-                (self.signed_out, self.may_still_be_let_in) = (signed_out, may_still_be_let_in);
-            }
+            News::SignIns { sign_ins } => self.sign_ins = sign_ins,
             News::Models { profile, models } => match models {
                 Some(models) => drop(self.models.insert(profile, models)),
                 None => drop(self.models.remove(&profile)),
@@ -618,12 +594,6 @@ pub enum News {
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
-        #[serde(default)]
-        keys: ConnectorKeys,
-        #[serde(default)]
-        signed_out: BTreeSet<ConnectorId>,
-        #[serde(default)]
-        may_still_be_let_in: BTreeSet<ConnectorId>,
     },
     DeviceIs {
         device: DeviceId,
@@ -1085,11 +1055,7 @@ pub enum Report {
     Models {
         models: BTreeMap<ProfileId, agents::ModelsSaid>,
     },
-    Alert {
-        thread: ThreadId,
-        why: Why,
-        text: String,
-    },
+    Alert {},
     Terminal {
         terminal: String,
         chunk: TerminalChunk,

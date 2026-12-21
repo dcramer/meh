@@ -136,7 +136,7 @@ async fn how_many_turns_go_without_you_can_change_and_holds_after_a_restart() {
     bench.started().await;
     bench.finish().await;
     bench.tell(thread, "and again").await;
-    bench.told_that_it_waits().await;
+    assert!(bench.why_its_unread(thread).is_some(), "it waits");
     bench.restart();
     assert_eq!(bench.worker.advanced(), fewer);
 }

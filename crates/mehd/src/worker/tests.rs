@@ -847,16 +847,8 @@ impl Bench {
         self.worker.send(thread, content, person).await.unwrap();
     }
 
-    #[track_caller]
-    fn told_that_it_waits(&mut self) -> impl Future<Output = String> {
-        let told = async {
-            loop {
-                if let Update::WaitsForYou { text, .. } = self.updates.recv().await.unwrap() {
-                    return text;
-                }
-            }
-        };
-        meh_testing::soon(told)
+    fn why_its_unread(&self, thread: ThreadId) -> Option<String> {
+        self.worker.summary(thread).unwrap().unread_because
     }
 
     async fn finish(&mut self) -> Summary {
@@ -1501,7 +1493,7 @@ async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
     let log = bench.worker.after(thread, 0, 100).unwrap();
     assert_eq!(log.last().unwrap().kind, held());
     let told = format!("one too many {}", waits_for_you());
-    assert_eq!(bench.told_that_it_waits().await, told);
+    assert_eq!(bench.why_its_unread(thread), Some(told));
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let heard = bench.fake.heard();
@@ -1534,7 +1526,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     };
     bench.worker.ask(thread, send()).await.unwrap();
     let told = format!("\"Another\" wrote to it. {}", waits_for_you());
-    assert_eq!(bench.told_that_it_waits().await, told);
+    assert_eq!(bench.why_its_unread(thread), Some(told));
     let log = bench.worker.after(thread, 0, 100).unwrap();
     let said = log.iter().rev().find_map(|event| match &event.kind {
         EventKind::UserMessage { content, from, .. } => Some((content.clone(), from.clone())),

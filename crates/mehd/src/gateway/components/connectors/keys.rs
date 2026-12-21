@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{State, servers::as_sent, trying, was_removed, whose_is};
 use crate::{
@@ -16,16 +16,26 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ConnectorKey, ConnectorKeys, Hidden, Index,
+        Hidden, Index,
         connectors::{RemoveConnectorKey, SetConnectorKey},
     },
     servers::secrets,
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Keys = BTreeMap<String, ConnectorKey>;
+pub(super) type ConnectorKeys = BTreeMap<ConnectorId, Keys>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(in crate::gateway) struct ConnectorKey {
+    pub(super) since_ms: Option<u64>,
+    pub(super) from: Option<String>,
+    pub(super) on: Option<DeviceId>,
+}
 
 pub(super) struct NewSecret {
     pub(super) name: String,

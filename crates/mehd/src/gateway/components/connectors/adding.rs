@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{
-    keys::{self, NewSecret},
+    keys::{self, ConnectorKey, NewSecret},
     offers::{self, Taken},
     servers::{as_listed, as_sent, free_name, read, starts_with_a_variable},
     trying,
@@ -17,7 +17,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ConnectorKey, Scope,
+        Scope,
         connectors::{AddConnector, AddFrom, Added, NewConnector, NewKey, Next},
     },
     servers::secrets,
@@ -53,7 +53,8 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
 fn next_of(view: &View, connector: ConnectorId) -> Option<Next> {
     let index = view.index();
     let its = index.state.connectors.get(&connector)?;
-    let keys = index.keys.get(&connector);
+    let keys = keys::all(view);
+    let keys = keys.get(&connector);
     let has = |name: &str| keys.is_some_and(|keys| keys.contains_key(name));
     Some(next(&its.server, has))
 }

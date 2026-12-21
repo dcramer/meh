@@ -151,8 +151,6 @@ fn index_with_everything() -> Index {
                     "works": {"type": "missing", "what": "Node"}, "check": {"type": "running"},
                 }},
             }},
-            "keys": {&connector: {"KEY": {"since_ms": 1}}},
-            "signed_out": [connector], "may_still_be_let_in": [connector],
             "apps": {&worker: {"online": true, "system": "mac"}},
             "updates": {&worker: {
                 "is": {"step": "failed", "version": "1.0", "how": "not_sent", "why": "No",
@@ -199,7 +197,7 @@ fn index_with_everything() -> Index {
     );
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(&read, Index {
-        state, threads, workers, quotas, sign_ins, keys, signed_out, may_still_be_let_in, apps,
+        state, threads, workers, quotas, sign_ins, apps,
         loads, prs, github, skills, updates, underway, notifications, newest_agents, icons, models,
         agent_sign_ins,
         connector_tools, connectors, services, todos, states, work, questions, waiting,

@@ -38,6 +38,7 @@ use meh_proto::{
     event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
+    quota::keep_newest,
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
@@ -1085,6 +1086,10 @@ impl Actor {
                 }
                 EphemeralOutput::Quota(readings) => {
                     let profile = self.summary.profile;
+                    {
+                        let mut quotas = self.shared.quotas.lock().unwrap();
+                        keep_newest(quotas.entry(profile).or_default(), readings.clone());
+                    }
                     let _ = self
                         .shared
                         .updates
