@@ -92,7 +92,7 @@ async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
     let owed = owed.into_iter().map(|thread| (thread, ())).collect();
     let order = |thread, &(): &()| {
         let delete = order::Thread::new(thread, ThreadCommand::Delete);
-        Some((delete.into(), EACH_WITHIN))
+        Ok(Some((delete.into(), EACH_WITHIN)))
     };
     let its_report_settles_it = |_, &(): &()| Ok(());
     tells_each(&gateway, on, owed, order, its_report_settles_it).await

@@ -94,8 +94,6 @@ pub enum WorkerError {
     TooLate(TooLate),
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
-    #[error("it isn't waiting for that anymore")]
-    NoWait,
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -277,7 +275,7 @@ enum Command {
     },
     CancelWait(WaitId),
     StopTask(String),
-    DontResume,
+    DontResume(Option<u64>),
     Renew,
     Ready,
     Ask {
@@ -1269,8 +1267,8 @@ impl Worker {
         self.ask(thread, Command::Renew).await
     }
 
-    pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::DontResume).await
+    pub async fn dont_resume(&self, thread: ThreadId, until_ms: Option<u64>) -> Result<()> {
+        self.ask(thread, Command::DontResume(until_ms)).await
     }
 
     pub fn signed_in(&self, profiles: BTreeSet<ProfileId>) {

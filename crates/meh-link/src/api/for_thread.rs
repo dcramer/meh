@@ -2,7 +2,7 @@ use super::{Fetched, Input, Open, PutAway, SuggestionAct, UnsavedFolder};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, Sender},
+    event::{EventKind, ModelChoice, Sender, WaitEnd},
     extension::Tried,
     folder::{Look, Seen, Watched},
     gist,
@@ -75,7 +75,10 @@ pub enum ThreadCommand {
     Rename {
         title: String,
     },
-    DontResume,
+    DontResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until_ms: Option<u64>,
+    },
     Pin {
         pinned: bool,
     },
@@ -130,7 +133,38 @@ impl ThreadCommand {
                     because: None,
                 })
             }
+            Self::CancelWait { wait } => {
+                let its = summary.waits.iter().find(|its| its.id == *wait)?;
+                Some(EventKind::WaitOver {
+                    id: *wait,
+                    end: WaitEnd::Cancelled,
+                    note: format!("Stopped waiting for {}.", its.text),
+                })
+            }
+            Self::DontResume { until_ms } => {
+                let pause = summary.pause()?;
+                let is_it = until_ms.is_none_or(|until_ms| until_ms == pause.until_ms);
+                summary.wont_resume().filter(|_| is_it)
+            }
+            Self::Note { by, note } => {
+                let kept = summary.notes.get(by).unwrap_or(&Value::Null);
+                (kept != note).then(|| EventKind::Noted {
+                    by: by.clone(),
+                    note: note.clone(),
+                })
+            }
             _ => None,
+        }
+    }
+
+    pub fn is_too_late(&self, summary: &Summary) -> bool {
+        match self {
+            Self::DontResume { until_ms } => {
+                let now = summary.pause().map(|pause| pause.until_ms);
+                now.is_none() || until_ms.is_some() && now != *until_ms
+            }
+            Self::Unread => summary.archived.is_some(),
+            _ => false,
         }
     }
 
@@ -150,7 +184,7 @@ impl ThreadCommand {
             Self::Suggestion { .. } => "acted on a suggestion in",
             Self::Choose { .. } => "changed the model of",
             Self::Rename { .. } => "renamed",
-            Self::DontResume => "told not to resume",
+            Self::DontResume { .. } => "told not to resume",
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",
             Self::Archive { .. } => "archived",

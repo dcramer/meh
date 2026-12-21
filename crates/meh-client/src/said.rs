@@ -268,7 +268,11 @@ impl Said {
         edit: Option<EditId>,
     ) -> Option<ToThread> {
         Some(match self {
-            Self::DontResume => DontResume { thread }.into(),
+            Self::DontResume => DontResume {
+                thread,
+                until_ms: None,
+            }
+            .into(),
             Self::StopAndSend => StopThread { thread }.into(),
             Self::EditMessage { message, text } => {
                 let existing = queued(events, *message).or_else(|| {

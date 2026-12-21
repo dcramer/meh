@@ -49,7 +49,9 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         isnt_unread(&mut listed);
     }
     for changed in listing.changed.get(&thread).into_iter().flatten() {
-        changed.shows(&mut listed);
+        if !changed.is_too_late(&index.state, &listed.summary) {
+            changed.shows(&mut listed);
+        }
     }
     answers::shows(index, thread, &mut listed);
     let wanted = listing.wanted.get(&thread);

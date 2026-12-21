@@ -8,7 +8,7 @@ use meh_link::{
     api::{
         ErrorCode, Order, Problem, Report,
         members::RemoveDevice,
-        threads::{DontResume, KeepThread, StopThread},
+        threads::{KeepThread, StopTask, StopThread},
         usage::{GetUsage, UsageKept},
     },
     keys::DeviceKey,
@@ -333,7 +333,7 @@ async fn a_device_that_never_answers_isnt_waited_for_forever() {
 #[test]
 fn each_route_is_listed_once_joined() {
     let one = Routes::default().relay::<KeepThread, _>();
-    let both = one.and(Routes::default().relay::<DontResume, _>());
+    let both = one.and(Routes::default().relay::<StopTask, _>());
     let names: Vec<_> = both.all().iter().map(|it| it.name).collect();
-    assert_eq!(names, ["KeepThread", "DontResume"]);
+    assert_eq!(names, ["KeepThread", "StopTask"]);
 }

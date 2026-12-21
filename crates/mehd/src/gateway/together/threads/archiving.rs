@@ -121,7 +121,7 @@ async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
     let owed = gateway.with(|core| threads::wanted_on(&core.view(), on));
     let order = |thread, wanted: &Wanted| {
         let now = gateway.with(|core| threads::is_wanted(&core.view(), thread));
-        (now == Some(*wanted)).then(|| wanted.order(thread, vec![]))
+        Ok((now == Some(*wanted)).then(|| wanted.order(thread, vec![])))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
     threads::tells_each(&gateway, on, owed, order, did).await

@@ -45,6 +45,16 @@ pub fn has_room(notes: &Notes, by: &str) -> bool {
     notes.contains_key(by) || notes.len() < MOST_NOTES
 }
 
+pub fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), &'static str> {
+    if !fits(note) {
+        return Err("that's more than an extension can keep about a thread");
+    }
+    if !has_room(notes, by) {
+        return Err("too many extensions keep something about this thread");
+    }
+    Ok(())
+}
+
 pub fn is_name(name: &str) -> bool {
     let is_fine = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     (1..=LONGEST_NAME).contains(&name.len()) && name.bytes().all(is_fine)

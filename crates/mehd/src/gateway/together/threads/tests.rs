@@ -25,9 +25,9 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, KeepNote,
-            LeaveEdit, Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage, SendMessage,
-            StopThread, There,
+            AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit,
+            Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage, SendMessage, StopThread,
+            StopTrial, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -1033,18 +1033,14 @@ async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_b
     let mut home = Home::new();
     home.lists();
     let thread = home.start.id;
-    let asked = KeepNote {
-        thread,
-        by: "acme".into(),
-        note: json!(1),
-    };
-    let note = asked.clone().command();
-    let keeping = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
-    home.near.is_asked(is_told(note.clone())).await;
+    let asked = StopTrial { thread };
+    let stops = asked.command();
+    let trying = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(is_told(stops.clone())).await;
     home.link_drops();
-    let order = home.near.is_asked(is_told(note)).await;
+    let order = home.near.is_asked(is_told(stops)).await;
     home.near.answers(&home.gateway, order, &Value::Null);
-    soon(keeping).await.unwrap().unwrap();
+    soon(trying).await.unwrap().unwrap();
 
     home.lists();
     let stop = || is_told(ThreadCommand::Interrupt);

@@ -19,12 +19,16 @@ use meh_link::{
     answer::Failure,
     api::{
         ThreadCommand, agents, order,
-        threads::{AsksAThread as _, ChooseModel, MarkUnread, PinThread, RenameThread},
+        threads::{
+            AsksAThread as _, CancelWait, ChooseModel, DontResume, KeepNote, MarkUnread, PinThread,
+            RenameThread,
+        },
         work::Kind,
     },
     place,
 };
 use meh_proto::{
+    extension::may_note,
     gist,
     id::{DeviceId, ThreadId},
     thread::Summary,
@@ -106,6 +110,37 @@ pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) ->
     }
 }
 
+pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn dont_resume(gateway: Gateway, caller: Caller, asked: DontResume) -> Result<()> {
+    let (to, is_too_late) = gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, asked.thread)?;
+        let summary = &view.index().threads[&asked.thread].summary;
+        let to = asked.seen_in(summary).command();
+        let is_too_late = to.is_too_late(summary);
+        Result::Ok((to, is_too_late))
+    })?;
+    match is_too_late {
+        true => Ok(()),
+        false => changes(gateway, caller, asked.thread, to).await,
+    }
+}
+
+pub async fn keep_note(gateway: Gateway, caller: Caller, asked: KeepNote) -> Result<()> {
+    gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, asked.thread)?;
+        let notes = &view.index().threads[&asked.thread].summary.notes;
+        may_note(notes, &asked.by, &asked.note).map_err(Failure::from)?;
+        Result::Ok(())
+    })?;
+    let thread = asked.thread;
+    changes(gateway, caller, thread, asked.command()).await
+}
+
 async fn changes(
     gateway: Gateway,
     caller: Caller,
@@ -172,20 +207,21 @@ pub fn changes_there(view: &mut View, on: DeviceId) {
     }
 }
 
-fn still_changes(core: &mut Core, thread: ThreadId, changed: &Changed) -> bool {
-    let view = core.view();
-    let listed = view.index().threads.get(&thread);
-    let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
-    let is_moot = is_archived && changed.to == ThreadCommand::Unread;
-    !is_moot && threads::still_changes(&view, thread, changed)
-}
-
 async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
     let owed = gateway.with(|core| threads::changes_on(&core.view(), on));
     let order = |thread, changed: &Changed| {
-        let still = gateway.with(|core| still_changes(core, thread, changed));
-        let what = || order::Thread::new(thread, changed.to.clone()).into();
-        still.then(|| (what(), CHANGES_WITHIN))
+        gateway.with(|core| {
+            let view = core.view();
+            if !threads::still_changes(&view, thread, changed) {
+                return Ok(None);
+            }
+            if threads::is_too_late(&view, thread, changed) {
+                did_change(core, thread, changed)?;
+                return Ok(None);
+            }
+            let what = order::Thread::new(thread, changed.to.clone()).into();
+            Ok(Some((what, CHANGES_WITHIN)))
+        })
     };
     let did = |thread, changed: &Changed| gateway.with(|core| did_change(core, thread, changed));
     threads::tells_each(&gateway, on, owed, order, did).await

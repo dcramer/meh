@@ -7,8 +7,14 @@ use crate::gateway::{
     GatewayError, Result, Step, View,
     base::kept::{KeptKind, keep},
 };
-use meh_link::api::{Listed, ThreadCommand};
-use meh_proto::id::{DeviceId, MessageId, ThreadId};
+use meh_link::{
+    api::{Listed, ThreadCommand},
+    shared::State as Settings,
+};
+use meh_proto::{
+    id::{DeviceId, MessageId, ThreadId},
+    thread::Summary,
+};
 use serde::{Deserialize, Serialize};
 use std::mem::discriminant;
 
@@ -21,9 +27,23 @@ pub struct Changed {
 impl Changed {
     fn is_instead_of(&self, other: &Self) -> bool {
         match &self.to {
-            ThreadCommand::Remove { .. } => self.to == other.to,
+            ThreadCommand::Remove { .. } | ThreadCommand::CancelWait { .. } => self.to == other.to,
+            ThreadCommand::Note { by, .. } => {
+                matches!(&other.to, ThreadCommand::Note { by: other, .. } if other == by)
+            }
             to => discriminant(to) == discriminant(&other.to),
         }
+    }
+
+    pub(super) fn is_too_late(&self, state: &Settings, summary: &Summary) -> bool {
+        let is_by_one_removed_since = match &self.to {
+            ThreadCommand::Note { by, .. } => {
+                let gone = state.extensions_gone.get(by);
+                gone.is_some_and(|gone| gone.ms >= self.at_ms)
+            }
+            _ => false,
+        };
+        is_by_one_removed_since || self.to.is_too_late(summary)
     }
 
     pub fn shows(&self, listed: &mut Listed) -> bool {
@@ -35,10 +55,16 @@ impl Changed {
     }
 }
 
-pub(super) fn is_choosing(state: &State, thread: ThreadId) -> bool {
+pub(super) fn comes_before_messages(state: &State, thread: ThreadId) -> bool {
     let its = state.listing.changed.get(&thread);
     let mut its = its.into_iter().flatten();
-    its.any(|its| matches!(its.to, ThreadCommand::Choose { .. }))
+    its.any(|its| {
+        let to = &its.to;
+        matches!(
+            to,
+            ThreadCommand::Choose { .. } | ThreadCommand::DontResume { .. }
+        )
+    })
 }
 
 fn keeps(step: &mut Step, thread: ThreadId, changed: Vec<Changed>) -> Result<()> {
@@ -62,6 +88,12 @@ fn known(step: &Step, thread: ThreadId) -> Vec<Changed> {
 pub fn still_changes(view: &View, thread: ThreadId, changed: &Changed) -> bool {
     let its = view.mine::<State>().listing.changed.get(&thread);
     its.is_some_and(|its| its.contains(changed))
+}
+
+pub fn is_too_late(view: &View, thread: ThreadId, changed: &Changed) -> bool {
+    let index = view.index();
+    let listed = index.threads.get(&thread);
+    listed.is_some_and(|its| changed.is_too_late(&index.state, &its.summary))
 }
 
 pub fn waits_with(view: &View, thread: ThreadId, change: &Changed) -> bool {

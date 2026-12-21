@@ -279,7 +279,7 @@ async fn news_ends_its_wait_at_once_so_cancelling_it_loses_nothing() {
         let worker = its.world.devices[HERE].worker();
         let wait = worker.summary(its.thread).unwrap().waits[0].id;
         its.hears(&failed(approved(opened()))).await;
-        worker.cancel_wait(its.thread, wait).await.unwrap_err();
+        worker.cancel_wait(its.thread, wait).await.unwrap();
         its.world.until_heard(its.thread, 2).await;
         its.world.ends(HERE, its.thread, "One").await;
         its.was_told_once(&[APPROVED, FAILED]);

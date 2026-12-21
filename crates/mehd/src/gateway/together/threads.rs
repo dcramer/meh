@@ -13,7 +13,9 @@ mod tests;
 
 pub use answering::answer_question;
 pub use archiving::{archive_and_drop, archive_thread, restore_thread};
-pub use changing::{choose_model, mark_unread, pin_thread, rename_thread};
+pub use changing::{
+    cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
+};
 pub use deleting::delete_thread;
 pub use marking::{Unheard, hear, read, read_thread};
 pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
@@ -48,6 +50,9 @@ pub fn routes() -> Routes {
         .on(use_panel)
         .on(read_thread)
         .on(pin_thread)
+        .on(cancel_wait)
+        .on(dont_resume)
+        .on(keep_note)
         .on(rename_thread)
         .on(choose_model)
         .on(mark_unread)

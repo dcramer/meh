@@ -2293,7 +2293,18 @@ async fn you_can_say_not_to_resume() {
     bench
         .until(|kind| matches!(kind, EventKind::Paused { .. }))
         .await;
-    bench.worker.dont_resume(thread).await.unwrap();
+    let before = bench.worker.summary(thread).unwrap();
+    let until_ms = before.pause().unwrap().until_ms;
+    let another = Some(until_ms + 1);
+    bench.worker.dont_resume(thread, another).await.unwrap();
+    let now = || bench.worker.summary(thread).unwrap();
+    assert_eq!(now(), before, "that was about another pause");
+    for _ in 0..2 {
+        let asked = bench.worker.dont_resume(thread, Some(until_ms));
+        asked.await.unwrap();
+    }
+    assert!(!now().pause().unwrap().goes_on);
+    assert_eq!(now().seq, before.seq + 1, "it's said once");
     bench.fake.0.lock().unwrap().has_no_accounts = false;
     bench.worker.signed_in(BTreeSet::from([bench.profile]));
     bench.is_settled().await;
@@ -3578,7 +3589,7 @@ async fn a_cut_off_turn_can_be_told_not_to_carry_on() {
     bench.runs("make").await;
     bench.fake.0.lock().unwrap().has_no_accounts = true;
     bench.restart();
-    bench.worker.dont_resume(thread).await.unwrap();
+    bench.worker.dont_resume(thread, None).await.unwrap();
     bench.fake.0.lock().unwrap().has_no_accounts = false;
     bench.restart();
     bench.is_settled().await;

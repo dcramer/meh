@@ -7,8 +7,9 @@ use crate::{
     },
     worker::{Result, Update, WorkerError, outdated},
 };
+use meh_link::api::ThreadCommand;
 use meh_proto::{
-    event::{Awaited, EventKind, SubthreadEnd, Wait, WaitEnd},
+    event::{Awaited, EventKind, SubthreadEnd, Wait},
     id::WaitId,
 };
 use meh_thread::{Decided, Fact, Known, News, Over, Unheard, begins, decides};
@@ -173,14 +174,16 @@ impl Actor {
 
     pub(super) fn cancel_wait(&mut self, id: WaitId) -> Result<()> {
         let found = self.summary.waits.iter().find(|wait| wait.id == id);
-        let text = found.ok_or(WorkerError::NoWait)?.text.clone();
-        let (end, note) = (WaitEnd::Cancelled, format!("Stopped waiting for {text}."));
+        let asked = ThreadCommand::CancelWait { wait: id };
+        let over = asked.changes(&self.summary);
+        let Some((text, over)) = found.map(|wait| wait.text.clone()).zip(over) else {
+            return Ok(());
+        };
         let item = NewItem {
             id: Id::Is(format!("wait:{id}")),
             body: Body::WaitCancelled { text },
             starts: false,
         };
-        let over = EventKind::WaitOver { id, end, note };
         self.tell(vec![over], item)
     }
 }

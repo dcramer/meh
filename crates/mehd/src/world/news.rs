@@ -242,7 +242,7 @@ async fn a_limit_is_only_news_once_someone_has_to_do_something() {
     its.says(turn_ends(TurnEnd::Interrupted));
     its.world.until_idle(HERE, its.child).await;
     assert_eq!(its.told(), 0, "it goes on by itself");
-    its.worker().dont_resume(its.child).await.unwrap();
+    its.worker().dont_resume(its.child, None).await.unwrap();
     let news = its.hears(1).await;
     assert!(news[0].1, "{news:?}");
 }

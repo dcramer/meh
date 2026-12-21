@@ -1,15 +1,28 @@
 use super::*;
 use crate::gateway::{
-    Core,
-    together::threads::{choose_model, mark_unread, pin_thread, rename_thread},
+    Core, Keep, While,
+    together::threads::{
+        cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
+    },
 };
-use meh_link::api::threads::{ChooseModel, PinThread, RenameThread};
+use meh_link::api::threads::{
+    CancelWait, ChooseModel, DontResume, KeepNote, PinThread, RenameThread,
+};
+use meh_proto::{
+    event::{Awaited, Wait},
+    hlc::Stamp,
+    id::WaitId,
+};
 
 fn model(model: &str) -> ModelChoice {
     ModelChoice {
         model: model.into(),
         effort: None,
     }
+}
+
+fn wait(at: u64) -> WaitId {
+    format!("{at:026}").parse().unwrap()
 }
 
 impl Home {
@@ -43,6 +56,51 @@ impl Home {
         let thread = self.start.id;
         let asked = MarkUnread { thread };
         mark_unread(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn waits_and_is_paused(&self) -> Summary {
+        let waiting = [1, 2].map(|at| {
+            EventKind::Waiting(Wait {
+                id: wait(at),
+                what: Awaited::Checks,
+                text: "checks on #482".into(),
+                until_ms: 1,
+            })
+        });
+        let paused = EventKind::Paused {
+            window: "5h".into(),
+            until_ms: 7,
+            auto_resume: true,
+            tries_again: false,
+            cut_off: None,
+        };
+        let mut its = self.its();
+        for kind in waiting.into_iter().chain([paused]) {
+            let (seq, at_ms) = (its.seq + 1, 1);
+            its.apply(&Event { seq, at_ms, kind }).unwrap();
+        }
+        its
+    }
+
+    fn cancels(&self, at: u64) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (thread, wait) = (self.start.id, wait(at));
+        cancel_wait(
+            self.gateway.clone(),
+            self.someone(),
+            CancelWait { thread, wait },
+        )
+    }
+
+    fn says_not_to_resume(&self) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (thread, until_ms) = (self.start.id, None);
+        let asked = DontResume { thread, until_ms };
+        dont_resume(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn notes(&self, by: &str, note: Value) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (thread, by) = (self.start.id, by.to_owned());
+        let asked = KeepNote { thread, by, note };
+        keep_note(self.gateway.clone(), self.someone(), asked)
     }
 
     fn still_owed(&self) -> usize {
@@ -100,6 +158,142 @@ async fn what_you_change_while_its_device_is_off_shows_at_once_and_it_hears_so()
     meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
     home.lists();
     assert!(!home.listed().summary.pinned, "its device did it, and says");
+}
+
+#[tokio::test]
+async fn a_wait_a_pause_and_a_note_change_while_the_device_is_off() {
+    let mut home = Home::new();
+    let its = [(home.start.id, home.waits_and_is_paused())];
+    home.has(&home.near, &its);
+    home.is_off();
+    for at in [1, 2, 1] {
+        at_once(home.cancels(at)).unwrap();
+    }
+    at_once(home.says_not_to_resume()).unwrap();
+    at_once(home.notes("acme", json!(1))).unwrap();
+    at_once(home.notes("other", json!(2))).unwrap();
+    at_once(home.notes("acme", json!(3))).unwrap();
+    let too_long = at_once(home.notes("acme", json!("x".repeat(2000))));
+    assert!(too_long.is_err());
+    let is_as_changed = |home: &Home| {
+        let its = home.listed().summary;
+        assert_eq!(its.waits, []);
+        assert!(!its.pause().unwrap().goes_on);
+        assert_eq!(
+            its.notes,
+            [("acme".into(), json!(3)), ("other".into(), json!(2))].into()
+        );
+    };
+    is_as_changed(&home);
+
+    home.restarts();
+    home.works();
+    home.comes_back_with(&its);
+    is_as_changed(&home);
+    let [first, second] = [1, 2].map(wait);
+    let note = |by: &str, note| ThreadCommand::Note {
+        by: by.into(),
+        note,
+    };
+    for command in [
+        ThreadCommand::CancelWait { wait: first },
+        ThreadCommand::CancelWait { wait: second },
+        ThreadCommand::DontResume { until_ms: Some(7) },
+        note("other", json!(2)),
+        note("acme", json!(3)),
+    ] {
+        let order = home.near.is_asked(is_told(command)).await;
+        home.near.answers(&home.gateway, order, &Value::Null);
+    }
+    meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
+}
+
+#[tokio::test]
+async fn a_message_waits_until_its_thread_was_told_not_to_resume() {
+    let mut home = Home::new();
+    let its = [(home.start.id, home.waits_and_is_paused())];
+    home.has(&home.near, &its);
+    home.works();
+    home.is_off();
+    at_once(home.cancels(1)).unwrap();
+    at_once(home.says_not_to_resume()).unwrap();
+    soon(home.writes(None)).await.unwrap();
+    home.comes_back_with(&its);
+    for command in [
+        ThreadCommand::CancelWait { wait: wait(1) },
+        ThreadCommand::DontResume { until_ms: Some(7) },
+    ] {
+        let order = home.near.is_asked(is_told(command)).await;
+        meh_testing::comes_to_rest().await;
+        let is_message = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+        assert!(home.near.wasnt_asked(is_message));
+        home.near.answers(&home.gateway, order, &Value::Null);
+    }
+    home.near
+        .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
+        .await;
+}
+
+#[tokio::test]
+async fn a_later_pause_is_left_alone() {
+    let mut home = Home::new();
+    let paused = home.waits_and_is_paused();
+    home.has(&home.near, &[(home.start.id, paused.clone())]);
+    home.works();
+    home.is_off();
+    at_once(home.says_not_to_resume()).unwrap();
+    let mut later = paused;
+    let kind = EventKind::Paused {
+        window: "5h".into(),
+        until_ms: 9,
+        auto_resume: true,
+        tries_again: false,
+        cut_off: None,
+    };
+    let (seq, at_ms) = (later.seq + 1, 2);
+    later.apply(&Event { seq, at_ms, kind }).unwrap();
+    home.comes_back_with(&[(home.start.id, later)]);
+    meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
+    let about_a_pause = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::DontResume { .. })));
+    assert!(home.near.wasnt_asked(about_a_pause));
+    assert!(home.listed().summary.pause().unwrap().goes_on);
+    let (thread, until_ms) = (home.start.id, Some(7));
+    let asked = DontResume { thread, until_ms };
+    at_once(dont_resume(home.gateway.clone(), home.someone(), asked)).unwrap();
+    assert!(
+        home.near.wasnt_asked(about_a_pause),
+        "it's about the one before"
+    );
+}
+
+#[tokio::test]
+async fn a_note_goes_with_the_extension_that_was_removed() {
+    let mut home = Home::new();
+    home.lists();
+    home.works();
+    home.is_off();
+    at_once(home.notes("own:acme", json!(1))).unwrap();
+    let removes = |state: &mut meh_link::shared::State| {
+        let gone = Stamp {
+            ms: u64::MAX,
+            count: 0,
+            device: home.near.id,
+        };
+        state.extensions_gone.insert("own:acme".into(), gone);
+        Ok(())
+    };
+    home.gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(removes)
+            })
+        })
+        .unwrap();
+    home.comes_back_with(&[(home.start.id, home.its())]);
+    assert!(home.listed().summary.notes.is_empty());
+    meh_testing::until(async || home.still_owed(), |owed| *owed == 0).await;
+    let is_note = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Note { .. })));
+    assert!(home.near.wasnt_asked(is_note));
 }
 
 #[tokio::test]

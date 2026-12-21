@@ -438,13 +438,9 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
             folder: None,
             agreed: None,
         }),
-        ToThread::KeepNote(asked) => {
-            let kept = summary.notes.get(&asked.by);
-            (kept.unwrap_or(&serde_json::Value::Null) != &asked.note).then(|| EventKind::Noted {
-                by: asked.by.clone(),
-                note: asked.note.clone(),
-            })
-        }
+        ToThread::KeepNote(asked) => asked.clone().command().changes(summary),
+        ToThread::CancelWait(asked) => asked.command().changes(summary),
+        ToThread::DontResume(asked) => asked.command().changes(summary),
         ToThread::ArchiveThread(_)
         | ToThread::ArchiveAndDrop(_)
         | ToThread::ReadThread(_)
@@ -458,12 +454,10 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         | ToThread::LeaveEdit(_)
         | ToThread::SendPaused(_)
         | ToThread::MoveMessage(_)
-        | ToThread::CancelWait(_)
         | ToThread::StopTask(_)
         | ToThread::StopThread(_)
         | ToThread::AnswerQuestion(_)
-        | ToThread::ActOnSuggestion(_)
-        | ToThread::DontResume(_) => None,
+        | ToThread::ActOnSuggestion(_) => None,
     }
 }
 
@@ -970,7 +964,13 @@ mod tests {
         let says = |told| Change::Thread(told).didnt_happen(&bench.index);
         let archive = says(ArchiveThread { thread }.into());
         assert_eq!(archive, "Couldn't archive “Fix the race”");
-        let stopped = says(DontResume { thread }.into());
+        let stopped = says(
+            DontResume {
+                thread,
+                until_ms: None,
+            }
+            .into(),
+        );
         assert_eq!(stopped, "Couldn't leave “Fix the race” stopped");
     }
 }

@@ -14,7 +14,7 @@ use meh_proto::{
         BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId,
     },
     outline::Turn,
-    thread::Trail,
+    thread::{Summary, Trail},
     ui::{Shown, Tab},
 };
 use serde::{Deserialize, Serialize};
@@ -579,11 +579,23 @@ asks_a_thread!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DontResume {
     pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
+}
+
+impl DontResume {
+    pub fn seen_in(self, summary: &Summary) -> Self {
+        let now = || summary.pause().map(|pause| pause.until_ms);
+        Self {
+            until_ms: self.until_ms.or_else(now),
+            ..self
+        }
+    }
 }
 
 asks_a_thread!(
     DontResume: POST "/v2/threads/{thread}/dont-resume" (thread), Operate => (),
-    ThreadCommand: |_| ThreadCommand::DontResume
+    ThreadCommand: |it| ThreadCommand::DontResume { until_ms: it.until_ms }
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

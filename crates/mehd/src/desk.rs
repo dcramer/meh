@@ -87,7 +87,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
-    extension::{Notes, fits, has_room},
+    extension::{Notes, may_note},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     thread::{Doing, Summary},
@@ -1162,7 +1162,7 @@ impl Desk {
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
-            ThreadCommand::DontResume => worker.dont_resume(thread).await,
+            ThreadCommand::DontResume { until_ms } => worker.dont_resume(thread, until_ms).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
@@ -1181,8 +1181,12 @@ impl Desk {
             }
             ThreadCommand::StopTrying => self.stop_trying(thread).await,
             ThreadCommand::Note { by, note } => {
-                may_note(&worker.summary(thread)?.notes, &by, &note)?;
-                worker.record(thread, EventKind::Noted { by, note }).await
+                let summary = worker.summary(thread)?;
+                may_note(&summary.notes, &by, &note)?;
+                match (ThreadCommand::Note { by, note }).changes(&summary) {
+                    Some(noted) => worker.record(thread, noted).await,
+                    None => Ok(()),
+                }
             }
             ThreadCommand::Delete => match worker.delete(thread).await {
                 Err(_) if worker.summary(thread).is_err() => {
@@ -1991,16 +1995,6 @@ fn asked(order: &Order) -> Span {
         rpc.method = method,
         meh.panel = panel,
     )
-}
-
-fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
-    if !fits(note) {
-        return Err("that's more than an extension can keep about a thread".to_owned());
-    }
-    if !has_room(notes, by) {
-        return Err("too many extensions keep something about this thread".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

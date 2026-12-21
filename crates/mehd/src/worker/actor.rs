@@ -32,6 +32,7 @@ use crate::{
 use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, Unpacking, finished};
 use handing::wasnt_taken;
+use meh_link::api::ThreadCommand;
 use meh_proto::{
     content::Block,
     event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
@@ -576,19 +577,11 @@ impl Actor {
                 let text = format!("Stopped this in the background: {subject}.");
                 self.record(EventKind::note(text));
             }
-            Command::DontResume => {
-                let Some(pause) = self.summary.pause() else {
-                    return Err(WorkerError::NotRunning);
-                };
-                let stored = self.summary.as_stored();
-                let window = String::new();
-                self.log(EventKind::Paused {
-                    window,
-                    until_ms: pause.until_ms,
-                    auto_resume: false,
-                    tries_again: stored.tries_again,
-                    cut_off: stored.cut_off,
-                })?;
+            Command::DontResume(until_ms) => {
+                let asked = ThreadCommand::DontResume { until_ms };
+                if let Some(wont) = asked.changes(&self.summary) {
+                    self.log(wont)?;
+                }
             }
             Command::Renew => self.process.gets_new_tools(),
             Command::Ask {

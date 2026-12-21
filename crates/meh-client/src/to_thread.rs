@@ -90,6 +90,8 @@ impl ToThread {
             | Self::DeleteThread(_)
             | Self::DropFolder(_)
             | Self::KeepNote(_)
+            | Self::CancelWait(_)
+            | Self::DontResume(_)
             | Self::LetTrialRun(_)
             | Self::StopTrial(_)
             | Self::LeaveEdit(_) => true,
@@ -100,10 +102,8 @@ impl ToThread {
             | Self::MoveMessage(_)
             | Self::StopThread(_)
             | Self::StopTask(_)
-            | Self::CancelWait(_)
             | Self::AnswerQuestion(_)
-            | Self::ActOnSuggestion(_)
-            | Self::DontResume(_) => false,
+            | Self::ActOnSuggestion(_) => false,
         }
     }
 
@@ -119,6 +119,7 @@ impl ToThread {
                 ..asked
             }
             .into(),
+            Self::DontResume(asked) => asked.seen_in(summary).into(),
             other => other,
         }
     }

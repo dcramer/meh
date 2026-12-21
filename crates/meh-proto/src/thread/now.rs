@@ -1,4 +1,5 @@
 use super::{Mark, Summary};
+use crate::event::EventKind;
 use crate::event::PrState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +160,17 @@ impl Summary {
                 None => PausedBy::Limit,
             },
             goes_on: self.auto_resume,
+        })
+    }
+
+    pub fn wont_resume(&self) -> Option<EventKind> {
+        let until_ms = self.paused_until_ms.filter(|_| self.auto_resume)?;
+        Some(EventKind::Paused {
+            window: String::new(),
+            until_ms,
+            auto_resume: false,
+            tries_again: self.tries_again,
+            cut_off: self.cut_off,
         })
     }
 

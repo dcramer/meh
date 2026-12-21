@@ -56,12 +56,12 @@ pub async fn tells_each<T>(
     gateway: &Gateway,
     on: DeviceId,
     owed: Vec<(ThreadId, T)>,
-    order: impl Fn(ThreadId, &T) -> Option<(What, Duration)>,
+    order: impl Fn(ThreadId, &T) -> Result<Option<(What, Duration)>>,
     did: impl Fn(ThreadId, &T) -> Result<()>,
 ) -> Did {
     let mut went_wrong = None;
     for (thread, its) in owed {
-        let Some((what, within)) = order(thread, &its) else {
+        let Some((what, within)) = order(thread, &its)? else {
             continue;
         };
         match gateway.reaches(None, on, what, within).await {

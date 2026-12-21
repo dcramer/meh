@@ -1,7 +1,7 @@
 use super::{
     State,
     answers::{self, waiting_answers},
-    changing::{is_choosing, owes},
+    changing::{comes_before_messages, owes},
     store,
 };
 use crate::{
@@ -53,7 +53,7 @@ pub fn seen_by_now(index: &Index, thread: ThreadId) -> u64 {
 
 pub fn has_to_change_first(view: &View, thread: ThreadId) -> bool {
     let state = view.mine::<State>();
-    state.listing.wanted.contains_key(&thread) || is_choosing(state, thread)
+    state.listing.wanted.contains_key(&thread) || comes_before_messages(state, thread)
 }
 
 fn has_news_of_pauses(its: &HeldMessage) -> bool {
