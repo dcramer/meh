@@ -88,7 +88,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     private func takeAwayRead() {
         guard let gateway, gateway.hasView else { return }
         let unread = Set(gateway.unread.map(\.thread))
-        let signIns = Set(gateway.signIns?.rows.map(\.to) ?? [])
+        let signIns = Set(gateway.signIns)
         UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable delivered in
             let read = delivered.map(\.request).filter { request in
                 if let to = request.content.userInfo["sign_in"] as? String { return !signIns.contains(to) }

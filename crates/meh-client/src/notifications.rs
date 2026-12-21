@@ -3,7 +3,7 @@ use crate::{
     board::Board,
     known::{Slot, Version},
     pull_request::{self, Tone},
-    sign_ins, words,
+    todos, words,
 };
 use meh_link::api::{
     Index, Threads,
@@ -13,7 +13,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::{Archived, PrStatus},
-    id::ThreadId,
+    id::{DeviceId, ThreadId},
     thread::State,
 };
 use serde::Serialize;
@@ -99,14 +99,14 @@ pub fn can_be_cleared(lines: &[Line]) -> bool {
     lines.iter().any(|line| line.can_read || !line.is_unread())
 }
 
-pub fn news(index: &Index) -> Option<State> {
+pub fn news(index: &Index, own: DeviceId) -> Option<State> {
     let all = &index.notifications;
     let new = all.unread.values().filter(|is| is.came_ms > all.seen_ms);
     let new = new.filter(|is| index.threads.contains_key(&is.thread));
-    let wants_a_sign_in = sign_ins::newest_ms(index).is_some_and(|since| since > all.seen_ms);
-    let sign_in = wants_a_sign_in.then_some(State::NeedsYou);
+    let newest = todos::newest_ms(index, own);
+    let todo = newest.filter(|since| *since > all.seen_ms);
     new.map(state)
-        .chain(sign_in)
+        .chain(todo.map(|_| State::NeedsYou))
         .min_by_key(|state| match state {
             State::NeedsYou => 0,
             State::Failed => 1,
@@ -456,13 +456,19 @@ mod tests {
     fn the_bell_is_lit_by_what_came_since_you_looked() {
         let mut bench = Bench::new();
         let (one, two) = (bench.thread("a", |_| {}), bench.thread("b", |_| {}));
-        assert_eq!(news(&bench.index), None);
+        assert_eq!(news(&bench.index, DeviceId::made_at(9)), None);
         is_told(&mut bench, &note(one, 10, asks()));
-        assert_eq!(news(&bench.index), Some(State::NeedsYou));
+        assert_eq!(
+            news(&bench.index, DeviceId::made_at(9)),
+            Some(State::NeedsYou)
+        );
         bench.index.notifications.seen_ms = 10;
-        assert_eq!(news(&bench.index), None);
+        assert_eq!(news(&bench.index, DeviceId::made_at(9)), None);
         is_told(&mut bench, &note(two, 11, Happened::Finished));
-        assert_eq!(news(&bench.index), Some(State::Unread));
+        assert_eq!(
+            news(&bench.index, DeviceId::made_at(9)),
+            Some(State::Unread)
+        );
     }
 
     #[test]

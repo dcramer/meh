@@ -16,7 +16,7 @@ usage() {
   --abi arm64-v8a                    build for a phone instead
 ./dev android lint                   check the debug app
 ./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
-                                     Use pair, sidebar, sign-ins, jump, reachability, thread, new, settings, themes, usage,
+                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
                                      profiles, profile, devices, device, notifications, speech, about,
                                      live, changes, files, lock, locked, milestone2 or all.
                                      The look is dark, light or both
@@ -124,7 +124,7 @@ case "$command" in
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;
-      jump | panel | reachability | sign-ins) screens=$1 ;;
+      jump | panel | reachability) screens=$1 ;;
       *" "* | '') fail "give one screen" ;;
       *)
         case " $core $more " in
@@ -143,7 +143,6 @@ case "$command" in
     scenario=typical
     case "$screens" in
       reachability) scenario=offline ;;
-      sign-ins) scenario=sign-ins ;;
     esac
     count=$#
     while [ "$count" -gt 0 ]; do

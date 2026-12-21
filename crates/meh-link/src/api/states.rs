@@ -59,7 +59,7 @@ fn could_change_any(news: &News) -> bool {
         | News::ConnectorTools { .. }
         | News::Connector { .. }
         | News::Service { .. }
-        | News::WantedSignIns { .. }
+        | News::Todos { .. }
         | News::Pr { .. }
         | News::Skills { .. }
         | News::Work { .. }

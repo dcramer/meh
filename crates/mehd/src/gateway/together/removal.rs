@@ -3,7 +3,7 @@ use crate::gateway::{
     Components, Result, Step,
     components::{
         agents, connectors, devices::measured, github, notifications, projects, skills, threads,
-        updates, usage, wanted_sign_ins,
+        todos, updates, usage,
     },
     shared::{
         devices::{self, others_on_its_computer},
@@ -28,14 +28,14 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         threads: _,
         updates: _,
         usage: _,
-        wanted_sign_ins: _,
+        todos: _,
     } = step.parts();
     agents::forget(step, devices, profiles)?;
     github::forget_devices(step, devices);
     skills::forget_devices(step, devices)?;
     projects::forget_devices(step, devices)?;
     usage::forget(step, profiles)?;
-    wanted_sign_ins::forget(step, devices, profiles)?;
+    todos::forget(step, devices, profiles)?;
     threads::forget_writers(step, devices)?;
     for device in devices {
         connectors::forget_device(step, *device);
@@ -66,7 +66,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         threads: _,
         updates: _,
         usage: _,
-        wanted_sign_ins: _,
+        todos: _,
     } = step.parts();
     agents::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);
@@ -79,7 +79,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     cut_off_beside(step, old);
     devices::replace(step, old, new)?;
     sign_ins::forget_device(step, old);
-    wanted_sign_ins::forget(step, &[old], &[])?;
+    todos::forget(step, &[old], &[])?;
     connectors::replace_device(step, old, new)
 }
 

@@ -12,12 +12,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +40,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
     val history = if (all) gateway.state.obj("history") else null
     val days = history?.rows("days").orEmpty()
     val shown = if (all) days.flatMap { it.rows("lines") } else gateway.state.rows("unread")
+    val todos = gateway.state.rows("todos")
     val readable = shown.filter { it.bool("can_read") }.map { it.str("id") }
     val news = if (LocalCovered.current) "" else gateway.state.str("news")
     LifecycleResumeEffect(news) {
@@ -67,9 +72,12 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                 contentPadding = PaddingValues(horizontal = margin)
             ) {
                 if (!all) {
-                    items(gateway.signIns, key = { it.str("to") }) { row -> SignInRow(gateway, row) }
+                    itemsIndexed(todos, key = { _, row -> row.str("key") }) { at, row ->
+                        TodoRow(gateway, row, at == 0, at == todos.lastIndex)
+                    }
+                    if (todos.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
                     items(shown, key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
-                    if (shown.isEmpty() && gateway.signIns.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
+                    if (shown.isEmpty() && todos.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
                     item {
                         Box(Modifier.fillMaxWidth().height(Size.row).press { all = true }, Alignment.Center) {
                             Text("Show all", style = Type.control, color = look.quiet)
@@ -148,6 +156,9 @@ internal fun SwipeRow(
     height: Dp,
     modifier: Modifier = Modifier,
     open: (() -> Unit)? = null,
+    ground: Color = LocalLook.current.ink,
+    shape: Shape = RectangleShape,
+    inside: PaddingValues = PaddingValues(),
     content: @Composable RowScope.() -> Unit
 ) {
     val look = LocalLook.current
@@ -164,7 +175,7 @@ internal fun SwipeRow(
         revealed = false
         action()
     }
-    Box(Modifier.fillMaxWidth().clipToBounds()) {
+    Box(Modifier.fillMaxWidth().clip(shape)) {
         if (offset < 0) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             for ((label, action) in actions) {
                 Box(
@@ -174,7 +185,7 @@ internal fun SwipeRow(
             }
         }
         Row(
-            Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }.background(look.ink)
+            Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }.background(ground)
                 .draggable(
                     rememberDraggableState { dragged = ((dragged ?: offset) + it).coerceIn(-width, 0f) },
                     Orientation.Horizontal, enabled = actions.isNotEmpty(),
@@ -186,7 +197,7 @@ internal fun SwipeRow(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = { if (revealed) revealed = false else open?.invoke() },
                     onLongClick = if (actions.isEmpty()) null else ({ menu = true })
-                ).then(modifier).heightIn(min = height),
+                ).then(modifier).heightIn(min = height).padding(inside),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

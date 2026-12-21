@@ -98,7 +98,7 @@ GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads
 GET    /v2/search/titles                read     SearchTitles
 POST   /v2/settings                     admin    ChangeSettings
-POST   /v2/sign-ins/put-off             operate  PutOffSignIn
+POST   /v2/sign-ins/put-off             operate  PutOff
 POST   /v2/skills/check                 admin    CheckSkills
 GET    /v2/skills/skill                 operate  GetSkill
 GET    /v2/skills/skill/file            operate  GetSkillFile

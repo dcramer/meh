@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SideButtons: View {
-    enum Act { case back, list, look, changes, signIn, go(Place) }
+    enum Act { case back, list, look, changes, go(Place) }
 
     static let slot: CGFloat = 48
     private static let gap: CGFloat = 10
@@ -26,7 +26,6 @@ struct SideButtons: View {
     }
     private var pr: PullRequests? { thread.flatMap { gateway.threads[$0]?.pr } }
     private var ground: Color { !look.isDark && (side.isOpen || isList) ? look.raise2 : look.raise }
-    private var signIns: String? { gateway.signIns?.line }
     private var othersNeedYou: Bool { gateway.needsYou.contains { $0 != trail.place.thread } }
 
     private func fits(top: [Int], bottom: [Int] = []) -> Bool {
@@ -39,7 +38,7 @@ struct SideButtons: View {
     private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
     private var hasNewThread: Bool {
         if isTyping || (!isList && trail.place == .newThread) { return false }
-        if isList { return fits(top: [1], bottom: [signIns == nil ? 2 : 3, 1]) }
+        if isList { return fits(top: [1], bottom: [2, 1]) }
         return fits(top: thread == nil ? [1] : [1, pr == nil ? 2 : 3], bottom: [1])
     }
 
@@ -48,11 +47,8 @@ struct SideButtons: View {
             group { top }
             if let thread { group { middle(thread) } }
             Spacer(minLength: 0)
-            if isList, fits(top: [1], bottom: [signIns == nil ? 2 : 3]) {
+            if isList, fits(top: [1], bottom: [2]) {
                 group {
-                    if let signIns {
-                        button("log-in", signIns, dot: .needsYou) { act(.signIn) }
-                    }
                     button("bell", gateway.newsName, dot: gateway.news) { act(.go(.notifications)) }
                     button("settings", "Settings") { act(.go(.settings)) }
                 }

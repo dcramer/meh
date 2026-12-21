@@ -6,10 +6,12 @@ use meh_link::{
         agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
-        sign_ins::{SignInTo, WantedSignIn},
+        sign_ins::SignInTo,
+        todos::{Todo, What},
         usage::{UsageKept, Used},
     },
     client::Paired,
+    concern::Concern,
     disk::{CleanUp, Held, Own, Taken, Why},
     keys::DeviceKey,
     load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad, moment_of},
@@ -1038,14 +1040,18 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         let on = Some(studio_id);
         let profile = primary_profile;
         let all = [
-            SignInTo::Profile { profile, on },
-            SignInTo::Connector {
+            What::SignIn(SignInTo::Profile { profile, on }),
+            What::SignIn(SignInTo::Connector {
                 connector: tickets_id.into(),
+            }),
+            What::Device {
+                device: studio_id,
+                about: Concern::Joined,
             },
         ];
-        index.wanted_sign_ins = all
-            .map(|to| WantedSignIn {
-                to,
+        index.todos = all
+            .map(|what| Todo {
+                what,
                 since_ms: now.saturating_sub(5 * MINUTE),
                 is_put_off: false,
                 runs_nothing: false,

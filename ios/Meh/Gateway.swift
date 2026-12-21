@@ -170,28 +170,23 @@ struct SignInPrompt: Equatable, Sendable {
     let device: String?
 }
 
-struct WantedSignIn: Codable, Identifiable, Equatable, Sendable {
-    let to: String
-    let name: String
+struct Todo: Codable, Identifiable, Equatable, Sendable {
+    let key: String
+    let words: String
     let icon: String
-    let says: String
+    let isWarning: Bool
+    let signIn: String?
     let inBrowser: Bool
-    var id: String { to }
-}
-
-struct WantedSignIns: Codable, Equatable, Sendable {
-    let line: String?
-    let rows: [WantedSignIn]
+    let canWait: Bool
+    var id: String { key }
 }
 
 enum SignInSheet: Identifiable, Equatable, Sendable {
-    case all
     case profile(SignInPrompt)
     case page(URL)
 
     var id: String {
         switch self {
-        case .all: "all"
         case .profile(let prompt): prompt.profile
         case .page: "page"
         }
@@ -216,7 +211,8 @@ private struct ViewHeard: Codable {
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
     let profiles: [ProfileInfo]
-    let signIns: WantedSignIns?
+    let todos: [Todo]
+    let signIns: [String]
     let groups: [String]
     let agentChoices: [AgentChoice]
     let news: RowState?
@@ -319,7 +315,8 @@ final class Gateway {
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
-    private(set) var signIns: WantedSignIns?
+    private(set) var todos: [Todo] = []
+    private(set) var signIns: [String] = []
     var signInSheet: SignInSheet?
     var chatGptCallback: String?
     var panelOpen: OpenPanel?
@@ -718,7 +715,7 @@ final class Gateway {
             unread = []
             history = nil
             deviceLoad = nil
-            signIns = nil
+            (todos, signIns) = ([], [])
             signInSheet = nil
         case "connecting": standing = .connecting
         case "online": standing = .online
@@ -750,6 +747,7 @@ final class Gateway {
         projects = view.projects
         devices = view.devices
         profiles = view.profiles
+        todos = view.todos
         signIns = view.signIns
         groups = view.groups
         agentChoices = view.agentChoices
@@ -808,17 +806,12 @@ final class Gateway {
         }
     }
 
-    func showSignIns() {
-        guard let rows = signIns?.rows else { return }
-        if rows.count == 1 { signIn(rows[0].to) } else { signInSheet = .all }
-    }
-
     func signIn(_ to: String) {
         tell(["ask": "sign_in", "to": to])
     }
 
-    func putOffSignIn(_ to: String) {
-        tell(["ask": "put_off_sign_in", "to": to])
+    func putOff(_ key: String) {
+        tell(["ask": "put_off", "key": key])
     }
 
     func stopSignIn() {

@@ -23,8 +23,9 @@ use meh_link::{
         Endpoint, ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
-        sign_ins::{PutOffSignIn, SignInTo},
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
+        todos,
+        todos::PutOff,
     },
     client::ClientError,
     shared::State,
@@ -480,8 +481,8 @@ impl Board {
         self.notifications_change(Change::ClearNotifications(ClearNotifications { ids }));
     }
 
-    pub fn put_off_sign_in(&mut self, to: SignInTo) {
-        self.notifications_change(Change::PutOffSignIn(PutOffSignIn { to }));
+    pub fn put_off(&mut self, what: todos::What) {
+        self.notifications_change(Change::PutOff(PutOff { what }));
     }
 
     pub fn read(&mut self, thread: ThreadId) -> bool {
@@ -503,7 +504,7 @@ impl Board {
             Change::SeeNotifications(_) => self.see_notifications(),
             Change::ReadNotifications(its) => self.read_notifications(its.ids),
             Change::ClearNotifications(its) => self.clear_notifications(its.ids),
-            Change::PutOffSignIn(its) => self.put_off_sign_in(its.to),
+            Change::PutOff(its) => self.put_off(its.what),
         }
     }
 

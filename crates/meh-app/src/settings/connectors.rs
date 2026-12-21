@@ -30,6 +30,7 @@ use meh_client::{
     link::Link,
     servers,
     sidebar::Page,
+    sign_ins,
 };
 use meh_desktop::browser::Door;
 use meh_link::{
@@ -479,10 +480,10 @@ impl Shell {
             (None, Some(offer)) => offer.name.clone(),
             (None, None) => "that connector".to_owned(),
         };
-        let was_wanted = self.wanted_sign_ins(cx).iter().any(|row| {
+        let was_wanted = {
             let to = SignInTo::Connector { connector: id };
-            row.to == to
-        });
+            sign_ins::wanted(&self.hub.read(cx).index).any(|its| its == to)
+        };
         let work = cx.spawn_in(window, async move |shell, cx| {
             let work = async {
                 let (door, page) = open_the_browser(&link, id).await?;
@@ -499,7 +500,7 @@ impl Shell {
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.connectors.signing_in.remove(&id);
                 match done {
-                    Ok(()) if was_wanted => shell.has_signed_in_to(name, cx),
+                    Ok(()) if was_wanted => shell.done_unseen(format!("Signed in to {name}"), cx),
                     Ok(()) => {}
                     Err(error) => {
                         shell.failed(format!("Couldn't sign in to {name}"), &error, cx);

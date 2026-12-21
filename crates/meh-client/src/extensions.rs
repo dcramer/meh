@@ -218,17 +218,6 @@ pub fn work_nowhere(index: &Index) -> Vec<(String, String)> {
     all.collect()
 }
 
-pub fn alert(index: &Index, name: impl Fn(&str) -> String) -> Option<String> {
-    match &work_nowhere(index)[..] {
-        [] => None,
-        [(id, what)] => Some(format!("{} needs {what}", name(id))),
-        all => {
-            let extensions = words::count(all.len() as u64, "extension");
-            Some(format!("{extensions} can't be used yet"))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,31 +296,28 @@ mod tests {
     }
 
     #[test]
-    fn you_are_only_alerted_once_it_works_nowhere() {
-        let name = |id: &str| id.replace("own:", "The ");
+    fn it_only_needs_you_once_it_works_nowhere() {
         let lacks = |more: &[(&str, Works, Check)]| {
             let first = ("atlas", missing("Xcode"), Check::Over);
             let all: Vec<_> = std::iter::once(first).chain(more.iter().cloned()).collect();
             with(&all)
         };
         let mut index = lacks(&[]);
-        let said = alert(&index, name);
-        assert_eq!(said.as_deref(), Some("The phone needs Xcode"));
+        let xcode = [(PHONE.to_owned(), "Xcode".to_owned())];
+        assert_eq!(work_nowhere(&index), xcode);
         index.state.extensions_off.insert(PHONE.to_owned());
-        assert_eq!(alert(&index, name), None);
-        assert_eq!(said_when_ready(&lacks), None);
+        assert_eq!(work_nowhere(&index), []);
+        assert_eq!(
+            work_nowhere(&lacks(&[("mini", Works::Ready, Check::Over)])),
+            []
+        );
         let checking = lacks(&[("mini", Works::Unknown, Check::Running)]);
-        assert_eq!(alert(&checking, name), None);
+        assert_eq!(work_nowhere(&checking), []);
         let mut idle = lacks(&[]);
         for device in idle.state.devices.values_mut() {
             device.no_threads = true;
         }
-        assert_eq!(alert(&idle, name), None);
-    }
-
-    fn said_when_ready(lacks: &impl Fn(&[(&str, Works, Check)]) -> Index) -> Option<String> {
-        let index = lacks(&[("mini", Works::Ready, Check::Over)]);
-        alert(&index, str::to_owned)
+        assert_eq!(work_nowhere(&idle), []);
     }
 
     #[test]

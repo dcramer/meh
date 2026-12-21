@@ -21,6 +21,8 @@ use meh_link::{
             AddProfile, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts, ProfileSource,
             SignedInAccount, StartChatGptSignIn,
         },
+        sign_ins::SignInTo,
+        todos::What,
     },
     place,
     shared::Profile,
@@ -40,6 +42,7 @@ pub struct Adding {
     here: Vec<SignedInAccount>,
     new: ProfileId,
     again: Option<ProfileId>,
+    then: Vec<DeviceId>,
     stage: Stage,
 }
 
@@ -108,6 +111,7 @@ impl Adding {
             here: vec![],
             new: ProfileId::made_at(now_ms()),
             again: None,
+            then: vec![],
             stage: Stage::Kind,
         }
     }
@@ -628,8 +632,13 @@ impl Shell {
     }
 
     fn use_profile(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
-        let is_new = self.adding().is_some_and(|adding| adding.again.is_none());
+        let adding = self.adding();
+        let is_new = adding.as_ref().is_some_and(|adding| adding.again.is_none());
+        let then = adding.map(|adding| std::mem::take(&mut adding.then));
         self.close_setup(window, cx);
+        if self.signs_in_on_the_next(id, then.unwrap_or_default(), window, cx) {
+            return;
+        }
         match self.at {
             At::New(_) => self.pick_profile(id, window, cx),
             at if is_new && at.page().is_some() => {
@@ -637,6 +646,37 @@ impl Shell {
             }
             _ => {}
         }
+    }
+
+    pub fn then_signs_in_on(&mut self, devices: Vec<DeviceId>) {
+        if let Some(adding) = self.adding() {
+            adding.then = devices;
+        }
+    }
+
+    fn signs_in_on_the_next(
+        &mut self,
+        profile: ProfileId,
+        mut left: Vec<DeviceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let index = &self.hub.read(cx).index;
+        let is_wanted = |id: DeviceId| {
+            let to = SignInTo::Profile {
+                profile,
+                on: Some(id),
+            };
+            index.todos.iter().any(|its| its.what == What::SignIn(to))
+        };
+        left.retain(|id| is_wanted(*id) && index.device(*id).is_online());
+        if left.is_empty() {
+            return false;
+        }
+        let next = left.remove(0);
+        self.sign_in_on(next, profile, window, cx);
+        self.then_signs_in_on(left);
+        true
     }
 
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {

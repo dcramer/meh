@@ -73,7 +73,6 @@ struct BesideButtons<Main: View, Panel: View>: View {
         case .list: listHidden.toggle()
         case .look: isLooking.toggle()
         case .changes: turnPanel("changes")
-        case .signIn: gateway.showSignIns()
         case .go(let place): go(place)
         }
     }

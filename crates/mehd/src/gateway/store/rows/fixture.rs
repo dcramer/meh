@@ -104,7 +104,7 @@ pub fn fill(path: &Path, those: &[Those]) {
     for (kind, id, held) in [
         (KeptKind::Notifications, "seen", json!(1)),
         (KeptKind::Notifications, "cleared", json!(1)),
-        (KeptKind::WantedSignIns, "all", wanted.collect()),
+        (KeptKind::Todos, "all", wanted.collect()),
         (KeptKind::ReceiptKey, "own", json!("a-key")),
         (KeptKind::Ran, &own, json!(now_ms())),
     ] {

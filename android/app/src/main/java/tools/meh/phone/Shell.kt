@@ -27,7 +27,7 @@ val LocalCovered = staticCompositionLocalOf { false }
 @Composable
 fun Shell(gateway: Gateway) {
     val trail = rememberSaveable(saver = Trail.saver) {
-        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability", "sign-ins"))
+        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability"))
     }
     val choosing = remember { Choosing(gateway) }
     val focus = LocalFocusManager.current
@@ -88,7 +88,6 @@ fun Shell(gateway: Gateway) {
         if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device").ifEmpty { null },
             dismiss = { gateway.signIn = null })
     }
-    if (gateway.showsSignIns && gateway.signIns.isNotEmpty()) SignInsSheet(gateway)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
         val three = maxWidth >= 1080.dp

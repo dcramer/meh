@@ -9,7 +9,7 @@ use super::{
     },
     components::{
         agents, connectors, exports, extensions, github, members, notifications, projects, skills,
-        threads, updates, usage, wanted_sign_ins,
+        threads, todos, updates, usage,
     },
     links::Links,
     shared::{
@@ -54,7 +54,7 @@ pub struct Components {
     pub(super) threads: threads::State,
     pub(super) updates: updates::State,
     pub(super) usage: usage::Book,
-    pub(super) wanted_sign_ins: wanted_sign_ins::State,
+    pub(super) todos: todos::State,
 }
 
 pub trait Part: Sized + 'static {
@@ -202,13 +202,13 @@ impl Part for usage::Book {
     }
 }
 
-impl Part for wanted_sign_ins::State {
+impl Part for todos::State {
     fn of(all: &Components) -> &Self {
-        &all.wanted_sign_ins
+        &all.todos
     }
 
     fn of_mut(all: &mut Components) -> &mut Self {
-        &mut all.wanted_sign_ins
+        &mut all.todos
     }
 }
 
@@ -718,7 +718,7 @@ impl Core {
         }
         if is_followed {
             follow::follow(&mut self.view());
-        } else if has_skills {
+        } else if has_skills || is_a_device {
             updates::changed(&mut self.view());
         }
         if is_a_device || are_new_settings {
@@ -727,7 +727,7 @@ impl Core {
         if are_threads || is_a_device || are_new_settings {
             threads::tells_of_others(&mut self.view());
         }
-        wanted_sign_ins::follow(&mut self.view(), now_ms());
+        todos::follow(&mut self.view(), now_ms());
     }
 
     fn show_settings(&mut self) {

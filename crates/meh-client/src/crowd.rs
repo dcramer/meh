@@ -1,4 +1,13 @@
-use meh_link::api::{Index, devices::DeviceIs};
+use meh_link::{
+    api::{
+        Index,
+        devices::DeviceIs,
+        sign_ins::SignInTo,
+        todos::{Todo, What},
+        updates::{Act, UpdateState},
+    },
+    concern::Concern,
+};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Account,
@@ -99,6 +108,53 @@ impl Crowd {
                 }
             }
         }
+        self.need_things(index);
+    }
+
+    fn need_things(&self, index: &mut Index) {
+        let profile = index.state.profiles.keys().next().copied();
+        let devices: Vec<_> = self.0.iter().map(|its| its.device).take(20).collect();
+        let about = |about| {
+            move |device: &DeviceId| What::Device {
+                device: *device,
+                about,
+            }
+        };
+        let of = |at: usize, many: usize| devices.iter().skip(at).take(many);
+        let signed_out = profile.into_iter().flat_map(|profile| {
+            of(5, 7).map(move |on| {
+                let on = Some(*on);
+                What::SignIn(SignInTo::Profile { profile, on })
+            })
+        });
+        let failed = of(17, 1).map(|id| What::FailedUpdate { failed_update: *id });
+        let extensions = index.state.extensions.keys();
+        let extensions = extensions.filter_map(|id| id.parse().ok()).take(2);
+        let extensions = extensions.map(|extension| What::Extension { extension });
+        let all = of(0, 1)
+            .map(about(Concern::CopiedKey))
+            .chain(of(1, 4).map(about(Concern::Joined)))
+            .chain(signed_out)
+            .chain(of(12, 5).map(about(Concern::Outdated)))
+            .chain(failed)
+            .chain(extensions);
+        let all: Vec<_> = all.collect();
+        for what in all {
+            if index.todos.iter().all(|its| its.what != what) {
+                index.todos.push(Todo {
+                    what,
+                    since_ms: 1,
+                    is_put_off: false,
+                    runs_nothing: false,
+                });
+            }
+        }
+        let can = UpdateState {
+            can: Some(Act::Update),
+            ..UpdateState::default()
+        };
+        let updates = index.updates.get_or_insert_default();
+        updates.extend(of(12, 6).map(|id| (*id, can.clone())));
     }
 }
 

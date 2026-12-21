@@ -1,3 +1,5 @@
+mod todos;
+
 use crate::{
     look::look,
     names::Named as _,
@@ -19,7 +21,7 @@ use meh_proto::{
 use std::fmt;
 
 const WIDTH: Pixels = px(380.);
-const TALLEST: Pixels = px(480.);
+const TALLEST: Pixels = px(360.);
 const ROW: Pixels = px(34.);
 const TWO_LINES: Pixels = px(48.);
 const BEYOND_THE_EDGES: Pixels = px(400.);
@@ -120,7 +122,8 @@ impl AllNotifications {
 impl Shell {
     pub fn render_bell(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let news = notifications::news(&self.hub.read(cx).index);
+        let hub = self.hub.read(cx);
+        let news = notifications::news(&hub.index, hub.device);
         let is_open = matches!(self.over, Some(Over::Notifications(_)));
         let says = match news {
             Some(State::NeedsYou) => "Notifications, needs you",
@@ -167,6 +170,7 @@ impl Shell {
 
     pub fn step_notification(&mut self, by: isize, cx: &mut Context<Self>) {
         let lines = self.unread_lines(cx);
+        let has_todos = self.has_todos(cx);
         let Some(Over::Notifications(popover)) = &mut self.over else {
             return;
         };
@@ -179,7 +183,7 @@ impl Shell {
         };
         if let Some((at, line)) = next.and_then(|at| Some((at, lines.get(at)?))) {
             popover.chosen = Some(line.thread);
-            popover.scroll.scroll_to_item(at);
+            popover.scroll.scroll_to_item(at + usize::from(has_todos));
             cx.notify();
         }
     }
@@ -216,12 +220,8 @@ impl Shell {
                 self.render_notification(line, is_chosen, cx)
             })
             .collect();
-        let sign_ins: Vec<_> = self
-            .wanted_sign_ins(cx)
-            .iter()
-            .map(|row| self.render_wanted_sign_in(row, cx))
-            .collect();
-        let is_empty = rows.is_empty() && sign_ins.is_empty();
+        let todos = self.render_todos(cx);
+        let is_empty = rows.is_empty() && todos.is_none();
         let most = TALLEST.min(window.viewport_size().height * 0.7);
         let rows = div()
             .id("unread")
@@ -230,6 +230,7 @@ impl Shell {
             .max_h(most)
             .overflow_y_scroll()
             .track_scroll(&popover.scroll)
+            .children(todos)
             .children(rows)
             .when(is_empty, |rows| {
                 let words = self.hub.read(cx).nothing_new();
@@ -277,7 +278,6 @@ impl Shell {
                     )
                     .children(self.render_read_all("read-all", readable, cx)),
             )
-            .children(sign_ins)
             .child(rows)
             .child(
                 div()

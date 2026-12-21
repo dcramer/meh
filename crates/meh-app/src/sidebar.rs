@@ -1,10 +1,6 @@
-mod sign_ins;
-mod underway;
-
 use crate::{
     edge::Edge,
     hub::Status,
-    logos,
     look::{Look, look},
     names::Named as _,
     over::{Line, then},
@@ -18,21 +14,15 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    asks::{self, About},
     connectors, extensions, folders,
     sidebar::{self, Group, Page, Row, Section},
     words,
 };
-use meh_link::{
-    api::{
-        UnsavedFolder,
-        threads::{DeleteThread, DropFolder, PinThread, RenameThread, RestoreThread},
-    },
-    concern::Concern,
+use meh_link::api::{
+    UnsavedFolder,
+    threads::{DeleteThread, DropFolder, PinThread, RenameThread, RestoreThread},
 };
 use meh_proto::{extension::name_of, id::ThreadId, thread::State};
-
-pub use sign_ins::SignedIn;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -149,11 +139,7 @@ impl Shell {
                     .children(pages),
             )
             .child(div().flex_1())
-            .children(self.render_asks(cx))
-            .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
-            .children(self.render_sign_ins(cx))
-            .children(self.render_underway(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
             .into_any_element()
@@ -178,9 +164,6 @@ impl Shell {
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
-        let waits = Page::ALL
-            .into_iter()
-            .any(|page| self.has_something_waiting(page, cx));
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
@@ -219,11 +202,7 @@ impl Shell {
                 ),
             )
             .child(list)
-            .children(self.render_asks(cx))
-            .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
-            .children(self.render_sign_ins(cx))
-            .children(self.render_underway(cx))
             .child(
                 div()
                     .flex()
@@ -234,7 +213,6 @@ impl Shell {
                     .child(
                         line("settings", "settings", "Settings", "", settings, cx)
                             .flex_1()
-                            .children(waits.then(|| needs_you(cx)))
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.go(At::Settings(Page::General), window, cx)
                             })),
@@ -268,45 +246,10 @@ impl Shell {
             .child(self.render_sidebar_toggle(cx))
     }
 
-    fn render_asks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.at.page() == Some(Page::Devices) {
-            return vec![];
-        }
-        let lines = asks::grouped(self.asks(cx)).into_iter().map(|asks| {
-            let hub = self.hub.read(cx);
-            let (about, first) = (asks[0].about, asks[0].device);
-            let icon = match about {
-                About::Concern(Concern::Joined) | About::SignIn(_) => logos::device(hub, first),
-                About::Concern(Concern::Outdated) => "circle-arrow-up",
-                About::Concern(Concern::CopiedKey | Concern::Unknown) => "triangle-alert",
-            };
-            let devices: Vec<_> = asks.iter().map(|ask| ask.device).collect();
-            let words = hub.ask_line(about, &devices);
-            let line = line(about.name(), icon, words, "", false, cx).on_click(cx.listener(
-                |shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx),
-            ));
-            div().px(px(8.)).pt(px(6.)).child(line).into_any_element()
-        });
-        lines.collect()
-    }
-
     pub(crate) fn extension_name(&self, id: &str, cx: &App) -> String {
         let mut all = self.listed_extensions(cx).into_iter();
         let its = all.find(|it| it.id == id);
         its.map_or_else(|| name_of(id).to_owned(), |it| it.name)
-    }
-
-    fn render_what_extensions_need(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.at == At::Settings(Page::Extensions) {
-            return None;
-        }
-        let index = &self.hub.read(cx).index;
-        let words = extensions::alert(index, |id| self.extension_name(id, cx))?;
-        let line =
-            line("extensions-need", "puzzle", words, "", false, cx).on_click(cx.listener(
-                |shell, _, window, cx| shell.go(At::Settings(Page::Extensions), window, cx),
-            ));
-        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

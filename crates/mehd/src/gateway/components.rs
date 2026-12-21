@@ -9,6 +9,6 @@ pub mod notifications;
 pub mod projects;
 pub mod skills;
 pub mod threads;
+pub mod todos;
 pub mod updates;
 pub mod usage;
-pub mod wanted_sign_ins;

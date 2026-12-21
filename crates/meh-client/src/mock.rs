@@ -35,7 +35,7 @@ use meh_link::{
         },
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         settings::ChangeSettings,
-        sign_ins::{PutOffSignIn, SignInTo},
+        sign_ins::SignInTo,
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
@@ -47,6 +47,7 @@ use meh_link::{
             SearchTitles, SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial,
             ThreadsFound,
         },
+        todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     client::{ClientError, Paired},
@@ -125,9 +126,9 @@ impl World {
         }
     }
 
-    fn says_wanted_sign_ins(&mut self) {
-        let wanted = self.index.wanted_sign_ins.clone();
-        self.broadcast(Told::News(News::WantedSignIns { wanted }));
+    fn says_todos(&mut self) {
+        let todos = self.index.todos.clone();
+        self.broadcast(Told::News(News::Todos { todos }));
     }
 
     fn tell(&mut self, told: &Told) {
@@ -479,12 +480,12 @@ impl Mock {
                 world.broadcast(Told::News(News::NotificationsCleared { at_ms }));
                 reply(&())
             }
-            PutOffSignIn::NAME => {
-                let asked: PutOffSignIn = parse(body)?;
-                for its in &mut world.index.wanted_sign_ins {
-                    its.is_put_off |= its.to == asked.to;
+            PutOff::NAME => {
+                let asked: PutOff = parse(body)?;
+                for its in &mut world.index.todos {
+                    its.is_put_off |= its.what == asked.what;
                 }
-                world.says_wanted_sign_ins();
+                world.says_todos();
                 reply(&())
             }
             StartSignIn::NAME => {
@@ -497,9 +498,9 @@ impl Mock {
                 let to = SignInTo::Connector {
                     connector: asked.connector,
                 };
-                let wanted = &mut world.index.wanted_sign_ins;
-                wanted.retain(|its| its.to != to);
-                world.says_wanted_sign_ins();
+                let todos = &mut world.index.todos;
+                todos.retain(|its| its.what != What::SignIn(to));
+                world.says_todos();
                 reply(&())
             }
             PinThread::NAME => {

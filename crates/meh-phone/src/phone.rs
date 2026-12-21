@@ -12,7 +12,7 @@ use crate::{
     skills,
     speech::Speech,
     starting::Starting,
-    usage, view,
+    todos, usage, view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
@@ -336,8 +336,8 @@ enum Ask {
         to: String,
     },
     StopSignIn,
-    PutOffSignIn {
-        to: String,
+    PutOff {
+        key: String,
     },
     Panel {
         thread: ThreadId,
@@ -421,7 +421,7 @@ impl Ask {
             | Self::Pick { .. }
             | Self::SeeNotifications
             | Self::ReadNotifications { .. }
-            | Self::PutOffSignIn { .. }
+            | Self::PutOff { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
             | Self::Watch { .. }
@@ -1787,9 +1787,11 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::PutOffSignIn { to } => {
-                if let Some(to) = sign_ins::named(&to) {
-                    self.board.put_off_sign_in(to);
+            Ask::PutOff { key } => {
+                let own = self.own();
+                let whats = own.map(|own| todos::whats(&self.board.index, own, &key));
+                for what in whats.unwrap_or_default() {
+                    self.board.put_off(what);
                 }
                 self.reply(id, Ok(Value::Null));
             }
@@ -4049,7 +4051,8 @@ mod tests {
         let link = mock.link(bench.actor.runtime.clone());
         let index = bench.actor.runtime.block_on(link.index());
         let index = index.expect("an index");
-        let to = index.wanted_sign_ins[0].to;
+        let mut all = meh_client::sign_ins::wanted(&index);
+        let to = all.next().unwrap();
         let alert = || Told::News(News::SignInAlert { to });
         let all = || {
             Told::News(News::All {

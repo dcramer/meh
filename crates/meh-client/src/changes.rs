@@ -1,12 +1,12 @@
-use crate::{queue::Lane, settings::Wanted, sign_ins, to_thread::ToThread};
+use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
         Index, Listed, States, SuggestionAct, There, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
-        sign_ins::{PutOffSignIn, WantedSignIn},
         threads::{AsksAThread as _, PinThread},
+        todos::{PutOff, Todo},
     },
     shared::State,
 };
@@ -30,7 +30,8 @@ pub enum Change {
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
     ClearNotifications(ClearNotifications),
-    PutOffSignIn(PutOffSignIn),
+    #[serde(alias = "put_off_sign_in")]
+    PutOff(PutOff),
 }
 
 impl Change {
@@ -41,7 +42,7 @@ impl Change {
             Self::SeeNotifications(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
-            | Self::PutOffSignIn(_) => Lane::Notifications,
+            | Self::PutOff(_) => Lane::Notifications,
         }
     }
 
@@ -51,7 +52,7 @@ impl Change {
             Self::Settings(_)
             | Self::ReadNotifications(_)
             | Self::ClearNotifications(_)
-            | Self::PutOffSignIn(_) => true,
+            | Self::PutOff(_) => true,
             Self::SeeNotifications(_) => false,
         }
     }
@@ -128,7 +129,7 @@ struct Real {
     threads: BTreeMap<ThreadId, Option<Listed>>,
     settings: Option<Settings>,
     notifications: Option<Notifications>,
-    wanted_sign_ins: Option<Vec<WantedSignIn>>,
+    todos: Option<Vec<Todo>>,
 }
 
 struct Settings {
@@ -213,8 +214,8 @@ impl Real {
         if let Some(notifications) = self.notifications.take() {
             index.notifications = notifications;
         }
-        if let Some(wanted) = self.wanted_sign_ins.take() {
-            index.wanted_sign_ins = wanted;
+        if let Some(todos) = self.todos.take() {
+            index.todos = todos;
         }
     }
 
@@ -232,7 +233,7 @@ impl Real {
                 index.notifications.cleared_ms += 1;
                 true
             }
-            Change::PutOffSignIn(asked) => self.put_off(index, *asked),
+            Change::PutOff(asked) => self.put_off(index, asked),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
     }
@@ -346,22 +347,23 @@ impl Real {
         changed
     }
 
-    fn put_off(&mut self, index: &mut Index, asked: PutOffSignIn) -> bool {
-        let before = index.wanted_sign_ins.clone();
-        let mut all = index.wanted_sign_ins.iter_mut();
-        let Some(its) = all.find(|its| its.to == asked.to && !its.is_put_off) else {
+    fn put_off(&mut self, index: &mut Index, asked: &PutOff) -> bool {
+        let before = index.todos.clone();
+        let mut all = index.todos.iter_mut();
+        let Some(its) = all.find(|its| its.what == asked.what && !its.is_put_off) else {
             return false;
         };
         its.is_put_off = true;
-        self.wanted_sign_ins.get_or_insert(before);
+        self.todos.get_or_insert(before);
         true
     }
 
     fn see(&mut self, index: &mut Index, at_ms: u64) -> bool {
-        let sign_in = sign_ins::newest_ms(index);
+        let open = index.todos.iter().filter(|its| !its.is_put_off);
+        let todo = open.map(|its| its.since_ms).max();
         let shown = &mut index.notifications;
         let came = shown.unread.values().map(|is| is.came_ms);
-        let newest = came.chain(sign_in).max();
+        let newest = came.chain(todo).max();
         if newest.is_none_or(|newest| newest <= shown.seen_ms) {
             return false;
         }
@@ -475,7 +477,7 @@ impl Change {
             Self::SeeNotifications(_) | Self::ReadNotifications(_) => {
                 return "Couldn't mark those as read".into();
             }
-            Self::PutOffSignIn(_) => return "Couldn't put that off".into(),
+            Self::PutOff(_) => return "Couldn't put that off".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(

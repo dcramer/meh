@@ -15,9 +15,8 @@ use crate::{
             devices::measured,
             github,
             projects::{self, Reported},
-            threads, updates,
+            threads, todos, updates,
             usage::Book,
-            wanted_sign_ins,
         },
         shared::devices,
     },
@@ -169,7 +168,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     lending::lend(view);
     connectors::ask_for_new_tools(view);
     github::plan(view);
-    wanted_sign_ins::follow(view, now_ms());
+    todos::follow(view, now_ms());
     starts_what_waits(view);
 }
 

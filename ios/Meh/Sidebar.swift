@@ -121,13 +121,6 @@ struct Sidebar: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             if !isLooking, !isPage {
-                if let signIns = gateway.signIns, let line = signIns.line {
-                    Line(
-                        icon: signIns.rows.count == 1 ? signIns.rows[0].icon : "log-in", words: line, isOn: false,
-                        needsYou: true, action: gateway.showSignIns
-                    )
-                    .padding(.top, 8)
-                }
                 HStack(spacing: 2) {
                     Line(icon: "settings", words: "Settings", isOn: isInSettings) {
                         go(.settings)
@@ -140,7 +133,7 @@ struct Sidebar: View {
                     Bell(isOn: place == .notifications) { go(.notifications) }
                         .padding(.trailing, Self.markColumn)
                 }
-                .padding(.top, gateway.signIns?.line == nil ? 8 : 0)
+                .padding(.top, 8)
                 .padding(.bottom, bottomLine ?? 0)
                 .sheet(isPresented: $showsReachability) {
                     ReachabilitySheet()

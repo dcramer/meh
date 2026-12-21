@@ -29,6 +29,7 @@ pub mod skills;
 mod states;
 pub mod terminals;
 pub mod threads;
+pub mod todos;
 pub mod tools;
 pub mod updates;
 pub mod usage;
@@ -142,8 +143,8 @@ pub struct Index {
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
     #[serde(default)]
     pub services: BTreeMap<String, connectors::ConnectorState>,
-    #[serde(default, deserialize_with = "those_known")]
-    pub wanted_sign_ins: Vec<sign_ins::WantedSignIn>,
+    #[serde(default, rename = "wanted_sign_ins", deserialize_with = "those_known")]
+    pub todos: Vec<todos::Todo>,
     #[serde(default)]
     pub states: Option<States>,
     #[serde(default)]
@@ -485,7 +486,7 @@ impl Index {
                 Some(state) => drop(self.services.insert(extension, *state)),
                 None => drop(self.services.remove(&extension)),
             },
-            News::WantedSignIns { wanted } => self.wanted_sign_ins = wanted,
+            News::Todos { todos } => self.todos = todos,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -612,9 +613,10 @@ pub enum News {
         extension: String,
         state: Option<Box<connectors::ConnectorState>>,
     },
-    WantedSignIns {
-        #[serde(deserialize_with = "those_known")]
-        wanted: Vec<sign_ins::WantedSignIn>,
+    #[serde(rename = "wanted_sign_ins")]
+    Todos {
+        #[serde(rename = "wanted", deserialize_with = "those_known")]
+        todos: Vec<todos::Todo>,
     },
     Pr {
         pr: PrId,

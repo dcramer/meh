@@ -85,7 +85,7 @@ struct NotificationsScreen: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, Size.row)
+            .environment(\.defaultMinListRowHeight, 0)
             .frame(maxWidth: Layout.form)
         }
         .frame(maxWidth: .infinity)
@@ -99,12 +99,15 @@ struct NotificationsScreen: View {
 
     @ViewBuilder
     private var unread: some View {
-        let signIns = gateway.signIns?.rows ?? []
-        ForEach(signIns) { SignInRow(row: $0) }
+        let todos = gateway.todos
+        ForEach(todos) { row in
+            TodoRow(row: row, isFirst: row.id == todos.first?.id, isLast: row.id == todos.last?.id)
+        }
+        if !todos.isEmpty { Color.clear.frame(height: 8).accessibilityHidden(true).modifier(InList()) }
         ForEach(gateway.unread) { line in
             NotificationRow(line: line) { go(line.thread) }
         }
-        if gateway.unread.isEmpty, signIns.isEmpty { Words(text: gateway.nothingNew) }
+        if gateway.unread.isEmpty, todos.isEmpty { Words(text: gateway.nothingNew) }
         Button {
             showsAll = true
         } label: {
@@ -127,6 +130,7 @@ struct NotificationsScreen: View {
                 .foregroundStyle(look.text)
                 .padding(.top, 14)
                 .padding(.bottom, 2)
+                .frame(minHeight: Size.row)
                 .accessibilityAddTraits(.isHeader)
                 .modifier(InList())
             ForEach(day.lines) { line in
@@ -166,6 +170,7 @@ private struct Words: View {
             .font(.control)
             .foregroundStyle(look.quiet)
             .padding(.vertical, 12)
+            .frame(minHeight: Size.row)
             .modifier(InList())
     }
 }

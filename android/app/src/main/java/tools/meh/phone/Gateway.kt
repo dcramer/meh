@@ -78,7 +78,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var usage by mutableStateOf<JSONObject?>(null)
     var deviceLoad by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
-    var showsSignIns by mutableStateOf(shot == "sign-ins")
     var callback by mutableStateOf<String?>(null)
     var you by mutableStateOf("")
     var isDemo by mutableStateOf(false)
@@ -194,17 +193,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             return List(waiting.length()) { waiting.getString(it) }.filter { info(it) != null }
         }
 
-    val signIns get() = state.obj("sign_ins")?.rows("rows").orEmpty()
-
-    fun showSignIns() {
-        val only = signIns.singleOrNull()
-        if (only != null) signIn(only.str("to")) else showsSignIns = true
-    }
-
-    fun signIn(to: String) {
-        showsSignIns = false
-        ask("sign_in", "to" to to)
-    }
+    fun signIn(to: String) = ask("sign_in", "to" to to)
 
     fun info(id: String) = state.obj("threads")?.obj(id)
 
@@ -328,7 +317,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     outboxWaiting = 0
                     if (previous != "starting") {
                         isDemo = false
-                        showsSignIns = false
                     }
                     notifications.clear()
                     speech.cancel()
@@ -351,9 +339,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 pendingLink?.let { pendingLink = null; link(it) }
             }
             "view" -> {
-                val hadSignIns = signIns.isNotEmpty()
                 state = event
-                if (hadSignIns && signIns.isEmpty()) showsSignIns = false
                 notifications.refresh()
             }
             "lock" -> lock.hear(event)

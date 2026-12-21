@@ -1,4 +1,4 @@
-use crate::{profiles, sign_ins};
+use crate::{profiles, sign_ins, todos};
 use meh_client::{
     board::Board,
     devices,
@@ -39,7 +39,7 @@ pub fn device_name(index: &Index, device: DeviceId) -> String {
         .map_or_else(|| "A device".to_owned(), |it| it.name.clone())
 }
 
-fn icon(index: &Index, device: DeviceId) -> &'static str {
+pub fn icon(index: &Index, device: DeviceId) -> &'static str {
     device_icon(index, device, System::of(index, device))
 }
 
@@ -228,10 +228,11 @@ pub fn build(
         "projects": projects,
         "devices": devices,
         "profiles": profiles,
-        "sign_ins": sign_ins::view(index, in_browser),
+        "todos": todos::view(index, own, in_browser),
+        "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),
         "groups": groups,
         "agent_choices": agent_choices,
-        "news": notifications::news(index).map(state),
+        "news": notifications::news(index, own).map(state),
         "unread": lines(notifications::unread(index, now)),
         "nothing_new": board.nothing_new(),
         "history": history.map(|all| {

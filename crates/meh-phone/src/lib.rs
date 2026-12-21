@@ -13,6 +13,7 @@ mod sign_ins;
 mod skills;
 mod speech;
 mod starting;
+mod todos;
 mod usage;
 mod view;
 

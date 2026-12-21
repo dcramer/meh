@@ -1,6 +1,6 @@
 use crate::words;
 use meh_link::{
-    api::{Index, members, sign_ins::SignInTo},
+    api::{Index, members, sign_ins::SignInTo, todos::What},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
 };
@@ -8,7 +8,6 @@ use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Account,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum About {
@@ -136,9 +135,9 @@ pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
 }
 
 pub fn run_nothing(index: &Index) -> Vec<Ask> {
-    let idle = index.wanted_sign_ins.iter().filter(|its| its.runs_nothing);
+    let idle = index.todos.iter().filter(|its| its.runs_nothing);
     let asks = idle.filter_map(|its| {
-        let SignInTo::Profile { profile, on } = its.to else {
+        let What::SignIn(SignInTo::Profile { profile, on }) = its.what else {
             return None;
         };
         Some(Ask {
@@ -149,14 +148,6 @@ pub fn run_nothing(index: &Index) -> Vec<Ask> {
         })
     });
     asks.collect()
-}
-
-pub fn grouped(asks: Vec<Ask>) -> Vec<Vec<Ask>> {
-    let mut all = BTreeMap::<_, Vec<_>>::new();
-    for ask in asks {
-        all.entry(ask.about).or_default().push(ask);
-    }
-    all.into_values().collect()
 }
 
 pub fn line(about: About, names: &[String]) -> String {
@@ -229,7 +220,7 @@ pub fn why_suspended(suspended: &Suspended) -> &'static str {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{WorkerInfo, sign_ins::WantedSignIn},
+        api::{WorkerInfo, todos::Todo},
         keys::DeviceKey,
         shared::{Device, Profile},
     };
@@ -290,18 +281,18 @@ mod tests {
         };
         index.state.profiles.insert(claude, profile);
         index.workers.insert(worker, WorkerInfo::default());
-        let wanted = |runs_nothing| WantedSignIn {
-            to: SignInTo::Profile {
+        let wanted = |runs_nothing| Todo {
+            what: What::SignIn(SignInTo::Profile {
                 profile: claude,
                 on: Some(worker),
-            },
+            }),
             since_ms: 5,
             is_put_off: true,
             runs_nothing,
         };
-        index.wanted_sign_ins = vec![wanted(false)];
+        index.todos = vec![wanted(false)];
         assert_eq!(run_nothing(&index), [], "it still runs others");
-        index.wanted_sign_ins = vec![wanted(true)];
+        index.todos = vec![wanted(true)];
         assert_eq!(all(&index, own), [], "the sign-in has a line of its own");
         let asks = run_nothing(&index);
         let [ask] = &asks[..] else {

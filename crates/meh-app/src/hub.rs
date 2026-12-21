@@ -34,6 +34,7 @@ use meh_link::{
         notifications::SayHere,
         settings::Change as Setting,
         sign_ins::SignInTo,
+        todos::What,
     },
     client::Paired,
     concern::Concern,
@@ -773,8 +774,8 @@ impl Hub {
         }
     }
 
-    pub fn put_off_sign_in(&mut self, to: SignInTo, cx: &mut Context<Self>) {
-        self.board.put_off_sign_in(to);
+    pub fn put_off(&mut self, whats: Vec<What>, cx: &mut Context<Self>) {
+        whats.into_iter().for_each(|what| self.board.put_off(what));
         self.clear_answered(cx);
         cx.notify();
     }
@@ -893,8 +894,7 @@ impl Hub {
             let needs_you = listed.is_some_and(|it| it.status.needs.is_some());
             needs_you || self.board.index.notifications.unread.contains_key(thread)
         };
-        let wanted = sign_ins::rows(&self.board.index);
-        let wanted: BTreeSet<_> = wanted.into_iter().map(|row| row.to).collect();
+        let wanted: BTreeSet<_> = sign_ins::wanted(&self.board.index).collect();
         let answered = self.notified.extract_if(.., |tag, threads| match tag {
             Tag::SignIn(to) => !wanted.contains(to),
             _ => !threads.iter().any(waits),
@@ -948,7 +948,7 @@ impl Hub {
     }
 
     pub fn see_notifications(&mut self, cx: &mut Context<Self>) {
-        if notifications::news(&self.board.index).is_some() {
+        if notifications::news(&self.board.index, self.device).is_some() {
             self.board.see_notifications();
             cx.notify();
         }

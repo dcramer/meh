@@ -1,0 +1,480 @@
+use super::*;
+use crate::{
+    gateway::{
+        Gateway, Keep, While,
+        base::board::Heard,
+        bench::{Adds, Bench, Laptop, Worker, at_once, summary},
+        shared::{access::Caller, devices::raise},
+    },
+    now_ms,
+};
+use meh_link::{
+    api::{
+        Report, Scope, WorkerInfo,
+        connector_skills::{ConnectorSkill, Standing},
+        connectors::{Act, ConnectorState, WayIn},
+        extensions::{ExtensionOn, ExtensionState},
+        members::Question,
+        todos::PutOff,
+        updates::{NewVersion, Of, Stage, Underway, Updates},
+    },
+    concern::Concern,
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
+    shared::GITHUB,
+};
+use meh_proto::{
+    event::{Event, EventKind},
+    extension::ExtensionId,
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::{Account, Harness},
+};
+use tokio::sync::broadcast::Receiver;
+
+const MINUTE_MS: u64 = 60 * 1000;
+
+struct Home {
+    bench: Bench,
+    atlas: Worker,
+    laptop: Laptop,
+    claude: ProfileId,
+}
+
+impl Home {
+    fn new() -> Self {
+        let bench = Bench::new();
+        let (atlas, laptop) = (
+            Worker::joins(&bench.gateway, 2),
+            Laptop::joins(&bench.gateway),
+        );
+        let claude = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let harness = Harness::ClaudeCode;
+        let id = claude;
+        bench
+            .gateway
+            .set(Adds::Profile {
+                id,
+                harness,
+                account,
+            })
+            .unwrap();
+        let home = Self {
+            bench,
+            atlas,
+            laptop,
+            claude,
+        };
+        home.opens_its_app(&home.bench.gateway);
+        home.is_signed_in(true);
+        home
+    }
+
+    fn opens_its_app(&self, gateway: &Gateway) {
+        gateway.core().view().devices().opens(self.laptop.id);
+    }
+
+    fn info(&self, works: bool) -> WorkerInfo {
+        let mut info = WorkerInfo::default();
+        let its = &mut info.agents;
+        its.own_sign_ins = Some([].into());
+        match works {
+            true => its.profiles.insert(self.claude),
+            false => its.refused.insert(self.claude),
+        };
+        info
+    }
+
+    fn is_signed_in(&self, works: bool) {
+        let info = self.info(works);
+        self.atlas
+            .reports(&self.bench.gateway, Report::Info { info });
+    }
+
+    fn a_thread_waits(&self, number: u64, at_ms: u64) {
+        let mut waits = summary(self.claude);
+        let text = "Sign in".into();
+        let kinds = [
+            EventKind::TurnStarted,
+            EventKind::SignInNeeded { text, told: false },
+        ];
+        for kind in kinds {
+            let seq = waits.seq + 1;
+            waits.apply(&Event { seq, at_ms, kind }).unwrap();
+        }
+        let report = Report::Thread {
+            thread: ThreadId::made_at(number),
+            project: ProjectId::made_at(1),
+            summary: Box::new(waits),
+        };
+        self.atlas.reports(&self.bench.gateway, report);
+    }
+
+    fn on_atlas(&self) -> SignInTo {
+        SignInTo::Profile {
+            profile: self.claude,
+            on: Some(self.atlas.id),
+        }
+    }
+
+    fn puts_off(&self, to: SignInTo) {
+        let caller = self.caller(self.laptop.id, Scope::Operate);
+        let asked = PutOff {
+            what: What::SignIn(to),
+        };
+        let gateway = self.bench.gateway.clone();
+        at_once(requests::put_off(gateway, caller, asked)).unwrap();
+    }
+
+    fn caller(&self, device: DeviceId, scope: Scope) -> Caller {
+        self.bench.gateway.lets_in(device, &[scope]).unwrap()
+    }
+}
+
+fn wanted(gateway: &Gateway) -> Vec<(SignInTo, bool)> {
+    let all = gateway.index().todos.into_iter();
+    all.filter_map(|its| Some((its.what.sign_in()?, its.is_put_off)))
+        .collect()
+}
+
+fn rings(news: &mut Receiver<Heard>) -> Vec<SignInTo> {
+    let told = std::iter::from_fn(|| news.try_recv().ok());
+    told.filter_map(|(_, news)| match news {
+        News::SignInAlert { to } => Some(to),
+        News::Alert { thread, .. } => panic!("{thread} rang too"),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn an_account_rings_once_however_many_threads_wait_for_it() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    assert_eq!(wanted(gateway), []);
+    let (_, mut news) = gateway.news();
+    home.is_signed_in(false);
+    home.a_thread_waits(1, now_ms());
+    home.a_thread_waits(2, now_ms());
+    assert_eq!(wanted(gateway), [(home.on_atlas(), false)]);
+    assert!(gateway.index().notifications.unread.is_empty());
+    gateway.tick(now_ms());
+    assert_eq!(rings(&mut news), [], "it may come right back");
+    gateway.tick(now_ms() + MINUTE_MS);
+    assert_eq!(rings(&mut news), [home.on_atlas()]);
+    gateway.tick(now_ms() + 2 * MINUTE_MS);
+    assert_eq!(rings(&mut news), []);
+
+    let since = gateway.index().todos[0].since_ms;
+    let again = home.bench.opened_again();
+    home.opens_its_app(&again);
+    assert_eq!(wanted(&again), [], "nobody knows until atlas is back");
+    let (link, _) = again.link(home.atlas.id);
+    let (_, mut news) = again.news();
+    let info = home.info(false);
+    again
+        .report(home.atlas.id, link, vec![Report::Info { info }])
+        .unwrap();
+    again.tick(now_ms() + 3 * MINUTE_MS);
+    assert_eq!(rings(&mut news), [], "it rang before the restart");
+    assert_eq!(again.index().todos[0].since_ms, since);
+}
+
+#[test]
+fn what_was_put_off_is_quiet_until_another_thread_needs_it() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    home.is_signed_in(false);
+    home.a_thread_waits(1, now_ms());
+    home.puts_off(home.on_atlas());
+    assert_eq!(wanted(gateway), [(home.on_atlas(), true)]);
+    assert_eq!(wanted(&home.bench.opened_again()), []);
+    let (_, mut news) = gateway.news();
+    gateway.tick(now_ms() + MINUTE_MS);
+    assert_eq!(rings(&mut news), []);
+    home.a_thread_waits(2, now_ms() + MINUTE_MS);
+    assert_eq!(wanted(gateway), [(home.on_atlas(), false)]);
+    gateway.tick(now_ms() + MINUTE_MS);
+    assert_eq!(rings(&mut news), [home.on_atlas()]);
+}
+
+#[test]
+fn signing_in_ends_it_and_the_next_time_is_new() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    home.is_signed_in(false);
+    home.puts_off(home.on_atlas());
+    home.is_signed_in(true);
+    assert_eq!(wanted(gateway), []);
+    home.is_signed_in(false);
+    assert_eq!(wanted(gateway), [(home.on_atlas(), false)]);
+}
+
+#[test]
+fn a_device_that_is_off_is_left_out_and_not_forgotten() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    home.is_signed_in(false);
+    home.puts_off(home.on_atlas());
+    gateway.unlink(home.atlas.id, home.atlas.link);
+    assert_eq!(wanted(gateway), []);
+    let (link, _) = gateway.link(home.atlas.id);
+    let info = home.info(false);
+    gateway
+        .report(home.atlas.id, link, vec![Report::Info { info }])
+        .unwrap();
+    assert_eq!(wanted(gateway), [(home.on_atlas(), true)]);
+}
+
+#[test]
+fn a_connector_is_listed_once_it_stopped_and_not_before_its_first_sign_in() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let connector = ConnectorId::made_at(1);
+    let is = |way_in: WayIn, can: &[Act]| {
+        let state = ConnectorState {
+            way_in,
+            can: can.to_vec(),
+            ..ConnectorState::default()
+        };
+        let state = Some(Box::new(state));
+        let mut core = gateway.core();
+        core.view().show(News::Connector { connector, state });
+        follow(&mut core.view(), now_ms());
+        drop(core);
+        !wanted(gateway).is_empty()
+    };
+    let expired = WayIn::Expired { who: None };
+    let may = [Act::SignIn];
+    assert!(!is(WayIn::NotSignedIn, &may));
+    assert!(!is(WayIn::SignedOut, &may), "that was you");
+    assert!(!is(WayIn::TurnedAway, &may), "it never let you in");
+    assert!(!is(expired.clone(), &[]), "there's nothing you can do");
+    assert!(is(expired, &may));
+}
+
+fn others(gateway: &Gateway) -> Vec<(What, bool)> {
+    let all = gateway.index().todos.into_iter();
+    all.filter(|its| its.what.sign_in().is_none())
+        .map(|its| (its.what, its.is_put_off))
+        .collect()
+}
+
+impl Home {
+    fn shows(&self, news: News) -> Vec<(What, bool)> {
+        let mut core = self.bench.gateway.core();
+        core.view().show(news);
+        follow(&mut core.view(), now_ms());
+        drop(core);
+        others(&self.bench.gateway)
+    }
+
+    fn asks_about(&self, about: &[Concern]) -> Vec<(What, bool)> {
+        let index = self.bench.gateway.index();
+        let ask = |about: &Concern| Question {
+            device: self.atlas.id,
+            about: *about,
+            since_ms: 1,
+            answers: vec![],
+        };
+        self.shows(News::State {
+            state: Box::new(index.state),
+            questions: about.iter().map(ask).collect(),
+            may_answer: index.may_answer,
+        })
+    }
+
+    fn puts_off_what(&self, by: DeviceId, what: What) -> Result<()> {
+        let caller = self.caller(by, Scope::Operate);
+        let gateway = self.bench.gateway.clone();
+        at_once(requests::put_off(gateway, caller, PutOff { what }))
+    }
+
+    fn is_updating(&self, is: Stage) -> Vec<(What, bool)> {
+        let of = Of::Device {
+            device: self.atlas.id,
+        };
+        self.shows(News::Updates {
+            updates: Updates::new(),
+            underway: vec![Underway { of, is }],
+        })
+    }
+
+    fn about_atlas(&self, about: Concern) -> What {
+        let device = self.atlas.id;
+        What::Device { device, about }
+    }
+}
+
+#[test]
+fn a_device_that_needs_an_update_is_left_out_while_it_gets_one_and_says_if_it_failed() {
+    let home = Home::new();
+    let outdated = home.about_atlas(Concern::Outdated);
+    let failed_update = home.atlas.id;
+    assert_eq!(home.asks_about(&[Concern::Outdated]), [(outdated, false)]);
+    let going = Stage::Going { percent: Some(4) };
+    assert_eq!(home.is_updating(going), []);
+    let failed = Stage::Failed { why: "full".into() };
+    let failed_update = What::FailedUpdate { failed_update };
+    assert_eq!(home.is_updating(failed), [(failed_update, false)]);
+    assert_eq!(home.is_updating(Stage::Done), [(outdated, false)]);
+}
+
+#[test]
+fn an_update_that_was_put_off_stays_so_while_it_goes_on_or_fails() {
+    let home = Home::new();
+    let outdated = home.about_atlas(Concern::Outdated);
+    home.asks_about(&[Concern::Outdated]);
+    home.puts_off_what(home.laptop.id, outdated).unwrap();
+    home.is_updating(Stage::Going { percent: None });
+    home.is_updating(Stage::Failed { why: "full".into() });
+    assert_eq!(home.is_updating(Stage::Done), [(outdated, true)]);
+}
+
+#[test]
+fn a_failed_update_that_was_put_off_stays_so_when_its_device_comes_back() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let mut info = home.info(true);
+    info.update.next = Some(NewVersion {
+        version: "9.0.0".into(),
+        rolled_back: Some("it didn't start".into()),
+        was_sent: true,
+        ..NewVersion::default()
+    });
+    let report = |link| {
+        let info = info.clone();
+        let said = gateway.report(home.atlas.id, link, vec![Report::Info { info }]);
+        said.unwrap();
+    };
+    report(home.atlas.link);
+    let failed_update = home.atlas.id;
+    let what = What::FailedUpdate { failed_update };
+    assert_eq!(others(gateway), [(what, false)]);
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    gateway.unlink(home.atlas.id, home.atlas.link);
+    assert_eq!(others(gateway), [], "nobody can try again now");
+    report(gateway.link(home.atlas.id).0);
+    assert_eq!(others(gateway), [(what, true)]);
+}
+
+#[test]
+fn whats_put_off_stays_so_until_its_over_and_a_copied_key_never_is() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let (joined, copied) = (
+        home.about_atlas(Concern::Joined),
+        home.about_atlas(Concern::CopiedKey),
+    );
+    let both = [Concern::Joined, Concern::CopiedKey];
+    assert_eq!(home.asks_about(&both).len(), 2);
+    let (_, mut news) = gateway.news();
+    home.puts_off_what(home.laptop.id, joined).unwrap();
+    home.puts_off_what(home.laptop.id, copied).unwrap();
+    let mut shown = home.asks_about(&both);
+    shown.sort();
+    assert_eq!(shown, [(joined, true), (copied, false)]);
+    gateway.tick(now_ms() + MINUTE_MS);
+    assert_eq!(rings(&mut news), [], "only a sign-in rings");
+    home.asks_about(&[]);
+    assert_eq!(home.asks_about(&[Concern::Joined]), [(joined, false)]);
+}
+
+#[test]
+fn a_device_in_doubt_cant_put_off_what_you_should_know_about_devices() {
+    let home = Home::new();
+    let own = home.laptop.id;
+    let raised = home.bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            raise(step, own, Concern::Joined)
+        })
+    });
+    raised.unwrap();
+    let joined = What::Device {
+        device: own,
+        about: Concern::Joined,
+    };
+    assert_eq!(others(&home.bench.gateway), [(joined, false)]);
+    home.puts_off_what(own, joined).unwrap_err();
+    assert_eq!(others(&home.bench.gateway), [(joined, false)]);
+}
+
+#[test]
+fn an_extension_is_listed_while_it_works_nowhere_and_stays_while_its_checked_again() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let extension: ExtensionId = GITHUB.parse().unwrap();
+    let what = What::Extension { extension };
+    let is = |on: ExtensionOn, works_nowhere: Option<&str>| {
+        let state = Some(ExtensionState {
+            on: [(home.atlas.id, on)].into(),
+            works_nowhere: works_nowhere.map(str::to_owned),
+        });
+        let extension = extension.to_string();
+        home.shows(News::ExtensionIs { extension, state })
+    };
+    let lacks = || ExtensionOn::Lacks { what: "KVM".into() };
+    assert!(gateway.index().state.has_on(GITHUB));
+    assert_eq!(is(lacks(), Some("KVM")), [(what, false)]);
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    assert_eq!(is(ExtensionOn::Checking, None), [(what, true)]);
+    assert_eq!(is(lacks(), Some("KVM")), [(what, true)]);
+    assert_eq!(is(ExtensionOn::Ready, None), []);
+    assert_eq!(is(lacks(), Some("KVM")), [(what, false)]);
+}
+
+#[test]
+fn a_connectors_skills_are_listed_once_they_changed() {
+    let home = Home::new();
+    let connector = ConnectorId::made_at(1);
+    let is = |standing: Standing| {
+        let skill = ConnectorSkill {
+            uri: "skill://triage".into(),
+            name: "triage".into(),
+            about: String::new(),
+            standing,
+            sum: None,
+        };
+        let state = ConnectorState {
+            skills: vec![skill],
+            ..ConnectorState::default()
+        };
+        let state = Some(Box::new(state));
+        home.shows(News::Connector { connector, state })
+    };
+    let what = What::Skills {
+        skills_of: connector.into(),
+    };
+    assert_eq!(is(Standing::On), []);
+    assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, false)]);
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    assert_eq!(is(Standing::Changed { since_ms: 1 }), [(what, true)]);
+    let later = now_ms() + MINUTE_MS;
+    let another = Standing::Changed { since_ms: later };
+    assert_eq!(is(another), [(what, false)], "you haven't seen that one");
+    assert_eq!(is(Standing::On), []);
+}
+
+#[test]
+fn a_phone_signs_in_to_what_is_there_and_adds_nothing() {
+    let home = Home::new();
+    let phone = DeviceId::made_at(8);
+    let device = Introduction {
+        id: phone,
+        key: DeviceKey::generate().public(),
+        name: "phone".into(),
+        kind: DeviceKind::Phone,
+    };
+    home.bench.gateway.set(Adds::Device { device }).unwrap();
+    use meh_link::api::{Endpoint, connectors as api};
+    let may = |scope| home.bench.gateway.lets_in(phone, &[scope]).is_ok();
+    assert!(may(<api::StartSignIn as Endpoint>::SCOPE));
+    assert!(may(<api::FinishSignIn as Endpoint>::SCOPE));
+    assert!(may(<PutOff as Endpoint>::SCOPE));
+    assert!(!may(<api::AddConnector as Endpoint>::SCOPE));
+    assert!(!may(<api::RemoveConnector as Endpoint>::SCOPE));
+    assert!(!may(<api::SignOut as Endpoint>::SCOPE));
+}

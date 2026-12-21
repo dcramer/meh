@@ -33,7 +33,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         threads: _,
         updates: _,
         usage: _,
-        wanted_sign_ins: _,
+        todos: _,
     } = view.parts();
     agents::connected(view, worker);
     exports::there_is_more(view);
@@ -101,7 +101,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         threads: _,
         updates: _,
         usage: _,
-        wanted_sign_ins: _,
+        todos: _,
     } = view.parts();
     connectors::show_each(&mut view);
     threads::disconnected(&view, worker);

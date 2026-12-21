@@ -162,7 +162,6 @@ struct Shell: View {
         .sheet(item: Binding(get: { gateway.signInSheet }, set: { gateway.signInSheet = $0 })) { sheet in
             Group {
                 switch sheet {
-                case .all: SignInsSheet()
                 case .profile(let prompt):
                     if let profile = gateway.profiles.first(where: { $0.id == prompt.profile }) {
                         AddProfileSheet(existing: profile, initialDevice: prompt.device) { _ in

@@ -49,7 +49,7 @@ A toast covers what someone is reading, so it's for what they can't see. The fir
 | What someone typed won't do | Under the field, with the dialog still open |
 | It didn't work, and nothing says so | `failed`: what didn't happen, then why. `failed_for_now` has **Try again** |
 | It worked, and nothing says so | `done_unseen` |
-| It has to wait for your answer, even until tomorrow | An `Ask`, at the bottom of the sidebar for as long as it's true |
+| It has to wait for your answer, even until tomorrow | A `What` in `meh-link/src/api/todos.rs`: one row in the bell, for as long as it's true |
 | It can't be done now | `cant`: why, and what to do |
 
 ## Greetings and tips

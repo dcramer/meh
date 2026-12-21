@@ -1,0 +1,233 @@
+use super::*;
+use crate::notifications::news;
+use meh_link::{
+    api::{
+        WorkerInfo, connector_skills,
+        connectors::ConnectorState,
+        members::Question,
+        updates::{Act, UpdateState},
+    },
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::{Connector, Device, For, McpServer, Profile},
+};
+use meh_proto::{
+    extension::{ExtensionId, Kept, Package},
+    id::ConnectorId,
+    profile::Account,
+    thread::State,
+};
+
+struct Home {
+    index: Index,
+    devices: Vec<DeviceId>,
+    own: DeviceId,
+    claude: ProfileId,
+}
+
+impl Home {
+    fn new(devices: &[&str]) -> Self {
+        let mut index = Index::default();
+        let mut all = vec![];
+        for (at, name) in devices.iter().enumerate() {
+            let id = DeviceId::made_at(at as u64);
+            all.push(id);
+            let key = DeviceKey::generate().public();
+            let its = Device::new((*name).into(), DeviceKind::Computer, key);
+            index.state.devices.insert(id, its);
+            index.workers.insert(id, WorkerInfo::default());
+        }
+        let claude = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let profile = Profile {
+            name: "Claude".into(),
+            harness: Harness::ClaudeCode,
+            account,
+            group: None,
+        };
+        index.state.profiles.insert(claude, profile);
+        Self {
+            index,
+            devices: all,
+            own: DeviceId::made_at(90),
+            claude,
+        }
+    }
+
+    fn wants(&mut self, whats: impl IntoIterator<Item = What>) {
+        let todo = |what| Todo {
+            what,
+            since_ms: 5,
+            is_put_off: false,
+            runs_nothing: false,
+        };
+        self.index.todos.extend(whats.into_iter().map(todo));
+    }
+
+    fn signs_in_on(&self, devices: std::ops::Range<usize>) -> Vec<What> {
+        let on = self.devices[devices].iter().map(|id| SignInTo::Profile {
+            profile: self.claude,
+            on: Some(*id),
+        });
+        on.map(What::SignIn).collect()
+    }
+
+    fn all_about(&self, about: Concern) -> Vec<What> {
+        let all = self.devices.iter();
+        all.map(|id| What::Device { device: *id, about }).collect()
+    }
+
+    fn is_asked_about_itself(&mut self, about: Concern) {
+        self.index.questions.push(Question {
+            device: self.own,
+            about,
+            since_ms: 5,
+            answers: vec![],
+        });
+    }
+
+    fn can_all_update(&mut self) {
+        let can = UpdateState {
+            can: Some(Act::Update),
+            ..UpdateState::default()
+        };
+        let all = self.devices.iter().map(|id| (*id, can.clone()));
+        self.index.updates = Some(all.collect());
+    }
+
+    fn has_linear(&mut self) -> Whose {
+        let id = ConnectorId::made_at(1);
+        let linear = Connector {
+            name: "Linear".into(),
+            server: McpServer::Http {
+                url: "https://mcp.linear.app/mcp".into(),
+                secrets: [].into(),
+                sign_in: true,
+            },
+            is_for: For::Every,
+        };
+        self.index.state.connectors.insert(id, linear);
+        let skill = |name: &str| connector_skills::ConnectorSkill {
+            uri: name.into(),
+            name: name.into(),
+            about: String::new(),
+            standing: connector_skills::Standing::Changed { since_ms: 1 },
+            sum: None,
+        };
+        let state = ConnectorState {
+            skills: vec![skill("triage"), skill("plan")],
+            ..ConnectorState::default()
+        };
+        self.index.connectors.insert(id, state);
+        id.into()
+    }
+
+    fn has_extension(&mut self, name: &str) -> What {
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        self.index.state.extensions.insert(name.into(), kept);
+        let extension: ExtensionId = name.parse().unwrap();
+        What::Extension { extension }
+    }
+
+    fn says(&self) -> Vec<(String, &'static str)> {
+        let rows = rows(&self.index, self.own).into_iter();
+        rows.map(|row| (row.words, row.button)).collect()
+    }
+}
+
+fn said(all: &[(&str, &'static str)]) -> Vec<(String, &'static str)> {
+    let all = all.iter();
+    all.map(|(words, button)| ((*words).to_owned(), *button))
+        .collect()
+}
+
+#[test]
+fn an_account_is_one_row_that_only_says_where_if_that_isnt_clear() {
+    let mut home = Home::new(&["atlas"]);
+    home.wants(home.signs_in_on(0..1));
+    assert_eq!(home.says(), said(&[("Claude is signed out", "Sign in")]));
+    let mut home = Home::new(&["atlas", "forge", "truckee"]);
+    home.wants(home.signs_in_on(0..1));
+    let on_atlas = said(&[("Claude is signed out on atlas", "Sign in")]);
+    assert_eq!(home.says(), on_atlas);
+    home.wants(home.signs_in_on(1..3));
+    let on_all = said(&[("Claude is signed out on 3 devices", "Sign in")]);
+    assert_eq!(home.says(), on_all);
+    for its in &mut home.index.todos[1..] {
+        its.is_put_off = true;
+    }
+    assert_eq!(home.says(), on_atlas);
+}
+
+#[test]
+fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
+    let mut home = Home::new(&["atlas", "forge", "truckee", "studio"]);
+    let linear = home.has_linear();
+    let phones = ["own:android", "own:ios", "own:web"].map(|name| home.has_extension(name));
+    home.wants([What::Skills { skills_of: linear }]);
+    home.wants(phones);
+    home.wants(home.all_about(Concern::Outdated));
+    home.wants([What::FailedUpdate {
+        failed_update: home.devices[2],
+    }]);
+    home.wants([What::SignIn(SignInTo::Connector { connector: linear })]);
+    home.wants(home.signs_in_on(0..4));
+    home.wants(home.all_about(Concern::Joined));
+    home.wants([home.all_about(Concern::CopiedKey)[1]]);
+    home.can_all_update();
+    let expected = said(&[
+        ("forge's key was copied", "Review"),
+        ("4 devices joined", "Review"),
+        ("Claude is signed out on 4 devices", "Sign in"),
+        ("Linear is signed out", "Sign in"),
+        ("truckee didn't update", "Try again"),
+        ("4 devices need an update", "Update all"),
+        ("3 extensions aren't set up", "Review"),
+        ("2 skills from Linear changed", "Review"),
+    ]);
+    assert_eq!(home.says(), expected);
+    home.index.updates = None;
+    let when_none_can = home.says().into_iter();
+    let update: Vec<_> = when_none_can
+        .filter(|(words, _)| words.contains("update"))
+        .map(|(_, button)| button)
+        .collect();
+    assert_eq!(update, ["Review", "Review"]);
+    let rows = rows(&home.index, home.own);
+    let stay: Vec<_> = rows.iter().filter(|row| !row.can_wait()).collect();
+    assert_eq!(stay.len(), 1, "only a copied key can't be put off");
+    assert_eq!(stay[0].words, "forge's key was copied");
+}
+
+#[test]
+fn the_bell_has_news_until_it_was_opened_and_not_of_what_was_put_off() {
+    let mut home = Home::new(&["atlas"]);
+    let own = home.own;
+    assert_eq!(news(&home.index, own), None);
+    home.wants(home.signs_in_on(0..1));
+    assert_eq!(news(&home.index, own), Some(State::NeedsYou));
+    home.index.notifications.seen_ms = 5;
+    assert_eq!(news(&home.index, own), None);
+    home.index.notifications.seen_ms = 4;
+    home.index.todos[0].is_put_off = true;
+    assert_eq!(news(&home.index, own), None);
+}
+
+#[test]
+fn an_app_in_doubt_isnt_told_of_devices_except_that_its_own_key_was_copied() {
+    let mut home = Home::new(&["atlas"]);
+    let device = home.own;
+    let its_own = |about| What::Device { device, about };
+    home.wants(home.all_about(Concern::Joined));
+    assert_eq!(home.says(), said(&[("atlas joined", "Review")]));
+    home.wants([its_own(Concern::Joined)]);
+    home.is_asked_about_itself(Concern::Joined);
+    assert_eq!(home.says(), [], "it may not answer for the others");
+    home.wants([its_own(Concern::CopiedKey)]);
+    home.is_asked_about_itself(Concern::CopiedKey);
+    let own = said(&[("This app's key was copied", "Review")]);
+    assert_eq!(home.says(), own);
+}

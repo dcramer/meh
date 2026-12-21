@@ -10,7 +10,7 @@ use super::{
     components::{
         agents, connectors,
         extensions::{self, Apps},
-        github, notifications, projects, skills, threads, wanted_sign_ins,
+        github, notifications, projects, skills, threads, todos,
     },
     save::While,
     shared::{
@@ -281,7 +281,7 @@ impl Bench {
             threads,
             updates,
             usage: _,
-            wanted_sign_ins,
+            todos,
         } = &core.parts;
         let states = States::of(&core.index, now_ms());
         assert_eq!(core.index.states.as_ref(), Some(&states), "none is stale");
@@ -310,7 +310,7 @@ impl Bench {
             skills: skills.clone(),
             threads: (threads.starts.clone(), threads.listing.clone()),
             handed: updates.handed(),
-            wanted_sign_ins: wanted_sign_ins.clone(),
+            todos: todos.clone(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
     }
@@ -415,7 +415,7 @@ pub(super) struct Everything {
     skills: skills::State,
     threads: (threads::Starts, threads::Listing),
     handed: String,
-    wanted_sign_ins: wanted_sign_ins::State,
+    todos: todos::State,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
 

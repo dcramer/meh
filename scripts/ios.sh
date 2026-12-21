@@ -37,7 +37,7 @@ usage() {
   --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
                                  pair, lock, locked, sidebar, jump, thread, live, new, usage, settings, profile, devices,
-                                 device, speech, notifications or sign-ins, the look dark or light. All but pair, locked and sign-ins need ./dev ios look start first
+                                 device, speech or notifications, the look dark or light. All but pair and locked need ./dev ios look start first
   --thread words                 the thread whose title has these words, for thread and live
   --typed words                  what's typed in Jump to anything, or in a new thread
   --say words                    send these in the thread first, as if typed, then take the shot
@@ -531,7 +531,6 @@ SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcar
     owner=you
     case "$screen" in
       locked) owner=someone_else mock=${mock:-typical} ;;
-      sign-ins) mock=${mock:-sign-ins} ;;
     esac
     set -- -MehShot "$screen" -MehLook "$look" -MehOwner "$owner" "$@"
     look_at=$(node scripts/ios-look.mjs where)
