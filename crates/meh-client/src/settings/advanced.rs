@@ -119,7 +119,7 @@ impl Sized {
             Self::Parcel => SizeField {
                 usual: Size::Bytes(usual.parcel_bytes),
                 also: &[],
-                example: 500 * MB,
+                example: 50 * GB,
             },
         }
     }
@@ -312,7 +312,7 @@ mod tests {
             "200 MB",
             "8",
             "6",
-            "256 MB",
+            "10 GB",
         ];
         assert_eq!(now, wanted);
         let days = ["7 days", "30 days", "90 days", "1 year", "Forever"];

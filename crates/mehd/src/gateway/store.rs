@@ -17,7 +17,7 @@ use super::{
         agents, connectors, devices, exports, extensions, members, skills, threads, usage,
     },
     shared::{
-        settings::{Settings, StagedSettings},
+        settings::{self, Settings, StagedSettings},
         sign_ins,
     },
 };
@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 42] = [
+const STEPS: [Step; 43] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -142,6 +142,7 @@ const STEPS: [Step; 42] = [
     Step::Sql(threads::HELD_FOR_STARTS_TOO),
     Step::Code(threads::has_its_own_folder),
     Step::Sql(connectors::WITHOUT_CALLS),
+    Step::Sql(settings::LARGER_PARCELS),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -346,6 +347,7 @@ mod tests {
     use meh_link::{
         api::{NotSent, WorkerInfo},
         release::Version,
+        shared::advanced::Advanced,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
     use rusqlite::params;
@@ -369,6 +371,7 @@ mod tests {
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
                 "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64", "b7443f64", "b73e74d2",
+                "b73e74d2",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -715,6 +718,28 @@ mod tests {
                 .unwrap()
         };
         assert_eq!([on(one), on(other)], [1, 1]);
+    }
+
+    #[test]
+    fn the_usual_size_of_files_grows_unless_someone_chose_one() {
+        let grown = |before: Value| {
+            let mut db = Connection::open_in_memory().unwrap();
+            migrate(&mut db, None, &STEPS[..42]).unwrap();
+            let add = "INSERT INTO settings (kind, id, json) VALUES ('advanced', '', ?1)";
+            db.execute(add, [before.to_string()]).unwrap();
+            migrate(&mut db, None, &STEPS).unwrap();
+            let one = "SELECT json FROM settings WHERE kind = 'advanced'";
+            let after = db.query_row(one, [], |row| row.get::<_, String>(0));
+            serde_json::from_str::<Value>(&after.unwrap()).unwrap()
+        };
+        let saved = |bytes: u64| json!({"turns_alone": 16, "parcel_bytes": bytes});
+        let usual = Advanced::USUAL.parcel_bytes;
+        assert_eq!(grown(saved(256_000_000)), saved(usual));
+        assert_eq!(grown(saved(5_000_000)), saved(5_000_000));
+        assert_eq!(
+            grown(json!({"turns_alone": 16})),
+            json!({"turns_alone": 16})
+        );
     }
 
     #[test]

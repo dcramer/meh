@@ -172,7 +172,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
     big.set_len(Advanced::USUAL.parcel_bytes + 1).unwrap();
     fs::create_dir_all(own.join("out")).unwrap();
     for (file, why) in [
-        ("big", "at most 256 MB goes to another device"),
+        ("big", "at most 10 GB goes to another device"),
         ("out", "out is a folder"),
         ("gone", "there's no file gone"),
         ("/dev/null", "/dev/null isn't a file"),

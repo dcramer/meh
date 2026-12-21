@@ -18,7 +18,7 @@ pub const KINDS: [&str; 4] = [
     "mehd-darwin-arm64",
 ];
 pub const PART: usize = 512 * 1024;
-pub const MOST: u64 = 256 * 1024 * 1024;
+pub const MOST: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

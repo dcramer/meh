@@ -61,6 +61,10 @@ const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
 const EXPORT: &str = "export";
 const ADVANCED: &str = "advanced";
+pub const LARGER_PARCELS: &str = "UPDATE settings
+     SET json = json_set(json, '$.parcel_bytes', 10000000000)
+     WHERE kind = 'advanced' AND json_valid(json)
+         AND json_extract(json, '$.parcel_bytes') = 256000000;";
 const THE_ONLY_ONE: &str = "";
 const WORKED_OUT: &str = "connectors";
 

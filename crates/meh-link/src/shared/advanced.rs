@@ -12,7 +12,7 @@ const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
 const TURNS_ALONE: RangeInclusive<u32> = 1..=100;
 const SUBTHREADS: RangeInclusive<u32> = 1..=50;
-const PARCEL: RangeInclusive<u64> = MB..=GB;
+const PARCEL: RangeInclusive<u64> = MB..=100 * GB;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,7 +66,7 @@ impl Advanced {
         app_cache_bytes: 200 * MB,
         turns_alone: 8,
         subthreads: 6,
-        parcel_bytes: 256 * MB,
+        parcel_bytes: 10 * GB,
     };
 
     pub fn finished_stays_ms(&self) -> Option<u64> {
