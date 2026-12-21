@@ -270,11 +270,13 @@ struct Sidebar: View {
     }
 
     private var head: some View {
-        HStack(spacing: 7) {
-            Icon(name: "meh-face", size: Self.face).foregroundStyle(look.text)
+        let size = isPage ? Size.nameByCamera : Size.name
+        let scale = size / Size.name
+        return HStack(spacing: 7 * scale) {
+            Icon(name: "meh-face", size: Self.face * scale).foregroundStyle(look.text)
             Text("meh")
-                .font(.name)
-                .kerning(-0.03 * Size.name)
+                .font(.name(size))
+                .kerning(-0.03 * size)
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
                 .named("Logo")

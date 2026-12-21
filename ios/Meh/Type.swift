@@ -6,6 +6,7 @@ enum Size {
     static let control: CGFloat = 14
     static let note: CGFloat = 12
     static let name: CGFloat = 20
+    static let nameByCamera: CGFloat = 25
     static let barTitle: CGFloat = 17
     static let threadTitle: CGFloat = 16
     static let besideTitle: CGFloat = 13
@@ -49,5 +50,8 @@ extension Font {
     static let talk = sans(18, .semibold)
     static let code = mono(Size.control)
     static let greeting = Font.custom(Face.slab, fixedSize: Size.greeting).weight(.heavy)
-    static let name = Font.custom(Face.slab, fixedSize: Size.name).weight(.heavy)
+
+    static func name(_ size: CGFloat) -> Font {
+        .custom(Face.slab, fixedSize: size).weight(.heavy)
+    }
 }

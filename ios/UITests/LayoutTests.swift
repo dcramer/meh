@@ -206,7 +206,7 @@ final class LayoutTests: XCTestCase {
         hinge.angle = 0
         let title = "Coalesce token refresh requests"
         let phone = Phone(paired: true, mock: "typical")
-        let (closed, open) = (CGFloat(36), CGFloat(44))
+        let (closed, open) = (CGFloat(48), CGFloat(44))
         onTheTopLine(phone.named("Logo"), closed, "the logo, closed")
         let first = phone.row(title).frame.minY
         phone.tap("Jump to anything")

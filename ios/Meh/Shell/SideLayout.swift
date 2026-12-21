@@ -7,7 +7,7 @@ struct SideLayout: Equatable {
     static let outerCorner: CGFloat = 48
     private static let bottom: CGFloat = 16
     private static let topLineOpen: CGFloat = 44
-    private static let topLineClosed: CGFloat = 36
+    private static let topLineClosed: CGFloat = 48
     private static let ofList: CGFloat = 0.375
     private static let ofThread: CGFloat = 0.43
 
