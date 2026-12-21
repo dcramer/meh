@@ -121,6 +121,7 @@ compile() {
     -configuration Debug \
     -destination 'platform=macOS,variant=Mac Catalyst' \
     -derivedDataPath "$built" \
+    -packageAuthorizationProvider netrc \
     COMPILATION_CACHE_ENABLE_CACHING=YES \
     COMPILATION_CACHE_CAS_PATH="$cache" \
     SWIFT_ENABLE_PREFIX_MAPPING=YES \
@@ -175,7 +176,7 @@ phone_xcodebuild() {
   action=$1
   shift
   take_slot builds 3 xcodebuild "$action" -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
-    -derivedDataPath "$built" "$@" \
+    -derivedDataPath "$built" -packageAuthorizationProvider netrc "$@" \
     COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
     SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$team" \
@@ -388,7 +389,7 @@ project, choose this phone and build once, so Xcode makes one"
     make_project
     on_device=$repo/target/ios-device.noindex
     take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
-      -destination 'generic/platform=iOS' -derivedDataPath "$on_device" \
+      -destination 'generic/platform=iOS' -derivedDataPath "$on_device" -packageAuthorizationProvider netrc \
       COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
       SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
@@ -421,7 +422,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     build=$(git rev-list --count HEAD)
     take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
-      -allowProvisioningUpdates "$@" ARCHS=arm64 \
+      -packageAuthorizationProvider netrc -allowProvisioningUpdates "$@" ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
       MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$build" MEH_PHONE_LIBRARY="$library" \
       > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }

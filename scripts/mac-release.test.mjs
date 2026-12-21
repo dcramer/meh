@@ -579,6 +579,7 @@ exit 0`,
     const res = run('sh', [script('ios.sh'), 'testflight'], env);
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
+    assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
     assert.match(calls, /xcodebuild archive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
     assert.match(calls, /xcodebuild archive .* DEVELOPMENT_TEAM=GYRQ5A56S5 /);
     assert.match(calls, /xcodebuild -exportArchive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
