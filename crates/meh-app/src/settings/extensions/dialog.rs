@@ -14,7 +14,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     connectors,
     extensions::{
-        devices::{Lacks, goes_on_to_setup, lacks, works_somewhere},
+        devices::{Lacks, OnceAdded, lacks, once_added, works_somewhere},
         name_of,
         setting_up::{Begins, sets_up},
     },
@@ -283,9 +283,10 @@ impl Shell {
                 is_adding: false, ..
             } => {}
             Step::Add { .. } if !is_there => {}
-            Step::Add { .. } => match goes_on_to_setup(index, id) {
-                true => dialog.shows(Step::SetUp),
-                false => drop(self.close_extension_dialog(window, cx)),
+            Step::Add { .. } => match once_added(index, id) {
+                OnceAdded::SetsUp => dialog.shows(Step::SetUp),
+                OnceAdded::Waits => {}
+                OnceAdded::IsDone => drop(self.close_extension_dialog(window, cx)),
             },
             _ if !is_there => drop(self.close_extension_dialog(window, cx)),
             Step::SetUp => {}
@@ -567,7 +568,7 @@ impl Shell {
                 }
             }));
         let box_ = ui::float(box_, ("extension-dialog", dialog.opened), &self.holes, cx);
-        let element = centred(top, box_);
+        let element = ui::shade(cx).child(centred(top, box_));
         Some(deferred(element).with_priority(5).into_any_element())
     }
 

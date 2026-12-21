@@ -164,8 +164,24 @@ fn one_for_a_mac_has_a_box_only_where_it_could_run() {
     let bench = Bench::of(ours.clone(), &devices);
     assert_eq!(bench.list(), "Every Mac");
     assert_eq!(bench.rows(), ["[x] mini Ready", "atlas Needs a Mac"]);
-    assert!(!goes_on_to_setup(&bench.index, Bench::id()));
+    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::IsDone);
     assert_eq!(Bench::of(ours, &devices[..1]).list(), "Needs a Mac");
+}
+
+#[test]
+fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
+    let is = |works: Works| {
+        let bench = Bench::new(&[("atlas", "linux", works)]);
+        once_added(&bench.index, Bench::id())
+    };
+    assert_eq!(is(Works::Unknown), OnceAdded::Waits);
+    assert_eq!(is(Works::Ready), OnceAdded::IsDone);
+    assert_eq!(is(missing("KVM", an_agent_can())), OnceAdded::SetsUp);
+    let mut away = Bench::new(&[("atlas", "linux", Works::Unknown)]);
+    let atlas = away.device("atlas");
+    away.index.workers.get_mut(&atlas).unwrap().online = false;
+    let when_away = once_added(&away.index, Bench::id());
+    assert_eq!(when_away, OnceAdded::IsDone, "nobody can tell now");
 }
 
 #[test]
@@ -181,7 +197,7 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
         "[x] mini Needs a wheel (Check)",
     ];
     assert_eq!(bench.rows(), quiet);
-    assert!(goes_on_to_setup(&bench.index, Bench::id()));
+    assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::SetsUp);
     assert!(works_somewhere(&bench.index, Bench::id()));
     bench.only(&["atlas", "forge"]);
     let loud = [

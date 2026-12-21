@@ -313,16 +313,37 @@ pub fn lacks(index: &Index, id: ExtensionId, device: DeviceId) -> Option<Lacks> 
     })
 }
 
-pub fn goes_on_to_setup(index: &Index, id: ExtensionId) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnceAdded {
+    SetsUp,
+    Waits,
+    IsDone,
+}
+
+pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
     let Some(kept) = index.state.extensions.get(id.as_str()) else {
-        return false;
+        return OnceAdded::IsDone;
     };
     let needs = needs(index, id);
     let could_run = index.workers.iter().filter(|(id, info)| {
         let its = index.state.devices.get(id);
         its.is_some_and(|its| !its.no_threads) && needs.is_none_or(|it| it.fits(&info.system))
     });
-    kept.account().is_some() || (kept.has_program && could_run.count() > 1)
+    let could_run: Vec<_> = could_run.collect();
+    if kept.account().is_some() {
+        return OnceAdded::SetsUp;
+    }
+    match could_run[..] {
+        _ if !kept.has_program => OnceAdded::IsDone,
+        [] => OnceAdded::IsDone,
+        [(device, _)] if !index.device(*device).is_online() => OnceAdded::IsDone,
+        [(device, _)] => match index.extension(id.as_str()).is_on(*device) {
+            ExtensionOn::Ready => OnceAdded::IsDone,
+            ExtensionOn::Checking | ExtensionOn::Unknown => OnceAdded::Waits,
+            _ => OnceAdded::SetsUp,
+        },
+        _ => OnceAdded::SetsUp,
+    }
 }
 
 pub fn works_somewhere(index: &Index, id: ExtensionId) -> bool {

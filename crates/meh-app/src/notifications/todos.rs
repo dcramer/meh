@@ -1,5 +1,5 @@
 use crate::{
-    emblem::{emblem, tile},
+    emblem::emblem,
     leaving::Leaving,
     logos,
     look::look,
@@ -151,11 +151,11 @@ impl Shell {
         let icon = |name: &str| ui::icon(name).size(LOGO).flex_none();
         match logo {
             Logo::Agent(harness) => ui::agent(*harness, &look).size(LOGO).into_any_element(),
-            Logo::Extension(name) => tile(name, LOGO, cx).into_any_element(),
-            Logo::Site(site) => {
-                let icon = self.hub.read(cx).icon(site.as_ref());
-                emblem(icon, LOGO, cx).into_any_element()
-            }
+            Logo::Extension(name) => icon(name).text_color(look.quiet).into_any_element(),
+            Logo::Site(site) => match self.hub.read(cx).icon(site.as_ref()) {
+                Some(its) => emblem(Some(its), LOGO, cx).into_any_element(),
+                None => icon("plug").text_color(look.quiet).into_any_element(),
+            },
             Logo::Device(device) => icon(logos::device(self.hub.read(cx), *device))
                 .text_color(look.quiet)
                 .into_any_element(),
