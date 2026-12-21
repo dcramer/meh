@@ -5,7 +5,6 @@ mod fit;
 mod found;
 mod lines;
 mod offers;
-mod page;
 mod skills;
 mod still;
 pub mod tools;
@@ -27,6 +26,7 @@ use gpui_kit::*;
 use lines::Pointed;
 use meh_client::{
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
+    known::Is,
     link::Link,
     servers,
     sidebar::Page,
@@ -61,7 +61,6 @@ struct SigningIn {
 
 #[derive(Default)]
 pub struct State {
-    offers: offers::Seen,
     adding: BTreeMap<ConnectorId, Adding>,
     unsure: Option<(AddFrom, For, ConnectorId)>,
     trying: BTreeMap<Whose, Task<()>>,
@@ -70,9 +69,8 @@ pub struct State {
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
     still: Still,
-    adds_to: For,
+    pub adds_to: For,
     added_to_before: Option<For>,
-    page: page::Seen,
     tools: tools::Seen,
     calls: calls::Seen,
     shows_scopes: bool,
@@ -81,10 +79,8 @@ pub struct State {
 impl State {
     pub fn start_over(self) -> Self {
         Self {
-            offers: self.offers.start_over(),
-            page: self.page.start_over(),
             tools: self.tools.start_over(),
-            calls: self.calls.start_over(),
+            calls: calls::Seen::default(),
             shows_scopes: false,
             just_added: vec![],
             pointed: None,
@@ -156,8 +152,21 @@ impl Shell {
         just_added.retain(|it| {
             index.state.connectors.contains_key(&it.id) || its.is_busy_with(it.id.into())
         });
-        let offers = its.offers.known(&its.adds_to);
+        let offers = self.hub.read(cx).offers(&its.adds_to).answer;
+        let offers = offers.as_ref().map_or(&[][..], |its| &its.offers);
         connectors::shown(index, offers, &its.adds_to, &just_added)
+    }
+
+    fn why_no_offers(&self, cx: &App) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let offers = hub.offers(&self.fields.connectors.adds_to);
+        let why = match (offers.answer, offers.is) {
+            (Some(_), _) => return None,
+            (None, Is::Coming) => return Some(ui::busy("Loading", cx).into_any_element()),
+            (None, is) => hub.why_not(&is)?,
+        };
+        let why = ui::quiet(why, cx).text_size(ui::CONTROL);
+        Some(why.into_any_element())
     }
 
     pub fn render_connectors(
@@ -213,7 +222,7 @@ impl Shell {
             });
         }
         if is_empty {
-            content.push(Search::nothing(cx));
+            content.extend(self.why_no_offers(cx).or_else(|| Some(Search::nothing(cx))));
         }
         content.extend(cover);
         content
@@ -264,12 +273,8 @@ impl Shell {
     }
 
     pub(in crate::settings) fn check_again(&mut self, id: Whose, cx: &mut Context<Self>) {
-        self.fields.connectors.page.may_ask_again();
-        self.fields.connectors.tools.may_ask_again();
-        self.fields.connectors.calls.may_ask_again();
-        self.learn_page(cx);
-        self.learn_tools(cx);
-        self.learn_calls(cx);
+        self.hub.update(cx, |hub, _| hub.board.checks_connector(id));
+        self.follow_whats_shown(cx);
         if !self.fields.connectors.is_busy_with(id) {
             self.try_connector(id, cx);
         }
@@ -405,7 +410,10 @@ impl Shell {
                             its.unsure = Some((from, is_for, id));
                         }
                         shell.failed(NOT_SET_UP, &error.to_string(), cx);
-                        shell.look_for_offers(cx);
+                        let is_for = &shell.fields.connectors.adds_to;
+                        shell
+                            .hub
+                            .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
                     }
                 }
                 cx.notify();

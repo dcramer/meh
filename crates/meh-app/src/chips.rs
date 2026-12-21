@@ -1,7 +1,6 @@
 mod glance;
 
 use crate::{
-    hub::Hub,
     logos,
     look::look,
     names::Named as _,
@@ -337,7 +336,7 @@ impl Shell {
 
     pub fn open_picker(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(kind, Kind::Profiles) {
-            self.hub.update(cx, Hub::ask_usage);
+            self.hub.update(cx, |hub, _| hub.board.looks_at_usage());
         }
         self.show_list(kind, window, cx);
     }

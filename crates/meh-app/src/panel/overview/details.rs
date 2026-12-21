@@ -33,8 +33,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let look = look(cx);
-        let used = self.side.used.get(&self.side.thread?);
-        let used = used.and_then(|used| of_thread(&self.hub.read(cx).index, used, now_ms()));
+        let hub = self.hub.read(cx);
+        let used = hub.thread_usage(self.side.thread?).answer;
+        let used = used.and_then(|used| of_thread(&hub.index, &used, now_ms()));
         let is_open = self.kept.details_open;
         if used.is_none() && self.side.view.is_none() {
             return None;

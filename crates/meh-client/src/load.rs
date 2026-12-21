@@ -1,72 +1,47 @@
 use crate::{
     Named,
-    cache::{Cache, Shelf, pack, unpack},
-    disk, project_name,
+    board::Board,
+    disk,
+    known::{Seen, Slot, Version},
+    project_name,
     words::bytes,
 };
 use meh_link::{
-    api::{Index, devices::DeviceState},
+    api::{
+        Index,
+        devices::{DeviceState, GetLoad},
+    },
     load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, Short, ThreadLoad, memory_size},
 };
 use meh_proto::id::{DeviceId, ThreadId};
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::cmp::Reverse;
 
 const MEMORY_WORTH_SAYING: u64 = 100_000_000;
 const MOST_LISTED: usize = 5;
-const KEPT: &str = "load";
-pub(crate) const KEPT_BYTES: u64 = 1 << 20;
 
-pub struct Reports {
-    shelf: Shelf,
-    known: BTreeMap<DeviceId, LoadReport>,
-    gateway: Asked,
+impl Board {
+    pub fn looks_at_load(&mut self, device: DeviceId) {
+        self.asks_again(&Slot::of(&GetLoad { device }));
+        self.wants_load(device);
+    }
+
+    pub fn wants_load(&mut self, device: DeviceId) {
+        self.wants(GetLoad { device }, Version::newest());
+    }
+
+    pub fn load(&self, device: DeviceId) -> Seen<LoadReport> {
+        self.seen(&Slot::of(&GetLoad { device }))
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Asked(u64);
-
-impl Reports {
-    #[must_use]
-    pub fn on_disk(cache: &Cache) -> Self {
-        Self {
-            shelf: cache.shelf(KEPT, KEPT_BYTES),
-            known: BTreeMap::new(),
-            gateway: Asked::default(),
-        }
-    }
-
-    pub fn ask(&mut self, id: DeviceId) -> Asked {
-        if !self.known.contains_key(&id)
-            && let Some(kept) = self.shelf.get(id).and_then(|kept| unpack(&kept))
-        {
-            self.known.insert(id, kept);
-        }
-        self.gateway
-    }
-
-    pub fn answered(&mut self, asked: Asked, id: DeviceId, report: LoadReport) {
-        if self.gateway != asked {
-            return;
-        }
-        if let Some(packed) = pack(&report) {
-            self.shelf.put(id, packed);
-        }
-        self.known.insert(id, report);
-    }
-
-    pub fn of(&self, id: DeviceId) -> Option<&LoadReport> {
-        self.known.get(&id)
-    }
-
-    pub fn last_load<'a>(&'a self, index: &'a Index, id: DeviceId) -> Option<&'a Load> {
-        let measured = || Some(&self.of(id)?.load).filter(|load| load.cores > 0);
-        index.loads.get(&id).or_else(measured)
-    }
-
-    pub fn forget(&mut self) {
-        self.known.clear();
-        self.gateway.0 += 1;
-    }
+pub fn last_load<'a>(
+    index: &'a Index,
+    id: DeviceId,
+    report: Option<&'a LoadReport>,
+) -> Option<&'a Load> {
+    let measured = report.map(|report| &report.load);
+    let measured = measured.filter(|load| load.cores > 0);
+    index.loads.get(&id).or(measured)
 }
 
 pub struct Step {
@@ -203,7 +178,7 @@ pub fn most_lines(index: &Index, report: &LoadReport, now_ms: u64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cache::tests::Folder, sidebar::tests::Bench};
+    use crate::sidebar::tests::Bench;
     use meh_link::{disk::Taken, load::Room};
     use meh_proto::event::Archived;
 
@@ -231,57 +206,24 @@ mod tests {
     }
 
     #[test]
-    fn a_devices_day_is_there_after_a_restart_until_its_forgotten() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let (id, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
-        let report = LoadReport {
-            load: Load {
-                cores: 8,
-                ..Load::default()
-            },
-            ..LoadReport::default()
-        };
-        let mut reports = Reports::on_disk(&cache);
-        let asked = reports.ask(id);
-        assert_eq!(reports.of(id), None);
-        reports.answered(asked, id, report.clone());
-        cache.flush();
-
-        let mut again = Reports::on_disk(&cache);
-        let before = again.ask(id);
-        assert_eq!(again.of(id), Some(&report));
-        assert_eq!(again.of(other), None);
-
-        again.forget();
-        cache.clear();
-        again.answered(before, id, report);
-        cache.flush();
-        again.ask(id);
-        assert_eq!(again.of(id), None, "that was another gateway's");
-    }
-
-    #[test]
     fn how_busy_it_is_now_comes_before_what_it_last_said() {
-        let folder = Folder::new();
         let mut bench = Bench::new();
         let id = DeviceId::made_at(1);
         let load = |cores| Load {
             cores,
             ..Load::default()
         };
-        let mut reports = Reports::on_disk(&folder.cache());
-        let asked = reports.ask(id);
-        reports.answered(asked, id, LoadReport::default());
-        assert_eq!(reports.last_load(&bench.index, id), None, "never measured");
-        let report = LoadReport {
-            load: load(8),
+        let report = |cores| LoadReport {
+            load: load(cores),
             ..LoadReport::default()
         };
-        reports.answered(asked, id, report);
-        assert_eq!(reports.last_load(&bench.index, id), Some(&load(8)));
+        let last = |bench: &Bench, report: &LoadReport| {
+            last_load(&bench.index, id, Some(report)).map(|load| load.cores)
+        };
+        assert_eq!(last(&bench, &report(0)), None, "never measured");
+        assert_eq!(last(&bench, &report(8)), Some(8));
         bench.index.loads.insert(id, load(16));
-        assert_eq!(reports.last_load(&bench.index, id), Some(&load(16)));
+        assert_eq!(last(&bench, &report(8)), Some(16));
     }
 
     fn uses(thread: ThreadId, cpu_percent: u8, memory_bytes: u64) -> ThreadLoad {

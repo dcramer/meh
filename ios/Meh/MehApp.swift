@@ -183,7 +183,7 @@ struct Root: View {
         case .locked:
             return gateway.lock.isUp && !gateway.lock.isChecking
         case .usage:
-            return gateway.usage.map { !$0.asking } ?? false
+            return gateway.usage?.isKnown == true
         case .profile:
             if case .profile = trail.place { return gateway.standing == .online && placed }
             return false

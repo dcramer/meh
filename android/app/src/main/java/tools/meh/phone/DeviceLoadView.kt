@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -45,9 +46,8 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
                     color = look.text
                 )
                 Spacer(Modifier.weight(1f))
-                val running = load.str("running")
-                if (running.isNotEmpty()) {
-                    Text(running, style = Type.control, color = look.quiet, maxLines = 1)
+                if (!load.isNull("beside")) {
+                    Text(load.str("beside"), style = Type.control, color = look.quiet, maxLines = 1)
                 }
             }
             Column(
@@ -64,6 +64,7 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
                         val kind = meter.str("kind")
                         MeterSegment(
                             meter = meter,
+                            isOld = load.bool("is_old"),
                             isSelected = hasReport && selectedKind == kind,
                             isInteractive = hasReport,
                             modifier = Modifier.weight(1f)
@@ -78,6 +79,13 @@ internal fun DeviceLoadSection(load: JSONObject, openThread: (String) -> Unit) {
                             else -> load.obj("memory")?.let { DayPaneView(it) }
                         }
                     }
+                } else if (!load.isNull("why_none")) {
+                    Text(
+                        load.str("why_none"),
+                        Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
+                        style = Type.control,
+                        color = look.quiet
+                    )
                 }
             }
         }
@@ -130,6 +138,7 @@ internal fun DeviceCleanedSection(cleaned: JSONObject, openThread: (String) -> U
 @Composable
 private fun MeterSegment(
     meter: JSONObject,
+    isOld: Boolean,
     isSelected: Boolean,
     isInteractive: Boolean,
     modifier: Modifier,
@@ -138,7 +147,7 @@ private fun MeterSegment(
     val look = LocalLook.current
     val ground = if (!isSelected) Color.Transparent else if (look.isDark) look.raise3 else look.ink
     val track = if (isSelected == look.isDark) look.bar else look.raise3
-    val fill = if (meter.bool("is_short")) look.text else look.quiet
+    val fill = if (meter.bool("is_short") && !isOld) look.text else look.quiet
     val percent = meter.optInt("percent", 0).coerceIn(0, 100) / 100f
     val animated by animateFloatAsState(
         percent,
@@ -168,11 +177,17 @@ private fun MeterSegment(
         Text(
             value,
             style = Type.sans(Size.control, FontWeight.SemiBold),
-            color = look.text,
+            color = if (isOld) look.quiet else look.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Box(Modifier.fillMaxWidth().height(5.dp).background(track, CircleShape)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .alpha(if (isOld) 0.6f else 1f)
+                .background(track, CircleShape)
+        ) {
             if (animated > 0f) {
                 Spacer(
                     Modifier

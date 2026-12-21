@@ -472,7 +472,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
         let gateway = Gateway::open(false).await;
         let link = gateway.link(&[&gateway.address]);
         let folder = meh_testing::Folder::new();
-        let (mut board, mut happened) = Board::new(Stores::open(&folder));
+        let (mut board, mut happened) = Board::new(Stores::open(&folder).unwrap());
         board.connects(link.clone());
         let mut index = Index::default();
         let atlas = link.paired().gateway;

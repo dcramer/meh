@@ -58,7 +58,6 @@ impl Side {
                 ..Heard::default()
             },
             quiet: true,
-            used: take(&mut self.used),
             ..Self::default()
         };
     }

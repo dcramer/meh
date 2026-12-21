@@ -113,7 +113,7 @@ fun Shell(gateway: Gateway) {
 
     val ready = when (gateway.shot) {
         "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
-        "usage" -> gateway.usage?.bool("asking") == false
+        "usage" -> gateway.usage?.bool("is_known") == true
         "live" -> gateway.liveReady
         "changes", "files", "panel" -> gateway.panelReady
         "lock", "locked" -> false

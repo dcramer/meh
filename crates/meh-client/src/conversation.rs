@@ -726,16 +726,17 @@ impl<V: View> Conversation<V> {
             self.shows(board);
             return self.load();
         }
-        let after = kept.as_ref().map_or(0, Copy::seq);
+        let after = kept.as_ref().map_or(0, Copy::goes_on_from);
+        let was_here = kept.is_some();
         self.serve(link, thread, kept);
         self.waiting = Waiting::Loading;
         self.place = place;
         self.opens(|| Opening::of_thread(thread));
         if let Some(opening) = &mut self.opening {
-            opening.was_here(after > 0);
+            opening.was_here(was_here);
         }
         self.shows(board);
-        if after > 0 {
+        if was_here {
             self.load();
         }
         self.follow(thread, Since::Newest(after));

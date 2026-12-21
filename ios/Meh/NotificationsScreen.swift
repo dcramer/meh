@@ -29,6 +29,7 @@ struct NotificationHistory: Codable, Sendable {
     let days: [NotificationDay]
     let complete: Bool
     let canClear: Bool
+    let endsWith: String?
 }
 
 struct Bell: View {
@@ -101,7 +102,7 @@ struct NotificationsScreen: View {
         ForEach(gateway.unread) { line in
             NotificationRow(line: line) { go(line.thread) }
         }
-        if gateway.unread.isEmpty { Words(text: "Nothing new.") }
+        if gateway.unread.isEmpty { Words(text: gateway.nothingNew) }
         Button {
             showsAll = true
         } label: {
@@ -137,9 +138,8 @@ struct NotificationsScreen: View {
                     .id(history.days.reduce(0) { $0 + $1.lines.count })
                     .onAppear { gateway.tell(["ask": "older_history"]) }
                     .modifier(InList())
-            } else if history.days.isEmpty {
-                Words(text: "No notifications.")
             }
+            if let words = history.endsWith { Words(text: words) }
         }
     }
 }

@@ -155,10 +155,10 @@ fn each_step_and_subthread_is_beside_its_thread_in_the_order_they_began() {
             ],
         ),
     ]);
-    canvas.trails.insert(top, trail);
+    canvas.trails.insert(top, trail.into());
     let its = vec![part(5, "Prices", true)];
     let trail = asked(vec![ask(5, "A long prompt from the agent", its)]);
-    canvas.trails.insert(api, trail);
+    canvas.trails.insert(api, trail.into());
     assert_eq!(
         canvas.lines(),
         [
@@ -188,7 +188,7 @@ fn nothing_is_left_out_and_what_runs_is_read_first() {
     let last = canvas.has("The rest", Some(top), runs);
     let parts = (1..=60).map(|at| part(at, &format!("Step {at}"), at == 60));
     let trail = asked(vec![ask(1, "Build it", parts.collect())]);
-    canvas.trails.insert(top, trail);
+    canvas.trails.insert(top, trail.into());
     assert_eq!(canvas.nodes().len(), 1 + 32 + 1 + 60);
     let wants = canvas.seen(|seen| wants(seen, &canvas.boxes, None));
     assert_eq!((wants.len(), wants[0]), (33, last));
@@ -207,7 +207,7 @@ fn a_step_that_goes_on_after_a_message_stays_one_card() {
         ),
         ask(4, "Again", vec![part(4, "Land it", true)]),
     ]);
-    canvas.trails.insert(top, trail);
+    canvas.trails.insert(top, trail.into());
     assert_eq!(
         canvas.lines(),
         ["Checkout", "  Land it", "  Look", "  Land it"]
@@ -250,7 +250,7 @@ fn it_begins_at_whats_running_and_can_show_only_that() {
     let its = vec![part(1, "Old", false), part(2, "New", true)];
     canvas
         .trails
-        .insert(top, asked(vec![ask(1, "Build it", its)]));
+        .insert(top, asked(vec![ask(1, "Build it", its)]).into());
     let nodes = canvas.nodes();
     let ways = goes_to(&nodes);
     assert_eq!(titles(&nodes, &ways[4]), ["Checkout", "Failed", "New"]);
@@ -287,7 +287,7 @@ fn a_step_shows_what_it_changed_and_how_it_went() {
         status,
     };
     trail.plan = vec![step("One", PlanStatus::Doing)];
-    canvas.trails.insert(top, trail);
+    canvas.trails.insert(top, trail.into());
     let nodes = canvas.nodes();
     let edit = &nodes[1];
     assert_eq!(edit.kind, Kind::Edits);
@@ -319,7 +319,7 @@ fn it_can_show_how_things_were_earlier() {
         span(Spent::Asking, 3, 20),
         span(Spent::Working, 20, 21),
     ];
-    canvas.trails.insert(top, trail);
+    canvas.trails.insert(top, trail.into());
     let mut then = |minutes: f64| {
         canvas.at_ms = Some((minutes * MINUTE as f64) as u64);
         let nodes = canvas.nodes();

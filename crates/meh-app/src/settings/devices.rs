@@ -385,7 +385,8 @@ impl Shell {
         if its.is == DeviceIs::Offline {
             about.push(devices::since_when(&its, now));
         }
-        if let Some(load) = hub.loads.last_load(&hub.index, id) {
+        let report = hub.load(id).answer;
+        if let Some(load) = meh_client::load::last_load(&hub.index, id, report.as_deref()) {
             let cores = words::count(load.cores.into(), "core");
             about.push(format!("{cores} and {} of memory", load.memory_in_all()));
         }

@@ -175,6 +175,7 @@ private struct ViewHeard: Codable {
     let agentChoices: [AgentChoice]
     let news: RowState?
     let unread: [NotificationLine]
+    let nothingNew: String
     let history: NotificationHistory?
 }
 
@@ -280,6 +281,7 @@ final class Gateway {
     private(set) var models: [String: ChoiceList] = [:]
     private(set) var news: RowState?
     private(set) var unread: [NotificationLine] = []
+    private(set) var nothingNew = ""
     private(set) var history: NotificationHistory?
     var hasView = false
     var isSynced = false
@@ -694,6 +696,7 @@ final class Gateway {
         agentChoices = view.agentChoices
         news = view.news
         unread = view.unread
+        nothingNew = view.nothingNew
         history = view.history
         isSynced = view.synced
         hasView = true

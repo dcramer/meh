@@ -1,5 +1,6 @@
 use meh_client::{
     disk,
+    known::Seen,
     load::{self, ThreadLine},
     words::{bytes, clock, count},
 };
@@ -181,16 +182,30 @@ fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
     })
 }
 
-pub fn said(index: &Index, id: DeviceId, report: Option<&LoadReport>, now_ms: u64) -> Value {
-    let live = index.loads.get(&id);
-    let measured = report.map(|r| &r.load).filter(|load| load.cores > 0);
-    let load = live.or(measured);
-    let is_now = live.is_some();
+pub fn said(
+    index: &Index,
+    id: DeviceId,
+    seen: &Seen<LoadReport>,
+    as_of: Option<String>,
+    why_not: Option<String>,
+    now_ms: u64,
+) -> Value {
+    let report = seen.answer.as_deref();
+    let load = load::last_load(index, id, report);
+    let is_now = index.loads.contains_key(&id);
+    let as_of = as_of.filter(|_| is_now);
     let device = index.device(id);
     let meters: Vec<Value> = match load {
         Some(load) => [Short::Cpu, Short::Memory, Short::Disk]
             .into_iter()
-            .map(|what| meter(index, id, load, is_now, what))
+            .map(|what| {
+                let mut meter = meter(index, id, load, is_now, what);
+                if as_of.is_some() {
+                    meter["is_short"] = json!(false);
+                    meter["needs_you"] = json!(false);
+                }
+                meter
+            })
             .collect(),
         None => vec![],
     };
@@ -220,7 +235,9 @@ pub fn said(index: &Index, id: DeviceId, report: Option<&LoadReport>, now_ms: u6
         "device": id,
         "is_now": is_now,
         "opens_on": short_name(load::opens_on(&device)),
-        "running": running,
+        "beside": as_of.clone().or(running),
+        "is_old": as_of.is_some(),
+        "why_none": why_not.filter(|_| report.is_none()),
         "meters": meters,
         "cpu": cpu,
         "memory": memory,
@@ -233,6 +250,7 @@ pub fn said(index: &Index, id: DeviceId, report: Option<&LoadReport>, now_ms: u6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::known::Is;
     use meh_link::{
         disk::{Own, Taken},
         load::{Moment, Room, ThreadLoad},
@@ -241,6 +259,14 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
     const NOW: u64 = 1_797_300_000_000;
+
+    fn seen(report: Option<LoadReport>) -> Seen<LoadReport> {
+        Seen {
+            answer: report.map(Into::into),
+            at_ms: NOW,
+            is: Is::Current,
+        }
+    }
 
     #[test]
     fn live_meters_show_even_without_a_full_report() {
@@ -263,13 +289,20 @@ mod tests {
                 most_turns: 8,
             },
         );
-        let value = said(&index, id, None, NOW);
+        let value = said(&index, id, &seen(None), None, None, NOW);
         assert_eq!(value["heard"], "device_load");
-        assert_eq!(value["running"], "0 of 8 agents running");
+        assert_eq!(value["beside"], "0 of 8 agents running");
         assert_eq!(value["meters"].as_array().unwrap().len(), 3);
         assert_eq!(value["meters"][0]["value"], "42%");
         assert_eq!(value["meters"][1]["value"], "18 GB left");
         assert_eq!(value["cpu"], Value::Null);
+
+        let [as_of, why] = ["As of 5 minutes ago", "Can't reach atlas."].map(|it| Some(it.into()));
+        let value = said(&index, id, &seen(None), as_of, why, NOW);
+        assert_eq!(value["beside"], "As of 5 minutes ago");
+        assert_eq!(value["is_old"], true);
+        assert_eq!(value["meters"][0]["value"], "42%");
+        assert_eq!(value["why_none"], "Can't reach atlas.");
     }
 
     #[test]
@@ -314,7 +347,7 @@ mod tests {
             }),
             ..LoadReport::default()
         };
-        let value = said(&index, id, Some(&report), NOW);
+        let value = said(&index, id, &seen(Some(report)), None, None, NOW);
         assert_eq!(value["cpu"]["has_data"], true);
         assert_eq!(value["memory"]["has_data"], true);
         assert_eq!(value["disk"]["title"], "Used by meh");

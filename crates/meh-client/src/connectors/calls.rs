@@ -9,6 +9,7 @@ use meh_link::{
     shared::Whose,
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use serde::Serialize;
 
 pub const FEW: usize = 5;
 
@@ -29,7 +30,7 @@ impl Call {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Called {
     by_the_gateway: Option<u64>,
     on: Vec<(DeviceId, Option<u64>, bool)>,

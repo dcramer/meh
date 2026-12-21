@@ -26,11 +26,9 @@ struct Usage: Codable, Sendable {
 
     let period: String
     let profiles: [Profile]
-    let total: String?
+    let says: String
+    let isKnown: Bool
     let days: [Day]
-    let without: String?
-    let asking: Bool
-    let problem: String?
 }
 
 struct UsageScreen: View {
@@ -173,7 +171,7 @@ private struct Total: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(words)
+            Text(usage.says)
                 .font(.control)
                 .foregroundStyle(look.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -181,13 +179,6 @@ private struct Total: View {
         }
         .padding(.vertical, 6)
         .named("Total")
-    }
-
-    private var words: String {
-        guard let total = usage.total else {
-            return usage.asking ? "Asking your gateway" : usage.problem ?? "Your gateway keeps these numbers."
-        }
-        return usage.without.map { "\(total), without \($0)" } ?? total
     }
 
     private var most: Double { usage.days.map(\.tokens).max() ?? 0 }

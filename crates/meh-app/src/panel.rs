@@ -53,7 +53,6 @@ use gpui_kit::{
 };
 use meh_client::{
     conversation::Waiting,
-    link::Link,
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens, ScreenRef},
@@ -65,7 +64,6 @@ use meh_link::api::{
     OnScreen,
     settings::Change,
     threads::{KeepNote, ListPanels, UsePanel, WatchFolder},
-    usage::{GetThreadUsage, ThreadUsed},
 };
 use meh_proto::{
     content::Block,
@@ -87,6 +85,7 @@ use std::{
 
 const TERMINAL: &str = "terminal";
 const AROUND: f32 = 16.;
+const WATCHES_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const WAITS_TO_HEAR: Duration = Duration::from_millis(600);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -138,7 +137,6 @@ pub struct Side {
     asking: Option<Task<()>>,
     waiting: bool,
     fields: InputsInView,
-    used: BTreeMap<ThreadId, ThreadUsed>,
     prints: BTreeSet<String>,
     details_scroll: ScrollHandle,
     doing: Option<Button>,
@@ -348,7 +346,8 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        self.ask_what_was_used(thread, &link, window, cx);
+        self.hub
+            .update(cx, |hub, _| hub.board.looks_at_thread_usage(thread));
         self.wait_to_hear(thread, window, cx);
         let asked = link.ask(ListPanels { thread });
         self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
@@ -382,20 +381,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    fn ask_what_was_used(
-        &self,
-        thread: ThreadId,
-        link: &Link,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let asked = link.ask(GetThreadUsage { thread });
-        self.ask_either(asked, window, cx, move |shell, used, _, _| match used {
-            Ok(used) => drop(shell.side.used.insert(thread, used)),
-            Err(why) => tracing::warn!("couldn't ask what a thread used: {why}"),
-        });
     }
 
     fn shut_what_the_device_lacks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -476,9 +461,14 @@ impl Shell {
             watched: watched.clone(),
         };
         let watching = cx.spawn_in(window, async move |shell, cx| {
+            let mut has_missed_some = false;
             let has_changed = loop {
                 match link.ask(watch.clone()).await {
-                    Ok(false) => {}
+                    Ok(false) if !has_missed_some => {}
+                    Err(error) if error.is_no_answer() => {
+                        has_missed_some = true;
+                        cx.background_executor().timer(WATCHES_AGAIN_AFTER).await;
+                    }
                     ended => break ended.is_ok(),
                 }
             };
@@ -553,6 +543,10 @@ impl Shell {
             return;
         };
         self.follow_trial(window, cx);
+        if self.is_side_open() {
+            self.hub
+                .update(cx, |hub, _| hub.board.wants_thread_usage(thread));
+        }
         let hub = self.hub.read(cx);
         let worker = hub.index.threads.get(&thread).map(|listed| listed.worker);
         let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());

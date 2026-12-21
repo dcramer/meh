@@ -94,11 +94,11 @@ impl Tools {
     }
 }
 
-impl From<ConnectorTools> for Tools {
-    fn from(its: ConnectorTools) -> Self {
+impl From<&ConnectorTools> for Tools {
+    fn from(its: &ConnectorTools) -> Self {
         Self {
-            sum: its.sum,
-            all: its.tools.into_iter().map(Tool::from).collect(),
+            sum: its.sum.clone(),
+            all: its.tools.iter().cloned().map(Tool::from).collect(),
             left_out: its.left_out,
         }
     }
@@ -202,13 +202,13 @@ mod tests {
     fn tools(tools: Vec<ConnectorTool>) -> Tools {
         let sum = "a".into();
         let left_out = 0;
-        ConnectorTools {
+        (&ConnectorTools {
             sum,
             tools,
             left_out,
             skills: vec![],
-        }
-        .into()
+        })
+            .into()
     }
 
     #[test]

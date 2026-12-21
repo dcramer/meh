@@ -7,21 +7,18 @@ use meh_client::{
     answers::Answer,
     asks::{self, About, Ask},
     board::{Board, Happened, Notice, Problem, Stores},
-    cache::{Cache, Shelf, pack, unpack},
     changes::Change,
     compose,
-    copies::{Copies, INDEX_BYTES, Limits},
+    copies::{Copies, Limits},
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
-    load::Reports,
     look::Theme,
     mock::{Mock, Pacing, Scenario},
     notifications,
     reach::Reach,
     settings::Wanted,
     to_thread::ToThread,
-    usage::{Statistics, each_day_kept},
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -32,7 +29,6 @@ use meh_desktop::{
 use meh_link::{
     api::{
         News, Why,
-        devices::GetLoad,
         members::{SettleQuestion, TurnAway},
         notifications::SayHere,
         settings::Change as Setting,
@@ -41,7 +37,6 @@ use meh_link::{
     concern::Concern,
     keys::DeviceKey,
     pairing::DeviceKind,
-    release::VERSION,
     shared::advanced::Advanced,
 };
 use meh_proto::id::{DeviceId, MessageId, QuestionId, ThreadId};
@@ -74,7 +69,6 @@ pub enum HubEvent {
 
 const APPROVE: &str = "approve";
 pub const NOT_MINE: &str = "not mine";
-const INDEX_KEPT_EVERY: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Said {
@@ -98,12 +92,7 @@ pub struct Hub {
     network: Network,
     pub board: Board,
     hearing: Option<Task<()>>,
-    cache: Cache,
-    kept_index: Shelf,
-    keeping_index: Option<Task<()>>,
     pub copies: Copies,
-    pub usage: Statistics,
-    pub loads: Reports,
     pub(crate) icons: Icons,
     pub(crate) packages: Packages,
     crowd: Option<Crowd>,
@@ -161,6 +150,11 @@ fn ring(tag: Tag, title: String, text: &str, cx: &App) {
     });
 }
 
+fn copies(stores: &Stores) -> Copies {
+    let limits = Limits::within(Advanced::USUAL.app_cache_bytes);
+    Copies::on_disk(limits, &stores.cache)
+}
+
 impl Hub {
     pub fn start(cx: &mut App) -> anyhow::Result<Entity<Self>> {
         let folder = Folder::usual();
@@ -172,10 +166,15 @@ impl Hub {
         folder.save(&prefs)?;
         prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
-        let cache = Cache::open(&folder.0.join("cache"), VERSION)?;
+        let crowd = Crowd::pretended();
+        let stores = match crowd {
+            Some(_) => Stores::memory(),
+            None => Stores::open(&folder.0)?,
+        };
+        let copies = copies(&stores);
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
-        let (board, mut happened) = Board::new(Stores::open(&folder.0));
+        let (board, mut happened) = Board::new(stores);
         let hub = cx.new(|_| Self {
             folder,
             mock: None,
@@ -185,15 +184,10 @@ impl Hub {
             network,
             board,
             hearing: None,
-            copies: Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache),
-            usage: Statistics::on_disk(&cache),
-            loads: Reports::on_disk(&cache),
+            copies,
             icons: Icons::default(),
             packages: Packages::default(),
-            kept_index: cache.shelf("index", INDEX_BYTES),
-            keeping_index: None,
-            cache,
-            crowd: Crowd::pretended(),
+            crowd,
             status: Status::Connecting,
             updates,
             speech,
@@ -230,7 +224,8 @@ impl Hub {
                 }
             }));
             if let Some(paired) = hub.prefs.paired.clone() {
-                hub.show_kept_index();
+                hub.board.recalls();
+                hub.limit_copies();
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
@@ -257,10 +252,11 @@ impl Hub {
             prefs.window.bounds = Some([0., 0., width, height]);
         }
         let network = Network::start()?;
-        let cache = Cache::memory();
         let updates = AppUpdates::new(None);
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
-        let (board, mut happened) = Board::new(Stores::memory());
+        let stores = Stores::memory();
+        let copies = copies(&stores);
+        let (board, mut happened) = Board::new(stores);
         let link = mock.link(network.handle());
         let mut following = link.follow();
         let hub = cx.new(|_| Self {
@@ -272,14 +268,9 @@ impl Hub {
             network,
             board,
             hearing: None,
-            copies: Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache),
-            usage: Statistics::on_disk(&cache),
-            loads: Reports::on_disk(&cache),
+            copies,
             icons: Icons::default(),
             packages: Packages::default(),
-            kept_index: cache.shelf("index", INDEX_BYTES),
-            keeping_index: None,
-            cache,
             crowd: None,
             status: Status::Connecting,
             updates,
@@ -335,11 +326,9 @@ impl Hub {
     pub fn enter_mock(&mut self, scenario: Scenario, cx: &mut Context<Self>) {
         let mock = Mock::new(scenario, Pacing::Interactive);
         let paired = mock.paired().clone();
-        let cache = Cache::memory();
         self.mock = Some(mock.clone());
         self.following = None;
         self.saving = None;
-        self.keeping_index = None;
         self.updates = AppUpdates::new(None);
         self.crowd = None;
         self.hosted_here = false;
@@ -358,12 +347,9 @@ impl Hub {
         prefs.window = window;
         prefs.welcomed = true;
         self.prefs = prefs;
-        self.copies = Copies::on_disk(Limits::within(Advanced::USUAL.app_cache_bytes), &cache);
-        self.usage = Statistics::on_disk(&cache);
-        self.loads = Reports::on_disk(&cache);
-        self.kept_index = cache.shelf("index", INDEX_BYTES);
-        self.cache = cache;
-        self.board.swap_stores(Stores::memory());
+        let stores = Stores::memory();
+        self.copies = copies(&stores);
+        self.board.swap_stores(stores);
         let link = mock.link(self.network.handle());
         let mut following = link.follow();
         self.board.connects(link);
@@ -627,7 +613,6 @@ impl Hub {
                 if has_icons {
                     self.bring_icons(cx);
                 }
-                self.keep_index_soon(cx);
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
@@ -636,7 +621,6 @@ impl Hub {
                     meh_telemetry::happened("lose the gateway").tell();
                 }
                 self.status = Status::Offline(why);
-                self.keep_index();
                 self.start_here(cx);
             }
             Told::Refused(why) => {
@@ -647,6 +631,7 @@ impl Hub {
             Told::Suspended(_) if self.status == Status::Suspended => {}
             Told::Suspended(_) => {
                 self.status = Status::Suspended;
+                self.board.forgets_what_it_knew();
                 self.forget_copies();
             }
             Told::TooOld => {
@@ -678,83 +663,13 @@ impl Hub {
     }
 
     fn forget_copies(&mut self) {
-        self.keeping_index = None;
         self.copies.forget();
-        self.usage.forget();
-        self.loads.forget();
         self.forget_icons();
         self.forget_packages();
-        self.cache.clear();
-    }
-
-    pub fn ask_usage(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.link.clone() else {
-            return;
-        };
-        let Some(asked) = self.usage.ask() else {
-            return;
-        };
-        cx.spawn(async move |hub, cx| {
-            let answer = link.ask(each_day_kept(meh_client::now_ms())).await;
-            let _ = hub.update(cx, |hub, cx| {
-                let answer = answer.map_err(|error| hub.why(&error));
-                hub.usage.answered(asked, answer);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn ask_load(&mut self, id: DeviceId, cx: &mut Context<Self>) {
-        let asked = self.loads.ask(id);
-        let Some(link) = self.link.clone() else {
-            return;
-        };
-        cx.spawn(async move |hub, cx| {
-            let Ok(report) = link.ask(GetLoad { device: id }).await else {
-                return;
-            };
-            let _ = hub.update(cx, |hub, cx| {
-                hub.loads.answered(asked, id, report);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn show_kept_index(&mut self) {
-        let kept = self.kept_index.get("index");
-        if let Some(kept) = kept.and_then(|kept| unpack(&kept)) {
-            self.board.knew(kept);
-            self.limit_copies();
-        }
-    }
-
-    fn keep_index_soon(&mut self, cx: &mut Context<Self>) {
-        if self.is_mock() || self.keeping_index.is_some() || self.crowd.is_some() {
-            return;
-        }
-        self.keeping_index = Some(cx.spawn(async move |hub, cx| {
-            cx.background_executor().timer(INDEX_KEPT_EVERY).await;
-            let _ = hub.update(cx, |hub, _| hub.keep_index());
-        }));
-    }
-
-    fn keep_index(&mut self) {
-        if self.is_mock() || self.keeping_index.take().is_none() {
-            return;
-        }
-        let mut index = self.board.index.beneath(|index| index.clone());
-        index.threads.retain(|_, listed| listed.summary.seq > 0);
-        if let Some(packed) = pack(&index) {
-            self.kept_index.put("index", packed);
-        }
     }
 
     pub fn finish_keeping(&mut self) {
-        self.keep_index();
         self.board.finish_keeping();
-        self.cache.flush();
     }
 
     pub fn went_back(&mut self, message: MessageId, cx: &mut Context<Self>) {

@@ -1,5 +1,6 @@
 use crate::profiles;
 use meh_client::{
+    board::Board,
     devices,
     extensions::Pages,
     notifications::{self, History, Line},
@@ -89,13 +90,13 @@ fn lines(all: Vec<Line>) -> Vec<Value> {
 }
 
 pub fn build(
-    index: &Index,
+    board: &Board,
     own: DeviceId,
     showing: &sidebar::Showing,
     history: Option<&History>,
     synced: bool,
 ) -> Value {
-    let now = now_ms();
+    let (index, now) = (&*board.index, now_ms());
     let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
@@ -115,7 +116,7 @@ pub fn build(
                         "title": row.title,
                         "state": state(row.state),
                         "for_you": row.state.is_for_you(),
-                        "working": row.is_working,
+                        "working": row.is_working && synced,
                         "says": row.says,
                         "branches_go_on": row.branches_go_on,
                         "project": row.project,
@@ -226,13 +227,15 @@ pub fn build(
         "agent_choices": agent_choices,
         "news": notifications::news(index).map(state),
         "unread": lines(notifications::unread(index, now)),
+        "nothing_new": board.nothing_new(),
         "history": history.map(|all| {
             let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
+            let ends_with = all.ends_with(board, days.is_empty());
             let days = days.into_iter();
             let days = days.map(|day| json!({"name": day.name, "lines": lines(day.lines)}));
             let days: Vec<_> = days.collect();
-            json!({"days": days, "complete": all.is_complete(), "can_clear": can_clear})
+            json!({"days": days, "complete": all.is_complete(), "can_clear": can_clear, "ends_with": ends_with})
         }),
     })
 }
@@ -240,6 +243,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::board::Stores;
     use meh_link::api::{Listed, WorkerInfo};
     use meh_proto::{
         event::PrStatus,
@@ -249,6 +253,12 @@ mod tests {
     use std::path::Path;
 
     const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
+
+    fn board(index: &Index) -> Board {
+        let (mut board, _) = Board::new(Stores::memory());
+        board.index.beneath(|its| its.clone_from(index));
+        board
+    }
 
     fn has_drawing(icon: &str) -> bool {
         let at = format!("{ICONS}/{icon}.imageset/{icon}.svg");
@@ -289,7 +299,7 @@ mod tests {
             open: Some(child),
             ..sidebar::Showing::default()
         };
-        let view = build(&index, DeviceId::made_at(9), &showing, None, true);
+        let view = build(&board(&index), DeviceId::made_at(9), &showing, None, true);
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows[0]["branches_go_on"], json!([]));
         assert_eq!(rows[0]["working"], false);
@@ -309,7 +319,7 @@ mod tests {
         index.workers.insert(worker, WorkerInfo::default());
         let its = |index: &Index| {
             let showing = sidebar::Showing::default();
-            let view = build(index, DeviceId::made_at(9), &showing, None, true);
+            let view = build(&board(index), DeviceId::made_at(9), &showing, None, true);
             let thread = &view["threads"][id.to_string()];
             ["is_there", "worker_state"].map(|what| thread[what].clone())
         };
@@ -331,7 +341,7 @@ mod tests {
             });
             index.threads.insert(id, listed);
             let showing = sidebar::Showing::default();
-            let view = build(&index, DeviceId::made_at(9), &showing, None, true);
+            let view = build(&board(&index), DeviceId::made_at(9), &showing, None, true);
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));

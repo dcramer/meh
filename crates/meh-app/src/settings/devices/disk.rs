@@ -65,9 +65,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let report = hub.loads.of(id)?;
+        let report = hub.load(id).answer?;
         let name_of = |id: &str| self.extension_name(id, cx);
-        let its = disk::cleaned_up(&hub.index, report, name_of, meh_client::now_ms())?;
+        let its = disk::cleaned_up(&hub.index, &report, name_of, meh_client::now_ms())?;
         let freed = ui::quiet(its.freed, cx);
         let rows = thread_list("cleaned-up", its.newest, cx);
         Some(section_with("Cleaned up", freed, rows))

@@ -23,8 +23,6 @@ const BEYOND_THE_EDGES: Pixels = px(400.);
 const LOADS_BEFORE_THE_END: usize = 12;
 const SEVERAL: &str = "several ";
 const DOOR: &str = "door ";
-const NOTHING: &str = "Nothing new.";
-const NOTHING_AT_ALL: &str = "No notifications.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tag {
@@ -73,14 +71,13 @@ pub struct Popover {
 enum Row {
     Day(String),
     Line(Line),
-    Words(&'static str),
+    Words(String),
 }
 
 pub struct AllNotifications {
     history: History,
     rows: Vec<Row>,
     drawn_rows: ListState,
-    is_loading: bool,
 }
 
 impl AllNotifications {
@@ -89,19 +86,16 @@ impl AllNotifications {
             history: History::default(),
             rows: vec![],
             drawn_rows: ListState::new(0, ListAlignment::Top, BEYOND_THE_EDGES),
-            is_loading: false,
         }
     }
 
-    fn show(&mut self, days: Vec<Day>) {
+    fn show(&mut self, days: Vec<Day>, ends_with: Option<String>) {
         let mut rows = vec![];
         for day in days {
             rows.push(Row::Day(day.name));
             rows.extend(day.lines.into_iter().map(Row::Line));
         }
-        if rows.is_empty() && self.history.is_complete() {
-            rows.push(Row::Words(NOTHING_AT_ALL));
-        }
+        rows.extend(ends_with.map(Row::Words));
         if rows.len() != self.rows.len() {
             let before = self.drawn_rows.logical_scroll_top();
             self.drawn_rows.reset(rows.len());
@@ -221,7 +215,8 @@ impl Shell {
             .track_scroll(&popover.scroll)
             .children(rows)
             .when(is_empty, |rows| {
-                rows.child(ui::quiet(NOTHING, cx).px(px(9.)).py(px(12.)))
+                let words = self.hub.read(cx).nothing_new();
+                rows.child(ui::quiet(words, cx).px(px(9.)).py(px(12.)))
             });
         let all = div()
             .id("show-all")
@@ -469,45 +464,24 @@ impl Shell {
             .into_any_element()
     }
 
-    pub fn arrive_at_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn arrive_at_notifications(&mut self, cx: &mut Context<Self>) {
         self.fields.notifications = Some(AllNotifications::new());
-        self.hub.update(cx, |hub, cx| hub.see_notifications(cx));
-        self.load_notifications(window, cx);
-    }
-
-    pub fn learn_notifications(&mut self, cx: &App) {
-        let now = meh_client::now_ms();
-        let index = &self.hub.read(cx).index;
-        if let Some(all) = &mut self.fields.notifications {
-            all.history.learn(&index.notifications, now);
-            let days = all.history.days(index, now);
-            all.show(days);
-        }
-    }
-
-    fn load_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(link) = self.hub.read(cx).link.clone() else {
-            return;
-        };
-        let Some(all) = self.fields.notifications.as_mut() else {
-            return;
-        };
-        let Some(older) = all.history.wants().filter(|_| !all.is_loading) else {
-            return;
-        };
-        all.is_loading = true;
-        let asked = link.ask(older);
-        let what = "Couldn't load notifications";
-        self.ask_either(asked, window, cx, move |shell, page, _, cx| {
-            if let Some(all) = &mut shell.fields.notifications {
-                all.is_loading = false;
-                match page {
-                    Ok(page) => all.history.add(page),
-                    Err(why) => return shell.failed(what, &why, cx),
-                }
-            }
-            shell.learn_notifications(cx);
+        self.hub.update(cx, |hub, cx| {
+            hub.see_notifications(cx);
+            hub.board.looks_at_notifications();
         });
+    }
+
+    pub fn follow_notifications(&mut self, cx: &mut Context<Self>) {
+        let now = meh_client::now_ms();
+        if let Some(all) = &mut self.fields.notifications {
+            self.hub
+                .update(cx, |hub, _| all.history.follow(&mut hub.board, now));
+            let hub = self.hub.read(cx);
+            let days = all.history.days(&hub.index, now);
+            let ends_with = all.history.ends_with(hub, days.is_empty());
+            all.show(days, ends_with);
+        }
     }
 
     fn render_history_row(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -515,8 +489,11 @@ impl Shell {
             return Empty.into_any_element();
         };
         if at + LOADS_BEFORE_THE_END > all.rows.len() && !all.history.is_complete() {
-            cx.defer_in(window, |shell, window, cx| {
-                shell.load_notifications(window, cx);
+            cx.defer_in(window, |shell, _, cx| {
+                if let Some(all) = &mut shell.fields.notifications {
+                    all.history.reach_back();
+                    shell.follow_notifications(cx);
+                }
             });
         }
         let content = match all.rows.get(at) {
@@ -531,7 +508,7 @@ impl Shell {
                 .mx(px(-9.))
                 .child(self.render_notification(line, false, cx))
                 .into_any_element(),
-            Some(Row::Words(words)) => ui::quiet(*words, cx).py(px(8.)).into_any_element(),
+            Some(Row::Words(words)) => ui::quiet(words.clone(), cx).py(px(8.)).into_any_element(),
             None => return Empty.into_any_element(),
         };
         centred(div().child(content)).into_any_element()

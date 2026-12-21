@@ -49,7 +49,7 @@ pub struct Fields {
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
-    pub extensions: extensions::Seen,
+    pub extensions: extensions::State,
     pub its_view: extensions::ItsView,
     pub in_view: InputsInView,
     pub is_getting_a_report: bool,
@@ -120,10 +120,9 @@ impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::Settings(Page::Profiles) => {
-                self.hub.update(cx, Hub::ask_usage);
-                self.look_for_offers_early(cx);
+                self.hub.update(cx, |hub, _| hub.board.looks_at_usage());
             }
-            At::Profile(_) => self.hub.update(cx, Hub::ask_usage),
+            At::Profile(_) => self.hub.update(cx, |hub, _| hub.board.looks_at_usage()),
             At::Device(id) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
@@ -134,37 +133,63 @@ impl Shell {
                 self.fields.searches.remove(connectors::FOUND);
                 self.fields.searches.remove(connectors::ADDING);
                 self.hub.update(cx, Hub::look_for_icons);
-                self.look_for_offers(cx);
+                let is_for = &self.fields.connectors.adds_to;
+                self.hub
+                    .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) | At::ExtensionSettings(_) => {
                 self.fields.searches.remove(connectors::SKILLS);
-                self.learn_page(cx);
-                self.learn_tools(cx);
-                self.learn_calls(cx);
             }
             At::ConnectorCalls(_) => self.arrive_at_calls(cx),
-            At::ConnectorTools(_) => {
-                self.start_searching_tools(window, cx);
-                self.learn_page(cx);
-                self.learn_tools(cx);
-            }
-            At::Notifications => self.arrive_at_notifications(window, cx),
+            At::ConnectorTools(_) => self.start_searching_tools(window, cx),
+            At::Notifications => self.arrive_at_notifications(cx),
             At::Licenses => {
                 let shell = cx.weak_entity();
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
             At::Settings(Page::Extensions) => {
-                self.look_for_offers_early(cx);
-                self.look_at_offered_extensions(cx);
-            }
-            At::Settings(_) => {
-                self.look_for_offers_early(cx);
-                self.look_at_offered_extensions_early(cx);
+                self.hub
+                    .update(cx, |hub, _| hub.board.looks_for_extensions());
             }
             _ => {}
         }
+        self.follow_whats_shown(cx);
+    }
+
+    pub fn follow_whats_shown(&mut self, cx: &mut Context<Self>) {
+        let (at, is_for) = (self.at, &self.fields.connectors.adds_to);
+        let extensions_of_ms = self.hub.update(cx, |hub, _| {
+            let board = &mut hub.board;
+            match at {
+                At::Settings(Page::Profiles) | At::Profile(_) => board.wants_usage(),
+                At::Device(id) => board.wants_load(id),
+                _ => {}
+            }
+            let is_in_settings = matches!(at, At::Settings(_));
+            if at.offers_connectors() || is_in_settings && board.offers(is_for).answer.is_none() {
+                board.wants_offers(is_for);
+            }
+            let has_extensions = board.offered_extensions().answer.is_some();
+            if at == At::Settings(Page::Extensions) || is_in_settings && !has_extensions {
+                board.wants_offered_extensions();
+            }
+            if let Some(id) = at.whose() {
+                board.wants_connector(id);
+                match at {
+                    At::ConnectorTools(_) => {}
+                    At::ConnectorCalls(_) => board.wants_all_calls(id),
+                    _ => board.wants_recent_calls(id),
+                }
+            }
+            board.offered_extensions().at_ms
+        });
+        self.fields.extensions.follow(extensions_of_ms);
+        if let Some(id) = at.whose() {
+            self.follow_tools(id, cx);
+        }
+        self.follow_notifications(cx);
     }
 
     pub fn change(&self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {

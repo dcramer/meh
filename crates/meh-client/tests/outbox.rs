@@ -6,6 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     answers,
     board::{self, Board, Changed, Happened, Stores},
+    known::Is,
     link::{Following, Link, Told},
     now_ms,
     outbox::{self, Before, Gone, NotSent, Notice, Outbox, Outcome, To, is_starting},
@@ -644,7 +645,7 @@ struct Driven<'a> {
 
 impl<'a> Driven<'a> {
     fn open(atlas: &'a Atlas, link: Link, home: &Path) -> Self {
-        Self::open_with(atlas, link, Stores::open(home))
+        Self::open_with(atlas, link, Stores::open(home).unwrap())
     }
 
     fn open_with(atlas: &'a Atlas, link: Link, stores: Stores) -> Self {
@@ -854,7 +855,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
     }
     let stores = Stores {
         outbox,
-        ..Stores::open(&home)
+        ..Stores::open(&home).unwrap()
     };
     let mut driven = Driven::open_with(&atlas, link, stores);
     driven.until("only one is left", |it| {
@@ -1114,13 +1115,13 @@ fn what_you_changed_offline_arrives_after_a_quit() {
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
     });
-    let knew = Index::clone(&driven.board.index);
     driven.is_cut_off();
     driven.board.tell(rename(thread, "Mine"));
     driven.board.tell(archive(thread));
     driven.board.change(named(&atlas, "web"));
+    driven.board.finish_keeping();
     let mut driven = driven.quits_and_opens(&home);
-    driven.board.knew(knew);
+    driven.board.recalls();
     let is_changed = |index: &Index| {
         let summary = &index.threads[&thread].summary;
         let is_named = its_name(&atlas, index).as_deref() == Some("web");
@@ -1130,11 +1131,47 @@ fn what_you_changed_offline_arrives_after_a_quit() {
     assert!(!is_changed(&atlas.index()));
     atlas.is_back();
     driven.until("it arrives", |_| is_changed(&atlas.index()));
-    driven.until("nothing is left", |it| {
-        it.board.finish_keeping();
-        !queue::file(&home).exists()
-    });
+    driven.until("nothing is left", |_| !queue::file(&home).exists());
     assert_eq!(driven.said, []);
+}
+
+#[test]
+fn what_a_screen_knew_is_there_after_a_quit_and_asked_again_when_its_back() {
+    let atlas = Atlas::new();
+    let App { link, home, .. } = App::new(&atlas);
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| !it.board.index.workers.is_empty());
+    driven.board.wants_usage();
+    assert_eq!(driven.board.usage().is, Is::Coming);
+    assert!(driven.board.usage().answer.is_none());
+    driven.until("it's known", |it| it.board.usage().is == Is::Current);
+    let known_ms = driven.board.usage().at_ms;
+
+    driven.is_cut_off();
+    driven.board.finish_keeping();
+    let mut driven = driven.quits_and_opens(&home);
+    driven.board.recalls();
+    driven.board.wants_usage();
+    let usage = driven.board.usage();
+    assert!(usage.answer.is_some());
+    assert_eq!(usage.at_ms, known_ms);
+    let says_nothing_new = |it: &Driven| it.board.nothing_new() == "Nothing new.";
+    assert!(!says_nothing_new(&driven), "it hasn't asked yet");
+    driven.until("it says how old it is", |it| {
+        it.board.usage().as_of().is_some()
+    });
+    assert!(!says_nothing_new(&driven));
+    let missing = driven.board.offered_extensions();
+    assert!(missing.answer.is_none());
+    assert_eq!(missing.is, Is::Unreachable);
+    assert!(driven.board.why_not(&missing.is).is_some());
+
+    atlas.is_back();
+    driven.until("it's online", |it| it.is_online);
+    assert!(says_nothing_new(&driven));
+    driven.board.wants_usage();
+    driven.until("it's asked again", |it| it.board.usage().is == Is::Current);
+    assert!(driven.board.usage().at_ms > known_ms);
 }
 
 #[test]

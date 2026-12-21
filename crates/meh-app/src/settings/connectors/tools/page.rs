@@ -77,12 +77,12 @@ impl Shell {
         let Some(it) = connectors::row_of(index, id) else {
             return Empty.into_any_element();
         };
-        let page = self.fields.connectors.page.of(id).unwrap_or_default();
+        let page = self.hub.read(cx).connector(id).unwrap_or_default();
         let used = match it.has_answered {
             true => connectors::used(&page),
             false => String::new(),
         };
-        let tools = self.fields.connectors.tools.of(id, &page);
+        let tools = self.fields.connectors.tools.of(&page);
         let kinds = tools.kinds();
         let only = Some(self.fields.connectors.tools.only);
         let only = only.filter(|only| kinds.contains(only)).unwrap_or_default();

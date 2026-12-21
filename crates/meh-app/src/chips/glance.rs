@@ -135,7 +135,8 @@ impl Shell {
             return None;
         }
         let now = meh_client::now_ms();
-        let past = hub.usage.known();
+        let past = hub.usage().answer;
+        let past = past.as_deref();
         let readings = past.and_then(|past| past.readings.get(&id));
         let limits = limits::limits(index, id, readings.map_or(&[], Vec::as_slice), now);
         let spent = past.and_then(|past| usage::spent(index, &past.used, id, now));

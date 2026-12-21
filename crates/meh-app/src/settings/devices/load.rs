@@ -11,6 +11,7 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    known::Seen,
     load::{self, ThreadLine},
     words::bytes,
 };
@@ -105,6 +106,13 @@ pub(super) fn thread_list(
     rows.collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Numbers {
+    Unknown,
+    Old,
+    Live,
+}
+
 impl Shell {
     pub fn follow_load(&mut self, id: DeviceId, cx: &mut Context<Self>) {
         if self.fields.meter.is_none_or(|(device, _)| device != id) {
@@ -116,7 +124,7 @@ impl Shell {
                 let asked = shell.update(cx, |shell, cx| {
                     let is_there = shell.at == At::Device(id);
                     if is_there {
-                        shell.hub.update(cx, |hub, cx| hub.ask_load(id, cx));
+                        shell.hub.update(cx, |hub, _| hub.board.looks_at_load(id));
                     }
                     is_there
                 });
@@ -135,12 +143,19 @@ impl Shell {
 
     pub(super) fn render_load(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let load = hub.loads.last_load(&hub.index, id)?.clone();
-        let is_now = hub.index.loads.contains_key(&id);
-        let turns = is_now.then(|| load::agents_running(&hub.index, id, &load));
+        let report = hub.load(id);
+        let load = load::last_load(&hub.index, id, report.answer.as_deref())?.clone();
+        let as_of = hub.as_of();
+        let numbers = match hub.index.loads.contains_key(&id) {
+            false => Numbers::Unknown,
+            true if as_of.is_some() => Numbers::Old,
+            true => Numbers::Live,
+        };
+        let turns = (numbers == Numbers::Live).then(|| load::agents_running(&hub.index, id, &load));
+        let beside = as_of.filter(|_| numbers == Numbers::Old).or(turns);
         let shown = self.meter_of(id);
         let meters = [Short::Cpu, Short::Memory, Short::Disk];
-        let meters = meters.map(|what| self.meter(id, what, &load, is_now, cx));
+        let meters = meters.map(|what| self.meter(id, what, &load, numbers, cx));
         let card = panel(cx)
             .id("load")
             .flex_col()
@@ -148,9 +163,9 @@ impl Shell {
             .gap(px(0.))
             .p(px(6.))
             .child(segments(meters, cx).w_full())
-            .child(self.render_pane(id, shown, &load, is_now, cx));
-        let turns = ui::quiet(turns.unwrap_or_default(), cx);
-        Some(section_with("Load", turns, [card]))
+            .child(self.render_pane(&report, shown, &load, numbers, cx));
+        let beside = ui::quiet(beside.unwrap_or_default(), cx);
+        Some(section_with("Load", beside, [card]))
     }
 
     fn meter(
@@ -158,16 +173,21 @@ impl Shell {
         id: DeviceId,
         what: Short,
         load: &Load,
-        is_now: bool,
+        numbers: Numbers,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
         let on = self.meter_of(id) == what;
         let its = self.hub.read(cx).index.device(id).into_owned();
         let (name, left, note) = meter(load, what);
-        let says = is_now.then(|| says(load, what));
-        let is_short = is_now && its.is_short_of(what);
-        let level = if is_short { look.text } else { look.quiet };
+        let is_known = numbers != Numbers::Unknown;
+        let says = is_known.then(|| says(load, what));
+        let is_short = numbers == Numbers::Live && its.is_short_of(what);
+        let level = match numbers {
+            Numbers::Live if is_short => look.text,
+            Numbers::Live | Numbers::Old => look.quiet,
+            Numbers::Unknown => look.faint,
+        };
         let track = if on == look.dark {
             look.bar
         } else {
@@ -190,8 +210,9 @@ impl Shell {
             .text_right()
             .whitespace_nowrap()
             .font_weight(FontWeight::SEMIBOLD)
+            .when(numbers == Numbers::Old, |it| it.text_color(look.quiet))
             .children(number);
-        let note = if is_now || what != Short::Cpu {
+        let note = if is_known || what != Short::Cpu {
             note
         } else {
             String::new()
@@ -226,7 +247,10 @@ impl Shell {
                     .child(name_and_dot)
                     .child(number),
             )
-            .child(bar_on(track, f32::from(share) / 100., level, cx))
+            .child(
+                bar_on(track, f32::from(share) / 100., level, cx)
+                    .when(numbers == Numbers::Old, |bar| bar.opacity(ui::OLD)),
+            )
             .child(ui::quiet(note, cx).h(px(20.)).truncate())
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.fields.meter = Some((id, what));
@@ -234,12 +258,21 @@ impl Shell {
             }))
     }
 
-    fn render_pane(&self, id: DeviceId, what: Short, load: &Load, is_now: bool, cx: &App) -> Div {
-        let report = self.hub.read(cx).loads.of(id);
-        let (title, beside, drawn) = match report {
-            None => ("", div(), div().into_any_element()),
+    fn render_pane(
+        &self,
+        its: &Seen<LoadReport>,
+        what: Short,
+        load: &Load,
+        numbers: Numbers,
+        cx: &App,
+    ) -> Div {
+        let (title, beside, drawn) = match its.answer.as_deref() {
+            None => {
+                let why = self.hub.read(cx).why_not(&its.is).unwrap_or_default();
+                ("", div(), ui::quiet(why, cx).into_any_element())
+            }
             Some(report) if what == Short::Disk => self.pane_of_the_disk(report, cx),
-            Some(report) => self.pane_of_a_day(what, report, load, is_now, cx),
+            Some(report) => self.pane_of_a_day(what, report, load, numbers, cx),
         };
         div()
             .px(px(11.))
@@ -282,7 +315,7 @@ impl Shell {
         what: Short,
         report: &LoadReport,
         load: &Load,
-        is_now: bool,
+        numbers: Numbers,
         cx: &App,
     ) -> Pane {
         const TITLE: &str = "Last 24 hours";
@@ -291,6 +324,7 @@ impl Shell {
             return (TITLE, div(), nothing_yet(cx));
         }
         let look = look(cx);
+        let is_known = numbers != Numbers::Unknown;
         let split = load::split(report, load, what);
         let key = split.into_iter().flat_map(|its| {
             let each = [
@@ -305,7 +339,7 @@ impl Shell {
                     .text_size(ui::CONTROL)
                     .child(swatch(colour))
                     .child(name)
-                    .children(is_now.then(|| ui::quiet(much, cx)))
+                    .children(is_known.then(|| ui::quiet(much, cx)))
             })
         });
         let beside = div().flex().gap(px(16.)).children(key);
@@ -318,7 +352,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let (report, now_ms) = (hub.loads.of(id)?, meh_client::now_ms());
+        let (report, now_ms) = (hub.load(id).answer?, meh_client::now_ms());
+        let report = &*report;
         let what = self.meter_of(id);
         let most = load::most_lines(&hub.index, report, now_ms);
         let lines = load::lines(&hub.index, report, what, now_ms);

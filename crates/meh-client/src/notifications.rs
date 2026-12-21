@@ -1,5 +1,7 @@
 use crate::{
     NONE, Named,
+    board::Board,
+    known::{Slot, Version},
     pull_request::{self, Tone},
     words,
 };
@@ -15,9 +17,22 @@ use meh_proto::{
     thread::State,
 };
 use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{cmp::Reverse, collections::BTreeSet, sync::Arc};
 
 const PAGE: usize = 50;
+
+fn newest() -> ListNotifications {
+    ListNotifications {
+        after: None,
+        limit: Some(PAGE),
+    }
+}
+
+impl Board {
+    pub fn looks_at_notifications(&mut self) {
+        self.asks_again(&Slot::of(&newest()));
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Line {
@@ -206,13 +221,64 @@ fn short(at_ms: u64, now: u64) -> String {
 pub struct History {
     all: Vec<Notification>,
     besides: Threads,
-    is_complete: bool,
+    newest: Option<Arc<NotificationPage>>,
+    paged: BTreeSet<String>,
+    next: Option<String>,
+    is_reaching_back: bool,
     cleared_ms: Option<u64>,
     was_cleared_after_ms: Option<u64>,
 }
 
 impl History {
-    pub fn learn(&mut self, now: &Notifications, now_ms: u64) {
+    pub fn follow(&mut self, board: &mut Board, now_ms: u64) {
+        board.wants(newest(), Version::newest());
+        if let Some(page) = board.seen(&Slot::of(&newest())).answer {
+            self.starts_with(page);
+        }
+        while let Some(older) = self.older().filter(|_| self.is_reaching_back) {
+            let slot = Slot::of(&older);
+            board.wants(older, Version::newest());
+            let Some(page) = board.seen(&slot).answer else {
+                break;
+            };
+            self.is_reaching_back = false;
+            self.add(&page);
+        }
+        self.learn(&board.index.notifications, now_ms);
+    }
+
+    pub fn reach_back(&mut self) {
+        self.is_reaching_back = !self.is_complete();
+    }
+
+    pub fn ends_with(&self, board: &Board, is_empty: bool) -> Option<String> {
+        if self.is_complete() {
+            return is_empty.then(|| "No notifications.".to_owned());
+        }
+        let asked = self.older().unwrap_or_else(newest);
+        board.why_not(&board.seen(&Slot::of(&asked)).is)
+    }
+
+    fn starts_with(&mut self, newest: Arc<NotificationPage>) {
+        let has_it = |its: &Arc<NotificationPage>| Arc::ptr_eq(its, &newest);
+        if self.newest.as_ref().is_some_and(has_it) {
+            return;
+        }
+        let oldest = newest.items.last();
+        let joins = oldest.is_some_and(|oldest| self.paged.contains(&oldest.id));
+        let next = self.next.take();
+        if !joins {
+            self.all.retain(|is| is.read_ms.is_none());
+            self.paged.clear();
+        }
+        self.add(&newest);
+        if joins {
+            self.next = next;
+        }
+        self.newest = Some(newest);
+    }
+
+    fn learn(&mut self, now: &Notifications, now_ms: u64) {
         let unread = &now.unread;
         let had = self.cleared_ms.replace(now.cleared_ms);
         let had = had.unwrap_or(now.cleared_ms);
@@ -239,12 +305,13 @@ impl History {
         self.sort();
     }
 
-    pub fn add(&mut self, page: NotificationPage) {
-        self.is_complete |= page.next.is_none();
-        self.besides.extend(page.not_on_the_list);
-        for is in page.items {
+    fn add(&mut self, page: &NotificationPage) {
+        self.next.clone_from(&page.next);
+        self.besides.extend(page.not_on_the_list.clone());
+        for is in &page.items {
             self.all.retain(|own| own.id != is.id);
-            self.all.push(is);
+            self.all.push(is.clone());
+            self.paged.insert(is.id.clone());
         }
         self.sort();
     }
@@ -254,19 +321,20 @@ impl History {
         self.all.sort_by_cached_key(key);
     }
 
-    pub fn wants(&self) -> Option<ListNotifications> {
-        let older = ListNotifications {
-            after: self.all.last().map(|is| is.id.clone()),
+    fn older(&self) -> Option<ListNotifications> {
+        let after = self.next.clone().filter(|_| !self.is_complete());
+        after.map(|after| ListNotifications {
+            after: Some(after),
             limit: Some(PAGE),
-        };
-        (!self.is_complete()).then_some(older)
+        })
     }
 
     pub fn is_complete(&self) -> bool {
         let is_cleared = self
             .was_cleared_after_ms
             .is_some_and(|had| self.cleared_ms > Some(had));
-        self.is_complete || is_cleared
+        let has_all = self.newest.is_some() && self.next.is_none();
+        has_all || is_cleared
     }
 
     pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
@@ -402,14 +470,14 @@ mod tests {
         let old = note(one, yesterday, Happened::Finished);
         let gone = note(two, yesterday - HOUR, merged());
         let mut history = History::default();
-        history.add(NotificationPage {
+        history.starts_with(Arc::new(NotificationPage {
             items: vec![old.clone(), gone.clone()],
             next: Some(gone.id.clone()),
             ..NotificationPage::default()
-        });
-        assert_eq!(history.wants().unwrap().after, Some(gone.id.clone()));
-        history.add(NotificationPage::default());
-        assert!(history.is_complete() && history.wants().is_none());
+        }));
+        assert_eq!(history.older().unwrap().after, Some(gone.id.clone()));
+        history.add(&NotificationPage::default());
+        assert!(history.is_complete() && history.older().is_none());
 
         is_told(&mut bench, &old);
         history.learn(&bench.index.notifications, NOW);
@@ -431,6 +499,36 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_page_joins_what_was_read_or_starts_over_after_a_gap() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let is = |hour| Notification {
+            read_ms: Some(NOW),
+            ..note(thread, NOW - hour * HOUR, Happened::Finished)
+        };
+        let page = |hours: [u64; 2]| {
+            let items = hours.map(is).to_vec();
+            let next = Some(items[1].id.clone());
+            Arc::new(NotificationPage {
+                items,
+                next,
+                ..NotificationPage::default()
+            })
+        };
+        let goes_on_after = |history: &History| history.older().unwrap().after;
+        let mut history = History::default();
+        history.starts_with(page([9, 10]));
+        history.add(&page([11, 12]));
+        history.starts_with(page([8, 9]));
+        assert_eq!(history.all.len(), 5);
+        assert_eq!(goes_on_after(&history), Some(is(12).id));
+
+        history.starts_with(page([2, 3]));
+        assert_eq!(history.all.len(), 2, "some between them may be missing");
+        assert_eq!(goes_on_after(&history), Some(is(3).id));
+    }
+
+    #[test]
     fn clearing_empties_the_list_but_for_what_needs_you() {
         let mut bench = Bench::new();
         let threads = ["a", "b", "c"].map(|title| bench.thread(title, |_| {}));
@@ -449,7 +547,7 @@ mod tests {
         bench.index.notifications.cleared_ms = NOW - 3 * HOUR;
         let mut history = History::default();
         history.learn(&bench.index.notifications, NOW);
-        history.add(page);
+        history.starts_with(Arc::new(page));
         let shown = |history: &mut History, bench: &Bench, now| -> Vec<_> {
             history.learn(&bench.index.notifications, now);
             let days = history.days(&bench.index, now);

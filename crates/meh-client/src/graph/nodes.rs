@@ -141,7 +141,7 @@ impl Grown<'_> {
         let Some(at) = self.seen.at_ms else {
             return now;
         };
-        let trail = self.seen.trails.get(&thread);
+        let trail = self.seen.trails.get(&thread).map(|trail| &**trail);
         let spans = trail.map(|trail| trail.spans.as_slice());
         let spans = spans.filter(|spans| !spans.is_empty());
         let Some(spans) = spans else {
@@ -188,7 +188,7 @@ impl Grown<'_> {
         };
         let is = self.is(thread, listed);
         let node = self.all.len();
-        let trail = self.seen.trails.get(&thread);
+        let trail = self.seen.trails.get(&thread).map(|trail| &**trail);
         self.all.push(Node {
             above,
             detail: match it.detail.is_empty() || is == Is::Asks {
@@ -219,7 +219,7 @@ impl Grown<'_> {
     fn thread(&self, thread: ThreadId, listed: &Listed, is: Is, row: Row) -> Node {
         let summary = &listed.summary;
         let is_now = self.seen.at_ms.is_none();
-        let trail = self.seen.trails.get(&thread);
+        let trail = self.seen.trails.get(&thread).map(|trail| &**trail);
         let answered = self.seen.answers.on_its_way(thread);
         let asks = summary
             .question

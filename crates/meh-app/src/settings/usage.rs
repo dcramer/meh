@@ -16,20 +16,19 @@ const TALLEST: f32 = 56.;
 impl Shell {
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
         let hub = self.hub.read(cx);
-        let kept = hub.usage.known()?;
+        let kept = hub.usage().answer?;
         let now = meh_client::now_ms();
-        Some(usage::used(&hub.index, kept, id, DAYS_SHOWN, now))
+        Some(usage::used(&hub.index, &kept, id, DAYS_SHOWN, now))
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
         let title = format!("Last {DAYS_SHOWN} days");
         let Some(used) = self.used(id, cx) else {
             let row = panel(cx).min_h(px(52.)).id("used");
-            let usage = &self.hub.read(cx).usage;
-            let row = match usage.problem() {
-                _ if usage.is_asked() => row.child(busy("Asking your gateway", cx)),
-                Some(why) => row.child(ui::quiet(why.to_owned(), cx)),
-                None => row.child(ui::quiet("Your gateway keeps these numbers.", cx)),
+            let hub = self.hub.read(cx);
+            let row = match hub.why_not(&hub.usage().is) {
+                Some(why) => row.child(ui::quiet(why, cx)),
+                None => row.child(busy("Asking your gateway", cx)),
             };
             return section_with(title, div(), [row]);
         };
@@ -47,11 +46,17 @@ impl Shell {
             None => tokens,
         };
         let hub = self.hub.read(cx);
-        let kept = hub.usage.known();
-        let uncounted = kept.map_or_else(Vec::new, |kept| usage::uncounted(&hub.index, kept, id));
+        let its = hub.usage();
+        let uncounted = its
+            .answer
+            .as_deref()
+            .map_or_else(Vec::new, |kept| usage::uncounted(&hub.index, kept, id));
         let uncounted: Vec<_> = uncounted.iter().map(|it| hub.device_name(*it)).collect();
         if let Some(without) = usage::without(&uncounted) {
             all = format!("{all}, without {without}");
+        }
+        if let Some(as_of) = its.as_of() {
+            all = format!("{as_of}: {all}");
         }
         let chart = panel(cx).p(px(16.)).id("used");
         let chart = chart.child(self.render_days(&used.days, cx));

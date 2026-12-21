@@ -1,8 +1,12 @@
 mod beside;
+pub(crate) mod kept_index;
 
 use crate::{
     answers::{self, Answer, Answers, Found, Why, Writing},
+    cache::Cache,
     changes::{Change, Shown},
+    known::{self, Is, Known, Learned, Next, Seen, Slot, Version},
+    limits::capital,
     link::{Link, needs_a_newer_mehd},
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
@@ -13,9 +17,10 @@ use crate::{
     to_thread::ToThread,
 };
 use beside::Beside;
+pub use kept_index::KeptIndex;
 use meh_link::{
     api::{
-        ErrorCode, Index, News, StartThread,
+        Endpoint, ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
@@ -28,7 +33,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{collections::BTreeSet, io, path::Path, time::Duration};
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
@@ -37,6 +42,7 @@ use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 const ASKS_FOR_A_THREAD_AGAIN_AFTER: Duration = Duration::from_secs(5);
+const INDEX_KEPT_EVERY: Duration = Duration::from_secs(20);
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub use beside::Brought;
@@ -45,22 +51,33 @@ pub struct Stores {
     pub outbox: Outbox,
     pub answers: Answers,
     pub queue: Queue,
+    pub known: Known,
+    pub index: KeptIndex,
+    pub cache: Cache,
 }
 
 impl Stores {
-    pub fn open(home: &Path) -> Self {
-        Self {
+    pub fn open(home: &Path) -> io::Result<Self> {
+        let cache = Cache::open(&home.join("cache"))?;
+        Ok(Self {
             outbox: Outbox::open(outbox::folder(home)),
             answers: Answers::open(answers::file(home)),
             queue: Queue::open(queue::file(home)),
-        }
+            known: Known::on(&cache),
+            index: KeptIndex::on(&cache),
+            cache,
+        })
     }
 
     pub fn memory() -> Self {
+        let cache = Cache::memory();
         Self {
             outbox: Outbox::memory(),
             answers: Answers::memory(),
             queue: Queue::memory(),
+            known: Known::on(&cache),
+            index: KeptIndex::on(&cache),
+            cache,
         }
     }
 }
@@ -70,7 +87,14 @@ pub struct Board {
     pub link: Option<Link>,
     outbox: Outbox,
     queue: Queue,
+    known: Known,
+    may_ask: bool,
+    kept_index: KeptIndex,
+    keeps_index_soon: bool,
+    cache: Cache,
     is_online: bool,
+    is_away: bool,
+    heard_ms: u64,
     is_looking: bool,
     happens: UnboundedSender<Happened>,
     skills_as_of: u64,
@@ -101,6 +125,9 @@ enum What {
     AnswerWent(u64, Result<(), ClientError>),
     AnswerLooked(u64, Result<Found, ClientError>),
     Looks,
+    Learned(Box<known::Went>),
+    MayAsk,
+    KeepsIndex,
     Came(ThreadId, Result<ThreadsFound, ClientError>),
     AsksAgain(ThreadId),
     Notice(Notice),
@@ -167,13 +194,23 @@ impl Board {
             outbox,
             answers,
             queue,
+            known,
+            index,
+            cache,
         } = stores;
         let board = Self {
             index: Shown::default(),
             link: None,
             outbox,
             queue,
+            known,
+            may_ask: false,
+            kept_index: index,
+            keeps_index_soon: false,
+            cache,
             is_online: false,
+            is_away: false,
+            heard_ms: 0,
             is_looking: false,
             happens,
             skills_as_of: 0,
@@ -207,18 +244,18 @@ impl Board {
     }
 
     pub fn change(&mut self, wanted: impl Into<Wanted>) {
-        self.wants(wanted.into(), By::Someone);
+        self.wants_set(wanted.into(), By::Someone);
     }
 
     pub fn change_by_itself(&mut self, wanted: impl Into<Wanted>) {
-        self.wants(wanted.into(), By::Itself);
+        self.wants_set(wanted.into(), By::Itself);
     }
 
     pub fn has_an_older_gateway(&self) -> bool {
         self.queue.is_for_an_older_gateway()
     }
 
-    fn wants(&mut self, wanted: Wanted, by: By) {
+    fn wants_set(&mut self, wanted: Wanted, by: By) {
         if self.link.is_none() || !self.queue.takes(by) {
             return;
         }
@@ -475,19 +512,135 @@ impl Board {
         }
     }
 
-    pub fn knew(&mut self, index: Index) {
-        self.index.beneath(|known| *known = index);
-        self.queue.shows_again(&mut self.index);
+    pub fn recalls(&mut self) {
+        let kept = self.kept_index.get().filter(|_| self.heard_ms == 0);
+        if let Some((heard_ms, index)) = kept {
+            self.heard_ms = heard_ms;
+            self.index.beneath(|known| *known = index);
+            self.queue.shows_again(&mut self.index);
+        }
+    }
+
+    fn keeps_index_soon(&mut self) {
+        let Some(link) = self.link.as_ref().filter(|_| !self.keeps_index_soon) else {
+            return;
+        };
+        self.keeps_index_soon = true;
+        let happens = self.happens.clone();
+        link.spawn(async move {
+            tokio::time::sleep(INDEX_KEPT_EVERY).await;
+            let _ = happens.send(Happened(What::KeepsIndex));
+        });
+    }
+
+    fn keeps_index(&mut self) {
+        if !std::mem::take(&mut self.keeps_index_soon) {
+            return;
+        }
+        let heard_ms = match self.is_online {
+            true => now_ms(),
+            false => self.heard_ms,
+        };
+        let kept = &self.kept_index;
+        self.index.beneath(|index| kept.put(heard_ms, index));
+    }
+
+    pub fn as_of(&self) -> Option<String> {
+        let is_old = self.is_away && self.heard_ms > 0;
+        is_old.then(|| known::as_of(self.heard_ms))
+    }
+
+    pub fn wants<E>(&mut self, asked: E, version: Version)
+    where
+        E: Endpoint<Answer: Sync>,
+    {
+        self.wants_in(&Slot::of(&asked), asked, version);
+    }
+
+    pub fn wants_in<E>(&mut self, slot: &Slot<E>, asked: E, version: Version)
+    where
+        E: Endpoint<Answer: Sync>,
+    {
+        let Some(link) = self.link.clone().filter(|_| self.is_online) else {
+            return;
+        };
+        let happens = self.happens.clone();
+        match self.known.wants(slot, &version, now_ms()) {
+            Next::Nothing => {}
+            Next::Later(after_ms) if !self.may_ask => {
+                self.may_ask = true;
+                link.spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(after_ms)).await;
+                    let _ = happens.send(Happened(What::MayAsk));
+                });
+            }
+            Next::Later(_) => {}
+            Next::Ask(number) => {
+                let (asked, key) = (link.ask(asked), slot.key().to_owned());
+                link.spawn(async move {
+                    let answer = asked.await;
+                    let answer = answer.map(|it| Learned::new(it, version.clone(), now_ms()));
+                    let went = known::Went {
+                        key,
+                        number,
+                        version,
+                        answer,
+                    };
+                    let _ = happens.send(Happened(What::Learned(Box::new(went))));
+                });
+            }
+        }
+    }
+
+    pub fn asks_again<E: Endpoint>(&self, slot: &Slot<E>) {
+        self.known.asks_again(slot);
+    }
+
+    pub fn seen<E: Endpoint<Answer: Sync>>(&self, slot: &Slot<E>) -> Seen<E::Answer> {
+        self.known.seen(slot, self.is_online, self.is_away)
+    }
+
+    pub fn cache(&self) -> &Cache {
+        &self.cache
+    }
+
+    fn cant_reach(&self) -> String {
+        let gateway = self.gateway_name();
+        format!("Can't reach {gateway}. They'll show once it's back.")
+    }
+
+    pub fn nothing_new(&self) -> String {
+        match self.is_online {
+            true => "Nothing new.".to_owned(),
+            false if self.is_away => self.cant_reach(),
+            false => format!("Connecting to {}.", self.gateway_name()),
+        }
+    }
+
+    pub fn why_not(&self, is: &Is) -> Option<String> {
+        match is {
+            Is::Refused(why) => Some(format!("{}.", capital(why))),
+            Is::Unreachable => Some(self.cant_reach()),
+            Is::Coming | Is::Current => None,
+        }
+    }
+
+    pub fn forgets_what_it_knew(&mut self) {
+        self.known.forget();
+        self.keeps_index_soon = false;
+        self.cache.clear();
     }
 
     pub fn connects(&mut self, link: Link) {
-        (self.link, self.is_online) = (Some(link), false);
+        (self.link, self.is_online, self.is_away) = (Some(link), false, false);
         self.send_what_waits();
     }
 
     pub fn hears(&mut self, news: News) {
-        self.is_online = true;
+        (self.is_online, self.is_away) = (true, false);
+        self.heard_ms = now_ms();
         if matches!(news, News::All { .. }) {
+            self.known.is_back();
             for number in std::mem::take(&mut self.unread_again) {
                 self.index.forget(number);
             }
@@ -522,6 +675,7 @@ impl Board {
                 .get(thread)
                 .is_some_and(|listed| listed.status.is_in_a_turn())
         });
+        self.keeps_index_soon();
         self.send_what_waits();
     }
 
@@ -563,11 +717,16 @@ impl Board {
     }
 
     pub fn is_cut_off(&mut self) {
-        self.is_online = false;
+        if self.is_online {
+            self.heard_ms = now_ms();
+        }
+        (self.is_online, self.is_away) = (false, true);
+        self.keeps_index();
     }
 
     pub fn was_refused(&mut self) {
         self.is_online = false;
+        self.forgets_what_it_knew();
         if let Some(link) = &self.link {
             self.outbox.was_refused_by(link.paired().gateway);
             self.answers.was_refused_by(link.paired().gateway);
@@ -578,8 +737,10 @@ impl Board {
 
     pub fn starts_over(&mut self) {
         self.index.start_over();
+        self.heard_ms = 0;
         self.beside.start_over();
         self.queue.forget_all();
+        self.forgets_what_it_knew();
         self.unread_again.clear();
         self.stopping.clear();
     }
@@ -602,10 +763,15 @@ impl Board {
         self.unread_again.clear();
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
+        (self.known, self.kept_index) = (stores.known, stores.index);
+        (self.cache, self.keeps_index_soon) = (stores.cache, false);
+        (self.is_away, self.heard_ms) = (false, 0);
     }
 
-    pub fn finish_keeping(&self) {
+    pub fn finish_keeping(&mut self) {
+        self.keeps_index();
         self.queue.flush();
+        self.cache.flush();
     }
 
     pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
@@ -842,6 +1008,20 @@ impl Board {
             }
             What::AsksAgain(thread) => {
                 self.asks_again_for(thread);
+                vec![]
+            }
+            What::Learned(went) => {
+                let why = went.answer.as_ref().err().map(|error| self.why(error));
+                self.known.went(*went, why.unwrap_or_default(), now_ms());
+                self.has_changed = true;
+                vec![]
+            }
+            What::MayAsk => {
+                (self.may_ask, self.has_changed) = (false, true);
+                vec![]
+            }
+            What::KeepsIndex => {
+                self.keeps_index();
                 vec![]
             }
             What::Notice(notice) => vec![notice],

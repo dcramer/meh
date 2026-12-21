@@ -60,7 +60,9 @@ struct DeviceLoad: Codable, Equatable, Sendable {
     let device: String
     let isNow: Bool
     let opensOn: String
-    let running: String?
+    let beside: String?
+    let isOld: Bool
+    let whyNone: String?
     let meters: [Meter]
     let cpu: DayPane?
     let memory: DayPane?
@@ -104,8 +106,8 @@ struct DeviceLoadSection: View {
                             .foregroundStyle(look.text)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
-                        if let running = load.running {
-                            Text(running)
+                        if let beside = load.beside {
+                            Text(beside)
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
                                 .monospacedDigit()
@@ -117,6 +119,7 @@ struct DeviceLoadSection: View {
                             ForEach(load.meters) { meter in
                                 MeterSegment(
                                     meter: meter,
+                                    isOld: load.isOld,
                                     isSelected: load.hasReport && selected == meter.kind,
                                     isInteractive: load.hasReport
                                 ) {
@@ -126,6 +129,14 @@ struct DeviceLoadSection: View {
                         }
                         if load.hasReport {
                             pane
+                                .padding(.horizontal, 10)
+                                .padding(.top, 14)
+                                .padding(.bottom, 8)
+                        } else if let why = load.whyNone {
+                            Text(why)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 10)
                                 .padding(.top, 14)
                                 .padding(.bottom, 8)
@@ -206,6 +217,7 @@ struct DeviceCleanedSection: View {
 
 private struct MeterSegment: View {
     let meter: DeviceLoad.Meter
+    let isOld: Bool
     let isSelected: Bool
     let isInteractive: Bool
     let action: () -> Void
@@ -221,7 +233,7 @@ private struct MeterSegment: View {
     }
 
     private var fillColour: Color {
-        meter.isShort ? look.text : look.quiet
+        meter.isShort && !isOld ? look.text : look.quiet
     }
 
     var body: some View {
@@ -240,7 +252,7 @@ private struct MeterSegment: View {
                 Text(meter.value.isEmpty ? "—" : meter.value)
                     .font(.sans(Size.control, .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(look.text)
+                    .foregroundStyle(isOld ? look.quiet : look.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 GeometryReader { space in
@@ -256,6 +268,7 @@ private struct MeterSegment: View {
                         }
                 }
                 .frame(height: 5)
+                .opacity(isOld ? 0.6 : 1)
                 .animation(Motion.usual, value: meter.percent)
                 Text(meter.note.isEmpty ? " " : meter.note)
                     .font(.note)

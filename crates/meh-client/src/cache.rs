@@ -8,12 +8,13 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, SystemTime},
 };
 
+const LAYOUT: &str = "1";
 const FLUSHES_WITHIN: Duration = Duration::from_secs(1);
 const SWEEPS_PER_LIMIT: u64 = 16;
 
@@ -67,7 +68,11 @@ pub struct Cache(CacheStore);
 
 #[derive(Clone)]
 enum CacheStore {
-    Disk { folder: PathBuf, jobs: Sender<Job> },
+    Disk {
+        folder: PathBuf,
+        clearing: Arc<AtomicUsize>,
+        jobs: Sender<Job>,
+    },
     Memory(Arc<Mutex<Memory>>),
 }
 
@@ -92,6 +97,7 @@ enum ShelfStore {
     Disk {
         folder: PathBuf,
         most: Arc<AtomicU64>,
+        clearing: Arc<AtomicUsize>,
         jobs: Sender<Job>,
     },
     Memory {
@@ -123,17 +129,23 @@ enum Job {
 }
 
 impl Cache {
-    pub fn open(all: &Path, version: &str) -> io::Result<Self> {
-        let folder = all.join(version);
+    pub fn open(all: &Path) -> io::Result<Self> {
+        let folder = all.join(LAYOUT);
         let (jobs, asked) = mpsc::channel();
+        let clearing = Arc::new(AtomicUsize::new(0));
         let writer = Writer {
             all: all.to_owned(),
+            clearing: clearing.clone(),
             folder: folder.clone(),
             unswept: HashMap::new(),
         };
         let thread = std::thread::Builder::new().name("cache".into());
         thread.spawn(move || writer.work(&asked))?;
-        Ok(Self(CacheStore::Disk { folder, jobs }))
+        Ok(Self(CacheStore::Disk {
+            folder,
+            clearing,
+            jobs,
+        }))
     }
 
     #[must_use]
@@ -145,9 +157,14 @@ impl Cache {
     pub fn shelf(&self, name: &'static str, most: u64) -> Shelf {
         let most = Arc::new(AtomicU64::new(most));
         match &self.0 {
-            CacheStore::Disk { folder, jobs } => Shelf(ShelfStore::Disk {
+            CacheStore::Disk {
+                folder,
+                clearing,
+                jobs,
+            } => Shelf(ShelfStore::Disk {
                 folder: folder.join(name),
                 most,
+                clearing: clearing.clone(),
                 jobs: jobs.clone(),
             }),
             CacheStore::Memory(memory) => Shelf(ShelfStore::Memory {
@@ -160,7 +177,8 @@ impl Cache {
 
     pub fn clear(&self) {
         match &self.0 {
-            CacheStore::Disk { jobs, .. } => {
+            CacheStore::Disk { clearing, jobs, .. } => {
+                clearing.fetch_add(1, Ordering::AcqRel);
                 let _ = jobs.send(Job::Clear);
             }
             CacheStore::Memory(memory) => {
@@ -183,6 +201,13 @@ impl Cache {
 }
 
 impl Shelf {
+    fn is_being_cleared(&self) -> bool {
+        match &self.0 {
+            ShelfStore::Disk { clearing, .. } => clearing.load(Ordering::Acquire) > 0,
+            ShelfStore::Memory { .. } => false,
+        }
+    }
+
     pub fn set_most(&self, bytes: u64) {
         let (ShelfStore::Disk { most, .. } | ShelfStore::Memory { most, .. }) = &self.0;
         if most.swap(bytes, Ordering::Relaxed) <= bytes {
@@ -197,6 +222,9 @@ impl Shelf {
     }
 
     pub fn get(&self, key: impl Into<Key>) -> Option<Vec<u8>> {
+        if self.is_being_cleared() {
+            return None;
+        }
         let key = key.into();
         match &self.0 {
             ShelfStore::Disk { folder, jobs, .. } => {
@@ -217,6 +245,9 @@ impl Shelf {
 
     #[must_use]
     pub fn oldest_first(&self) -> Vec<(String, Vec<u8>)> {
+        if self.is_being_cleared() {
+            return vec![];
+        }
         match &self.0 {
             ShelfStore::Disk { folder, .. } => {
                 let mut found = files(folder);
@@ -251,7 +282,9 @@ impl Shelf {
     pub fn put(&self, key: impl Into<Key>, bytes: Vec<u8>) {
         let key = key.into();
         match &self.0 {
-            ShelfStore::Disk { folder, most, jobs } => {
+            ShelfStore::Disk {
+                folder, most, jobs, ..
+            } => {
                 let _ = jobs.send(Job::Put {
                     path: folder.join(key.0),
                     bytes,
@@ -366,6 +399,7 @@ fn files(folder: &Path) -> Vec<File> {
 struct Writer {
     all: PathBuf,
     folder: PathBuf,
+    clearing: Arc<AtomicUsize>,
     unswept: HashMap<PathBuf, u64>,
 }
 
@@ -404,7 +438,11 @@ impl Writer {
                     name.is_none_or(|name| !keys.contains(&name))
                 })
                 .try_for_each(|path| remove(&path)),
-            Job::Clear => remove(&self.folder),
+            Job::Clear => {
+                let cleared = remove(&self.folder);
+                self.clearing.fetch_sub(1, Ordering::AcqRel);
+                cleared
+            }
             Job::Flush(done) => {
                 let _ = done.send(());
                 Ok(())
@@ -485,7 +523,7 @@ pub(crate) mod tests {
         }
 
         pub fn cache(&self) -> Cache {
-            Cache::open(&self.0, "1.0.0").unwrap()
+            Cache::open(&self.0).unwrap()
         }
     }
 
@@ -522,14 +560,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn another_version_starts_with_nothing() {
+    fn whats_kept_in_another_layout_goes() {
         let folder = Folder::new();
+        let before = folder.0.join("0.9.0").join("things");
+        fs::create_dir_all(&before).unwrap();
+        fs::write(before.join("one"), "1").unwrap();
         let cache = folder.cache();
-        cache.shelf("things", 1000).put("one", b"1".into());
         cache.flush();
-        let newer = Cache::open(&folder.0, "1.0.1").unwrap();
-        newer.flush();
-        assert_eq!(newer.shelf("things", 1000).get("one"), None);
+        assert_eq!(cache.shelf("things", 1000).get("one"), None);
         assert_eq!(entries(&folder.0).count(), 0);
     }
 
@@ -571,7 +609,10 @@ pub(crate) mod tests {
         let cache = folder.cache();
         let shelf = cache.shelf("things", 1000);
         shelf.put("one", b"1".into());
+        cache.flush();
         cache.clear();
+        assert_eq!(shelf.get("one"), None, "not even while it's cleared");
+        assert_eq!(names(&shelf), [""; 0]);
         cache.flush();
         assert_eq!(entries(&folder.0).count(), 0);
         shelf.put("two", b"2".into());

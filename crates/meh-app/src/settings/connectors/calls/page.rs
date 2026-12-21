@@ -21,8 +21,6 @@ impl Shell {
         let seen = &mut self.fields.connectors.calls;
         (seen.only_failed, seen.listed) = (false, None);
         seen.focus = Some(cx.focus_handle());
-        self.learn_page(cx);
-        self.learn_calls(cx);
     }
 
     pub fn list_of_calls(&self) -> Option<FocusHandle> {
@@ -39,8 +37,9 @@ impl Shell {
         let Some(it) = connectors::row_of(index, id) else {
             return Empty.into_any_element();
         };
-        let used = self.how_much_its_used(&it);
-        let its = self.fields.connectors.calls.of(id);
+        let used = self.how_much_its_used(&it, cx);
+        let known = self.hub.read(cx).all_calls(id);
+        let its = known.answer.as_deref();
         let missing = its.and_then(|its| calls::whose_are_missing(index, its));
         let mut all = its.map(|its| calls::calls(index, its, now_ms()));
         let failed = all.iter().flatten();
@@ -51,8 +50,7 @@ impl Shell {
         if let Some(all) = all.as_mut().filter(|_| only_failed) {
             all.retain(|call| call.why_it_failed.is_some());
         }
-        let is_loading = all.is_none() && !seen.has_failed();
-        let could_get_them = all.is_some();
+        let is_known = all.is_some();
         let all = all.unwrap_or_default();
         let lines = match &seen.listed {
             Some((before, _)) if **before == all => None,
@@ -93,10 +91,10 @@ impl Shell {
         });
         let nothing = listed
             .is_none()
-            .then(|| match (is_loading, could_get_them) {
-                (true, _) => ui::busy("Loading", cx),
-                (_, true) => group([Row::new("No calls").render(cx)]),
-                (_, false) => group([Row::new("Couldn't get its calls").render(cx)]),
+            .then(|| match self.hub.read(cx).why_not(&known.is) {
+                _ if is_known => group([Row::new("No calls").render(cx)]),
+                Some(why) => group([Row::new("").detail(why).render(cx)]),
+                None => ui::busy("Loading", cx),
             });
         let top = div()
             .pt(px(28.))

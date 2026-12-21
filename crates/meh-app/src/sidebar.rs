@@ -299,7 +299,7 @@ impl Shell {
     }
 
     fn render_what_extensions_need(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.shows_extensions() {
+        if self.at == At::Settings(Page::Extensions) {
             return None;
         }
         let index = &self.hub.read(cx).index;

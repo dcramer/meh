@@ -2,7 +2,6 @@ mod page;
 
 use crate::{
     Confirm,
-    hub::Status,
     look::look,
     names::Named as _,
     rows::{Row, panel, section, section_with},
@@ -20,27 +19,19 @@ use meh_client::{
     words,
 };
 use meh_link::{
-    api::{connectors::ConnectorPage, tools::GetConnectorTools},
+    api::{connectors::ConnectorPage, tools::ConnectorTools},
     shared::Whose,
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 const LINE: f32 = 1.45;
 
 #[derive(Default)]
 pub(super) struct Seen {
-    known: Option<(Whose, Rc<Tools>)>,
-    asking: Option<Asking>,
+    known: Option<(Arc<ConnectorTools>, Rc<Tools>)>,
     opened: Option<usize>,
     only: Only,
     listed: Option<page::Listed>,
-}
-
-struct Asking {
-    connector: Connector,
-    sum: String,
-    has_failed: bool,
-    _task: Task<()>,
 }
 
 impl Seen {
@@ -51,15 +42,25 @@ impl Seen {
         }
     }
 
-    fn of(&self, id: Whose, page: &ConnectorPage) -> Rc<Tools> {
-        let known = self.known.as_ref();
-        let known = known.filter(|(its, tools)| *its == id && tools.are_of(page));
-        known.map_or_else(|| Rc::new(Tools::named(page)), |(_, its)| its.clone())
+    fn follow(&mut self, its: Option<Arc<ConnectorTools>>) {
+        let before = self.known.as_ref().map(|(its, _)| its);
+        let is_same = match (before, &its) {
+            (Some(before), Some(now)) => Arc::ptr_eq(before, now),
+            (None, None) => true,
+            _ => false,
+        };
+        if !is_same {
+            self.opened = None;
+            self.known = its.map(|its| {
+                let tools = Rc::new(Tools::from(&*its));
+                (its, tools)
+            });
+        }
     }
 
-    fn knows(&self, id: Whose, sum: &str) -> bool {
-        let known = self.known.as_ref();
-        known.is_some_and(|(its, tools)| *its == id && tools.is_called(sum))
+    fn of(&self, page: &ConnectorPage) -> Rc<Tools> {
+        let known = self.known.as_ref().filter(|(_, its)| its.are_of(page));
+        known.map_or_else(|| Rc::new(Tools::named(page)), |(_, its)| its.clone())
     }
 
     fn turn(&mut self, at: usize) {
@@ -71,72 +72,15 @@ impl Seen {
             }
         }
     }
-
-    fn asked_for(&self, it: &Connector, sum: &str) -> bool {
-        self.asking.as_ref().is_some_and(|asked| {
-            let is_same = asked.connector.id == it.id && asked.sum == sum;
-            is_same && (!asked.has_failed || asked.connector == *it)
-        })
-    }
-
-    pub(super) fn may_ask_again(&mut self) {
-        self.asking.take_if(|asked| asked.has_failed);
-    }
 }
 
 impl Shell {
-    pub fn learn_tools(&mut self, cx: &mut Context<Self>) {
-        let id = match self.at {
-            At::ConnectorCalls(_) => return,
-            at => at.whose(),
-        };
-        let Some(id) = id else { return };
-        let hub = self.hub.read(cx);
-        let link = hub.link.clone().filter(|_| hub.status == Status::Online);
-        let Some(link) = link else {
-            self.fields.connectors.tools.asking = None;
-            return;
-        };
-        let index = &hub.index;
-        let sum = match id {
-            Whose::Connector(id) => index.connector_tools.get(&id).cloned(),
-            Whose::Extension(_) => {
-                let page = self.fields.connectors.page.of(id);
-                page.map(|page| page.described.clone())
-                    .filter(|sum| !sum.is_empty())
-            }
-        };
-        let seen = &self.fields.connectors.tools;
-        let Some(sum) = sum.filter(|sum| !seen.knows(id, sum)) else {
-            return;
-        };
-        let Some(connector) = connectors::row_of(index, id) else {
-            return;
-        };
-        if seen.asked_for(&connector, &sum) {
-            return;
-        }
-        let task = cx.spawn(async move |shell, cx| {
-            let its = link.ask(GetConnectorTools { connector: id }).await;
-            let _ = shell.update(cx, |shell, cx| {
-                let seen = &mut shell.fields.connectors.tools;
-                match (its, &mut seen.asking) {
-                    (Ok(its), _) => {
-                        seen.known = Some((id, Rc::new(its.into())));
-                        (seen.asking, seen.opened) = (None, None);
-                        cx.notify();
-                    }
-                    (Err(_), Some(asking)) => asking.has_failed = true,
-                    (Err(_), None) => {}
-                }
-            });
+    pub(in crate::settings) fn follow_tools(&mut self, id: Whose, cx: &mut Context<Self>) {
+        let its = self.hub.update(cx, |hub, _| {
+            hub.board.wants_connector_tools(id);
+            hub.board.connector_tools(id)
         });
-        self.fields.connectors.tools.asking = Some(Asking {
-            connector,
-            sum,
-            has_failed: false,
-            _task: task,
-        });
+        self.fields.connectors.tools.follow(its);
     }
 
     pub(in crate::settings) fn what_it_brings(
@@ -144,9 +88,9 @@ impl Shell {
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let page = self.fields.connectors.page.of(it.id);
+        let page = self.hub.read(cx).connector(it.id);
         let page = page.filter(|_| it.has_answered)?;
-        let tools = self.fields.connectors.tools.of(it.id, &page);
+        let tools = self.fields.connectors.tools.of(&page);
         let index = &self.hub.read(cx).index;
         let is_said_above = calls::are_known(index, it.id);
         let called = (!is_said_above).then(|| connectors::used(&page));

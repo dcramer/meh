@@ -24,7 +24,7 @@ impl Shell {
         let its = &self.fields.connectors;
         let mut rows = vec![self.way_in_row(it, cx)];
         if its.how_far_it_is(it.id).is_none() {
-            let page = its.page.of(it.id);
+            let page = self.hub.read(cx).connector(it.id);
             let scopes = page.map(|page| connectors::scopes(&page));
             rows.extend(self.scopes_row(&scopes.unwrap_or_default(), cx));
         }

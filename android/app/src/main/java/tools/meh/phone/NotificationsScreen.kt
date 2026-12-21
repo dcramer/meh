@@ -67,7 +67,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
             ) {
                 if (!all) {
                     items(shown, key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
-                    if (shown.isEmpty()) item { EmptyLine("Nothing new.") }
+                    if (shown.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
                     item {
                         Box(Modifier.fillMaxWidth().height(Size.row).press { all = true }, Alignment.Center) {
                             Text("Show all", style = Type.control, color = look.quiet)
@@ -85,7 +85,8 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                     if (!history.bool("complete")) item {
                         Spacer(Modifier.height(1.dp))
                         LaunchedEffect(shown.size) { gateway.ask("older_history") }
-                    } else if (days.isEmpty()) item { EmptyLine("No notifications.") }
+                    }
+                    if (!history.isNull("ends_with")) item { EmptyLine(history.str("ends_with")) }
                 }
             }
         }

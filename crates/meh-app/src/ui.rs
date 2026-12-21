@@ -228,10 +228,12 @@ pub fn agent(harness: Harness, look: &Look) -> Svg {
     icon(&agent_icon(harness)).size(AGENT).text_color(look.code)
 }
 
+pub const OLD: f32 = 0.6;
+
 pub fn meter(left: f64, width: f32, old: bool, look: &Look) -> Div {
-    let level = if old { look.faint } else { look.quiet };
     let share = (left / 100.).clamp(0., 1.) as f32;
-    let level = div().h_full().w(relative(share)).rounded_full().bg(level);
+    let level = div().h_full().w(relative(share)).rounded_full();
+    let level = level.bg(look.quiet).when(old, |level| level.opacity(OLD));
     let track = div().flex_none().w(px(width)).h(px(4.)).rounded_full();
     track.bg(look.raise_3).child(level)
 }

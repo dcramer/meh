@@ -89,7 +89,9 @@ impl Shell {
         if !added.is_empty() {
             content.push(group(added));
         }
-        if !has_none && offers.is_empty() && found.is_empty() {
+        if has_none {
+            content.extend(self.why_no_offers(cx));
+        } else if offers.is_empty() && found.is_empty() {
             content.push(Search::nothing(cx));
         }
         if !offers.is_empty() {

@@ -1,5 +1,3 @@
-mod page;
-
 use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
@@ -12,7 +10,6 @@ use crate::{
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
 use meh_link::{api::connectors::Agree, place, shared::For};
-pub(super) use page::Seen;
 use std::rc::Rc;
 
 const WIDE_ENOUGH_FOR_TWO: f32 = 560.;
@@ -65,7 +62,10 @@ impl Shell {
         let words = format!("For {}", self.who_gets_it(&now, cx)?);
         let pick: PickFor = Rc::new(|shell, is_for, cx| {
             shell.fields.connectors.adds_to = is_for;
-            shell.look_for_offers(cx);
+            let is_for = shell.fields.connectors.adds_to.clone();
+            shell
+                .hub
+                .update(cx, |hub, _| hub.board.looks_for_offers(&is_for));
             cx.notify();
         });
         let select = ui::select("adds-to", None, words, &self.spots, cx).on_click(cx.listener(

@@ -108,7 +108,8 @@ impl Shell {
             content.push(group(added));
         }
         if has_none {
-            content.push(ui::quiet("That's all of them.", cx).into_any_element());
+            let all = || ui::quiet("That's all of them.", cx).into_any_element();
+            content.push(self.why_no_offers(cx).unwrap_or_else(all));
         } else if found.is_empty() {
             content.push(Search::nothing(cx));
         }

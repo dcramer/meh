@@ -37,15 +37,13 @@ use meh_client::{
     skills::Offers,
     tells::{Host, Platform},
     to_thread::ToThread,
-    usage::{Asked as AskedUsage, Statistics, each_day_kept},
     words::sentence,
 };
 use meh_link::{
     api::{
         Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
-        devices::GetLoad,
-        notifications::{NotificationPage, SayHere},
+        notifications::SayHere,
         profiles::{
             AddProfile, CancelAgentSignIn, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts,
             GetAgentSignIn, GroupProfile, ProfileSource, RemoveProfile, RenameProfile,
@@ -56,11 +54,9 @@ use meh_link::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
             RestoreThread, StopThread, ThreadsFound, UseScreen,
         },
-        usage::UsageKept,
     },
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
-    load::LoadReport,
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
     shared::Where,
@@ -466,9 +462,6 @@ impl Does {
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
-    Used(AskedUsage, Result<UsageKept, String>),
-    DeviceLoad(DeviceId, Result<LoadReport, ClientError>),
-    History(Result<NotificationPage, ClientError>),
     Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, Result<Option<String>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
@@ -491,7 +484,8 @@ impl Phone {
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
-        let mut stores = Stores::open(&home);
+        let _ = std::fs::remove_file(home.join("sidebar.json"));
+        let mut stores = Stores::open(&home)?;
         let (drafts, moved) = drafts_of(&home, &mut stores.outbox);
         if let Err(error) = moved {
             let text = format!("Couldn't bring over messages that were waiting: {error}");
@@ -519,17 +513,13 @@ impl Phone {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            usage: Statistics::default(),
             shows_usage: false,
             shows_load: None,
-            loads: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
             told_outbox: 0,
             has_synced: false,
-            cached_view: None,
-            last_cached: None,
             news: None,
             page,
             waiting: None,
@@ -538,7 +528,6 @@ impl Phone {
             outside: BTreeMap::new(),
             dirty: false,
             history: None,
-            loads_history: false,
             in_front: false,
             covered: false,
             look: Look::of(Theme::System, true),
@@ -649,17 +638,13 @@ struct Actor {
     starting: Starting,
     models: Models,
     looking: Looking,
-    usage: Statistics,
     shows_usage: bool,
     shows_load: Option<DeviceId>,
-    loads: BTreeMap<DeviceId, LoadReport>,
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
     told_outbox: usize,
     has_synced: bool,
-    cached_view: Option<Value>,
-    last_cached: Option<String>,
     news: Option<Following<Told>>,
     page: Conversation<ToApp>,
     waiting: Option<(ThreadId, &'static str)>,
@@ -668,7 +653,6 @@ struct Actor {
     outside: BTreeMap<QuestionId, u64>,
     dirty: bool,
     history: Option<History>,
-    loads_history: bool,
     in_front: bool,
     covered: bool,
     look: Look,
@@ -723,40 +707,6 @@ fn paired_file(home: &Path) -> PathBuf {
 
 fn key_file(home: &Path) -> PathBuf {
     home.join("key")
-}
-
-fn sidebar_file(home: &Path) -> PathBuf {
-    home.join("sidebar.json")
-}
-
-fn sanitize_cached_view(mut view: Value) -> Value {
-    view["synced"] = json!(false);
-    view["news"] = Value::Null;
-    view["unread"] = json!([]);
-    view["history"] = Value::Null;
-    if let Some(sections) = view["sections"].as_array_mut() {
-        for section in sections {
-            if let Some(rows) = section["rows"].as_array_mut() {
-                for row in rows {
-                    row["working"] = json!(false);
-                }
-            }
-        }
-    }
-    view
-}
-
-fn load_cached_view(home: &Path, gateway: DeviceId) -> Option<Value> {
-    let kept = std::fs::read(sidebar_file(home)).ok()?;
-    let saved: Value = serde_json::from_slice(&kept).ok()?;
-    if saved["gateway"] != json!(gateway) {
-        return None;
-    }
-    let view = saved.get("view")?.clone();
-    if view["heard"] != "view" {
-        return None;
-    }
-    Some(sanitize_cached_view(view))
 }
 
 fn nothing_answered(tried: &[String]) -> String {
@@ -1145,27 +1095,20 @@ impl Actor {
         self.read_open();
         self.board.has_changed();
         if let Some(history) = &mut self.history {
-            history.learn(&self.board.index.notifications, now_ms());
+            history.follow(&mut self.board, now_ms());
         }
         let showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.not_sent(),
             ..sidebar::Showing::default()
         };
-        if !self.has_synced
-            && let Some(cached) = &self.cached_view
-        {
-            self.tell(cached.clone());
-            return;
-        }
         let view = view::build(
-            &self.board.index,
+            &self.board,
             own,
             &showing,
             self.history.as_ref(),
             self.has_synced,
         );
-        self.cache_view(&view);
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
         let models = self.models.news(&self.board.index);
@@ -1173,15 +1116,18 @@ impl Actor {
             self.tell(said);
         }
         if self.shows_usage {
-            self.tell(usage::said(&self.board.index, &self.usage, now_ms()));
+            self.board.wants_usage();
+            let seen = self.board.usage();
+            let why_not = self.board.why_not(&seen.is);
+            self.tell(usage::said(&self.board.index, &seen, why_not, now_ms()));
         }
         if let Some(device) = self.shows_load {
-            self.tell(load::said(
-                &self.board.index,
-                device,
-                self.loads.get(&device),
-                now_ms(),
-            ));
+            self.board.wants_load(device);
+            let seen = self.board.load(device);
+            let why_not = self.board.why_not(&seen.is);
+            let as_of = self.board.as_of();
+            let index = &self.board.index;
+            self.tell(load::said(index, device, &seen, as_of, why_not, now_ms()));
         }
         self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
@@ -1195,51 +1141,20 @@ impl Actor {
         self.board.read(thread);
     }
 
-    fn load_history(&mut self) {
-        let older = self.history.as_ref().and_then(History::wants);
-        let (Some(older), Some(link)) = (older, &self.board.link) else {
-            return;
-        };
-        if std::mem::replace(&mut self.loads_history, true) {
-            return;
-        }
-        let (asked, done) = (link.ask(older), self.done.clone());
-        self.runtime.spawn(async move {
-            let _ = done.send(Done::History(asked.await));
-        });
-    }
-
     fn say_its_used(&self) {
         if let Some(link) = self.board.link.as_ref().filter(|_| self.is_looked_at()) {
             drop(link.ask(SayHere {}));
         }
     }
 
-    fn ask_usage(&mut self) {
-        let Some(link) = self.board.link.clone().filter(|_| self.shows_usage) else {
-            return;
-        };
-        let Some(asked) = self.usage.ask() else {
-            return;
-        };
+    fn looks_again(&mut self) {
+        if self.shows_usage {
+            self.board.looks_at_usage();
+        }
+        if let Some(device) = self.shows_load {
+            self.board.looks_at_load(device);
+        }
         self.dirty = true;
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let answer = link.ask(each_day_kept(now_ms())).await;
-            let answer = answer.map_err(|error| words(&error));
-            let _ = done.send(Done::Used(asked, answer));
-        });
-    }
-
-    fn ask_load(&mut self) {
-        let (Some(device), Some(link)) = (self.shows_load, self.board.link.clone()) else {
-            return;
-        };
-        let done = self.done.clone();
-        self.runtime.spawn(async move {
-            let answer = link.ask(GetLoad { device }).await;
-            let _ = done.send(Done::DeviceLoad(device, answer));
-        });
     }
 
     fn resume(&mut self) {
@@ -1259,28 +1174,6 @@ impl Actor {
         }
     }
 
-    fn cache_view(&mut self, view: &Value) {
-        if !self.has_synced || self.mock.is_some() {
-            return;
-        }
-        let Some(gateway) = self.board.link.as_ref().map(|link| link.paired().gateway) else {
-            return;
-        };
-        let payload = json!({
-            "gateway": gateway,
-            "view": sanitize_cached_view(view.clone()),
-        });
-        let Ok(text) = serde_json::to_string(&payload) else {
-            return;
-        };
-        if self.last_cached.as_deref() == Some(text.as_str()) {
-            return;
-        }
-        if replace_private(&sidebar_file(&self.home), text.as_bytes()).is_ok() {
-            self.last_cached = Some(text);
-        }
-    }
-
     fn follow_diagnostics(&self) {
         if self.mock.is_some() {
             return;
@@ -1297,11 +1190,7 @@ impl Actor {
         self.last_heard_ms = None;
         self.told_outbox = 0;
         self.has_synced = false;
-        self.cached_view = None;
-        self.last_cached = None;
         self.page.close();
-        self.usage.forget();
-        self.loads.clear();
         self.starting = Starting::default();
         self.models = Models::default();
         self.looking = Looking::default();
@@ -1309,7 +1198,6 @@ impl Actor {
         self.outside.clear();
         self.offers = Offers::default();
         self.history = None;
-        self.loads_history = false;
         let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
         let early = std::mem::take(&mut self.answered_early).into_iter();
         let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
@@ -1348,7 +1236,10 @@ impl Actor {
     fn exit_mock(&mut self, id: Option<u64>) {
         self.mock = None;
         self.leaves_its_gateway();
-        let mut stores = Stores::open(&self.home);
+        let mut stores = match Stores::open(&self.home) {
+            Ok(stores) => stores,
+            Err(error) => return self.reply(id, Err(error.to_string())),
+        };
         let (drafts, _) = drafts_of(&self.home, &mut stores.outbox);
         self.drafts = drafts;
         self.board.swap_stores(stores);
@@ -1363,11 +1254,6 @@ impl Actor {
         self.news = None;
         self.page.close();
         self.has_synced = false;
-        self.cached_view = self
-            .mock
-            .is_none()
-            .then(|| load_cached_view(&self.home, paired.gateway))
-            .flatten();
         let key = match DeviceKey::load_or_create(&key_file(&self.home)) {
             Ok(key) => key,
             Err(error) => return self.set_standing(Standing::Offline(error.to_string())),
@@ -1376,10 +1262,9 @@ impl Actor {
             Ok(link) => {
                 self.news = Some(link.follow());
                 self.board.connects(link);
+                self.board.recalls();
+                self.dirty = true;
                 self.set_standing(Standing::Connecting);
-                if let Some(cached) = &self.cached_view {
-                    self.tell(cached.clone());
-                }
             }
             Err(error) => self.set_standing(Standing::Offline(words(&error))),
         }
@@ -1395,7 +1280,6 @@ impl Actor {
                 match &news {
                     News::All { .. } => {
                         self.has_synced = true;
-                        self.cached_view = None;
                         self.set_standing(Standing::Online);
                     }
                     News::Alert {
@@ -1472,18 +1356,6 @@ impl Actor {
                     self.tell(json!({"heard": "copy", "text": text}));
                 }
             }
-            Done::History(page) => {
-                self.loads_history = false;
-                match (page, &mut self.history) {
-                    (Ok(page), Some(history)) => history.add(page),
-                    (Err(error), Some(_)) => {
-                        let why = format!("Couldn't load notifications: {}", words(&error));
-                        self.tell(json!({"heard": "trouble", "text": why}));
-                    }
-                    (_, None) => {}
-                }
-                self.dirty = true;
-            }
             Done::Paired(Ok(paired), id) => {
                 let (paired, key) = *paired;
                 if let Err(error) = key.replace(&key_file(&self.home)) {
@@ -1496,15 +1368,6 @@ impl Actor {
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Done::Paired(Err(error), id) => self.reply(id, Err(error)),
-            Done::Used(asked, answer) => {
-                self.usage.answered(asked, answer);
-                self.dirty = true;
-            }
-            Done::DeviceLoad(device, Ok(report)) => {
-                self.loads.insert(device, report);
-                self.dirty = true;
-            }
-            Done::DeviceLoad(_, Err(_)) => {}
             Done::Titles(typed, Ok(found)) => {
                 if self.looking.words() == typed.trim() {
                     self.looking.found_titles(found);
@@ -1532,7 +1395,6 @@ impl Actor {
                 self.board.forgets();
                 self.drafts = Drafts::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
-                let _ = std::fs::remove_file(sidebar_file(&self.home));
                 self.lock.forget();
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
@@ -1661,12 +1523,12 @@ impl Actor {
             (self.in_front, self.dirty) = (true, true);
             self.lock.is_back(Moment::now());
             self.tell_lock();
-            self.ask_usage();
-            self.ask_load();
+            self.looks_again();
             self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::Leaving) {
+            self.board.finish_keeping();
             let ear = self.ear.clone();
             meh_telemetry::blocking(move || {
                 meh_telemetry::leaving();
@@ -1812,13 +1674,13 @@ impl Actor {
             Ask::TurnSkillOn { skill, sum } => self.asking(id, link.ask(skill.turns_on(sum))),
             Ask::LeaveSkillOff { skill } => self.asking(id, link.ask(skill.turns_off())),
             Ask::Usage { on } => {
-                (self.shows_usage, self.dirty) = (on, true);
-                self.ask_usage();
+                self.shows_usage = on;
+                self.looks_again();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::DeviceLoad { device } => {
-                (self.shows_load, self.dirty) = (device, true);
-                self.ask_load();
+                self.shows_load = device;
+                self.looks_again();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::SeeNotifications => {
@@ -1835,12 +1697,15 @@ impl Actor {
             }
             Ask::History { on } => {
                 self.history = on.then(History::default);
+                self.board.looks_at_notifications();
                 self.dirty = true;
-                self.load_history();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::OlderHistory => {
-                self.load_history();
+                if let Some(history) = &mut self.history {
+                    history.reach_back();
+                }
+                self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::RenameProfile { profile, name } => {
@@ -2559,7 +2424,7 @@ mod tests {
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let copies = Copies::new(COPIES);
-        let (mut board, happened) = Board::new(Stores::open(&home));
+        let (mut board, happened) = Board::new(Stores::open(&home).unwrap());
         let news = Some(link.follow());
         board.connects(link);
         board.hears(News::All {
@@ -2583,17 +2448,13 @@ mod tests {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            usage: Statistics::default(),
             shows_usage: false,
             shows_load: None,
-            loads: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Online,
             last_heard_ms: None,
             told_outbox: 0,
             has_synced: true,
-            cached_view: None,
-            last_cached: None,
             news,
             page,
             waiting: None,
@@ -2602,7 +2463,6 @@ mod tests {
             outside: BTreeMap::new(),
             dirty: false,
             history: None,
-            loads_history: false,
             in_front: false,
             covered: false,
             look: Look::of(Theme::System, true),
@@ -2833,18 +2693,14 @@ mod tests {
             let thread = bench.thread(None);
             bench.show(thread);
             let actor = &mut bench.actor;
-            (actor.history, actor.loads_history) = (Some(History::default()), true);
+            actor.history = Some(History::default());
             actor.outside.insert(QuestionId::made_at(1), 1);
-            actor.last_cached = Some("its sidebar".into());
             let paired = paired(&bench);
             leave(&mut bench, paired);
             let actor = &bench.actor;
             assert_eq!(actor.page.thread(), None, "{at}");
-            assert!(actor.history.is_none() && !actor.loads_history, "{at}");
-            assert!(
-                actor.outside.is_empty() && actor.last_cached.is_none(),
-                "{at}"
-            );
+            assert!(actor.history.is_none(), "{at}");
+            assert!(actor.outside.is_empty(), "{at}");
             assert!(!actor.has_synced, "{at}");
         }
     }
@@ -3766,56 +3622,40 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_cache_shows_saved_threads_while_connecting_and_clears_on_forget() {
+    fn whats_known_shows_while_connecting_and_goes_with_the_gateway() {
         let mut bench = bench();
         let thread = bench.thread(None);
-        bench.actor.flush();
-        let synced = bench
-            .heard()
-            .into_iter()
-            .rfind(|said| said["heard"] == "view")
-            .expect("synced view");
-        assert_eq!(synced["synced"], true);
-        assert!(sidebar_file(&bench.home).exists());
-
-        let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
         bench
             .actor
             .board
-            .index
-            .beneath(|index| index.threads.clear());
-        bench.actor.connect(paired);
-        let cached = bench
-            .heard()
-            .into_iter()
-            .rfind(|said| said["heard"] == "view")
-            .expect("cached view");
-        assert_eq!(cached["synced"], false);
-        assert!(cached["threads"][thread.to_string()].is_object());
+            .hears(News::NotificationsSeen { at_ms: 1 });
+        let view = viewed(&mut bench);
+        assert_eq!(view["synced"], true);
 
-        bench.actor.flush();
-        let kept = bench
-            .heard()
-            .into_iter()
-            .rfind(|said| said["heard"] == "view")
-            .expect("kept cached view before sync");
-        assert_eq!(kept["synced"], false);
-        assert!(kept["threads"][thread.to_string()].is_object());
+        let starts_again = |bench: &mut Bench| {
+            let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
+            bench.actor.board.finish_keeping();
+            let stores = Stores::open(&bench.home).unwrap();
+            bench.actor.board.swap_stores(stores);
+            bench.actor.connect(paired);
+            viewed(bench)
+        };
+        let view = starts_again(&mut bench);
+        assert_eq!(view["synced"], false);
+        assert!(view["threads"][thread.to_string()].is_object());
 
         bench.actor.told(Told::News(News::All {
             index: Box::default(),
         }));
-        bench.actor.flush();
-        let live = bench
-            .heard()
-            .into_iter()
-            .rfind(|said| said["heard"] == "view")
-            .expect("live view");
-        assert_eq!(live["synced"], true);
-        assert_eq!(live["sections"], json!([]));
+        let view = viewed(&mut bench);
+        assert_eq!(view["synced"], true);
+        assert_eq!(view["sections"], json!([]));
 
+        bench.thread(None);
+        let paired = bench.actor.board.link.as_ref().unwrap().paired().clone();
         bench.actor.finished(Done::Forgot(None));
-        assert!(!sidebar_file(&bench.home).exists());
+        bench.actor.connect(paired);
+        assert_eq!(viewed(&mut bench)["threads"], json!({}));
     }
 
     #[test]

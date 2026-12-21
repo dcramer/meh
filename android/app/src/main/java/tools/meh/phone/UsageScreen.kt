@@ -110,16 +110,10 @@ private fun Meter(window: JSONObject, modifier: Modifier) {
 @Composable
 private fun Total(usage: JSONObject) {
     val look = LocalLook.current
-    val words = when {
-        usage.isNull("total") -> if (usage.bool("asking")) "Asking your gateway"
-            else usage.str("problem").ifEmpty { "Your gateway keeps these numbers." }
-        usage.isNull("without") -> usage.str("total")
-        else -> "${usage.str("total")}, without ${usage.str("without")}"
-    }
     val days = usage.rows("days")
     val most = days.maxOfOrNull { it.optDouble("tokens") } ?: 0.0
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(words, style = Type.control, color = look.text)
+        Text(usage.str("says"), style = Type.control, color = look.text)
         if (most > 0) {
             val peak = days.indexOfFirst { it.optDouble("tokens") == most }
             Column(

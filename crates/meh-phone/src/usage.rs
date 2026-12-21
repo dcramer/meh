@@ -1,15 +1,19 @@
 use meh_client::{
+    known::Seen,
     limits::{self, LOW},
-    usage::{self, DAYS_SHOWN, Statistics, Used},
+    usage::{self, DAYS_SHOWN, Used},
     words,
 };
-use meh_link::{api::Index, shared::Profile};
+use meh_link::{
+    api::{Index, usage::UsageKept},
+    shared::Profile,
+};
 use meh_proto::id::{DeviceId, ProfileId};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
-    let known = statistics.known();
+pub fn said(index: &Index, seen: &Seen<UsageKept>, why_not: Option<String>, now: u64) -> Value {
+    let known = seen.answer.as_deref();
     let mut profiles: Vec<_> = index.state.profiles.iter().collect();
     profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
     let used: Vec<_> = profiles
@@ -19,7 +23,7 @@ pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
     let cards: Vec<_> = profiles
         .iter()
         .enumerate()
-        .map(|(at, (id, profile))| card(index, statistics, **id, profile, used.get(at), now))
+        .map(|(at, (id, profile))| card(index, known, **id, profile, used.get(at), now))
         .collect();
     let uncounted: BTreeSet<DeviceId> = profiles
         .iter()
@@ -34,23 +38,30 @@ pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
         "heard": "usage",
         "period": format!("Last {DAYS_SHOWN} days"),
         "profiles": cards,
-        "total": known.map(|_| total(used.iter().map(|its| its.tokens).sum())),
+        "says": match (known, why_not) {
+            (Some(_), _) => {
+                let total = total(used.iter().map(|its| its.tokens).sum());
+                let without = usage::without(&uncounted);
+                let all = without.map_or(total.clone(), |it| format!("{total}, without {it}"));
+                seen.as_of().map_or(all.clone(), |as_of| format!("{as_of}: {all}"))
+            }
+            (None, Some(why)) => why,
+            (None, None) => "Asking your gateway".to_owned(),
+        },
+        "is_known": known.is_some(),
         "days": days(&used),
-        "without": usage::without(&uncounted),
-        "asking": statistics.is_asked(),
-        "problem": statistics.problem(),
     })
 }
 
 fn card(
     index: &Index,
-    statistics: &Statistics,
+    known: Option<&UsageKept>,
     id: ProfileId,
     profile: &Profile,
     used: Option<&Used>,
     now: u64,
 ) -> Value {
-    let past = statistics.known().and_then(|known| known.readings.get(&id));
+    let past = known.and_then(|known| known.readings.get(&id));
     let limits = limits::limits(index, id, past.map_or(&[], Vec::as_slice), now);
     let waits = index.profile(id, now).needs_sign_in;
     let windows: Vec<_> = limits
@@ -118,6 +129,7 @@ fn days(used: &[Used]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::known::Is;
     use meh_link::api::usage::{self as kept, UsageKept};
     use meh_proto::{
         event,
@@ -178,10 +190,14 @@ mod tests {
         profiles.insert(home, profile("Home", subscription()));
         let readings = vec![reading("5-hour", 90.0), reading("weekly", 10.0)];
         index.quotas.insert(work, readings);
-        let mut statistics = Statistics::default();
 
-        let before = said(&index, &statistics, NOW);
-        assert_eq!(before["total"], Value::Null);
+        let mut seen = Seen {
+            answer: None,
+            at_ms: 0,
+            is: Is::Coming,
+        };
+        let before = said(&index, &seen, None, NOW);
+        assert_eq!(before["says"], "Asking your gateway");
         assert_eq!(before["profiles"][0]["name"], "Home");
         assert!(before["profiles"][0]["note"].is_string());
         let windows = &before["profiles"][1]["windows"];
@@ -194,15 +210,15 @@ mod tests {
             (&json!(90.0), &json!(false))
         );
 
-        let asked = statistics.ask().unwrap();
-        assert_eq!(said(&index, &statistics, NOW)["asking"], true);
+        let away = Some("Can't reach atlas.".to_owned());
+        assert_eq!(said(&index, &seen, away, NOW)["says"], "Can't reach atlas.");
         let kept = UsageKept {
             used: vec![used(home, 1000), used(work, 2000)],
             ..UsageKept::default()
         };
-        statistics.answered(asked, Ok(kept));
-        let after = said(&index, &statistics, NOW);
-        assert_eq!(after["total"], total(3000));
+        seen.answer = Some(kept.into());
+        let after = said(&index, &seen, None, NOW);
+        assert_eq!(after["says"], total(3000));
         let of_work = format!("{} in {DAYS_SHOWN} days", total(2000));
         assert_eq!(after["profiles"][1]["used"], of_work);
         let days = after["days"].as_array().unwrap();

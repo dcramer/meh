@@ -1,7 +1,8 @@
 use crate::{
+    board::kept_index,
     cache::{Cache, Key, Shelf, pack, unpack},
+    known,
     link::{Asked, Link},
-    load, usage,
 };
 use meh_link::{
     api::{
@@ -10,6 +11,7 @@ use meh_link::{
     },
     client::ClientError,
     icons::sum_of,
+    release::VERSION,
 };
 use meh_proto::{
     event::Event,
@@ -34,7 +36,6 @@ pub const OLDER_TURNS: usize = 100;
 const EARLY: usize = 200;
 const ICON_BYTES: u64 = 1024 * 1024;
 const PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
-pub const INDEX_BYTES: u64 = 8 * 1024 * 1024;
 const MOST_IN_MEMORY: u64 = 64 * 1024 * 1024;
 const THREADS_SHARE: u64 = 12;
 
@@ -43,6 +44,8 @@ pub struct Copy {
     pub summary: Summary,
     pub events: Vec<Event>,
     before: Option<u64>,
+    #[serde(skip)]
+    is_another_apps: bool,
 }
 
 impl From<TurnPage> for Copy {
@@ -51,6 +54,7 @@ impl From<TurnPage> for Copy {
             summary: page.summary,
             events: events_of(page.turns),
             before: page.before,
+            is_another_apps: false,
         }
     }
 }
@@ -82,6 +86,7 @@ impl Copy {
             summary,
             events: vec![],
             before: None,
+            is_another_apps: false,
         }
     }
 
@@ -95,6 +100,13 @@ impl Copy {
 
     pub fn seq(&self) -> u64 {
         self.events.last().map_or(0, Event::last_seq)
+    }
+
+    pub fn goes_on_from(&self) -> u64 {
+        match self.is_another_apps {
+            true => 0,
+            false => self.seq(),
+        }
     }
 
     pub fn before(&self) -> Option<u64> {
@@ -169,7 +181,7 @@ pub struct Limits {
 
 impl Limits {
     pub fn within(all_bytes: u64) -> Self {
-        let fixed = ICON_BYTES + PACKAGE_BYTES + INDEX_BYTES + usage::KEPT_BYTES + load::KEPT_BYTES;
+        let fixed = ICON_BYTES + PACKAGE_BYTES + kept_index::KEPT_BYTES + known::KEPT_BYTES;
         let threads = (all_bytes / THREADS_SHARE).min(MOST_IN_MEMORY);
         Self {
             early: EARLY,
@@ -181,30 +193,46 @@ impl Limits {
 
 #[derive(Clone, PartialEq)]
 struct Packed {
-    seq: u64,
+    goes_on_from: u64,
+    is_another_apps: bool,
     bytes: Box<[u8]>,
 }
 
 impl Packed {
     fn pack(copy: &Copy) -> Option<Self> {
         Some(Self {
-            seq: copy.seq(),
+            goes_on_from: copy.goes_on_from(),
+            is_another_apps: copy.is_another_apps,
             bytes: pack(copy)?.into(),
         })
     }
 
     fn unpack(&self) -> Option<Copy> {
-        unpack(&self.bytes)
+        Some(Copy {
+            is_another_apps: self.is_another_apps,
+            ..unpack(&self.bytes)?
+        })
     }
 
-    fn to_file(&self) -> Vec<u8> {
-        [&self.seq.to_le_bytes(), &*self.bytes].concat()
+    fn to_file(&self, app: &str) -> Vec<u8> {
+        let app = match self.is_another_apps {
+            true => "",
+            false => app,
+        };
+        let seq = self.goes_on_from.to_le_bytes();
+        [app.as_bytes(), b"\n", &seq, &*self.bytes].concat()
     }
 
-    fn from_file(file: &[u8]) -> Option<Self> {
-        let (seq, bytes) = file.split_first_chunk()?;
+    fn from_file(file: &[u8], app: &str) -> Option<Self> {
+        let end = file.iter().position(|byte| *byte == b'\n')?;
+        let (seq, bytes) = file[end + 1..].split_first_chunk()?;
+        let is_another_apps = file[..end] != *app.as_bytes();
         Some(Self {
-            seq: u64::from_le_bytes(*seq),
+            goes_on_from: match is_another_apps {
+                true => 0,
+                false => u64::from_le_bytes(*seq),
+            },
+            is_another_apps,
             bytes: bytes.into(),
         })
     }
@@ -222,7 +250,9 @@ impl Disk {
     fn threads(&self) -> Vec<(ThreadId, Packed)> {
         let files = self.threads.oldest_first().into_iter();
         files
-            .filter_map(|(name, file)| Some((name.parse().ok()?, Packed::from_file(&file)?)))
+            .filter_map(|(name, file)| {
+                Some((name.parse().ok()?, Packed::from_file(&file, VERSION)?))
+            })
             .collect()
     }
 
@@ -465,7 +495,8 @@ impl Copies {
     }
 
     async fn bring(&self, link: &Link, thread: ThreadId) {
-        if let Some(mut copy) = self.packed(thread).and_then(|packed| packed.unpack()) {
+        let kept = self.packed(thread).filter(|kept| !kept.is_another_apps);
+        if let Some(mut copy) = kept.and_then(|packed| packed.unpack()) {
             let Ok(newest) = link.ask(newest(thread, NEWEST_TURNS)).await else {
                 return;
             };
@@ -492,8 +523,9 @@ impl Copies {
             return;
         };
         let mut kept = self.lock();
-        let known = kept.copies.get(&thread).map(|(packed, _)| packed.seq);
-        if kept.open != Some(thread) && known < Some(packed.seq) {
+        let known = kept.copies.get(&thread);
+        let known = known.map(|(known, _)| known.goes_on_from);
+        if kept.open != Some(thread) && known < Some(packed.goes_on_from) {
             kept.keep(thread, packed);
         }
     }
@@ -508,7 +540,7 @@ impl Kept {
             let before = self.copies.get(&thread).map(|(before, _)| before);
             match before == Some(&packed) {
                 true => disk.threads.used(thread),
-                false => disk.threads.put(thread, packed.to_file()),
+                false => disk.threads.put(thread, packed.to_file(VERSION)),
             }
         }
         self.hold(thread, packed);
@@ -587,7 +619,7 @@ impl Kept {
             return false;
         }
         match self.copies.get(&thread) {
-            Some((packed, _)) => packed.seq < now.summary.seq && !now.status.works(),
+            Some((packed, _)) => packed.goes_on_from < now.summary.seq && !now.status.works(),
             None => true,
         }
     }
@@ -661,7 +693,7 @@ mod tests {
         let threads = all.map(|limits| limits.bytes as u64 / mb);
         assert_eq!(threads, [8, 16, 41, 67], "these are also in memory");
         let pictures = all.map(|limits| limits.pictures / mb);
-        assert_eq!(pictures, [60, 151, 426, 1901]);
+        assert_eq!(pictures, [57, 148, 423, 1898]);
     }
 
     #[test]
@@ -814,6 +846,30 @@ mod tests {
     }
 
     #[test]
+    fn what_another_version_kept_is_shown_but_fetched_from_the_start() {
+        let copy = Copy::from(page(10, None, vec![vec![note(1), skipped(2, 10)]]));
+        let file = Packed::pack(&copy).unwrap().to_file("0.1.0");
+        let kept = Packed::from_file(&file, "0.2.0").unwrap();
+        let shown = kept.unpack().unwrap();
+        assert_eq!(seqs(&shown), seqs(&copy));
+        assert_eq!((shown.seq(), shown.goes_on_from()), (10, 0));
+
+        let kept_again = Packed::pack(&shown).unwrap().to_file("0.2.0");
+        let again = Packed::from_file(&kept_again, "0.2.0").unwrap();
+        assert!(again.is_another_apps, "showing it doesn't make it whole");
+
+        let index = threads(&[(1, 10, false)]);
+        let mut kept = kept_of(again);
+        assert_eq!(kept.wanted(&index), [thread(1)]);
+    }
+
+    fn kept_of(packed: Packed) -> Kept {
+        let mut its = kept(5);
+        its.hold(thread(1), packed);
+        its
+    }
+
+    #[test]
     fn a_thread_thats_still_open_when_all_is_forgotten_isnt_kept_again() {
         let copies = Copies::new(LIMITS);
         let copy = Copy::from(page(10, None, vec![vec![skipped(1, 10)]]));
@@ -894,7 +950,8 @@ mod tests {
     fn the_least_recently_used_goes_when_they_take_too_much() {
         let mut kept = kept(5);
         let large = Packed {
-            seq: 1,
+            goes_on_from: 1,
+            is_another_apps: false,
             bytes: vec![0; LIMITS.bytes / 2].into(),
         };
         for id in [1, 2, 1, 3] {

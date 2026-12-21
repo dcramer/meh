@@ -17,14 +17,12 @@ use gpui_kit::*;
 use meh_client::graph::{
     Arranged, Leads, Line, Node, Placed, Seen, Trails, arrange, moments, nodes, wants,
 };
-use meh_link::api::threads::ReadTrail;
 use meh_proto::{id::ThreadId, ui::GraphBox};
 use moves::{Glide, View};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     rc::Rc,
-    time::Duration,
 };
 
 const DOTS: f32 = 22.;
@@ -37,15 +35,11 @@ const THINNEST: f32 = 0.6;
 const DASH: f32 = 5.;
 const SHORTEST: f32 = 2.;
 const NESTED: f32 = 460.;
-const AT_ONCE: usize = 16;
-const AT_MOST_EACH: Duration = Duration::from_secs(1);
 const CANVASES: usize = 8;
 
 #[derive(Default)]
 pub struct Graphs {
     trails: Trails,
-    asked: BTreeMap<ThreadId, (u64, bool)>,
-    asking: BTreeSet<ThreadId>,
     canvases: BTreeMap<String, Canvas>,
 }
 
@@ -126,7 +120,7 @@ impl Shell {
             _ => key.to_owned().into(),
         };
         self.has_canvas(&key, cx);
-        self.brings_trails(boxes, &key, window, cx);
+        self.brings_trails(boxes, &key, cx);
         let moments = self.with_seen(&key, cx, |seen| moments(seen, boxes));
         let now = self.with_seen(&key, cx, |seen| nodes(seen, boxes));
         self.lays_out(&key, now, window);
@@ -180,51 +174,16 @@ impl Shell {
         })
     }
 
-    fn brings_trails(
-        &mut self,
-        boxes: &[GraphBox],
-        key: &str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else {
-            return;
-        };
+    fn brings_trails(&mut self, boxes: &[GraphBox], key: &str, cx: &mut Context<Self>) {
         let picked = self.canvas(key).picked().and_then(|node| node.thread);
-        let wants = self.with_seen(key, cx, |seen| wants(seen, boxes, picked));
-        for thread in wants {
-            let index = &self.hub.read(cx).index;
-            let listed = &index.threads[&thread];
-            let now = (listed.summary.seq, listed.status.is_away);
-            let is_going = !listed.status.is_over();
-            let graphs = &mut self.graphs;
-            if graphs.asking.len() >= AT_ONCE {
-                return;
-            }
-            if graphs.asked.get(&thread) == Some(&now) || !graphs.asking.insert(thread) {
-                continue;
-            }
-            graphs.asked.insert(thread, now);
-            let asked = link.ask(ReadTrail { thread });
-            self.ask_either(asked, window, cx, move |shell, trail, window, cx| {
-                if let Ok(trail) = trail {
-                    shell.graphs.trails.insert(thread, trail);
-                }
-                let rest = if is_going {
-                    AT_MOST_EACH
-                } else {
-                    Duration::ZERO
-                };
-                let rest = cx.background_executor().timer(rest);
-                cx.spawn_in(window, async move |shell, cx| {
-                    rest.await;
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.graphs.asking.remove(&thread);
-                        cx.notify();
-                    });
-                })
-                .detach();
+        for thread in self.with_seen(key, cx, |seen| wants(seen, boxes, picked)) {
+            let trail = self.hub.update(cx, |hub, _| {
+                hub.board.wants_trail(thread);
+                hub.board.trail(thread)
             });
+            self.graphs
+                .trails
+                .extend(trail.map(|trail| (thread, trail)));
         }
     }
 

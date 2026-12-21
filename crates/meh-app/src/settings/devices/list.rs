@@ -156,6 +156,7 @@ impl Shell {
             return Search::nothing(cx);
         }
         let columns = Columns::in_a(width);
+        let as_of = hub.as_of();
         let mut rows = vec![];
         for home in devices::by_pc(&hub.index, &all) {
             match home {
@@ -176,7 +177,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(titles(columns, cx))
+            .child(titles(columns, as_of, cx))
             .child(group(rows))
             .into_any_element()
     }
@@ -459,6 +460,8 @@ impl Shell {
         cx: &App,
     ) -> Stateful<Div> {
         let look = look(cx);
+        let is_old = self.hub.read(cx).as_of().is_some();
+        let is_short = is_short && !is_old;
         let level = if is_short { look.text } else { look.quiet };
         let says = says(load, what);
         let share = f32::from(says.percent_used) / 100.;
@@ -490,12 +493,13 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(7.))
+            .when(is_old, |meter| meter.opacity(ui::OLD))
             .child(gauge)
             .children(number)
     }
 }
 
-fn titles(columns: Columns, cx: &App) -> Div {
+fn titles(columns: Columns, as_of: Option<String>, cx: &App) -> Div {
     let title =
         |words: &'static str, width| small(words, cx).flex_none().whitespace_nowrap().w(width);
     div()
@@ -504,7 +508,7 @@ fn titles(columns: Columns, cx: &App) -> Div {
         .pl(px(16.))
         .pr(px(14.))
         .gap_x(columns.gap)
-        .child(div().flex_1())
+        .child(small(as_of.unwrap_or_default(), cx).flex_1().min_w_0())
         .child(title("CPU", columns.cpu))
         .child(title("Memory", columns.memory))
         .child(title("Disk", columns.disk))

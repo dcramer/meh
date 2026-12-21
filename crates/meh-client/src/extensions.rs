@@ -1,6 +1,15 @@
-use crate::{connectors::Row, words};
+use crate::{
+    board::Board,
+    connectors::Row,
+    known::{Seen, Slot, Version},
+    words,
+};
 use meh_link::{
-    api::{Index, extensions::ExtensionOn, family},
+    api::{
+        Index,
+        extensions::{ExtensionOn, GetOfferedExtensions, OfferedExtensions},
+        family,
+    },
     shared::State,
 };
 use meh_proto::{
@@ -14,6 +23,22 @@ use std::{
 };
 
 const MOST_NAMED: usize = 3;
+
+impl Board {
+    pub fn looks_for_extensions(&mut self) {
+        self.asks_again(&Slot::<GetOfferedExtensions>::only());
+        self.wants_offered_extensions();
+    }
+
+    pub fn wants_offered_extensions(&mut self) {
+        let kept = Version::newest_of(&self.index.saved().extensions);
+        self.wants_in(&Slot::only(), GetOfferedExtensions {}, kept);
+    }
+
+    pub fn offered_extensions(&self) -> Seen<OfferedExtensions> {
+        self.seen(&Slot::<GetOfferedExtensions>::only())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u64);

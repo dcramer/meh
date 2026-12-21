@@ -3,8 +3,8 @@ mod offers;
 mod page;
 
 pub use its_view::ItsView;
-pub use offers::Seen;
-use offers::Take;
+pub use offers::State;
+use offers::{Take, to_add, updates};
 
 use crate::{
     look::look,
@@ -12,13 +12,14 @@ use crate::{
     over::{Line, then},
     panel::{Listed, Permissions, Stands, Wants, in_words},
     rows::{Head, Row, group, needs_you, section},
-    settings::Page,
     shell::{At, Shell},
     ui::{self, Weight},
     update_ring,
 };
 use gpui_kit::*;
-use meh_client::{devices::Shows, extensions, link::needs_a_newer_mehd, underway::has_updated};
+use meh_client::{
+    devices::Shows, extensions, known::Is, link::needs_a_newer_mehd, underway::has_updated,
+};
 use meh_link::api::{
     extensions::{CheckExtension, OfferedExtension, Yours},
     settings::Change,
@@ -32,10 +33,6 @@ use meh_proto::{
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
 
 impl Shell {
-    pub fn shows_extensions(&self) -> bool {
-        self.at == At::Settings(Page::Extensions)
-    }
-
     fn lacks(&self, needs: Option<Needs>, cx: &App) -> Option<Div> {
         let needs = needs?;
         let mut devices = self.hub.read(cx).index.workers.values();
@@ -49,7 +46,9 @@ impl Shell {
         let rows: Vec<_> = rows.collect();
         let kept = &self.hub.read(cx).index.state.extensions;
         let has_own = kept.keys().any(|id| is_own(id));
-        let new = self.fields.extensions.to_add(kept).into_iter();
+        let offered = self.hub.read(cx).offered_extensions();
+        let new = offered.answer.as_deref().map(|known| to_add(known, kept));
+        let new = new.unwrap_or_default().into_iter();
         let more: Vec<_> = new
             .map(|offer| self.render_offered_extension(offer, cx))
             .collect();
@@ -59,8 +58,13 @@ impl Shell {
                 .text_size(ui::CONTROL)
                 .into_any_element()
         };
-        let trouble = self.fields.extensions.trouble.clone();
-        let trouble = trouble.map(|why| quiet(format!("{why}."), cx));
+        let trouble = match (&offered.answer, &offered.is) {
+            (Some(_), Is::Unreachable) => None,
+            (_, is) => self.hub.read(cx).why_not(is),
+        };
+        let trouble = trouble.map(|why| quiet(why, cx));
+        let check = self.fields.extensions.trouble.clone();
+        let check = check.map(|why| quiet(format!("{why}."), cx));
         let how = "Ask an agent for a panel, and keep it if you like it.".to_owned();
         let how = (!has_own).then(|| quiet(how, cx));
         let head = Head::new("Extensions");
@@ -69,7 +73,11 @@ impl Shell {
             None => head,
         };
         let all = [head.render(), group(rows)].into_iter();
-        all.chain(more).chain(trouble).chain(how).collect()
+        all.chain(more)
+            .chain(trouble)
+            .chain(check)
+            .chain(how)
+            .collect()
     }
 
     fn render_extension(&self, it: Listed, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -243,8 +251,10 @@ impl Shell {
     }
 
     fn extension_updates(&self, cx: &App) -> Vec<OfferedExtension> {
-        let kept = &self.hub.read(cx).index.state.extensions;
-        self.fields.extensions.updates(kept)
+        let hub = self.hub.read(cx);
+        let known = hub.offered_extensions().answer;
+        let kept = &hub.index.state.extensions;
+        known.map_or_else(Vec::new, |known| updates(&known, kept))
     }
 
     fn extension_sign(&self, id: &str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

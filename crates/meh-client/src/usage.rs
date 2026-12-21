@@ -3,12 +3,13 @@ mod time;
 pub use time::{Slice, Time, Waited};
 
 use crate::{
-    cache::{Cache, Shelf, pack, unpack},
-    project_name, words,
+    board::Board,
+    known::{Seen, Slot, Version},
+    now_ms, project_name, words,
 };
 use meh_link::api::{
     Index,
-    usage::{self, GetUsage, Periods, UsageKept},
+    usage::{self, GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept},
 };
 use meh_proto::{
     event::Usage,
@@ -19,75 +20,39 @@ use std::{cmp::Reverse, collections::BTreeMap};
 pub const DAYS_SHOWN: u64 = 14;
 const DAYS_KEPT: u64 = 31;
 const MOST_NAMED: usize = 3;
-pub(crate) const KEPT_BYTES: u64 = 4 << 20;
-const KEPT: &str = "usage";
 
-#[derive(Default)]
-pub struct Statistics {
-    shelf: Option<Shelf>,
-    known: Option<UsageKept>,
-    problem: Option<String>,
-    asked: Option<Asked>,
-    asks: u64,
+impl Board {
+    pub fn looks_at_usage(&mut self) {
+        self.asks_again(&kept());
+        self.wants_usage();
+    }
+
+    pub fn wants_usage(&mut self) {
+        let now = now_ms();
+        let today = Version::newest_of(words::start_of_day(now));
+        self.wants_in(&kept(), each_day_kept(now), today);
+    }
+
+    pub fn usage(&self) -> Seen<UsageKept> {
+        self.seen(&kept())
+    }
+
+    pub fn looks_at_thread_usage(&mut self, thread: ThreadId) {
+        self.asks_again(&Slot::of(&GetThreadUsage { thread }));
+        self.wants_thread_usage(thread);
+    }
+
+    pub fn wants_thread_usage(&mut self, thread: ThreadId) {
+        self.wants(GetThreadUsage { thread }, Version::newest());
+    }
+
+    pub fn thread_usage(&self, thread: ThreadId) -> Seen<ThreadUsed> {
+        self.seen(&Slot::of(&GetThreadUsage { thread }))
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Asked(u64);
-
-impl Statistics {
-    #[must_use]
-    pub fn on_disk(cache: &Cache) -> Self {
-        let shelf = cache.shelf(KEPT, KEPT_BYTES);
-        let known = shelf.get(KEPT).and_then(|kept| unpack(&kept));
-        Self {
-            shelf: Some(shelf),
-            known,
-            ..Self::default()
-        }
-    }
-
-    pub fn ask(&mut self) -> Option<Asked> {
-        if self.is_asked() {
-            return None;
-        }
-        self.asks += 1;
-        self.asked = Some(Asked(self.asks));
-        self.asked
-    }
-
-    pub fn answered(&mut self, asked: Asked, answer: Result<UsageKept, String>) {
-        if self.asked != Some(asked) {
-            return;
-        }
-        self.asked = None;
-        match answer {
-            Ok(known) => {
-                if let Some(shelf) = &self.shelf
-                    && let Some(packed) = pack(&known)
-                {
-                    shelf.put(KEPT, packed);
-                }
-                (self.known, self.problem) = (Some(known), None);
-            }
-            Err(why) => self.problem = Some(why),
-        }
-    }
-
-    pub fn known(&self) -> Option<&UsageKept> {
-        self.known.as_ref()
-    }
-
-    pub fn is_asked(&self) -> bool {
-        self.asked.is_some()
-    }
-
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
-    }
-
-    pub fn forget(&mut self) {
-        (self.known, self.problem, self.asked) = (None, None, None);
-    }
+fn kept() -> Slot<GetUsage> {
+    Slot::only()
 }
 
 pub fn each_day_kept(now: u64) -> GetUsage {
@@ -285,7 +250,7 @@ pub fn without(devices: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cache::tests::Folder, sidebar::tests::Bench};
+    use crate::sidebar::tests::Bench;
     use meh_link::shared::Profile;
     use meh_proto::profile::{Account, Harness};
 
@@ -529,42 +494,5 @@ mod tests {
         assert_eq!(days.len() as u64, DAYS_KEPT);
         assert!(days.is_sorted_by(|one, next| one < next));
         assert_eq!(days.last(), Some(&words::start_of_day(NOW)));
-    }
-
-    #[test]
-    fn what_the_gateway_said_is_there_after_a_restart_until_its_forgotten() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let (mut bench, id) = bench(Account::Subscription {
-            email: None,
-            plan: None,
-        });
-        let thread = bench.thread("One", |_| {});
-        let kept = UsageKept {
-            used: vec![on_a_day(&bench, id, thread, NOW, 5)],
-            ..UsageKept::default()
-        };
-
-        let mut statistics = Statistics::on_disk(&cache);
-        let asked = statistics.ask().unwrap();
-        assert_eq!(statistics.ask(), None, "once at a time");
-        statistics.answered(asked, Ok(kept.clone()));
-        cache.flush();
-
-        let mut again = Statistics::on_disk(&cache);
-        assert_eq!(again.known(), Some(&kept));
-        let asked = again.ask().unwrap();
-        again.answered(asked, Err("it's away".into()));
-        assert_eq!(again.known(), Some(&kept));
-        assert_eq!(again.problem(), Some("it's away"));
-
-        let before = again.ask().unwrap();
-        again.forget();
-        cache.clear();
-        again.ask().unwrap();
-        again.answered(before, Ok(kept));
-        cache.flush();
-        assert_eq!(again.known(), None, "that was another gateway's");
-        assert_eq!(Statistics::on_disk(&cache).known(), None);
     }
 }
