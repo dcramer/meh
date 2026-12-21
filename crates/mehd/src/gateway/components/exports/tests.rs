@@ -26,11 +26,11 @@ use meh_link::{
         exports::{RemoveExport, SetExport, TryExport},
         usage::{Ended, TurnUsed},
     },
-    shared::ExportTo,
+    shared::{ExportTo, State},
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, TurnEnd, Usage},
+    event::{CheckedOut, Event, EventKind, TurnEnd, Usage},
     id::{MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
 };
@@ -178,16 +178,24 @@ impl Office {
     }
 
     async fn sends(&mut self) -> Result<Next, Failed> {
-        let gateway = self.bench.gateway.clone();
-        let sending = tokio::spawn(send(gateway.clone()));
-        let order = self.worker.is_asked(|it| matches!(it, What::Turn(_)));
-        let order = order.await;
         let turn = Turn {
             first: 1,
             last: 4,
             events: vec![],
+            checked_out: None,
         };
+        self.sends_what(turn, false).await
+    }
+
+    async fn sends_what(&mut self, turn: Turn, waits: bool) -> Result<Next, Failed> {
+        let gateway = self.bench.gateway.clone();
+        let sending = tokio::spawn(send(gateway.clone()));
+        let order = self.worker.is_asked(|it| matches!(it, What::Turn(_)));
+        let order = order.await;
         self.worker.answers(&gateway, order, &Some(turn));
+        if waits {
+            return meh_testing::soon(sending).await.unwrap();
+        }
         let read = self.worker.is_asked(|it| match it {
             What::Read(read) => !read.brief && read.after == 0,
             _ => false,
@@ -257,6 +265,63 @@ async fn a_finished_turn_goes_to_sentry_once_and_in_its_own_words() {
     assert_eq!(said("meh.project"), "shop");
     let asked = said("gen_ai.input.messages");
     assert!(asked.contains("sk-ant-1234567890"), "nothing is taken out");
+}
+
+#[tokio::test]
+async fn a_turn_waits_a_moment_to_hear_which_commit_it_ended_at() {
+    let (receiver, at) = Receiver::starts().await;
+    let a_while_ago = *NOW - 60_000;
+    for (ended_ms, checked_out, waits) in [
+        (*NOW, Some(vec![]), true),
+        (*NOW, Some(vec![(2, "a1")]), true),
+        (*NOW, Some(vec![(2, "a1"), (4, "b2")]), false),
+        (*NOW, Some(vec![(4, "b2")]), false),
+        (*NOW, None, false),
+        (a_while_ago, Some(vec![(2, "a1")]), false),
+    ] {
+        let mut office = Office::opens();
+        office.sets(collector(&at, None), None).unwrap();
+        let since = |state: &mut State| state.export.as_mut().unwrap().since_ms = a_while_ago;
+        office.bench.edits(since).unwrap();
+        office.ends(TurnUsed {
+            ended_ms,
+            ..a_turn()
+        });
+        let found = |(at, commit): (u64, &str)| CheckedOut {
+            at,
+            commit: commit.into(),
+            branch: None,
+            repository: None,
+        };
+        let known: Vec<_> = checked_out.iter().flatten().copied().collect();
+        let turn = Turn {
+            first: 1,
+            last: 4,
+            events: office.turn.clone(),
+            checked_out: checked_out.map(|all| all.into_iter().map(found).collect()),
+        };
+        let did = office.sends_what(turn, waits).await.unwrap();
+        assert_eq!(matches!(did, Next::At(_)), waits, "{did:?}");
+        assert_eq!(office.waiting(), usize::from(waits));
+        let took = receiver.took();
+        assert_eq!(took.is_empty(), waits);
+        let Some((_, _, spans)) = took.first() else {
+            continue;
+        };
+        let root = spans.iter().find(|span| span.parent.is_empty()).unwrap();
+        let its = root.attributes.iter();
+        let its = its.filter(|its| its.key.starts_with("vcs."));
+        let its = its.map(|its| match its.value.clone().unwrap().is {
+            Some(Any::Text(text)) => (its.key.clone(), text),
+            other => panic!("{other:?}"),
+        });
+        let names = [(2, "vcs.ref.base.revision"), (4, "vcs.ref.head.revision")];
+        let expected = known.into_iter().map(|(at, commit)| {
+            let (_, name) = names.iter().find(|(seq, _)| *seq == at).unwrap();
+            ((*name).to_owned(), commit.to_owned())
+        });
+        assert_eq!(its.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+    }
 }
 
 #[tokio::test]

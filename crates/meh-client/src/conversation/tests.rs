@@ -154,6 +154,7 @@ fn turn_of(events: Vec<Event>) -> Turn {
         first: events.first().map_or(0, |event| event.seq),
         last: events.last().map_or(0, Event::last_seq),
         events,
+        checked_out: None,
     }
 }
 

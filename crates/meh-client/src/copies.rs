@@ -636,6 +636,7 @@ mod tests {
             first: events[0].seq,
             last: events[events.len() - 1].last_seq(),
             events,
+            checked_out: None,
         }
     }
 

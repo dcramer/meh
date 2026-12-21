@@ -340,6 +340,11 @@ impl Daemon {
             its.clone().follow_what_is_used()
         });
         let its = desk.clone();
+        keep(
+            "keeping which commit a turn starts and ends at",
+            move || its.clone().follow_checkouts(),
+        );
+        let its = desk.clone();
         keep("measuring how busy this device is", move || {
             load::measure(its.clone())
         });

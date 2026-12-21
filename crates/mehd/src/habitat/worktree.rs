@@ -9,7 +9,7 @@ mod snapshot;
 mod submodules;
 
 use crate::{
-    git::{Result, commit_at, git, git_with},
+    git::{Result, commit_at, git, git_with, git_within},
     passage::Passage,
     repository::one_at_a_time,
 };
@@ -18,7 +18,10 @@ use std::{
     collections::HashSet,
     ffi::OsStr,
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 pub use submodules::tests::Project;
@@ -101,6 +104,18 @@ pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
     Ok(Some(branch.trim().to_owned()).filter(|branch| !branch.is_empty()))
 }
 
+pub fn commit_and_branch(tree: &Worktree) -> Option<(String, Option<String>)> {
+    let args = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
+    let said = git_within(LOOKS_WITHIN, &tree.path, args, None).ok()?;
+    let said = String::from_utf8(said).ok()?;
+    let (commit, name) = said.split_once('\n')?;
+    let branch = name
+        .trim_end()
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned);
+    Some((commit.to_owned(), branch))
+}
+
 pub fn push(tree: &Worktree, passage: Option<&Passage>) -> Result<()> {
     let to = format!("HEAD:refs/heads/{}", tree.branch);
     let args = ["push", "--quiet", "--set-upstream", "origin", &to];
@@ -155,6 +170,25 @@ mod tests {
             }
         });
         assert!(trees.iter().all(|tree| !tree.path.exists()));
+    }
+
+    #[test]
+    fn what_is_checked_out_is_a_commit_and_maybe_a_branch() {
+        let repo = Repo::new();
+        let tree = repo.thread("Fix race");
+        let head = git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
+        let on_a_branch = |name: &str| Some((head.clone(), Some(name.to_owned())));
+        assert_eq!(commit_and_branch(&tree), on_a_branch(&tree.branch));
+        git(&tree.path, ["switch", "--quiet", "-c", "fix/a-race"]).unwrap();
+        assert_eq!(commit_and_branch(&tree), on_a_branch("fix/a-race"));
+        git(&tree.path, ["switch", "--quiet", "--detach"]).unwrap();
+        assert_eq!(commit_and_branch(&tree), Some((head.clone(), None)));
+
+        let folder = meh_testing::Folder::new();
+        let empty = Worktree::at(folder.to_path_buf());
+        assert_eq!(commit_and_branch(&empty), None);
+        git(&empty.path, ["init", "--quiet"]).unwrap();
+        assert_eq!(commit_and_branch(&empty), None, "nothing was committed yet");
     }
 
     #[test]

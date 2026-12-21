@@ -67,6 +67,8 @@ export type Call =
   | { "call": "entered" }
   | { "call": "app", id: number, block: BlockRef, method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context", params: unknown };
 
+export type CheckedOut = { at: number, commit: string, branch?: string, repository?: string };
+
 export type Checks = "none" | "pending" | "passing" | "failing";
 
 export type CutOff = "meh" | "agent" | "unknown";
@@ -95,6 +97,7 @@ export type EventKind =
   | { "kind": "wait_over", id: Id, end: WaitEnd, note: string }
   | { "kind": "step" } & Step
   | { "kind": "responded" } & Response
+  | { "kind": "checked_out" } & CheckedOut
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string }

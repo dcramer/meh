@@ -35,6 +35,7 @@ pub(in super::super) fn used(end: Ended, by_model: &[(&str, Usage)]) -> TurnUsed
         },
         by_itself: false,
         rests: vec![],
+        pull_request: None,
     }
 }
 
@@ -651,4 +652,67 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
     assert_eq!(theirs.ends().last().unwrap().id, starts.links[0].span);
     let heard = json_of(spans.last().unwrap(), "gen_ai.input.messages");
     assert_eq!(heard[0]["parts"][0]["content"], "Look\n\nFound it");
+}
+
+#[test]
+fn a_turn_says_which_commits_it_was_between_and_where() {
+    let found = |at, commit: &str, branch: Option<&str>, repository: Option<&str>| CheckedOut {
+        at,
+        commit: commit.into(),
+        branch: branch.map(Into::into),
+        repository: repository.map(Into::into),
+    };
+    let root = |pull_request, all: &[CheckedOut]| {
+        let used = TurnUsed {
+            seq: 3,
+            pull_request,
+            ..used(Ended::Finished, &[])
+        };
+        let about = About {
+            used,
+            agent: "Codex",
+            provider: "openai",
+            project: None,
+            title: String::new(),
+        };
+        let mut turn = Turn::new(about, 1, None);
+        let kinds = [told("Fix it", false).1, EventKind::TurnStarted, finished()];
+        for (seq, kind) in (1..).zip(kinds) {
+            let at_ms = 1000 * seq;
+            turn.saw(&Event { seq, at_ms, kind });
+        }
+        turn.was_between(all);
+        let root = turn.ends().pop().unwrap();
+        let ours = |(name, _): &(&str, Said)| name.starts_with("vcs.");
+        let its = root.about.into_iter().filter(ours);
+        let its = its.map(|(name, said)| match said {
+            Said::Text(text) => (name, text),
+            other => panic!("{name} is {other:?}"),
+        });
+        its.collect::<BTreeMap<_, _>>()
+    };
+    let address = Some("https://github.com/acme/api");
+    let whole = [
+        found(3, "b2", Some("fix/a-race"), address),
+        found(0, "older", Some("other"), None),
+        found(2, "a1", Some("main"), address),
+    ];
+    let expected = [
+        ("vcs.change.id", "12"),
+        ("vcs.owner.name", "acme"),
+        ("vcs.provider.name", "github"),
+        ("vcs.ref.base.revision", "a1"),
+        ("vcs.ref.head.name", "fix/a-race"),
+        ("vcs.ref.head.revision", "b2"),
+        ("vcs.ref.head.type", "branch"),
+        ("vcs.repository.name", "api"),
+        ("vcs.repository.url.full", "https://github.com/acme/api"),
+    ];
+    let expected = expected.map(|(name, value)| (name, value.to_owned()));
+    assert_eq!(root(Some(12), &whole), expected.into());
+
+    let detached = [found(2, "a1", None, None)];
+    let expected = [("vcs.ref.base.revision", "a1".to_owned())];
+    assert_eq!(root(None, &detached), expected.into());
+    assert_eq!(root(None, &[]), [].into());
 }

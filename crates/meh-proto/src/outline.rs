@@ -1,6 +1,6 @@
 use crate::{
     content::Block,
-    event::{Event, EventKind, FileChange, Step, StepStatus},
+    event::{CheckedOut, Event, EventKind, FileChange, Step, StepStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +22,8 @@ pub struct Turn {
     pub first: u64,
     pub last: u64,
     pub events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out: Option<Vec<CheckedOut>>,
 }
 
 #[must_use]
@@ -39,7 +41,8 @@ pub fn outline(events: Vec<Event>) -> Vec<Event> {
         };
         match &event.kind {
             EventKind::AgentMessage { .. } if !answers.contains(&event.seq) => {}
-            EventKind::Responded(_) if ends_with_what_was_skipped(&outline) => {}
+            EventKind::Responded(_) | EventKind::CheckedOut(_)
+                if ends_with_what_was_skipped(&outline) => {}
             EventKind::Step(step) if shows_something(step) => {
                 outline.push(event);
                 continue;
@@ -239,12 +242,18 @@ mod tests {
 
     #[test]
     fn what_was_measured_never_breaks_up_the_work_or_adds_to_it() {
+        let checked_out = EventKind::CheckedOut(CheckedOut {
+            at: 1,
+            commit: "a".into(),
+            branch: None,
+            repository: None,
+        });
         let responded = || EventKind::Responded(Response::default());
         let [starts, ends] = does("a");
         let short = outline(log(vec![
             EventKind::TurnStarted,
             starts,
-            responded(),
+            checked_out,
             ends,
             responded(),
             says(1, "Done."),

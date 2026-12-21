@@ -55,10 +55,16 @@ pub fn note(
         project: project.parse().map_err(|_| StoreError::NoThread)?,
         profile: summary.profile,
     };
-    match its.turn(&summary.choice, under_way, event) {
-        Some(turn) => write(db, &turn),
-        None => Ok(()),
-    }
+    let Some(turn) = its.turn(&summary.choice, under_way, event) else {
+        return Ok(());
+    };
+    write(
+        db,
+        &TurnUsed {
+            pull_request: summary.pr.as_ref().map(|pr| pr.number),
+            ..turn
+        },
+    )
 }
 
 struct Its {
@@ -97,6 +103,7 @@ impl Its {
             usage: usage.clone(),
             by_itself: under_way.by_itself,
             rests: under_way.rests,
+            pull_request: None,
         })
     }
 }
@@ -392,6 +399,7 @@ mod tests {
             usage: Usage::default().into(),
             by_itself: false,
             rests: vec![],
+            pull_request: None,
         };
         for thread in [parent, child, gone] {
             write(&db, &turn(thread)).unwrap();
@@ -520,6 +528,34 @@ mod tests {
         let next = STEPS.len() as i64 + 1;
         let (first, second) = (changes(next), changes(next + 1));
         assert!(before != first && first != second && before != second);
+    }
+
+    #[test]
+    fn a_turn_knows_the_pull_request_it_left_open_and_an_older_one_can_be_read() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let opened = EventKind::PrChanged {
+            pr: serde_json::from_value(serde_json::json!({
+                "number": 12,
+                "url": "https://github.com/acme/api/pull/12",
+                "state": "open",
+                "checks": "none",
+                "changes_requested": false,
+            }))
+            .unwrap(),
+            note: String::new(),
+        };
+        for (at_ms, kind) in (1..).zip([finished(1), opened, finished(2)]) {
+            store.append(thread, at_ms, kind).unwrap();
+        }
+        let turns = store.reads().used_after(0, 9).unwrap();
+        let numbers: Vec<_> = turns.iter().map(|turn| turn.pull_request).collect();
+        assert_eq!(numbers, [None, Some(12)]);
+
+        let mut old = serde_json::to_value(&turns[1]).unwrap();
+        old.as_object_mut().unwrap().remove("pull_request");
+        let old: TurnUsed = serde_json::from_value(old).unwrap();
+        assert_eq!(old.pull_request, None);
     }
 
     #[test]

@@ -484,6 +484,7 @@ mod tests {
                 usage: usage.into(),
                 by_itself: false,
                 rests: vec![],
+                pull_request: None,
             }
         }
 

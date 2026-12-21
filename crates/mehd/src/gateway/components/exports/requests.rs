@@ -219,6 +219,7 @@ fn a_test(now_ms: u64) -> Vec<super::span::Span> {
             usage: usage.into(),
             by_itself: false,
             rests: vec![],
+            pull_request: None,
         },
         agent: "meh",
         provider: "meh",

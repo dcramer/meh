@@ -15,6 +15,7 @@ pub enum Question {
     LastWorkedIn,
     IsUntouched,
     CommitAll { why: String },
+    CheckedOut,
 }
 
 impl Question {
@@ -23,6 +24,7 @@ impl Question {
             Self::Folder(look) => look_in(tree, look).map_err(WorkerError::Agent)?,
             Self::LastWorkedIn => json!(worktree::last_worked_in_ms(tree)?),
             Self::IsUntouched => json!(is_untouched(tree)?),
+            Self::CheckedOut => json!(worktree::commit_and_branch(tree)),
             Self::CommitAll { why } => json!(worktree::commit_all(tree, why)?),
         })
     }

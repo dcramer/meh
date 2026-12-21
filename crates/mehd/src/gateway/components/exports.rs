@@ -6,6 +6,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod turn;
+mod vcs;
 mod wire;
 
 use crate::gateway::{

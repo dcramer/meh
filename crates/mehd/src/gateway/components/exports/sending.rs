@@ -19,7 +19,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{Event, EventKind},
+    event::{CheckedOut, Event, EventKind},
     id::{BlobId, DeviceId},
 };
 use std::{collections::BTreeSet, time::Duration};
@@ -29,6 +29,7 @@ const EVENTS: usize = 500;
 const OLDER_TURNS: usize = 5;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
 const ASKS_AGAIN_AFTER_MS: u64 = 10 * 60 * 1000;
+const LOOKS_AGAIN_AFTER_MS: u64 = 1000;
 const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 enum Unread {
@@ -38,6 +39,7 @@ enum Unread {
 
 enum Unsent {
     GoesElsewhere,
+    NotYet,
     Unread(Unread),
     Trouble(Trouble),
 }
@@ -58,6 +60,7 @@ struct Ready {
     worker: DeviceId,
     device: String,
     about: About,
+    is_a_chat: bool,
     sender: Result<Sender, Trouble>,
 }
 
@@ -82,6 +85,7 @@ pub(super) async fn send(gateway: Gateway) -> Did {
         return Ok(Next::Usual);
     };
     let mut silent = BTreeSet::new();
+    let mut has_more_soon = false;
     let mut refused = None;
     let mut sent = 0;
     for used in turns {
@@ -101,6 +105,10 @@ pub(super) async fn send(gateway: Gateway) -> Did {
         match send_one(&gateway, &to, &ready).await {
             Ok(()) => {}
             Err(Unsent::GoesElsewhere) => return Ok(Next::At(now_ms())),
+            Err(Unsent::NotYet) => {
+                has_more_soon = true;
+                continue;
+            }
             Err(Unsent::Unread(Unread::Gone)) => {}
             Err(Unsent::Unread(Unread::Silent)) => {
                 silent.insert(ready.worker);
@@ -118,6 +126,7 @@ pub(super) async fn send(gateway: Gateway) -> Did {
     }
     match (refused, silent.is_empty()) {
         (Some(refused), _) => Err(Failed::from(refused)),
+        _ if has_more_soon => Ok(Next::At(now_ms() + LOOKS_AGAIN_AFTER_MS)),
         (None, false) => Ok(Next::At(now_ms() + ASKS_AGAIN_AFTER_MS)),
         (None, true) => Ok(Next::Usual),
     }
@@ -148,6 +157,7 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
             project: project.map(|project| project.name.clone()),
             title: listed.summary.title.clone(),
         },
+        is_a_chat: state.is_for_chats(used.project),
         sender: Sender::now(view)?,
     })
 }
@@ -236,11 +246,18 @@ impl Reader<'_> {
     }
 }
 
+fn may_still_hear_where_it_ended(used: &TurnUsed, checked_out: Option<&[CheckedOut]>) -> bool {
+    let is_soon = now_ms().abs_diff(used.ended_ms) < CheckedOut::KNOWN_WITHIN_MS;
+    let is_known = |all: &[CheckedOut]| all.iter().any(|found| found.at == used.seq);
+    is_soon && checked_out.is_some_and(|all| !is_known(all))
+}
+
 async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unsent> {
     let Ready {
         worker,
         device,
         about,
+        is_a_chat,
         sender,
     } = ready;
     let sender = match sender {
@@ -255,8 +272,12 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
     let (thread, at) = (used.thread, used.seq);
     let turn = reader.asks(order::Turn { thread, at }).await?;
     let turn = turn.ok_or(Unread::Gone)?;
+    if !is_a_chat && may_still_hear_where_it_ended(used, turn.checked_out.as_deref()) {
+        return Err(Unsent::NotYet);
+    }
     let first = turn.first;
     let told = told_by_response(&turn.events);
+    let checked_out = turn.checked_out.unwrap_or_default();
     let from = From {
         version: VERSION,
         device,
@@ -291,6 +312,7 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
             post(gateway, to, sender, pack, &mut refused).await?;
         }
     }
+    turn.was_between(&checked_out);
     let packs = packer.takes(turn.ends()).into_iter();
     for pack in packs.chain(packer.packs()) {
         post(gateway, to, sender, pack, &mut refused).await?;

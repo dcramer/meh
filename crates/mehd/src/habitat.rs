@@ -61,6 +61,10 @@ impl dyn Habitat {
         self.answer(Question::IsUntouched).await
     }
 
+    pub async fn checked_out(&self) -> Result<Option<(String, Option<String>)>, WorkerError> {
+        self.answer(Question::CheckedOut).await
+    }
+
     pub async fn commit_all(&self, why: &str) -> Result<(), WorkerError> {
         let why = why.to_owned();
         self.answer(Question::CommitAll { why }).await

@@ -8,11 +8,14 @@ use super::span::{
     CACHE_WRITTEN, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of, span_of,
     trace_of,
 };
+use super::vcs::repository;
 use command::commands_in;
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
-    event::{CutOff, Event, EventKind, Response, Step, StepKind, StepStatus, TurnEnd, Usage},
+    event::{
+        CheckedOut, CutOff, Event, EventKind, Response, Step, StepKind, StepStatus, TurnEnd, Usage,
+    },
     id::{MessageId, QuestionId, ThreadId},
     tally::Tally,
 };
@@ -65,6 +68,9 @@ pub(super) struct Turn {
     why: Option<String>,
     first_ms: u64,
     last_ms: u64,
+    began_at: Option<u64>,
+    begins_at: Option<CheckedOut>,
+    ends_at: Option<CheckedOut>,
 }
 
 struct Chat {
@@ -141,6 +147,9 @@ impl Turn {
             why: None,
             first_ms: about.used.began_ms,
             last_ms: about.used.began_ms,
+            began_at: None,
+            begins_at: None,
+            ends_at: None,
             about,
         }
     }
@@ -156,6 +165,9 @@ impl Turn {
     pub(super) fn saw(&mut self, event: &Event) {
         let at_ms = event.at_ms;
         self.queued.hears(event);
+        if event.kind == EventKind::TurnStarted {
+            self.began_at.get_or_insert(event.seq);
+        }
         match &event.kind {
             EventKind::TurnStarted | EventKind::Resumed => self.runs(at_ms),
             EventKind::UserMessage {
@@ -197,11 +209,18 @@ impl Turn {
                     self.why = Some(error.clone());
                 }
             }
+            EventKind::CheckedOut(_) => return,
             kind => self.used_meh(kind, at_ms),
         }
         if self.is_running {
             self.last_ms = self.last_ms.max(at_ms);
         }
+    }
+
+    pub(super) fn was_between(&mut self, all: &[CheckedOut]) {
+        let at = |seq: u64| all.iter().find(|found| found.at == seq).cloned();
+        self.begins_at = self.began_at.and_then(at);
+        self.ends_at = at(self.about.used.seq);
     }
 
     fn runs(&mut self, at_ms: u64) {
@@ -566,6 +585,29 @@ impl Turn {
         }
     }
 
+    fn says_what_was_checked_out(&mut self, span: &mut Span) {
+        let (begins_at, ends_at) = (self.begins_at.take(), self.ends_at.take());
+        let commit = |at: &Option<CheckedOut>| at.as_ref().map(|at| at.commit.clone());
+        span.says_if("vcs.ref.base.revision", commit(&begins_at));
+        span.says_if("vcs.ref.head.revision", commit(&ends_at));
+        let (branch, address) = ends_at
+            .or(begins_at)
+            .map(|at| (at.branch, at.repository))
+            .unwrap_or_default();
+        if let Some(branch) = branch {
+            span.says("vcs.ref.head.name", branch);
+            span.says("vcs.ref.head.type", "branch");
+        }
+        if let Some(repository) = address.as_deref().and_then(repository) {
+            span.says("vcs.repository.url.full", repository.url);
+            span.says("vcs.repository.name", repository.name);
+            span.says_if("vcs.owner.name", repository.owner);
+            span.says_if("vcs.provider.name", repository.provider);
+        }
+        let change = self.about.used.pull_request;
+        span.says_if("vcs.change.id", change.map(|number| number.to_string()));
+    }
+
     fn root_span(&mut self, error: Option<&'static str>, ended_ms: u64) -> Span {
         let About {
             used,
@@ -581,6 +623,7 @@ impl Turn {
         span.says("gen_ai.agent.invocation.root", Said::Is(true));
         span.says("meh.thread.title", title);
         span.says_if("meh.project", project);
+        self.says_what_was_checked_out(&mut span);
         let parent = used.parent.as_ref().map(ThreadId::to_string);
         span.says_if("meh.thread.parent", parent);
         counted(&mut span, &used.usage.all);

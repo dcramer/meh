@@ -165,6 +165,21 @@ pub struct Response {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct CheckedOut {
+    pub at: u64,
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+impl CheckedOut {
+    pub const KNOWN_WITHIN_MS: u64 = 10 * 1000;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum TurnEnd {
     Finished,
@@ -219,8 +234,16 @@ impl EventKind {
         })
     }
 
+    pub fn checked_out(found: CheckedOut) -> Self {
+        Self::CheckedOut(CheckedOut {
+            branch: found.branch.filter(|name| is_short(name)),
+            repository: found.repository.filter(|name| is_short(name)),
+            ..found
+        })
+    }
+
     pub fn is_a_measurement(&self) -> bool {
-        matches!(self, Self::Responded(_))
+        matches!(self, Self::Responded(_) | Self::CheckedOut(_))
     }
 
     pub fn note(text: impl Into<String>) -> Self {
@@ -565,6 +588,7 @@ pub enum EventKind {
     },
     Step(Step),
     Responded(Response),
+    CheckedOut(CheckedOut),
     Background {
         tasks: Vec<BackgroundTask>,
     },

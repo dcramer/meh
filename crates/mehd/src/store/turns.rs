@@ -1,7 +1,7 @@
 use super::{Failure, Reads, Result, Store, StoreError, read_summary};
 use meh_link::api::TurnPage;
 use meh_proto::{
-    event::{Event, EventKind, TurnEnd},
+    event::{CheckedOut, Event, EventKind, TurnEnd},
     id::ThreadId,
     outline::{Skipped, Turn, outline},
 };
@@ -202,6 +202,7 @@ fn in_brief(events: Vec<Event>) -> Option<Turn> {
         first: events.first()?.seq,
         last: events.last()?.seq,
         events: events.into_iter().map(Event::brief).collect(),
+        checked_out: None,
     })
 }
 
@@ -253,6 +254,7 @@ impl Reads<'_> {
                 first: first as u64,
                 last: last as u64,
                 events,
+                checked_out: None,
             });
         }
         turns.reverse();
@@ -281,7 +283,43 @@ impl Reads<'_> {
             Some(turn) => turn,
             None => (last_finished(&tx, thread)? + 1, LONGEST),
         };
-        Ok(in_brief(between(&tx, thread, first, last)?))
+        let Some(turn) = in_brief(between(&tx, thread, first, last)?) else {
+            return Ok(None);
+        };
+        let checked_out = Some(checked_out(&tx, thread, &turn)?);
+        Ok(Some(Turn {
+            checked_out,
+            ..turn
+        }))
+    }
+}
+
+fn checked_out(db: &Connection, thread: ThreadId, turn: &Turn) -> Result<Vec<CheckedOut>> {
+    let is_of = |found: &CheckedOut| (turn.first..=turn.last).contains(&found.at);
+    let mut all: Vec<_> = turn.events.iter().filter_map(where_it_is).collect();
+    let until_ms = turn.events.last().map_or(0, |event| event.at_ms) + CheckedOut::KNOWN_WITHIN_MS;
+    let mut query = db.prepare_cached(
+        "SELECT body ->> '$.at_ms', CASE body ->> '$.kind' WHEN 'checked_out' THEN body END
+         FROM events WHERE thread = ?1 AND seq > ?2 AND json_valid(body) ORDER BY seq",
+    )?;
+    let after_it = params![thread.to_string(), turn.last.cast_signed()];
+    let mut rows = query.query(after_it)?;
+    while let Some(row) = rows.next()? {
+        let (at_ms, body): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
+        if at_ms > until_ms.cast_signed() {
+            break;
+        }
+        let event = body.map(|body| serde_json::from_str::<Event>(&body));
+        all.extend(event.transpose()?.as_ref().and_then(where_it_is));
+    }
+    all.retain(is_of);
+    Ok(all)
+}
+
+fn where_it_is(event: &Event) -> Option<CheckedOut> {
+    match &event.kind {
+        EventKind::CheckedOut(found) => Some(found.clone()),
+        _ => None,
     }
 }
 
@@ -383,6 +421,36 @@ mod tests {
             store.reads().turns(thread).unwrap(),
             [(10, used(5)), (20, used(7))]
         );
+    }
+
+    #[test]
+    fn a_turn_knows_what_was_checked_out_however_late_that_was_kept() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let found = |at| {
+            EventKind::checked_out(CheckedOut {
+                at,
+                commit: format!("commit {at}"),
+                branch: None,
+                repository: None,
+            })
+        };
+        for kind in turn("one") {
+            store.append(thread, 1, kind).unwrap();
+        }
+        for kind in std::iter::repeat_with(|| turn("two")).take(30).flatten() {
+            store.append(thread, 2, kind).unwrap();
+        }
+        for (at_ms, at) in [(3, 2), (4, 5), (5, 6), (99_999, 5)] {
+            store.append(thread, at_ms, found(at)).unwrap();
+        }
+        let its = store.reads().turn(thread, 5).unwrap().unwrap();
+        let commits = its.checked_out.unwrap().into_iter().map(|it| it.commit);
+        assert_eq!(commits.collect::<Vec<_>>(), ["commit 2", "commit 5"]);
+        let late = "UPDATE events SET body = json_set(body, '$.at_ms', 20000) WHERE seq > 5";
+        store.db.execute(late, []).unwrap();
+        let its = store.reads().turn(thread, 5).unwrap().unwrap();
+        assert_eq!(its.checked_out, Some(vec![]));
     }
 
     #[test]

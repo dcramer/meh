@@ -227,6 +227,12 @@ pub fn every_kind() -> Vec<EventKind> {
             helper: Some(text()),
             cut_off: true,
         }),
+        EventKind::CheckedOut(CheckedOut {
+            at: 1,
+            commit: text(),
+            branch: Some(text()),
+            repository: Some(text()),
+        }),
         EventKind::WakeUps {
             wake_ups: vec![WakeUp {
                 id: "4703b863".into(),
@@ -423,8 +429,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::ScreenUsed { .. } => 43,
             EventKind::MessageHeld { .. } => 44,
             EventKind::Responded(_) => 45,
+            EventKind::CheckedOut(_) => 46,
         });
     }
-    assert_eq!(seen.len(), 46, "a kind is missing from the list");
+    assert_eq!(seen.len(), 47, "a kind is missing from the list");
     kinds
 }

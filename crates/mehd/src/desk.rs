@@ -1,4 +1,5 @@
 mod accounts;
+mod checkouts;
 mod clones;
 mod commands;
 mod elsewhere;
@@ -1968,7 +1969,7 @@ mod tests {
         id::{MessageId, ProfileId, ProjectId},
     };
 
-    async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
+    pub(super) async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
         let thread = ThreadId::made_at(1);
         let new = crate::worker::NewThread {
             id: thread,

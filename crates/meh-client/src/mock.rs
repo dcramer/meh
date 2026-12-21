@@ -1005,6 +1005,7 @@ fn make_turn(events: Vec<Event>) -> Turn {
         first,
         last,
         events: outline(events),
+        checked_out: None,
     }
 }
 
