@@ -19,6 +19,9 @@ pub const RULES: Rules = &[
             "sandbox",
             "ephemeral",
             "config.mcp_servers",
+            "config.skills.config",
+            "config.hooks.state",
+            "config.notify",
         ],
     ),
     (
@@ -30,6 +33,9 @@ pub const RULES: Rules = &[
             "approvalPolicy",
             "sandbox",
             "config.mcp_servers",
+            "config.skills.config",
+            "config.hooks.state",
+            "config.notify",
         ],
     ),
     (
@@ -53,7 +59,8 @@ pub const RULES: Rules = &[
     ("turn/interrupt", &["threadId", "turnId"]),
 ];
 
-pub const SETTINGS: [&str; 6] = [
+pub const SETTINGS: [&str; 7] = [
+    "features.plugins",
     "hooks.PostToolUse",
     "hooks.state",
     "model_provider",

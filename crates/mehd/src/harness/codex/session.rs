@@ -208,6 +208,7 @@ pub struct Session {
     peer: Peer,
     thread: String,
     folder: PathBuf,
+    personal: Arc<Personal>,
     state: Arc<Mutex<State>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
 }
@@ -271,13 +272,17 @@ pub async fn vouch(
     ])
 }
 
-fn trusted(listed: &Value) -> String {
-    let entries = listed["data"].as_array().into_iter().flatten();
-    let hooks = entries.flat_map(|entry| entry["hooks"].as_array().into_iter().flatten());
-    let own = hooks.filter(|hook| hook["source"] == "sessionFlags");
-    let state = own.map(|hook| format!("{}={{trusted_hash={}}}", hook["key"], hook["currentHash"]));
+fn trusted(reply: &Value) -> String {
+    let state = mehs_own(reply)
+        .map(|hook| format!("{}={{trusted_hash={}}}", hook["key"], hook["currentHash"]));
     state.collect::<Vec<_>>().join(",")
 }
+
+fn mehs_own(reply: &Value) -> impl Iterator<Item = &Value> {
+    listed(reply, "hooks").filter(|hook| hook["source"] == "sessionFlags")
+}
+
+const NO_PLUGINS: [&str; 2] = ["-c", "features.plugins=false"];
 
 pub fn spawn(
     program: &Path,
@@ -288,6 +293,7 @@ pub fn spawn(
     path: Option<&str>,
 ) -> std::io::Result<Child> {
     let mut settings = meh.map(Meh::hooks).unwrap_or_default();
+    settings.extend(NO_PLUGINS.map(str::to_owned));
     settings.extend_from_slice(more);
     if sign_in.api_key.is_some() {
         let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
@@ -341,11 +347,56 @@ pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-async fn own_servers(peer: &Peer, folder: &Path) -> Result<Vec<String>> {
-    let read = json!({"cwd": folder, "includeLayers": false});
-    let reply = peer.request("config/read", read).await?;
-    let servers = reply["config"]["mcp_servers"].as_object();
-    Ok(servers.into_iter().flat_map(Map::keys).cloned().collect())
+#[derive(Clone, Default)]
+struct Personal {
+    servers: Vec<String>,
+    skills: Vec<String>,
+    hooks: Map<String, Value>,
+}
+
+impl Personal {
+    async fn look(peer: &Peer, folder: &Path) -> Result<Self> {
+        let read = json!({"cwd": folder, "includeLayers": false});
+        let here = json!({"cwds": [folder]});
+        let (config, skills, hooks) = tokio::try_join!(
+            peer.request("config/read", read),
+            peer.request("skills/list", here.clone()),
+            peer.request("hooks/list", here),
+        )?;
+        let servers = config["config"]["mcp_servers"].as_object();
+        let skills = listed(&skills, "skills").filter(|skill| skill["scope"] == "user");
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let theirs = listed(&hooks, "hooks").filter(|hook| hook["source"] == "user");
+        let off = theirs.map(|hook| (hook, json!({"enabled": false})));
+        let ours =
+            mehs_own(&hooks).map(|hook| (hook, json!({"trusted_hash": hook["currentHash"]})));
+        let states = off.chain(ours);
+        Ok(Self {
+            servers: servers.into_iter().flat_map(Map::keys).cloned().collect(),
+            skills: skills.filter_map(|skill| text(&skill["path"])).collect(),
+            hooks: states
+                .filter_map(|(hook, state)| Some((text(&hook["key"])?, state)))
+                .collect(),
+        })
+    }
+
+    fn has(&self, skill: &Value) -> bool {
+        self.skills.iter().any(|path| skill["path"] == **path)
+    }
+
+    fn stays_out_of(&self, config: Value) -> Value {
+        let mut config = instead_of(&self.servers, config);
+        let off = |path: &String| json!({"path": path, "enabled": false});
+        config["skills"] = json!({"config": self.skills.iter().map(off).collect::<Vec<_>>()});
+        config["hooks.state"] = json!(self.hooks);
+        config["notify"] = json!([]);
+        config
+    }
+}
+
+fn listed<'a>(reply: &'a Value, what: &'a str) -> impl Iterator<Item = &'a Value> {
+    let places = reply["data"].as_array().into_iter().flatten();
+    places.flat_map(move |place| place[what].as_array().into_iter().flatten())
 }
 
 const ALSO_CALLED_THAT: &str = "_meh";
@@ -427,13 +478,13 @@ async fn use_packs(peer: &Peer, packs: &[PathBuf]) {
     }
 }
 
-async fn skills(peer: &Peer, folder: &Path) -> Result<Vec<Skill>> {
+async fn skills(peer: &Peer, folder: &Path, personal: &Personal) -> Result<Vec<Skill>> {
     let reply = peer
         .request("skills/list", json!({"cwds": [folder]}))
         .await?;
-    let listed = reply["data"].as_array().into_iter().flatten();
-    let skills = listed.flat_map(|of| of["skills"].as_array().into_iter().flatten());
-    let is_of_use = |skill: &&Value| skill["enabled"] != false && skill["scope"] != "system";
+    let is_of_use = |skill: &&Value| {
+        skill["enabled"] != false && skill["scope"] != "system" && !personal.has(skill)
+    };
     let read = |skill: &Value| {
         let text = |key: &str| skill[key].as_str().map(str::to_owned);
         let name = text("name")?;
@@ -444,12 +495,14 @@ async fn skills(peer: &Peer, folder: &Path) -> Result<Vec<Skill>> {
             is_only_here: skill["scope"] != "repo",
         })
     };
-    Ok(skills.filter(is_of_use).filter_map(read).collect())
+    let skills = listed(&reply, "skills").filter(is_of_use);
+    Ok(skills.filter_map(read).collect())
 }
 
 pub async fn skills_in(peer: &Peer, folder: &Path, packs: &[PathBuf]) -> Result<Vec<Skill>> {
+    let personal = Personal::look(peer, folder).await?;
     use_packs(peer, packs).await;
-    skills(peer, folder).await
+    skills(peer, folder, &personal).await
 }
 
 const TURNS_AT_ONCE: u32 = 10;
@@ -529,10 +582,10 @@ pub async fn ask_once(
     let listed = models(peer).await?;
     let model = listed.iter().find(|m| m.is_default).or(listed.first());
     let folder = std::env::temp_dir();
-    let theirs = own_servers(peer, &folder).await?;
+    let personal = Personal::look(peer, &folder).await?;
     let params = json!({"cwd": folder, "ephemeral": true,
         "model": model.map(|model| &model.id), "approvalPolicy": "never", "sandbox": "read-only",
-        "config": instead_of(&theirs, json!({}))});
+        "config": personal.stays_out_of(json!({}))});
     let reply = peer.request("thread/start", params).await?;
     let thread = reply["thread"]["id"]
         .as_str()
@@ -573,7 +626,7 @@ impl Session {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
         let (peer, incoming) = rpc::connect(reader, writer, Some(terms::RULES));
         initialize(&peer, options.api_key.as_deref()).await?;
-        let theirs = own_servers(&peer, &options.folder).await?;
+        let personal = Personal::look(&peer, &options.folder).await?;
 
         use_packs(&peer, &options.skills).await;
 
@@ -582,7 +635,7 @@ impl Session {
             "model": harness_models::chosen(&options.choice.model),
             "approvalPolicy": "never",
             "sandbox": "danger-full-access",
-            "config": instead_of(&theirs, options.config),
+            "config": personal.stays_out_of(options.config),
         });
         let method = match &options.resume {
             Some(id) => {
@@ -626,6 +679,7 @@ impl Session {
             peer,
             thread: thread.to_owned(),
             folder: options.folder,
+            personal: Arc::new(personal),
             state,
             outputs: pump.outputs.downgrade(),
         };
@@ -639,8 +693,9 @@ impl Session {
 
     pub fn its_skills(&self) -> ItsSkills {
         let (peer, folder) = (self.peer.clone(), self.folder.clone());
+        let personal = self.personal.clone();
         Box::pin(async move {
-            let all = skills(&peer, &folder).await;
+            let all = skills(&peer, &folder, &personal).await;
             all.map_err(|error| error.to_string())
         })
     }
@@ -1003,6 +1058,15 @@ mod tests {
             assert_eq!(fake.next().await["method"], "initialized");
             let theirs = json!({"config": {"mcp_servers": {"docs": {"url": "https://docs.dev"}}}});
             fake.serve("config/read", theirs).await;
+            let skill = |name: &str, scope: &str| {
+                json!({"name": name, "scope": scope,
+                "path": format!("/{scope}/{name}/SKILL.md")})
+            };
+            let skills = json!({"skills": [skill("mine", "user"), skill("look", "repo")]});
+            fake.serve("skills/list", json!({"data": [skills]})).await;
+            let hook = |source: &str| json!({"key": format!("{source}:stop:0:0"), "source": source, "currentHash": "sha256:1"});
+            let hooks = json!({"hooks": [hook("user"), hook("project"), hook("sessionFlags")]});
+            fake.serve("hooks/list", json!({"data": [hooks]})).await;
             let method = if resume.is_some() {
                 let first = fake.next().await;
                 let message = "thread main already has an active writer";
@@ -1459,6 +1523,8 @@ mod tests {
             fake.serve("initialize", json!({})).await;
             assert_eq!(fake.next().await["method"], "initialized");
             fake.serve("config/read", json!({"config": {}})).await;
+            fake.serve("skills/list", json!({"data": []})).await;
+            fake.serve("hooks/list", json!({"data": []})).await;
             fake.serve("thread/start", json!({"thread": {"id": "main"}}))
                 .await
         };
@@ -1472,6 +1538,23 @@ mod tests {
         );
         sent.unwrap();
         assert_eq!(turn["model"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_thread_leaves_out_what_a_person_set_up_and_keeps_the_repositorys_and_mehs() {
+        for resume in [None, Some("main")] {
+            let (_session, _outputs, _fake, params) = start(resume).await;
+            let expected = json!({
+                "mcp_servers": {"docs": {"enabled": false}},
+                "skills": {"config": [{"path": "/user/mine/SKILL.md", "enabled": false}]},
+                "hooks.state": {
+                    "user:stop:0:0": {"enabled": false},
+                    "sessionFlags:stop:0:0": {"trusted_hash": "sha256:1"},
+                },
+                "notify": [],
+            });
+            assert_eq!(params["config"], expected);
+        }
     }
 
     #[test]

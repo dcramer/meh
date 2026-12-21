@@ -108,12 +108,15 @@ function saysWhenItGoesOn({ run, folder }) {
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
 function environment({ config_dir, as_it_is, on_plan, api_key, env }) {
-  const result = { ...process.env, ...env };
+  const result = { ...process.env };
   const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
     if (as_it_is && (!inClaudeCode || SIGNS_IN.test(name))) continue;
     if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) delete result[name];
   }
+  const own = variablesInSettings(config_dir);
+  const isKept = ([name]) => as_it_is || KEPT_VARIABLES.includes(name);
+  Object.assign(result, Object.fromEntries(Object.entries(own).filter(isKept)), env);
   if (!as_it_is) {
     delete result.ANTHROPIC_API_KEY;
     delete result.ANTHROPIC_AUTH_TOKEN;
@@ -163,12 +166,50 @@ const CERTIFICATE_CHECKS = 'NODE_TLS_REJECT_UNAUTHORIZED';
 const HEADERS = 'ANTHROPIC_CUSTOM_HEADERS';
 const PAYS_IN_A_HEADER = ['x-api-key', 'authorization'];
 
-function variablesIn(file) {
+const KEPT_VARIABLES = [
+  'NODE_EXTRA_CA_CERTS',
+  'CLAUDE_CODE_CLIENT_CERT',
+  'CLAUDE_CODE_CLIENT_KEY',
+  'CLAUDE_CODE_CLIENT_KEY_PASSPHRASE',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  'DISABLE_ERROR_REPORTING',
+  'DISABLE_TELEMETRY',
+  'DO_NOT_TRACK',
+];
+const KEPT_SETTINGS = ['autoMemoryDirectory', 'autoMemoryEnabled', 'cleanupPeriodDays', 'proxyAuthHelper'];
+const HOW_ITS_SET_UP = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'modelOverrides'];
+const ONLY_COUNT_IN_ITS_OWN_FILE = ['customHeadersHelper', 'forceLoginGatewayUrl'];
+
+function settingsIn(file) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))?.env;
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) ?? {};
   } catch {
-    return null;
+    return {};
   }
+}
+
+function settingsOfThePerson(config_dir) {
+  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  return settingsIn(join(folder, 'settings.json'));
+}
+
+function variablesInSettings(config_dir) {
+  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR || homedir();
+  return { ...settingsIn(join(folder, '.claude.json')).env, ...settingsOfThePerson(config_dir).env };
+}
+
+function sourcesOfSettings({ config_dir }) {
+  const own = settingsOfThePerson(config_dir);
+  const needsItsFile = ONLY_COUNT_IN_ITS_OWN_FILE.some((name) => own[name]);
+  return [...(needsItsFile ? ['user'] : []), 'project', 'local'];
+}
+
+function keptFromThePerson(params) {
+  const own = settingsOfThePerson(params.config_dir);
+  const names = keepsToOneAccount(params) ? KEPT_SETTINGS : [...KEPT_SETTINGS, ...HOW_ITS_SET_UP];
+  const kept = Object.fromEntries(names.filter((name) => name in own).map((name) => [name, own[name]]));
+  const { deny } = own.permissions ?? {};
+  return deny?.length ? { ...kept, permissions: { deny } } : kept;
 }
 
 const inBothSpellings = (name) => [name, name.toLowerCase()];
@@ -180,13 +221,7 @@ function proxiesInTheEnvironment() {
 }
 
 function variablesOfThePerson(config_dir) {
-  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR;
-  return {
-    ...process.env,
-    ...proxiesInTheEnvironment(),
-    ...variablesIn(join(folder || homedir(), '.claude.json')),
-    ...variablesIn(join(folder || join(homedir(), '.claude'), 'settings.json')),
-  };
+  return { ...process.env, ...proxiesInTheEnvironment(), ...variablesInSettings(config_dir) };
 }
 
 function withoutAnotherWayToPay(headers) {
@@ -223,9 +258,9 @@ const RUNS_NOTHING = {
 };
 
 function settingsOver(params) {
-  const quiet = params.runs_nothing ? RUNS_NOTHING : undefined;
-  if (!keepsToOneAccount(params)) return quiet;
-  return { ...quiet, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
+  const own = { ...keptFromThePerson(params), ...(params.runs_nothing && RUNS_NOTHING) };
+  if (!keepsToOneAccount(params)) return own;
+  return { ...own, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }
 
 const MAY_SET = new Set([
@@ -275,7 +310,7 @@ function open(params) {
       resume: params.resume ?? undefined,
       sessionId: params.session ?? undefined,
       title: params.title ?? undefined,
-      settingSources: ['user', 'project', 'local'],
+      settingSources: sourcesOfSettings(params),
       strictMcpConfig: true,
       plugins: (params.skills ?? []).map((path) => ({ type: 'local', path, skipMcpDiscovery: true })),
       permissionMode: 'bypassPermissions',

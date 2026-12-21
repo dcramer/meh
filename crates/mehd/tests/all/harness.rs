@@ -9,6 +9,7 @@ mod mind;
 mod naming;
 pub mod network;
 mod openai;
+mod personal;
 mod real;
 mod site;
 mod work;

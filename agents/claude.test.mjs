@@ -169,6 +169,51 @@ test('settings on the device or in the repository cannot make another account pa
   assert.equal(key.settings.env.ANTHROPIC_AUTH_TOKEN, '');
 });
 
+test('what a person set up for themselves stays out, but not what keeps their files, their rules or their way in', async () => {
+  const kept = {
+    cleanupPeriodDays: 365,
+    autoMemoryEnabled: false,
+    proxyAuthHelper: 'own-proxy',
+  };
+  const setUp = { apiKeyHelper: 'own-key', awsAuthRefresh: 'own-aws', modelOverrides: { sonnet: 'arn' } };
+  const preferences = {
+    model: 'opus',
+    outputStyle: 'Pirate',
+    enabledPlugins: { 'mine@home': true },
+    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] },
+  };
+  const variables = { NODE_EXTRA_CA_CERTS: '/own.pem', DISABLE_TELEMETRY: '1' };
+  put('personal/settings.json', JSON.stringify({
+    ...kept,
+    ...setUp,
+    ...preferences,
+    permissions: { allow: ['Bash'], deny: ['Read(~/.ssh/**)'] },
+    env: { ...variables, AWS_REGION: 'eu-west-1', CLAUDE_CODE_USE_BEDROCK: '1' },
+  }));
+  const config_dir = join(folder, 'personal');
+  const permissions = { deny: ['Read(~/.ssh/**)'] };
+
+  const thread = { PORT: '4100', AWS_REGION: 'of the thread' };
+  const there = await given({}, { as_it_is: true, config_dir, env: thread });
+  assert.deepEqual(there.settingSources, ['project', 'local']);
+  assert.deepEqual(there.settings, { ...kept, ...setUp, permissions });
+  assert.partialDeepStrictEqual(there.env, { ...variables, ...thread, CLAUDE_CODE_USE_BEDROCK: '1' });
+
+  for (const picked of [{ api_key: 'picked' }, { on_plan: true }]) {
+    const { settingSources, settings: { env: _, ...settings }, env } = await given({}, { ...picked, config_dir });
+    assert.deepEqual(settingSources, ['project', 'local']);
+    assert.deepEqual(settings, { ...kept, permissions, apiKeyHelper: '' });
+    assert.partialDeepStrictEqual(env, variables);
+    assert.deepEqual([env.AWS_REGION, env.CLAUDE_CODE_USE_BEDROCK], [undefined, undefined]);
+  }
+});
+
+test("a person's own file still counts when it has what Claude Code reads nowhere else", async () => {
+  put('company/settings.json', JSON.stringify({ customHeadersHelper: 'own-headers' }));
+  const { settingSources } = await given({}, { as_it_is: true, config_dir: join(folder, 'company') });
+  assert.deepEqual(settingSources, ['user', 'project', 'local']);
+});
+
 test('nothing meh passes can be read on the command line', async () => {
   for (const account of [{ as_it_is: true }, { on_plan: true }, { api_key: 'picked' }]) {
     const { settingsDelivery, mcpServersDelivery } = await given({}, account);
@@ -296,7 +341,7 @@ test("a key in the person's own headers never pays for an account picked in meh"
     assert.equal(headersOf(await given(shell, { ...picked, config_dir: none })), 'X-Team: a\r\nx-api-keys: 2');
   }
   const billed_by_use = await given(shell, { as_it_is: true });
-  assert.equal(billed_by_use.settings, undefined);
+  assert.deepEqual(billed_by_use.settings, {});
   assert.equal(billed_by_use.env.ANTHROPIC_CUSTOM_HEADERS, shell.ANTHROPIC_CUSTOM_HEADERS);
 });
 
@@ -310,7 +355,7 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
   const { settings } = await given({}, { as_it_is: true, on_plan: true });
   assert.equal(settings.env.ANTHROPIC_API_KEY, '');
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in settings.env, false);
-  assert.equal((await given({}, { as_it_is: true })).settings, undefined);
+  assert.deepEqual((await given({}, { as_it_is: true })).settings, {});
 });
 
 test('a thread that could not start says if its session is gone, and can be started again', async () => {

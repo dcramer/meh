@@ -47,7 +47,10 @@ about 250 characters of it, and gives the rest with each tool it looks up. Claud
 ## Skills
 
 Each agent gets them the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
-`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`. Only its list of skills grows.
+`skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`.
+
+[A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `settingSources` in Claude
+Code, and `skills.config`, `hooks.state`, `notify` and `features.plugins` in Codex.
 
 ## What says that an agent heard something
 
@@ -93,7 +96,7 @@ Only the makers, or the person who publishes meh, can settle these. Most importa
    one colour. Plain names need no permission.
 2. **Anthropic's Commercial Terms,** for whoever runs Claude Code in a product.
 3. **Codex's hook.** meh says its own is fine with `hooks.state`, which isn't documented. The documented
-   `--dangerously-bypass-hook-trust` would let all hooks run.
+   `--dangerously-bypass-hook-trust` would let all hooks run. `features.plugins` is only in Codex's published schema.
 4. **A Gemini API key.** Its terms forbid bypassing requests for confirmation, and meh runs `agy` with
    `--dangerously-skip-permissions`.
 5. **Names of threads on a ChatGPT plan** use a little of it, and meh doesn't say so.

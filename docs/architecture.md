@@ -120,6 +120,24 @@ Nothing outside these names an agent. Add it to `Harness::ALL` and the compiler 
 
 It also needs a logo in `meh-app/logos` and `ios/Meh/Assets.xcassets/Icons`, a list of the options it may get, and its maker's terms in [terms.md](terms.md).
 
+### What a thread reads
+
+**Only what meh gives it and what's in the repository,** so it's the same on every device. What someone set up for an agent on one
+computer stays out: skills, plugins, hooks, rules, MCP servers, a favourite model. If people should have it, it's in meh, kept by
+the gateway, and works with every agent. Never read it from the agent's own settings, and don't add a setting that only one agent
+can follow.
+
+- **`tests/all/harness/personal.rs` checks it.** A new agent says there where its personal files are. `still` has what its maker
+  gives no way to leave out, and the test fails once that's no longer true.
+- **What stays is on a list,** `KEPT_` in `agents/claude.mjs`: how to sign in and connect, how long its files are kept, what it's
+  denied, and that it reports nothing.
+- **Never change the person's own files** to leave something out. They use the agent without meh too.
+
+| | Can't be left out |
+| --- | --- |
+| **Codex,** with its own sign-in | `~/.codex/AGENTS.md`, and what else `config.toml` sets |
+| **Antigravity,** with its own sign-in | Anything in `~/.gemini`. `--include-default-customizations=false` changed nothing over ACP in 1.6.1 |
+
 ## A rule about a thread
 
 | | Goes in |
