@@ -67,6 +67,10 @@ impl super::OnDevice for OnDevice {
         folder_from(HOME, ".codex")
     }
 
+    fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
+        Some(accounts.join("codex"))
+    }
+
     fn folder_in_a_project(&self) -> Option<&'static str> {
         Some(".codex")
     }
@@ -84,8 +88,8 @@ impl super::OnDevice for OnDevice {
         servers::plugins(&its["plugins"], |its| its["enabled"] != false)
     }
 
-    fn sign_in(&self) -> &'static [&'static str] {
-        &["login", "--device-auth"]
+    fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
+        ["login", "--device-auth"].map(str::to_owned).into()
     }
 
     fn sign_out(&self) -> &'static str {
@@ -95,7 +99,7 @@ impl super::OnDevice for OnDevice {
     fn seems_signed_in(&self) -> bool {
         let folder = self.settings_folder();
         let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
-        folder.join("auth.json").is_file() || has_another_way_in(&config)
+        has_another_way_in(&config)
     }
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {

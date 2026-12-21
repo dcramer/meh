@@ -127,16 +127,15 @@ computer stays out: skills, plugins, hooks, rules, MCP servers, a favourite mode
 the gateway, and works with every agent. Never read it from the agent's own settings, and don't add a setting that only one agent
 can follow.
 
-- **`tests/all/harness/personal.rs` checks it.** A new agent says there where its personal files are. `still` has what its maker
-  gives no way to leave out, and the test fails once that's no longer true.
+- **An agent runs in a folder of meh's own,** which `OnDevice::folder_of_mehs_own` says, in `~/.meh/accounts`. Someone signs in
+  there once, also if they're signed in outside meh. Never copy that sign-in: two programs that renew one sign each other out.
+- **Claude Code runs in `~/.claude`,** because it can leave the rest of it out. Only its auto memory still counts.
+- **`tests/all/harness/personal.rs` checks it.** A new agent says there where its personal files are.
 - **What stays is on a list,** `KEPT_` in `agents/claude.mjs`: how to sign in and connect, how long its files are kept, what it's
   denied, and that it reports nothing.
 - **Never change the person's own files** to leave something out. They use the agent without meh too.
-
-| | Can't be left out |
-| --- | --- |
-| **Codex,** with its own sign-in | `~/.codex/AGENTS.md`, and what else `config.toml` sets |
-| **Antigravity,** with its own sign-in | Anything in `~/.gemini`. `--include-default-customizations=false` changed nothing over ACP in 1.6.1 |
+- **An account set up outside meh is the exception,** such as Codex with a company's own provider. That's in `~/.codex/config.toml`,
+  so it runs there, and reads the rest of that file and `AGENTS.md` too.
 
 ## A rule about a thread
 

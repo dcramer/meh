@@ -66,7 +66,7 @@ async function turn(threadId, id, input, handover) {
   end();
 }
 
-const isSignedIn = () => existsSync(join(homedir(), '.codex/auth.json'));
+const isSignedIn = () => existsSync(join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'auth.json'));
 const open = ({ cwd, ephemeral, threadId }) => {
   const id = threadId ?? crypto.randomUUID();
   folders.set(id, { folder: cwd, titles: ephemeral });

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const home = process.argv[process.argv.indexOf('--gemini-dir') + 1];
+const given = process.argv.indexOf('--gemini-dir') + 1;
+const home = given ? process.argv[given] : join(homedir(), '.gemini');
 const conversations = join(home, 'antigravity-cli/conversations');
 const at = (id) => join(conversations, `${id}.db`);
 const open = new Map();

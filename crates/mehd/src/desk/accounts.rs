@@ -22,7 +22,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,8 +52,16 @@ impl Place {
         }
     }
 
-    fn is_usual(&self, of: Harness) -> bool {
-        self.harness == of && self.folder.is_none() && !self.as_it_is
+    pub(super) fn usual(of: Harness, accounts: &Path) -> Self {
+        Self::new(of, on_device(of).folder_of_mehs_own(accounts))
+    }
+
+    pub(super) fn is_where_it_belongs(&self) -> bool {
+        let is_the_persons = self.folder.is_none() && !self.as_it_is;
+        !is_the_persons
+            || on_device(self.harness)
+                .folder_of_mehs_own(Path::new(""))
+                .is_none()
     }
 
     pub(super) fn is_same(&self, other: &Self) -> bool {
@@ -215,7 +223,12 @@ impl Desk {
                     && profile.account.is_shared()
                     && self.sign_in(&held.places, *id, profile).is_some()
             };
-            held.places.iter().any(place)
+            let is_kept = |place: &Place| {
+                let folder = place.folder.as_deref();
+                place.harness == of
+                    && folder.is_some_and(|own| on_device(of).sign_of_a_sign_in(Some(own)).is_kept)
+            };
+            held.places.iter().any(|its| place(its) || is_kept(its))
                 || held.state.profiles.iter().any(lent)
                 || on_device(of).seems_signed_in()
         };
@@ -620,15 +633,16 @@ impl Desk {
         profile: Option<ProfileId>,
         id: &str,
     ) -> Result<(), String> {
+        let the_usual = Place::usual(harness, &self.0.home.accounts());
         let folder = {
             let mut held = self.0.held.lock().unwrap();
             let again = profile.and_then(|id| held.state.profiles.get(&id));
             let own =
                 again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
-            let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
+            let is_free = |place: &&Place| place.is_same(&the_usual) && place.account.is_none();
             let known = own.or_else(|| held.places.iter().find(is_free));
             let has_one_account_a_device = on_device(harness).has_one_account_a_device();
-            let usual = |place: &&Place| place.is_usual(harness);
+            let usual = |place: &&Place| place.is_same(&the_usual);
             let known = known.or_else(|| {
                 let mut places = held.places.iter();
                 places.find(usual).filter(|_| has_one_account_a_device)
@@ -694,7 +708,79 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::no_agents;
+    use crate::{
+        adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
+        no_agents,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Folders(Mutex<Vec<(Harness, Option<PathBuf>)>>);
+
+    impl Catalog for Folders {
+        fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
+            unreachable!()
+        }
+        fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+        fn inspect<'a>(&'a self, of: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
+            if !sign_in.as_it_is {
+                let is_there = sign_in.home.as_ref().is_none_or(|home| home.is_dir());
+                assert!(is_there, "{of:?} fails without its folder");
+                self.0.lock().unwrap().push((of, sign_in.home.clone()));
+            }
+            Box::pin(async { Ok((None, vec![])) })
+        }
+        fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_cant_leave_your_setup_out_runs_in_a_folder_of_mehs_own() {
+        let folder = meh_testing::Folder::new();
+        let catalog = Arc::new(Folders::default());
+        let desk = no_agents::desk_with(&folder, catalog.clone());
+        desk.look_for_accounts().await;
+        let accounts = desk.0.home.accounts();
+        assert_eq!(
+            *catalog.0.lock().unwrap(),
+            [
+                (Harness::ClaudeCode, None),
+                (Harness::Codex, Some(accounts.join("codex"))),
+                (
+                    Harness::Antigravity,
+                    Some(accounts.join("antigravity/.gemini"))
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sign_in_from_your_own_folder_is_let_go_of_and_what_you_set_up_there_stays() {
+        let belongs = |of: Harness, folder: Option<&str>, as_it_is: bool| {
+            let place = Place {
+                as_it_is,
+                ..Place::new(of, folder.map(PathBuf::from))
+            };
+            place.is_where_it_belongs()
+        };
+        for of in [Harness::Codex, Harness::Antigravity] {
+            assert!(!belongs(of, None, false), "{of:?}");
+            assert!(belongs(of, Some("/accounts/second"), false), "{of:?}");
+        }
+        assert!(belongs(Harness::Codex, None, true), "such as Bedrock");
+        assert!(belongs(Harness::ClaudeCode, None, false));
+    }
+
+    #[test]
+    fn a_sign_in_kept_in_mehs_folder_means_its_agent_is_used() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        assert!(!desk.used_agents().contains(&Harness::Codex));
+        let kept = desk.0.home.accounts().join("codex/auth.json");
+        std::fs::write(kept, "{}").unwrap();
+        assert!(desk.used_agents().contains(&Harness::Codex));
+    }
 
     #[test]
     fn each_profile_gets_its_own_key_also_from_an_older_gateway() {

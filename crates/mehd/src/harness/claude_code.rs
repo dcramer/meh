@@ -83,6 +83,10 @@ impl super::OnDevice for OnDevice {
         folder_from(HOME, ".claude")
     }
 
+    fn folder_of_mehs_own(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+
     fn folder_in_a_project(&self) -> Option<&'static str> {
         Some(".claude")
     }
@@ -104,8 +108,8 @@ impl super::OnDevice for OnDevice {
         all.collect()
     }
 
-    fn sign_in(&self) -> &'static [&'static str] {
-        &["auth", "login"]
+    fn sign_in(&self, _: Option<&Path>) -> Vec<String> {
+        ["auth", "login"].map(str::to_owned).into()
     }
 
     fn sign_out(&self) -> &'static str {

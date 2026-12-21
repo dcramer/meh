@@ -64,15 +64,15 @@ what was said and done from the log, and the thread says so. What the agent read
 | **Permissions** | Agents never ask, and there's [no sandbox](/docs/sandbox/). Only deny rules in Claude Code's own settings still count |
 | **Questions** | You see one once the agent's turn ends, below what it wrote. They use meh's [`user_ask`](/docs/agent-tools/), or Codex's own |
 | **Worktrees** | meh makes them. Claude Code can't move to one of its own, and has no plan mode |
-| **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the MCP servers in their own settings. Antigravity keeps those too |
+| **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the MCP servers in their own settings |
 | **Skills** | They get the [ones you picked](/docs/skills/) and your project's own, not those in their own settings |
 | **Who pays** | Only the [account you picked](/docs/profiles/). Another key in your shell or in the repository's settings is left out |
 
 Your repository's own files count, such as `CLAUDE.md` and `AGENTS.md`. What you set up for yourself on one computer doesn't: skills,
 plugins, hooks and rules. So a thread works the same on every device. Add what you want to keep in meh or in the repository.
 
-With its own sign-in, Codex still reads `~/.codex/AGENTS.md` and the rest of its settings, and Antigravity everything in
-`~/.gemini`. They can't leave it out.
+Codex and Antigravity run in a folder of meh's own for that, so you sign in to them once more, in meh. Only a Codex that you
+[set up outside meh](/docs/profiles/#kinds-of-account), such as with your company's own provider, still follows its own settings.
 
 ## What meh leaves alone
 

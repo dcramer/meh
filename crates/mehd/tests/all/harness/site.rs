@@ -6,6 +6,17 @@ use std::{
 
 const LOOK: &str = "---\nname: look\ndescription: Looks\n---\nLook.";
 
+pub fn with_a_home(test: impl FnOnce(&Path)) {
+    let home = meh_testing::Folder::new();
+    unsafe {
+        std::env::set_var("HOME", &*home);
+        for set_elsewhere in ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
+            std::env::remove_var(set_elsewhere);
+        }
+    }
+    test(&home);
+}
+
 pub struct Site(meh_testing::Folder);
 
 impl Site {

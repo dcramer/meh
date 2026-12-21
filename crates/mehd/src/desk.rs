@@ -230,12 +230,16 @@ impl Desk {
         }
         worker.keep_files_in(home.files());
         let mut places: Vec<Place> = worker.setting("places")?;
+        places.retain(Place::is_where_it_belongs);
         let can = |of: &Harness| on_device(*of).can_run_as_it_is();
         let as_it_is = Harness::ALL.into_iter().filter(can).map(|of| Place {
             as_it_is: true,
             ..Place::new(of, None)
         });
-        let usual = Harness::ALL.map(|of| Place::new(of, None));
+        let usual = Harness::ALL.map(|of| Place::usual(of, &home.accounts()));
+        for folder in usual.iter().filter_map(|place| place.folder.as_ref()) {
+            std::fs::create_dir_all(folder)?;
+        }
         for place in usual.into_iter().chain(as_it_is) {
             if !places.iter().any(|known| known.is_same(&place)) {
                 places.push(place);

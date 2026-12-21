@@ -152,8 +152,8 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   for (const name of signedIn) put(join(base, 'ssh', name, '.claude/.credentials.json'), '{}');
   const lacks = process.env.LOOK_LACKS ?? (signedIn.length ? 'fable' : '');
   if (lacks) put(join(home, '.claude/lacks'), lacks);
-  if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
-  if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
+  if (agents.includes('codex')) put(join(home, '.meh/accounts/codex/auth.json'), '{}');
+  if (agents.includes('antigravity')) put(join(home, '.meh/accounts/antigravity/.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in https://github.com/login/oauth/authorize*|https://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);

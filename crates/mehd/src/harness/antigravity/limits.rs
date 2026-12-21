@@ -6,7 +6,10 @@ use meh_proto::{
     words::read_time,
 };
 use serde::Deserialize;
-use std::{path::Path, process::Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 use tokio::process::Command;
 
 const FIVE_HOURS: u64 = 5 * 60;
@@ -46,16 +49,17 @@ struct Bucket {
     reset_time: Option<String>,
 }
 
-pub fn has_any(sign_in: &SignInSpec) -> bool {
-    sign_in.on_plan && sign_in.home.is_none()
+pub fn folder(sign_in: &SignInSpec) -> Option<&Path> {
+    sign_in.home.as_deref().filter(|_| sign_in.on_plan)
 }
 
-pub async fn ask(program: &Path) -> Result<Vec<Reading>, String> {
+pub async fn ask(program: &Path, home: Option<(&str, PathBuf)>) -> Result<Vec<Reading>, String> {
     let mut asked = Command::new(program);
     asked
         .args(["usage", "--json"])
         .env_remove("GEMINI_API_KEY")
         .envs(search_path::latest())
+        .envs(home)
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
@@ -162,15 +166,15 @@ mod tests {
     fn only_a_google_account_has_limits() {
         let google = SignInSpec {
             on_plan: true,
+            home: Some("/accounts/antigravity/.gemini".into()),
             ..SignInSpec::default()
         };
-        assert!(has_any(&google));
-        assert!(!has_any(&SignInSpec::default()), "billed per use");
-        let elsewhere = SignInSpec {
-            home: Some("/accounts/one".into()),
+        assert_eq!(folder(&google), google.home.as_deref());
+        let on_a_key = SignInSpec {
+            on_plan: false,
             ..google
         };
-        assert!(!has_any(&elsewhere), "it only reads the usual folder");
+        assert_eq!(folder(&on_a_key), None, "billed per use");
     }
 
     #[tokio::test]
@@ -178,14 +182,15 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let program = folder.join("agy");
         let says = format!(
-            "[ \"$*\" = 'usage --json' ] && cat <<'END'\n{}\nEND",
+            "[ \"$HOME $*\" = '/accounts/one usage --json' ] && cat <<'END'\n{}\nEND",
             said()
         );
         pretend(&folder, "agy", &says);
-        assert_eq!(ask(&program).await.unwrap().len(), 4);
+        let ask = || super::ask(&program, Some(("HOME", "/accounts/one".into())));
+        assert_eq!(ask().await.unwrap().len(), 4);
         pretend(&folder, "agy", "echo 'Error: Please sign in.' >&2; exit 1");
         assert_eq!(
-            ask(&program).await.unwrap_err(),
+            ask().await.unwrap_err(),
             "Antigravity didn't say its limits: Error: Please sign in."
         );
     }

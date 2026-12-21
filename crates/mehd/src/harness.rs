@@ -72,6 +72,10 @@ pub trait OnDevice: Sync {
 
     fn home_variable(&self) -> Option<&'static str>;
     fn settings_folder(&self) -> PathBuf;
+    fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf>;
+    fn home_for_a_command(&self, folder: &Path) -> Option<(&'static str, PathBuf)> {
+        Some((self.home_variable()?, folder.to_owned()))
+    }
     fn folder_in_a_project(&self) -> Option<&'static str> {
         None
     }
@@ -87,7 +91,7 @@ pub trait OnDevice: Sync {
         vec![]
     }
 
-    fn sign_in(&self) -> &'static [&'static str];
+    fn sign_in(&self, folder: Option<&Path>) -> Vec<String>;
     fn sign_out(&self) -> &'static str;
     fn seems_signed_in(&self) -> bool;
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
@@ -131,7 +135,7 @@ impl Source {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignOfASignIn {
-    is_kept: bool,
+    pub is_kept: bool,
     account: Option<String>,
 }
 

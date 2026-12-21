@@ -50,7 +50,7 @@ Each agent gets them the way its maker documents: Claude Code as a plugin with n
 `skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`.
 
 [A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `settingSources` in Claude
-Code, and `skills.config`, `hooks.state`, `notify` and `features.plugins` in Codex.
+Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify` and `features.plugins` in Codex, and `--gemini-dir` in Antigravity.
 
 ## What says that an agent heard something
 

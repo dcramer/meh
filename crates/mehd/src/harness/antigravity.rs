@@ -4,8 +4,8 @@ mod terms;
 mod translator;
 
 use super::{
-    AlsoTakes, KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait,
-    SignOfASignIn, Source,
+    AlsoTakes, KeyCheck, LiveEnv, LiveHarness, LiveStart, OnDevice as OnDeviceTrait, OneShotShop,
+    Probes as ProbesTrait, SignOfASignIn, Source,
 };
 use crate::{
     adapter::{
@@ -31,11 +31,12 @@ use std::{
 use translator::SIGN_IN_NEEDED;
 
 const HARNESS: Harness = Harness::Antigravity;
+const FOLDER: &str = ".gemini";
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
 
 pub struct OnDevice;
 
-impl super::OnDevice for OnDevice {
+impl OnDeviceTrait for OnDevice {
     fn oldest(&self) -> Version {
         ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE
     }
@@ -49,15 +50,30 @@ impl super::OnDevice for OnDevice {
     }
 
     fn settings_folder(&self) -> PathBuf {
-        crate::home::home_folder().join(".gemini")
+        crate::home::home_folder().join(FOLDER)
+    }
+
+    fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
+        Some(accounts.join("antigravity").join(FOLDER))
+    }
+
+    fn home_for_a_command(&self, folder: &Path) -> Option<(&'static str, PathBuf)> {
+        let is_kept_by_the_system = cfg!(target_os = "macos");
+        let home = folder.ends_with(FOLDER).then(|| folder.parent())??;
+        (!is_kept_by_the_system).then(|| ("HOME", home.to_owned()))
     }
 
     fn clean_settings(&self) -> io::Result<()> {
         session::remove_hooks(&self.settings_folder())
     }
 
-    fn sign_in(&self) -> &'static [&'static str] {
-        &["acp", "--login"]
+    fn sign_in(&self, folder: Option<&Path>) -> Vec<String> {
+        let folder = folder.map(|folder| folder.display().to_string());
+        let folder = folder.map(|folder| ["--gemini-dir".to_owned(), folder]);
+        let asks = ["acp", "--login"].map(str::to_owned);
+        asks.into_iter()
+            .chain(folder.into_iter().flatten())
+            .collect()
     }
 
     fn sign_out(&self) -> &'static str {
@@ -65,7 +81,7 @@ impl super::OnDevice for OnDevice {
     }
 
     fn seems_signed_in(&self) -> bool {
-        self.settings_folder().join("antigravity-cli").is_dir()
+        false
     }
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
@@ -201,11 +217,12 @@ impl ProbesTrait for Probes {
         sign_in: &'a SignInSpec,
     ) -> Reply<'a, Option<Vec<Reading>>> {
         Box::pin(async move {
-            if !limits::has_any(sign_in) {
+            let Some(folder) = limits::folder(sign_in) else {
                 return Ok(None);
-            }
+            };
+            let home = OnDevice.home_for_a_command(folder);
             let program = shop.programs.ready(HARNESS)?;
-            limits::ask(&program.path).await.map(Some)
+            limits::ask(&program.path, home).await.map(Some)
         })
     }
 
@@ -298,6 +315,20 @@ mod tests {
         };
         drop(spare);
         meh_testing::until(async || file.exists(), |is_there| !is_there).await;
+    }
+
+    #[test]
+    fn signing_in_goes_to_the_folder_it_runs_in() {
+        let folder = OnDevice.folder_of_mehs_own(Path::new("/accounts")).unwrap();
+        assert_eq!(
+            OnDevice.sign_in(Some(&folder)),
+            [
+                "acp",
+                "--login",
+                "--gemini-dir",
+                "/accounts/antigravity/.gemini"
+            ]
+        );
     }
 
     #[test]

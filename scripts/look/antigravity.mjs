@@ -9,7 +9,9 @@ if (process.argv.includes('--version')) {
   process.exit();
 }
 
-const token = join(homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
+const given = process.argv.indexOf('--gemini-dir') + 1;
+const folder = given ? process.argv[given] : join(homedir(), '.gemini');
+const token = join(folder, 'antigravity-cli/antigravity-oauth-token');
 if (process.argv.includes('--login')) {
   const page = 'https://accounts.google.com/o/oauth2/auth?client_id=pretend&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc';
   console.log(`Open this link in a browser to log in with Google:\n\n  ${page}\n`);
@@ -49,7 +51,7 @@ function serve() {
   const sessions = new Map();
   const levels = { flash: ['low', 'medium', 'high'], pro: ['low', 'high'] };
   let made = 0;
-  let method = process.argv.includes('--gemini-dir') ? null : 'oauth-personal';
+  let method = 'oauth-personal';
 
   const isSignedIn = () => (method === 'oauth-personal' ? fs.existsSync(token) : method !== null);
   const option = (value, name, description) => ({ value, name, description });

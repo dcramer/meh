@@ -524,7 +524,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         installer
             .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
             .await;
-        for of in Harness::ALL.into_iter().filter(|of| !keep.contains(of)) {
+        for of in Harness::ALL.into_iter().filter(|of| !desk.is_working(*of)) {
             let cleaned = on_device(of).clean_settings();
             log_error("couldn't take meh out of an agent's settings", cleaned);
         }

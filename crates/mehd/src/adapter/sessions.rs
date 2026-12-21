@@ -19,6 +19,13 @@ impl Search {
         entries.iter().map(fs::DirEntry::path).collect()
     }
 
+    fn trouble(self) -> Result<(), String> {
+        match self.trouble.into_inner() {
+            Some((path, error)) => Err(format!("{}: {error}", path.display())),
+            None => Ok(()),
+        }
+    }
+
     fn note<T>(&self, at: &Path, looked: io::Result<T>) -> Option<T> {
         let error = match looked {
             Ok(found) => return Some(found),
@@ -31,6 +38,44 @@ impl Search {
         }
         None
     }
+}
+
+pub fn bring(harness: Harness, to: &Path, session: &str) -> Result<(), String> {
+    bring_from(&on_device(harness).settings_folder(), harness, to, session)
+}
+
+pub fn bring_from(from: &Path, harness: Harness, to: &Path, session: &str) -> Result<(), String> {
+    let its = on_device(harness);
+    let is_there = || !its.records(&Search::default(), to, session).is_empty();
+    if from == to || !is_whole(session) || is_there() {
+        return Ok(());
+    }
+    let search = Search::default();
+    for path in its.records(&search, from, session).into_iter().rev() {
+        let within = path.strip_prefix(from).unwrap_or(&path);
+        let moved = move_to(&path, &to.join(within));
+        moved.map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    search.trouble()
+}
+
+fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    match fs::rename(from, to) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
+        moved => return moved,
+    }
+    if !from.is_dir() {
+        fs::copy(from, to)?;
+        return fs::remove_file(from);
+    }
+    for entry in fs::read_dir(from)? {
+        let path = entry?.path();
+        move_to(&path, &to.join(name(&path)))?;
+    }
+    fs::remove_dir(from)
 }
 
 pub fn forget(harness: Harness, folder: &Path, session: &str) {
@@ -64,8 +109,7 @@ pub fn why_unreadable(harness: Harness, folder: &Path, session: &str) -> Option<
             search.note(&path, read);
         }
     }
-    let (path, error) = search.trouble.take()?;
-    Some(format!("{}: {error}", path.display()))
+    search.trouble().err()
 }
 
 fn is_whole(session: &str) -> bool {
@@ -136,6 +180,64 @@ mod tests {
         let left = left(&folder);
         assert_eq!(left.len(), 7, "{left:?}");
         assert!(left.iter().all(|path| !path.contains(OWN)), "{left:?}");
+    }
+
+    #[test]
+    fn a_session_comes_along_once_and_no_others() {
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        for (harness, paths) in [
+            (
+                Harness::Codex,
+                vec![format!(
+                    "sessions/2026/04/19/rollout-2026-04-19T09-09-32-{OWN}.jsonl"
+                )],
+            ),
+            (
+                Harness::Antigravity,
+                vec![
+                    format!("antigravity-cli/brain/{OWN}/plan.md"),
+                    format!("antigravity-cli/conversations/{OWN}.db"),
+                ],
+            ),
+        ] {
+            let other = paths[0].replace(OWN, OTHER);
+            for path in paths.iter().chain([&other]) {
+                write(&theirs, path);
+            }
+            bring_from(&theirs, harness, &ours, OWN).unwrap();
+            assert_eq!(left(&ours), paths, "{harness:?}");
+            assert_eq!(left(&theirs), [&*other], "{harness:?}");
+            for path in &paths {
+                write(&theirs, path);
+                fs::write(ours.join(path), "newer").unwrap();
+            }
+            bring_from(&theirs, harness, &ours, OWN).unwrap();
+            for path in &paths {
+                assert_eq!(fs::read_to_string(ours.join(path)).unwrap(), "newer");
+            }
+            fs::remove_dir_all(&theirs).unwrap();
+            fs::remove_dir_all(&ours).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_that_cant_be_brought_isnt_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = meh_testing::Folder::new();
+        let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+        write(&theirs, &format!("antigravity-cli/conversations/{OWN}.db"));
+        let folder = theirs.join("antigravity-cli/conversations");
+        let brings = |mode| {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+            let brought = bring_from(&theirs, Harness::Antigravity, &ours, OWN);
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+            brought
+        };
+        assert!(brings(0o0).unwrap_err().contains("conversations"));
+        assert!(brings(0o500).unwrap_err().contains(OWN));
+        assert_eq!(brings(0o700), Ok(()));
     }
 
     #[cfg(unix)]

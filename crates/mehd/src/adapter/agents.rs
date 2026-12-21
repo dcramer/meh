@@ -6,6 +6,7 @@ use crate::{
     door::Door,
     harness::{KeyCheck, OneShotShop, Probes, ProbesSet, on_device},
     install::{self, Installer, Program},
+    log_error,
     processes::Environment,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
@@ -116,6 +117,7 @@ impl Agents {
         let matcher = self.shop.programs.installer.program_match(harness);
         self.runtime.stop_processes(&[asks.thread], matcher).await?;
         self.shop.programs.need(harness).await?;
+        self.bring(harness, &sign_in, &asks.session).await?;
         let probe = self.probes.of(harness);
         let known = probe.what_it_heard(&self.shop, &sign_in, asks).await?;
         let has_all = matches!(&known, Known::Has { handovers, .. }
@@ -124,6 +126,18 @@ impl Agents {
             return Err(why);
         }
         Ok(known)
+    }
+
+    async fn bring(
+        &self,
+        harness: Harness,
+        sign_in: &SignInSpec,
+        session: &str,
+    ) -> Result<(), String> {
+        let (folder, session) = (settings_folder(harness, sign_in), session.to_owned());
+        let brought = meh_telemetry::blocking(move || sessions::bring(harness, &folder, &session));
+        let brought = brought.await.map_err(|error| error.to_string())?;
+        brought.map_err(|why| may_still_be_there(harness, &why))
     }
 
     async fn why_unreadable(
@@ -150,6 +164,9 @@ impl Agents {
             return Ok(Prepared::NotSignedIn);
         }
         let (harness, sign_in) = self.profile(launch.profile)?;
+        if let Some(session) = &launch.resume {
+            self.bring(harness, &sign_in, session).await?;
+        }
         let (program, path, skills) = tokio::join!(
             self.shop.programs.need(harness),
             search_path::to_start(launch.thread),
@@ -202,12 +219,16 @@ impl Agents {
         session: String,
     ) -> Result<NotStarted, String> {
         let why = self.why_unreadable(profile, &session).await?;
-        let agent = self.profile(profile)?.0.name();
+        let harness = self.profile(profile)?.0;
         Ok(why.map_or(NotStarted::SessionGone, |why| {
-            format!("{agent} can't find this thread's session, but it may still be there. {why}")
-                .into()
+            may_still_be_there(harness, &why).into()
         }))
     }
+}
+
+fn may_still_be_there(of: Harness, why: &str) -> String {
+    let agent = of.name();
+    format!("{agent} can't find this thread's session, but it may still be there. {why}")
 }
 
 async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
@@ -317,7 +338,10 @@ impl Catalog for Agents {
 
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
-            sessions::forget(harness, &settings_folder(harness, &sign_in), session);
+            let folder = settings_folder(harness, &sign_in);
+            let brought = sessions::bring(harness, &folder, session);
+            log_error("couldn't bring a session along to delete it", brought);
+            sessions::forget(harness, &folder, session);
         }
     }
 
@@ -332,7 +356,7 @@ impl Catalog for Agents {
         let its = on_device(harness);
         let program = self.shop.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
-        command.extend(its.sign_in().iter().map(|arg| (*arg).to_owned()));
+        command.extend(its.sign_in(home));
         let variable = its.home_variable().map(str::to_owned);
         let home = home.map(|home| home.display().to_string());
         let home = variable.zip(home);
@@ -390,8 +414,8 @@ impl Catalog for Agents {
 
 fn sign_out_command(of: Harness, program: &Path, home: Option<&Path>) -> String {
     let its = on_device(of);
-    let home = its.home_variable().zip(home);
-    let home = home.map(|(variable, home)| format!("{variable}={}", for_a_shell(home)));
+    let home = home.and_then(|home| its.home_for_a_command(home));
+    let home = home.map(|(variable, home)| format!("{variable}={}", for_a_shell(&home)));
     let command = format!("{} {}", for_a_shell(program), its.sign_out());
     home.into_iter()
         .chain([command])
@@ -455,6 +479,15 @@ mod tests {
             of(Harness::Codex, "/Users/sam o'neil/codex", Some("/tmp/$a")),
             r"CODEX_HOME='/tmp/$a' '/Users/sam o'\''neil/codex' logout"
         );
-        assert_eq!(of(Harness::Antigravity, "agy", None), "agy logout");
+        let folder = "/home/sam/.meh/accounts/antigravity/.gemini";
+        let signs_out = of(Harness::Antigravity, "agy", Some(folder));
+        if cfg!(target_os = "macos") {
+            assert_eq!(signs_out, "agy logout", "its keychain has just the one");
+        } else {
+            assert_eq!(
+                signs_out,
+                "HOME=/home/sam/.meh/accounts/antigravity agy logout"
+            );
+        }
     }
 }
