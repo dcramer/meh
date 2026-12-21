@@ -296,6 +296,7 @@ mod tests {
             waits: None,
             not_sent: None,
             held: false,
+            from: None,
             version: 0,
         };
         let asking = Asking::message(thread, own);

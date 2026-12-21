@@ -2316,13 +2316,15 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         |online| !online,
     )
     .await;
+    let late = json!({"thread": child, "message": "By the way"});
+    let sent = use_tool("thread_send", late).await.unwrap();
+    assert_eq!(
+        sent,
+        "Sent, but it isn't there yet. gpu-01 is off, or something written before it goes first. \
+         It gets there by itself, so don't send it again, and don't wait for an answer."
+    );
     let thread = parent;
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
-    let refused = use_tool("thread_send", json!({"thread": child, "message": "x"}))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.text, "gpu-01 is offline");
-    assert_eq!(refused.exit, Exit::Unreachable);
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
     let known = "on gpu-01. Models:\n  big-1 \"Big\" (default)";
     assert!(profiles.contains(known), "{profiles}");
@@ -2336,6 +2338,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     meh_testing::until(async || there.worker().summary(child).unwrap(), is_archived).await;
     let listed = async || gateway.index().threads[&child].summary.clone();
     meh_testing::until(listed, is_archived).await;
+
+    let held = async || gateway.index().held_messages[&child][0].why.clone();
+    meh_testing::until(held, |why| *why == Some(meh_link::api::NotSent::Archived)).await;
 
     remote.app.ask(RestoreThread { thread }).await.unwrap();
     assert!(there.worker().summary(child).unwrap().archived.is_none());

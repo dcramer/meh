@@ -14,14 +14,17 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    event::Sender,
     id::{DeviceId, EditId, MessageId, ThreadId},
 };
 use std::collections::BTreeSet;
 
 pub struct Written {
-    pub by: DeviceId,
+    pub by: Option<DeviceId>,
+    pub from: Option<Sender>,
+    pub asked_by: Option<DeviceId>,
     pub content: Vec<Block>,
-    pub seen: u64,
+    pub seen: Option<u64>,
     pub saw_those_ahead: bool,
 }
 
@@ -34,9 +37,19 @@ pub fn held(view: &View, thread: ThreadId, id: MessageId) -> Option<HeldMessage>
     its.find(|its| its.id == id).cloned()
 }
 
-pub fn has_held(view: &View, thread: ThreadId) -> bool {
-    let waits = |its: &HeldMessage| !its.was_an_answer;
-    of(view.index(), thread).iter().any(waits) || !waiting_answers(view.index(), thread).is_empty()
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wrote {
+    APerson,
+    AnAgent,
+}
+
+pub fn has_ahead(view: &View, thread: ThreadId, of_what: Wrote) -> bool {
+    let is_ahead = |its: &HeldMessage| match its.why {
+        None => true,
+        Some(_) => of_what == Wrote::APerson && its.is_in_line(),
+    };
+    let index = view.index();
+    of(index, thread).iter().any(is_ahead) || !waiting_answers(index, thread).is_empty()
 }
 
 pub fn with_held(view: &View) -> BTreeSet<ThreadId> {
@@ -66,16 +79,17 @@ pub fn next_to_pause(view: &View, thread: ThreadId) -> Option<HeldMessage> {
 }
 
 pub fn next_to_go(view: &View, thread: ThreadId) -> Option<HeldMessage> {
-    let is_out = |by| !is_in(&view.index().state, by);
-    let mut all = of(view.index(), thread).iter();
-    let first = all.find(|its| !its.was_an_answer && !its.by.is_some_and(is_out))?;
-    let is_ready = first.edits.is_empty() && first.why.is_none();
+    let index = view.index();
+    let is_out = |by| !is_in(&index.state, by);
+    let mut all = of(index, thread).iter();
+    let first = all.find(|its| its.why.is_none() && !its.writer().is_some_and(is_out))?;
+    let is_ready = first.edits.is_empty();
     (is_ready && !has_to_change_first(view, thread)).then(|| first.clone())
 }
 
 fn those_behind_wait_for_what_wasnt_sent(all: &mut [HeldMessage]) {
     let mut is_blocked = false;
-    for its in all.iter_mut().filter(|its| !its.was_an_answer) {
+    for its in all.iter_mut().filter(|its| its.is_in_line()) {
         match its.why {
             None if is_blocked => its.isnt_sent(NotSent::Held),
             Some(NotSent::Held) if !is_blocked => its.may_go(),
@@ -137,19 +151,23 @@ fn is_sent_anew(
         let Some((its, behind)) = rest.split_first_mut() else {
             return Ok(());
         };
+        let was_taken = its.why == Some(NotSent::Taken);
+        its.may_go();
+        if its.from.is_some() {
+            return Ok(());
+        }
         (its.by, its.seen) = (Some(by), Some(seen));
         its.saw.extend(ahead.iter().map(|its| its.id));
         its.content = content.unwrap_or_else(|| std::mem::take(&mut its.content));
         its.edits.clear();
         (its.is_reworded, its.was_an_answer) = (true, false);
-        if its.why == Some(NotSent::Taken) {
+        if was_taken {
             its.id = MessageId::made_at(now_ms);
             let saw_it = behind.iter_mut().filter(|its| its.saw.contains(&id));
             saw_it.for_each(|behind| _ = behind.saw.insert(its.id));
             its.is_reworded = false;
             its.paused_there.clear();
         }
-        its.may_go();
         Ok(())
     })
 }
@@ -170,8 +188,10 @@ fn joins(
         thread,
         at_ms: now_ms.max(after_the_last),
         content: written.content,
-        by: Some(written.by),
-        seen: Some(written.seen),
+        by: written.by,
+        from: written.from,
+        asked_by: written.asked_by,
+        seen: written.seen,
         saw,
         edits: BTreeSet::new(),
         paused_there: BTreeSet::new(),
@@ -199,9 +219,11 @@ pub(super) fn keeps_words(
     why: NotSent,
 ) -> Result<()> {
     let written = Written {
-        by: answer.by,
+        by: Some(answer.by),
+        from: None,
+        asked_by: None,
         content: vec![Block::text(answer.answer.trim())],
-        seen: seen_by_now(step.index(), thread),
+        seen: Some(seen_by_now(step.index(), thread)),
         saw_those_ahead: false,
     };
     let now_ms = step.now_ms();
@@ -223,10 +245,20 @@ pub fn edit(
     if content.is_empty() {
         return Err(Failure::from(WorkerError::Empty).into());
     }
+    is_from_a_person(step, thread, id)?;
     is_sent_anew(step, thread, id, by, Some(content))
 }
 
+fn is_from_a_person(step: &Step, thread: ThreadId, id: MessageId) -> Result<()> {
+    let mut all = of(step.index(), thread).iter();
+    match all.any(|its| its.id == id && its.from.is_some()) {
+        true => Err(Failure::from("only its own thread can change what it wrote").into()),
+        false => Ok(()),
+    }
+}
+
 pub fn begin_edit(step: &mut Step, thread: ThreadId, id: MessageId, edit: EditId) -> Result<()> {
+    is_from_a_person(step, thread, id)?;
     changes_one(step, thread, id, |its| {
         its.edits.insert(edit);
     })
@@ -251,8 +283,8 @@ pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
         };
         let removed = all.remove(at);
         let was_in_the_way =
-            !removed.was_an_answer && removed.why.is_some_and(|why| why != NotSent::Held);
-        let mut behind = all.iter_mut().skip(at).filter(|its| !its.was_an_answer);
+            removed.is_in_line() && removed.why.is_some_and(|why| why != NotSent::Held);
+        let mut behind = all.iter_mut().skip(at).filter(|its| its.is_in_line());
         let next = behind.next().filter(|_| was_in_the_way);
         if let Some(next) = next.filter(|its| its.why == Some(NotSent::Held)) {
             next.isnt_sent(NotSent::Alone);
@@ -290,22 +322,30 @@ pub fn was_refused(step: &mut Step, sent: &HeldMessage, why: NotSent) -> Result<
 pub fn forget_writers(step: &mut Step, devices: &[DeviceId]) -> Result<()> {
     answers::forget_those_by(step, devices)?;
     each_by(step, devices, |its| {
-        its.by = None;
+        (its.by, its.asked_by) = (None, None);
         its.isnt_sent(NotSent::WriterRemoved);
     })
 }
 
 pub fn replace_writer(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
-    each_by(step, &[old], |its| its.by = Some(new))
+    each_by(step, &[old], |its| {
+        its.by = its.by.and(Some(new));
+        its.asked_by = its.asked_by.and(Some(new));
+    })
 }
 
 fn each_by(step: &mut Step, writers: &[DeviceId], change: impl Fn(&mut HeldMessage)) -> Result<()> {
-    let threads: Vec<_> = step.index().held_messages.keys().copied().collect();
-    for thread in threads {
+    let index = step.index();
+    let is_theirs = |its: &&HeldMessage| its.writer().is_some_and(|by| writers.contains(&by));
+    let theirs = index.held_messages.iter().map(|(thread, all)| {
+        let ids = all.iter().filter(is_theirs).map(|its| its.id);
+        (*thread, ids.collect())
+    });
+    let theirs: Vec<(ThreadId, BTreeSet<MessageId>)> = theirs.collect();
+    for (thread, ids) in theirs {
         changes(step, thread, |all| {
-            let its = all.iter_mut();
-            its.filter(|its| its.by.is_some_and(|by| writers.contains(&by)))
-                .for_each(&change);
+            let its = all.iter_mut().filter(|its| ids.contains(&its.id));
+            its.for_each(&change);
             Ok(())
         })?;
     }

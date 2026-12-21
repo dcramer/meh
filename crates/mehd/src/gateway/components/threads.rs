@@ -29,7 +29,7 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    Written, begin_edit, edit, forget_writers, has_held, has_to_change_first, held, hold,
+    Written, Wrote, begin_edit, edit, forget_writers, has_ahead, has_to_change_first, held, hold,
     is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove, seen_by_now,
     send_paused, was_refused, with_held,
 };

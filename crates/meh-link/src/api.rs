@@ -375,6 +375,8 @@ pub struct PutAway {
     pub unsaved: Vec<UnsavedFolder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_for_you: Option<WaitsForYou>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_held: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

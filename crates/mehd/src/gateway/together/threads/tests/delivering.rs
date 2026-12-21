@@ -1,14 +1,27 @@
-use super::{super::send_paused, *};
-use crate::gateway::{Keep, Step, While, bench::Adds, components::threads::Written};
+use super::{
+    super::{archive_thread, send_paused},
+    *,
+};
+use crate::gateway::{
+    Keep, Step, While,
+    bench::Adds,
+    components::threads::Written,
+    together::{
+        for_agents,
+        threads::{Sent, sends_or_holds},
+    },
+};
 use meh_link::{
+    answer::read,
     api::{
-        HeldMessage, PutAway,
+        Ask, HeldMessage, PutAway, ask,
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
-        threads::SendPaused,
+        threads::{ArchiveThread, SendPaused},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
+use meh_proto::event::{Archived, Sender};
 use std::collections::BTreeSet;
 
 const MOVED_ON: &str = "There's a newer message.";
@@ -50,6 +63,21 @@ fn send_after(ahead: &[u64], at: u64, words: &str) -> ThreadCommand {
     let mut its = send(at, words, Some(5));
     if let ThreadCommand::Send { saw, .. } = &mut its {
         saw.extend(ahead.iter().map(|at| id(*at)));
+    }
+    its
+}
+
+fn parent() -> Sender {
+    Sender {
+        thread: format!("{:026}", 7).parse().unwrap(),
+        title: "Parent".into(),
+    }
+}
+
+fn tell(at: u64, words: &str) -> ThreadCommand {
+    let mut its = send(at, words, None);
+    if let ThreadCommand::Send { from, .. } = &mut its {
+        *from = Some(parent());
     }
     its
 }
@@ -136,6 +164,34 @@ impl Queue {
         };
         let sent = send_message(self.home.gateway.clone(), self.who(by), asked);
         soon(sent).await.unwrap();
+    }
+
+    fn has_a_parent_elsewhere(&self) {
+        let its = [(parent().thread, self.at(3))];
+        self.home.has(&self.home.far, &its);
+    }
+
+    fn telling(&self, at: u64, words: &str) -> JoinHandle<PutAway> {
+        let (gateway, far) = (self.home.gateway.clone(), self.home.far.id);
+        let what = Ask::Thread(ask::Thread {
+            thread: self.home.start.id,
+            command: tell(at, words),
+            parcel: None,
+        });
+        tokio::spawn(async move {
+            let answer = for_agents::answers(&gateway, far, what).await.unwrap();
+            read::<ThreadCommand>(answer).unwrap().unwrap()
+        })
+    }
+
+    async fn tells(&self, at: u64, words: &str) -> PutAway {
+        soon(self.telling(at, words)).await.unwrap()
+    }
+
+    fn was_archived_at(&self, at_ms: u64) {
+        let mut its = self.at(5);
+        (its.archived, its.archived_at_ms) = (Some(Archived::ByHand), Some(at_ms));
+        self.home.has(&self.home.near, &[(self.home.start.id, its)]);
     }
 
     pub(super) async fn edits(&self, by: DeviceId, at: u64, words: &str) -> Result<()> {
@@ -382,9 +438,11 @@ async fn a_replaced_devices_messages_go_as_the_new_ones() {
     let (old, thread) = (queue.home.far.id, queue.home.start.id);
     let new = joins(&queue.home.gateway, 7, "gpu-7", DeviceKind::Computer);
     let written = Written {
-        by: old,
+        by: Some(old),
+        from: None,
+        asked_by: None,
         content: vec![Block::text("First")],
-        seen: 5,
+        seen: Some(5),
         saw_those_ahead: true,
     };
     let saves = |does: &mut dyn FnMut(&mut Step) -> Result<()>| {
@@ -691,9 +749,11 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
     let thread = queue.home.start.id;
     let gateway = &queue.home.gateway;
     let written = Written {
-        by: laptop,
+        by: Some(laptop),
+        from: None,
+        asked_by: None,
         content: vec![Block::text("First")],
-        seen: 5,
+        seen: Some(5),
         saw_those_ahead: true,
     };
     let held = gateway.with(|core| {
@@ -750,4 +810,213 @@ async fn leaving_an_edit_only_the_device_knew_of_ends_its_pause() {
     queue.takes(laptop, rewords(10, "First")).await;
     assert_eq!(queue.rows(), 0);
     queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn an_agents_message_waits_too_and_comes_from_its_thread() {
+    let mut queue = Queue::while_its_off();
+    let laptop = queue.laptop();
+    queue.has_a_parent_elsewhere();
+    queue.writes(laptop, 10, "First", None).await;
+    assert!(queue.tells(11, "Second").await.is_held);
+    assert!(queue.tells(11, "Second").await.is_held, "asked again");
+    let held = queue.held();
+    assert_eq!((held.len(), held[1].by), (2, None));
+    assert_eq!(held[1].from, Some(parent()));
+
+    queue.comes_back_at(5);
+    queue.takes(laptop, send(10, "First", Some(5))).await;
+    let came = queue.comes().await;
+    assert_eq!((came.by, came.command), (None, tell(11, "Second")));
+    queue.answers(came.order).await;
+    assert_eq!(queue.rows(), 0);
+    queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn people_can_only_remove_or_send_again_what_an_agent_wrote() {
+    let mut queue = Queue::while_its_off();
+    let laptop = queue.laptop();
+    queue.has_a_parent_elsewhere();
+    queue.tells(10, "First").await;
+    queue.tells(11, "Second").await;
+    let before = queue.held();
+    assert_eq!(
+        kind(queue.edits(laptop, 10, "Better").await),
+        FailureKind::Other
+    );
+    assert_eq!(kind(queue.begins(10, 1).await), FailureKind::Other);
+    assert_eq!(queue.held(), before);
+
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    queue.refuses(came.order, FailureKind::Other).await;
+    let came = queue.comes().await;
+    assert_eq!(came.command, tell(11, "Second"));
+    queue.home.is_off();
+    queue.removes(11).await.unwrap();
+    queue.sends_again(laptop, 10).await.unwrap();
+    assert_eq!(queue.held(), before[..1]);
+}
+
+#[tokio::test]
+async fn an_agents_message_isnt_in_line_with_peoples() {
+    let mut queue = Queue::while_its_off();
+    let laptop = queue.laptop();
+    queue.has_a_parent_elsewhere();
+    queue.writes(laptop, 10, "First", None).await;
+    queue.tells(11, "Second").await;
+    queue.writes(laptop, 12, "Third", None).await;
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    queue.refuses(came.order, FailureKind::MovedOn).await;
+    let (moved_on, behind) = (Some(MOVED_ON.to_owned()), Some(BEHIND.to_owned()));
+    assert_eq!(queue.why_not(), [moved_on.clone(), None, behind.clone()]);
+    let came = queue.comes().await;
+    assert_eq!(came.command, tell(11, "Second"));
+    queue.refuses(came.order, FailureKind::Other).await;
+
+    let telling = queue.telling(13, "Fourth");
+    let came = queue.comes().await;
+    assert_eq!(came.command, tell(13, "Fourth"));
+    queue.answers(came.order).await;
+    assert!(!soon(telling).await.unwrap().is_held);
+
+    queue.removes(11).await.unwrap();
+    assert_eq!(queue.why_not(), [moved_on, behind]);
+    queue.removes(10).await.unwrap();
+    assert_eq!(queue.why_not(), [Some(ALONE.to_owned())]);
+}
+
+#[tokio::test]
+async fn an_agents_message_from_after_the_archiving_goes_though_the_link_dropped() {
+    let mut queue = Queue::while_its_off();
+    queue.has_a_parent_elsewhere();
+    queue.comes_back_at(5);
+    queue.was_archived_at(1);
+    let telling = queue.telling(10, "First");
+    queue.comes().await;
+    queue.home.is_off();
+    tokio::time::pause();
+    assert!(telling.await.unwrap().is_held);
+    tokio::time::resume();
+    queue.comes_back_at(5);
+    queue.was_archived_at(1);
+    let came = queue.comes().await;
+    assert_eq!(came.command, tell(10, "First"));
+    queue.answers(came.order).await;
+    assert_eq!(queue.held(), []);
+}
+
+#[tokio::test]
+async fn an_older_device_isnt_told_twice_what_an_agent_wrote() {
+    let mut queue = Queue::while_its_off();
+    queue.has_a_parent_elsewhere();
+    queue.home.is_older = true;
+    queue.comes_back_at(5);
+    queue.home.says_hello(&queue.home.near, true);
+    queue.is_at(5);
+    queue.home.is_off();
+    queue.tells(10, "First").await;
+    queue.comes_back_at(5);
+    queue.comes().await;
+    queue.home.is_off();
+    meh_testing::comes_to_rest().await;
+    let why = Some("It may have arrived.".to_owned());
+    assert_eq!(queue.why_not(), [why]);
+    queue.comes_back_at(5);
+    queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn an_agents_message_waits_for_its_device_to_be_let_back_in() {
+    let mut queue = Queue::while_its_off();
+    let far = queue.home.far.id;
+    queue.has_a_parent_elsewhere();
+    queue.tells(10, "First").await;
+    let gone = Report::ThreadGone {
+        thread: parent().thread,
+    };
+    queue.home.far.reports(&queue.home.gateway, gone);
+    let index = queue.home.gateway.index();
+    assert!(!index.threads.contains_key(&parent().thread));
+    queue.sets(SuspendDevice { device: far });
+    queue.comes_back_at(5);
+    queue.nothing_comes().await;
+    assert_eq!(queue.why_not(), [None]);
+    queue.sets(RemoveDevice { device: far });
+    let removed = "The device it's from was removed.";
+    assert_eq!(queue.why_not(), [Some(removed.to_owned())]);
+    queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn an_agents_message_doesnt_reopen_a_thread_archived_since() {
+    let mut queue = Queue::while_its_off();
+    let (laptop, thread) = (queue.laptop(), queue.home.start.id);
+    queue.has_a_parent_elsewhere();
+    queue.tells(10, "First").await;
+    let archive = ArchiveThread { thread };
+    let archives = archive_thread(queue.home.gateway.clone(), queue.who(laptop), archive);
+    soon(archives).await.unwrap();
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    let archive = ThreadCommand::Archive {
+        drop_folders: vec![],
+    };
+    assert_eq!(came.command, archive);
+    queue.answers(came.order).await;
+    let archived = "This thread was archived.".to_owned();
+    assert_eq!(queue.why_not(), [Some(archived)]);
+    queue.nothing_comes().await;
+
+    queue.sends_again(laptop, 10).await.unwrap();
+    let came = queue.comes().await;
+    assert_eq!(came.command, ThreadCommand::Restore);
+    queue.answers(came.order).await;
+    let came = queue.comes().await;
+    assert_eq!((came.by, came.command), (None, tell(10, "First")));
+}
+
+#[tokio::test]
+async fn an_agents_message_reopens_a_thread_that_was_archived_before() {
+    let mut queue = Queue::while_its_off();
+    let (laptop, thread) = (queue.laptop(), queue.home.start.id);
+    queue.has_a_parent_elsewhere();
+    let archive = ArchiveThread { thread };
+    let archives = archive_thread(queue.home.gateway.clone(), queue.who(laptop), archive);
+    soon(archives).await.unwrap();
+    queue.tells(10, "First").await;
+    assert!(queue.home.listed().summary.archived.is_none());
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    assert_eq!(came.command, ThreadCommand::Restore);
+    queue.answers(came.order).await;
+    let came = queue.comes().await;
+    assert_eq!(came.command, tell(10, "First"));
+}
+
+#[tokio::test]
+async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
+    let mut queue = Queue::while_its_off();
+    queue.comes_back_at(5);
+    queue.was_archived_at(1);
+    queue.home.is_off();
+    let sent = Sent {
+        id: id(10),
+        content: vec![Block::text("First")],
+        from: Some(parent()),
+        asked_by: Some(queue.home.far.id),
+        seen: None,
+    };
+    let parcel = Parcel {
+        id: ParcelId::made_at(1),
+        from: parent().thread,
+        files: vec![],
+    };
+    let thread = queue.home.start.id;
+    let told = sends_or_holds(&queue.home.gateway, None, thread, sent, Some(parcel));
+    assert!(soon(told).await.unwrap_err().is_off());
+    assert!(queue.held().is_empty());
+    assert!(queue.home.listed().summary.archived.is_some());
 }

@@ -177,9 +177,13 @@ pub fn archives_along(core: &mut Core, among: &[ThreadId]) {
     }
 }
 
-pub fn comes_back_for(core: &mut Core, thread: ThreadId, seen: Option<u64>) -> Result<()> {
+pub fn comes_back_for(
+    core: &mut Core,
+    thread: ThreadId,
+    seen: Option<u64>,
+    has_to_wait: bool,
+) -> Result<()> {
     let view = core.view();
-    let device = where_it_runs(&view, thread)?;
     let is_archived = view.index().threads[&thread].summary.archived.is_some();
     let wanted = threads::is_wanted(&view, thread);
     let is_wanted_so = wanted.is_some_and(|wanted| wanted.archived.is_some());
@@ -187,7 +191,7 @@ pub fn comes_back_for(core: &mut Core, thread: ThreadId, seen: Option<u64>) -> R
         Some(_) if is_wanted_so => {
             Err(Failure::from(WorkerError::TooLate(TooLate::Archived)).into())
         }
-        None if is_archived && (is_wanted_so || !view.is_linked(device)) => {
+        None if is_archived && (is_wanted_so || has_to_wait) => {
             wants(core, While::ItsTheGateway, vec![(thread, since_now(None))])
         }
         _ => Ok(()),

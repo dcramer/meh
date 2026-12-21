@@ -2,7 +2,7 @@ mod rights;
 
 use super::{
     reports,
-    threads::{GIVES_UP_AFTER, passes, searches, sends, starts, takes_files},
+    threads::{GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, takes_files},
 };
 use crate::{
     gateway::{
@@ -86,21 +86,16 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         }) => {
             answer(command, async |command| match command {
                 ThreadCommand::Send {
-                    id,
-                    content,
-                    from,
-                    seen,
-                    saw,
+                    id, content, from, ..
                 } => {
-                    let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
-                    let send = ThreadCommand::Send {
-                        id: Some(id),
+                    let sent = Sent {
+                        id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
                         content,
                         from,
-                        seen,
-                        saw,
+                        asked_by: Some(device),
+                        seen: None,
                     };
-                    sends(gateway, None, thread, send, parcel).await
+                    sends_or_holds(gateway, None, thread, sent, parcel).await
                 }
                 command => passes(gateway, thread, command).await,
             })

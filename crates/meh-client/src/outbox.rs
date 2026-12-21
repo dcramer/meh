@@ -6,7 +6,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind},
+    event::{Event, EventKind, Sender},
     gist,
     id::{DeviceId, EditId, MessageId, ThreadId},
     thread::{Needs, Status, Summary},
@@ -217,6 +217,7 @@ pub struct Row {
     pub waits: Option<String>,
     pub not_sent: Option<String>,
     pub held: bool,
+    pub from: Option<Sender>,
     #[serde(skip)]
     pub version: u32,
 }
@@ -869,11 +870,11 @@ impl Outbox {
             let worker_online = worker.is_some_and(|id| index.device(id).is_online());
             for message in held {
                 seen_ids.insert(message.id);
-                let is_out = |by: &DeviceId| {
-                    let its = index.state.devices.get(by);
+                let is_out = |by: DeviceId| {
+                    let its = index.state.devices.get(&by);
                     its.filter(|its| its.suspended.is_some())
                 };
-                let writer = message.by.as_ref().and_then(is_out);
+                let writer = message.writer().and_then(is_out);
                 let waits = if message.not_sent.is_some() {
                     None
                 } else if let Some(writer) = writer.filter(|_| is_online) {
@@ -902,6 +903,7 @@ impl Outbox {
                     waits,
                     not_sent: message.not_sent.clone(),
                     held: !message.edits.is_empty(),
+                    from: message.from.clone(),
                     version: held_version(message),
                 });
             }
@@ -934,6 +936,7 @@ impl Outbox {
                     .map(|who| format!("Waiting for {who}")),
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
                 held: unsent.is_held(),
+                from: None,
                 version: unsent.now.version,
             }
         }));

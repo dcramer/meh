@@ -19,7 +19,7 @@ use meh_proto::{
     content::{Block, Data},
     event::{
         Awaited, BackgroundTask, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState,
-        PrStatus, PullRequest, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, TurnEnd, Usage, Wait, WakeUp,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
@@ -532,6 +532,10 @@ fn tells() -> String {
         waits: None,
         not_sent: Some("text".into()),
         held: true,
+        from: Some(Sender {
+            thread,
+            title: "text".into(),
+        }),
         version: 1,
     };
     let (row, content) = (&row, &content[..]);

@@ -6,7 +6,7 @@ import { calls, hostForTests } from "./host.ts";
 const host = hostForTests();
 
 const DEVICE = "01JDEVICE00000000000000002";
-const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, content: [{ type: "text", text }], ...more });
+const message = (id: string, text: string, more: object = {}) => ({ id, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, held: false, from: null, content: [{ type: "text", text }], ...more });
 const send = (tab: Tab, ...sent: object[]) => tab.run(`meh.hear({ tell: "sending", messages: ${JSON.stringify(sent)} }); await new Promise(requestAnimationFrame)`);
 const said = (seq: number, id: string, text: string, more: object = {}) => ({ seq, at_ms: Date.now(), kind: "user_message", id, device: DEVICE, content: [{ type: "text", text }], ...more });
 const last = async (tab: Tab) => (await calls(tab)).filter(({ call }) => !["closable", "queues"].includes(call)).at(-1) as { call: string; message?: string; text?: string };
@@ -130,4 +130,22 @@ test("a message that lands in the queue while it's open stays open", async () =>
   await tab.run("await new Promise(requestAnimationFrame)");
   assert.equal(await tab.run(editing), 1);
   assert.equal(times(await seen(tab, ".tray"), "Waiting for atlas"), 0);
+});
+
+test("what an agent wrote says so while it waits, and can only be sent again or removed", async () => {
+  const { tab } = await host.open("finished");
+  const from = { thread: "01JTHREAD0000000000000PAR1", title: "Parent" };
+  const words = 'From the thread "Parent", not the person:\n\nUse the small model';
+  await send(tab, message("a", words, { from, busy: false, waits: "Waiting for atlas" }));
+  const row = await seen(tab, ".tray li:last-child");
+  assert.match(row, /Use the small model/);
+  assert.match(row, /From Parent · Waiting for atlas/);
+  assert.doesNotMatch(row, /not the person/);
+  const shown = () => tab.run<string[]>("return [...document.querySelectorAll('.tray li:last-child .tray-actions button')].filter((b) => !b.hidden).map((b) => b.title)");
+  assert.deepEqual(await shown(), ["Delete"]);
+  await send(tab, message("a", words, { from, busy: false, not_sent: "It couldn't be sent." }));
+  assert.deepEqual(await shown(), ["Send", "Delete"]);
+  await send(tab, message("a", words, { from }));
+  assert.match(await seen(tab, ".sending"), /From\s+Parent/);
+  assert.deepEqual(tab.errors, []);
 });

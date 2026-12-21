@@ -4,7 +4,7 @@ import type { ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import type { Queued } from "./turns.ts";
+import { type Queued, withoutIntroduction } from "./turns.ts";
 
 const SLOW_MS = 1000;
 
@@ -58,15 +58,24 @@ export class SendingView {
   }
 }
 
-const itemOf = ({ id, at_ms, content }: Sending): ItemOf<"message"> => ({
-  key: `sending ${id}`,
-  at: at_ms,
+const whose = ({ from, content }: Sending) => ({
+  from: from ? "thread" : "you",
+  ...(from && { sender: from }),
+  content: withoutIntroduction(content, from ?? undefined),
+}) as const;
+
+const itemOf = (message: Sending): ItemOf<"message"> => ({
+  ...whose(message),
+  key: `sending ${message.id}`,
+  at: message.at_ms,
   rev: 0,
   is: "message",
-  from: "you",
-  content: content.map((block, index) => ({ block, ref: { seq: 0, index } })),
+  content: whose(message).content.map((block, index) => ({ block, ref: { seq: 0, index } })),
 });
 
 export const goesInTray = ({ queued, waits, not_sent, held }: Sending) => queued || waits !== null || not_sent !== null || held;
 
-export const inTray = ({ id, content, held, ...unsent }: Sending): Queued => ({ id, from: "you", content, seq: 0, held, unsent });
+export const inTray = (message: Sending): Queued => {
+  const { id, content: _, from: __, held, ...unsent } = message;
+  return { id, ...whose(message), seq: 0, held, unsent };
+};

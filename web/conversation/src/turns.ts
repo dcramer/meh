@@ -803,7 +803,7 @@ export class Turns {
   }
 }
 
-function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
+export function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
   if (!sender) return content;
   const known = introduction(sender);
   const first = content.findIndex(({ type }) => type === "text");

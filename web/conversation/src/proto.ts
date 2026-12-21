@@ -234,6 +234,7 @@ export type Sending = {
   waits: string | null;
   not_sent: string | null;
   held: boolean;
+  from: Sender | null;
 };
 
 export type Size = { width: number, height: number };

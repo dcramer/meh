@@ -5,8 +5,8 @@ mod putting_away;
 mod waiting;
 
 use super::{
-    begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread, remove_message,
-    send_message, sends, starts,
+    Sent, begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread,
+    remove_message, send_message, sending::sends, sends_or_holds, starts,
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
@@ -338,14 +338,14 @@ async fn files_only_go_to_a_device_that_takes_them() {
     assert_eq!(soon(again).await.unwrap().unwrap(), home.far.id);
 
     home.is_not_updated();
-    let said = ThreadCommand::Send {
-        id: None,
+    let said = Sent {
+        id: *WRITTEN,
         content: vec![Block::text("Look")],
         from: None,
+        asked_by: None,
         seen: None,
-        saw: Default::default(),
     };
-    let told = sends(&home.gateway, None, its, said, parcel());
+    let told = sends_or_holds(&home.gateway, None, its, said, parcel());
     assert_eq!(kind(told.await), FailureKind::TooOld);
     assert!(
         home.near

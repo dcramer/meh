@@ -267,6 +267,7 @@ class TrayRow {
     const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     const from = this.#plain ? [] : drawSender(this.#sender, this.#send);
     if (!this.#isAnswer) this.#note.replaceChildren(...from, from.length && more ? " · " : "", more);
+    this.#edit.hidden = !this.#plain && unsent !== undefined;
     this.#again.hidden = unsent?.not_sent == null && !held;
     this.#paused.hidden = !held;
     this.el.classList.toggle("held", held);

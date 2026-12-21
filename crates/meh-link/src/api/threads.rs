@@ -7,7 +7,7 @@ use super::{
 use crate::{answer::Request, search::Results, words::sentence};
 use meh_proto::{
     content::Block,
-    event::{Event, ModelChoice},
+    event::{Event, ModelChoice, Sender},
     extension::Tried,
     folder::{Look, Seen, Watched},
     id::{
@@ -340,6 +340,10 @@ pub struct HeldMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub edits: BTreeSet<EditId>,
@@ -358,6 +362,14 @@ pub struct HeldMessage {
 }
 
 impl HeldMessage {
+    pub fn writer(&self) -> Option<DeviceId> {
+        self.by.or(self.asked_by)
+    }
+
+    pub fn is_in_line(&self) -> bool {
+        self.from.is_none() && !self.was_an_answer
+    }
+
     pub fn isnt_sent(&mut self, why: NotSent) {
         (self.not_sent, self.why) = (Some(why.why()), Some(why));
     }

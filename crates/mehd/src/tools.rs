@@ -232,7 +232,7 @@ impl Tools {
                         .unwrap_or_else(|| MessageId::made_at(now_ms())),
                 );
                 let from = Some(from);
-                let why = if listed.worker == desk.own() {
+                let reply = if listed.worker == desk.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
                     let its = desk.share_files((to, desk.can_see(to)?), &with, &files)?;
                     let content = its.into_iter().chain([words]).collect();
@@ -242,7 +242,7 @@ impl Tools {
                         ..Said::new(content, None)
                     };
                     worker.hear(to, said).await.map_err(say)?;
-                    worker.summary(to).map_err(say)?.waits_for_you
+                    sent(worker.summary(to).map_err(say)?.waits_for_you)
                 } else {
                     let sending = offer(desk, thread, files).await?;
                     let command = ThreadCommand::Send {
@@ -262,9 +262,11 @@ impl Tools {
                         false if replayed => return Err(Problem::from(REPLAYED_MAY_HAVE_HAPPENED)),
                         false => desk.ask(asked).await?,
                     };
-                    left.and_then(|left| left.waits_for_you)
+                    match left.unwrap_or_default() {
+                        left if left.is_held => is_held(&desk.computer(&listed)),
+                        left => sent(left.waits_for_you),
+                    }
                 };
-                let reply = sent(why);
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
@@ -778,6 +780,13 @@ fn sent(waits_for_you: Option<WaitsForYou>) -> String {
     format!(
         "Sent, but your message waits for the person. {why}, and it goes on once they say so. Don't \
          wait for an answer."
+    )
+}
+
+fn is_held(computer: &str) -> String {
+    format!(
+        "Sent, but it isn't there yet. {computer} is off, or something written before it goes first. \
+         It gets there by itself, so don't send it again, and don't wait for an answer."
     )
 }
 

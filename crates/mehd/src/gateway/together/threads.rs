@@ -21,8 +21,8 @@ pub use marking::{Unheard, hear, read, read_thread};
 pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
 pub use searching::{search_threads, searches};
 pub use sending::{
-    GIVES_UP_AFTER, begin_edit, edit_message, leave_edit, passes, remove_message, send_message,
-    send_paused, sends, takes_files, use_panel,
+    GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, remove_message,
+    send_message, send_paused, sends_or_holds, takes_files, use_panel,
 };
 pub use starting::{start_thread, starts};
 

@@ -252,6 +252,8 @@ fn threads(db: &Connection, its: &Those) {
         seen: None,
         edits: Default::default(),
         by: Some(its.device),
+        from: None,
+        asked_by: None,
         saw: Default::default(),
         paused_there: Default::default(),
         not_sent: None,

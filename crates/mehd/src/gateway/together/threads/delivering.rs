@@ -81,9 +81,11 @@ fn is_there(view: &View, thread: ThreadId) -> Option<DeviceId> {
     (view.is_linked(on) && !is_restarting(view, on)).then_some(on)
 }
 
-fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Option<Goes> {
+fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<Option<Goes>> {
     let view = core.view();
-    let on = is_there(&view, thread)?;
+    let Some(on) = is_there(&view, thread) else {
+        return Ok(None);
+    };
     let (pauses, hears_once) = (knows_edits(&view, on), hears_once(&view, on));
     let goes = |its, what| {
         let goes = Goes {
@@ -93,7 +95,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Option<G
             pauses,
             hears_once,
         };
-        Some(goes)
+        Ok(Some(goes))
     };
     if let Some(its) = there.and_then(|id| threads::held(&view, thread, id)) {
         return goes(its, Goal::Changes);
@@ -101,7 +103,19 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Option<G
     if let Some(its) = threads::next_to_pause(&view, thread).filter(|_| pauses) {
         return goes(its, Goal::Pauses);
     }
-    let its = threads::next_to_go(&view, thread)?;
+    let Some(its) = threads::next_to_go(&view, thread) else {
+        return Ok(None);
+    };
+    let summary = &view.index().threads[&thread].summary;
+    let is_older = |archived_at_ms| its.at_ms <= archived_at_ms;
+    let was_archived_since =
+        summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
+    if its.from.is_some() && was_archived_since {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            threads::was_refused(step, &its, NotSent::Archived)
+        })?;
+        return Ok(None);
+    }
     goes(its, Goal::Sends)
 }
 
@@ -150,16 +164,16 @@ impl Goes {
 
     async fn sends_it(&self, gateway: &Gateway) -> std::result::Result<Told, Failed> {
         let its = &self.its;
-        let by = its.by;
-        let by = by.unwrap_or_else(|| gateway.with(|core| core.view().own()));
+        let own = || gateway.with(|core| core.view().own());
+        let by = its.by.or_else(|| its.from.is_none().then(own));
         let send = ThreadCommand::Send {
             id: Some(its.id),
             content: its.content.clone(),
-            from: None,
+            from: its.from.clone(),
             seen: its.by.and(its.seen),
             saw: its.saw.clone(),
         };
-        tells(gateway, self.at(), Some(by), send).await
+        tells(gateway, self.at(), by, send).await
     }
 
     async fn changes_it(&self, gateway: &Gateway) -> std::result::Result<Told, Failed> {
@@ -262,7 +276,7 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
         return Ok(Next::Never);
     }
     let mut there = None;
-    while let Some(goes) = gateway.with(|core| next(core, thread, there)) {
+    while let Some(goes) = gateway.with(|core| next(core, thread, there))? {
         let told = match goes.what {
             Goal::Sends => goes.sends_it(&gateway).await?,
             Goal::Changes => goes.changes_it(&gateway).await?,
@@ -276,9 +290,14 @@ async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
         } = goes;
         let is_there = what != Goal::Pauses && matches!(told, Told::Did);
         there = is_there.then_some(its.id);
-        if let Told::Away | Told::Lost = told {
-            return Ok(Next::Never);
-        }
+        let may_have_arrived = its.from.is_some() && what == Goal::Sends && !hears_once;
+        let told = match told {
+            Told::Lost if may_have_arrived => {
+                Told::Not(NotSent::Refused("It may have arrived".into()))
+            }
+            Told::Away | Told::Lost => return Ok(Next::Never),
+            told => told,
+        };
         let ends = |step: &mut Step| match (told, what) {
             (Told::Did, Goal::Pauses) => threads::is_paused(step, &its),
             (Told::Did, Goal::Sends) if its.is_reworded && hears_once => Ok(()),

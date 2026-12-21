@@ -1,10 +1,10 @@
 use super::{archiving::comes_back_for, changing::changes_there, delivering};
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, Step, View,
+        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         components::{
             github::{note_click, note_panel},
-            threads::{self, PAGE, Written, list_events},
+            threads::{self, PAGE, Written, Wrote, list_events},
         },
         shared::{
             access::Caller,
@@ -28,7 +28,8 @@ use meh_link::{
     size::MB,
 };
 use meh_proto::{
-    event::{Event, EventKind},
+    content::Block,
+    event::{Event, EventKind, Sender},
     id::{DeviceId, MessageId, ThreadId},
     ui::Shown,
 };
@@ -189,7 +190,7 @@ pub fn notes(gateway: &Gateway, by: &Caller, device: DeviceId, what: &What) -> R
     })
 }
 
-pub async fn sends(
+pub(super) async fn sends(
     gateway: &Gateway,
     by: Option<&Caller>,
     thread: ThreadId,
@@ -199,7 +200,6 @@ pub async fn sends(
     let (device, hears_it_once) = gateway.with(|core| {
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
-        may_get(view.index(), device, parcel.as_ref())?;
         Result::Ok((device, hears_once(&view, device)))
     })?;
     let (message, seen) = match &command {
@@ -235,62 +235,136 @@ pub async fn sends(
     Ok(read::<ThreadCommand>(passed.await.answer?)?)
 }
 
-fn is_known(view: &View, thread: ThreadId, message: MessageId) -> bool {
-    threads::held(view, thread, message).is_some() || threads::is_taken_back(view, thread, message)
+pub struct Sent {
+    pub id: MessageId,
+    pub content: Vec<Block>,
+    pub from: Option<Sender>,
+    pub asked_by: Option<DeviceId>,
+    pub seen: Option<u64>,
+}
+
+impl Sent {
+    fn command(&self) -> ThreadCommand {
+        ThreadCommand::Send {
+            id: Some(self.id),
+            content: self.content.clone(),
+            from: self.from.clone(),
+            seen: self.seen,
+            saw: BTreeSet::new(),
+        }
+    }
+}
+
+struct Goes {
+    to: DeviceId,
+    has_to_wait: bool,
+    seen_by_now: u64,
+}
+
+fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
+    let view = core.view();
+    let to = where_it_runs(&view, thread)?;
+    is_up_to_date(&view.index().state, to)?;
+    may_get(view.index(), to, parcel)?;
+    let is_away = !view.is_linked(to);
+    if parcel.is_some() && is_away && !is_restarting(&view, to) {
+        let name = view.index().state.device_name(to);
+        return Err(GatewayError::Offline(name));
+    }
+    let wrote = match sent.from {
+        Some(_) => Wrote::AnAgent,
+        None => Wrote::APerson,
+    };
+    let may_be_held = parcel.is_none();
+    let has_to_wait = may_be_held && (is_away || threads::has_ahead(&view, thread, wrote));
+    comes_back_for(core, thread, sent.seen, has_to_wait)?;
+    let view = core.view();
+    let has_to_change_first = threads::has_to_change_first(&view, thread);
+    Ok(Goes {
+        to,
+        has_to_wait: has_to_wait || (may_be_held && has_to_change_first),
+        seen_by_now: threads::seen_by_now(view.index(), thread),
+    })
+}
+
+fn is_held() -> Option<PutAway> {
+    Some(PutAway {
+        is_held: true,
+        ..PutAway::default()
+    })
+}
+
+fn is_known(view: &View, thread: ThreadId, message: MessageId) -> Option<Option<PutAway>> {
+    let is_held = threads::held(view, thread, message).map(|_| is_held());
+    is_held.or_else(|| threads::is_taken_back(view, thread, message).then_some(None))
 }
 
 pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) -> Result<()> {
-    let thread = asked.thread;
-    let goes = gateway.with(|core| {
-        let view = core.view();
-        if is_known(&view, thread, asked.id) {
-            return Result::Ok(None);
-        }
-        let device = where_it_runs(&view, thread)?;
-        is_up_to_date(&view.index().state, device)?;
-        comes_back_for(core, thread, asked.seen)?;
-        let view = core.view();
-        let has_to_wait =
-            threads::has_held(&view, thread) || threads::has_to_change_first(&view, thread);
-        let hold_now = !view.is_linked(device) || has_to_wait;
-        let seen_by_now = threads::seen_by_now(view.index(), thread);
-        Ok(Some((device, hold_now, seen_by_now)))
-    })?;
-    let Some((device, hold_now, seen_by_now)) = goes else {
-        return Ok(());
+    let sent = Sent {
+        id: asked.id,
+        content: asked.content,
+        from: None,
+        asked_by: None,
+        seen: asked.seen,
     };
-    let command = asked.clone().command();
-    if !hold_now {
-        let sent = sends(&gateway, Some(&caller), thread, command.clone(), None);
-        let Err(error) = sent.await else {
-            return Ok(());
+    let answer = sends_or_holds(&gateway, Some(&caller), asked.thread, sent, None);
+    answer.await.map(drop)
+}
+
+pub async fn sends_or_holds(
+    gateway: &Gateway,
+    by: Option<&Caller>,
+    thread: ThreadId,
+    sent: Sent,
+    parcel: Option<Parcel>,
+) -> Result<Option<PutAway>> {
+    let may_be_held = parcel.is_none();
+    let goes = gateway.with(|core| match is_known(&core.view(), thread, sent.id) {
+        Some(answer) => Ok(Err(answer)),
+        None => goes(core, thread, &sent, parcel.as_ref()).map(Ok),
+    })?;
+    let goes = match goes {
+        Ok(goes) => goes,
+        Err(answer) => return Ok(answer),
+    };
+    if !goes.has_to_wait {
+        let error = match sends(gateway, by, thread, sent.command(), parcel).await {
+            Err(error) if may_be_held && error.is_off() => error,
+            answer => return answer,
         };
         let may_be_there = !matches!(error, GatewayError::Offline(_));
-        let hears_once = gateway.with(|core| hears_once(&core.view(), device));
-        if !error.is_off() || (may_be_there && !hears_once) {
+        let hears_once = gateway.with(|core| hears_once(&core.view(), goes.to));
+        if may_be_there && !hears_once {
             return Err(error);
         }
     }
-    let what: What = order::Thread::new(thread, command).into();
     gateway.with(|core| {
-        if is_known(&core.view(), thread, asked.id) {
-            return Ok(());
+        let view = core.view();
+        if let Some(answer) = is_known(&view, thread, sent.id) {
+            return Ok(answer);
         }
-        let device = where_it_runs(&core.view(), thread)?;
-        let words = words(core.view().index(), device, &what).filter(|_| hold_now);
-        core.act(&caller, Keep::ForSure, |step| {
-            let written = Written {
-                by: caller.device(),
-                content: asked.content,
-                seen: asked.seen.unwrap_or(seen_by_now),
-                saw_those_ahead: asked.seen.is_none(),
-            };
-            threads::hold(step, thread, asked.id, written)?;
-            words.into_iter().for_each(|it| step.log_anyway(it.did));
-            Ok(())
-        })?;
+        let device = where_it_runs(&view, thread)?;
+        let what = order::Thread::new(thread, sent.command()).into();
+        let words = words(view.index(), device, &what).filter(|_| goes.has_to_wait);
+        let written = Written {
+            by: by.map(Caller::device),
+            from: sent.from,
+            asked_by: sent.asked_by,
+            content: sent.content,
+            seen: by.map(|_| sent.seen.unwrap_or(goes.seen_by_now)),
+            saw_those_ahead: by.is_some() && sent.seen.is_none(),
+        };
+        let holds = |step: &mut Step| threads::hold(step, thread, sent.id, written);
+        match by {
+            Some(by) => core.act(by, Keep::ForSure, |step| {
+                holds(step)?;
+                words.into_iter().for_each(|it| step.log_anyway(it.did));
+                Ok(())
+            }),
+            None => core.save(While::ItsTheGateway, Keep::ForSure, holds),
+        }?;
         delivering::delivers(&mut core.view(), thread);
-        Ok(())
+        Ok(is_held())
     })
 }
 
@@ -372,7 +446,7 @@ where
         let what = order::Thread::new(thread, asked.clone().command()).into();
         let words = words(view.index(), device, &what);
         if is_sent_anew {
-            comes_back_for(core, thread, None)?;
+            comes_back_for(core, thread, None, true)?;
         }
         core.act(caller, Keep::ForSure, |step| {
             words.into_iter().for_each(|it| step.log_anyway(it.did));
