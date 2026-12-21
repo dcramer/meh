@@ -2,6 +2,7 @@ use super::*;
 use crate::{answers::Answers, board::Board, outbox::Outbox, usage::each_day_kept};
 use meh_link::{
     api::{
+        agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
         settings::{Change, ChangeSettings, Named},
@@ -42,6 +43,11 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
                 assert!(index.threads.len() >= 6);
                 assert!(!index.state.devices.is_empty());
                 assert!(!index.state.profiles.is_empty());
+                for profile in index.state.profiles.values() {
+                    assert!(index.workers.keys().any(|&id| {
+                        index.device(id).presence(profile.harness) == Presence::Here
+                    }));
+                }
                 assert!(!index.prs.is_empty());
             }
         }

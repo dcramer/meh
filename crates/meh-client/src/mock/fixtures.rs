@@ -1146,7 +1146,7 @@ fn worker_info(
     let installed: Vec<String> = Harness::ALL
         .into_iter()
         .take(2)
-        .map(|harness| harness.slug().to_owned())
+        .map(|harness| harness.name().to_owned())
         .collect();
     let versions: BTreeMap<String, AgentVersion> = Harness::ALL
         .into_iter()
