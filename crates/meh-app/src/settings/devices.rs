@@ -263,13 +263,14 @@ impl Shell {
     }
 
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
-        let mut workers = self.hub.read(cx).index.workers.keys();
-        workers.any(|id| self.needs_you(*id, cx)) || !self.asks(cx).is_empty()
-    }
-
-    fn needs_you(&self, id: DeviceId, cx: &App) -> bool {
         let hub = self.hub.read(cx);
-        hub.index.device(id).needs_you
+        let (index, own) = (&hub.index, hub.device);
+        let may_answer = index.may_answer.contains(&own);
+        let is_for_others =
+            |id: &DeviceId| !may_answer && index.questions.iter().any(|its| its.device == *id);
+        let mut devices = index.state.devices.keys();
+        devices.any(|id| index.device(*id).needs_you && !is_for_others(id))
+            || !may_answer && !self.asks(cx).is_empty()
     }
 
     fn suspended(&self, id: DeviceId, cx: &App) -> Option<Suspended> {

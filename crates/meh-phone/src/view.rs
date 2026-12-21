@@ -13,7 +13,6 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, agents::Presence},
-    load::Short,
     pairing::DeviceKind,
     shared::Whose,
 };
@@ -204,7 +203,7 @@ pub fn build(
                 "online": its.is_online() || *id == own,
                 "worker": device.kind == DeviceKind::Computer,
                 "state": devices::in_a_word(its.is),
-                "needs_you": its.is_online() && its.is_short_of(Short::Disk),
+                "needs_you": its.needs_you,
                 "tags": meh_link::place::tags(index, *id),
                 "agents": agents(&|is| is == Presence::Here),
                 "installing_agents": agents(&Presence::is_on_its_way),

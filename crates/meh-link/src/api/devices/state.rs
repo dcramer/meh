@@ -119,11 +119,20 @@ impl DeviceState {
         }
     }
 
+    fn needs_you(&self, index: &Index, id: DeviceId) -> bool {
+        let is_asked_about = index.questions.iter().any(|its| its.device == id);
+        let could_run_nothing = self.wants_sign_in.is_some() && self.is_there();
+        let is_cut_off = self.is == DeviceIs::Suspended;
+        !is_cut_off && (self.needs_you || is_asked_about || could_run_nothing)
+    }
+
     pub(in crate::api) fn of(index: &Index, id: DeviceId) -> Option<Self> {
-        match index.workers.get(&id) {
-            Some(info) => Some(Self::of_a_worker(index, id, info)),
-            None => Self::of_an_app(index, id).or_else(|| Self::never_seen(index, id)),
-        }
+        let its = match index.workers.get(&id) {
+            Some(info) => Self::of_a_worker(index, id, info),
+            None => Self::of_an_app(index, id).or_else(|| Self::never_seen(index, id))?,
+        };
+        let needs_you = its.needs_you(index, id);
+        Some(Self { needs_you, ..its })
     }
 }
 
@@ -134,5 +143,43 @@ fn is(index: &Index, device: DeviceId, is_online: bool, is_restarting: bool) -> 
         (true, _) => DeviceIs::Online,
         (false, true) => DeviceIs::Restarting,
         (false, false) => DeviceIs::Offline,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        api::members::Question,
+        concern::{Concern, Suspended},
+        keys::DeviceKey,
+        pairing::DeviceKind,
+        shared::Device,
+    };
+
+    #[test]
+    fn a_question_about_any_device_needs_you_until_its_cut_off() {
+        for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
+            let mut index = Index::default();
+            let id = DeviceId::made_at(1);
+            let device = Device::new("atlas".into(), kind, DeviceKey::generate().public());
+            index.state.devices.insert(id, device);
+            if kind == DeviceKind::Computer {
+                index.workers.insert(id, WorkerInfo::default());
+            }
+            let needs_you = |index: &Index| DeviceState::of(index, id).unwrap().needs_you;
+            assert!(!needs_you(&index));
+            index.questions.push(Question {
+                device: id,
+                about: Concern::Joined,
+                since_ms: 1,
+                answers: vec![],
+            });
+            assert!(needs_you(&index), "{kind:?}");
+            let device = index.state.devices.get_mut(&id).unwrap();
+            let (since_ms, why) = (1, None);
+            device.suspended = Some(Suspended { since_ms, why });
+            assert!(!needs_you(&index));
+        }
     }
 }

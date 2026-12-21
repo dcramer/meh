@@ -6,7 +6,7 @@ use crate::{
         devices::DeviceIs,
         extensions::{ExtensionThere, RunsOn},
     },
-    habitat::{self, HabitatKind},
+    habitat::{self, HabitatKind, Sandboxes},
     load::{Load, Short},
     pairing::DeviceKind,
     shared::{Connector, Device, For, Project, State, Where, shares},
@@ -426,7 +426,11 @@ pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> 
     let installed = &info.agents.installed;
     let is_sure = installed.iter().all(|agent| asked.contains_key(agent))
         && info.agents.installing.iter().flatten().next().is_none();
-    if !takes_threads || !is_sure || !info.agents.profiles.is_empty() {
+    let runs_sandboxes = index.state.uses_sandboxes()
+        && info.habitats.sandboxes == Some(Sandboxes::Ready)
+        && !info.habitats.signed_in_for_sandboxes.is_empty();
+    let could_run_one = runs_sandboxes || !info.agents.profiles.is_empty();
+    if !takes_threads || !is_sure || could_run_one {
         return None;
     }
     let profiles = index.state.profiles.iter();
@@ -1436,6 +1440,13 @@ mod tests {
         bench.info(mac).agents.profiles.insert(codex);
         assert!(sign_ins_wanted(&bench.index).is_empty(), "something runs");
         bench.info(mac).agents.profiles.clear();
+        let habitats = &mut bench.info(mac).habitats;
+        habitats.sandboxes = Some(Sandboxes::Ready);
+        habitats.signed_in_for_sandboxes.insert(claude);
+        assert_eq!(sign_ins_wanted(&bench.index), wanted, "nothing uses one");
+        bench.index.state.habitat = HabitatKind::Sandbox;
+        assert!(sign_ins_wanted(&bench.index).is_empty(), "a sandbox runs");
+        bench.index.state.habitat = HabitatKind::Worktree;
         bench.device(mac).no_threads = true;
         assert!(sign_ins_wanted(&bench.index).is_empty(), "you said so");
         bench.device(mac).no_threads = false;
