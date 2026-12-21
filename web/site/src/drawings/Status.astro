@@ -1,13 +1,13 @@
 ---
 import Phase from "./Phase.astro";
+import { names } from "./phases.js";
 const { is } = Astro.props;
-const names = { planned: "Not built yet.", partial: "Partly built.", undecided: "Not decided yet." };
 if (!(is in names)) throw new Error(`There's no status ${is}`);
 ---
 
 <aside class="not-content status">
   <Phase {is} />
-  <p><b>{names[is]}</b> <slot /> <a href="/docs/roadmap/">Roadmap</a></p>
+  <p><b>{names[is]}.</b> <slot /> <a href="/docs/roadmap/">Roadmap</a></p>
 </aside>
 
 <style>

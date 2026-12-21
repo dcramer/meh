@@ -1,6 +1,7 @@
 ---
 import { engrave } from "../plates/scenes.js";
 import Phase from "./Phase.astro";
+import { names } from "./phases.js";
 const { kinds } = Astro.props;
 ---
 
@@ -10,7 +11,7 @@ const { kinds } = Astro.props;
       <span class="art">
         {[true, false].map((isLit) => <svg class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} viewBox="95 -5 530 345" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round" set:html={engrave(plate, isLit)} />)}
       </span>
-      <b>{name}{phase && <span class="when"><Phase is={phase} /> Not built yet</span>}</b>
+      <b>{name}{phase && <span class="when"><Phase is={phase} /> {names[phase]}</span>}</b>
       <span set:html={text} />
     </a>
   ))}
