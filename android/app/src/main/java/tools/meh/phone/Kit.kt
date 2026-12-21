@@ -26,22 +26,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.caverock.androidsvg.SVG
-import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.cos
+import org.json.JSONObject
 
 val LocalStill = staticCompositionLocalOf { false }
 
@@ -232,13 +234,27 @@ fun RowGroup(title: String, rows: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun Panel(content: @Composable BoxScope.() -> Unit) {
+fun Panel(isChosen: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    val look = LocalLook.current
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).background(LocalLook.current.panel)
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).background(if (isChosen) look.raise2 else look.panel)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart,
         content = content
     )
+}
+
+@Composable
+fun Ring(percent: Int, color: Color, modifier: Modifier, track: Color = Color.Transparent) {
+    val sweep by animateFloatAsState(
+        3.6f * percent,
+        tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+    )
+    Spacer(modifier.drawBehind {
+        val ring = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(track, style = ring)
+        drawArc(color, -90f, sweep, false, style = ring)
+    })
 }
 
 @Composable

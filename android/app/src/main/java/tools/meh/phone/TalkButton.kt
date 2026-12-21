@@ -2,7 +2,6 @@ package tools.meh.phone
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,8 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -109,7 +106,7 @@ fun TalkButton(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon("mic", 20.dp, look.text)
-                        if (speech.state == "getting") Ring(speech.percent, Modifier.matchParentSize().requiredSize(32.dp))
+                        if (speech.state == "getting") Ring(speech.percent, look.quiet, Modifier.matchParentSize().requiredSize(32.dp))
                     }
                     Text("Talk", style = Type.talk, color = look.text)
                 }
@@ -121,16 +118,6 @@ fun TalkButton(
             Box(Modifier.padding(end = (Size.talk - Size.row) / 2)) { SendButton(isOff, Size.row, send) }
         }
     }
-}
-
-@Composable
-private fun Ring(percent: Int, modifier: Modifier) {
-    val color = LocalLook.current.quiet
-    val sweep by animateFloatAsState(
-        3.6f * percent,
-        tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
-    )
-    Canvas(modifier) { drawArc(color, -90f, sweep, false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round)) }
 }
 
 @Composable
@@ -171,8 +158,8 @@ fun OfferSpeech(speech: Speech, dismiss: () -> Unit) {
             "meh downloads a model, ${speech.size}, and runs it on this $device. Your voice never leaves it."
     }
     val choices = when (speech.state) {
-        "waits" -> listOf("Download now" to { speech.download(true) }, "Don't download" to speech::remove)
-        "getting" -> listOf("Stop downloading" to speech::remove)
+        "waits" -> listOf("Download now" to { speech.download(true) }, "Don't download" to speech::dontGet)
+        "getting" -> listOf("Stop downloading" to speech::dontGet)
         "failed" -> listOf("Try again" to { speech.download() })
         else -> if (speech.networkCosts) {
             listOf("Download now" to { speech.download(true) }, "Wait for Wi-Fi" to { speech.download() })

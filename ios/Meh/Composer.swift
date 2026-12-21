@@ -32,7 +32,7 @@ struct Composer: View {
     private var speech: Speech { gateway.speech }
     private var words: String { gateway.drafts[draft, default: ""] }
     private var isTalking: Bool { speech.talks(in: draft) }
-    private var isTyping: Bool { way == .typing }
+    private var isTyping: Bool { speech.isOff || way == .typing }
     private var isOff: Bool { !canSend || !gateway.canSend(draft) }
 
     var body: some View {
@@ -65,7 +65,8 @@ struct Composer: View {
         .padding(.horizontal, column.besideGround)
         .padding(.top, 6)
         .padding(.bottom, bottomLine ?? column.besideGround)
-        .follows(way)
+        .follows(isTyping)
+        .follows(speech.isOff)
         .follows(isTalking)
         .offersSpeech($asksForSpeech)
         .onChange(of: draft) { left, _ in speech.leave(left) }
@@ -75,7 +76,9 @@ struct Composer: View {
 
     @ViewBuilder
     private var left: some View {
-        if isTyping {
+        if speech.isOff {
+            EmptyView()
+        } else if isTyping {
             RoundButton(icon: "mic", name: "Talk", action: talk)
         } else if isTalking {
             RoundButton(icon: "x", name: "Throw away", isMain: isOverX, action: speech.throwAway)

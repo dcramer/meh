@@ -22,18 +22,19 @@ class Speech(private val gateway: Gateway) {
     class Field(val draft: String, val selected: (String) -> JSONObject?, val place: (String, Int) -> Unit)
 
     private val silence = List(23) { 0f }
-    private var model by mutableStateOf(JSONObject())
-    val state get() = if (gateway.says != null) "here" else model.str("state")
-    val size get() = model.str("size")
-    val percent get() = model.optInt("percent")
-    val why get() = model.str("why")
-    val summary get() = when (state) {
-        "getting" -> "$percent%"
-        "waits" -> "Waiting"
-        "failed" -> "Failed"
-        "here" -> "On"
-        else -> "Off"
+    private var choice by mutableStateOf(JSONObject())
+    val engines get() = choice.rows("engines")
+    val isOff get() = choice.str("used") == "off"
+    val summary get() = choice.str("summary")
+    private val fetched get() = engines.find { it.str("state").isNotEmpty() }
+    private val offered get() = fetched ?: engines.find { it.str("engine") == choice.str("offers") }
+    val state get() = when {
+        gateway.says != null || choice.str("used") !in listOf("", "off") -> "here"
+        else -> fetched?.str("state") ?: "off"
     }
+    val size get() = offered?.str("size").orEmpty()
+    val percent get() = fetched?.optInt("percent") ?: 0
+    val why get() = fetched?.str("line").orEmpty()
 
     var networkCosts by mutableStateOf(true)
         private set
@@ -75,16 +76,20 @@ class Speech(private val gateway: Gateway) {
 
     fun tight() = does("tight")
 
-    fun model(event: JSONObject) {
-        model = event
+    fun hearChoice(event: JSONObject) {
+        choice = event
     }
 
-    fun download(anyway: Boolean = false) = does("download", "anyway" to anyway)
-
-    fun remove() {
-        cancel()
-        does("remove")
+    fun pick(engine: String, anyway: Boolean = false) {
+        if (engine == "off") cancel() else stop()
+        does("pick", "engine" to engine, "anyway" to anyway)
     }
+
+    fun download(anyway: Boolean = false) {
+        pick(offered?.str("engine") ?: return, anyway)
+    }
+
+    fun dontGet() = does("dont_get")
 
     fun talks(draft: String) = talk?.draft == draft
 

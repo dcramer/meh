@@ -1,22 +1,20 @@
+mod choice;
 mod engine;
 mod gate;
 mod write;
 
 use crate::phone::Ear;
+use choice::{Choice, Fetch, Pick, Row};
 use engine::{Engine, Listens, Opens, Order, opens_the_model};
 use gate::Gate;
-use meh_client::{
-    speech::{Listener, Models, why_not},
-    words,
-};
-use meh_link::{large::part_of, release::FetchError};
+use meh_client::speech::{Listener, Models, why_not};
+use meh_link::release::FetchError;
 use meh_proto::speech::{Heard, Trouble};
 use meh_speech::{Picked, Sound, pass_on};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -45,11 +43,16 @@ pub struct Speech {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case")]
 enum Does {
-    Download {
+    Pick {
+        engine: Pick,
         #[serde(default)]
         anyway: bool,
     },
-    Remove,
+    PickedBefore {
+        engine: Pick,
+    },
+    DontGet,
+    Apple(Apple),
     Network {
         costs: bool,
     },
@@ -66,6 +69,15 @@ enum Does {
     Tight,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Apple {
+    Missing,
+    Getting { percent: u8 },
+    Here,
+    Failed { why: String },
+}
+
 enum News {
     Does(Does),
     Heard(u64, Heard),
@@ -74,13 +86,10 @@ enum News {
     Got(u64, Result<(), FetchError>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Model {
-    Off,
-    Waits,
-    Getting(u8),
-    Here,
-    Failed(String),
+struct Wish {
+    engine: Pick,
+    fetch: Fetch,
+    costs_are_fine: bool,
 }
 
 struct Talk {
@@ -99,10 +108,11 @@ impl Speech {
             longest: LONGEST,
             rests_after: RESTS_AFTER,
         };
-        Self::with(Models::new(home), ear, runtime, opens_the_model(), limits)
+        Self::with(home, ear, runtime, opens_the_model(), limits)
     }
 
-    fn with(models: Models, ear: Ear, runtime: &Handle, opens: Opens, limits: Limits) -> Self {
+    fn with(home: &Path, ear: Ear, runtime: &Handle, opens: Opens, limits: Limits) -> Self {
+        let models = Models::new(home);
         let (tells, news) = unbounded_channel();
         let gate = Arc::new(Gate::default());
         let (orders, ordered) = mpsc::channel();
@@ -116,7 +126,12 @@ impl Speech {
         thread::spawn(move || engine.run(&ordered));
         let microphone = Microphone::default();
         let actor = Actor {
-            model: Model::Off,
+            file: Choice::file(home),
+            uses: None,
+            wish: None,
+            has_apple: None,
+            there: vec![],
+            told: Value::Null,
             models,
             ear,
             tells: tells.downgrade(),
@@ -126,7 +141,6 @@ impl Speech {
             talk: None,
             longest: limits.longest,
             network_costs: true,
-            costs_are_fine: false,
             gets: None,
             downloads: 0,
         };
@@ -163,7 +177,12 @@ pub fn write(asked: &str) -> Option<String> {
 }
 
 struct Actor {
-    model: Model,
+    file: PathBuf,
+    uses: Option<Pick>,
+    wish: Option<Wish>,
+    has_apple: Option<bool>,
+    there: Vec<Listener>,
+    told: Value,
     models: Models,
     ear: Ear,
     tells: WeakUnboundedSender<News>,
@@ -173,7 +192,6 @@ struct Actor {
     talk: Option<Talk>,
     longest: Duration,
     network_costs: bool,
-    costs_are_fine: bool,
     gets: Option<AbortHandle>,
     downloads: u64,
 }
@@ -186,23 +204,29 @@ impl Drop for Actor {
 
 impl Actor {
     async fn run(mut self, mut news: UnboundedReceiver<News>) {
-        self.model = if self.models.has(LISTENER) {
-            Model::Here
-        } else {
-            Model::Off
-        };
-        self.get();
-        self.tell_model();
+        self.resume();
+        self.tell_choice();
         while let Some(news) = news.recv().await {
-            let was = self.model.clone();
-            self.hear(news);
-            if self.model != was {
-                self.tell_model();
+            let is_talk = matches!(news, News::Heard(..));
+            self.act(news);
+            if !is_talk {
+                self.tell_choice();
             }
         }
     }
 
-    fn hear(&mut self, news: News) {
+    fn resume(&mut self) {
+        self.look();
+        let Choice { uses, wants } = Choice::load(&self.file);
+        let half = || self.models.has_half(LISTENER).then_some(Pick::Nemotron);
+        let wants = wants.or_else(|| half().filter(|_| uses.is_none()));
+        self.uses = uses;
+        self.wish = wants.map(|engine| Wish::new(engine, false));
+        self.settle();
+        self.get();
+    }
+
+    fn act(&mut self, news: News) {
         match news {
             News::Does(does) => self.does(does),
             News::Heard(number, heard) => {
@@ -220,19 +244,18 @@ impl Actor {
             }
             News::Getting(download, percent) => {
                 if download == self.downloads {
-                    self.model = Model::Getting(percent);
+                    self.show(Fetch::Getting(percent));
                 }
             }
             News::Got(download, got) => {
                 if download == self.downloads {
                     self.gets = None;
-                    self.model = match got {
-                        Ok(()) => Model::Here,
-                        Err(error) => {
-                            meh_telemetry::report!(error, "couldn't get a speech model");
-                            Model::Failed(why_not(&error))
-                        }
-                    };
+                    self.look();
+                    if let Err(error) = got {
+                        meh_telemetry::report!(error, "couldn't get a speech model");
+                        self.show(Fetch::Failed(why_not(&error)));
+                    }
+                    self.settle();
                 }
             }
         }
@@ -240,19 +263,20 @@ impl Actor {
 
     fn does(&mut self, does: Does) {
         match does {
-            Does::Download { anyway } => {
-                self.costs_are_fine |= anyway;
-                if let Err(error) = self.remember_it_is_wanted() {
-                    meh_telemetry::report!(error, "couldn't make room for a speech model");
-                    self.model = Model::Failed(error.to_string());
-                    return;
+            Does::Pick { engine, anyway } => self.pick(engine, anyway),
+            Does::PickedBefore { engine } => {
+                if engine == Pick::Apple || self.is_ready(engine) {
+                    self.pick(engine, false);
                 }
-                self.get();
             }
-            Does::Remove => self.remove(),
+            Does::DontGet => {
+                self.drop_wish();
+                self.remember();
+            }
+            Does::Apple(apple) => self.hear_of(apple),
             Does::Network { costs } => {
                 self.network_costs = costs;
-                if costs && !self.costs_are_fine {
+                if costs && self.wish.as_ref().is_some_and(|it| !it.costs_are_fine) {
                     self.stop_getting();
                 }
                 self.get();
@@ -280,34 +304,107 @@ impl Actor {
         let _ = self.orders.send(Order::Rest);
     }
 
-    fn remember_it_is_wanted(&self) -> io::Result<()> {
-        let part = part_of(&self.models.path(LISTENER));
-        if let Some(folder) = part.parent() {
-            std::fs::create_dir_all(folder)?;
+    fn is_ready(&self, engine: Pick) -> bool {
+        match engine {
+            Pick::Off => true,
+            Pick::Apple => self.has_apple == Some(true),
+            Pick::Nemotron => self.has(engine.listener()),
         }
-        let opens = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(part);
-        opens.map(drop)
     }
 
-    fn is_wanted(&self) -> bool {
-        part_of(&self.models.path(LISTENER)).exists()
+    fn has(&self, listener: Option<Listener>) -> bool {
+        listener.is_some_and(|it| self.there.contains(&it))
+    }
+
+    fn is_offered(&self, engine: Pick) -> bool {
+        engine != Pick::Apple || self.has_apple.is_some()
+    }
+
+    fn used(&self) -> Option<Pick> {
+        let by_itself = [Some(Pick::Apple), Some(Pick::Nemotron)];
+        let mut all = [self.uses].into_iter().chain(by_itself).flatten();
+        all.find(|engine| self.is_ready(*engine))
+    }
+
+    fn look(&mut self) {
+        let all = Listener::ALL.into_iter();
+        self.there = all.filter(|it| self.models.has(*it)).collect();
+    }
+
+    fn remember(&self) {
+        let choice = Choice {
+            uses: self.uses,
+            wants: self.wish.as_ref().map(|wish| wish.engine),
+        };
+        if let Err(error) = choice.save(&self.file) {
+            meh_telemetry::report!(error, "couldn't remember the speech engine");
+        }
+    }
+
+    fn pick(&mut self, engine: Pick, anyway: bool) {
+        if self.wish.as_ref().is_none_or(|wish| wish.engine != engine) {
+            self.drop_wish();
+        }
+        if engine == Pick::Off {
+            self.remove();
+        }
+        if self.is_ready(engine) {
+            self.uses = Some(engine);
+        } else {
+            let wish = self.wish.get_or_insert(Wish::new(engine, anyway));
+            wish.costs_are_fine |= anyway;
+            self.get();
+        }
+        self.remember();
+    }
+
+    fn settle(&mut self) {
+        let wanted = self.wish.as_ref().map(|wish| wish.engine);
+        if let Some(engine) = wanted.filter(|engine| self.is_ready(*engine)) {
+            (self.uses, self.wish) = (Some(engine), None);
+            self.remember();
+        }
+    }
+
+    fn drop_wish(&mut self) {
+        self.stop_getting();
+        let Some(listener) = self.wish.take().and_then(|wish| wish.engine.listener()) else {
+            return;
+        };
+        if let Err(error) = self.models.drop_half(listener) {
+            meh_telemetry::report!(error, "couldn't remove half a speech model");
+        }
+    }
+
+    fn show(&mut self, fetch: Fetch) {
+        if let Some(wish) = &mut self.wish {
+            wish.fetch = fetch;
+        }
+    }
+
+    fn hear_of(&mut self, apple: Apple) {
+        let is_wanted = self
+            .wish
+            .as_ref()
+            .is_some_and(|wish| wish.engine == Pick::Apple && wish.fetch != Fetch::Waits);
+        self.has_apple = Some(matches!(apple, Apple::Here));
+        match apple {
+            Apple::Missing => self.get(),
+            Apple::Here => self.settle(),
+            Apple::Getting { percent } if is_wanted => self.show(Fetch::Getting(percent)),
+            Apple::Failed { why } if is_wanted => self.show(Fetch::Failed(why)),
+            Apple::Getting { .. } | Apple::Failed { .. } => {}
+        }
     }
 
     fn remove(&mut self) {
         self.give_up();
         self.rest();
-        self.stop_getting();
-        self.costs_are_fine = false;
-        self.model = match self.models.remove_unused(None) {
-            Ok(()) => Model::Off,
-            Err(error) => {
-                meh_telemetry::report!(error, "couldn't remove a speech model");
-                Model::Failed(error.to_string())
-            }
-        };
+        self.drop_wish();
+        if let Err(error) = self.models.remove_unused(None) {
+            meh_telemetry::report!(error, "couldn't remove a speech model");
+        }
+        self.look();
     }
 
     fn stop_getting(&mut self) {
@@ -318,24 +415,29 @@ impl Actor {
     }
 
     fn get(&mut self) {
-        if self.model == Model::Here || self.gets.is_some() || !self.is_wanted() {
+        let has_apple = self.has_apple.is_some();
+        let Some(wish) = &mut self.wish else { return };
+        if self.gets.is_some() || (wish.engine == Pick::Apple && !has_apple) {
             return;
         }
-        if self.network_costs && !self.costs_are_fine {
-            self.model = Model::Waits;
+        if self.network_costs && !wish.costs_are_fine {
+            wish.fetch = Fetch::Waits;
             return;
         }
+        if !matches!(wish.fetch, Fetch::Getting(_)) {
+            wish.fetch = Fetch::Getting(0);
+        }
+        let Some(listener) = wish.engine.listener() else {
+            return;
+        };
         let Some(tells) = self.tells.upgrade() else {
             return;
         };
         self.downloads += 1;
-        if !matches!(self.model, Model::Getting(_)) {
-            self.model = Model::Getting(0);
-        }
         let (download, models) = (self.downloads, self.models.clone());
         let gets = tokio::spawn(async move {
             let percents = tells.clone();
-            let got = models.download(LISTENER, move |percent| {
+            let got = models.download(listener, move |percent| {
                 let _ = percents.send(News::Getting(download, percent));
             });
             let _ = tells.send(News::Got(download, got.await));
@@ -352,7 +454,7 @@ impl Actor {
         let Some(tells) = self.tells.upgrade() else {
             return;
         };
-        if self.model != Model::Here {
+        if !self.has(Some(LISTENER)) {
             let why = Trouble::Engine("the model isn't here".into());
             return self.tell(number, &Heard::Failed(why));
         }
@@ -419,22 +521,49 @@ impl Actor {
         (self.ear)(said.to_string());
     }
 
-    fn tell_model(&self) {
-        let (state, percent, why) = match &self.model {
-            Model::Off => ("off", None, None),
-            Model::Waits => ("waits", None, None),
-            Model::Getting(percent) => ("getting", Some(percent), None),
-            Model::Here => ("here", None, None),
-            Model::Failed(why) => ("failed", None, Some(words::sentence(why))),
-        };
-        let said: Value = json!({
-            "heard": "speech_model",
-            "state": state,
-            "percent": percent,
-            "why": why,
-            "size": words::bytes(LISTENER.bytes()),
+    fn tell_choice(&mut self) {
+        let said = self.choice();
+        if said != self.told {
+            (self.ear)(said.to_string());
+            self.told = said;
+        }
+    }
+
+    fn choice(&self) -> Value {
+        let used = self.used();
+        let wish = self.wish.as_ref();
+        let wish = wish.filter(|wish| self.is_offered(wish.engine));
+        let fetches = |engine| wish.filter(|it| it.engine == engine).map(|it| &it.fetch);
+        let rows = Pick::ALL.into_iter().filter(|it| self.is_offered(*it));
+        let rows = rows.map(|engine| {
+            let is_used = used == Some(engine);
+            Row::new(engine, is_used, self.is_ready(engine), fetches(engine))
         });
-        (self.ear)(said.to_string());
+        let offers = if self.has_apple.is_some() {
+            Pick::Apple
+        } else {
+            Pick::Nemotron
+        };
+        let gets_apple = matches!(fetches(Pick::Apple), Some(Fetch::Getting(_)));
+        json!({
+            "heard": "speech_model",
+            "engines": rows.collect::<Vec<_>>(),
+            "used": used,
+            "offers": offers,
+            "gets_apple": gets_apple,
+            "summary": wish.map(|it| it.fetch.in_a_word())
+                .or_else(|| used.map(|it| it.name().to_owned())),
+        })
+    }
+}
+
+impl Wish {
+    fn new(engine: Pick, costs_are_fine: bool) -> Self {
+        Self {
+            engine,
+            fetch: Fetch::Waits,
+            costs_are_fine,
+        }
     }
 }
 

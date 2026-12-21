@@ -29,19 +29,6 @@ struct SettingsScreen: View {
         return "\(online) of \(total) online"
     }
 
-    private var speechSummary: String {
-        let speech = gateway.speech
-        switch speech.model {
-        case .getting(let percent): return "\(percent)%"
-        case .waits: return "Waiting"
-        case .failed: return "Failed"
-        case .off: return "Off"
-        case .here:
-            if !speech.canPick { return "On" }
-            return speech.engine == .apple ? "Apple" : "Nemotron"
-        }
-    }
-
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
@@ -60,7 +47,7 @@ struct SettingsScreen: View {
                     }
                     RowGroup(title: "This \(Platform.device)") {
                         ThemeRow()
-                        HubRow(icon: "mic", title: "Speech to text", value: speechSummary) {
+                        HubRow(icon: "mic", title: "Speech to text", value: gateway.speech.summary) {
                             open(.speech)
                         }
                         if gateway.lock.canChange { LockRow() }
@@ -300,17 +287,22 @@ struct DeviceScreen: View {
 struct SpeechScreen: View {
     let back: () -> Void
     @Environment(\.column) private var column
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "Speech to text", back: back) { EmptyView() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 12) {
                     VStack(spacing: 2) {
-                        SpeechRow()
+                        ForEach(gateway.speech.engines) { EngineRow(engine: $0) }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    Text("Your voice never leaves this \(Platform.device).")
+                        .font(.besideTitle)
+                        .foregroundStyle(look.quiet)
+                        .padding(.horizontal, 16)
                 }
                 .padding(.horizontal, column.margin)
                 .padding(.vertical, Layout.margin)

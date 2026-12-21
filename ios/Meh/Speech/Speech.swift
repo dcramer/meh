@@ -9,8 +9,40 @@ import UIKit
 @Observable
 final class Speech {
     enum Engine: String {
+        case off
         case apple
         case nemotron
+    }
+
+    struct Listed: Identifiable, Equatable {
+        enum Fetch: Equatable {
+            case waits
+            case getting(Int)
+            case failed
+        }
+
+        let id: Engine
+        let name: String
+        let line: String
+        let size: String?
+        let isUsed: Bool
+        let fetch: Fetch?
+
+        init?(_ said: [String: Any]) {
+            guard let id = (said["engine"] as? String).flatMap(Engine.init) else { return nil }
+            self.id = id
+            name = said["name"] as? String ?? ""
+            line = said["line"] as? String ?? ""
+            size = said["size"] as? String
+            isUsed = said["is_used"] as? Bool ?? false
+            fetch =
+                switch said["state"] as? String {
+                case "waits": .waits
+                case "getting": .getting(said["percent"] as? Int ?? 0)
+                case "failed": .failed
+                default: nil
+                }
+        }
     }
 
     enum Model: Equatable {
@@ -36,18 +68,27 @@ final class Speech {
         var sendsOnlyWords = false
     }
 
-    var model: Model { PretendTalk.says != nil ? .here : engine == .apple ? apples : ours }
+    private(set) var engines: [Listed] = []
+    private(set) var used: Engine?
+    private(set) var summary = ""
+    private var offered: Engine?
+
+    var isOff: Bool { used == .off }
+    var model: Model {
+        if let used, used != .off { return .here }
+        guard let fetched else { return .off }
+        return switch fetched.fetch {
+        case .waits: .waits
+        case .getting(let percent): .getting(percent)
+        case .failed: .failed(fetched.line)
+        case nil: .off
+        }
+    }
     var progress: Int? {
         if case .getting(let percent) = model { percent } else { nil }
     }
-    var engine: Engine { apple == nil ? .nemotron : picked }
-    var canPick: Bool { apple != nil }
-    private var apple: AppleModel?
-    private var picked =
-        UserDefaults.standard.string(forKey: "listener").flatMap(Engine.init) ?? .apple
-    private var apples = Model.off
-    private var ours = Model.off
-    private(set) var size = ""
+    var size: String? { (fetched ?? engines.first { $0.id == offered })?.size }
+    private var fetched: Listed? { engines.first { $0.fetch != nil } }
     private(set) var talk: Talk?
     private(set) var cursor: Spot?
     private(set) var levels = Speech.silence
@@ -58,7 +99,9 @@ final class Speech {
     @ObservationIgnored private var phone: OpaquePointer?
     @ObservationIgnored private var microphone: Microphone?
     @ObservationIgnored private var following: (any Following)?
+    @ObservationIgnored private var apple: AppleModel?
     @ObservationIgnored private var getsApple: Task<Void, Never>?
+    @ObservationIgnored private var wantsApple = false
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var talks = 0
     @ObservationIgnored private let network = NWPathMonitor()
@@ -73,6 +116,7 @@ final class Speech {
         self.phone = phone
         self.gateway = gateway
         microphone = Microphone()
+        tellWhatWasPickedBefore()
         Task { await findApple() }
         network.pathUpdateHandler = { [weak self] path in
             let costs = path.isExpensive || path.isConstrained
@@ -106,63 +150,56 @@ final class Speech {
         }
     }
 
-    func pick(_ engine: Engine) {
+    func pick(_ engine: Engine, anyway: Bool = false) {
         stop()
-        picked = engine
-        UserDefaults.standard.set(engine.rawValue, forKey: "listener")
-        dropHalfADownload()
-        warmUp()
+        does(["does": "pick", "engine": engine.rawValue, "anyway": anyway])
+    }
+
+    func download(anyway: Bool = false) {
+        guard let engine = fetched?.id ?? offered else { return }
+        pick(engine, anyway: anyway)
+    }
+
+    func dontGet() { does(["does": "dont_get"]) }
+
+    private func tellWhatWasPickedBefore() {
+        guard let before = UserDefaults.standard.string(forKey: "listener") else { return }
+        does(["does": "picked_before", "engine": before])
+        UserDefaults.standard.removeObject(forKey: "listener")
     }
 
     private func findApple() async {
+        if PretendTalk.says != nil { return tellApple(is: "here") }
         guard let found = await AppleModel.find() else { return }
-        apples = await found.isHere() ? .here : .off
+        let isHere = await found.isHere()
         apple = found
-        dropHalfADownload()
-        warmUp()
+        tellApple(is: isHere ? "here" : "missing")
     }
 
-    private func dropHalfADownload() {
-        guard engine == .apple else { return }
-        switch ours {
-        case .waits, .getting: does(["does": "remove"])
-        case .off, .here, .failed: break
-        }
+    private func tellApple(is state: String, _ more: [String: Any] = [:]) {
+        does(["does": "apple", "state": state].merging(more) { $1 })
     }
 
     private func warmUp() {
-        guard engine == .apple, apples == .here, let apple else { return }
+        guard used == .apple, let apple else { return }
         Task { await apple.warmUp() }
     }
 
     private func getApple() {
+        guard wantsApple else { return getsApple?.cancel() ?? () }
         guard let apple, getsApple == nil else { return }
-        apples = .getting(0)
         getsApple = Task {
             do {
                 try await apple.get { percent in
-                    Task { @MainActor in
-                        if case .getting = self.apples { self.apples = .getting(percent) }
-                    }
+                    Task { @MainActor in self.tellApple(is: "getting", ["percent": percent]) }
                 }
-                apples = .here
-                warmUp()
+                self.tellApple(is: "here")
             } catch {
-                apples = Task.isCancelled ? .off : .failed(error.localizedDescription)
+                if !Task.isCancelled { self.tellApple(is: "failed", ["why": error.localizedDescription]) }
             }
             getsApple = nil
+            if Task.isCancelled, wantsApple { getApple() }
         }
-    }
-
-    func download(anyway: Bool = false) {
-        guard engine == .nemotron else { return getApple() }
-        does(["does": "download", "anyway": anyway])
-    }
-
-    func remove() {
-        giveUp()
-        guard engine == .nemotron else { return getsApple?.cancel() ?? () }
-        does(["does": "remove"])
     }
 
     func front() {
@@ -254,15 +291,14 @@ final class Speech {
     }
 
     func hear(model said: [String: Any]) {
-        size = said["size"] as? String ?? ""
-        switch said["state"] as? String {
-        case "waits": ours = .waits
-        case "getting": ours = .getting(said["percent"] as? Int ?? 0)
-        case "here": ours = .here
-        case "failed": ours = .failed(said["why"] as? String ?? "")
-        default: ours = .off
-        }
-        dropHalfADownload()
+        let before = used
+        engines = (said["engines"] as? [[String: Any]] ?? []).compactMap(Listed.init)
+        used = (said["used"] as? String).flatMap(Engine.init)
+        offered = (said["offers"] as? String).flatMap(Engine.init)
+        summary = said["summary"] as? String ?? ""
+        wantsApple = said["gets_apple"] as? Bool ?? false
+        getApple()
+        if used != before { warmUp() }
     }
 
     func hear(_ said: [String: Any]) {
@@ -274,7 +310,7 @@ final class Speech {
         } else if let text = said["text"] as? String {
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
-            if text.isEmpty { does(["does": "no_words", "listener": engine.rawValue]) }
+            if text.isEmpty { does(["does": "no_words", "listener": (used ?? .off).rawValue]) }
             let hasWhatToSend = talk.sendsOnlyWords ? !text.isEmpty : gateway?.isEmpty(talk.draft) == false
             if hasWhatToSend { talk.sends?() }
         } else if let why = said["failed"] as? String {
@@ -299,7 +335,7 @@ final class Speech {
             return
         }
         let hears: Microphone.Hears
-        if engine == .apple, let apple {
+        if used == .apple, let apple {
             let appleTalk = listen(with: apple, number)
             hears = { appleTalk.pickUp($0) }
         } else {

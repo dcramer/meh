@@ -1,4 +1,5 @@
 use super::{engine::Hears, *};
+use meh_link::large::part_of;
 use meh_testing::{soon, until};
 use std::sync::mpsc::Receiver;
 
@@ -55,7 +56,7 @@ struct Trial {
     speech: Speech,
     told: UnboundedReceiver<String>,
     seen: Seen,
-    _home: meh_testing::Folder,
+    home: meh_testing::Folder,
     models: Models,
 }
 
@@ -66,18 +67,26 @@ const USUAL: Limits = Limits {
 
 fn trial(has_model: bool, limits: Limits) -> Trial {
     let home = meh_testing::Folder::new();
-    let models = Models::new(&home);
+    if has_model {
+        put_the_model_in(&home);
+    }
+    trial_in(home, limits)
+}
+
+fn put_the_model_in(home: &Path) {
+    let models = Models::new(home);
     let model = models.path(LISTENER);
     std::fs::create_dir_all(model.parent().unwrap()).unwrap();
-    if has_model {
-        let file = std::fs::File::create(&model).unwrap();
-        file.set_len(LISTENER.bytes()).unwrap();
-    }
+    let file = std::fs::File::create(&model).unwrap();
+    file.set_len(LISTENER.bytes()).unwrap();
+}
+
+fn trial_in(home: meh_testing::Folder, limits: Limits) -> Trial {
     let seen = Seen::default();
     let (tells, told) = unbounded_channel();
     let sees = seen.clone();
     let speech = Speech::with(
-        models.clone(),
+        &home,
         Arc::new(move |said| drop(tells.send(said))),
         &Handle::current(),
         Box::new(move |_| {
@@ -90,8 +99,8 @@ fn trial(has_model: bool, limits: Limits) -> Trial {
         speech,
         told,
         seen,
-        _home: home,
-        models,
+        models: Models::new(&home),
+        home,
     }
 }
 
@@ -118,6 +127,35 @@ impl Trial {
         .await
     }
 
+    async fn restarts(self) -> Self {
+        let Self {
+            speech,
+            home,
+            mut told,
+            ..
+        } = self;
+        drop(speech);
+        soon(async { while told.recv().await.is_some() {} }).await;
+        trial_in(home, USUAL)
+    }
+
+    async fn choice_after(&mut self, does: &Value) -> Vec<String> {
+        self.does(does);
+        self.next_choice().await
+    }
+
+    async fn next_choice(&mut self) -> Vec<String> {
+        let rows = self.hear("engines").await;
+        let rows = rows.as_array().unwrap().iter().map(|row| {
+            let words = |what: &str| row[what].as_str().unwrap_or_default();
+            let tick = if row["is_used"] == true { "in use" } else { "" };
+            let words = [words("name"), words("line"), words("size"), tick];
+            let words = words.into_iter().filter(|it| !it.is_empty());
+            words.collect::<Vec<_>>().join(" | ")
+        });
+        rows.collect()
+    }
+
     async fn talks_until(&mut self, what: &str, loud: f32) -> Value {
         let (speech, told) = (&self.speech, &mut self.told);
         let heard = until(
@@ -140,7 +178,7 @@ impl Trial {
 #[tokio::test]
 async fn it_writes_while_you_talk_and_all_of_it_when_you_stop() {
     let mut it = trial(true, USUAL);
-    assert_eq!(it.hear("state").await, "here");
+    assert_eq!(it.next_choice().await, [OFF, &in_use(NEMOTRON)]);
     it.does(&json!({"does": "start", "talk": 1}));
     let so_far = it.talks_until("so_far", 0.5).await;
     assert!(so_far.as_str().unwrap().ends_with("so far"), "{so_far}");
@@ -232,15 +270,146 @@ async fn it_stops_by_itself_after_the_longest_it_listens() {
 #[tokio::test]
 async fn the_download_waits_for_wifi_and_can_be_taken_back() {
     let mut it = trial(false, USUAL);
-    assert_eq!(it.hear("state").await, "off");
+    let nothing_yet = it.next_choice().await;
     it.does(&json!({"does": "network", "costs": true}));
-    it.does(&json!({"does": "download"}));
-    assert_eq!(it.hear("state").await, "waits");
+    let picks = json!({"does": "pick", "engine": "nemotron"});
+    let waits = it.choice_after(&picks).await;
+    assert!(waits[1].starts_with("Nemotron | Waits for Wi-Fi."));
     let part = part_of(&it.models.path(LISTENER));
-    assert!(part.exists(), "it's remembered for the next start");
-    it.does(&json!({"does": "remove"}));
-    assert_eq!(it.hear("state").await, "off");
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::write(&part, "half").unwrap();
+    let taken_back = it.choice_after(&json!({"does": "dont_get"})).await;
+    assert_eq!(taken_back, nothing_yet);
     assert!(!part.exists());
     it.does(&json!({"does": "start", "talk": 1}));
     it.hear("failed").await;
+}
+
+const OFF: &str = "Off | Takes the Talk button away.";
+const APPLE: &str = "Apple | Comes with iOS.";
+const NEMOTRON: &str = "Nemotron | Gets more code words right.";
+
+fn in_use(row: &str) -> String {
+    format!("{row} | in use")
+}
+
+fn to_get(row: &str) -> String {
+    format!("{row} | 485 MB")
+}
+
+#[tokio::test]
+async fn apple_comes_first_where_its_there_and_isnt_listed_where_its_not() {
+    let mut it = trial(false, USUAL);
+    assert_eq!(it.next_choice().await, [OFF, &to_get(NEMOTRON)]);
+    let apple = json!({"does": "apple", "state": "here"});
+    assert_eq!(
+        it.choice_after(&apple).await,
+        [OFF, &in_use(APPLE), &to_get(NEMOTRON)]
+    );
+}
+
+#[tokio::test]
+async fn the_last_one_works_until_the_one_you_picked_is_there() {
+    let mut it = trial(false, USUAL);
+    it.next_choice().await;
+    it.choice_after(&json!({"does": "apple", "state": "here"}))
+        .await;
+    let waits = it
+        .choice_after(&json!({"does": "pick", "engine": "nemotron"}))
+        .await;
+    let waiting = "Nemotron | Waits for Wi-Fi. | 485 MB";
+    assert_eq!(waits, [OFF, &in_use(APPLE), waiting]);
+    let mut it = it.restarts().await;
+    assert_eq!(
+        it.next_choice().await,
+        [OFF, waiting],
+        "it still wants it after a restart"
+    );
+    let taken_back = it.choice_after(&json!({"does": "dont_get"})).await;
+    assert_eq!(taken_back, [OFF, &to_get(NEMOTRON)]);
+}
+
+#[tokio::test]
+async fn switching_keeps_what_you_have_and_off_deletes_it_and_lasts() {
+    let mut it = trial(true, USUAL);
+    assert_eq!(it.next_choice().await, [OFF, &in_use(NEMOTRON)]);
+    it.choice_after(&json!({"does": "apple", "state": "here"}))
+        .await;
+    for (engine, apple, nemotron) in [
+        ("nemotron", APPLE.into(), in_use(NEMOTRON)),
+        ("apple", in_use(APPLE), NEMOTRON.into()),
+    ] {
+        let picked = json!({"does": "pick", "engine": engine});
+        assert_eq!(it.choice_after(&picked).await, [OFF, &apple, &nemotron]);
+    }
+    it.does(&json!({"does": "pick", "engine": "off"}));
+    assert_eq!(
+        it.next_choice().await,
+        [&in_use(OFF), APPLE, &to_get(NEMOTRON)]
+    );
+    assert!(!it.models.has(LISTENER));
+    let mut it = it.restarts().await;
+    assert_eq!(it.next_choice().await, [in_use(OFF), to_get(NEMOTRON)]);
+    it.choice_after(&json!({"does": "apple", "state": "here"}))
+        .await;
+    it.does(&json!({"does": "pick", "engine": "apple"}));
+    assert_eq!(it.hear("used").await, "apple");
+}
+
+#[tokio::test]
+async fn off_stays_off_until_the_one_you_picked_is_there() {
+    let mut it = trial(false, USUAL);
+    it.next_choice().await;
+    it.choice_after(&json!({"does": "pick", "engine": "off"}))
+        .await;
+    it.does(&json!({"does": "pick", "engine": "nemotron"}));
+    assert_eq!(it.hear("summary").await, "Waiting");
+    it.does(&json!({"does": "dont_get"}));
+    assert_eq!(it.hear("used").await, "off");
+}
+
+#[tokio::test]
+async fn the_app_gets_apples_and_the_row_says_how_far_it_is() {
+    let mut it = trial(false, USUAL);
+    it.next_choice().await;
+    it.does(&json!({"does": "network", "costs": false}));
+    let missing = json!({"does": "apple", "state": "missing"});
+    assert_eq!(
+        it.choice_after(&missing).await,
+        [OFF, APPLE, &to_get(NEMOTRON)]
+    );
+    for (does, line) in [
+        (
+            json!({"does": "pick", "engine": "apple"}),
+            "Downloading, 0%",
+        ),
+        (
+            json!({"does": "apple", "state": "getting", "percent": 42}),
+            "Downloading, 42%",
+        ),
+        (
+            json!({"does": "apple", "state": "failed", "why": "no room."}),
+            "No room.",
+        ),
+    ] {
+        let apple = format!("Apple | {line}");
+        assert_eq!(
+            it.choice_after(&does).await,
+            [OFF, &apple, &to_get(NEMOTRON)]
+        );
+    }
+    it.does(&json!({"does": "apple", "state": "here"}));
+    assert_eq!(it.hear("used").await, "apple");
+}
+
+#[tokio::test]
+async fn an_engine_picked_before_there_was_a_list_stays_if_its_there() {
+    for (has_model, used) in [(true, "nemotron"), (false, "apple")] {
+        let mut it = trial(has_model, USUAL);
+        it.does(&json!({"does": "apple", "state": "here"}));
+        it.does(&json!({"does": "picked_before", "engine": "nemotron"}));
+        it.does(&json!({"does": "network", "costs": false}));
+        let used_now = async || it.hear("used").await;
+        until(used_now, |now| now == used).await;
+    }
 }

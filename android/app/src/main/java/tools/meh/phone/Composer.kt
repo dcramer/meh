@@ -36,7 +36,7 @@ fun Composer(
     val speech = gateway.speech
     val words = gateway.drafts[draft].orEmpty()
     val isTalking = speech.talks(draft)
-    val isTyping = gateway.isTyping
+    val isTyping = speech.isOff || gateway.isTyping
     val isOff = !canSend || !gateway.canSend(draft)
     val hasSomething = !gateway.isEmpty(draft)
     val keyboard = LocalFocusManager.current
@@ -88,12 +88,14 @@ fun Composer(
         ) {
             AttachedRow(gateway, draft)
             Row(verticalAlignment = Alignment.Bottom) {
-                when {
-                    isTyping -> RoundButton("mic", "Talk", action = ::talk)
-                    isTalking -> RoundButton("x", "Throw away", isOverX, speech::throwAway)
-                    else -> RoundButton("keyboard", "Type", action = ::type)
+                if (!speech.isOff) {
+                    when {
+                        isTyping -> RoundButton("mic", "Talk", action = ::talk)
+                        isTalking -> RoundButton("x", "Throw away", isOverX, speech::throwAway)
+                        else -> RoundButton("keyboard", "Type", action = ::type)
+                    }
+                    Spacer(Modifier.width(besideTalk))
                 }
-                Spacer(Modifier.width(besideTalk))
                 AnimatedContent(
                     isTyping, Modifier.weight(1f),
                     transitionSpec = {

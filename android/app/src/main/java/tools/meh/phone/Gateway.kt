@@ -358,7 +358,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "lock" -> lock.hear(event)
             "alert" -> notifications.alert(event)
-            "speech_model" -> speech.model(event)
+            "speech_model" -> speech.hearChoice(event)
             "speech" -> speech.hear(event)
             "usage" -> usage = event
             "device_load" -> deviceLoad = event

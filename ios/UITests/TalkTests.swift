@@ -101,4 +101,40 @@ final class TalkTests: XCTestCase {
         XCTAssertFalse(keyboard(phone).exists, "holding opened the keyboard")
         phone.shoot("sent-by-letting-go")
     }
+
+    private func pickEngine(_ name: String, in phone: Phone) {
+        if !phone.hasColumns { phone.tap("Show the sidebar") }
+        phone.tap("Settings")
+        phone.tap("Speech to text")
+        phone.tap(name)
+        let picked = NSPredicate(format: "identifier == %@ AND isSelected == true", name)
+        phone.see(phone.app.buttons.matching(picked).firstMatch, "that \(name) is in use")
+        phone.shoot("speech-\(name.lowercased())")
+        phone.tap("Back")
+        phone.see(phone.named("Devices"), "settings")
+    }
+
+    private func openThread(_ phone: Phone) {
+        if !phone.hasColumns { phone.tap("Show the sidebar") }
+        phone.see(phone.row(Self.thread), Self.thread).tap()
+        phone.see(phone.named("Message box"), "the composer")
+    }
+
+    func testOffTakesTalkAwayUntilAnEngineIsPickedAgain() {
+        let phone = opened()
+        pickEngine("Off", in: phone)
+        openThread(phone)
+        phone.see(phone.named("Message"), "only the text field")
+        XCTAssertFalse(phone.named("Talk").exists, "Talk is still there")
+        phone.shoot("off")
+        phone.app.terminate()
+        phone.app.launch()
+        phone.see(phone.row(Self.thread), Self.thread).tap()
+        phone.see(phone.named("Message"), "the text field, after a restart")
+        XCTAssertFalse(phone.named("Talk").exists, "Talk came back by itself")
+        pickEngine("Apple", in: phone)
+        openThread(phone)
+        phone.see(phone.named("Talk"), "Talk again")
+        phone.shoot("on-again")
+    }
 }

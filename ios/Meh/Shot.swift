@@ -15,6 +15,7 @@ enum Screen: String, CaseIterable, Sendable {
     case profile
     case devices
     case device
+    case speech
     case notifications
     case signIns = "sign-ins"
 

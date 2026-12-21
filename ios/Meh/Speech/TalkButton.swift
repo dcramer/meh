@@ -66,12 +66,7 @@ struct TalkButton: View {
     @ViewBuilder
     private var ring: some View {
         if let progress = speech.progress {
-            Circle()
-                .trim(from: 0, to: Double(progress) / 100)
-                .stroke(look.quiet, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: 32, height: 32)
-                .follows(progress)
+            Ring(percent: progress, size: 32, colour: look.quiet)
         }
     }
 
@@ -155,10 +150,10 @@ private struct OffersSpeech: ViewModifier {
     private var about: String {
         switch speech.model {
         case .off, .here:
-            speech.engine == .apple
-                ? "iOS downloads Apple's model once and runs it on this \(Platform.device). Your voice never leaves it."
-                : "meh downloads a model, \(speech.size), and runs it on this \(Platform.device). Your voice never leaves it."
-        case .waits: "It's \(speech.size)."
+            speech.size.map {
+                "meh downloads a model, \($0), and runs it on this \(Platform.device). Your voice never leaves it."
+            } ?? "iOS downloads Apple's model once and runs it on this \(Platform.device). Your voice never leaves it."
+        case .waits: speech.size.map { "It's \($0)." } ?? ""
         case .getting: "It goes on while meh is open."
         case .failed(let why): why
         }
@@ -168,7 +163,7 @@ private struct OffersSpeech: ViewModifier {
     private var choices: some View {
         switch speech.model {
         case .off, .here:
-            if speech.networkCosts, speech.engine == .nemotron {
+            if speech.networkCosts {
                 Button("Download now") { speech.download(anyway: true) }
                 Button("Wait for Wi-Fi") { speech.download() }
             } else {
@@ -176,8 +171,8 @@ private struct OffersSpeech: ViewModifier {
             }
         case .waits:
             Button("Download now") { speech.download(anyway: true) }
-            Button("Don't download", role: .destructive, action: speech.remove)
-        case .getting: Button("Stop downloading", role: .destructive, action: speech.remove)
+            Button("Don't download", role: .destructive, action: speech.dontGet)
+        case .getting: Button("Stop downloading", role: .destructive, action: speech.dontGet)
         case .failed: Button("Try again") { speech.download() }
         }
     }
@@ -208,76 +203,5 @@ private struct Spinner: View {
             .rotationEffect(.degrees(isTurned ? 360 : 0))
             .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)
             .onAppear { isTurned = !reduceMotion && !Motion.still }
-    }
-}
-
-struct SpeechRow: View {
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-
-    private var speech: Speech { gateway.speech }
-
-    var body: some View {
-        Panel {
-            VStack(alignment: .leading, spacing: 8) {
-                now
-                if speech.canPick {
-                    Segments(
-                        choices: [(.apple, "Apple"), (.nemotron, "Nemotron")],
-                        chosen: Binding(get: { speech.engine }, set: { speech.pick($0) }))
-                }
-            }
-            .padding(.vertical, speech.canPick ? 8 : 0)
-        }
-    }
-
-    private var now: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Speech to text").font(.sans(Size.control, .medium)).foregroundStyle(look.text)
-                if case .failed(let why) = speech.model {
-                    FailedLine(words: why)
-                } else {
-                    Text(detail)
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .named("Speech to text")
-            Spacer(minLength: 0)
-            controls
-        }
-    }
-
-    private var detail: String {
-        switch speech.model {
-        case .off where speech.engine == .apple:
-            "Runs on this \(Platform.device). iOS downloads the model."
-        case .here where speech.engine == .apple:
-            "Talk instead of typing. The model is part of iOS."
-        case .off, .failed: "Runs on this \(Platform.device). \(speech.size)."
-        case .waits: "Waits for Wi-Fi."
-        case .getting(let percent): "Downloading, \(percent)%"
-        case .here: "Talk instead of typing. \(speech.size)."
-        }
-    }
-
-    @ViewBuilder
-    private var controls: some View {
-        switch speech.model {
-        case .off: PlainButton(words: "Download", name: "Download speech to text") { speech.download() }
-        case .waits:
-            PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
-            PlainButton(words: "Download now") { speech.download(anyway: true) }
-        case .getting:
-            PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
-        case .here where speech.engine == .apple: EmptyView()
-        case .here: PlainButton(words: "Remove", name: "Remove speech to text", action: speech.remove)
-        case .failed:
-            PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
-            PlainButton(words: "Try again") { speech.download() }
-        }
     }
 }

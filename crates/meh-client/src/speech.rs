@@ -111,15 +111,25 @@ impl Models {
         let mut unused = Listener::ALL.to_vec();
         unused.retain(|listener| Some(*listener) != wanted);
         for listener in unused {
-            let model = self.path(listener);
-            for file in [part_of(&model), model] {
-                match std::fs::remove_file(file) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                    _ => {}
-                }
-            }
+            self.drop_half(listener)?;
+            remove(&self.path(listener))?;
         }
         Ok(())
+    }
+
+    pub fn has_half(&self, listener: Listener) -> bool {
+        part_of(&self.path(listener)).exists()
+    }
+
+    pub fn drop_half(&self, listener: Listener) -> io::Result<()> {
+        remove(&part_of(&self.path(listener)))
+    }
+}
+
+fn remove(file: &Path) -> io::Result<()> {
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 

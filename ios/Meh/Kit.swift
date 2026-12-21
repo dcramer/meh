@@ -345,7 +345,28 @@ struct RowGroup<Rows: View>: View {
     }
 }
 
+struct Ring: View {
+    let percent: Int
+    let size: CGFloat
+    let colour: Color
+    var track = Color.clear
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(track, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: Double(percent) / 100)
+                .stroke(colour, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .follows(percent)
+        .accessibilityHidden(true)
+    }
+}
+
 struct Panel<Content: View>: View {
+    var isChosen = false
     @ViewBuilder var content: Content
     @Environment(\.look) private var look
 
@@ -354,7 +375,7 @@ struct Panel<Content: View>: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(look.panel)
+            .background(isChosen ? look.raise2 : look.panel)
     }
 }
 
