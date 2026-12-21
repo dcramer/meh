@@ -38,25 +38,9 @@ use tokio::{
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-const NODE: &str = "26.15.0";
-const NODE_SUMS: [(&str, &str); 4] = [
-    (
-        "darwin-arm64",
-        "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406",
-    ),
-    (
-        "darwin-x64",
-        "4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06",
-    ),
-    (
-        "linux-arm64",
-        "7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67",
-    ),
-    (
-        "linux-x64",
-        "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0",
-    ),
-];
+const NODE: &str = include_str!("../../../.node-version").trim_ascii();
+const NODE_SUMS: &str = include_str!("../../../agents/node.sums");
+const SYSTEMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
@@ -105,9 +89,8 @@ pub fn is_one_for_all(of: Harness) -> bool {
 }
 
 pub fn knows_system(system: &str) -> Result<()> {
-    let mut known = NODE_SUMS.iter().map(|(known, _)| *known);
-    known
-        .any(|known| known == system)
+    SYSTEMS
+        .contains(&system)
         .then_some(())
         .ok_or_else(|| InstallError::System(system.to_owned()))
 }
@@ -118,6 +101,13 @@ fn hex(bytes: &[u8]) -> String {
 
 fn node_name() -> String {
     format!("node-{NODE}")
+}
+
+fn node_for(system: &str) -> Option<(String, &'static str)> {
+    let archive = format!("node-v{NODE}-{system}.tar.gz");
+    let mut sums = NODE_SUMS.lines().filter_map(|line| line.split_once("  "));
+    let (sum, _) = sums.find(|(_, name)| *name == archive)?;
+    Some((archive, sum))
 }
 
 pub fn oldest(of: Harness) -> Version {
@@ -850,14 +840,10 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
 
 async fn unpack_node(node: &Path) -> Result<()> {
     let system = system()?;
-    let sum = NODE_SUMS
-        .iter()
-        .find(|(name, _)| *name == system)
-        .map(|(_, sum)| *sum);
-    let name = format!("node-v{NODE}-{system}");
+    let (name, sum) = node_for(system).ok_or_else(|| InstallError::System(system.to_owned()))?;
     let archive = node.join("node.tar.gz");
-    let url = format!("https://nodejs.org/dist/v{NODE}/{name}.tar.gz");
-    download(&url, sum.unwrap_or_default(), &archive).await?;
+    let url = format!("https://nodejs.org/dist/v{NODE}/{name}");
+    download(&url, sum, &archive).await?;
     unpack(&archive, node, 1, "unpacking Node").await?;
     let _ = tokio::fs::remove_dir_all(node.join("include")).await;
     Ok(())
@@ -1100,6 +1086,14 @@ pub(crate) mod tests {
 
         async fn need(&self) -> Program {
             self.installer.need(CODEX).await.unwrap()
+        }
+    }
+
+    #[test]
+    fn every_system_has_a_checksum_for_the_node_it_gets() {
+        for system in SYSTEMS {
+            let (_, sum) = node_for(system).expect("run: node scripts/node.mjs");
+            assert_eq!(sum.len(), 64, "{system}");
         }
     }
 
