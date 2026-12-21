@@ -79,6 +79,7 @@ case "$step" in
     ;;
   apps)
     is_of_this_commit
+    chmod 755 "$to"/mehd-*
     git clone --quiet "file://$PWD" "$work/meh"
     chip=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
     rm -rf target/in-ubuntu/*/symbols
