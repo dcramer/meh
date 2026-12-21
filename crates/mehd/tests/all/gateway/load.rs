@@ -122,17 +122,13 @@ async fn what_a_thread_uses_goes_once_its_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_an_app_can_ask_how_busy_a_device_was() {
+async fn a_phone_can_ask_how_busy_a_device_was_and_another_device_cant() {
     let remote = remote().await;
     let phone = remote.net.join("phone", DeviceKind::Phone).await;
-    for other in [&phone, &remote.client] {
-        let refused = other
-            .ask(GetLoad {
-                device: remote.worker,
-            })
-            .await;
-        assert!(refused.is_err(), "{refused:?}");
-    }
+    let device = remote.worker;
+    phone.ask(GetLoad { device }).await.unwrap();
+    let refused = remote.client.ask(GetLoad { device }).await;
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
