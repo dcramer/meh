@@ -6,56 +6,95 @@ description: A wall around each thread, so a tricked agent can't take much.
 import Grid from "../../../drawings/Grid.astro";
 import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
+import Seq from "../../../drawings/Seq.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Status is="planned">Until it is, [run agents where there's little to take](/docs/security/#what-you-can-do).</Status>
 
-Agents never ask for permission, so today only your user's own limits hold them back.
+Agents never ask for permission, so today only your user's own limits hold them back. A sandbox is one more way to run a thread, on
+your own devices. You turn it on, and new threads start in one.
 
 <Plate name="jar" alt="A moon with a bored face, under a glass bell." />
 
 <Grid
   columns={["Today", "In a sandbox"]}
   rows={[
-    ["Its own folder", true, true],
-    ["The model it runs on", true, true],
-    ["Its own sign-in", true, true],
-    ["Sites you allow", true, true],
-    ["The rest of the internet", true, false],
-    ["Your other files", true, false],
-    ["Your other sign-ins and keys", true, false],
-    ["Your other devices", true, false],
+    ["Its own files, and what it runs", true, true],
+    ["The rest of the internet", true, { partly: "Sites you allow" }],
+    ["GitHub", { yes: "All you can reach" }, { partly: "Its own branch" }],
+    ["The sign-in it runs on", true, { partly: "Only Claude's" }],
+    ["Your other keys and sign-ins", true, false],
+    ["Your other files and projects", true, false],
+    ["Threads outside a sandbox", true, false],
   ]}
   caption="What an agent can reach."
 />
 
-## How
+## One door out
+
+<Sky
+  zones={[{ name: "The sandbox", has: ["agent", "files"] }]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0.5], name: "Agent", text: "And all it starts" },
+    files: { is: "log", at: [0, 1.5], name: "Its files", text: "A clone of your project" },
+    door: { is: "planet", at: [1, 1], name: "mehd", text: "Holds the door" },
+    model: { is: "far", at: [2, 0], name: "Its model", text: "mehd adds the key" },
+    gateway: { is: "sun", at: [2, 1], name: "Gateway", text: "Adds GitHub and connectors" },
+    sites: { is: "far", at: [2, 2], name: "Sites you allow", text: "Nothing on your network" },
+  }}
+  beams={[
+    { from: "agent", to: "files" },
+    { from: "agent", to: "door", say: "Asks" },
+    { from: "door", to: "model" },
+    { from: "door", to: "gateway" },
+    { from: "door", to: "sites" },
+  ]}
+  caption="Everything else is refused, and you see it in the thread."
+/>
+
+## Your keys stay outside
+
+The agent gets a placeholder. It works only from its own sandbox, so there's nothing worth stealing.
+
+<Seq
+  actors={["Agent", "mehd", "The model"]}
+  steps={[
+    { from: "Agent", to: "mehd", say: "A question, with a placeholder" },
+    { at: "mehd", do: "Swaps in your key" },
+    { from: "mehd", to: "The model", say: "The question, with your key" },
+    { from: "The model", to: "Agent", say: "The answer" },
+  ]}
+/>
+
+**A Claude subscription is the exception.** Only Claude Code may handle that sign-in, so it's in the sandbox, and a tricked agent could
+send it to a site you allow. You still sign in once per device, not once per thread.
+
+## Its work comes home
+
+A thread keeps its path, its branch and its setup script. Instead of a [worktree](/docs/worktrees/) it has a clone, since a worktree
+writes into your repository, where what's written can run later.
 
 <Route
   stops={[
-    { name: "The agent", text: "Behind a wall, with all it starts" },
-    { name: "A small proxy", text: "Looks where it goes" },
-    { name: "A site you allow" },
+    { name: "It commits", text: "In its clone" },
+    { name: "Packed", text: "Inside, after each turn" },
+    { name: "Checked", text: "Outside, in an empty repository" },
+    { name: "On its branch", text: "In your repository" },
   ]}
-  turns={[{ from: 1, name: "Anywhere else", text: "It doesn't get there" }]}
-  caption="The wall is Seatbelt on a Mac and bubblewrap on Linux. Neither can tell one site from another, so a proxy has to."
+  turns={[{ from: 2, is: "lost", name: "Not its own work", text: "It doesn't get in" }]}
 />
 
-The agents have sandboxes too, but those mostly hold the commands an agent runs. Anthropic says Claude Code's
-[isn't a security boundary](https://code.claude.com/docs/en/sandboxing), and inside Codex's an agent can't commit from a
-worktree. They catch mistakes, not tricks.
+When a thread is put away, its files go. Its commits, stashes and what it hadn't committed stay, so it can come back.
 
-## What makes it hard
+## What it doesn't stop
 
-- **Git.** A worktree writes into the main repository's `.git`, which is outside the wall. What's written there can run
-  later, outside.
-- **What meh runs.** Its scripts and `git` run in a folder the agent wrote to, so they belong inside too.
-- **Sign-ins.** The agent needs its own, so a tricked one can still take that.
-- **Sites you allow.** Whatever the agent can read, it can send there.
-- **Linux.** Some systems, such as Ubuntu, block bubblewrap until you allow it with `sudo`.
+- **Sending what it can read to a site you allow.** That includes your code, and files your setup copies in, such as `.env`.
+- **A hole in the system itself.** It shares your system's kernel. A [device](/docs/security/#what-you-can-do) or virtual machine just
+  for agents keeps more out.
 
-## Not decided
+## What it can't run
 
-- Whether the agent pushes to GitHub itself, or meh does it from outside.
-- Whether a thread gets a clone of its own instead of a worktree. That also decides how
-  [several repositories](/docs/projects/#several-repositories) work.
+Anything that needs the rest of your device: Docker, the iOS Simulator, and extensions such as the [browser](/docs/browser/). At first
+also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread doesn't start, and says why. It never runs
+outside the sandbox instead.
