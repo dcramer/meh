@@ -83,6 +83,8 @@ impl Keeper for Owner {
     }
 
     fn refused(&self, _: ThreadId, _: Refused) {}
+
+    fn pushed(&self, _: ThreadId) {}
 }
 
 impl Landlord for Owner {

@@ -21,9 +21,12 @@ use meh_proto::{
     thread::WaitsForYou,
 };
 use meh_thread::NOBODY_ASKED;
+use std::time::Duration;
+use tokio::time::timeout;
 use tracing::Instrument;
 
 pub(in crate::worker) const MOST_NOTED: usize = 200_000;
+const BRINGS_COMMITS_WITHIN: Duration = Duration::from_secs(60);
 const MESSAGE_MAY_BE_KNOWN: &str =
     "You may already have had this message. Look before you do it again.";
 
@@ -186,12 +189,32 @@ impl Actor {
         false
     }
 
+    async fn brings_what_finished(&mut self, going: &Going) {
+        for item in going.items() {
+            let Body::Over { finished, .. } = &item.body else {
+                continue;
+            };
+            let brings = self.shared.brings_commits(finished.thread, self.thread);
+            let why = match timeout(BRINGS_COMMITS_WITHIN, brings).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(error)) => error.to_string(),
+                Err(late) => late.to_string(),
+            };
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                "exception.message" = why,
+                "couldn't bring a subthread's commits"
+            );
+        }
+    }
+
     pub(super) async fn steer(&mut self, items: Vec<Item>) {
         let going = Going::new(items, true);
         let handover = new_uuid();
         if !self.hand(Change::default(), going.ids(), &handover) {
             return;
         }
+        self.brings_what_finished(&going).await;
         let content = self.content_of(&going, 0);
         let Some(session) = self.process.session() else {
             return;
@@ -261,6 +284,7 @@ impl Actor {
             }
             return;
         }
+        self.brings_what_finished(&going).await;
         let choice = self.summary.choice.clone();
         let sent = loop {
             let mut content = match self.content_of(&going, local.wakes) {

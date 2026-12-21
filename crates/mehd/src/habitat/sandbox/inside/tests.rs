@@ -43,6 +43,23 @@ fn with_work_of_every_kind(project: &Project, title: &str) -> Room {
 }
 
 #[test]
+fn only_the_commit_that_came_home_is_pushed_and_only_from_its_branch() {
+    let project = Project::new();
+    let room = project.room("Pushes", "main");
+    commit(&room.tree.path, "one");
+    let home = room.head();
+    commit(&room.tree.path, "two");
+    push(&room.tree, &home).unwrap();
+    let there = format!("origin/{}", room.tree.branch);
+    assert_eq!(room.does(&["rev-parse", &there]), home);
+    assert_eq!(room.does(&["rev-parse", "@{upstream}"]), home);
+
+    room.does(&["switch", "--quiet", "-c", "side"]);
+    let why = push(&room.tree, &home).unwrap_err().to_string();
+    assert!(why.contains("isn't checked out"), "{why}");
+}
+
+#[test]
 fn everything_comes_back_while_the_room_keeps_its_repository() {
     let project = Project::new();
     let room = with_work_of_every_kind(&project, "Away");

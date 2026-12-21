@@ -292,6 +292,10 @@ impl Tools {
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
                 let said = if listed.worker == desk.own() {
+                    log_error(
+                        "couldn't bring a thread's commits to another",
+                        worker.brings_commits(which, thread).await,
+                    );
                     describe(desk, which, limit, at).await?
                 } else {
                     let what = order::Describe {

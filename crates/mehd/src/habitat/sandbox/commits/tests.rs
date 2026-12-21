@@ -269,7 +269,13 @@ fn a_room_can_only_move_its_own_branch() {
     let thread = project.fixture.thread("Outside");
     let was = project.refs();
     for branch in ["main", &thread.branch, "meh/none", "x\0y", "../../HEAD", ""] {
-        let why = take_in(&project.store, &project.repo(), branch, &packed);
+        let why = take_in(
+            &project.store,
+            &project.repo(),
+            branch,
+            &room.tree.base,
+            &packed,
+        );
         assert!(why.is_err(), "{branch:?}");
         assert_eq!(project.refs(), was, "{branch:?}");
     }
@@ -306,24 +312,34 @@ fn an_import_that_was_cut_short_goes_on() {
 }
 
 #[test]
-fn imports_at_once_leave_one_of_them() {
+fn what_was_packed_earlier_never_replaces_what_came_later() {
     let project = Project::new();
     let room = project.room("At once", "main");
+    let was = room.tree.base.clone();
     let all: Vec<_> = ["one", "two", "three"]
         .map(|name| {
             commit(&room.tree.path, name);
             project.packs(&room)
         })
         .into();
-    std::thread::scope(|scope| {
-        for packed in &all {
-            scope.spawn(|| project.takes(&room, packed).unwrap());
-        }
+    let taken = std::thread::scope(|scope| {
+        let (project, room, was) = (&project, &room, &was);
+        let takes = |packed| scope.spawn(move || project.takes_after(was, room, packed));
+        let all: Vec<_> = all.iter().map(takes).collect();
+        all.into_iter()
+            .map(|it| it.join().unwrap())
+            .collect::<Vec<_>>()
     });
-    let ended = at_home(&project, &room).unwrap();
-    assert!(all.iter().any(|packed| packed.commit == ended));
-    let home = commit_at(&project.repo(), &came_home(&room.tree.branch));
-    assert_eq!(home, Some(ended));
+    let first = taken.iter().position(Result::is_ok).unwrap();
+    assert_eq!(at_home(&project, &room).as_ref(), Some(&all[first].commit));
+    let outrun = |it: &&Result<()>| matches!(it, Err(NotTaken::Outrun(_)));
+    assert_eq!(taken.iter().filter(outrun).count(), 2);
+
+    project.takes(&room, &project.packs(&room)).unwrap();
+    assert_eq!(at_home(&project, &room), Some(room.head()));
+    let late = project.takes_after(&was, &room, &all[0]);
+    assert!(matches!(late, Err(NotTaken::Outrun(_))));
+    assert_eq!(at_home(&project, &room), Some(room.head()));
 }
 
 #[test]

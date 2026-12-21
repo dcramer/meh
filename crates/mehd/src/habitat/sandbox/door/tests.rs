@@ -20,6 +20,7 @@ struct Kept {
     key: Mutex<Result<String, String>>,
     asked_for_a_key: Mutex<Vec<(ThreadId, ProfileId)>>,
     refused: Mutex<Vec<(ThreadId, Refused)>>,
+    pushed: Mutex<Vec<ThreadId>>,
     github: Option<git::GitHub>,
 }
 
@@ -31,6 +32,7 @@ impl Default for Kept {
             key: Mutex::new(Ok(REAL.to_owned())),
             asked_for_a_key: Mutex::default(),
             refused: Mutex::default(),
+            pushed: Mutex::default(),
             github: None,
         }
     }
@@ -57,6 +59,10 @@ impl Keeper for Kept {
 
     fn refused(&self, room: ThreadId, refused: Refused) {
         self.refused.lock().unwrap().push((room, refused));
+    }
+
+    fn pushed(&self, room: ThreadId) {
+        self.pushed.lock().unwrap().push(room);
     }
 
     fn carries(&self, errand: Errand) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {

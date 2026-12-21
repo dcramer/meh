@@ -206,7 +206,11 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert_eq!(fs::read_to_string(its.at().join("half")).unwrap(), "done\n");
     assert_eq!(fs::read_to_string(its.at().join("fix")).unwrap(), "fixed\n");
 
+    fs::write(its.at().join("last"), "word\n").unwrap();
+    habitat.commit_all("Last word").await.unwrap();
     habitat.discard().await.unwrap();
+    let left = git(&its.repo, &["log", "-1", "--format=%s", &named]);
+    assert_eq!(left, "Last word", "its commits outlive it");
     assert!(!its.at().exists());
     assert_eq!(fs::read_dir(its._folder.join("rooms")).unwrap().count(), 0);
     its.everywhere.shutdown_all().await;

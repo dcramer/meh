@@ -31,8 +31,21 @@ impl Desk {
                         })
                     });
                 }
-                Ok(Update::Event { event, summary, .. }) if ends_a_turn(&event.kind) => {
+                Ok(Update::Event {
+                    thread,
+                    event,
+                    summary,
+                    ..
+                }) if ends_a_turn(&event.kind) => {
                     self.0.limits_due.add([summary.profile]);
+                    if matches!(event.kind, EventKind::TurnFinished { .. })
+                        && let Ok(habitat) = self.worker().habitat(thread)
+                    {
+                        tokio::spawn(async move {
+                            let home = habitat.comes_home().await;
+                            log_error("couldn't bring a sandbox's commits home", home);
+                        });
+                    }
                 }
                 Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
                 Ok(Update::BranchNamed) | Err(RecvError::Lagged(_)) => self.show_branches(),

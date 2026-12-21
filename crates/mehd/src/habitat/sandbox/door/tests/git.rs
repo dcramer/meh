@@ -184,7 +184,10 @@ impl Inside {
 #[tokio::test]
 async fn its_own_branch_is_pushed_also_by_force_and_away() {
     let inside = Inside::begins().await;
+    let told = || inside.opened.kept.pushed.lock().unwrap().len();
+    assert_eq!(told(), 0, "a clone is no push");
     inside.succeeds(&["push", "origin", "meh/own"]).await;
+    until(async || told(), |told| *told == 1).await;
     let first = inside.github().at("meh/own");
     inside
         .succeeds(&["commit", "--amend", "--allow-empty", "-m", "two"])
@@ -237,6 +240,7 @@ async fn nothing_else_is_pushed_however_its_hidden() {
     }
     let after = (inside.github().branches(), inside.github().at("main"));
     assert_eq!(after, before);
+    assert!(inside.opened.kept.pushed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

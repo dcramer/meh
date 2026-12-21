@@ -30,6 +30,8 @@ pub enum NotTaken {
     Missing,
     #[error("{0} isn't the branch of a sandbox")]
     NotItsBranch(String),
+    #[error("newer commits on {0} were brought over meanwhile")]
+    Outrun(String),
     #[error("{0} was changed outside of its sandbox, so its commits can't be brought over")]
     Moved(String),
     #[error("{0} is checked out in {1}, so its commits can't be brought over")]
@@ -40,7 +42,12 @@ pub enum NotTaken {
 
 type Result<T> = std::result::Result<T, NotTaken>;
 
-pub fn take_in(store: &Path, repo: &Path, branch: &str, packed: &Packed) -> Result<()> {
+pub fn last_home(repo: &Path, branch: &str) -> Result<String> {
+    let home = commit_at(repo, &came_home(branch));
+    home.ok_or_else(|| NotTaken::NotItsBranch(branch.to_owned()))
+}
+
+pub fn take_in(store: &Path, repo: &Path, branch: &str, was: &str, packed: &Packed) -> Result<()> {
     let Packed { commit, objects } = packed;
     if !is_full_id(commit) {
         return Err(NotTaken::NotACommit);
@@ -48,8 +55,7 @@ pub fn take_in(store: &Path, repo: &Path, branch: &str, packed: &Packed) -> Resu
     if objects.0.len() > MOST_PACKED {
         return Err(NotTaken::TooBig(branch.to_owned()));
     }
-    let home = commit_at(repo, &came_home(branch));
-    let home = home.ok_or_else(|| NotTaken::NotItsBranch(branch.to_owned()))?;
+    let home = last_home(repo, branch)?;
     let is_home = home == *commit && commit_at(repo, &own_branch(branch)) == Some(home);
     if is_home {
         return Ok(());
@@ -70,7 +76,7 @@ pub fn take_in(store: &Path, repo: &Path, branch: &str, packed: &Packed) -> Resu
     }
     run(without_settings(), &private, ["update-ref", HOME, commit])?;
     bring_over(repo, &private)?;
-    one_at_a_time(repo, || move_branch(repo, branch, commit))
+    one_at_a_time(repo, || move_branch(repo, branch, was, commit))
 }
 
 fn private_beside(store: &Path, scratch: &Scratch) -> git::Result<PathBuf> {
@@ -103,9 +109,11 @@ fn bring_over(repo: &Path, private: &Path) -> Result<()> {
     Ok(())
 }
 
-fn move_branch(repo: &Path, branch: &str, commit: &str) -> Result<()> {
+fn move_branch(repo: &Path, branch: &str, was: &str, commit: &str) -> Result<()> {
     let (own, home) = (own_branch(branch), came_home(branch));
-    let was = commit_at(repo, &home).ok_or_else(|| NotTaken::NotItsBranch(branch.to_owned()))?;
+    if last_home(repo, branch)? != was {
+        return Err(NotTaken::Outrun(branch.to_owned()));
+    }
     let now = commit_at(repo, &own);
     if let Some(now) = &now {
         let ask = ["for-each-ref", "--format=%(worktreepath)", &own];
@@ -113,7 +121,7 @@ fn move_branch(repo: &Path, branch: &str, commit: &str) -> Result<()> {
         if !used_in.is_empty() && Path::new(&used_in).exists() {
             return Err(NotTaken::CheckedOut(branch.to_owned(), used_in));
         }
-        if *now != was && descends(repo, now, commit) != Some(true) {
+        if now != was && descends(repo, now, commit) != Some(true) {
             return Err(NotTaken::Moved(branch.to_owned()));
         }
     }

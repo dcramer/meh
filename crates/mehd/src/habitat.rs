@@ -41,6 +41,8 @@ pub trait Habitat: Send + Sync {
     fn look(&self) -> Reply<'_, Look>;
     fn has_nothing_saved(&self) -> Reply<'_, bool>;
     fn comes_back_at(&self) -> Reply<'_, String>;
+    fn comes_home(&self) -> Reply<'_, ()>;
+    fn was_pushed(&self, way: Option<Way>) -> Reply<'_, ()>;
     fn push(&self, way: Option<Way>) -> Reply<'_, Pushed>;
     fn pack(&self) -> Reply<'_, Commits>;
     fn hears_of(&self, branch: String) -> Reply<'_, ()>;

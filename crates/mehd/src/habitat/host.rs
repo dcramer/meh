@@ -100,6 +100,14 @@ impl Habitat for Host {
         self.in_repo(|repo, host| worktree::comes_back_at(repo, &host.tree))
     }
 
+    fn comes_home(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn was_pushed(&self, _way: Option<Way>) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
         Box::pin(async move {
             let passage = match way {

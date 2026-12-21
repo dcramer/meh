@@ -114,6 +114,12 @@ impl Keeper for Desks {
         let Refused { host, port, why } = refused;
         tracing::info!(thread = %room, "server.address" = host, "server.port" = port, %why, "a sandbox was kept in");
     }
+
+    fn pushed(&self, room: ThreadId) {
+        if let Some(desk) = self.desk.get() {
+            tokio::spawn(desk.clone().hears_of_a_push(room));
+        }
+    }
 }
 
 impl Landlord for Desks {

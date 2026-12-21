@@ -91,6 +91,16 @@ impl Desk {
         });
     }
 
+    pub async fn hears_of_a_push(self, thread: ThreadId) {
+        let habitat = self.worker().habitat(thread);
+        let known = match habitat {
+            Ok(habitat) => habitat.was_pushed(self.way()).await,
+            Err(error) => Err(error),
+        };
+        log_error("couldn't look at what a sandbox pushed", known);
+        self.look_for_pushes(vec![thread]).await;
+    }
+
     fn pushed(&self, thread: ThreadId) -> Result<Option<Pushed>, WorkerError> {
         let worker = self.worker();
         let has_one = self

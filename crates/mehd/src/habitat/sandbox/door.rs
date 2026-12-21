@@ -70,6 +70,7 @@ pub trait Keeper: Send + Sync {
     fn branch(&self, room: ThreadId) -> Option<String>;
     fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String>;
     fn refused(&self, room: ThreadId, refused: Refused);
+    fn pushed(&self, room: ThreadId);
 
     fn carries(&self, errand: Errand) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
         Box::pin(async move {

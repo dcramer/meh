@@ -15,6 +15,23 @@ pub fn pack_branch(tree: &Path, branch: &str, known: &[String]) -> Result<Packed
     pack(tree, commit, known)
 }
 
+pub fn push(tree: &Worktree, commit: &str) -> Result<()> {
+    let own = own_branch(&tree.branch);
+    let is_on_it = git(&tree.path, ["symbolic-ref", "--quiet", "HEAD"]);
+    if is_on_it.ok().as_ref() != Some(&own) {
+        let why = format!("{} isn't checked out in the sandbox", tree.branch);
+        return Err(GitError::Git(why));
+    }
+    let to = format!("{commit}:{own}");
+    git(&tree.path, ["push", "--quiet", "origin", &to])?;
+    let follows = [("remote", "origin"), ("merge", &*own)];
+    for (name, value) in follows {
+        let name = format!("branch.{}.{name}", tree.branch);
+        git(&tree.path, ["config", &name, value])?;
+    }
+    Ok(())
+}
+
 pub fn bring_in(tree: &Path, packed: &Packed, name: &str) -> Result<()> {
     unpack(UNPACKED_WITHIN, exact(), tree, &packed.objects, &[])?;
     let name = format!("refs/remotes/{name}");

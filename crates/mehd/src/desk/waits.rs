@@ -135,7 +135,7 @@ impl Desk {
         waits: &[&Wait],
         others: &BTreeSet<ThreadId>,
     ) -> Result<(), WorkerError> {
-        let (mut known, mut far) = (Others::new(), vec![]);
+        let (mut known, mut far, mut near) = (Others::new(), vec![], vec![]);
         for id in others {
             let other = match find(self, thread, *id).await {
                 Ok(listed) => {
@@ -145,6 +145,8 @@ impl Desk {
                     let has_work = listed.status.is_over();
                     if has_work && listed.worker != self.own() {
                         far.push((*id, listed));
+                    } else if has_work {
+                        near.push(*id);
                     }
                     other
                 }
@@ -155,6 +157,10 @@ impl Desk {
         }
         if !self.worker().would_end_a_wait(thread, &known)? {
             return Ok(());
+        }
+        for id in near {
+            let brought = self.worker().brings_commits(id, thread).await;
+            log_error("couldn't bring a thread's commits to another", brought);
         }
         for (id, listed) in far {
             if let Some(Other::There { is, .. }) = known.get_mut(&id) {

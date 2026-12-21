@@ -374,6 +374,19 @@ impl Shared {
         }
     }
 
+    async fn brings_commits(self: &Arc<Self>, of: ThreadId, to: ThreadId) -> Result<()> {
+        let local = |thread| self.store.with(|store| store.local(thread));
+        let (its, to_its) = (local(of)?, local(to)?);
+        let apart = |local: &Local| matches!(local.lives_in, LivesIn::Sandbox(_));
+        if !apart(&its) || !apart(&to_its) {
+            return Ok(());
+        }
+        self.habitat(of, &its).comes_home().await?;
+        self.habitat(to, &to_its)
+            .hears_of(its.worktree.branch)
+            .await
+    }
+
     fn look_up<T>(&self, work: impl FnOnce(Reads<'_>) -> T) -> T {
         match &self.reader {
             Some(reader) => reader.with(|reader| work(reader.reads())),
@@ -812,6 +825,10 @@ impl Worker {
 
     pub fn is_chat(&self, thread: ThreadId) -> bool {
         self.local(thread).is_ok_and(|local| local.is_chat)
+    }
+
+    pub async fn brings_commits(&self, of: ThreadId, to: ThreadId) -> Result<()> {
+        self.shared.brings_commits(of, to).await
     }
 
     pub fn is_sandboxed(&self, thread: ThreadId) -> bool {

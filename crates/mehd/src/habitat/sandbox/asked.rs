@@ -28,7 +28,7 @@ pub enum Inside {
     Pack { known: Vec<String> },
     BringIn { packed: Packed, name: String },
     CopyIn { from: PathBuf, files: Vec<String> },
-    Push,
+    Push { commit: String },
     Rename { to: String },
     Save { on_unsaved: OnUnsaved },
     Restore { git: PathBuf },
@@ -57,7 +57,7 @@ impl Asked {
                 let copied = repository::copy(&from, &tree.path, &files);
                 json!(copied.map_err(|error| WorkerError::Agent(error.to_string()))?)
             }
-            Inside::Push => json!(worktree::push(&tree, None)?),
+            Inside::Push { commit } => json!(inside::push(&tree, &commit)?),
             Inside::Rename { to } => {
                 git(&tree.path, ["branch", "-m", "--", &tree.branch, &to])?;
                 Value::Null

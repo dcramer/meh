@@ -1,6 +1,6 @@
 use super::{
     clone::{New, create},
-    commits::{NotTaken, take_in},
+    commits::{NotTaken, last_home, take_in},
     inside::pack_branch,
     objects::Packed,
     store::{bring_up_to_date, tips},
@@ -66,7 +66,12 @@ impl Project {
     }
 
     pub fn takes(&self, room: &Room, packed: &Packed) -> Result<(), NotTaken> {
-        take_in(&self.store, &self.repo(), &room.tree.branch, packed)
+        let was = last_home(&self.repo(), &room.tree.branch)?;
+        self.takes_after(&was, room, packed)
+    }
+
+    pub fn takes_after(&self, was: &str, room: &Room, packed: &Packed) -> Result<(), NotTaken> {
+        take_in(&self.store, &self.repo(), &room.tree.branch, was, packed)
     }
 
     pub fn has(&self, commit: &str) -> bool {

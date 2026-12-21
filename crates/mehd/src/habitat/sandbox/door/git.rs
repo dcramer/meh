@@ -1,15 +1,46 @@
-use super::{ENCRYPTED, Inside, Why, decisions::GITHUB, decisions::Wants};
+use super::{ENCRYPTED, Inside, Keeper, Why, decisions::GITHUB, decisions::Wants};
 use crate::passage::Errand;
 use axum::{
-    body::Body,
+    body::{Body, BodyDataStream, Bytes},
     http::{Method, Request, header::CONTENT_TYPE},
     response::Response,
 };
-use std::time::Duration;
+use futures_core::Stream;
+use meh_proto::id::ThreadId;
+use std::{
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
 use tokio::time::timeout;
 
 const SAYS_WHAT_IT_CHANGES_WITHIN: Duration = Duration::from_secs(60);
 const LARGE_FILES: &str = "info/lfs/";
+
+struct Pushed {
+    keeper: Arc<dyn Keeper>,
+    room: ThreadId,
+}
+
+impl Drop for Pushed {
+    fn drop(&mut self) {
+        self.keeper.pushed(self.room);
+    }
+}
+
+struct Until {
+    body: BodyDataStream,
+    _ends: Pushed,
+}
+
+impl Stream for Until {
+    type Item = Result<Bytes, axum::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.body).poll_next(context)
+    }
+}
 
 fn asked_for(path: &str) -> Option<(String, String)> {
     let mut parts = path.strip_prefix('/')?.splitn(3, '/');
@@ -50,6 +81,20 @@ impl Inside {
                 return refused.answer();
             }
         }
-        self.keeper.carries(errand).await
+        let is_a_push = errand.is_a_push();
+        let answer = self.keeper.carries(errand).await;
+        if !is_a_push {
+            return answer;
+        }
+        let ends = Pushed {
+            keeper: self.keeper.clone(),
+            room: self.lodger.thread,
+        };
+        answer.map(|body| {
+            Body::from_stream(Until {
+                body: body.into_data_stream(),
+                _ends: ends,
+            })
+        })
     }
 }

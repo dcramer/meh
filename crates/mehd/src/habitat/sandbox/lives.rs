@@ -45,6 +45,7 @@ pub struct Sandbox {
     pub lodging: Lodging,
 }
 
+const MOST_TRIES_TO_COME_HOME: usize = 5;
 const ASKED_WHILE_IT_RESTS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
 type Outcome<T> = Result<T, WorkerError>;
@@ -123,16 +124,44 @@ impl Sandbox {
         .await?
     }
 
-    async fn comes_home(&self) -> Outcome<()> {
-        if !self.is_there() {
-            return Ok(());
+    async fn brings_home(&self) -> Outcome<String> {
+        for _ in 0..MOST_TRIES_TO_COME_HOME {
+            let starts_from = self.in_repo(|repo, its| {
+                let was = commits::last_home(repo, &its.tree.branch).map_err(agent)?;
+                Ok::<_, WorkerError>((was, store::tips(&its.lodging.store)?))
+            });
+            let (was, known) = starts_from.await?;
+            let packed: Packed = self.inside(Inside::Pack { known }).await?;
+            let taken = self.in_repo(move |repo, its| {
+                let (store, branch) = (&its.lodging.store, &its.tree.branch);
+                match commits::take_in(store, repo, branch, &was, &packed) {
+                    Ok(()) => Ok(Some(packed.commit)),
+                    Err(commits::NotTaken::Outrun(_)) => Ok(None),
+                    Err(error) => Err(agent(error)),
+                }
+            });
+            if let Some(commit) = taken.await? {
+                return Ok(commit);
+            }
         }
-        let known = self
-            .in_repo(|_, its| store::tips(&its.lodging.store))
-            .await?;
-        let packed: Packed = self.inside(Inside::Pack { known }).await?;
+        let branch = &self.tree.branch;
+        Err(agent(format!(
+            "{branch} keeps changing while its commits are brought over"
+        )))
+    }
+
+    async fn asks_what_was_pushed(&self, way: Option<Way>) -> Outcome<Option<String>> {
+        let passage = match way {
+            Some(way) => {
+                let repo = self
+                    .in_repo(|repo, _| Ok::<_, WorkerError>(repo.to_owned()))
+                    .await?;
+                Passage::toward(way, &repo, Toward::Fetching).await
+            }
+            None => None,
+        };
         self.in_repo(move |repo, its| {
-            commits::take_in(&its.lodging.store, repo, &its.tree.branch, &packed).map_err(agent)
+            commits::was_pushed(repo, &its.tree.branch, passage.as_ref()).map_err(agent)
         })
         .await
     }
@@ -176,7 +205,7 @@ impl Sandbox {
         if !saved.is_saved {
             return Ok(false);
         }
-        let home = self.comes_home().await;
+        let home = self.brings_home().await;
         if on_unsaved != OnUnsaved::Lose {
             home?;
         }
@@ -245,27 +274,38 @@ impl Habitat for Sandbox {
         })
     }
 
+    fn comes_home(&self) -> Reply<'_, ()> {
+        Box::pin(async move {
+            match self.is_there() {
+                true => self.brings_home().await.map(drop),
+                false => Ok(()),
+            }
+        })
+    }
+
+    fn was_pushed(&self, way: Option<Way>) -> Reply<'_, ()> {
+        Box::pin(async move {
+            self.comes_home().await?;
+            self.asks_what_was_pushed(way).await.map(drop)
+        })
+    }
+
     fn push(&self, way: Option<Way>) -> Reply<'_, Pushed> {
         Box::pin(async move {
-            let _: Value = self.inside(Inside::Push).await?;
-            self.comes_home().await?;
-            let passage = match way {
-                Some(way) => {
-                    let repo = self.repos.repo_of(self.thread)?.to_owned();
-                    Passage::toward(way, &repo, Toward::Fetching).await
-                }
-                None => None,
+            let commit = self.brings_home().await?;
+            let push = Inside::Push {
+                commit: commit.clone(),
             };
-            self.in_repo(move |repo, its| {
-                let branch = &its.tree.branch;
-                let pushed = commits::was_pushed(repo, branch, passage.as_ref()).map_err(agent)?;
-                if pushed.is_none() {
-                    return Err(agent(format!("{branch} isn't on GitHub")));
-                }
+            let _: Value = self.inside(push).await?;
+            let branch = self.tree.branch.clone();
+            if self.asks_what_was_pushed(way).await? != Some(commit) {
+                return Err(agent(format!("{branch} on GitHub isn't what was pushed")));
+            }
+            self.in_repo(move |repo, _| {
                 let on_github =
                     |remote| github_repository(&repository::remote_called(repo, remote)?);
-                Ok(Pushed {
-                    branch: branch.clone(),
+                Ok::<_, WorkerError>(Pushed {
+                    branch,
                     origin: on_github("origin"),
                     upstream: on_github("upstream"),
                 })
@@ -382,6 +422,9 @@ impl Habitat for Sandbox {
 
     fn discard(&self) -> Reply<'_, ()> {
         Box::pin(async move {
+            if let Err(error) = self.comes_home().await {
+                tracing::warn!("exception.message" = %error, "a sandbox goes with commits that didn't come home");
+            }
             let ended = self.runtime.end_room(self.thread).await;
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(|repo, its| {
