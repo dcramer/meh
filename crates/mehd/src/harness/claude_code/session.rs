@@ -1022,6 +1022,7 @@ mod tests {
             },
             port: None,
             path: None,
+            commands: None,
             instructions: String::new(),
             tools: json!([]),
             servers: vec![],

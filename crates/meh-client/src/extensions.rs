@@ -5,7 +5,6 @@ use crate::{
     board::Board,
     connectors::Row,
     known::{Seen, Slot, Version},
-    words,
 };
 use meh_link::{
     api::{
@@ -17,15 +16,13 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Panel, ours_in},
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{ProjectId, ThreadId},
 };
 use std::{
     cmp::Reverse,
     collections::BTreeSet,
     hash::{DefaultHasher, Hash, Hasher},
 };
-
-const MOST_NAMED: usize = 3;
 
 impl Board {
     pub fn looks_for_extensions(&mut self) {
@@ -86,26 +83,10 @@ impl Pages {
     }
 }
 
-fn what_it_may(id: ExtensionId) -> &'static str {
+pub fn about_command(id: ExtensionId) -> &'static str {
     match id.as_str() {
         GITHUB => "Agents read, change and merge as you, in every repository you can",
         _ => "It can do anything your sign-in can",
-    }
-}
-
-pub fn about_command(index: &Index, id: ExtensionId, name: &str) -> String {
-    let has_its_own = |id: &DeviceId| {
-        let its = index.workers.get(id);
-        its.is_some_and(|its| its.extensions.own_commands.contains(name))
-    };
-    let devices = index.state.devices.iter();
-    let own = devices.filter(|(id, _)| has_its_own(id));
-    let own: Vec<_> = own.map(|(_, device)| device.name.clone()).collect();
-    let all = what_it_may(id);
-    match own.len() {
-        0 => all.to_owned(),
-        1 => format!("{all}. {} uses its own", own[0]),
-        _ => format!("{all}. {} use their own", words::some(&own, MOST_NAMED)),
     }
 }
 
@@ -194,6 +175,7 @@ mod tests {
     use meh_proto::{
         event::Archived,
         extension::{Fix, Kept, Package, Works},
+        id::DeviceId,
     };
 
     const PHONE: &str = "own:phone";
@@ -223,7 +205,6 @@ mod tests {
                 online: *name != "attic",
                 extensions: ExtensionsThere {
                     checked: Some([(PHONE.to_owned(), there)].into()),
-                    ..ExtensionsThere::default()
                 },
                 ..WorkerInfo::default()
             };
@@ -273,38 +254,5 @@ mod tests {
         assert_eq!(threads_below(index, old), [cart, load]);
         assert_eq!(threads_below(index, over), [], "it isn't archived");
         assert_eq!(threads_below(index, new), []);
-    }
-
-    #[test]
-    fn a_command_says_which_devices_use_their_own() {
-        let mut index = Index::default();
-        let has = |index: &mut Index, at: u64, name: &str| {
-            let id = DeviceId::made_at(at);
-            let key = DeviceKey::generate().public();
-            let device = Device::new(name.to_owned(), DeviceKind::Computer, key);
-            index.state.devices.insert(id, device);
-            let extensions = ExtensionsThere {
-                own_commands: ["sentry".to_owned()].into(),
-                ..ExtensionsThere::default()
-            };
-            let info = WorkerInfo {
-                extensions,
-                ..WorkerInfo::default()
-            };
-            index.workers.insert(id, info);
-        };
-        let [sentry, github] = ["sentry", GITHUB].map(|id| id.parse().unwrap());
-        let all = "It can do anything your sign-in can";
-        assert_eq!(about_command(&index, sentry, "sentry"), all);
-        has(&mut index, 1, "atlas");
-        assert_eq!(
-            about_command(&index, sentry, "sentry"),
-            format!("{all}. atlas uses its own")
-        );
-        let its = "Agents read, change and merge as you, in every repository you can";
-        assert_eq!(about_command(&index, github, "gh"), its);
-        has(&mut index, 2, "gpu-01");
-        let both = format!("{all}. atlas and gpu-01 use their own");
-        assert_eq!(about_command(&index, sentry, "sentry"), both);
     }
 }

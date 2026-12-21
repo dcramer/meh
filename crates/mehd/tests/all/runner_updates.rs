@@ -534,6 +534,7 @@ impl Catalog for TestCatalog {
             choice: launch.choice,
             port: launch.port,
             path,
+            commands: None,
             instructions: String::new(),
             tools: json!([]),
             servers: vec![],

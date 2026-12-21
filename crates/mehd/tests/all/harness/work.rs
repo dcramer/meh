@@ -3,6 +3,7 @@ use super::{
     host::COMMAND,
     mind::{Does, Mind, Step},
     network::{is_for_a_name, without_the_internet},
+    site::with_a_home,
 };
 use meh_proto::{
     content::Block,
@@ -15,7 +16,10 @@ use mehd::{
     worker::{Limits, Worker},
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 const FIX: &str = "In calc.py the function `add` returns a - b, but it should return a + b. \
     Do exactly these things, one at a time:\n\
@@ -213,7 +217,36 @@ fn codex_fixes_a_bug_and_remembers_it_after_a_restart() {
     works_for_a_pretend_model(Harness::Codex);
 }
 
-fn finds_the_command_of_an_extension(harness: Harness) {
+fn puts_their_own_first(home: &Path, harness: Harness) {
+    let own = home.join("own");
+    std::fs::create_dir(&own).unwrap();
+    let program = own.join(COMMAND);
+    std::fs::write(&program, "#!/bin/sh\necho $1 by nobody\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let line = format!("export PATH='{}':\"$PATH\"\n", own.display());
+    let read_again_by_codex = ".zshenv";
+    let files = [
+        ".profile",
+        ".bash_profile",
+        ".bashrc",
+        ".zprofile",
+        ".zshrc",
+        read_again_by_codex,
+    ];
+    let holds = |file: &&str| harness != Harness::Codex || *file != read_again_by_codex;
+    for file in files.into_iter().filter(holds) {
+        std::fs::write(home.join(file), &line).unwrap();
+    }
+}
+
+fn runs_the_command_of_an_extension_and_not_their_own(harness: Harness) {
+    with_a_home(|home| {
+        puts_their_own_first(home, harness);
+        runs_the_command_of_an_extension(harness);
+    });
+}
+
+fn runs_the_command_of_an_extension(harness: Harness) {
     without_the_internet(async {
         let bench = Bench::pretend(harness, false).await;
         let folder = bench.site.path("commands");
@@ -244,14 +277,14 @@ fn finds_the_command_of_an_extension(harness: Harness) {
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
-fn claude_finds_the_command_of_an_extension() {
-    finds_the_command_of_an_extension(Harness::ClaudeCode);
+fn claude_runs_the_command_of_an_extension() {
+    runs_the_command_of_an_extension_and_not_their_own(Harness::ClaudeCode);
 }
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
-fn codex_finds_the_command_of_an_extension() {
-    finds_the_command_of_an_extension(Harness::Codex);
+fn codex_runs_the_command_of_an_extension() {
+    runs_the_command_of_an_extension_and_not_their_own(Harness::Codex);
 }
 
 fn survives_a_mehd_detach_and_reattach(harness: Harness) {

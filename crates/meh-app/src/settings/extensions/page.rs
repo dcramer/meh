@@ -188,7 +188,7 @@ impl Shell {
         let commands: Vec<_> = commands
             .map(|name| {
                 let where_it_is = extensions::where_its_command_is(index, id, &name, it);
-                let about = extensions::about_command(index, id, &name);
+                let about = extensions::about_command(id);
                 (about, where_it_is, name)
             })
             .collect();

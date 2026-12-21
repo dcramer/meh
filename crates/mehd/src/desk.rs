@@ -274,7 +274,6 @@ impl Desk {
             tags: tags::automatic(),
             extensions: ExtensionsThere {
                 checked: Some(here.there()),
-                ..ExtensionsThere::default()
             },
             machine: machine::id(&home),
             wsl: pc::here(),

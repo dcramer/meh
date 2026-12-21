@@ -18,7 +18,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const AS_JSON_AT_MOST: usize = 6;
 
@@ -183,8 +183,6 @@ endpoint!(CheckExtension:
 pub struct ExtensionsThere {
     #[serde(rename = "extensions", skip_serializing_if = "Option::is_none")]
     pub checked: Option<BTreeMap<String, ExtensionThere>>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub own_commands: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -48,9 +48,22 @@ type Running = Arc<Mutex<BTreeMap<PathBuf, usize>>>;
 
 #[derive(Default)]
 pub struct Commands {
-    getting: Arc<tokio::sync::Mutex<()>>,
+    getting: Arc<Getting>,
     running: Running,
     laying: Mutex<()>,
+}
+
+#[derive(Default)]
+struct Getting {
+    any: tokio::sync::RwLock<()>,
+    each: Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Getting {
+    fn one(&self, root: &Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut each = self.each.lock().unwrap();
+        each.entry(root.to_owned()).or_default().clone()
+    }
 }
 
 struct Brought {
@@ -231,7 +244,9 @@ impl Commands {
         let gets = get(name.to_owned(), version, download.clone(), root.clone());
         let (name, runs) = (name.to_owned(), runs.to_owned());
         let gets = tokio::spawn(async move {
-            let _one = getting.lock().await;
+            let _nothing_goes = getting.any.read().await;
+            let one = getting.one(&root);
+            let _one = one.lock().await;
             gets.await?;
             Runs::begins(root, &name, &runs, &running).map_err(say)
         });
@@ -244,9 +259,10 @@ impl Commands {
         runs: &Path,
         wanted: &BTreeSet<(String, String)>,
     ) -> io::Result<()> {
-        let Ok(_nothing_comes) = self.getting.try_lock() else {
+        let Ok(_nothing_comes) = self.getting.any.try_write() else {
             return Ok(());
         };
+        self.getting.each.lock().unwrap().clear();
         let running = self.running.lock().unwrap().clone();
         keep_only(all, |folder, its| {
             let root = all.join(folder).join(its);
@@ -293,31 +309,26 @@ impl Desk {
         let Some(state) = self.heard_state() else {
             return;
         };
-        let (all, device) = (all_brought(&state), self.own());
-        let lent = all
-            .iter()
-            .filter(|(_, its)| state.lends_to(device, its.extension));
-        let lent = lent.map(|(name, _)| name.clone()).collect();
+        let device = self.own();
+        let latest = search_path::latest().map(|(_, path)| path);
+        let path = path.map(str::to_owned).or(latest).unwrap_or_default();
+        let is_better_than_none = |name: &str, its: &Brought| {
+            opened_for(&state, device, its.extension, name).is_ok()
+                || stand_in::somebodys_own(&path, name).is_none()
+        };
+        let all = all_brought(&state).into_iter();
+        let lent = all.filter(|(_, its)| state.lends_to(device, its.extension));
+        let lent = lent.filter(|(name, its)| is_better_than_none(name, its));
+        let lent = lent.map(|(name, _)| name).collect();
         let _one = self.0.commands.laying.lock().unwrap();
         let laid_out = std::env::current_exe()
             .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &lent));
         log_error("couldn't lay out commands", laid_out);
-        let latest = search_path::latest().map(|(_, path)| path);
-        if let Some(path) = path.map(str::to_owned).or(latest) {
-            let its = |name: &String| stand_in::somebodys_own(&path, name).is_some();
-            let own = all.into_keys().filter(its).collect();
-            self.set_info(|info| info.extensions.own_commands = own);
-        }
     }
 
-    pub fn with_commands(&self, path: String) -> String {
-        self.lay_out_commands(Some(&path));
-        let folder = self.stand_ins();
-        let all = std::env::split_paths(&path).chain([folder]);
-        match std::env::join_paths(all) {
-            Ok(all) => all.to_string_lossy().into_owned(),
-            Err(_) => path,
-        }
+    pub fn commands_in(&self, path: &str) -> PathBuf {
+        self.lay_out_commands(Some(path));
+        self.stand_ins()
     }
 
     pub async fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Result<Run, String> {
@@ -460,6 +471,29 @@ mod tests {
         assert!(!again.program.is_symlink());
         assert_eq!(asked.load(Ordering::SeqCst), 3);
         assert_eq!(fs::read(&elsewhere).unwrap(), b"mine");
+    }
+
+    #[tokio::test]
+    async fn one_that_never_arrives_holds_up_no_other() {
+        let (all, (url, _)) = (meh_testing::Folder::new(), listens().await);
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let never = format!("http://{}/slow", silent.local_addr().unwrap());
+        let commands = Commands::default();
+        let (root, runs) = (all.join("acme"), all.join("runs"));
+        let (slow, right) = (brought(&never, "0a".repeat(32)), brought(&url, sum()));
+        let never_comes = commands.ready("slow", &slow, &root, &runs);
+        let comes = commands.ready("acme", &right, &root, &runs);
+        tokio::select! {
+            biased;
+            _ = never_comes => panic!("nobody answered"),
+            ready = comes => assert!(ready.unwrap().program.exists()),
+        }
+        let removes = commands.remove_unused(&all.join("acme"), &runs, &BTreeSet::new());
+        removes.unwrap();
+        assert!(
+            root.join(named("slow", &slow.command, &slow.download))
+                .exists()
+        );
     }
 
     #[tokio::test]

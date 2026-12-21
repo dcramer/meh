@@ -175,6 +175,8 @@ pub struct StartSession {
     pub port: Option<u16>,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PathBuf>,
     pub instructions: String,
     #[serde(default)]
     pub tools: Value,
@@ -864,6 +866,7 @@ mod tests {
             },
             port: Some(4100),
             path: Some("/usr/bin:/bin".to_owned()),
+            commands: None,
             instructions: "Be helpful.".to_owned(),
             tools: json!([{"name": "user_notify"}]),
             servers: vec!["github".to_owned()],
@@ -1162,6 +1165,7 @@ mod tests {
                     },
                     port: Some(4100),
                     path: Some("/usr/bin".to_owned()),
+                    commands: None,
                     instructions: "Hi".to_owned(),
                     tools: json!([]),
                     servers: vec!["gh".to_owned()],

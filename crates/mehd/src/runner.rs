@@ -97,8 +97,8 @@ pub trait SessionSetup: HostCall {
     fn servers(&self, _thread: ThreadId) -> Vec<String> {
         vec![]
     }
-    fn with_commands(&self, path: String) -> String {
-        path
+    fn commands_in(&self, _path: &str) -> Option<PathBuf> {
+        None
     }
     fn skills(&self, _thread: ThreadId) -> Work<Vec<PathBuf>> {
         Box::pin(async { vec![] })

@@ -3,6 +3,7 @@ use super::{
     settings_folder, title,
 };
 use crate::{
+    commands::stand_in,
     door::Door,
     harness::{KeyCheck, OneShotShop, Probes, ProbesSet, on_device},
     install::{self, Installer, Program},
@@ -206,7 +207,12 @@ impl Agents {
         });
         let path = path.map(|(_, value)| value);
         let path = path.or_else(|| std::env::var("PATH").ok());
-        let path = path.map(|path| self.setup.with_commands(path));
+        let commands = path.as_deref();
+        let commands = commands.and_then(|path| self.setup.commands_in(path));
+        let path = match &commands {
+            Some(folder) => path.map(|path| stand_in::before(folder, &path)),
+            None => path,
+        };
         let tools = self.setup.tools();
         let instructions = self.setup.instructions(launch.thread).to_owned();
         let servers = self.setup.servers(launch.thread);
@@ -228,6 +234,7 @@ impl Agents {
             choice: launch.choice,
             port: launch.port,
             path,
+            commands,
             instructions,
             tools,
             servers,

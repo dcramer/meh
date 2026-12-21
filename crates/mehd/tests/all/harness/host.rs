@@ -89,11 +89,9 @@ impl SessionSetup for Meh {
         let skills = self.1.lock().unwrap().clone();
         Box::pin(async { skills })
     }
-    fn with_commands(&self, path: String) -> String {
-        match &*self.2.lock().unwrap() {
-            Some(folder) => format!("{path}:{}", folder.join(STAND_INS).display()),
-            None => path,
-        }
+    fn commands_in(&self, _: &str) -> Option<PathBuf> {
+        let folder = self.2.lock().unwrap();
+        folder.as_ref().map(|folder| folder.join(STAND_INS))
     }
 }
 

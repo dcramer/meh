@@ -394,12 +394,26 @@ fn nothing_leads_the_real_one_past_the_door_with_its_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_somebody_installed_there_is_the_one_that_runs() {
-    let runs = Runs::begins("/usr/bin/true".into()).await;
-    let own = runs.folder.join("bin/gh");
-    std::fs::write(&own, "#!/bin/sh\necho mine $GH_TOKEN $1\n").unwrap();
-    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(runs.fine(&["pr"]).await, "mine pr\n");
+async fn theirs_runs_only_while_mehs_has_no_sign_in() {
+    let mut runs = Runs::begins("/usr/bin/true".into()).await;
+    let app = runs.remote.app.clone();
+    let folder = runs.folder.join("theirs");
+    std::fs::create_dir(&folder).unwrap();
+    let theirs = folder.join(GH);
+    std::fs::write(&theirs, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let desk = runs.remote.desk.clone();
+    let has_ours = |path: &Path| {
+        let its = desk.commands_in(path.to_str().unwrap());
+        its.join(GH).exists()
+    };
+    let none = runs.folder.join("none");
+    meh_testing::until(async || has_ours(&folder), |ours| *ours).await;
+    app.ask(SignOutOfGitHub {}).await.unwrap();
+    meh_testing::until(async || has_ours(&folder), |ours| !ours).await;
+    assert!(has_ours(&none), "it says where to sign in");
+    sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await;
+    meh_testing::until(async || has_ours(&folder), |ours| *ours).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -573,7 +587,7 @@ async fn a_device_in_a_group_has_no_gh_at_all() {
     let runs = Runs::begins("/usr/bin/true".into()).await;
     let desk = &runs.remote.desk;
     let has_it = async || {
-        desk.with_commands("/usr/bin".to_owned());
+        desk.commands_in("/usr/bin");
         desk.home().extensions().join("bin/gh").exists()
     };
     meh_testing::until(has_it, |has_it| *has_it).await;

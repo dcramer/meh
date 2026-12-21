@@ -19,6 +19,18 @@ pub fn somebodys_own(path: &str, name: &str) -> Option<PathBuf> {
     all_in(path, name).find(|program| !is_one(program))
 }
 
+pub fn puts_it_first(folder: &Path) -> PathBuf {
+    folder.with_extension("sh")
+}
+
+pub fn before(folder: &Path, path: &str) -> String {
+    let all = std::iter::once(folder.to_owned()).chain(std::env::split_paths(path));
+    match std::env::join_paths(all) {
+        Ok(all) => all.to_string_lossy().into_owned(),
+        Err(_) => path.to_owned(),
+    }
+}
+
 fn written(mehd: &Path, name: &str) -> io::Result<String> {
     let mehd = mehd.to_string_lossy();
     let mehd = shlex::try_quote(&mehd).map_err(io::Error::other)?;
@@ -26,10 +38,11 @@ fn written(mehd: &Path, name: &str) -> io::Result<String> {
 }
 
 pub fn lay_out(folder: &Path, mehd: &Path, names: &BTreeSet<String>) -> io::Result<()> {
-    if names.is_empty() && !folder.exists() {
-        return Ok(());
-    }
     fs::create_dir_all(folder)?;
+    let its = folder.to_string_lossy();
+    let its = shlex::try_quote(&its).map_err(io::Error::other)?;
+    let first = format!("export PATH={its}:\"$PATH\"\n");
+    places(&puts_it_first(folder), &first, 0o644)?;
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -38,16 +51,20 @@ pub fn lay_out(folder: &Path, mehd: &Path, names: &BTreeSet<String>) -> io::Resu
         }
     }
     for name in names {
-        let (program, wanted) = (folder.join(name), written(mehd, name)?);
-        if fs::read_to_string(&program).is_ok_and(|now| now == wanted) {
-            continue;
-        }
-        let coming = folder.join(format!(".{name}.coming"));
-        fs::write(&coming, wanted)?;
-        fs::set_permissions(&coming, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&coming, &program)?;
+        places(&folder.join(name), &written(mehd, name)?, 0o755)?;
     }
     Ok(())
+}
+
+fn places(file: &Path, wanted: &str, mode: u32) -> io::Result<()> {
+    if fs::read_to_string(file).is_ok_and(|now| now == wanted) {
+        return Ok(());
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let coming = file.with_file_name(format!(".{name}.coming"));
+    fs::write(&coming, wanted)?;
+    fs::set_permissions(&coming, fs::Permissions::from_mode(mode))?;
+    fs::rename(&coming, file)
 }
 
 #[cfg(test)]
@@ -63,7 +80,7 @@ mod tests {
         let all = meh_testing::Folder::new();
         let folder = all.join("bin");
         lay_out(&folder, Path::new("mehd"), &named(&[])).unwrap();
-        assert!(!folder.exists());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         lay_out(&folder, Path::new("/a b/mehd"), &named(&["gh", "sentry"])).unwrap();
         let said = fs::read_to_string(folder.join("sentry")).unwrap();
         assert!(said.ends_with("exec '/a b/mehd' command sentry \"$@\"\n"));
@@ -75,7 +92,24 @@ mod tests {
     }
 
     #[test]
-    fn one_that_is_there_already_wins_and_a_stand_in_never_does() {
+    fn a_stand_in_comes_first_also_after_a_startup_file_put_another_there() {
+        let all = meh_testing::Folder::new();
+        let folder = all.join("a b/bin");
+        lay_out(&folder, Path::new("mehd"), &named(&["gh"])).unwrap();
+        let path = before(&folder, "/usr/bin:/bin");
+        assert_eq!(path, format!("{}:/usr/bin:/bin", folder.display()));
+        let its = "PATH=/own:$PATH; . \"$1\"; printf %s \"$PATH\"";
+        let said = std::process::Command::new("/bin/sh")
+            .args(["-c", its, "sh"])
+            .arg(puts_it_first(&folder))
+            .env("PATH", "/usr/bin")
+            .output();
+        let said = String::from_utf8(said.unwrap().stdout).unwrap();
+        assert_eq!(said, format!("{}:/own:/usr/bin", folder.display()));
+    }
+
+    #[test]
+    fn a_stand_in_is_never_taken_for_somebodys_own() {
         let all = meh_testing::Folder::new();
         let folders = ["bin", "another/bin", "own"].map(|name| all.join(name));
         let [ours, another, own] = &folders;

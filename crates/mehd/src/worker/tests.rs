@@ -514,6 +514,7 @@ impl Catalog for Fake {
             choice: launch.choice,
             port: launch.port,
             path: None,
+            commands: None,
             instructions: String::new(),
             tools: serde_json::Value::Null,
             servers: vec![],

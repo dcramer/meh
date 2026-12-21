@@ -245,6 +245,7 @@ impl InRoom {
     fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
         let opened = self.door()?;
         spec.path = spec.path.map(|path| self.path(path));
+        spec.commands = None;
         spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
         let models = self.gives_models(&spec).map_err(said)?;
         spec.told = opened.door.tells(models.as_deref());

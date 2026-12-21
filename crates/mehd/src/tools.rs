@@ -663,11 +663,8 @@ impl SessionSetup for Arc<Tools> {
         desk.mcp_servers(thread)
     }
 
-    fn with_commands(&self, path: String) -> String {
-        match self.desk() {
-            Ok(desk) => desk.with_commands(path),
-            Err(_) => path,
-        }
+    fn commands_in(&self, path: &str) -> Option<PathBuf> {
+        Some(self.desk().ok()?.commands_in(path))
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {

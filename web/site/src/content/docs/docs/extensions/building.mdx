@@ -754,7 +754,7 @@ meh fills in these in `env` and `files`, for this run only:
   encrypted, so it refuses `https://` to them. From the gateway on it's always `https`. A tool that uses `${SOCKET}` keeps its `https://`
   addresses.
 - **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
-- **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
+- **meh's `acme` runs, not the device's own.** Agents only get that one, with its own sign-in, while yours is off or signed out.
 - **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
 - **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
 - **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.

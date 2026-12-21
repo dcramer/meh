@@ -564,6 +564,7 @@ fn a_session(its: &Sandboxed) -> StartSession {
         },
         port: None,
         path: None,
+        commands: None,
         instructions: String::new(),
         tools: Value::Null,
         servers: vec![],

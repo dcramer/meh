@@ -14,6 +14,7 @@ use crate::{
         self, Asks, Inspected, Looks, NotStarted, Reply,
         sessions::{Search, starts_with},
     },
+    commands::stand_in,
     install::npm::{Package, Setup},
     processes::Environment,
     runner::{SignInSpec, StartSession},
@@ -38,6 +39,7 @@ use tokio::sync::Mutex;
 
 const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
 const HOME: &str = "CLAUDE_CONFIG_DIR";
+const BEFORE_EACH_COMMAND: &str = "CLAUDE_ENV_FILE";
 const ONE_SHOT_IDLE: Duration = Duration::from_secs(15);
 const BY_SESSION: [&str; 5] = ["file-history", "session-env", "tasks", "todos", "debug"];
 const OTHER_WAYS_IN: [&str; 12] = [
@@ -440,6 +442,11 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
+            let mut environment = environment;
+            if let Some(commands) = &spec.commands {
+                let first = stand_in::puts_it_first(commands).display().to_string();
+                environment.insert(BEFORE_EACH_COMMAND.to_owned(), first);
+            }
             let Some(sidecar_spec) = &spec.sidecar else {
                 return Ok(LiveStart::Failed(
                     "Claude Code needs its sidecar".to_owned(),

@@ -441,6 +441,9 @@ impl LiveHarness for Live {
                         .await?
                 }
             });
+            if let (Some(_), Some(path)) = (&spec.commands, path) {
+                more.extend(session::keeps_the_path(path));
+            }
             let mut process = session::spawn(
                 &spec.program.path,
                 &spec.sign_in,

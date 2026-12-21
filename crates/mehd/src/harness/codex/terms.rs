@@ -63,7 +63,7 @@ pub const RULES: Rules = &[
     ),
 ];
 
-pub const SETTINGS: [&str; 8] = [
+pub const SETTINGS: [&str; 9] = [
     "features.plugins",
     "hooks.PostToolUse",
     "hooks.state",
@@ -72,6 +72,7 @@ pub const SETTINGS: [&str; 8] = [
     "model_catalog_json",
     "openai_base_url",
     "cli_auth_credentials_store",
+    "shell_environment_policy.set.PATH",
 ];
 
 #[cfg(test)]

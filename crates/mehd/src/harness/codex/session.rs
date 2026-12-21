@@ -320,6 +320,11 @@ fn mehs_own(reply: &Value) -> impl Iterator<Item = &Value> {
     listed(reply, "hooks").filter(|hook| hook["source"] == "sessionFlags")
 }
 
+pub fn keeps_the_path(path: &str) -> [String; 2] {
+    let its = format!("shell_environment_policy.set.PATH={}", json!(path));
+    ["-c".to_owned(), its]
+}
+
 const NO_PLUGINS: [&str; 2] = ["-c", "features.plugins=false"];
 
 pub fn spawn(

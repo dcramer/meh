@@ -1,6 +1,6 @@
 use super::plumbing::{Thread, outside};
 use crate::{
-    commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies, stand_in},
+    commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies},
     problem::Result,
 };
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -12,10 +12,6 @@ use std::{
 const IS_SLOW_AFTER: Duration = Duration::from_secs(3);
 
 pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
-    let path = std::env::var("PATH").unwrap_or_default();
-    if let Some(own) = stand_in::somebodys_own(&path, &name) {
-        return Err(Command::new(own).args(args).exec().into());
-    }
     let thread = Thread::of_this_process().ok_or_else(outside)?;
     let around = Around::of(|name| std::env::var(name).ok());
     let asked = json!(AskToRun {
