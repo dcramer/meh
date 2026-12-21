@@ -4,14 +4,14 @@ import UserNotifications
 @main
 struct MehApp: App {
     @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
-    @State private var gateway = Gateway(home: Gateway.home)
-    @State private var leaving: Task<Void, Never>?
+    @State private var gateway: Gateway
     @Environment(\.scenePhase) private var phase
-
-    private static let staysAwake: TimeInterval = 20
 
     init() {
         Theme.keepTheChoiceOfBefore()
+        let gateway = Gateway(home: Gateway.home)
+        _gateway = State(initialValue: gateway)
+        Notifications.shared.start(gateway: gateway)
     }
 
     var body: some Scene {
@@ -19,14 +19,13 @@ struct MehApp: App {
             Root(shot: Shot.asked)
                 .environment(gateway)
                 .onAppear {
-                    Notifications.shared.watch(gateway)
                     Drive.opened = { gateway.heard(link: $0) }
                     Drive.start()
                 }
                 .onOpenURL { url in gateway.heard(link: url) }
                 .onChange(of: phase, initial: Shot.asked != nil) {
                     if phase.isInFront {
-                        leaving?.cancel()
+                        gateway.awake.isInFront()
                         gateway.sayZone()
                         Task { await gateway.lock.isBack() }
                         gateway.speech.front()
@@ -37,7 +36,8 @@ struct MehApp: App {
                     if phase == .background, !phase.isInFront {
                         gateway.lock.leaves()
                         gateway.speech.back()
-                        leave()
+                        gateway.tell(["ask": "leaving"])
+                        gateway.awake.stays(for: gateway)
                     }
                 }
         }
@@ -46,25 +46,6 @@ struct MehApp: App {
 
 extension ScenePhase {
     var isInFront: Bool { self == .active || Shot.asked != nil }
-}
-
-extension MehApp {
-    private func leave() {
-        let app = UIApplication.shared
-        let awake = app.beginBackgroundTask(withName: "leaving")
-        let gateway = gateway
-        leaving?.cancel()
-        leaving = Task {
-            _ = try? await gateway.ask(["ask": "leaving"])
-            let left = min(Self.staysAwake, max(0, app.backgroundTimeRemaining - 5))
-            try? await Task.sleep(for: .seconds(left))
-            if !Task.isCancelled {
-                _ = try? await gateway.ask(["ask": "falls_asleep"])
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-            app.endBackgroundTask(awake)
-        }
-    }
 }
 
 final class Delegate: NSObject, UIApplicationDelegate {

@@ -10,19 +10,36 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: [String]] = [:]
-    @ObservationIgnored private var opensToAnswer = false
+    @ObservationIgnored private var opensToAnswer = true
 
     private static let own = "own words"
 
-    func watch(_ gateway: Gateway) {
+    func start(gateway: Gateway) {
         self.gateway = gateway
+        watch(gateway)
+        recallChoices()
+    }
+
+    private func recallChoices() {
+        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable [weak self] delivered in
+            let asking = delivered.map(\.request.content).filter { !$0.categoryIdentifier.isEmpty }
+            let choices = asking.map { ($0.categoryIdentifier, $0.userInfo["choices"] as? [String] ?? []) }
+            Task { @MainActor [weak self] in
+                guard let self, !choices.isEmpty else { return }
+                kinds.merge(choices) { newest, _ in newest }
+                offerAnswers()
+            }
+        }
+    }
+
+    private func watch(_ gateway: Gateway) {
         gateway.alerted = { [weak self] alert in self?.post(alert) }
         withObservationTracking {
             _ = gateway.waiting
             _ = gateway.standing
             _ = gateway.unread
             _ = gateway.lock.isOffered
-            _ = gateway.lock.isOn
+            _ = gateway.lock.mayBeOn
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.badge()
@@ -43,8 +60,8 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     }
 
     private func followLock() {
-        guard let gateway, gateway.lock.isOn != opensToAnswer else { return }
-        opensToAnswer = gateway.lock.isOn
+        guard let gateway, gateway.lock.mayBeOn != opensToAnswer else { return }
+        opensToAnswer = gateway.lock.mayBeOn
         offerAnswers()
     }
 
@@ -121,6 +138,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
             ask["question"] = question
             gateway.tell(ask)
+            if UIApplication.shared.applicationState == .background { gateway.awake.stays(for: gateway) }
         } else {
             wanted = threads.count == 1 ? .thread(thread) : .notifications
         }

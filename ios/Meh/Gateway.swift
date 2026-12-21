@@ -319,6 +319,7 @@ final class Gateway {
     private(set) var skillsHeard = 0
     let speech: Speech
     let lock = Lock()
+    let awake = Awake()
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?

@@ -480,6 +480,7 @@ impl Phone {
             lock: Lock::load(lock::file(&home)),
             told_lock: None,
             asked_while_locked: Vec::new(),
+            answered_early: Vec::new(),
             home,
             mock: None,
             ear: ear.clone(),
@@ -594,12 +595,20 @@ fn around(look: Look) -> Around {
     }
 }
 
+struct FromOutside {
+    id: Option<u64>,
+    thread: ThreadId,
+    question: Option<QuestionId>,
+    text: String,
+}
+
 struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
     told_lock: Option<Value>,
     asked_while_locked: Vec<Asked>,
+    answered_early: Vec<FromOutside>,
     home: PathBuf,
     mock: Option<Mock>,
     ear: Ear,
@@ -917,13 +926,42 @@ impl Actor {
         self.reply(id, Err(format!("{what}: {why}")));
     }
 
-    fn answer_from_outside(
-        &mut self,
-        id: Option<u64>,
-        thread: ThreadId,
-        question: Option<QuestionId>,
-        text: String,
-    ) {
+    fn wakes(&mut self) {
+        if let Some(link) = &self.board.link {
+            link.look_again();
+            self.news.get_or_insert_with(|| link.follow());
+        }
+    }
+
+    fn answer_from_outside(&mut self, answer: FromOutside) {
+        if self.has_synced && self.news.is_some() {
+            return self.send_from_outside(answer);
+        }
+        self.wakes();
+        self.put_back(&answer.thread.to_string(), &answer.text);
+        self.answered_early.push(answer);
+    }
+
+    fn send_answered_early(&mut self) {
+        for answer in std::mem::take(&mut self.answered_early) {
+            let key = answer.thread.to_string();
+            let before = self.drafts.typed.get(&key).cloned();
+            self.take(&key, &answer.text, true);
+            if self.drafts.typed.get(&key) == before.as_ref() {
+                self.reply(answer.id, Ok(Value::Null));
+            } else {
+                self.send_from_outside(answer);
+            }
+        }
+    }
+
+    fn send_from_outside(&mut self, answer: FromOutside) {
+        let FromOutside {
+            id,
+            thread,
+            question,
+            text,
+        } = answer;
         let listed = self.board.index.threads.get(&thread);
         let asks = listed.and_then(|it| it.summary.question);
         let Some(question) = question.filter(|it| asks == Some(*it)) else {
@@ -1199,10 +1237,11 @@ impl Actor {
         self.offers = Offers::default();
         self.history = None;
         self.loads_history = false;
-        for asked in std::mem::take(&mut self.asked_while_locked) {
-            if asked.id.is_some() {
-                self.reply(asked.id, Err("This phone left its gateway".into()));
-            }
+        let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
+        let early = std::mem::take(&mut self.answered_early).into_iter();
+        let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
+        for id in ids.filter(Option::is_some) {
+            self.reply(id, Err("This phone left its gateway".into()));
         }
     }
 
@@ -1315,6 +1354,7 @@ impl Actor {
                 }
                 if is_back {
                     self.copies.is_back(&self.board.index);
+                    self.send_answered_early();
                 }
                 if let Some(link) = &self.board.link {
                     self.copies.keep_up(link, &self.board.index);
@@ -1527,10 +1567,7 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::InFront) {
-            if let Some(link) = &self.board.link {
-                link.look_again();
-                self.news.get_or_insert_with(|| link.follow());
-            }
+            self.wakes();
             (self.in_front, self.dirty) = (true, true);
             self.lock.is_back(now_ms());
             self.tell_lock();
@@ -1651,7 +1688,12 @@ impl Actor {
                 thread,
                 question,
                 text,
-            } => self.answer_from_outside(id, thread, question, text),
+            } => self.answer_from_outside(FromOutside {
+                id,
+                thread,
+                question,
+                text,
+            }),
             Ask::Blob { blob } => self.blob(id, &blob),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
@@ -2423,6 +2465,7 @@ mod tests {
             Outbox::open(outbox::folder(&home)),
             Answers::open(answers::file(&home), now_ms()),
         );
+        let news = Some(link.follow());
         board.connects(link);
         board.hears(News::All {
             index: Box::default(),
@@ -2434,6 +2477,7 @@ mod tests {
             lock: Lock::load(lock::file(&home)),
             told_lock: None,
             asked_while_locked: Vec::new(),
+            answered_early: Vec::new(),
             home: home.clone(),
             mock: None,
             ear: ear.clone(),
@@ -2451,7 +2495,7 @@ mod tests {
             has_synced: true,
             cached_view: None,
             last_cached: None,
-            news: None,
+            news,
             page,
             waiting: None,
             copies,
@@ -3734,6 +3778,70 @@ mod tests {
         assert_eq!(bench.typed(&key), Some("No"), "one at a time");
         bench.happens();
         assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));
+    }
+
+    #[test]
+    fn an_answer_to_a_phone_that_sleeps_wakes_it_and_waits_until_its_back() {
+        let mut bench = bench();
+        let _inside = bench._runtime.handle().clone();
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
+        bench.ask(json!({"ask": "in_back"}));
+        bench.ask(json!({"ask": "falls_asleep"}));
+        bench.ask(answers(thread, question, "Yes"));
+        assert!(bench.actor.news.is_some(), "it listens again");
+        assert!(!bench.actor.board.answers().is_going(question));
+        let index = Box::new(bench.actor.board.index.clone());
+        bench.actor.told(Told::News(News::All { index }));
+        assert!(bench.actor.board.answers().is_going(question));
+    }
+
+    fn just_started() -> (Bench, ThreadId, QuestionId, Told) {
+        let mut bench = bench();
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
+        let index = Box::new(bench.actor.board.index.clone());
+        bench.actor.board.hears(News::All {
+            index: Box::default(),
+        });
+        bench.actor.has_synced = false;
+        bench.actor.standing = Standing::Connecting;
+        (bench, thread, question, Told::News(News::All { index }))
+    }
+
+    #[test]
+    fn an_answer_to_a_phone_that_just_started_goes_once_it_knows_the_question() {
+        let (mut bench, thread, question, all) = just_started();
+        let key = thread.to_string();
+        bench.ask(answers(thread, question, "Yes"));
+        assert!(!bench.heard().iter().any(|said| said["heard"] == "reply"));
+        let kept = Drafts::load(&drafts::file(&bench.home));
+        assert_eq!(kept.typed[&key], "Yes", "it's kept if the phone stops here");
+        bench.actor.told(Told::Offline("no network".into()));
+        assert!(!bench.actor.board.answers().is_going(question));
+        bench.actor.told(all);
+        assert!(bench.actor.board.answers().is_going(question));
+        assert_eq!(bench.typed(&key), None);
+    }
+
+    #[test]
+    fn an_answer_that_waited_is_yours_to_send_if_its_no_longer_asked_or_you_changed_it() {
+        let (mut bench, thread, _, all) = just_started();
+        let key = thread.to_string();
+        bench.ask(answers(thread, QuestionId::made_at(9), "Yes"));
+        bench.actor.told(all);
+        assert_eq!(bench.typed(&key), Some("Yes"));
+        let heard = bench.heard();
+        let reply = heard.iter().find(|said| said["heard"] == "reply");
+        assert!(reply.expect("a reply")["error"].is_string());
+
+        let (mut bench, thread, question, all) = just_started();
+        let key = thread.to_string();
+        bench.ask(answers(thread, question, "Yes"));
+        bench.ask(json!({"ask": "draft", "key": key, "text": "No"}));
+        bench.actor.told(all);
+        assert!(!bench.actor.board.answers().is_going(question));
+        assert_eq!(bench.typed(&key), Some("No"));
     }
 
     #[test]
