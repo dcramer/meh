@@ -255,11 +255,7 @@ pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Optio
     session.access().filter(|_| is_its).map(str::to_owned)
 }
 
-pub fn waits_to_be_renewed(view: &View, whose: Whose) -> bool {
-    held(view.secrets(), whose).is_some_and(|(_, session)| session.needs_renewing())
-}
-
-fn can_come_back(view: &View, whose: Whose) -> bool {
+pub fn can_come_back(view: &View, whose: Whose) -> bool {
     let held = held(view.secrets(), whose);
     let mine = view.mine::<State>();
     held.is_some_and(|(_, session)| {

@@ -147,6 +147,21 @@ async fn the_gateway_adds_the_token_and_nobody_gets_to_see_it() {
 }
 
 #[tokio::test]
+async fn a_token_sent_as_a_password_is_hidden_in_both_forms() {
+    let runs = Runs::with(with_commands("1.0.0", |ours| {
+        ours["account"]["hosts"]["acme.dev"] = json!("Basic you");
+    }));
+    let runs = runs.await;
+    let encoded = "eW91OmFjY2Vzcy0x";
+    let says = format!("Basic {encoded} is access-1");
+    runs.acme.says(THINGS, 200, None, says);
+    let hidden = "Basic **************** is ********".to_owned();
+    assert_eq!(runs.gets(THINGS).await, (200, hidden));
+    let sent = runs.acme.asked().pop().unwrap();
+    assert_eq!(sent.authorization, Some(format!("Basic {encoded}")));
+}
+
+#[tokio::test]
 async fn it_goes_to_the_hosts_of_the_account_and_never_to_the_servers() {
     let mut package = with_commands("1.0.0", |ours| {
         ours["account"]["hosts"]["mcp.acme.dev"] = json!("Bearer");

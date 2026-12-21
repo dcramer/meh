@@ -121,8 +121,10 @@ fn asks(view: &View, worker: DeviceId, asked: &AskThroughDoor, at: &Url) -> Allo
     let word = may(view, worker, asked)?;
     let whose = Whose::Extension(asked.extension);
     let host = at.host_str().unwrap_or_default();
+    let can_come_back = sign_ins::can_come_back(view, whose);
     let value = sign_ins::token(&view.index().state, view.secrets(), whose);
-    let value = value.ok_or_else(|| match sign_ins::waits_to_be_renewed(view, whose) {
+    let value = value.filter(|_| can_come_back);
+    let value = value.ok_or_else(|| match can_come_back {
         true => format!("meh couldn't renew your sign-in to {host}. Run it again"),
         false => format!("{host} wants you to sign in to it again in meh"),
     })?;
@@ -293,7 +295,7 @@ async fn sends(
     let ask = http
         .request(method, at.clone())
         .headers(headers)
-        .header(AUTHORIZATION, format!("{} {}", token.word, token.value));
+        .header(AUTHORIZATION, token.header());
     let ask = match body {
         Some(body) => ask.body(body),
         None => ask,
@@ -313,7 +315,7 @@ fn back(
 ) -> Response {
     let status = answer.status();
     let mut headers = without(answer.headers(), &NEVER_BACK);
-    let hides = Replacing::secret(&token.value);
+    let hides = Replacing::secrets(token.as_its_sent());
     for value in headers.values_mut() {
         if let Ok(clean) = HeaderValue::from_bytes(&hides.whole(value.as_bytes())) {
             *value = clean;

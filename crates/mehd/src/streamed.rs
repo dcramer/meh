@@ -14,7 +14,7 @@ const ITS_PORT: &str = ":443";
 
 #[derive(Clone, Debug, Default)]
 pub struct Replacing {
-    secret: Vec<u8>,
+    secrets: Vec<Vec<u8>>,
     over_http: Vec<String>,
     held: Vec<u8>,
 }
@@ -35,9 +35,12 @@ impl Is {
 }
 
 impl Replacing {
-    pub fn secret(secret: &str) -> Self {
+    pub fn secrets(all: impl IntoIterator<Item = String>) -> Self {
+        let all = all.into_iter().filter(|secret| !secret.is_empty());
+        let mut secrets: Vec<_> = all.map(String::into_bytes).collect();
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         Self {
-            secret: secret.into(),
+            secrets,
             ..Self::default()
         }
     }
@@ -50,7 +53,7 @@ impl Replacing {
     }
 
     fn is_nothing(&self) -> bool {
-        self.secret.is_empty() && self.over_http.is_empty()
+        self.secrets.is_empty() && self.over_http.is_empty()
     }
 
     pub fn whole(&self, text: &[u8]) -> Vec<u8> {
@@ -71,7 +74,7 @@ impl Replacing {
 
     fn may_begin(&self, byte: u8) -> bool {
         let is_a_scheme = !self.over_http.is_empty() && byte.eq_ignore_ascii_case(&HTTPS[0]);
-        is_a_scheme || self.secret.first() == Some(&byte)
+        is_a_scheme || self.secrets.iter().any(|secret| secret[0] == byte)
     }
 
     fn goes_through(&mut self, is_the_end: bool) -> Vec<u8> {
@@ -100,19 +103,22 @@ impl Replacing {
     }
 
     fn begins(&self, rest: &[u8], is_the_end: bool) -> Is {
-        match self.is_the_secret(rest, is_the_end) {
+        match self.is_a_secret(rest, is_the_end) {
             Is::Another => self.is_an_address(rest, is_the_end),
             found => found,
         }
     }
 
-    fn is_the_secret(&self, rest: &[u8], is_the_end: bool) -> Is {
-        let length = self.secret.len();
-        match length > 0 {
-            true if rest.starts_with(&self.secret) => Is::Whole(length, vec![b'*'; length]),
-            true if self.secret.starts_with(rest) => Is::cut_off(is_the_end),
-            _ => Is::Another,
+    fn is_a_secret(&self, rest: &[u8], is_the_end: bool) -> Is {
+        for secret in &self.secrets {
+            if rest.starts_with(secret) {
+                return Is::Whole(secret.len(), vec![b'*'; secret.len()]);
+            }
+            if secret.starts_with(rest) && !is_the_end {
+                return Is::MaybeMore;
+            }
         }
+        Is::Another
     }
 
     fn is_an_address(&self, rest: &[u8], is_the_end: bool) -> Is {
@@ -300,12 +306,26 @@ mod tests {
 
     #[test]
     fn a_secret_is_gone_wherever_its_cut_and_nothing_gets_longer() {
-        let replacing = Replacing::secret("sntrysecret");
+        let replacing = Replacing::secrets(["sntrysecret".to_owned()]);
         for (said, left) in [
             ("a sntrysecret b", "a *********** b"),
             ("sntrysntrysecret", "sntry***********"),
             ("sntrysecre", "sntrysecre"),
             ("", ""),
+        ] {
+            assert_eq!(cut_everywhere(&replacing, said), left);
+        }
+    }
+
+    #[test]
+    fn of_several_secrets_the_longest_goes_first() {
+        let all = ["", "key", "keyring", "ring"].map(str::to_owned);
+        let replacing = Replacing::secrets(all);
+        for (said, left) in [
+            ("keyring", "*******"),
+            ("a keyrin b", "a ***rin b"),
+            ("keyri", "***ri"),
+            ("kering ke", "ke**** ke"),
         ] {
             assert_eq!(cut_everywhere(&replacing, said), left);
         }
@@ -345,7 +365,7 @@ mod tests {
 
     #[test]
     fn what_cant_be_part_of_one_isnt_held_back() {
-        let mut replacing = Replacing::secret("secret");
+        let mut replacing = Replacing::secrets(["secret".to_owned()]);
         assert_eq!(replacing.more(b"data: 1\n\n"), b"data: 1\n\n");
         assert_eq!(replacing.more(b"data: sec"), b"data: ");
         assert_eq!(replacing.more(b"ond\n\n"), b"second\n\n");
