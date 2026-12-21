@@ -195,16 +195,15 @@ pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
 }
 
 fn behind_with(view: &View, of: Harness) -> Vec<DeviceId> {
-    let newest = view.index().newest_agents.get(of.name());
-    let newest = newest.and_then(|its| its.version.parse::<Version>().ok());
-    let workers = view.index().workers.iter().filter(|(_, info)| info.online);
-    let behind = workers.filter(|(_, info)| {
-        let has = info.agents.versions.get(of.name());
-        let has = has.filter(|its| !its.is_given);
-        let has = has.and_then(|its| its.version.parse::<Version>().ok());
-        has.zip(newest).is_some_and(|(has, newest)| has < newest)
-    });
-    behind.map(|(id, _)| *id).collect()
+    let index = view.index();
+    let workers = index.workers.keys().copied();
+    let can_update = |id: &DeviceId| {
+        index
+            .device(*id)
+            .agent(of)
+            .is_some_and(|its| its.can_update)
+    };
+    workers.filter(can_update).collect()
 }
 
 pub async fn update(gateway: &Gateway, caller: &Caller, of: Harness) -> BTreeMap<DeviceId, String> {
@@ -391,10 +390,19 @@ mod tests {
         let bench = Bench::new().await;
         bench.is_out(Version::new(0, 201, 0));
         let (mut old, _new) = (bench.worker(2, "0.200.0"), bench.worker(3, "0.201.0"));
+        let _unknown = bench.worker(4, "nightly");
         let gateway = bench.gateway.clone();
         bench.looks().await;
         let behind = gateway.with(|core| behind_with(&core.view(), CODEX));
         assert_eq!(behind.len(), 1);
+        let index = gateway.index();
+        for id in index.workers.keys() {
+            let shown = index
+                .device(*id)
+                .agent(CODEX)
+                .is_some_and(|its| its.can_update);
+            assert_eq!(shown, behind.contains(id), "the apps offer what it does");
+        }
         let updating = tokio::spawn({
             let gateway = gateway.clone();
             async move {

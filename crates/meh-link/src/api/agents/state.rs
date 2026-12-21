@@ -101,7 +101,9 @@ impl AgentState {
         let read = |version: &str| version.parse::<Version>().ok();
         let is_behind = |its: &AgentVersion| {
             let newest = newest.and_then(|its| read(&its.version));
-            newest.is_some_and(|newest| read(&its.version) < Some(newest))
+            read(&its.version)
+                .zip(newest)
+                .is_some_and(|(has, newest)| has < newest)
         };
         let behind = its.filter(|its| is_behind(its));
         Self {
