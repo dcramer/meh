@@ -385,6 +385,7 @@ impl Mock {
                     turns,
                     below: vec![],
                     by_profile,
+                    time: vec![],
                 })
             }
             GetLoad::NAME => {

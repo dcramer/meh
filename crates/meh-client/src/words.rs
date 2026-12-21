@@ -79,6 +79,15 @@ pub fn span(ms: u64) -> String {
     }
 }
 
+pub fn spent(ms: u64) -> String {
+    match ms {
+        _ if ms < MINUTE => format!("{}s", ms / 1000),
+        _ if ms < HOUR => format!("{}m", ms / MINUTE),
+        _ if ms < DAY => format!("{}h {:02}m", ms / HOUR, ms % HOUR / MINUTE),
+        _ => format!("{}d {}h", ms / DAY, ms % DAY / HOUR),
+    }
+}
+
 pub fn bytes(n: u64) -> String {
     let (mut size, mut unit) = (n as f64, "bytes");
     for next in ["KB", "MB", "GB", "TB"] {
@@ -276,6 +285,12 @@ mod tests {
         };
         index.models.insert(id, models);
         index.profile(id, now).into_owned()
+    }
+
+    #[test]
+    fn time_spent_is_as_exact_as_its_short() {
+        let all = [40, 8 * 60, 72 * 60, 50 * 3600 + 59].map(|seconds| spent(seconds * 1000));
+        assert_eq!(all, ["40s", "8m", "1h 12m", "2d 2h"]);
     }
 
     #[test]

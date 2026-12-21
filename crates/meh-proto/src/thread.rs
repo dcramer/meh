@@ -1,9 +1,11 @@
 mod now;
+mod pace;
 mod status;
 mod stored;
 mod trail;
 
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
+pub use pace::{Pace, Rest, UnderWay};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
 pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Trail};
@@ -123,6 +125,8 @@ pub struct Summary {
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
+    #[serde(default, skip_serializing_if = "Pace::is_plain")]
+    pub pace: Pace,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +205,7 @@ impl Summary {
             unread: None,
             unread_because: None,
             shown_unread: None,
+            pace: Pace::default(),
         })
     }
 
@@ -367,6 +372,7 @@ impl Summary {
             }
             _ => {}
         }
+        self.pace.follow(event);
         self.seq = event.seq;
         let is_silent = match &event.kind {
             EventKind::Pinned { .. }

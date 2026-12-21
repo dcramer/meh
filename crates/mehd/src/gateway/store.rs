@@ -34,7 +34,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 31] = [
+const STEPS: [Step; 32] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -126,6 +126,7 @@ const STEPS: [Step; 31] = [
     Step::Sql(exports::GOES_TO),
     Step::Sql(threads::TRAILS),
     Step::Sql(devices::measured::CPU_AND_OWN),
+    Step::Sql(usage::RESTS),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -361,7 +362,7 @@ mod tests {
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
-                "0b649f18", "a12db7f8", "5e2c5fdf",
+                "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -461,6 +462,21 @@ mod tests {
         let said = "SELECT count(*) FROM measured, moments";
         let said: i64 = store.fast.0.query_row(said, [], |row| row.get(0)).unwrap();
         assert_eq!(said, 0);
+    }
+
+    #[test]
+    fn a_gateway_from_before_turns_said_when_they_rested_asks_for_them_all_again() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..31]).unwrap();
+        let its = "INSERT INTO used_from VALUES (1, 'worker', 'ledger', 7);
+             INSERT INTO used (ended_ms, thread, seq, model, chose, source, project, profile,
+                 began_ms, ended, input, output, cache_read, cache_write)
+             VALUES (9, 't', 5, 'big', 'big', 1, 'p', 'p', 1, 'finished', 1, 1, 0, 0);";
+        db.execute_batch(its).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let its = "SELECT had, by_itself, rests FROM used_from, used";
+        let its: (i64, bool, String) = db.query_row(its, [], |row| row.try_into()).unwrap();
+        assert_eq!(its, (0, false, "[]".into()));
     }
 
     #[test]

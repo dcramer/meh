@@ -105,6 +105,7 @@ async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
     let named = used.below.iter().find_map(|below| below.title.as_deref());
     assert_eq!(named, Some("one"));
     assert_eq!(used.turns.len(), 1);
+    assert!(!used.time.is_empty());
     let its = |usage: &Usage| usage.total();
     let all: u64 = used.by_profile.values().map(its).sum();
     let apart = used

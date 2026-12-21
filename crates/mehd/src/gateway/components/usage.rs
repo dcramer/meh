@@ -1,4 +1,5 @@
 mod requests;
+mod time;
 
 use crate::{
     aside::Aside,
@@ -12,6 +13,7 @@ use meh_proto::{
     event::Usage,
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
+    thread::UnderWay,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::{
@@ -22,6 +24,7 @@ use std::{
 };
 
 pub use requests::routes;
+use time::Past;
 
 const MOST_AT_ONCE: u64 = 1 << 50;
 const READINGS_APART_MS: u64 = 15 * 60 * 1000;
@@ -91,6 +94,10 @@ pub const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
      ALTER TABLE each_used RENAME TO used;
      CREATE INDEX used_by_turn ON used (thread, seq);
      CREATE INDEX used_by_parent ON used (parent) WHERE parent IS NOT NULL;";
+
+pub const RESTS: &str = "ALTER TABLE used ADD COLUMN by_itself INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE used ADD COLUMN rests TEXT NOT NULL DEFAULT '[]';
+     UPDATE used_from SET had = 0;";
 
 macro_rules! below {
     () => {
@@ -239,6 +246,34 @@ impl Book {
         })
     }
 
+    pub fn turns_with_those_below(&self, thread: ThreadId) -> Kept<Vec<Past>> {
+        self.reads.with(|db| {
+            let mut query = db.prepare_cached(concat!(
+                below!(),
+                "SELECT thread, began_ms, ended_ms, by_itself, rests
+                 FROM used WHERE thread = ?1 OR thread IN (SELECT id FROM below)
+                 GROUP BY thread, seq ORDER BY ended_ms"
+            ))?;
+            let mut rows = query.query([thread.to_string()])?;
+            let mut found = vec![];
+            while let Some(row) = rows.next()? {
+                let past = || {
+                    Ok(Past {
+                        thread: id(row, 0)?,
+                        ended_ms: count(row, 2)?,
+                        turn: UnderWay {
+                            began_ms: count(row, 1)?,
+                            by_itself: row.get(3)?,
+                            rests: db::parse(&row.get::<_, String>(4)?)?,
+                        },
+                    })
+                };
+                found.extend(db::unless_unread("used", past())?);
+            }
+            Ok(found)
+        })
+    }
+
     pub fn devices(&self) -> Kept<BTreeSet<DeviceId>> {
         self.reads.with(|db| {
             let mut query = db.prepare_cached("SELECT DISTINCT worker FROM used_from")?;
@@ -341,8 +376,10 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
         .execute(params![thread, capped(turn.seq)])?;
     let mut insert = db.prepare_cached(
         "INSERT INTO used (ended_ms, thread, seq, model, chose, effort, parent, source, project,
-             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
+             by_itself, rests)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, ?19)",
     )?;
     for (model, usage) in turn.by_model() {
         insert.execute(params![
@@ -363,6 +400,8 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
             capped(usage.cache_read),
             capped(usage.cache_write),
             usage.cost_micros.map(capped),
+            turn.by_itself,
+            db::json(&turn.rests),
         ])?;
     }
     Ok(())
@@ -399,6 +438,7 @@ mod tests {
         event::ModelChoice,
         id::{ProjectId, ThreadId},
         tally::Tally,
+        thread::Rest,
     };
     use meh_testing::Folder;
 
@@ -442,6 +482,8 @@ mod tests {
                 ended_ms,
                 end: Ended::Finished,
                 usage: usage.into(),
+                by_itself: false,
+                rests: vec![],
             }
         }
 
@@ -524,6 +566,41 @@ mod tests {
         assert_eq!(below(top), [(child, output(34)), (grandchild, output(4))]);
         assert_eq!(below(child), [(grandchild, output(4))]);
         assert_eq!(below(other), []);
+    }
+
+    #[test]
+    fn a_turn_keeps_when_it_rested_once_for_all_its_models() {
+        let bench = Bench::new();
+        let rests = vec![Rest {
+            from_ms: 3,
+            to_ms: Some(5),
+            for_you: true,
+        }];
+        let by_model = [("big", 5), ("small", 1)].map(|(name, used)| (name.into(), output(used)));
+        let turn = TurnUsed {
+            by_itself: true,
+            rests: rests.clone(),
+            ..bench.turn(
+                1,
+                10,
+                Tally {
+                    all: output(6),
+                    by_model: by_model.into(),
+                },
+            )
+        };
+        bench.book.take(DeviceId::made_at(1), "a", &[turn]).unwrap();
+        let expected = Past {
+            thread: bench.its.0,
+            ended_ms: 10,
+            turn: UnderWay {
+                began_ms: 9,
+                by_itself: true,
+                rests,
+            },
+        };
+        let kept = bench.book.turns_with_those_below(bench.its.0).unwrap();
+        assert_eq!(kept, [expected]);
     }
 
     #[test]

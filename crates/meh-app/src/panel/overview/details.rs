@@ -7,15 +7,19 @@ use crate::{
     ui::{self, Ring as _, mono},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    usage::{OfThread, OneBelow, of_thread},
+    now_ms,
+    usage::{OfThread, OneBelow, Waited, of_thread},
     words,
 };
+use meh_link::api::usage::SpentOn;
 use meh_proto::ui::View;
 
-const TURNS_IN_BRIEF: usize = 20;
 const TURNS: usize = 60;
+const SLICES_IN_BRIEF: u64 = 66;
+const SLICES: u64 = 200;
 
 fn latest(turns: &[u64], most: usize) -> &[u64] {
     &turns[turns.len().saturating_sub(most)..]
@@ -30,35 +34,45 @@ impl Shell {
     ) -> Option<AnyElement> {
         let look = look(cx);
         let used = self.side.used.get(&self.side.thread?);
-        let used = used.and_then(|used| of_thread(&self.hub.read(cx).index, used));
+        let used = used.and_then(|used| of_thread(&self.hub.read(cx).index, used, now_ms()));
         let is_open = self.kept.details_open;
         if used.is_none() && self.side.view.is_none() {
             return None;
         }
         let words = match &used {
-            Some(used) => div()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} tokens", words::tokens(used.tokens))),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .text_color(look.quiet)
-                        .child(used.about.clone()),
-                ),
+            Some(used) => {
+                let time = used.time.as_ref().map(|time| time.says.clone());
+                let mut lines = time.into_iter().chain(used.tokens.clone());
+                let first = lines.next().unwrap_or_default();
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(15.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(first),
+                    )
+                    .children(lines.next().map(|second| {
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(look.quiet)
+                            .child(second)
+                    }))
+            }
             None => ui::quiet("Details", cx),
         };
-        let turns = used
+        let waited = used
             .as_ref()
-            .filter(|used| !is_open && used.turns.len() > 1);
-        let turns = turns.map(|used| render_brief(latest(&used.turns, TURNS_IN_BRIEF), cx));
+            .and_then(|used| used.time.as_ref()?.waited.as_ref());
+        let strip = waited.filter(|_| !is_open).map(|waited| {
+            let slices = render_slices(waited, SLICES_IN_BRIEF, cx).into_iter();
+            let slices = slices.map(|(slice, _)| slice);
+            strip(slices, cx).flex_none().w(px(132.)).h(px(16.))
+        });
         let icon = if is_open {
             "chevron-down"
         } else {
@@ -82,7 +96,7 @@ impl Shell {
             .ring(look.focus)
             .child(words)
             .child(div().flex_1())
-            .children(turns)
+            .children(strip)
             .child(ui::icon(icon).flex_none().text_color(look.quiet))
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.keep(cx, |kept| kept.details_open = !kept.details_open);
@@ -109,6 +123,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let waited = used.and_then(|used| used.time.as_ref()?.waited.as_ref());
+        let waited = waited.map(|waited| self.render_waited(waited, cx));
         let turns = used.filter(|used| used.turns.len() > 1).map(|used| {
             let turns = latest(&used.turns, TURNS);
             let first = match used.turns.len() - turns.len() {
@@ -143,11 +159,44 @@ impl Shell {
                     .px(px(12.))
                     .pt(px(4.))
                     .pb(px(12.))
+                    .children(waited)
                     .children(turns)
                     .children(billed.map(|billed| ui::quiet(billed, cx)))
                     .children(below)
                     .children(facts),
             )
+            .into_any_element()
+    }
+
+    fn render_waited(&self, waited: &Waited, cx: &mut Context<Self>) -> AnyElement {
+        let slices = render_slices(waited, SLICES, cx).into_iter().enumerate();
+        let slices = slices
+            .map(|(at, (slice, says))| slice.id(("slice", at)).tooltip(ui::tip(says, &self.holes)));
+        let ends = waited.ends.iter().cloned();
+        let ends = ends.map(|end| ui::quiet(end, cx).text_size(px(12.)));
+        let rows = waited.rows.iter().enumerate().map(|(at, (name, time))| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .min_h(px(26.))
+                .when(at > 0, |row| row.text_color(look(cx).quiet))
+                .child(*name)
+                .child(time.clone())
+        });
+        div()
+            .text_size(ui::CONTROL)
+            .line_height(px(20.))
+            .child(strip(slices, cx).h(px(28.)))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .pt(px(6.))
+                    .pb(px(8.))
+                    .children(ends),
+            )
+            .children(rows)
             .into_any_element()
     }
 
@@ -255,28 +304,32 @@ fn render_place(
         .into_any_element()
 }
 
-fn render_brief(turns: &[u64], cx: &App) -> AnyElement {
-    let look = look(cx);
-    let most = turns.iter().copied().max().unwrap_or(0).max(1);
-    let last = turns.len().saturating_sub(1);
-    let bars = turns.iter().enumerate().map(|(at, turn)| {
-        let colour = if at == last { look.quiet } else { look.bar };
-        div()
-            .flex_1()
-            .max_w(px(24.))
-            .h(relative((*turn as f32 / most as f32).max(0.06)))
-            .rounded_t(px(2.))
-            .bg(colour)
-    });
+fn strip(slices: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
     div()
         .flex()
-        .items_end()
-        .justify_end()
-        .gap(px(3.))
-        .w(px(132.))
-        .h(px(34.))
-        .children(bars)
-        .into_any_element()
+        .rounded(px(3.))
+        .bg(look(cx).raise_3)
+        .children(slices)
+}
+
+fn render_slices(waited: &Waited, most: u64, cx: &App) -> Vec<(Div, String)> {
+    let look = look(cx);
+    let slices = waited.slices(most);
+    let last = slices.len().saturating_sub(1);
+    let slices = slices.into_iter().enumerate().map(|(at, slice)| {
+        let is = div()
+            .h_full()
+            .w(relative(slice.share))
+            .when(at == 0, |is| is.rounded_l(px(3.)))
+            .when(at == last, |is| is.rounded_r(px(3.)));
+        let is = match slice.spent {
+            _ if slice.needs_you => is.bg(look.needs_you),
+            SpentOn::Work => is.bg(look.quiet),
+            SpentOn::You | SpentOn::Waiting => is,
+        };
+        (is, slice.says)
+    });
+    slices.collect()
 }
 
 fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement {

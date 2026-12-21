@@ -33,6 +33,8 @@ pub(in super::super) fn used(end: Ended, by_model: &[(&str, Usage)]) -> TurnUsed
             all: by_model.values().copied().sum(),
             by_model,
         },
+        by_itself: false,
+        rests: vec![],
     }
 }
 

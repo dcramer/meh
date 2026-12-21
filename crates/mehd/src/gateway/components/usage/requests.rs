@@ -1,7 +1,10 @@
-use super::Book;
-use crate::gateway::{
-    Gateway, Result, View,
-    shared::{access::Caller, api::Routes},
+use super::{Book, time};
+use crate::{
+    gateway::{
+        Gateway, Result, View,
+        shared::{access::Caller, api::Routes},
+    },
+    now_ms,
 };
 use meh_link::api::usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept};
 use std::collections::BTreeSet;
@@ -41,7 +44,8 @@ pub async fn get_thread_usage(
     let book = gateway.with(|core| book(&core.view()));
     let (turns, below) = (book.turns(thread)?, book.below(thread)?);
     let by_profile = book.by_profile(thread)?;
-    let below = gateway.with(|core| {
+    let past = book.turns_with_those_below(thread)?;
+    let (below, time) = gateway.with(|core| {
         let view = core.view();
         let title = |thread| {
             let listed = view.index().threads.get(&thread)?;
@@ -52,11 +56,13 @@ pub async fn get_thread_usage(
             title: title(thread),
             usage,
         };
-        below.into_iter().map(named).collect()
+        let time = time::spent(&view.index().threads, thread, &past, now_ms());
+        (below.into_iter().map(named).collect(), time)
     });
     Ok(ThreadUsed {
         turns,
         below,
         by_profile,
+        time,
     })
 }

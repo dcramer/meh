@@ -4,6 +4,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
     tally::Tally,
+    thread::Rest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +27,10 @@ pub struct TurnUsed {
     pub ended_ms: u64,
     pub end: Ended,
     pub usage: Tally,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_itself: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rests: Vec<Rest>,
 }
 
 impl TurnUsed {
@@ -92,6 +97,25 @@ pub struct ThreadUsed {
     pub turns: Vec<Usage>,
     pub below: Vec<Below>,
     pub by_profile: BTreeMap<ProfileId, Usage>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub time: Vec<Stretch>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpentOn {
+    Work,
+    You,
+    #[serde(other)]
+    Waiting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub spent: SpentOn,
+    pub from_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

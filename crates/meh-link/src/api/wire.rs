@@ -40,7 +40,8 @@ fn turn_used() -> Value {
         "usage": {
             "input": 1, "output": 2, "cache_read": 3, "cache_write": 4,
             "by_model": {"big": {"input": 1, "output": 2, "cache_read": 3, "cache_write": 4}}
-        }
+        },
+        "by_itself": true, "rests": [{"from_ms": 1, "to_ms": 2, "for_you": true}]
     })
 }
 

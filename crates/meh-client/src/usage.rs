@@ -1,3 +1,7 @@
+mod time;
+
+pub use time::{Slice, Time, Waited};
+
 use crate::{
     cache::{Cache, Shelf, pack, unpack},
     project_name, words,
@@ -196,8 +200,8 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, most: u64, now: u64)
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfThread {
-    pub tokens: u64,
-    pub about: String,
+    pub time: Option<Time>,
+    pub tokens: Option<String>,
     pub billed: Option<String>,
     pub turns: Vec<u64>,
     pub below: Vec<OneBelow>,
@@ -210,13 +214,14 @@ pub struct OneBelow {
     pub tokens: u64,
 }
 
-pub fn of_thread(index: &Index, kept: &usage::ThreadUsed) -> Option<OfThread> {
+pub fn of_thread(index: &Index, kept: &usage::ThreadUsed, now: u64) -> Option<OfThread> {
     const NAMED: usize = 5;
     let turns: Vec<_> = kept.turns.iter().map(Usage::total).collect();
     let count = kept.below.len() as u64;
     let in_below = kept.below.iter().map(|it| it.usage.total()).sum::<u64>();
     let tokens = turns.iter().sum::<u64>() + in_below;
-    if tokens == 0 {
+    let time = time::of_time(&kept.time, now);
+    if tokens == 0 && time.is_none() {
         return None;
     }
     let mut named: Vec<_> = kept
@@ -241,15 +246,20 @@ pub fn of_thread(index: &Index, kept: &usage::ThreadUsed) -> Option<OfThread> {
         tokens: in_below - shown,
     });
     Some(OfThread {
-        tokens,
-        about: match count {
-            0 => words::count(turns.len() as u64, "turn"),
+        time,
+        tokens: (tokens > 0).then(|| match count {
+            0 => format!(
+                "{} tokens in {}",
+                words::tokens(tokens),
+                words::count(turns.len() as u64, "turn")
+            ),
             _ => format!(
-                "{} in {}",
+                "{} tokens, {} in {}",
+                words::tokens(tokens),
                 words::tokens(in_below),
                 words::count(count, "subthread")
             ),
-        },
+        }),
         billed: billed_in_all(index, &kept.by_profile),
         turns,
         below: named.into_iter().chain(rest).collect(),
@@ -369,9 +379,9 @@ mod tests {
             turns: vec![tokens(10), tokens(30)],
             ..usage::ThreadUsed::default()
         };
-        let used = |kept: &_| of_thread(&bench.index, kept).unwrap();
+        let used = |kept: &_| of_thread(&bench.index, kept, NOW).unwrap();
         let alone = used(&kept);
-        assert_eq!((alone.tokens, alone.about.as_str()), (40, "2 turns"));
+        assert_eq!(alone.tokens.as_deref(), Some("40 tokens in 2 turns"));
         assert_eq!((alone.turns, alone.below), (vec![10, 30], vec![]));
 
         kept.below = (1..=6).map(|at| below(at, Some("It"), at)).collect();
@@ -384,8 +394,8 @@ mod tests {
         kept.below.push(below(7, None, 100));
         let all = used(&kept);
         assert_eq!(
-            (all.tokens, all.about.as_str()),
-            (161, "121 in 7 subthreads")
+            all.tokens.as_deref(),
+            Some("161 tokens, 121 in 7 subthreads")
         );
         let rows = all.below.iter().map(|it| (it.title.as_str(), it.tokens));
         let expected = [
@@ -397,7 +407,10 @@ mod tests {
             ("2 others", 101),
         ];
         assert_eq!(rows.collect::<Vec<_>>(), expected);
-        assert_eq!(of_thread(&bench.index, &usage::ThreadUsed::default()), None);
+        assert_eq!(
+            of_thread(&bench.index, &usage::ThreadUsed::default(), NOW),
+            None
+        );
     }
 
     #[test]

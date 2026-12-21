@@ -217,6 +217,8 @@ fn a_test(now_ms: u64) -> Vec<super::span::Span> {
             ended_ms: now_ms,
             end: Ended::Finished,
             usage: usage.into(),
+            by_itself: false,
+            rests: vec![],
         },
         agent: "meh",
         provider: "meh",

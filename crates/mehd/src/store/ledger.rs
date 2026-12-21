@@ -3,10 +3,11 @@ use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     id::{ProfileId, ProjectId, ThreadId},
-    thread::Summary,
+    thread::{Pace, Summary, UnderWay},
 };
 use meh_telemetry::Uuid;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
+use std::collections::BTreeMap;
 
 const TABLES: &str = "CREATE TABLE ledger (id TEXT NOT NULL) STRICT;
      CREATE TABLE used (number INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL) STRICT;";
@@ -36,29 +37,25 @@ pub fn begin(tx: &Transaction) -> std::result::Result<(), Failure> {
     Ok(())
 }
 
-pub fn note(db: &Connection, thread: ThreadId, summary: &Summary, event: &Event) -> Result<()> {
+pub fn note(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    under_way: Option<UnderWay>,
+    event: &Event,
+) -> Result<()> {
     let id = thread.to_string();
     let project: String =
         db.query_row("SELECT project FROM threads WHERE id = ?1", [&id], |row| {
             row.get(0)
         })?;
-    let began: Option<i64> = db
-        .prepare_cached(
-            "SELECT body ->> '$.at_ms' FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
-             AND seq >= (SELECT first FROM turns WHERE thread = ?1 ORDER BY first DESC LIMIT 1)
-             ORDER BY seq LIMIT 1",
-        )?
-        .query_row([&id], |row| row.get(0))
-        .optional()?;
     let its = Its {
         thread,
         parent: summary.parent,
         project: project.parse().map_err(|_| StoreError::NoThread)?,
         profile: summary.profile,
     };
-    let began_ms = began.map(|at| at as u64);
-    match its.turn(&summary.choice, began_ms, event) {
+    match its.turn(&summary.choice, under_way, event) {
         Some(turn) => write(db, &turn),
         None => Ok(()),
     }
@@ -72,10 +69,20 @@ struct Its {
 }
 
 impl Its {
-    fn turn(&self, choice: &ModelChoice, began_ms: Option<u64>, event: &Event) -> Option<TurnUsed> {
+    fn turn(
+        &self,
+        choice: &ModelChoice,
+        under_way: Option<UnderWay>,
+        event: &Event,
+    ) -> Option<TurnUsed> {
         let EventKind::TurnFinished { end, usage, .. } = &event.kind else {
             return None;
         };
+        let mut under_way = under_way.unwrap_or(UnderWay {
+            began_ms: event.at_ms,
+            ..UnderWay::default()
+        });
+        under_way.go_on(event.at_ms);
         Some(TurnUsed {
             number: 0,
             thread: self.thread,
@@ -84,10 +91,12 @@ impl Its {
             project: self.project,
             profile: self.profile,
             choice: choice.clone(),
-            began_ms: began_ms.unwrap_or(event.at_ms),
+            began_ms: under_way.began_ms,
             ended_ms: event.at_ms,
             end: end.into(),
             usage: usage.clone(),
+            by_itself: under_way.by_itself,
+            rests: under_way.rests,
         })
     }
 }
@@ -138,11 +147,69 @@ fn turns_from_before(tx: &Transaction) -> Result<Vec<TurnUsed>> {
         match &event.kind {
             EventKind::ModelChanged { choice: new } => *choice = new.clone(),
             EventKind::TurnStarted => *began_ms = began_ms.or(Some(event.at_ms)),
-            _ => found.extend(its.turn(choice, began_ms.take(), &event)),
+            _ => {
+                let under_way = began_ms.take().map(|began_ms| UnderWay {
+                    began_ms,
+                    ..UnderWay::default()
+                });
+                found.extend(its.turn(choice, under_way, &event));
+            }
         }
     }
     found.sort_by_key(|turn| turn.ended_ms);
     Ok(found)
+}
+
+pub fn learn_when_each_rested(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let mut numbers: BTreeMap<(String, i64), i64> = BTreeMap::new();
+    let mut query = tx.prepare(
+        "SELECT number, turn ->> '$.thread', turn ->> '$.seq' FROM used
+         WHERE iif(json_valid(turn),
+             turn ->> '$.thread' IS NOT NULL AND turn ->> '$.seq' IS NOT NULL, 0)",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        numbers.insert((row.get(1)?, row.get(2)?), row.get(0)?);
+    }
+    let mut teach = tx.prepare(
+        "UPDATE used SET turn = json_set(turn, '$.began_ms', ?2, '$.by_itself', json(?3),
+             '$.rests', json(?4)) WHERE number = ?1",
+    )?;
+    let mut keep = tx.prepare(
+        "UPDATE threads SET summary = json_set(summary, '$.pace', json(?2))
+         WHERE id = ?1 AND json_valid(summary)",
+    )?;
+    let mut query = tx.prepare(
+        "SELECT thread, body FROM events
+         WHERE iif(json_valid(body), body ->> '$.kind' IN ('user_message', 'asked', 'answered',
+             'paused', 'sign_in_needed', 'turn_started', 'turn_finished', 'archived'), 0)
+         ORDER BY thread, seq",
+    )?;
+    let mut paces: BTreeMap<String, Pace> = BTreeMap::new();
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let (thread, body): (String, String) = (row.get(0)?, row.get(1)?);
+        let Ok(event) = serde_json::from_str::<Event>(&body) else {
+            continue;
+        };
+        let number = numbers.get(&(thread.clone(), event.seq.cast_signed()));
+        let pace = paces.entry(thread).or_default();
+        let ended = matches!(event.kind, EventKind::TurnFinished { .. });
+        if let (Some(number), Some(turn), true) = (number, &mut pace.turn, ended) {
+            turn.go_on(event.at_ms);
+            teach.execute(params![
+                number,
+                turn.began_ms.cast_signed(),
+                turn.by_itself.to_string(),
+                serde_json::to_string(&turn.rests)?,
+            ])?;
+        }
+        pace.follow(&event);
+    }
+    for (thread, pace) in paces.iter().filter(|(_, pace)| !pace.is_plain()) {
+        keep.execute(params![thread, serde_json::to_string(pace)?])?;
+    }
+    Ok(())
 }
 
 impl Reads<'_> {
@@ -180,7 +247,11 @@ mod tests {
     use super::*;
     use crate::migrate::migrate;
     use meh_link::api::usage::Ended;
-    use meh_proto::event::{TurnEnd, Usage};
+    use meh_proto::{
+        event::{TurnEnd, Usage},
+        id::{DeviceId, MessageId, QuestionId},
+        thread::Rest,
+    };
 
     fn changed(model: &str) -> EventKind {
         EventKind::ModelChanged {
@@ -319,6 +390,8 @@ mod tests {
             ended_ms: 2,
             end: Ended::Finished,
             usage: Usage::default().into(),
+            by_itself: false,
+            rests: vec![],
         };
         for thread in [parent, child, gone] {
             write(&db, &turn(thread)).unwrap();
@@ -340,6 +413,97 @@ mod tests {
         let kept = "SELECT group_concat(key) FROM settings";
         let kept: String = store.db.query_row(kept, [], |row| row.get(0)).unwrap();
         assert_eq!(kept, "places");
+    }
+
+    fn asked(id: QuestionId) -> EventKind {
+        EventKind::Asked {
+            id,
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: true,
+            offer: None,
+        }
+    }
+
+    fn one_that_rests() -> Vec<(u64, EventKind)> {
+        let (id, device) = (QuestionId::made_at(1), DeviceId::made_at(1));
+        let answered = EventKind::Answered {
+            id,
+            answer: "This".into(),
+            device,
+            queued: false,
+        };
+        let wrote = EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![],
+            device: Some(device),
+            queued: false,
+            from: None,
+        };
+        vec![
+            (10, EventKind::TurnStarted),
+            (12, asked(id)),
+            (18, answered),
+            (20, finished(5)),
+            (30, wrote),
+            (31, EventKind::TurnStarted),
+            (35, asked(id)),
+            (40, finished(7)),
+            (50, EventKind::TurnStarted),
+            (55, asked(id)),
+        ]
+    }
+
+    #[test]
+    fn a_turn_says_when_it_rested_also_one_from_before_that_was_kept() {
+        let rest = |from_ms, to_ms| Rest {
+            from_ms,
+            to_ms,
+            for_you: true,
+        };
+        let check = |store: &Store, thread| {
+            let turns = store.reads().used_after(0, 10).unwrap();
+            let its = turns.into_iter().map(|it| (it.by_itself, it.rests));
+            assert_eq!(
+                its.collect::<Vec<_>>(),
+                [
+                    (true, vec![rest(12, Some(18))]),
+                    (false, vec![rest(35, Some(40))])
+                ]
+            );
+            let now = store.summary(thread).unwrap().unwrap().pace.turn.unwrap();
+            assert_eq!((now.began_ms, now.rests), (50, vec![rest(55, None)]));
+        };
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        for (at_ms, kind) in one_that_rests() {
+            store.append(thread, at_ms, kind).unwrap();
+        }
+        check(&store, thread);
+
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..8]).unwrap();
+        let mut store = Store::of(db, None);
+        let (thread, _) = with_thread(&mut store);
+        for (seq, (at_ms, kind)) in (2..).zip(one_that_rests()) {
+            insert_event(&store.db, thread, &Event { seq, at_ms, kind }).unwrap();
+        }
+        migrate(&mut store.db, None, &STEPS[..22]).unwrap();
+        store
+            .db
+            .execute("INSERT INTO used (turn) VALUES ('{}')", [])
+            .unwrap();
+        let damaged = "INSERT INTO events VALUES (?1, 99, 'x')";
+        store.db.execute(damaged, [thread.to_string()]).unwrap();
+        store
+            .db
+            .execute("INSERT INTO used (turn) VALUES ('x')", [])
+            .unwrap();
+        let turns = store.reads().used_after(0, 10).unwrap();
+        assert!(turns.iter().all(|turn| turn.rests.is_empty()));
+        migrate(&mut store.db, None, &STEPS).unwrap();
+        check(&store, thread);
     }
 
     #[test]

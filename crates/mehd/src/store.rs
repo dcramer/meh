@@ -105,7 +105,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 22] = [
+const STEPS: [Step; 23] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -159,6 +159,7 @@ const STEPS: [Step; 22] = [
     Step::Rewrite(smaller::make),
     Step::Sql(tidying::STEP),
     Step::Code(turns::mark_those_with_nothing_for_you),
+    Step::Code(ledger::learn_when_each_rested),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -886,6 +887,7 @@ fn add(
         at_ms,
         kind,
     };
+    let under_way = summary.pace.turn.clone();
     summary.apply(&event)?;
     measure(&mut event);
     let files = lift(&mut event);
@@ -893,7 +895,7 @@ fn add(
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
     if matches!(event.kind, EventKind::TurnFinished { .. }) {
-        ledger::note(db, thread, summary, &event)?;
+        ledger::note(db, thread, summary, under_way, &event)?;
     }
     inbox::follow(db, thread, &event)?;
     Ok(event)
@@ -1231,7 +1233,7 @@ pub mod tests {
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
-                "50619220"
+                "50619220", "50619220"
             ],
             "add a step instead of changing one, and its shape here"
         );
