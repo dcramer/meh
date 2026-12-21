@@ -28,6 +28,11 @@ fun Window.bars(look: Look) {
 class Meh : Application() {
     private var connection: Gateway? = null
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        connection?.speech?.tight()
+    }
+
     fun gateway(intent: Intent) = connection ?: Gateway(this, intent).also { connection = it }
 }
 

@@ -12,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -111,6 +113,7 @@ fun MessageField(
     project: String?,
     prompt: String,
     words: String,
+    focus: FocusRequester,
     modifier: Modifier
 ) {
     val look = LocalLook.current
@@ -123,6 +126,25 @@ fun MessageField(
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
     var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
     val choices = menu?.rows("choices").orEmpty()
+
+    DisposableEffect(gateway, draft) {
+        val speech = gateway.speech
+        val editor = Speech.Field(
+            draft,
+            selected = { text ->
+                if (focused && field.text == text) {
+                    val selection = field.selection
+                    json("start" to text.byteOffset(selection.min), "end" to text.byteOffset(selection.max))
+                } else null
+            },
+            place = { text, byte ->
+                val cursor = text.encodeToByteArray().decodeToString(endIndex = byte).length
+                field = TextFieldValue(text, TextRange(cursor))
+            }
+        )
+        speech.field = editor
+        onDispose { if (speech.field == editor) speech.field = null }
+    }
 
     fun type(next: TextFieldValue) {
         field = next
@@ -151,7 +173,7 @@ fun MessageField(
     BoxWithConstraints(modifier) {
         BasicTextField(
             value, { type(value.edit(it, markers)) },
-            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+            Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = "Message" }
                 .onPreviewKeyEvent { event ->
                     val count = choices.size

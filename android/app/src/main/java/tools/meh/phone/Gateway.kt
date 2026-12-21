@@ -45,6 +45,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var screens by mutableStateOf<JSONObject?>(null)
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
+    val speech = Speech(this)
     var state by mutableStateOf(JSONObject())
         private set
     var standing by mutableStateOf("starting")
@@ -81,7 +82,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private val unsaved = mutableSetOf<String>()
     private var asked = 0L
     private val replies = mutableMapOf<Long, CompletableDeferred<Any?>>()
-    private val phone: Long
+    internal val phone: Long
 
     init {
         val home = File(context.noBackupFilesDir, if (testing) "shots" else "phone")
@@ -125,9 +126,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         sleep?.cancel()
         ask("zone", "name" to TimeZone.getDefault().id)
         ask("in_front")
+        speech.front()
     }
 
     fun back() {
+        speech.back()
         ask("in_back")
         keepDrafts()
         ask("leaving")
@@ -195,6 +198,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 name = event.str("gateway")
                 why = event.str("why")
                 if (standing == "unpaired" || standing == "removed") {
+                    speech.cancel()
                     state = JSONObject()
                     start = null
                     models = JSONObject()
@@ -209,6 +213,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 pendingLink?.let { pendingLink = null; link(it) }
             }
             "view" -> state = event
+            "speech_model" -> speech.model(event)
+            "speech" -> speech.hear(event)
             "start" -> start = event
             "models" -> {
                 val menus = event.rows("menus")

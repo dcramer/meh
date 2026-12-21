@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -54,10 +55,13 @@ fun MessageBox(
     var stopping by remember(stoppable) { mutableStateOf(false) }
     val words = gateway.drafts[draft].orEmpty()
     val files = gateway.attached[draft].orEmpty()
-    val empty = words.isBlank() && files.isEmpty()
+    val focus = remember(draft) { FocusRequester() }
+    val talk = gateway.speech.talk?.takeIf { it.draft == draft }
+    val canSend = if (talk != null) talk.sends == null else words.isNotBlank() || files.isNotEmpty()
 
     fun send(text: String, forShot: Boolean = false) {
         if (sending) return
+        val attachments = gateway.attached[draft].orEmpty()
         sending = true
         gateway.keepDrafts()
         gateway.trouble = null
@@ -73,9 +77,9 @@ fun MessageBox(
                 } else {
                     json("ask" to "start", "project" to project)
                 }
-                val answer = gateway.request(request.put("text", text).put("attached", JSONArray(files)))
-                if (files.isNotEmpty()) {
-                    gateway.attached[draft] = gateway.attached[draft].orEmpty() - files.toSet()
+                val answer = gateway.request(request.put("text", text).put("attached", JSONArray(attachments)))
+                if (attachments.isNotEmpty()) {
+                    gateway.attached[draft] = gateway.attached[draft].orEmpty() - attachments.toSet()
                 }
                 if (project != null && answer is String) {
                     gateway.lastProject = project
@@ -122,7 +126,7 @@ fun MessageBox(
             if (joined) Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
             AttachedRow(gateway, draft, files)
             MessageField(
-                gateway, draft, project, prompt, words,
+                gateway, draft, project, prompt, words, focus,
                 Modifier.weight(1f, fill = false).fillMaxWidth()
                     .padding(start = 18.dp, end = 18.dp, top = 15.dp, bottom = 5.dp)
             )
@@ -141,28 +145,18 @@ fun MessageBox(
                         }
                     }
                 }
-                SpeechButton()
-                if (stoppable && empty && !sending) {
+                TalkButton(gateway, draft, focus)
+                if (stoppable && !canSend && !sending) {
                     StopButton(gateway.hasQueue, justSent || stopping) {
                         stopping = true
                         gateway.act(draft, "stop")
                     }
                 } else {
-                    SendButton(sending || empty) { send(words) }
+                    SendButton(sending || !canSend) {
+                        gateway.speech.send(draft) { send(gateway.drafts[draft].orEmpty()) }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SpeechButton() {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton("mic", "Speech to text") { expanded = true }
-        ChoiceMenu(expanded, { expanded = false }) {
-            MenuTitle("Speech to text")
-            MenuChoice("It isn't available on Android yet.") { expanded = false }
         }
     }
 }
