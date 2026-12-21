@@ -12,7 +12,7 @@ case "${1:-}" in
   *) echo "don't know $1. There's --check and --build" >&2; exit 1 ;;
 esac
 
-mbx=2.4.0
+mbx=2.5.1
 sentry=4.8.0
 missing=''
 ok() { printf '  ok       %s\n' "$*"; }
