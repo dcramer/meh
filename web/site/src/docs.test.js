@@ -5,6 +5,7 @@ import { scenes } from "./plates/scenes.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = (name) => read(`content/docs/docs/${name}.mdx`);
+const pages = readdirSync(new URL("content/docs/docs/", import.meta.url), { recursive: true }).filter((name) => name.endsWith(".mdx"));
 const cli = read("../../../crates/mehd/src/cli/commands.rs");
 const tools = read("../../../crates/mehd/src/tools/definitions.rs");
 
@@ -45,8 +46,7 @@ test("every command is on its page", () => {
 test("the pages only have commands that exist", () => {
   const known = new Set([...all, ...Object.keys(nouns)]);
   const signatures = "api.mdx";
-  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url)).filter((name) => name !== signatures);
-  const quoted = pages.flatMap((name) => read(`content/docs/docs/${name}`).match(/`meh [a-z]+[^`]*`/g) ?? []);
+  const quoted = pages.filter((name) => name !== signatures).flatMap((name) => read(`content/docs/docs/${name}`).match(/`meh [a-z]+[^`]*`/g) ?? []);
   const typed = page("command").match(/^meh [a-z]+.*$/gm);
   const said = [...quoted, ...typed].map((text) => {
     const [, first, second] = text.match(/meh ([a-z]+)(?: ([a-z]+)\b)?/);
@@ -63,7 +63,6 @@ test("agents' tools are the ones on their page", () => {
 });
 
 test("the code that pages link to is there", () => {
-  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url));
   const linked = pages.flatMap((name) =>
     [...read(`content/docs/docs/${name}`).matchAll(/github\.com\/dcramer\/meh\/(?:blob|tree)\/main\/([^)'\s]+)/g)].map(([, path]) => path),
   );
@@ -72,17 +71,16 @@ test("the code that pages link to is there", () => {
 });
 
 test("the roadmap has every page that says it isn't finished, and no other", () => {
-  const unfinished = readdirSync(new URL("content/docs/docs/", import.meta.url))
+  const unfinished = pages
     .filter((name) => read(`content/docs/docs/${name}`).includes("<Status "))
-    .map((name) => name.replace(".mdx", ""))
+    .map((name) => name.replace(/(\/index)?\.mdx$/, ""))
     .filter((name) => name !== "security");
-  const planned = [...page("roadmap").matchAll(/\]\(\/docs\/([a-z-]+)\//g)].map(([, name]) => name);
+  const planned = [...page("roadmap").matchAll(/\]\(\/docs\/([a-z-]+(?:\/[a-z-]+)*)\//g)].map(([, name]) => name);
   assert.ok(planned.length > 5, `only found ${planned}`);
   assert.deepEqual(planned.toSorted(), unfinished.toSorted());
 });
 
 test("every page has a plate, and no two share one", () => {
-  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url));
   const drawn = pages.map((name) => [name, [...read(`content/docs/docs/${name}`).matchAll(/<Plate\s+name="(\w+)"/g)].map(([, plate]) => plate)]);
   assert.deepEqual(drawn.filter(([, plates]) => plates.length === 0), []);
   assert.deepEqual(drawn.flatMap(([, plates]) => plates).toSorted(), Object.keys(scenes).toSorted());
@@ -94,4 +92,25 @@ test("the splash page links to the pages the App Store asks for", () => {
   assert.deepEqual(linked, ["privacy", "terms", "support"]);
   assert.deepEqual(linked.filter((name) => !existsSync(new URL(`content/docs/${name}.mdx`, import.meta.url))), []);
   for (const name of ["privacy", "support"]) assert.match(read(`content/docs/${name}.mdx`), /mailto:support@meh\.tools/, name);
+});
+
+const once = {
+  plugins: "",
+  browser: "how-it-works one-for-each-thread what-to-look-out-for",
+  "ios-simulator": "how-it-works you-dont-have-to-be-at-the-mac one-for-each-thread what-to-look-out-for",
+  extensions: "views-and-programs adding-one live-screens updates making-one whats-next",
+  "extension-spec":
+    "the-folder pluginjson maints a-page the-thread scopes tools-for-agents a-server-at-an-address an-account a-command what-a-device-lacks cleaning-up while-youre-trying-it a-live-screen its-settings where-your-threads-are-sent what-it-draws boxes what-an-agent-is-sent limits when-somethings-wrong",
+};
+
+test("a link to where something once was still arrives", () => {
+  const { redirects } = JSON.parse(read("../vercel.json"));
+  const lost = Object.entries(once).flatMap(([was, places]) => {
+    const to = redirects.find(({ source }) => source === `/docs/${was}{/}?`)?.destination ?? `/docs/${was}/`;
+    const name = to.slice("/docs/".length, -1);
+    const text = page(pages.includes(`${name}.mdx`) ? name : `${name}/index`);
+    const slugs = [...text.matchAll(/^#+ (.+?)(?:<a id="(.+)" \/>)?$/gm)].flatMap(([, title, before]) => [title.toLowerCase().replace(/[^\w\s-]/g, "").replaceAll(" ", "-"), before]);
+    return places.split(" ").filter((place) => place && !slugs.includes(place)).map((place) => `${was}#${place}`);
+  });
+  assert.deepEqual(lost, []);
 });

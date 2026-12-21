@@ -1,0 +1,57 @@
+---
+title: Sentry
+description: Sign in once. Your agents can look up what broke, and your threads can become traces.
+---
+
+import Plate from "../../../../drawings/Plate.astro";
+import Route from "../../../../drawings/Route.astro";
+import Sky from "../../../../drawings/Sky.astro";
+
+<Plate name="sentry" alt="A moon with a bored face stands guard in a striped sentry box. A star hangs outside as its lamp." />
+
+Give an agent a link to an issue in [Sentry](https://sentry.io). It reads the error and what led to it, and fixes it. Sentry is there
+from the start, and does nothing until you sign in under **Settings > Extensions > Sentry**. Then every agent has Sentry's tools, and
+its `sentry` command.
+
+## How it works
+
+<Sky
+  zones={[{ name: "Any of your devices", has: ["agent"] }]}
+  bodies={{
+    you: { is: "star", at: [0, 0], name: "You", text: "Once, in your browser" },
+    agent: { is: "moon", at: [0, 1], name: "Agent", text: "Never gets the sign-in" },
+    gateway: { is: "sun", at: [1, 0.5], name: "Gateway", text: "Keeps the sign-in and renews it" },
+    tools: { is: "far", at: [2, 0], name: "Sentry", text: "Issues, traces, logs" },
+    project: { is: "far", at: [2, 1], name: "A project", text: "The one you pick for your threads" },
+  }}
+  beams={[
+    { from: "you", to: "gateway", say: "Sign in" },
+    { from: "agent", to: "gateway", say: "Asks" },
+    { from: "gateway", to: "tools" },
+    { from: "gateway", to: "project", say: "Each turn" },
+  ]}
+  caption="The tools are <a href='https://mcp.sentry.dev/'>Sentry's own MCP server</a>. <code>sentry</code> is Sentry's own command, which meh gets for each device. It runs there, but your sign-in <a href='/docs/extensions/building/#commands'>stays on the gateway</a>."
+/>
+
+## Your threads as traces
+
+<Route
+  stops={[
+    { name: "You pick a project", text: "On Sentry's page in Settings", is: "you" },
+    { name: "A turn is done", text: "In any thread, on any device" },
+    { name: "The gateway sends it", text: "Also with every app closed" },
+    { name: "It's one trace", text: "With each tool, the model and its tokens" },
+  ]}
+/>
+
+It sends [everything that was said and done](/docs/logs/#your-threads-in-your-own-tools), so pick a project that only people who may
+read that can see.
+
+## Security
+
+:::caution[An agent can change things there too]
+It can resolve an issue or delete an alert, as you. And an error can hold words from anyone who uses your site, also ones meant to
+trick an agent.
+:::
+
+**Sign out** takes the tools and the command from every agent, and ends sending your threads.

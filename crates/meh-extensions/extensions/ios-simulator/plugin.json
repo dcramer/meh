@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "ios-simulator",
   "description": "An iPhone or iPad for your agents to try apps on. You can watch it and use it",
-  "homepage": "https://meh.tools/docs/ios-simulator/",
+  "homepage": "https://meh.tools/docs/extensions/ios-simulator/",
   "extensions": {
     "tools.meh": {
       "api": 1,

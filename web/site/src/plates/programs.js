@@ -108,6 +108,37 @@ export const programs = {
     },
   },
 
+  sentry: {
+    size: [720, 340],
+    paint({ body, inside, hatch, line, loop, fill, star, stars, lathe }) {
+      const [x, top, floor] = [360, 122, 304];
+      const front = [[x - 96, top], [x + 96, top], [x + 96, floor], [x - 96, floor]];
+      const side = [[x + 96, top], [x + 128, top - 14], [x + 128, floor - 14], [x + 96, floor]];
+      hatch(side, 0.16, { lean: 1.2 });
+      fill(front);
+      inside(front, () => {
+        for (let y = top - 116; y < floor; y += 58) {
+          hatch([[x - 96, y + 96], [x, y], [x + 96, y + 96], [x + 96, y + 125], [x, y + 29], [x - 96, y + 125]], 0.1, { gap: 2.7, outline: 1.2 });
+        }
+      });
+      loop(front, 1.8);
+      const door = [...ellipse(x, 196, 70, 62, { from: 0.5, to: 1, steps: 30 }), [x + 70, floor], [x - 70, floor]];
+      hatch(door, 0.06, { gap: 2.7, lean: 0.5 });
+      inside(door, () => body("moon", x, 236, 62, { lids: 0.35, gaze: [-0.06, 0.01] }));
+      loop(door, 2);
+      hatch([[x + 114, top + 2], [x + 146, top - 14], [x + 32, 34], [x, 40]], 0.2, { lean: 0.7 });
+      hatch([[x - 114, top + 2], [x + 114, top + 2], [x, 40]], (at) => 0.92 - Math.abs(at - x + 30) / 260, { lean: 0.02, outline: 1.8 });
+      star(x, 20, 15);
+      lathe([x - 112, floor + 2], [x + 140, floor + 2], [[0, 11], [1, 11]], { tilt: 0.12 });
+      line([[x - 96, 176], [x - 150, 176]], 2.6);
+      line([[x - 146, 176], [x - 146, 192]], 1.3);
+      star(x - 146, 210, 19);
+      line([[40, 316], [236, 316]], 1.2);
+      line([[512, 316], [680, 316]], 1.2);
+      stars([70, 70, 7], [150, 130, 5], [90, 230, 5], [240, 60, 5], [500, 60, 6], [590, 130, 7], [660, 60, 5], [560, 240, 5], [650, 250, 6]);
+    },
+  },
+
   telescope: {
     size: [720, 330],
     paint({ body, lathe, tube, stars, fill, hatch, loop }) {

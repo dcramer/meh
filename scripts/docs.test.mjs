@@ -20,7 +20,8 @@ test('agents hear of each file in docs, and of no other', () => {
 
 const heading = (line) => line.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
 const headings = (file) => (read(file).replace(/```[\s\S]*?```/g, '').match(/^#+ .*$/gm) ?? []).map(heading);
-const onSite = (link) => link.replace(/^https:\/\/meh\.tools\/docs\/([\w-]*)\/?/, (_, page) => `/${PAGES}${page || 'index'}.mdx`);
+const pageAt = (name) => [`${name}.mdx`, `${name}/index.mdx`].find((file) => existsSync(join(root, PAGES, file))) ?? `${name}.mdx`;
+const onSite = (link) => link.replace(/^https:\/\/meh\.tools\/docs\/([\w/-]*)/, (_, name) => `/${PAGES}${pageAt(name.replace(/\/$/, '') || 'index')}`);
 
 test('each link in a doc for agents leads somewhere', () => {
   const lost = files

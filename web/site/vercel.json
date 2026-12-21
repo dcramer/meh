@@ -3,6 +3,46 @@
   "framework": "astro",
   "redirects": [
     {
+      "source": "/docs/plugins{/}?",
+      "destination": "/docs/extensions/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/extension-spec{/}?",
+      "destination": "/docs/extensions/building/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/browser{/}?",
+      "destination": "/docs/extensions/browser/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/ios-simulator{/}?",
+      "destination": "/docs/extensions/ios-simulator/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/phone{/}?",
+      "destination": "/docs/mobile/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/drawing{/}?",
+      "destination": "/docs/conversation/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/look{/}?",
+      "destination": "/docs/threads/#the-marks",
+      "permanent": true
+    },
+    {
+      "source": "/docs/shared-settings{/}?",
+      "destination": "/docs/gateway/#shared-settings",
+      "permanent": true
+    },
+    {
       "source": "/install",
       "destination": "https://github.com/dcramer/meh/releases/latest/download/install",
       "permanent": false

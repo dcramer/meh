@@ -1,29 +1,31 @@
 ---
-title: Extensions
-description: What adds a panel to the app, or a browser and a phone for your agents. What one is made of, and where it runs.
+title: Overview
+alone: Extensions
+description: An extension adds a panel for you, tools and commands for your agents, or all of them. Here's what it's made of, and where it runs.
 ---
 
-import Plate from "../../../drawings/Plate.astro";
-import Route from "../../../drawings/Route.astro";
-import Sky from "../../../drawings/Sky.astro";
-import Status from "../../../drawings/Status.astro";
+import Plate from "../../../../drawings/Plate.astro";
+import Route from "../../../../drawings/Route.astro";
+import Sky from "../../../../drawings/Sky.astro";
+import Status from "../../../../drawings/Status.astro";
 
 <Status is="partial">The ones from meh and your own are here. Adding one from Git isn't.</Status>
 
 <Plate name="jigsaw" alt="A moon with a piece missing. The piece, with one of its eyes, is beside it." />
 
-An extension adds a panel for you, tools and commands for your agents, or all of them. It adds to meh, and never changes how an agent runs.
+An extension only adds to meh. It never changes how an agent runs.
 
 | From meh | It adds |
 | --- | --- |
 | **Changes**, **Files** | The [panels](/docs/desktop/#the-panel) beside a conversation that show what a thread did |
-| [**Browser**](/docs/browser/) | A browser that agents use and you can watch |
-| [**iOS Simulator**](/docs/ios-simulator/) | An iPhone or iPad that agents try your app on |
+| [**Sentry**](/docs/extensions/sentry/) | Its tools for your agents, and your threads as traces |
+| [**Browser**](/docs/extensions/browser/) | A browser that agents use and you can watch |
+| [**iOS Simulator**](/docs/extensions/ios-simulator/) | An iPhone or iPad that agents try your app on |
 | **Graph** | A map of which thread started which, and what each is doing |
 
-Changes and Files are on from the start. The others are under **More from meh** in **Settings > Extensions**.
+Changes, Files and Sentry are on from the start. The others are under **More from meh** in **Settings > Extensions**.
 
-## Views and programs
+## How it works<a id="views-and-programs" />
 
 <Sky
   zones={[
@@ -31,22 +33,24 @@ Changes and Files are on from the start. The others are under **More from meh** 
     { name: "The thread's device", has: ["agent", "program"] },
   ]}
   bodies={{
-    app: { is: "star", at: [0, 0], name: "Desktop app" },
-    view: { is: "window", at: [0, 1], name: "A view", text: "Draws a panel. Reaches only what its permissions say" },
-    gateway: { is: "sun", at: [1, 0.5], name: "Gateway", text: "Keeps each extension, runs none" },
-    agent: { is: "moon", at: [2, 0], name: "Agent" },
-    program: { is: "craft", at: [2, 1], name: "A program", text: "Gives agents tools. Runs as you, and reaches what you can" },
+    app: { is: "star", at: [0, 1], name: "Desktop app" },
+    view: { is: "window", at: [0, 0], name: "A view", text: "Draws a panel. Reaches only what its permissions say" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Keeps each extension and its sign-in, runs none" },
+    agent: { is: "moon", at: [2, 1], name: "Agent" },
+    program: { is: "craft", at: [2, 0], name: "A program", text: "Gives agents tools. Runs as you, and reaches what you can" },
+    service: { is: "far", at: [1, 1], name: "A service", text: "Such as Sentry. Agents reach its tools and commands through the gateway" },
   }}
   beams={[
     { from: "gateway", to: "view", say: "Views" },
     { from: "gateway", to: "program", say: "Programs" },
+    { from: "gateway", to: "service", say: "Signed in" },
     { from: "app", to: "view", say: "Draws it" },
     { from: "agent", to: "program", say: "Over MCP" },
   ]}
-  caption="An extension is a view, a program, or both. A view is there while you look at it. A program goes on with every app closed."
+  caption="An extension is a view, a program, a service, or any of these together. A view is there while you look at it. The other two go on with every app closed."
 />
 
-## Adding one
+## Adding an extension<a id="adding-one" />
 
 You do it once, in any desktop app. From then on it's one of your [shared settings](/docs/gateway/#shared-settings).
 
@@ -94,7 +98,7 @@ A web page or a phone that an agent has open gets a panel. It's the same one the
 There's no store, and we don't review what other people write. Its permissions are listed in meh's words, not the author's. But
 nothing holds a program back, so add one only if you'd install it yourself.
 
-## Making one
+## Making your own<a id="making-one" />
 
 <Route
   stops={[
@@ -107,13 +111,13 @@ nothing holds a program back, so add one only if you'd install it yourself.
   caption="Have the thread open in the desktop app, because that's where the panel runs. Only you can keep one, not the agent."
 />
 
-[The extension spec](/docs/extension-spec/) has every file, call and message. To give agents a service's tools, you don't need an
+[Building an extension](/docs/extensions/building/) has every file, call and message. To give agents a service's tools, you don't need an
 extension: add a [connector](/docs/mcp/).
 
-## What's next
+## Not built yet<a id="whats-next" />
 
 | | |
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address |
 | **Android Emulator** | Watched and used like the iOS simulator |
-| **Commands** | In search and in a thread's menu |
+| **Commands for you** | In search and in a thread's menu |

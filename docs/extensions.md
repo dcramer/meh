@@ -1,6 +1,6 @@
 # Extensions
 
-[The spec](../web/site/src/content/docs/docs/extension-spec.mdx) has every field, call and limit, for whoever writes one. A
+[Building an extension](../web/site/src/content/docs/docs/extensions/building.mdx) has every field, call and limit, for whoever writes one. A
 change starts there, and tests run its example. This is what was decided, and what bites. The plan, the research and what
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 

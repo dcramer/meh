@@ -154,7 +154,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 
 **To clean up something new,** add a `Chore`, and the compiler asks for the rest. It goes in `QUICK`, or in `SLOW` if it runs
 someone's script or deletes a lot. If it's a thread's and takes space, give it a `Part` too, so it's measured, shown and counts
-towards the limit. An extension [lists what it made](../web/site/src/content/docs/docs/extension-spec.mdx) and needs no code here.
+towards the limit. An extension [lists what it made](../web/site/src/content/docs/docs/extensions/building.mdx) and needs no code here.
 
 - **Look at what's there now.** A chore keeps no list of what to do, so a restart costs a round and nothing else. If one thing
   can fail every minute, `Tried` makes it wait an hour.

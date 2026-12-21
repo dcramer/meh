@@ -813,7 +813,7 @@ fn buttons_of(view: &View) -> Vec<Button> {
     }
 }
 
-const SPEC: &str = include_str!("../../../web/site/src/content/docs/docs/extension-spec.mdx");
+const SPEC: &str = include_str!("../../../web/site/src/content/docs/docs/extensions/building.mdx");
 
 fn first_in_spec(language: &str) -> &'static str {
     let (_, after) = SPEC.split_once(&format!("```{language}\n")).unwrap();

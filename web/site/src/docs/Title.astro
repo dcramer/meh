@@ -3,7 +3,7 @@ const { entry } = Astro.locals.starlightRoute;
 const size = entry.id === "docs" ? "big" : "small";
 ---
 
-<h1 id="_top" data-size={size}>{entry.data.title}</h1>
+<h1 id="_top" data-size={size} data-alone={entry.data.alone ?? entry.data.title} data-pagefind-meta="title[data-alone]">{entry.data.title}</h1>
 <p class="lead">{entry.data.description}</p>
 <canvas class="face" data-size={size} aria-hidden="true"></canvas>
 

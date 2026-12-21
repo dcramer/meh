@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "sentry",
   "description": "Its tools for your agents, and your threads as traces",
-  "homepage": "https://sentry.io/",
+  "homepage": "https://meh.tools/docs/extensions/sentry/",
   "extensions": {
     "tools.meh": {
       "api": 3,
