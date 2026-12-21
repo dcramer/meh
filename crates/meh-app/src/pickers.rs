@@ -24,7 +24,6 @@ impl Shell {
         let projects = compose::projects(&self.hub.read(cx).index).into_iter();
         let line = |project: ProjectChoice| Line {
             icon: Some("folder"),
-            detail: project.on.join(", "),
             on: project.id == chosen,
             ..Line::new(project.name, move |shell, window, cx| {
                 shell.go(At::Extension(project.id, id), window, cx);
@@ -53,7 +52,6 @@ impl Shell {
                 let id = project.id;
                 Line {
                     icon: Some("folder"),
-                    detail: project.on.join(", "),
                     on: Some(id) == chosen,
                     ..Line::new(project.name, move |shell, window, cx| {
                         shell.change_project(id, window, cx)

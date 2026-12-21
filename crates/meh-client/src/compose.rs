@@ -310,7 +310,6 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
 pub struct ProjectChoice {
     pub id: ProjectId,
     pub name: String,
-    pub on: Vec<String>,
 }
 
 pub fn projects(index: &Index) -> Vec<ProjectChoice> {
@@ -325,12 +324,6 @@ pub fn projects(index: &Index) -> Vec<ProjectChoice> {
         .map(|(&id, _)| ProjectChoice {
             id,
             name: crate::project_name(index, id),
-            on: index
-                .workers
-                .iter()
-                .filter(|(_, info)| info.projects.has.contains(&id))
-                .map(|(worker, _)| name(index, *worker))
-                .collect(),
         })
         .collect();
     projects.sort_by_key(|project| {
@@ -1017,21 +1010,9 @@ mod tests {
             bench.index.state.projects.insert(id, project);
         }
         bench.thread("In api-server", |_| {});
-        let atlas = add_computer(
-            &mut bench,
-            "atlas",
-            WorkerInfo {
-                projects: ProjectsThere {
-                    has: [web].into(),
-                    ..ProjectsThere::default()
-                },
-                ..WorkerInfo::default()
-            },
-        );
         let all = projects(&bench.index);
         let names: Vec<_> = all.iter().map(|project| project.name.as_str()).collect();
         assert_eq!(names, ["api-server", "docs", "web"]);
-        assert_eq!(all[2].on, [name(&bench.index, atlas)]);
     }
 
     #[test]
