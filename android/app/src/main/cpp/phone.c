@@ -11,6 +11,7 @@ typedef struct {
 } Listener;
 
 static char *text(JNIEnv *env, jbyteArray bytes) {
+    if (!bytes) return NULL;
     jsize count = (*env)->GetArrayLength(env, bytes);
     char *string = malloc((size_t)count + 1);
     if (string) {
@@ -48,8 +49,11 @@ static void deliver(Listener *listener, const void *data, size_t count, const Me
         }
         (*env)->DeleteLocalRef(env, bytes);
     }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
     if (state == JNI_EDETACHED) {
-        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionDescribe(env);
         (*vm)->DetachCurrentThread(vm);
     }
 }
@@ -99,6 +103,7 @@ JNIEXPORT void JNICALL Java_tools_meh_phone_Native_send(
     JNIEnv *env, jobject self, jlong phone, jbyteArray json
 ) {
     char *asked = text(env, json);
+    if (!asked) return;
     meh_phone_ask((Phone *)phone, asked);
     free(asked);
 }
@@ -107,6 +112,7 @@ JNIEXPORT void JNICALL Java_tools_meh_phone_Native_dictate(
     JNIEnv *env, jobject self, jlong phone, jbyteArray json
 ) {
     char *asked = text(env, json);
+    if (!asked) return;
     meh_phone_speech((Phone *)phone, asked);
     free(asked);
 }
@@ -114,6 +120,7 @@ JNIEXPORT void JNICALL Java_tools_meh_phone_Native_dictate(
 JNIEXPORT void JNICALL Java_tools_meh_phone_Native_hear(
     JNIEnv *env, jobject self, jlong phone, jfloatArray samples, jint rate
 ) {
+    if (!samples) return;
     jsize count = (*env)->GetArrayLength(env, samples);
     jfloat *values = (*env)->GetFloatArrayElements(env, samples, NULL);
     if (!values) return;
@@ -133,6 +140,7 @@ static void answer(void *context, const char *said) {
 
 static jbyteArray ask(JNIEnv *env, jbyteArray bytes, void (*call)(const char *, MehHear, void *)) {
     char *asked = text(env, bytes);
+    if (!asked) return NULL;
     Reply reply = {env, NULL};
     call(asked, answer, &reply);
     free(asked);

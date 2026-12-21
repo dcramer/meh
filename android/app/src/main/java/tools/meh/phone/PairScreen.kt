@@ -77,9 +77,11 @@ fun PairScreen(gateway: Gateway) {
         pairing = true
         gateway.scope.launch {
             try {
+                val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+                    ?.takeIf { it.isNotBlank() } ?: Build.MODEL
                 gateway.request(json(
                     "ask" to "pair", "link" to trimmed, "code" to "",
-                    "name" to Build.MODEL, "model" to Build.DEVICE
+                    "name" to name, "model" to Build.MODEL
                 ))
             } catch (error: CancellationException) {
                 throw error

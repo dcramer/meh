@@ -173,7 +173,11 @@ private class PageClient(val gateway: Gateway) : WebViewClient() {
             if (url.toString() != address || request.method != "GET") return missing()
             return response("text/html", gateway.context.assets.open("conversation.html"))
         }
-        if (url.scheme == "https") return null
+        if (url.scheme == "https") {
+            val host = url.host ?: return missing()
+            if (':' in host || host.all { it.isDigit() || it == '.' }) return missing()
+            return null
+        }
         if (request.method != "GET") return missing()
         val frame = url.scheme == "meh-app" && url.authority == "frame"
         val ask = when {
