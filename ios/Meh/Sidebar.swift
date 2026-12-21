@@ -35,8 +35,8 @@ struct Sidebar: View {
         case page
     }
 
-    fileprivate static let toIcon: CGFloat = 7
-    fileprivate static let middleOfIcon = toIcon + Size.icon / 2
+    nonisolated private static let toIcon: CGFloat = 7
+    nonisolated fileprivate static let middleOfIcon = toIcon + Size.icon / 2
     fileprivate static let toWords = toIcon + Size.icon + 8
     private static let face: CGFloat = 18
 

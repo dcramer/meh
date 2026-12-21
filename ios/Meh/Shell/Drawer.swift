@@ -12,7 +12,7 @@ struct Drawer<Main: View, Panel: View>: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var width: CGFloat { max(layout.size.width - Layout.roomBeside, 0) }
+    private var width: CGFloat { layout.size.width }
 
     private var hasPanel: Binding<Bool> {
         Binding(get: { trail.panel != nil }, set: { if !$0, trail.panel != nil { trail.back() } })
@@ -29,7 +29,6 @@ struct Drawer<Main: View, Panel: View>: View {
                 .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
                 .ignoresSafeArea()
                 .allowsHitTesting(isOut)
-                .onTapGesture { slideAway() }
                 .accessibilityHidden(true)
             Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
                 .frame(width: width)

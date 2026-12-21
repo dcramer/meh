@@ -4,7 +4,6 @@ struct Layout {
     static let sidebar: ClosedRange<CGFloat> = 280...320
     static let readable: CGFloat = 320
     static let gap: CGFloat = 16
-    static let roomBeside: CGFloat = 56
     static let margin: CGFloat = 16
     static let form: CGFloat = 640
     static let narrow: CGFloat = 440

@@ -134,8 +134,7 @@ fun Shell(gateway: Gateway) {
 private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail) {
     val look = LocalLook.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = (maxWidth - 56.dp).coerceAtLeast(0.dp)
-        val pixels = with(LocalDensity.current) { width.toPx().coerceAtLeast(1f) }
+        val pixels = with(LocalDensity.current) { maxWidth.toPx().coerceAtLeast(1f) }
         val out = trail.atThreads
         var dragged by remember { mutableStateOf<Float?>(null) }
         val shown by animateFloatAsState(
@@ -158,11 +157,10 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail) {
             MainPane(gateway, choosing, trail) { trail.atThreads = true }
         }
         if (shown > 0f) {
-            Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f))
-                .press { trail.atThreads = false })
+            Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f)))
             Box(
                 Modifier.offset { IntOffset(((shown - 1) * pixels).roundToInt(), 0) }
-                    .width(width).fillMaxHeight().background(look.rail).then(drag)
+                    .fillMaxSize().background(look.rail).then(drag)
                     .safeDrawingPadding().padding(horizontal = 8.dp)
             ) {
                 Sidebar(gateway, choosing, trail)

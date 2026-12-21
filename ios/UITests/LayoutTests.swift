@@ -2,6 +2,8 @@ import XCTest
 
 @MainActor
 final class LayoutTests: XCTestCase {
+    private static let edge: CGFloat = 16
+
     override func setUp() async throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -30,9 +32,31 @@ final class LayoutTests: XCTestCase {
             phone.swipeFromLeftEdge()
             phone.shown(sidebar, "the sidebar, from the edge")
             phone.shoot("swiped-out")
+            XCTAssertGreaterThan(sidebar.frame.maxX, phone.window.maxX - Self.edge, "the sidebar fills the screen")
             phone.swipeSidebarAway()
             phone.gone(sidebar, "the sidebar, swiped away")
         }
+    }
+
+    func testAFamilyFoldsByItsArrowAndKeepsWhatIsOpen() {
+        XCUIDevice.shared.hinge?.angle = 0
+        let phone = Phone(paired: true, look: "dark", mock: "crowd")
+        let (parent, open) = ("Add unit conversions to calc", "Check temperature offsets")
+        let (arrow, other) = (phone.named("Fold \(parent)"), phone.row("Document the new units"))
+        phone.openThread(open)
+        if !phone.hasColumns { phone.swipeFromLeftEdge() }
+        phone.shown(other, "a subthread, unfolded")
+        XCTAssertEqual(arrow.value as? String, "Unfolded")
+        phone.shoot("family-unfolded")
+        arrow.tap()
+        phone.gone(other, "a subthread, once folded")
+        phone.shown(phone.row(open), "the open subthread, folded")
+        XCTAssertEqual(arrow.value as? String, "Folded")
+        phone.shoot("family-folded")
+        arrow.tap()
+        phone.shown(other, "a subthread, unfolded again")
+        phone.row(parent).tap()
+        phone.shown(phone.named("Message"), "the parent's thread, by its title")
     }
 
     func testSwipingFromTheEdgePopsAPushedScreenBeforeOpeningTheSidebar() throws {
