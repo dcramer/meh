@@ -5,6 +5,7 @@ description: A git repository and its settings. Set it up once, and every worker
 
 import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
+import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
@@ -57,5 +58,29 @@ did.
 
 <Status is="planned" />
 
-Some changes need more than one repository, such as a frontend and its backend. Add both to one project, and each thread will get
-a worktree of every one, side by side, with a pull request for each that changed.
+Some work needs more than one repository: a frontend and its backend, or an app and the library it builds on. A project will
+have them all, and each thread a worktree of every one, side by side.
+
+<Sky
+  zones={[{ name: "One thread", has: ["agent", "web", "api"] }]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0], name: "Agent" },
+    web: { is: "craft", at: [1, 0], name: "web", text: "The default" },
+    api: { is: "craft", at: [1, 1], name: "../api", text: "Beside it" },
+    github: { is: "far", at: [2, 0], name: "GitHub", text: "A pull request for each that changed" },
+  }}
+  beams={[
+    { from: "agent", to: "web", say: "Starts here" },
+    { from: "web", to: "api", say: "Calls it" },
+    { from: "web", to: "github" },
+    { from: "api", to: "github" },
+  ]}
+  caption="Each has a port of its own, so the agent can run both and test one against the other."
+/>
+
+- **One is the default.** The agent and your scripts start there, just as in a project with one repository.
+- **The project's setup script gets all of them ready.** It can go into `../api` too.
+- **They're put away together,** and only if no work would be lost in any of them.
+
+Agents don't all look beyond the folder they start in. Name the others in the default's `AGENTS.md`, such as "the backend is in
+`../api`", so that each agent hears of them.
