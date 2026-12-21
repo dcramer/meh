@@ -6,6 +6,7 @@ mod translator;
 use super::{
     AlsoTakes, KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait,
     SignOfASignIn, Source, folder_from, given_in,
+    model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     servers::{self, Known, OwnSettings, address, command, text, texts},
 };
 use crate::{
@@ -20,10 +21,15 @@ use crate::{
     runner::{ProgramSpec, SignInSpec, StartSession},
     search_path,
 };
+use axum::http::Method;
 use meh_link::{release::Version, shared::McpServer};
-use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
+use meh_proto::{
+    profile::{Account, Harness},
+    quota::Reading,
+    skills::Skill,
+};
 use reqwest::Client;
-use serde_json::Value;
+use serde_json::{Value, json};
 use session::{Codex, Meh, Options, Session, SessionError};
 use std::{
     collections::BTreeMap,
@@ -48,6 +54,28 @@ static PACKAGE: Package = Package {
     },
 };
 
+const KEY_INSIDE: &str = "MEH_MODELS_KEY";
+static MODELS: ModelService = ModelService {
+    host: "api.openai.com",
+    beside_it: &["chatgpt.com"],
+    asks: &[
+        (Method::GET, "/v1/models"),
+        (Method::GET, "/v1/responses"),
+        (Method::POST, "/v1/responses"),
+        (Method::POST, "/v1/responses/compact"),
+        (Method::POST, "/v1/alpha/search"),
+        (Method::POST, "/v1/images/edits"),
+        (Method::POST, "/v1/images/generations"),
+        (Method::POST, "/v1/memories/trace_summarize"),
+    ],
+    may_add: &["client_version"],
+    key_in: KeyIn::Bearer,
+};
+
+fn api_inside() -> String {
+    format!("{}/v1", MODELS.over_http())
+}
+
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
@@ -57,6 +85,40 @@ impl super::OnDevice for OnDevice {
 
     fn source(&self) -> Source {
         Source::Npm(&PACKAGE)
+    }
+
+    fn model_service(&self) -> Option<&'static ModelService> {
+        Some(&MODELS)
+    }
+
+    fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
+        let told: fn(&ToTell<'_>) -> Told = match account {
+            Account::ApiKey { .. } => |_| Told {
+                environment: Environment::new(),
+                settings: vec![
+                    "-c".to_owned(),
+                    format!("openai_base_url={}", json!(api_inside())),
+                ],
+            },
+            Account::ChatGpt { .. } => |tells| Told {
+                environment: Environment::from([(
+                    KEY_INSIDE.to_owned(),
+                    tells.placeholder.to_owned(),
+                )]),
+                settings: plan::settings(
+                    &api_inside(),
+                    &plan::Token::In(KEY_INSIDE),
+                    tells.models_file,
+                ),
+            },
+            Account::Subscription { .. }
+            | Account::AgentPlatform { .. }
+            | Account::OnDevice { .. } => return None,
+        };
+        Some(GetsToItsModels::ThroughMeh {
+            service: &MODELS,
+            told,
+        })
     }
 
     fn home_variable(&self) -> Option<&'static str> {
@@ -191,7 +253,7 @@ async fn plan_settings(
     plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
     Ok(plan::settings(
         &of.api,
-        &token,
+        &plan::Token::From(&token),
         Some(&plan::models_file(home, &version)),
     ))
 }

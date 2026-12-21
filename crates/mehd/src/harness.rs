@@ -1,6 +1,7 @@
 mod antigravity;
 mod claude_code;
 mod codex;
+pub mod model_service;
 mod models;
 #[cfg(test)]
 mod odd;
@@ -20,10 +21,11 @@ use meh_proto::{
     content::Block,
     event::ModelChoice,
     id::QuestionId,
-    profile::{Harness, Model},
+    profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
 };
+use model_service::{GetsToItsModels, ModelService};
 use reqwest::{Client, RequestBuilder};
 use servers::OwnSettings;
 use std::{
@@ -101,6 +103,12 @@ pub trait OnDevice: Sync {
     }
     fn has_one_account_a_device(&self) -> bool {
         false
+    }
+    fn model_service(&self) -> Option<&'static ModelService> {
+        None
+    }
+    fn gets_to_its_models(&self, _: &Account) -> Option<GetsToItsModels> {
+        None
     }
 
     fn shows_plans_with(&self) -> Option<&'static str> {

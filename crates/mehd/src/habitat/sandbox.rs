@@ -1,6 +1,7 @@
 mod asked;
 mod clone;
 mod commits;
+pub mod door;
 #[cfg(test)]
 mod fixture;
 mod inside;

@@ -19,6 +19,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::{net::TcpStream, time::timeout};
 use url::{Host, Url};
 
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
@@ -40,10 +41,35 @@ struct Names {
 #[error("that name leads to no public address")]
 struct NotPublic;
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unreached {
+    #[error("{NotPublic}")]
+    NotPublic,
+    #[error(
+        "this device reaches the internet through a proxy, so meh can't check where that leads"
+    )]
+    BehindAProxy,
+    #[error("{0}")]
+    Failed(String),
+}
+
 impl Names {
+    fn is_safe(&self, address: SocketAddr) -> bool {
+        let ip = address.ip();
+        Some(address) == self.pretend || is_public(ip) && !(self.is_nearby)(ip)
+    }
+
     fn lets(&self, address: SocketAddr) -> bool {
-        let (ip, port) = (address.ip(), address.port());
-        Some(address) == self.pretend || port == ENCRYPTED && is_public(ip) && !(self.is_nearby)(ip)
+        let is_usual = address.port() == ENCRYPTED || Some(address) == self.pretend;
+        is_usual && self.is_safe(address)
+    }
+
+    async fn safe_ones(&self, name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let port = self.pretend.map_or(port, |at| at.port());
+        let mut found = (self.look_up)(name.to_owned()).await?;
+        self.leave_translated(&mut found).await;
+        let all = found.into_iter().map(|ip| SocketAddr::new(ip, port));
+        Ok(all.filter(|address| self.is_safe(*address)).collect())
     }
 
     async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
@@ -66,14 +92,9 @@ impl Names {
 
 impl Resolve for Names {
     fn resolve(&self, name: Name) -> Resolving {
-        let (names, found) = (self.clone(), (self.look_up)(name.as_str().to_owned()));
+        let names = self.clone();
         Box::pin(async move {
-            let port = names.pretend.map_or(ENCRYPTED, |at| at.port());
-            let mut found = found.await?;
-            names.leave_translated(&mut found).await;
-            let all = found.into_iter();
-            let all = all.map(|address| SocketAddr::new(address, port));
-            let safe: Vec<_> = all.filter(|address| names.lets(*address)).collect();
+            let safe = names.safe_ones(name.as_str(), ENCRYPTED).await?;
             if safe.is_empty() {
                 return Err(NotPublic.into());
             }
@@ -126,10 +147,18 @@ async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
 
 impl Internet {
     pub fn usual() -> Self {
+        Self::made(|builder| builder)
+    }
+
+    pub fn that_can_switch_protocols() -> Self {
+        Self::made(ClientBuilder::http1_only)
+    }
+
+    fn made(how: fn(ClientBuilder) -> ClientBuilder) -> Self {
         match pretend::internet() {
-            Some(at) => Self::pretend(at, tls::internet_checked_here()),
+            Some(at) => Self::pretend(at, how(tls::internet_checked_here())),
             None if is_behind_a_proxy(|name| std::env::var_os(name)) => {
-                Self::with(tls::internet(), None)
+                Self::with(how(tls::internet()), None)
             }
             None => {
                 let look_up: LookUp = Arc::new(|name| Box::pin(addresses_of(name)));
@@ -138,7 +167,7 @@ impl Internet {
                     is_nearby,
                     pretend: None,
                 };
-                Self::with(tls::internet_checked_here(), Some(names))
+                Self::with(how(tls::internet_checked_here()), Some(names))
             }
         }
     }
@@ -184,6 +213,20 @@ impl Internet {
 
     pub fn client(&self) -> Option<&Client> {
         self.client.as_ref()
+    }
+
+    pub async fn reaches(&self, name: &str, port: u16) -> Result<TcpStream, Unreached> {
+        let names = self.names.as_ref().ok_or(Unreached::BehindAProxy)?;
+        let failed = |why: io::Error| Unreached::Failed(why.to_string());
+        let mut ended = Unreached::NotPublic;
+        for address in names.safe_ones(name, port).await.map_err(failed)? {
+            match timeout(CONNECTS_WITHIN, TcpStream::connect(address)).await {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(why)) => ended = failed(why),
+                Err(_) => ended = Unreached::Failed("it took too long".to_owned()),
+            }
+        }
+        Err(ended)
     }
 
     pub fn looks_names_up_itself(&self) -> bool {

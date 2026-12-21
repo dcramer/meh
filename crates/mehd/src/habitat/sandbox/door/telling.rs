@@ -1,0 +1,54 @@
+use super::{RoomDoor, decisions::GITHUB};
+use crate::{
+    commands::{PAST_THE_DOOR, proxies},
+    harness::model_service::{GetsToItsModels, ToTell, Told},
+};
+use std::path::Path;
+
+const ITSELF: &str = "localhost,127.0.0.1,::1";
+const USED_BY_SOME: [(&str, &str); 4] = [
+    ("NODE_USE_ENV_PROXY", "1"),
+    ("CARGO_NET_GIT_FETCH_WITH_CLI", "true"),
+    ("GIT_HTTP_PROXY_AUTHMETHOD", "basic"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+];
+const WAYS_TO_WRITE_GITHUB: [&str; 4] = [
+    "https://github.com/",
+    "git@github.com:",
+    "ssh://git@github.com/",
+    "git://github.com/",
+];
+
+impl RoomDoor {
+    pub fn proxy(&self, port: u16) -> String {
+        let secret = self.inside.secret.as_ref();
+        let secret = secret.map_or_else(String::new, |secret| format!("meh:{secret}@"));
+        format!("http://{secret}127.0.0.1:{port}")
+    }
+
+    pub fn tells(&self, port: u16, models_file: Option<&Path>) -> Told {
+        let mut told = match self.inside.room.models {
+            GetsToItsModels::Itself(_) => Told::default(),
+            GetsToItsModels::ThroughMeh { told, .. } => told(&ToTell {
+                placeholder: self.placeholder(),
+                models_file,
+            }),
+        };
+        let proxy = self.proxy(port);
+        let all = proxies().map(|name| (name, &*proxy));
+        let all = all.chain(PAST_THE_DOOR.map(|name| (name, ITSELF)));
+        for (name, value) in all.chain(USED_BY_SOME) {
+            told.environment.insert(name.to_owned(), value.to_owned());
+        }
+        let count = WAYS_TO_WRITE_GITHUB.len().to_string();
+        told.environment.insert("GIT_CONFIG_COUNT".into(), count);
+        for (at, way) in WAYS_TO_WRITE_GITHUB.iter().enumerate() {
+            let instead = format!("url.http://{GITHUB}/.insteadOf");
+            told.environment
+                .insert(format!("GIT_CONFIG_KEY_{at}"), instead);
+            told.environment
+                .insert(format!("GIT_CONFIG_VALUE_{at}"), (*way).to_owned());
+        }
+        told
+    }
+}

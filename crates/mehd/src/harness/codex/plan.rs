@@ -16,14 +16,25 @@ pub fn token_command(program: &Path, socket: &Path, name: &str) -> Vec<String> {
     ]
 }
 
-pub fn settings(api: &str, token: &[String], models: Option<&Path>) -> Vec<String> {
+pub enum Token<'a> {
+    From(&'a [String]),
+    In(&'a str),
+}
+
+pub fn settings(api: &str, token: &Token<'_>, models: Option<&Path>) -> Vec<String> {
     let api = json!(api);
-    let (command, args) = (json!(token.first()), json!(token.get(1..)));
-    let auth =
-        format!("{{command={command},args={args},timeout_ms=15000,refresh_interval_ms=300000}}");
+    let signs_in = match token {
+        Token::From(command) => {
+            let (command, args) = (json!(command.first()), json!(command.get(1..)));
+            format!(
+                "auth={{command={command},args={args},timeout_ms=15000,refresh_interval_ms=300000}}"
+            )
+        }
+        Token::In(variable) => format!("env_key={}", json!(variable)),
+    };
     let provider = format!(
         "{{name=\"ChatGPT plan\",base_url={api},wire_api=\"responses\",\
-         requires_openai_auth=false,supports_websockets=false,auth={auth}}}"
+         requires_openai_auth=false,supports_websockets=false,{signs_in}}}"
     );
     let models = models.map(|file| format!("model_catalog_json={}", json!(file)));
     [

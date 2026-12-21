@@ -6,6 +6,7 @@ use self::session::Sidecar;
 use super::{
     KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait, SignOfASignIn,
     Source, folder_from, given_in,
+    model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     servers::{self, Known, OwnSettings},
 };
 use crate::{
@@ -18,8 +19,13 @@ use crate::{
     runner::{SignInSpec, StartSession},
     search_path,
 };
+use axum::http::Method;
 use meh_link::release::Version;
-use meh_proto::{profile::Harness, quota::Reading, skills::Skill};
+use meh_proto::{
+    profile::{Account, Harness},
+    quota::Reading,
+    skills::Skill,
+};
 use reqwest::Client;
 use serde_json::Value;
 use std::{
@@ -60,6 +66,19 @@ static PACKAGE: Package = Package {
     },
 };
 
+const ITS_API: &str = "api.anthropic.com";
+const REACHED_BY_ITSELF: [&str; 2] = [ITS_API, "platform.claude.com"];
+static MODELS: ModelService = ModelService {
+    host: ITS_API,
+    beside_it: &[],
+    asks: &[
+        (Method::POST, "/v1/messages"),
+        (Method::POST, "/v1/messages/count_tokens"),
+    ],
+    may_add: &["beta"],
+    key_in: KeyIn::Header("x-api-key"),
+};
+
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
@@ -73,6 +92,29 @@ impl super::OnDevice for OnDevice {
 
     fn needs_sidecar(&self) -> bool {
         true
+    }
+
+    fn model_service(&self) -> Option<&'static ModelService> {
+        Some(&MODELS)
+    }
+
+    fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
+        match account {
+            Account::Subscription { .. } => Some(GetsToItsModels::Itself(&REACHED_BY_ITSELF)),
+            Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
+                service: &MODELS,
+                told: |tells| Told {
+                    environment: Environment::from([
+                        ("ANTHROPIC_BASE_URL".to_owned(), MODELS.over_http()),
+                        ("ANTHROPIC_API_KEY".to_owned(), tells.placeholder.to_owned()),
+                    ]),
+                    settings: vec![],
+                },
+            }),
+            Account::ChatGpt { .. } | Account::AgentPlatform { .. } | Account::OnDevice { .. } => {
+                None
+            }
+        }
     }
 
     fn home_variable(&self) -> Option<&'static str> {

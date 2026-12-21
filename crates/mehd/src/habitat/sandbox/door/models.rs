@@ -1,0 +1,105 @@
+use super::{After, ENCRYPTED, Inside, Next, QUIET_FOR, Why, is_it};
+use crate::{
+    harness::model_service::ModelService,
+    streamed::Moved,
+    swapping::{Asks, RealOne, is_plain, passed_on_if_any},
+    way::said,
+};
+use axum::{
+    body::Body,
+    http::{
+        HeaderMap, HeaderValue, Request, StatusCode,
+        header::{CONNECTION, UPGRADE},
+    },
+    response::{IntoResponse, Response},
+};
+use hyper::body::Incoming;
+use url::Url;
+
+const WEBSOCKET: HeaderValue = HeaderValue::from_static("websocket");
+const TOO_QUIET: &str = "nothing came through for too long";
+
+fn wants_a_websocket(headers: &HeaderMap) -> bool {
+    let mut all = headers.get_all(UPGRADE).iter();
+    all.any(|it| it.as_bytes().eq_ignore_ascii_case(WEBSOCKET.as_bytes()))
+}
+
+fn failed(why: &str) -> Response {
+    said(StatusCode::BAD_GATEWAY, why)
+}
+
+impl Inside {
+    pub async fn asks_a_model(
+        &self,
+        service: &'static ModelService,
+        next: &Next,
+        mut request: Request<Incoming>,
+    ) -> Response {
+        let (method, uri) = (request.method(), request.uri());
+        if !service.takes(method, uri) {
+            let asked = format!("{method} {}", uri.path());
+            let refused = self.refuses(service.host, ENCRYPTED, Why::NotForModels(asked));
+            return refused.answer();
+        }
+        let expected = service.key_in.value(&self.placeholder);
+        let shown = service.key_in.the_one_in(request.headers());
+        if !shown.is_some_and(|shown| is_it(shown, &expected)) {
+            let why = "this sandbox has another key for its models";
+            return said(StatusCode::UNAUTHORIZED, why);
+        }
+        let (thread, profile) = (self.room.thread, self.room.profile);
+        let key = match self.keeper.model_key(thread, profile).await {
+            Ok(key) => key,
+            Err(why) => return failed(&why),
+        };
+        let real = service.key_in.value(&key);
+        let real = RealOne::new(service.key_in.header(), &real, [key]);
+        let path = uri.path_and_query().map_or("/", |path| path.as_str());
+        let at = Url::parse(&format!("https://{}{path}", service.host));
+        let (Some(real), Ok(at), Some(http)) = (real, at, self.internet.client()) else {
+            return failed("meh can't reach models from here");
+        };
+        let upgrades =
+            wants_a_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
+        let (parts, body) = request.into_parts();
+        let moved = Moved::now();
+        let asks = Asks {
+            method: parts.method,
+            at: &at,
+            headers: &parts.headers,
+            body: passed_on_if_any(Body::new(body), &moved),
+            to_switch_to: upgrades.is_some().then_some(WEBSOCKET),
+        };
+        let answer = tokio::select! {
+            answer = real.sends(http, asks) => answer,
+            () = moved.stops_for(QUIET_FOR) => return failed(TOO_QUIET),
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(why) => return failed(&why),
+        };
+        let status = answer.status();
+        if status.is_redirection() {
+            return failed("meh doesn't follow where that leads");
+        }
+        if status == StatusCode::SWITCHING_PROTOCOLS {
+            let mut headers = real.back_headers(&answer);
+            let (Some(upgrades), Ok(there)) = (upgrades, answer.upgrade().await) else {
+                return failed("that switched to something nobody asked for");
+            };
+            headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+            headers.insert(UPGRADE, WEBSOCKET);
+            *next.lock().unwrap() = Some((upgrades, After::Joins(Box::new(there))));
+            return (status, headers).into_response();
+        }
+        if !is_plain(answer.headers()) {
+            return failed("the answer came in a form meh can't check");
+        }
+        let goes_quiet = moved.clone();
+        let ends = async move {
+            goes_quiet.stops_for(QUIET_FOR).await;
+            TOO_QUIET.to_owned()
+        };
+        real.back(answer, ends, moved)
+    }
+}
