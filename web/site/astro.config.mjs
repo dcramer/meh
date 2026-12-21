@@ -26,7 +26,7 @@ export default defineConfig({
         },
         { label: "Applications", items: ["desktop", "mobile"].map(page) },
         { label: "Components", items: ["janitor", "speech", "mcp", "skills", "search"].map(page) },
-        { label: "Extensions", items: ["extensions", ...["building", "browser", "ios-simulator", "sentry"].map((name) => `extensions/${name}`)].map(page) },
+        { label: "Extensions", items: ["extensions", ...["building", "browser", "ios-simulator", "android-emulator", "sentry"].map((name) => `extensions/${name}`)].map(page) },
         { label: "Threads", items: ["new-thread", "threads", "conversation", "worktrees", "projects", "pull-requests"].map(page) },
         { label: "Agents", items: ["agents", "profiles", "agent-tools"].map(page) },
         { label: "Not built yet", items: ["sandbox", "localhost"].map(page) },

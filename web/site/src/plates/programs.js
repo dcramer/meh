@@ -171,6 +171,22 @@ export const programs = {
     },
   },
 
+  clockwork: {
+    size: [720, 340],
+    paint({ body, lathe, tube, stars }) {
+      const [x, y, r] = [340, 196, 92];
+      for (const way of [-1, 1]) {
+        tube([[x + way * 36, y - 82], [x + way * 66, y - 134]], 4.5, { cut: true });
+        body("moon", x + way * 70, y - 140, 10, { on: "smooth" });
+      }
+      lathe([x + 88, y], [x + 150, y], [[0, 10], [0.7, 10], [0.75, 14], [1, 14]], { tilt: 0.2 });
+      tube(ellipse(x + 168, y - 24, 20, 22, { steps: 24 }).slice(0, -1), 4.5, { closed: true, raw: true });
+      tube(ellipse(x + 168, y + 24, 20, 22, { steps: 24 }).slice(0, -1), 4.5, { closed: true, raw: true });
+      body("moon", x, y, r, { lids: 0.35, gaze: [0.02, -0.02] });
+      stars([70, 70, 7], [140, 210, 5], [80, 290, 6], [230, 60, 4], [580, 70, 7], [650, 200, 6], [590, 290, 5], [470, 60, 4]);
+    },
+  },
+
   jigsaw: {
     size: [720, 310],
     paint({ body, inside, hatch, fill, loop, stars, shape }) {

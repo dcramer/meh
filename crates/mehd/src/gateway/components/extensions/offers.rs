@@ -63,6 +63,7 @@ impl Offer {
 
 pub(super) fn all() -> Vec<Offer> {
     let all = packages![
+        "android-emulator" ["mcp.json", "server.mjs"],
         "browser" ["mcp.json", "server.mjs"],
         "graph" ["tools.meh/main.ts"],
         "ios-simulator" ["mcp.json", "server.mjs"],

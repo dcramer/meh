@@ -956,6 +956,7 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
     assert_eq!(
         kept,
         [
+            "own:android-emulator",
             "own:browser",
             "own:changes",
             "own:coverage",
