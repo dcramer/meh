@@ -6,3 +6,9 @@ enum Rounded {
     static let popup: CGFloat = 20
     static let frame: CGFloat = 26
 }
+
+enum Bubble {
+    static let corner: CGFloat = 20
+    static let side: CGFloat = 14
+    static let over: CGFloat = 9
+}

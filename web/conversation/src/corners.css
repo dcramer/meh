@@ -1,2 +1,2 @@
-:root { --corner-control: 6px; --corner-card: 8px; --corner-popup: 10px; --corner-frame: 12px; }
-:root[data-platform="mobile"] { --corner-control: 10px; --corner-card: 14px; --corner-popup: 20px; --corner-frame: 26px; }
+:root { --corner-control: 6px; --corner-card: 8px; --corner-popup: 10px; --corner-frame: 12px; --bubble-corner: 12px; --bubble-side: 12px; --bubble-over: 8px; }
+:root[data-platform="mobile"] { --corner-control: 10px; --corner-card: 14px; --corner-popup: 20px; --corner-frame: 26px; --bubble-corner: 20px; --bubble-side: 14px; --bubble-over: 9px; }

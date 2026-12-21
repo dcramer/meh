@@ -168,6 +168,9 @@ the same screen size.
 The bigger the thing, the rounder: a button 6, a card 8, a popup 10, a page in a conversation 12. The mobile apps are rounder:
 10, 14, 20, and 26 for a page beside another. What's at the bottom is a circle or a pill.
 
+**What you said is one bubble,** sent or not. `Bubble` in [`corners.rs`](crates/meh-client/src/corners.rs) has its corner and the
+room around its words together, since a rounder corner needs more room.
+
 A small action everyone knows is an icon, with its name in a tooltip: open, copy, save, zoom, close. Anything else says what it
 does in words.
 

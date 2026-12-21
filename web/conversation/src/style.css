@@ -75,7 +75,7 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .log { padding-top: 24px; --hang: calc(-1 * var(--bleed)); }
 :is(.codebox, .plan, .card, .card-button, .app, .made, .output > .code) { margin-inline: var(--hang, 0px); }
 :is(.you .what, .theirs .what, .card > *) { --hang: 0px; }
-.you .what { --row: calc(0.8 * min(var(--reading), 100vw - 2 * var(--margin)) - 2 * var(--bleed)); --ground: var(--raise-3); --chip: var(--key); }
+.you .what { --row: calc(0.8 * min(var(--reading), 100vw - 2 * var(--margin)) - 2 * var(--bubble-side)); --ground: var(--raise-3); --chip: var(--key); }
 .turn { contain: layout style; padding-bottom: 28px; }
 .turn:empty { padding-bottom: 0; }
 .turn:has(> :only-child:is(.line, .fold)) { padding-bottom: 10px; }
@@ -93,7 +93,7 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 .what { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words:empty { display: none; }
-.you .what { color: var(--text); background: var(--raise-2); border-radius: var(--corner-frame); padding: 8px var(--bleed); margin: 0 calc(-1 * var(--bleed)) 0 auto; gap: 8px; width: fit-content; max-width: 80%; }
+.you .what { color: var(--text); background: var(--raise-2); border-radius: var(--bubble-corner); padding: var(--bubble-over) var(--bubble-side); margin: 0 calc(-1 * var(--bleed)) 0 auto; gap: 8px; width: fit-content; max-width: 80%; }
 .you .words { text-wrap: balance; }
 .you .words p { text-wrap: inherit; }
 .words.cut { max-height: calc(12 * 1.6em); overflow: hidden; }

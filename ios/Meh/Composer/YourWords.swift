@@ -2,14 +2,13 @@ import SwiftUI
 
 struct YourWords: View {
     private static let line: CGFloat = 21
-    private static let above: CGFloat = 9
 
     let words: String
     let most: Int?
     let correct: () -> Void
     @Environment(\.look) private var look
 
-    private var highest: CGFloat { most.map { CGFloat($0) * Self.line + Self.above * 2 } ?? .infinity }
+    private var highest: CGFloat { most.map { CGFloat($0) * Self.line + Bubble.over * 2 } ?? .infinity }
 
     var body: some View {
         Beside(highest: highest) {
@@ -18,8 +17,8 @@ struct YourWords: View {
                     text
                     ScrollView { text }.defaultScrollAnchor(.bottom)
                 }
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.popup))
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                .background(look.raise2, in: RoundedRectangle(cornerRadius: Bubble.corner))
+                .clipShape(RoundedRectangle(cornerRadius: Bubble.corner))
             }
             .buttonStyle(Press())
             .accessibilityLabel("Your message, not sent yet: \(words)")
@@ -35,8 +34,8 @@ struct YourWords: View {
             .foregroundStyle(look.quiet)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14)
-            .padding(.vertical, Self.above)
+            .padding(.horizontal, Bubble.side)
+            .padding(.vertical, Bubble.over)
     }
 }
 

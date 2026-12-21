@@ -12,8 +12,7 @@ pub mod compose;
 pub mod connectors;
 pub mod conversation;
 pub mod copies;
-#[cfg(test)]
-mod corners;
+pub mod corners;
 pub mod crowd;
 pub mod devices;
 pub mod disk;

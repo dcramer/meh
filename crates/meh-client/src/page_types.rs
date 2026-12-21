@@ -3,7 +3,7 @@ mod looks;
 use crate::{
     board::Ended,
     column::Column,
-    corners::Corners,
+    corners::{Bubble, Corners},
     holds::Held,
     look::{Look, Theme},
     names::{Names, ProfileName},
@@ -734,18 +734,24 @@ data class ReadingColumn(val margin: Dp, val bleed: Dp) {{
 }
 
 fn corners_for_the_page() -> String {
-    let of = |on: &str, corners: Corners| {
+    let of = |on: &str, corners: Corners, bubble: Bubble| {
         let Corners {
             control,
             card,
             popup,
             frame,
         } = corners;
+        let Bubble { corner, side, over } = bubble;
         format!(
-            "{on} {{ --corner-control: {control}px; --corner-card: {card}px; --corner-popup: {popup}px; --corner-frame: {frame}px; }}\n"
+            "{on} {{ --corner-control: {control}px; --corner-card: {card}px; --corner-popup: {popup}px; --corner-frame: {frame}px; --bubble-corner: {corner}px; --bubble-side: {side}px; --bubble-over: {over}px; }}\n"
         )
     };
-    of(":root", Corners::DESKTOP) + &of(":root[data-platform=\"mobile\"]", Corners::PHONE)
+    of(":root", Corners::DESKTOP, Bubble::DESKTOP)
+        + &of(
+            ":root[data-platform=\"mobile\"]",
+            Corners::PHONE,
+            Bubble::PHONE,
+        )
 }
 
 fn corners_for_swift() -> String {
@@ -755,6 +761,7 @@ fn corners_for_swift() -> String {
         popup,
         frame,
     } = Corners::PHONE;
+    let Bubble { corner, side, over } = Bubble::PHONE;
     format!(
         "import CoreGraphics
 
@@ -763,6 +770,12 @@ enum Rounded {{
     static let card: CGFloat = {card}
     static let popup: CGFloat = {popup}
     static let frame: CGFloat = {frame}
+}}
+
+enum Bubble {{
+    static let corner: CGFloat = {corner}
+    static let side: CGFloat = {side}
+    static let over: CGFloat = {over}
 }}
 "
     )

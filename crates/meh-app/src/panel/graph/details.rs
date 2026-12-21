@@ -13,6 +13,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    corners::Bubble,
     graph::{Is, Kind, Node},
     words,
 };
@@ -53,13 +54,13 @@ fn long(did: &Did) -> String {
 }
 
 fn bubble(text: String, look: &Look) -> Div {
+    let Bubble { corner, side, over } = Bubble::DESKTOP;
     div().mt(px(10.)).flex().justify_end().child(
         div()
             .max_w(relative(0.9))
-            .px(px(11.))
-            .py(px(7.))
-            .rounded(px(13.))
-            .rounded_br(px(4.))
+            .px(px(side))
+            .py(px(over))
+            .rounded(px(corner))
             .bg(mix(look.raise_2, look.text, 0.12))
             .child(text),
     )
