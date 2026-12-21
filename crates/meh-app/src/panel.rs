@@ -759,7 +759,13 @@ impl Shell {
         if to.key != from
             && let Some(page) = self.side.pages.remove(&from)
         {
-            self.side.pages.entry(to.key.clone()).or_insert(page);
+            let port = |key: &Key| match key {
+                Key::Page(url) => local_port(url),
+                _ => None,
+            };
+            if port(&from) == port(&to.key) {
+                self.side.pages.entry(to.key.clone()).or_insert(page);
+            }
             self.side.tabs.went(&from, to);
         }
         if let Some(page) = self

@@ -6,7 +6,7 @@ use gpui_kit::{
 use meh_client::{
     link::Link,
     opening::{Opening, Screen},
-    tabs::{Key, address},
+    tabs::{Key, address, local_port},
 };
 use meh_link::{
     api::{Fetch, threads::FetchFromPort},
@@ -17,7 +17,10 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wry::{PageLoadEvent, RequestAsyncResponder, http::Response};
+use wry::{
+    PageLoadEvent, RequestAsyncResponder,
+    http::{HeaderMap, Response},
+};
 
 const SCHEME: &str = "meh-preview";
 
@@ -39,17 +42,15 @@ impl Preview {
     ) -> Self {
         let web = Rc::<Web>::default();
         let (making, first) = (Rc::downgrade(&web), inside(url));
+        let port = local_port(url);
         let loading: Loading = Arc::new(Mutex::new(Some(Opening::of(Screen::Page))));
+        let serves = loading.clone();
         cx.spawn_in(window, async move |shell, cx| {
             let mut context = None;
             let builder = fence::outside(&mut context)
                 .with_incognito(true)
                 .with_background_color((0xff, 0xff, 0xff, 0xff))
                 .with_devtools(true)
-                .with_asynchronous_custom_protocol(
-                    SCHEME.into(),
-                    serve(link, thread, loading.clone()),
-                )
                 .with_on_page_load_handler(move |event, _| {
                     if matches!(event, PageLoadEvent::Finished)
                         && let Some(opening) = loading.lock().ok().and_then(|mut it| it.take())
@@ -57,9 +58,16 @@ impl Preview {
                         opening.shown();
                     }
                 })
-                .with_navigation_handler(|url| is_page(&url))
+                .with_navigation_handler(move |url| is_page(&url, port))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_url(first);
+            let builder = match port {
+                Some(port) => builder.with_asynchronous_custom_protocol(
+                    SCHEME.into(),
+                    serve(link, thread, port, serves),
+                ),
+                None => builder,
+            };
             let made = Web::make(&making, cx, builder);
             let _ = shell.update(cx, |shell, cx| match made {
                 Ok(()) => cx.notify(),
@@ -158,22 +166,11 @@ impl Preview {
 }
 
 fn inside(url: &str) -> String {
-    let local = [
-        "http://localhost",
-        "http://127.0.0.1",
-        "http://[::1]",
-        "http://0.0.0.0",
-    ]
-    .iter()
-    .find_map(|host| url.strip_prefix(host))
-    .filter(|rest| rest.is_empty() || rest.starts_with([':', '/', '?']));
-    let Some(rest) = local else {
+    let Some(port) = local_port(url) else {
         return url.to_owned();
     };
-    let (port, path) = match rest.strip_prefix(':') {
-        Some(rest) => rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len())),
-        None => ("80", rest),
-    };
+    let rest = url.trim_start_matches("http://");
+    let path = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
     let slash = if path.starts_with('/') { "" } else { "/" };
     if cfg!(any(windows, target_os = "android")) {
         format!("{}/{port}{slash}{path}", origin(SCHEME, ""))
@@ -182,18 +179,33 @@ fn inside(url: &str) -> String {
     }
 }
 
-fn is_page(url: &str) -> bool {
-    url == "about:blank"
-        || url.starts_with(&format!("{SCHEME}:"))
-        || ((url.starts_with("http://") || url.starts_with("https://"))
-            && !["meh.localhost", "meh-app.localhost"]
-                .iter()
-                .any(|own| url.contains(&format!("//{own}"))))
+fn is_page(url: &str, port: Option<u16>) -> bool {
+    let is_mehs = |scheme: &str| {
+        let on_windows = |web: &str| url.starts_with(&format!("{web}://{scheme}.localhost"));
+        url.starts_with(&format!("{scheme}:")) || on_windows("http") || on_windows("https")
+    };
+    if is_mehs(SCHEME) {
+        return port.is_some();
+    }
+    let is_web = url.starts_with("http://") || url.starts_with("https://");
+    url == "about:blank" || (is_web && !is_mehs("meh") && !is_mehs("meh-app"))
+}
+
+fn comes_from_elsewhere(headers: &HeaderMap, port: u16) -> bool {
+    let own = origin(SCHEME, &port.to_string());
+    let is_own = |from: &str| {
+        let rest = from.strip_prefix(&own);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let said = ["origin", "referer"].map(|name| headers.get(name));
+    let mut said = said.into_iter().flatten().filter(|from| *from != "null");
+    said.any(|from| !from.to_str().is_ok_and(is_own))
 }
 
 fn serve(
     link: Link,
     thread: ThreadId,
+    own: u16,
     loading: Loading,
 ) -> impl Fn(&str, wry::http::Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync {
     move |_, request, responder| {
@@ -224,10 +236,19 @@ fn serve(
         let Some(port) = port else {
             return responder.respond(say(404, "Nothing to show here.".into()));
         };
+        if comes_from_elsewhere(request.headers(), own) {
+            return responder.respond(say(403, "Another site asked for this.".into()));
+        }
+        if port != own {
+            let why = format!("This went on to port {port}. Type {port} above to see it.");
+            return responder.respond(say(403, why));
+        }
         let headers = request
             .headers()
             .iter()
-            .filter(|(name, _)| !["origin", "referer"].contains(&name.as_str()))
+            .filter(|(name, value)| {
+                !["origin", "referer"].contains(&name.as_str()) || *value == "null"
+            })
             .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
             .collect();
         let method = request.method().to_string();
@@ -276,6 +297,7 @@ mod tests {
             );
             assert_eq!(inside("http://localhost:5173"), "meh-preview://5173/");
             assert_eq!(inside("http://localhost/"), "meh-preview://80/");
+            assert_eq!(inside("http://[::1]:80?a"), "meh-preview://80/?a");
         }
         assert_eq!(inside("https://example.com/"), "https://example.com/");
         assert_eq!(
@@ -286,14 +308,39 @@ mod tests {
 
     #[test]
     fn a_page_cannot_open_mehs_own() {
-        assert!(is_page("https://example.com/") && is_page("meh-preview://5173/"));
-        for url in [
-            "meh://page/",
-            "meh-app://frame/x",
-            "file:///etc/passwd",
-            "http://meh.localhost/",
-        ] {
-            assert!(!is_page(url), "{url}");
+        for port in [None, Some(5173)] {
+            assert!(is_page("https://example.com/", port) && is_page("about:blank", port));
+            let names_one = "https://example.com/?to=http://meh-preview.localhost/22/";
+            assert!(is_page(names_one, port));
+            for url in [
+                "meh://page/",
+                "meh-app://frame/x",
+                "file:///etc/passwd",
+                "http://meh.localhost/",
+            ] {
+                assert!(!is_page(url, port), "{url}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_website_cannot_reach_the_ports_of_a_device() {
+        for url in ["meh-preview://5173/", "http://meh-preview.localhost/5173/"] {
+            assert!(is_page(url, Some(5173)) && !is_page(url, None), "{url}");
+        }
+        let asks = |name: &'static str, from: &str| {
+            let headers = HeaderMap::from_iter([(
+                wry::http::HeaderName::from_static(name),
+                from.parse().unwrap(),
+            )]);
+            comes_from_elsewhere(&headers, 5173)
+        };
+        let own = inside("http://localhost:5173/a");
+        assert!(!comes_from_elsewhere(&HeaderMap::new(), 5173));
+        assert!(!asks("referer", &own) && !asks("origin", "null"));
+        for name in ["origin", "referer"] {
+            assert!(asks(name, "https://evil.example"), "{name}");
+            assert!(asks(name, "meh-preview://51730") && asks(name, "meh-preview://22/"));
         }
     }
 }
