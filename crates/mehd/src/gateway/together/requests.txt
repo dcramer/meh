@@ -2,6 +2,7 @@ POST   /v2/agent-sign-ins               profiles SignInToAgent
 POST   /v2/agent-sign-ins/{profile}/code profiles SendAgentSignInCode
 DELETE /v2/agent-sign-ins/{profile}/{run} profiles EndAgentSignIn
 POST   /v2/agents/check                 admin    CheckAgents
+POST   /v2/agents/update                admin    UpdateAgents
 POST   /v2/agents/{agent}/check         admin    CheckAgent
 POST   /v2/agents/{agent}/update        admin    UpdateAgent
 POST   /v2/builds                       admin    OfferBuilds

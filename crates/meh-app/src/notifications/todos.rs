@@ -110,7 +110,7 @@ impl Shell {
                     ready if ready.is_empty() => {
                         self.go_from_the_bell(At::Settings(Page::Profiles), window, cx);
                     }
-                    ready => self.update_agent(agent, Some(ready), window, cx),
+                    ready => self.update_agents([(agent, ready)].into(), window, cx),
                 }
             }
             What::Device {

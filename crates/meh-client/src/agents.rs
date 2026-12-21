@@ -223,8 +223,13 @@ pub fn overall(index: &Index) -> Option<Overall> {
         }
     }
     let Some((step, agents)) = steps.pop_first() else {
+        let was_looked_for = |its: &NewestAgent| its.as_of_ms > 0;
+        let words = match index.newest_agents.values().any(was_looked_for) {
+            true => "Up to date",
+            false => "Not checked yet",
+        };
         return has_agents.then(|| Overall {
-            words: "Up to date".to_owned(),
+            words: words.to_owned(),
             is: Shown::Calm,
             can_update: OnDevices::new(),
         });
@@ -242,10 +247,16 @@ pub fn overall(index: &Index) -> Option<Overall> {
     })
 }
 
-pub fn found(before: &NewestAgents, now: &NewestAgents) -> Vec<String> {
-    let version = |all: &NewestAgents, name: &str| read(&all.get(name)?.version);
-    let is_newer = |name: &str| version(now, name) > version(before, name);
-    let newer = now.keys().filter(|name| is_newer(name));
+pub fn found(index: &Index, now: &NewestAgents) -> Vec<String> {
+    let is_behind = |name: &str, newest: &NewestAgent| {
+        let mut workers = index.workers.values();
+        workers.any(|info| {
+            let its = info.agents.versions.get(name).filter(|its| !its.is_given);
+            its.is_some_and(|its| read(&its.version) < read(newest.on(info)))
+        })
+    };
+    let newer = now.iter().filter(|(name, its)| is_behind(name, its));
+    let newer = newer.map(|(name, _)| name);
     let newer = newer.map(|name| format!("{name} has an update"));
     let trouble = now.iter().filter(|(_, its)| its.trouble.is_some());
     let trouble = trouble.map(|(name, _)| format!("Couldn't check {name}"));
@@ -284,6 +295,7 @@ mod tests {
                     NOW - 12 * 60_000
                 },
                 trouble: trouble.map(str::to_owned),
+                ..NewestAgent::default()
             };
             self.index
                 .newest_agents
@@ -452,21 +464,28 @@ mod tests {
     }
 
     #[test]
-    fn checking_says_what_is_newer_and_what_couldnt_be_checked() {
-        let all = |claude: &str, trouble: Option<&str>| {
+    fn checking_says_who_is_behind_and_what_couldnt_be_checked() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.has(first, "2.1.354", None);
+        bench.has(second, "2.1.354", None);
+        assert_eq!(bench.overall().0, "Not checked yet");
+        let all = |version: &str, trouble: Option<&str>| {
             let its = NewestAgent {
-                version: claude.into(),
+                version: version.into(),
                 as_of_ms: NOW,
                 trouble: trouble.map(str::to_owned),
+                ..NewestAgent::default()
             };
             NewestAgents::from([(OF.name().to_owned(), its)])
         };
-        let before = all("2.1.353", None);
-        assert!(found(&before, &before).is_empty());
-        let newer = found(&before, &all("2.1.354", None));
-        assert_eq!(newer, ["Claude Code has an update"]);
-        let away = found(&before, &all("2.1.353", Some("no network")));
+        let found = |bench: &Bench, now| found(&bench.index, &now);
+        assert!(found(&bench, all("2.1.354", None)).is_empty());
+        let away = found(&bench, all("2.1.354", Some("no network")));
         assert_eq!(away, ["Couldn't check Claude Code"]);
+        bench.newest("2.1.355", None);
+        let newer = found(&bench, all("2.1.355", None));
+        assert_eq!(newer, ["Claude Code has an update"], "though it was known");
     }
 
     #[test]

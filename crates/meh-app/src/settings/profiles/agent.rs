@@ -8,14 +8,11 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    agents::{self, Act, Behind},
+    agents::{self, Act, Behind, OnDevices},
     words,
 };
-use meh_link::api::updates::{CheckAgent, UpdateAgent};
-use meh_proto::{
-    id::{DeviceId, ProfileId},
-    profile::Harness,
-};
+use meh_link::api::updates::{AgentNotAsked, CheckAgent, UpdateAgent, UpdateAgents};
+use meh_proto::{id::ProfileId, profile::Harness};
 
 impl Shell {
     pub(super) fn agent_mark(
@@ -92,48 +89,65 @@ impl Shell {
                     }
                 },
             ),
-            Act::Update => self.ask_to_update(of, None, window, cx),
+            Act::Update => self.ask_either(
+                link.ask(UpdateAgent { agent: of }),
+                window,
+                cx,
+                move |shell, updated, _, cx| {
+                    shell.fields.asked_agent = None;
+                    let not_asked = updated.map(|problems| {
+                        let problems = problems.into_iter();
+                        let of_one = problems.map(|(device, why)| AgentNotAsked {
+                            agent: of,
+                            device,
+                            why,
+                        });
+                        of_one.collect()
+                    });
+                    shell.werent_asked(not_asked, cx);
+                },
+            ),
         }
     }
 
-    pub(crate) fn update_agent(
+    pub(crate) fn update_agents(
         &mut self,
-        of: Harness,
-        only_on: Option<Vec<DeviceId>>,
+        on: OnDevices,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.fields.asked_agent = Some(of);
-        self.ask_to_update(of, only_on, window, cx);
-        cx.notify();
-    }
-
-    fn ask_to_update(
-        &mut self,
-        of: Harness,
-        only_on: Option<Vec<DeviceId>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else {
-            self.fields.asked_agent = None;
+        let Some(link) = self.link(cx).filter(|_| !self.fields.asked_agents) else {
             return;
         };
-        let asked = link.ask(UpdateAgent { agent: of, only_on });
-        self.ask_either(asked, window, cx, move |shell, updated, _, cx| {
-            shell.fields.asked_agent = None;
-            let problems = match updated {
-                Ok(problems) => problems,
-                Err(why) => {
-                    return shell.failed(format!("Couldn't update {}", of.name()), &why, cx);
-                }
-            };
-            let hub = shell.hub.read(cx);
-            let names: Vec<_> = problems.keys().map(|id| hub.device_name(*id)).collect();
-            if let Some(why) = problems.values().next() {
-                let what = format!("Couldn't update {} on {}", of.name(), words::all(&names));
-                shell.failed(what, why, cx);
-            }
+        self.fields.asked_agents = true;
+        cx.notify();
+        let asked = link.ask(UpdateAgents { on });
+        self.ask_either(asked, window, cx, |shell, not_asked, _, cx| {
+            shell.fields.asked_agents = false;
+            shell.werent_asked(not_asked, cx);
         });
+    }
+
+    fn werent_asked(
+        &mut self,
+        not_asked: Result<Vec<AgentNotAsked>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let not_asked = match not_asked {
+            Ok(not_asked) => not_asked,
+            Err(why) => return self.failed("Couldn't update your agents", &why, cx),
+        };
+        let Some(first) = not_asked.first() else {
+            return;
+        };
+        let hub = self.hub.read(cx);
+        let its = not_asked.iter().filter(|its| its.agent == first.agent);
+        let names: Vec<_> = its.map(|its| hub.device_name(its.device)).collect();
+        let what = format!(
+            "Couldn't update {} on {}",
+            first.agent.name(),
+            words::all(&names)
+        );
+        self.failed(what, &first.why, cx);
     }
 }

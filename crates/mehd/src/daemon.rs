@@ -195,9 +195,9 @@ impl Daemon {
             let Some(notice) = notice else { return };
             told.take_at_most(notice.newest_agents.clone());
             if let Some(gateway) = &passing_on {
+                updates::pass_on(gateway, notice.text);
                 updates::hold_agents_back(gateway, notice.newest_agents);
                 hold_commands_back(gateway, notice.newest_commands);
-                updates::pass_on(gateway, notice.text);
             }
         };
         heed(notice.borrow_and_update().clone());

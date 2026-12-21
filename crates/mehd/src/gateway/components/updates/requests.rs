@@ -11,7 +11,10 @@ use crate::gateway::{
 };
 use meh_link::api::{
     AskedUpdate, NewestAgent, for_worker,
-    updates::{CheckAgent, CheckAgents, LookForRelease, UpdateAgent, UpdateDevices, UpdateItself},
+    updates::{
+        AgentNotAsked, CheckAgent, CheckAgents, LookForRelease, UpdateAgent, UpdateAgents,
+        UpdateDevices, UpdateItself,
+    },
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeMap, time::Duration};
@@ -28,6 +31,7 @@ pub fn routes() -> Routes {
         .on(check_agent)
         .on(check_agents)
         .on(update_agent)
+        .on(update_agents)
 }
 
 async fn update_itself(gateway: Gateway, caller: Caller, _: UpdateItself) -> Result<AskedUpdate> {
@@ -58,10 +62,25 @@ async fn check_agent(
 async fn update_agent(
     gateway: Gateway,
     caller: Caller,
-    UpdateAgent { agent, only_on }: UpdateAgent,
+    UpdateAgent { agent }: UpdateAgent,
 ) -> Result<BTreeMap<DeviceId, String>> {
-    let only_on = only_on.as_deref();
-    Ok(newest_agents::update(&gateway, &caller, agent, only_on).await)
+    Ok(newest_agents::update(&gateway, &caller, agent, None).await)
+}
+
+async fn update_agents(
+    gateway: Gateway,
+    caller: Caller,
+    UpdateAgents { on }: UpdateAgents,
+) -> Result<Vec<AgentNotAsked>> {
+    let mut not_asked = vec![];
+    for (agent, devices) in on {
+        let its = newest_agents::update(&gateway, &caller, agent, Some(&devices)).await;
+        not_asked.extend(
+            its.into_iter()
+                .map(|(device, why)| AgentNotAsked { agent, device, why }),
+        );
+    }
+    Ok(not_asked)
 }
 
 async fn check_agents(

@@ -58,6 +58,7 @@ pub struct Fields {
     pub meter: Option<(DeviceId, Short)>,
     pub check: Option<devices::Check>,
     pub asked_agent: Option<Harness>,
+    pub asked_agents: bool,
     pub checking_skills: BTreeSet<Option<String>>,
     pub turned: BTreeSet<String>,
     refused_sizes: BTreeMap<&'static str, (String, String)>,

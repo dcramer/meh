@@ -100,7 +100,7 @@ impl AgentState {
         let newest = index.newest_agents.get(harness.name());
         let read = |version: &str| version.parse::<Version>().ok();
         let is_behind = |its: &AgentVersion| {
-            let newest = newest.and_then(|its| read(&its.version));
+            let newest = newest.and_then(|its| read(its.on(info)));
             read(&its.version)
                 .zip(newest)
                 .is_some_and(|(has, newest)| has < newest)

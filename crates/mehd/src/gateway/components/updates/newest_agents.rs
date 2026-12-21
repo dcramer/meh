@@ -5,13 +5,13 @@ use crate::{
         base::work::{Did, Every, Job, Next},
         shared::{access::Caller, api::asks},
     },
-    install::{Sources, knows_system, oldest, on_offer},
+    install::{Sources, is_one_for_all, knows_system, oldest, on_offer},
     now_ms,
 };
 use meh_link::{
     answer::Failure,
     api::{
-        NewestAgent, News,
+        NewestAgent, News, WorkerInfo,
         agents::{AgentFile, AskForAgent},
         for_worker, order,
         work::{Key, Kind},
@@ -34,9 +34,10 @@ const JUST_NOW: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(30);
 const NOT_KNOWN: &str = "couldn't find out which one is the newest";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Looked {
     is: Version,
+    elsewhere: BTreeMap<String, Version>,
     at_ms: u64,
 }
 
@@ -64,10 +65,17 @@ impl NewestAgents {
     fn of(&self, of: Harness) -> NewestAgent {
         let known = self.known.get(&of);
         let most = self.most.get(&of).copied();
-        let version = known.and_then(|its| on_offer(of, its.is, most, oldest(of)).ok());
-        let version = version.map(|version| version.to_string());
+        let offered = |is: Version| match on_offer(of, is, most, oldest(of)) {
+            Ok(version) => version.to_string(),
+            Err(_) => String::new(),
+        };
+        let version = known.map(|its| offered(its.is));
+        let elsewhere = known.into_iter().flat_map(|its| &its.elsewhere);
         NewestAgent {
             version: version.unwrap_or_default(),
+            elsewhere: elsewhere
+                .map(|(system, is)| (system.clone(), offered(*is)))
+                .collect(),
             as_of_ms: known.map(|known| known.at_ms).unwrap_or_default(),
             trouble: self.trouble.get(&of).cloned(),
         }
@@ -82,10 +90,10 @@ impl NewestAgents {
     }
 }
 
-fn versions(all: &BTreeMap<String, NewestAgent>) -> Versions {
-    let known = all.iter().filter(|(_, its)| !its.version.is_empty());
+fn versions(all: &BTreeMap<String, NewestAgent>, info: &WorkerInfo) -> Versions {
+    let known = all.iter().filter(|(_, its)| !its.on(info).is_empty());
     known
-        .map(|(name, its)| (name.clone(), its.version.clone()))
+        .map(|(name, its)| (name.clone(), its.on(info).to_owned()))
         .collect()
 }
 
@@ -124,8 +132,18 @@ pub fn follow(view: &mut View) {
 }
 
 async fn look(gateway: Gateway, of: Harness) -> Did {
-    let sources = gateway.with(|core| core.view().mine::<State>().agents.sources.clone());
+    let (sources, systems) = gateway.with(|core| {
+        let view = core.view();
+        let workers = view.index().workers.values();
+        let systems = workers.filter_map(|info| info.system_of_agents());
+        let systems: BTreeSet<_> = systems.map(str::to_owned).collect();
+        (view.mine::<State>().agents.sources.clone(), systems)
+    });
     let at_ms = now_ms();
+    let elsewhere = match meh_link::pretend::newest_agent() {
+        Some(_) => BTreeMap::new(),
+        None => sources.elsewhere(of, systems).await,
+    };
     let newest = match meh_link::pretend::newest_agent() {
         Some(pretend) => Ok(pretend),
         None => sources.newest(of).await.map_err(|error| error.to_string()),
@@ -135,7 +153,15 @@ async fn look(gateway: Gateway, of: Harness) -> Did {
         let agents = &mut view.mine_mut::<State>().agents;
         let looked = match newest {
             Ok(is) => {
-                agents.known.insert(of, Looked { is, at_ms });
+                let before = agents.known.remove(&of);
+                let mut all = before.map(|its| its.elsewhere).unwrap_or_default();
+                all.extend(elsewhere);
+                let looked = Looked {
+                    is,
+                    elsewhere: all,
+                    at_ms,
+                };
+                agents.known.insert(of, looked);
                 agents.trouble.remove(&of);
                 Ok(Next::Usual)
             }
@@ -151,16 +177,20 @@ async fn look(gateway: Gateway, of: Harness) -> Did {
 
 fn show(view: &mut View) {
     let newest_agents = view.mine::<State>().agents.all();
-    let before = &view.index().newest_agents;
+    let index = view.index();
+    let before = &index.newest_agents;
     if *before == newest_agents {
         return;
     }
-    let is_news = versions(before) != versions(&newest_agents);
+    let is_news = |worker: &DeviceId| {
+        let info = index.workers.get(worker);
+        info.is_some_and(|info| versions(before, info) != versions(&newest_agents, info))
+    };
+    let mut told = view.linked();
+    told.retain(is_news);
     view.show(News::NewestAgents { newest_agents });
-    if is_news {
-        for worker in view.linked() {
-            tell(view, worker);
-        }
+    for worker in told {
+        tell(view, worker);
     }
 }
 
@@ -170,7 +200,9 @@ pub fn hold_back(view: &mut View, most: BTreeMap<Harness, Version>) {
 }
 
 pub fn tell(view: &mut View, worker: DeviceId) {
-    let newest = versions(&view.index().newest_agents);
+    let index = view.index();
+    let info = index.workers.get(&worker).cloned().unwrap_or_default();
+    let newest = versions(&index.newest_agents, &info);
     view.send(worker, order::NewestAgents { newest });
 }
 
@@ -208,15 +240,20 @@ pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
     knows_system(&asked.system).map_err(|error| error.to_string())?;
-    let its = check(gateway, of).await;
+    let checked = match is_one_for_all(of) {
+        true => Some(check(gateway, of).await),
+        false => None,
+    };
     let (sources, known, most) = gateway.with(|core| {
         let view = core.view();
         let agents = &view.mine::<State>().agents;
         let known = agents.known.get(&of).map(|known| known.is);
         (agents.sources.clone(), known, agents.most.get(&of).copied())
     });
-    let newest = known.ok_or_else(|| its.trouble.unwrap_or_else(|| NOT_KNOWN.to_owned()))?;
-    let file = sources.file(&asked, newest, most).await;
+    if let Some(checked) = checked.filter(|_| known.is_none()) {
+        return Err(checked.trouble.unwrap_or_else(|| NOT_KNOWN.to_owned()));
+    }
+    let file = sources.file(&asked, known, most).await;
     file.map_err(|error| error.to_string())
 }
 
@@ -269,7 +306,8 @@ mod tests {
         internet::Internet,
     };
     use meh_link::{
-        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand, WorkerInfo},
+        api::{AgentVersion, AgentsThere, Order, Scope, What, WorkerCommand},
+        build::Running,
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
@@ -462,6 +500,35 @@ mod tests {
         let asked = wants(of, "linux-x64", &most.to_string());
         let held = file(&bench.gateway, asked).await.unwrap_err();
         assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+    }
+
+    #[tokio::test]
+    async fn a_device_hears_what_is_newest_for_its_own_system() {
+        let of = Harness::Antigravity;
+        let bench = Bench::new().await;
+        let other = match crate::install::system().unwrap() {
+            "linux-arm64" => "linux-x64",
+            _ => "linux-arm64",
+        };
+        *bench.npm.lags_on.lock().unwrap() = Some(other);
+        let mut orders = bench.worker(2, "0.200.0");
+        {
+            let mut core = bench.gateway.core();
+            let mut workers = core.index.index_mut().workers.values_mut();
+            let its = |info: &&mut WorkerInfo| info.agents.versions.contains_key(CODEX.name());
+            let info = workers.find(its).unwrap();
+            info.update.build = Some(Running {
+                file: format!("mehd-{other}"),
+                ..Running::default()
+            });
+        }
+        told(&mut orders);
+        let _ = look(bench.gateway.clone(), of).await;
+        assert_eq!(told(&mut orders), ["1.5.98"]);
+        let index = bench.gateway.index();
+        assert_eq!(index.newest_agents[of.name()].version, "1.5.99");
+        let file = file(&bench.gateway, wants(of, other, "1.0.0")).await;
+        assert_eq!(file.unwrap().version, "1.5.98");
     }
 
     #[tokio::test]

@@ -14,7 +14,8 @@ use meh_link::{
         settings::Change,
         updates::{
             Act, Again, CheckAgent, CheckAgents, Failing, GiveBuildPart, LookForRelease, Of,
-            OfferBuilds, Stage, Underway, UpdateAgent, UpdateDevices, UpdateState, Updating,
+            OfferBuilds, Stage, Underway, UpdateAgent, UpdateAgents, UpdateDevices, UpdateState,
+            Updating,
         },
     },
     build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
@@ -548,16 +549,12 @@ async fn an_app_looks_for_updates() {
     let (app, agent) = (&group.app, Harness::Codex);
     let found = app.ask(LookForRelease {}).await.unwrap();
     assert_eq!(found.as_deref(), Some("1.1.0"));
-    let behind = app
-        .ask(UpdateAgent {
-            agent,
-            only_on: None,
-        })
-        .await
-        .unwrap();
+    let behind = app.ask(UpdateAgent { agent }).await.unwrap();
     assert!(behind.is_empty());
     app.ask(CheckAgent { agent }).await.unwrap();
     assert!(app.ask(CheckAgents {}).await.unwrap().is_empty());
+    let on = [(agent, vec![group.own.id])].into();
+    assert!(app.ask(UpdateAgents { on }).await.unwrap().is_empty());
     let odd = AskForAgent {
         harness: agent,
         system: "plan 9".into(),

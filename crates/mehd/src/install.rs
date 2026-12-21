@@ -8,6 +8,7 @@ use crate::{
     desk::NO_GATEWAY,
     harness::{Source, on_device},
     home::Home,
+    log_error,
     runner::ProgramMatch,
     search_path,
     update::trial,
@@ -99,6 +100,10 @@ pub fn system() -> Result<&'static str> {
     }
 }
 
+pub fn is_one_for_all(of: Harness) -> bool {
+    matches!(on_device(of).source(), Source::Npm(_))
+}
+
 pub fn knows_system(system: &str) -> Result<()> {
     let mut known = NODE_SUMS.iter().map(|(known, _)| *known);
     known
@@ -157,16 +162,37 @@ impl Sources {
         })
     }
 
+    pub async fn elsewhere(
+        &self,
+        of: Harness,
+        systems: BTreeSet<String>,
+    ) -> BTreeMap<String, Version> {
+        let mut found = BTreeMap::new();
+        if is_one_for_all(of) {
+            return found;
+        }
+        for system in systems.into_iter().filter(|its| knows_system(its).is_ok()) {
+            if let Some(version) = log_error(
+                "couldn't look for an agent for another system",
+                self.google.newest(&system).await,
+            ) {
+                found.insert(system, version);
+            }
+        }
+        found
+    }
+
     pub async fn file(
         &self,
         asked: &AskForAgent,
-        newest: Version,
+        newest: Option<Version>,
         most: Option<Version>,
     ) -> Result<AgentFile> {
         let (of, system) = (asked.harness, asked.system.as_str());
         let oldest = asked.oldest.parse().unwrap_or_else(|()| oldest(of));
         match on_device(of).source() {
             Source::Npm(package) => {
+                let newest = newest.ok_or(InstallError::Unreadable)?;
                 let version = on_offer(of, newest, most, oldest)?;
                 Ok(self.npm.file(package, version, system).await?)
             }
@@ -296,6 +322,9 @@ impl Installer {
         let file = asks(asked).await.map_err(InstallError::Failed)?;
         let version = file.version.parse();
         let version = version.map_err(|()| InstallError::Unreadable)?;
+        if version < oldest(of) {
+            return Err(InstallError::NothingNewer(version));
+        }
         Ok((version, file))
     }
 
@@ -562,14 +591,27 @@ impl Installer {
     }
 
     async fn get_newest(&self, of: Harness) -> Result<()> {
-        let waiting = self.may_change_over_to(of);
-        if let Some((version, next)) = waiting.filter(|(version, _)| *version >= oldest(of)) {
-            let copy = self.all.join(copy_name(of, version));
-            return Ok(tokio::fs::rename(self.all.join(next), copy).await?);
+        if self.changes_over(of).await? {
+            return Ok(());
         }
         let (version, file) = self.ask(of).await?;
-        self.fetch(of, version, &file, &copy_name(of, version))
-            .await
+        self.fetch(of, version, &file, &next_name(of, version))
+            .await?;
+        match self.changes_over(of).await? {
+            true => Ok(()),
+            false => Err(InstallError::Held),
+        }
+    }
+
+    async fn changes_over(&self, of: Harness) -> Result<bool> {
+        let waiting = self.may_change_over_to(of);
+        let waiting = waiting.filter(|(version, _)| *version >= oldest(of));
+        let Some((version, next)) = waiting else {
+            return Ok(false);
+        };
+        let copy = self.all.join(copy_name(of, version));
+        tokio::fs::rename(self.all.join(next), copy).await?;
+        Ok(true)
     }
 
     async fn fetch(
@@ -656,7 +698,8 @@ impl Installer {
 
     pub async fn update(&self, of: Harness, is_automatic: bool, is_idle: bool) -> Result<()> {
         let _turn = self.turn(of).lock().await;
-        let Some((has, _)) = self.newest_copy(of).filter(|_| !self.given) else {
+        let has = self.newest_copy(of).map(|(version, _)| version);
+        let Some(has) = has.filter(|has| !self.given && *has >= oldest(of)) else {
             return Ok(());
         };
         let updating = self.updating(of);
@@ -870,6 +913,7 @@ pub(crate) mod tests {
         asked: std::sync::Mutex<Vec<String>>,
         pub forged: std::sync::Mutex<bool>,
         is_away: std::sync::Mutex<bool>,
+        pub lags_on: std::sync::Mutex<Option<&'static str>>,
         says: std::sync::Mutex<Option<Version>>,
     }
 
@@ -886,6 +930,7 @@ pub(crate) mod tests {
                 asked: std::sync::Mutex::default(),
                 forged: false.into(),
                 is_away: false.into(),
+                lags_on: None.into(),
                 says: None.into(),
             });
             let app = Router::new()
@@ -959,7 +1004,7 @@ pub(crate) mod tests {
                         .await
                         .map_err(|error| error.to_string())?;
                     let most = most.lock().unwrap().get(&of).copied();
-                    let file = sources.file(&asked, newest, most).await;
+                    let file = sources.file(&asked, Some(newest), most).await;
                     file.map_err(|error| error.to_string())
                 })
             })
@@ -978,6 +1023,9 @@ pub(crate) mod tests {
             State(npm): State<Arc<Self>>,
             axum::extract::Path(name): axum::extract::Path<String>,
         ) -> Json<Value> {
+            let lags_on = npm.lags_on.lock().unwrap().map(google::platform);
+            let lags = lags_on.is_some_and(|its| name == format!("{its}.json"));
+            let version = if lags { "1.5.98" } else { GOOGLES };
             npm.asked.lock().unwrap().push(name);
             let whole = digest::digest(&digest::SHA512, &antigravity(GOOGLES));
             let forged = *npm.forged.lock().unwrap();
@@ -986,7 +1034,7 @@ pub(crate) mod tests {
             } else {
                 hex(whole.as_ref())
             };
-            Json(json!({"version": GOOGLES, "sha512": sum,
+            Json(json!({"version": version, "sha512": sum,
                 "url": format!("{}/files/antigravity", npm.at)}))
         }
 
@@ -1166,6 +1214,21 @@ pub(crate) mod tests {
         hold(Version::new(0, 1, 0));
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.need().await.version, Some(NEWER));
+    }
+
+    #[tokio::test]
+    async fn one_thats_held_back_while_it_comes_isnt_taken() {
+        let bench = Bench::new().await;
+        bench
+            .installer
+            .take_at_most([(CODEX, Version::new(0, 199, 0))].into());
+        let held = bench.installer.need(CODEX).await.unwrap_err();
+        assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+        assert_eq!(bench.folders(), ["next-codex-0.200.0"]);
+        assert!(bench.installer.ready(CODEX).is_none());
+        bench.installer.take_at_most(BTreeMap::new());
+        assert_eq!(bench.need().await.version, Some(NEW));
+        assert_eq!(bench.folders(), ["codex-0.200.0"]);
     }
 
     #[tokio::test]

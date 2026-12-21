@@ -37,7 +37,7 @@ impl Default for Downloads {
     }
 }
 
-fn platform(system: &str) -> String {
+pub fn platform(system: &str) -> String {
     system.replace("-x64", "_amd64").replace("-arm64", "_arm64")
 }
 

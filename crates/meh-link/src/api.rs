@@ -191,8 +191,18 @@ pub type NewestAgents = BTreeMap<String, NewestAgent>;
 #[serde(default)]
 pub struct NewestAgent {
     pub version: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub elsewhere: BTreeMap<String, String>,
     pub as_of_ms: u64,
     pub trouble: Option<String>,
+}
+
+impl NewestAgent {
+    pub fn on(&self, info: &WorkerInfo) -> &str {
+        let its = info.system_of_agents();
+        let its = its.and_then(|system| self.elsewhere.get(system));
+        its.unwrap_or(&self.version)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,7 +10,7 @@ use crate::gateway::{
         kept::{self, KeptKind},
     },
 };
-use found::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms};
+use found::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms, was_just_asked};
 use meh_link::api::{
     News,
     sign_ins::SignInTo,
@@ -75,7 +75,14 @@ pub fn follow(view: &mut View, now_ms: u64) {
     let unsure = before.iter();
     let unsure =
         unsure.filter(|(what, _)| !found.contains_key(*what) && cant_tell_yet(index, **what));
-    let unsure = unsure.map(|(what, told)| (*what, *told));
+    let unsure = unsure.map(|(what, told)| {
+        let put_off_ms = told.put_off_ms.filter(|_| !was_just_asked(index, *what));
+        let told = Told {
+            put_off_ms,
+            ..*told
+        };
+        (*what, told)
+    });
     let now = found
         .iter()
         .map(|(what, asks)| (*what, is_told(before.get(what), asks, now_ms)));

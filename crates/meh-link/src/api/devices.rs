@@ -111,6 +111,10 @@ impl WorkerInfo {
         Some(if self.is_away() { Held::Away } else { held })
     }
 
+    pub fn system_of_agents(&self) -> Option<&str> {
+        self.update.build.as_ref()?.file.strip_prefix("mehd-")
+    }
+
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {
         let failure = self.agents.failed_agents.as_ref()?.get(harness.name())?;
         Some(failure.words(harness.name()))

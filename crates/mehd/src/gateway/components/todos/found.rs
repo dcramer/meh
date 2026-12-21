@@ -167,6 +167,7 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
 enum AgentIs {
     Failing { tries_again: bool },
     TryingAgain { is_asked: bool },
+    LeftToYou,
     Unsure,
     Fine,
 }
@@ -178,6 +179,8 @@ fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
     };
     let versions = index.workers.get(&device).map(|info| &info.agents.versions);
     let next = versions.and_then(|all| all.get(agent.name())?.next.as_ref());
+    let newest = index.newest_agents.get(agent.name());
+    let was_looked_for = newest.is_some_and(|its| its.as_of_ms > 0);
     match (&its.behind, its.is) {
         (Some(AgentUpdate::Failed { tries_again, .. }), _) => AgentIs::Failing {
             tries_again: *tries_again,
@@ -185,7 +188,9 @@ fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
         (Some(AgentUpdate::Downloads), _) => AgentIs::TryingAgain {
             is_asked: next.is_some_and(|next| next.is_asked),
         },
+        (Some(AgentUpdate::Out), _) => AgentIs::LeftToYou,
         (Some(AgentUpdate::Soon), _) | (None, Presence::Coming) => AgentIs::Unsure,
+        (None, Presence::Here) if !was_looked_for => AgentIs::Unsure,
         (None, Presence::Failed) if its.can_update => AgentIs::Failing { tries_again: true },
         _ => AgentIs::Fine,
     }
@@ -196,9 +201,16 @@ pub(super) fn waits_ms(index: &Index, what: What) -> u64 {
         return 0;
     };
     match agent_is(index, failed_on, agent) {
-        AgentIs::Failing { tries_again: false } => 0,
+        AgentIs::Failing { tries_again: false } | AgentIs::LeftToYou => 0,
         _ => MAY_FAIL_FOR_MS,
     }
+}
+
+pub(super) fn was_just_asked(index: &Index, what: What) -> bool {
+    let What::FailedAgent { failed_on, agent } = what else {
+        return false;
+    };
+    agent_is(index, failed_on, agent) == AgentIs::TryingAgain { is_asked: true }
 }
 
 fn of_agents(index: &Index, found: &mut Found) {
@@ -253,7 +265,10 @@ pub(super) fn shows_meanwhile(index: &Index, what: What) -> bool {
         }
         What::FailedAgent { failed_on, agent } => {
             let is = agent_is(index, failed_on, agent);
-            is == AgentIs::TryingAgain { is_asked: false }
+            matches!(
+                is,
+                AgentIs::TryingAgain { is_asked: false } | AgentIs::LeftToYou
+            )
         }
         _ => false,
     }
@@ -276,7 +291,7 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
             is_a_device(failed_on)
                 && matches!(
                     agent_is(index, failed_on, agent),
-                    AgentIs::TryingAgain { .. } | AgentIs::Unsure
+                    AgentIs::TryingAgain { .. } | AgentIs::LeftToYou | AgentIs::Unsure
                 )
         }
         What::Extension { extension } => !may_lack_something(index, extension).is_empty(),

@@ -341,7 +341,7 @@ impl Home {
         let its = NewestAgent {
             version: version.into(),
             as_of_ms: 1,
-            trouble: None,
+            ..NewestAgent::default()
         };
         let newest_agents = [(Harness::ClaudeCode.name().to_owned(), its)].into();
         let mut core = self.bench.gateway.core();
@@ -398,6 +398,47 @@ fn an_agent_that_doesnt_update_shows_after_a_day_of_trying_or_at_once_if_nobody_
     home.bench.gateway.set(change).unwrap();
     home.agent_is("2.1.350", next(Some("no network"), false));
     assert_eq!(home.after(0), [(what, false)]);
+    home.agent_is("2.1.350", None);
+    assert_eq!(home.after(0), [(what, false)], "its device restarted");
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    home.agent_is("2.1.350", next(None, true));
+    assert_eq!(home.after(0), []);
+    home.agent_is("2.1.350", next(Some("no network"), false));
+    assert_eq!(home.after(0), [(what, false)], "somebody asked again");
+}
+
+#[test]
+fn how_long_an_agent_has_failed_outlasts_a_gateway_that_hasnt_looked_yet() {
+    let home = Home::new();
+    let agent = Harness::ClaudeCode;
+    let failed_on = home.atlas.id;
+    let what = What::FailedAgent { failed_on, agent };
+    let fails = || {
+        home.agent_is(
+            "2.1.350",
+            Some(NextAgent {
+                version: "2.1.360".into(),
+                problem: Some("no network".into()),
+                ..NextAgent::default()
+            }),
+        );
+    };
+    let since = || {
+        let mut core = home.bench.gateway.core();
+        core.view().mine::<State>().known[&what].since_ms
+    };
+    home.newest_agent_is("2.1.360");
+    fails();
+    let first = since();
+    let newest_agents = Default::default();
+    let looks_first = News::NewestAgents { newest_agents };
+    home.bench.gateway.core().view().show(looks_first);
+    home.agent_is("2.1.350", None);
+    home.after(60 * MINUTE_MS);
+    home.newest_agent_is("2.1.360");
+    fails();
+    home.after(2 * 60 * MINUTE_MS);
+    assert_eq!(since(), first);
 }
 
 #[test]

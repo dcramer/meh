@@ -34,13 +34,13 @@ use meh_client::{
 use meh_desktop::moving;
 use meh_link::{
     api::{
-        WorkerInfo,
+        ErrorCode, WorkerInfo,
         devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
         updates::{CheckAgents, LookForRelease, Of, UpdateDevices, UpdateState},
     },
-    client::is_on_a_tailnet,
+    client::{ClientError, is_on_a_tailnet},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
     place, release,
@@ -376,8 +376,7 @@ impl Shell {
         let row = Row::new("Agents")
             .detail(words)
             .refused(is == Shown::Failed);
-        let is_asked = self.fields.asked_agent.is_some();
-        if is == Shown::Going || is_asked {
+        if is == Shown::Going || self.fields.asked_agents {
             return row.control(ui::spinner("updating-agents", &look(cx)));
         }
         let label = match is {
@@ -389,9 +388,7 @@ impl Shell {
         }
         let button = ui::button("update-agents", label, Weight::Plain, cx);
         row.control(button.on_click(cx.listener(move |shell, _, window, cx| {
-            for (of, on) in can_update.clone() {
-                shell.update_agent(of, Some(on), window, cx);
-            }
+            shell.update_agents(can_update.clone(), window, cx);
         })))
     }
 
@@ -404,10 +401,9 @@ impl Shell {
         };
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
-        let before = self.hub.read(cx).index.newest_agents.clone();
         let (release, agents) = (link.ask(LookForRelease {}), link.ask(CheckAgents {}));
         let asked = async move {
-            let agents = agents.await.unwrap_or_default();
+            let agents = agents.await;
             Ok((release.await?, agents))
         };
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
@@ -418,7 +414,14 @@ impl Shell {
                         .map(|its| format!("{its} is out"))
                         .into_iter()
                         .collect();
-                    said.extend(agents::found(&before, &agents));
+                    said.extend(match agents {
+                        Ok(agents) => agents::found(&shell.hub.read(cx).index, &agents),
+                        Err(ClientError::Refused {
+                            code: ErrorCode::UnknownRequest,
+                            ..
+                        }) => vec![],
+                        Err(_) => vec!["Couldn't check your agents".to_owned()],
+                    });
                     if said.is_empty() {
                         said.push("Nothing new".to_owned());
                     }
