@@ -10,7 +10,7 @@ use crate::gateway::{
     http,
     shared::{
         access::Moving,
-        sign_ins::{keep_unsaved, renew_now},
+        sign_ins::{githubs_own_is_its_extensions, keep_unsaved, renew_now},
     },
 };
 use crate::now_ms;
@@ -124,6 +124,41 @@ async fn it_renews_itself_before_it_ends_and_not_sooner() {
     assert_eq!(token(&bench), has("gho-2"));
     it_ends(&bench).await;
     assert_eq!(github.seen.lock().unwrap().renewals, ["ghr-1"]);
+}
+
+fn is_moved_from_before(bench: &Bench, ends_ms: u64) {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE secrets (name TEXT, value TEXT, since_ms INTEGER);
+         CREATE TABLE settings (kind TEXT, id TEXT, json TEXT);",
+    )
+    .unwrap();
+    let before = serde_json::json!({
+        "who": "dana", "access": "gho-1", "refresh": "ghr-1", "ends_ms": ends_ms,
+    });
+    let add = "INSERT INTO secrets VALUES ('github', ?1, 1)";
+    db.execute(add, [before.to_string()]).unwrap();
+    let tx = db.transaction().unwrap();
+    githubs_own_is_its_extensions(&tx).unwrap();
+    let all = "SELECT value FROM secrets WHERE name = 'account/github'";
+    let moved: String = tx.query_row(all, [], |row| row.get(0)).unwrap();
+    bench.is_given(&its(), &moved).unwrap();
+}
+
+#[tokio::test]
+async fn one_moved_from_before_is_left_alone_until_it_has_to_be_renewed() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + HOUR);
+    is_moved_from_before(&bench, now_ms() + HOUR);
+    renew_now(&bench.gateway).await;
+    assert_eq!(github.seen.lock().unwrap().renewals.len(), 0);
+    assert_eq!(kept_token(&bench), has("gho-1"));
+
+    is_moved_from_before(&bench, now_ms() + HOUR / 4);
+    renew_now(&bench.gateway).await;
+    assert_eq!(github.seen.lock().unwrap().renewals, ["ghr-1"]);
+    assert_eq!(token(&bench), has("gho-2"));
 }
 
 fn takes_only_the_first(bench: &Bench) -> rusqlite::Connection {

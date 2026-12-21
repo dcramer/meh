@@ -33,8 +33,13 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
     let secrets = step.secrets();
     let is_yours = it.was.is_some() && secrets.get(&id) == it.was.as_ref();
     let to_end = it.was.as_ref().and_then(|was| secrets.to_end_with(was));
-    let has_ended = it.is.as_ref().and_then(|is| Session::read(is.reveal()));
-    let has_ended = has_ended.is_some_and(|session| session.has_ended());
+    let read = |it: &Option<Secret>| it.as_ref().and_then(|it| Session::read(it.reveal()));
+    let (had, has) = (read(&it.was), read(&it.is));
+    let has_ended = has.as_ref().is_some_and(Session::has_ended);
+    let same = had
+        .zip(has)
+        .and_then(|(had, has)| has.is_of_the_same_user(&had));
+    let is_somebody_elses = same == Some(false);
     match it.is.as_ref().map(|is| is.reveal().to_owned()) {
         Some(is) if is_yours => secrets.renew(&id.to_string(), is),
         Some(is) => match to_end {
@@ -46,6 +51,9 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
     if is_yours && has_ended {
         is_over(step, whose)?;
     }
+    if is_yours && is_somebody_elses {
+        begins_anew(step, whose)?;
+    }
     still_open::has_exchanged(step, it.exchange, true)
 }
 
@@ -54,6 +62,17 @@ fn is_over(step: &mut Step, whose: Whose) -> Result<()> {
         let its = whose.extension().and_then(|id| state.accounts.get_mut(&id));
         if let Some(its) = its {
             its.is_over = true;
+        }
+        Ok(())
+    })
+}
+
+fn begins_anew(step: &mut Step, whose: Whose) -> Result<()> {
+    let now = step.now_ms();
+    step.edit(|state| {
+        let its = whose.extension().and_then(|id| state.accounts.get_mut(&id));
+        if let Some(its) = its {
+            its.since_ms = now.max(its.since_ms + 1);
         }
         Ok(())
     })

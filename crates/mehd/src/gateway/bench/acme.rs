@@ -49,6 +49,7 @@ struct Known {
     asked: Vec<Asked>,
     granted: usize,
     who: Option<&'static str>,
+    user_id: Option<&'static str>,
     lasts_s: u64,
     renews: bool,
 }
@@ -74,7 +75,7 @@ impl Service {
             let token = format!("access-{}", known.granted);
             let refresh = known.renews.then(|| format!("refresh-{}", known.granted));
             let granted = json!({"access_token": token, "expires_in": known.lasts_s,
-                "refresh_token": refresh, "user": {"email": known.who}});
+                "refresh_token": refresh, "user": {"id": known.user_id, "email": known.who}});
             return Json(granted).into_response();
         }
         let asked = Asked {
@@ -131,6 +132,7 @@ impl Acme {
             asked: vec![],
             granted: 0,
             who: None,
+            user_id: None,
             lasts_s: 9999,
             renews: false,
         };
@@ -189,6 +191,10 @@ impl Acme {
     pub async fn signs_in_for(&self, seconds: u64) {
         self.grants_for(seconds);
         self.signs_in().await;
+    }
+
+    pub fn has_user_id(&self, id: Option<&'static str>) {
+        self.service.known.lock().unwrap().user_id = id;
     }
 
     pub fn renews(&self) {

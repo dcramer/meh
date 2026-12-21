@@ -108,6 +108,8 @@ pub struct AccountAnswer {
     pub requests: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
 }
 
 endpoint!(

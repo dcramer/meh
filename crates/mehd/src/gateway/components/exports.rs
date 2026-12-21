@@ -12,6 +12,7 @@ mod wire;
 use crate::gateway::{
     GatewayError, Result, Step, View,
     base::work::{Every, Job},
+    shared::sign_ins,
 };
 use meh_link::{
     api::{
@@ -74,6 +75,13 @@ pub fn there_is_more(view: &mut View) {
     let doing = view.index().work.get(&key());
     if doing.is_none_or(|doing| doing.trouble.is_none()) {
         view.work(|work| work.again(&key()));
+    }
+}
+
+fn user_id(view: &View) -> Option<String> {
+    match view.index().state.threads_go_to()? {
+        GoesTo::Extension { id, .. } => sign_ins::user_id(view, id.into()),
+        GoesTo::Yours(_) => None,
     }
 }
 

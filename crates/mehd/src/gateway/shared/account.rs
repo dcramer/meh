@@ -88,11 +88,18 @@ pub async fn read(gateway: &Gateway, asked: ReadAccount) -> Result<AccountAnswer
         Err(why) if requests == 0 => return Err(why),
         Err(why) => (0, Value::Null, Some(why.to_string())),
     };
+    let user_id = gateway.with(|core| {
+        let view = core.view();
+        let is_still = is_still(&view.index().state, asked.extension, &asked.drawn_for);
+        is_still.ok()?;
+        sign_ins::user_id(&view, asked.extension.into())
+    });
     Ok(AccountAnswer {
         status,
         json,
         requests,
         failed,
+        user_id,
     })
 }
 

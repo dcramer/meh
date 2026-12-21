@@ -33,6 +33,7 @@ async fn it_asks_with_the_word_for_that_host_and_passes_on_the_status() {
     let (acme, _bench) = Acme::opens().await;
     assert_eq!(why(&acme, THINGS).await, "sign in again");
     assert!(acme.asked().is_empty());
+    acme.has_user_id(Some("7"));
     acme.signs_in().await;
     let is_it = |status, json, requests| {
         Ok(AccountAnswer {
@@ -40,6 +41,7 @@ async fn it_asks_with_the_word_for_that_host_and_passes_on_the_status() {
             json,
             requests,
             failed: None,
+            user_id: Some("7".into()),
         })
     };
     acme.says(THINGS, 200, None, json!({"you": "sent access-1"}));

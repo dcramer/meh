@@ -59,6 +59,7 @@ fn traced(end: Ended, by_model: &[(&str, Usage)], kinds: Vec<(u64, EventKind)>) 
         provider: "anthropic",
         project: Some("shop".into()),
         title: "Fix it".into(),
+        user_id: None,
     };
     let mut turn = Turn::new(about, 1, told_by_response(&events));
     for event in &events {
@@ -645,6 +646,7 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
             provider: "",
             project: None,
             title: String::new(),
+            user_id: None,
         },
         1,
         None,
@@ -674,6 +676,7 @@ fn a_turn_says_which_commits_it_was_between_and_where() {
             provider: "openai",
             project: None,
             title: String::new(),
+            user_id: None,
         };
         let mut turn = Turn::new(about, 1, None);
         let kinds = [told("Fix it", false).1, EventKind::TurnStarted, finished()];
@@ -715,4 +718,36 @@ fn a_turn_says_which_commits_it_was_between_and_where() {
     let expected = [("vcs.ref.base.revision", "a1".to_owned())];
     assert_eq!(root(None, &detached), expected.into());
     assert_eq!(root(None, &[]), [].into());
+}
+
+#[test]
+fn every_span_says_whose_it_is_if_its_known() {
+    for id in [Some("7"), None] {
+        let about = About {
+            used: used(Ended::Finished, &[("big", usage(5, 7))]),
+            agent: "Codex",
+            provider: "openai",
+            project: None,
+            title: String::new(),
+            user_id: id.map(str::to_owned),
+        };
+        let mut turn = Turn::new(about, 1, None);
+        let kinds = [
+            EventKind::TurnStarted,
+            step("ask", RUNNING, None),
+            step("in", RUNNING, Some("ask")),
+            step("in", DONE, Some("ask")),
+            step("ask", DONE, None),
+            says("Done"),
+            finished(),
+        ];
+        for (seq, kind) in (1..).zip(kinds) {
+            let at_ms = 1000 * seq;
+            turn.saw(&Event { seq, at_ms, kind });
+        }
+        let spans = turn.ends();
+        assert!(spans.len() > 4);
+        let says = |span: &Span| says_of(span, "user.id") == id.map(Said::from).as_ref();
+        assert!(spans.iter().all(says), "{spans:#?}");
+    }
 }

@@ -403,4 +403,8 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
         .windows(its.len())
         .any(|part| part == its.as_bytes());
     assert!(names_it, "an agent finds it by its ID in meh");
+    let says_whose = traces[0].windows(7).any(|part| part == b"user.id");
+    assert!(says_whose);
+    let says_who = traces[0].windows(8).any(|part| part == b"acme.dev");
+    assert!(!says_who, "only the ID goes along");
 }

@@ -453,3 +453,39 @@ async fn of_two_the_one_that_was_chosen_last_counts() {
         assert_eq!(state.export.is_none(), is);
     }
 }
+
+#[tokio::test]
+async fn what_waits_never_goes_out_as_somebody_elses_with_the_same_address() {
+    let desk = Desk::opens().await;
+    let dana = Some("dana@acme.dev");
+    desk.acme.has_user_id(Some("7"));
+    desk.acme.signs_in_as(dana).await;
+    desk.picks(SHOP).await;
+    desk.has_one_waiting(4);
+    desk.acme.signs_in_as(dana).await;
+    assert!(desk.destination().is_some());
+    assert_eq!(desk.office.waiting(), 1);
+    desk.acme.has_user_id(Some("8"));
+    desk.acme.signs_in_as(dana).await;
+    assert_eq!(desk.destination(), None);
+    assert_eq!(desk.office.waiting(), 0);
+}
+
+#[tokio::test]
+async fn a_turn_is_of_whoever_is_signed_in_where_it_goes() {
+    let desk = Desk::opens().await;
+    let whose = || {
+        let gateway = desk.gateway();
+        gateway.with(|core| super::super::user_id(&core.view()))
+    };
+    for (who, id) in [("dana@acme.dev", "7"), ("kim@acme.dev", "8")] {
+        desk.acme.has_user_id(Some(id));
+        desk.acme.signs_in_as(Some(who)).await;
+        assert_eq!(whose(), None, "nothing goes there yet");
+        desk.picks(SHOP).await;
+        assert_eq!(whose().as_deref(), Some(id));
+    }
+    let elsewhere = collector("localhost:4318", None);
+    desk.office.sets(elsewhere, None).unwrap();
+    assert_eq!(whose(), None, "that isn't an account's");
+}

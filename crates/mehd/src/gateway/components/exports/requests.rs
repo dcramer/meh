@@ -170,10 +170,10 @@ pub(super) async fn send_threads_to(
 }
 
 pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Result<()> {
-    let (sender, device) = gateway.with(|core| {
+    let (sender, device, user_id) = gateway.with(|core| {
         let view = core.view();
         let device = view.index().state.device_name(view.own());
-        (Sender::now(&view), device)
+        (Sender::now(&view), device, super::user_id(&view))
     });
     let said = |trouble| {
         let (Trouble::ForNow { why, .. } | Trouble::WithThis(why)) = trouble;
@@ -186,7 +186,7 @@ pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Res
         device: &device,
     };
     let mut packer = Packer::new(sender.dialect, &from);
-    let full = packer.takes(a_test(now_ms()));
+    let full = packer.takes(a_test(now_ms(), user_id));
     for pack in full.into_iter().chain(packer.packs()) {
         sender.post(pack).await.map_err(said)?;
     }
@@ -194,7 +194,7 @@ pub(super) async fn try_export(gateway: Gateway, _: Caller, _: TryExport) -> Res
     Ok(())
 }
 
-fn a_test(now_ms: u64) -> Vec<super::span::Span> {
+fn a_test(now_ms: u64, user_id: Option<String>) -> Vec<super::span::Span> {
     let began_ms = now_ms.saturating_sub(1000);
     let usage = Usage {
         input: 1,
@@ -225,6 +225,7 @@ fn a_test(now_ms: u64) -> Vec<super::span::Span> {
         provider: "meh",
         project: None,
         title: "A test from meh".into(),
+        user_id,
     };
     let mut turn = Turn::new(about, 1, None);
     let id = MessageId::made_at(now_ms);

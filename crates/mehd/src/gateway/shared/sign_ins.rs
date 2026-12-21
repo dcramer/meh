@@ -245,6 +245,12 @@ pub fn all(view: &View) -> BTreeMap<Whose, ConnectorSignIn> {
         .collect()
 }
 
+pub fn user_id(view: &View, whose: Whose) -> Option<String> {
+    let (_, session) = held(view.secrets(), whose)?;
+    let is_its = is_its(&view.index().state, whose, &session);
+    session.user_id.filter(|_| is_its)
+}
+
 pub fn guarded(view: &View) -> Option<reqwest::Client> {
     view.mine::<State>().services.guarded().cloned()
 }
@@ -532,10 +538,11 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
 
 fn since_for_the_same_person(step: &mut Step, whose: Whose, session: &Session) -> Option<u64> {
     let kept = step.secrets().get(&SecretId::SignIn { whose })?;
-    let had = Session::read(kept.reveal())?.who?;
+    let had = Session::read(kept.reveal())?;
     let settings = step.settings();
     let id = whose.extension().filter(|id| settings.is_signed_in(*id))?;
-    (session.who == Some(had)).then(|| settings.accounts[&id].since_ms)
+    let is_the_same = session.is_of_the_same_person(&had);
+    is_the_same.then(|| settings.accounts[&id].since_ms)
 }
 
 fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {

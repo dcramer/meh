@@ -56,6 +56,7 @@ const LARGEST: usize = 256 * 1024;
 const STAYS_SIGNED_IN: &str = "offline_access";
 const LONGEST_SCOPE: usize = 4 * 1024;
 const MOST_SCOPES: usize = 100;
+const LONGEST_USER_ID: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -85,6 +86,8 @@ pub struct Session {
     scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_for: Option<Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
     client: ClientAt,
     tokens: Option<Tokens>,
 }
@@ -122,6 +125,16 @@ impl Session {
 
     pub fn is_over(&self) -> bool {
         self.access().is_none()
+    }
+
+    pub fn is_of_the_same_person(&self, other: &Self) -> bool {
+        self.is_of_the_same_user(other)
+            .unwrap_or_else(|| self.who.is_some() && self.who == other.who)
+    }
+
+    pub fn is_of_the_same_user(&self, other: &Self) -> Option<bool> {
+        let ids = self.user_id.as_ref().zip(other.user_id.as_ref());
+        ids.map(|(its, others)| its == others)
     }
 
     pub fn scopes(&self) -> Vec<String> {
@@ -315,6 +328,9 @@ struct Granted {
 
 #[derive(Default, Deserialize)]
 struct User {
+    #[serde(default, deserialize_with = "if_well_typed")]
+    id: Value,
+    #[serde(default, deserialize_with = "if_well_typed")]
     email: Option<String>,
 }
 
@@ -331,6 +347,15 @@ impl Granted {
     fn says_its_scope(&self) -> bool {
         let said = self.scope.as_ref();
         said.is_some_and(|said| said.as_str() != Some(""))
+    }
+
+    fn user_id(&self) -> Option<String> {
+        let id = match &self.user.id {
+            Value::String(id) => id.trim().to_owned(),
+            Value::Number(id) => id.to_string(),
+            _ => return None,
+        };
+        (!id.is_empty() && id.len() <= LONGEST_USER_ID).then_some(id)
     }
 
     fn scope_or(&self, if_unsaid: Option<String>) -> Option<String> {
@@ -506,6 +531,7 @@ impl Services {
             })?;
         let mut session = Session {
             who: granted.who(),
+            user_id: granted.user_id(),
             since_ms: Some(now_ms()),
             scope: granted.scope_or(attempt.scope),
             server: attempt.server,
@@ -564,6 +590,11 @@ impl Services {
             .await?;
         if granted.says_its_scope() {
             session.scope = granted.scope_or(None);
+        }
+        let was = session.user_id.take();
+        session.user_id = granted.user_id().or(was.clone());
+        if was.is_some() && session.user_id != was {
+            session.who = granted.who();
         }
         session.tokens = Some(tokens(granted, Some(old)));
         if let Some(its) = self.built_in.of(whose, session.made_for.as_ref()) {

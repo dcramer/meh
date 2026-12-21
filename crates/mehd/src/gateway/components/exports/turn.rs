@@ -34,6 +34,7 @@ pub(super) struct About {
     pub(super) provider: &'static str,
     pub(super) project: Option<String>,
     pub(super) title: String,
+    pub(super) user_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -313,9 +314,10 @@ impl Turn {
             used,
             agent,
             provider,
+            user_id,
             ..
         } = &self.about;
-        Span {
+        let mut span = Span {
             trace: self.trace,
             id: span_of(&self.trace, key),
             parent: Some(self.root),
@@ -334,7 +336,9 @@ impl Turn {
             ],
             failed: None,
             links: vec![],
-        }
+        };
+        span.says_if("user.id", user_id.clone());
+        span
     }
 
     fn chat(&mut self, at_ms: u64) -> &mut Chat {
